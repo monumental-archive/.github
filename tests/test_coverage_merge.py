@@ -116,8 +116,9 @@ class Measured:
         """Run one row: one task's suite, one shard, measured.
 
         The shard's share is every n-th of the task's sorted files from
-        the k-th, as shard_runner.py hands a pytest run its share; "" is
-        the whole task, unsharded.
+        the k-th, the deal shard_runner.py hands a pytest run where no
+        times are stored (belt/shard.py's `deal`); "" is the whole task,
+        unsharded.
         """
         rc = self.rc()
         k, n = (int(part) for part in (spec or "1/1").split("/"))

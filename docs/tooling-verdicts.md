@@ -56,6 +56,7 @@ honestly blocked on.
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
+| cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own. Defaults, no retries |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
 | pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771) |
@@ -2734,6 +2735,42 @@ the plain build, a per-repository coverage-command variable (#1357),
 keeping the belt's own command where `test` does not use `measured`,
 reading the report whatever the suite's exit status, and a front for
 `cargo` on PATH (measured and withdrawn on #1667).
+
+**cargo-nextest, the Rust test runner** (#2666). `cargo test` runs a
+workspace's test binaries one after another, so only one binary's tests
+run in parallel at a time, and it has no way to run a share of the
+tests: a Rust test task could not be sharded. nextest runs every test
+in a process of its own, from one pool across every binary; it lists
+what a run selects (`cargo nextest list --message-format json`),
+selects tests by exact filterset (`-E 'binary_id(=<b>) & test(=<t>)'`),
+which the belt's adapter deals each shard by measured time (#2664),
+and writes a JUnit report from a profile. Measured 2026-12-07 on edtf's
+suite (`--workspace --locked --all-features --exclude edtf-postgres`),
+warm build, 4 test threads, the gate runner's core count:
+
+| Run | Time | Tests |
+|---|---|---|
+| `cargo test` (doctests included) | 25 s | 453 |
+| `cargo nextest run -j 4` | 9 s | 443 |
+| `cargo test --doc` | 3 s | 10 |
+
+Coverage through `measured`'s `cargo llvm-cov show-env` environment is
+identical: `cargo test`, and nextest plus the doctests, both give
+97.95% of lines, 98.60% of functions and 99.25% of regions.
+
+Its one gap is doctests, which nextest does not run. A Rust repository
+runs `measured cargo test --doc`, with its suite's arguments, as a task
+of its own, `test:doc`, a dependency of `test`, so it gets its own gate
+row (#2160). Enforcement is nextest's defaults with no retries: a flaky
+test stays red. Not in the aqua registry (mise: "no aqua-registry found
+for nextest-rs/nextest"), and its release tags carry the
+`cargo-nextest-` prefix, so it is pinned through `github:` with
+`version_prefix`, where Renovate reads the prefix (#2491). Rejected, so
+they are not re-proposed: deleting the adapter instead of pinning the
+tool, which keeps Rust suites at half speed and unshardable; a `cargo
+test` adapter that shards by test name, which libtest's substring
+filters, `--exact` per binary and names repeated across binaries make a
+re-implementation of nextest's listing; and retries.
 
 **gobco, the Go branch figure, chosen against gocoverageplus** (#1546,
 under #1336's property 2, "takes every decision both ways"). Go's own

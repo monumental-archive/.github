@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "status": "passed",
+  "started_at": "2026-12-07T22:57:51.154684Z",
+  "ended_at": "2026-12-07T22:57:51.169623Z",
+  "duration_ms": 14,
+  "tasks": [
+    {
+      "name": "lint:fresh",
+      "args": [],
+      "status": "skipped",
+      "exit_code": null,
+      "duration_ms": 1,
+      "started_at": "2026-12-07T22:57:51.16134Z",
+      "ended_at": "2026-12-07T22:57:51.162492Z"
+    },
+    {
+      "name": "lint:plain",
+      "args": [],
+      "status": "passed",
+      "exit_code": 0,
+      "duration_ms": 8,
+      "started_at": "2026-12-07T22:57:51.161356Z",
+      "ended_at": "2026-12-07T22:57:51.169411Z"
+    }
+  ]
+}

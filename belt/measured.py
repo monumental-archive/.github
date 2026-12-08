@@ -20,11 +20,16 @@ the same pytest.
 
 THEN A SHARD (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
-`--shard`, nextest `--partition`, a share of pytest's files or of `go
-test`'s packages), and the shard's report is written for the gate's
-union check; any other command goes as it is (a setup line, or a belt
-runner that reads ORG_SHARD itself). shard_runner.py reads the
-command. Before the floor's switch: a share is not coverage.
+through the belt's plugin, nextest's exact filtersets, a share of
+pytest's files or of `go test`'s packages), dealt by the times the
+default branch kept (#2664), and the shard's report is written for the
+gate's union check; any other command goes as it is (a setup line, or a
+belt runner that reads ORG_SHARD itself). shard_runner.py reads the
+command. Before the floor's switch: a share is not coverage. A sharded
+`go test` whose row records gets a reader beside it, started just
+before this process becomes go: it copies go's output to this
+process's standard output byte for byte and times each package from
+go's own summary lines (`belt shard-times go`).
 
 THEN A PYTEST RUN'S ARGUMENTS (#2401): a pytest run has the arguments
 every belt pytest run carries (belt/pytest_run.py) appended after its
@@ -124,6 +129,8 @@ USAGE = (
 # The belt package this command runs from: go-test-exec and the Rust
 # clean start from the same tree.
 BELT = PACKAGE
+# This process's standard output: the go reader's pipe goes in its place.
+STDOUT = 1
 # A Python, by the name a pytest run's command starts it with.
 PYTHONS = ("python", "python3")
 # The run's rc file (#1336 property 2, #2177). Branches from the start.
@@ -569,23 +576,47 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
     return measure_typescript(command, run, root, env.get("MISE_TASK_NAME", ""))
 
 
-def prepared(command: list[str], env: dict[str, str]) -> list[str]:
+def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
     """Read the command, in order: interpreter, shard, arguments, measurement.
 
     Returns:
         The command to run, its environment extended in `env` where the
-        floor and the run measure it.
+        shard's runner or the floor and the run need it; and where the go
+        reader writes, for a sharded `go test` whose row records.
 
     """
     command = pytest_command(command)
     named = shard.read()
+    reader = None
     if named is not None:
-        command = shard_runner.share(command, *named)
+        handed = shard_runner.share(command, *named)
+        command, reader = handed.command, handed.reader
+        env |= handed.env
     command = pytest_arguments(command)
     run = env.get("ORG_COVERAGE_RUN")
     if run and (root := toplevel()) and Path(root, ".coverage-floor").is_file():
         command = measure(command, env, Path(run), root)
-    return command
+    return command, reader
+
+
+def follow_go(out: Path) -> None:
+    """Start the go reader beside this process, on this process's output.
+
+    The reader (`belt shard-times go`) takes over the standard output
+    this process has, and this process's becomes the pipe into it, so
+    `go test`, which this process becomes, writes through it: go stays
+    this process, and a signal sent to it reaches `go test` (#2313).
+    The reader ends at the end of go's output, when the last process
+    holding the pipe exits.
+
+    """
+    read, write = os.pipe()
+    subprocess.Popen(
+        [sys.executable, "-I", str(BELT), "shard-times", "go", str(out)], stdin=read
+    )
+    os.dup2(write, STDOUT)
+    os.close(read)
+    os.close(write)
 
 
 class Args(argparse.Namespace):
@@ -619,12 +650,14 @@ def main(argv: list[str]) -> int:
         return 2
     env = dict(os.environ)
     try:
-        command = prepared(command, env)
+        command, times = prepared(command, env)
     except shard_runner.NoAdapterError as err:
         findings.finding("", str(err))
         return 1
     sys.stdout.flush()
     sys.stderr.flush()
+    if times is not None:
+        follow_go(times)
     try:
         os.execvpe(command[0], command, env)
     except OSError as err:

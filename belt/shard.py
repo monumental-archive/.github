@@ -3,9 +3,10 @@
 A gate row that runs one share of a task names it in one variable,
 ORG_SHARD=k/n (1 <= k <= n), whatever runs the task: the belt's test
 runner, the property runners, or a runner `measured` hands the share to
-in that runner's own terms (vitest `--shard`, nextest `--partition`, a
-share of `go test`'s packages). Unset, or 1/1, a runner runs everything,
-exactly as a laptop's `mise run ci` does.
+in that runner's own terms (vitest's sequencer, nextest's exact
+filtersets, a share of pytest's files or of `go test`'s packages).
+Unset, or 1/1, a runner runs everything, exactly as a laptop's `mise
+run ci` does.
 
     k, n = shard.read() or (1, 1)
 
@@ -23,10 +24,20 @@ EACH SHARD SAYS WHAT IT RAN. A runner that takes a share calls
 `report(runner, scope, population, ran)`: the whole population it chose
 from (files, packages, tests) and the items it kept. Where
 ORG_SHARD_REPORTS names a directory, the report is one JSON file there,
-named for the row's task (ORG_SHARD_TASK), the shard, the runner and
-its process, so two runners in one row, or one runner called twice,
-never overwrite each other. Unset, nothing is written: a laptop has no
-union to check.
+`<stem>.ran.json`, its stem named for the row's task (ORG_SHARD_TASK),
+the shard, the runner and its process, so two runners in one row, or
+one runner called twice, never overwrite each other. Unset, nothing is
+written: a laptop has no union to check. The runner records each
+unit's time beside it, `<stem>.<format>` (`recording`), in the runner's
+own report (belt/shard_times.py reads each; #2664).
+
+EACH SHARD DEALS BY MEASURED TIME (#2664). `deal(units, n, times)` is
+the one deal: longest first, each unit to the least-loaded shard, the
+lowest shard number on a tie. A unit with no time costs the mean of the
+known ones; with none known every unit costs 1, a count deal.
+ORG_SHARD_TIMES names the file the default branch's last push kept,
+`{task: {unit: seconds}}` (`times`); every row of a run reads the same
+file, so every shard computes the same deal.
 
 THE UNION IS THE POPULATION. `belt shard union <dir> <task>=<n> …` reads
 every report the rows kept and is red, by name, unless for every task
@@ -55,6 +66,9 @@ from belt import decoded, findings
 VARIABLE = "ORG_SHARD"
 REPORTS = "ORG_SHARD_REPORTS"
 TASK = "ORG_SHARD_TASK"
+TIMES = "ORG_SHARD_TIMES"
+# A shard's report of what it ran: `<stem>.ran.json`.
+RAN = ".ran.json"
 FORM = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 
 
@@ -110,16 +124,37 @@ def slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", text) or "_"
 
 
-def report(runner: str, scope: str, population: list[str], ran: list[str]) -> None:
-    """Write what this shard ran, where ORG_SHARD_REPORTS names a directory."""
+def recording(runner: str, suffix: str) -> Path | None:
+    """Name the file this shard's runner writes beside its report.
+
+    The stem is the report's: the row's task, the shard, the runner and
+    this process, which a runner `measured` becomes keeps.
+
+    Returns:
+        `<ORG_SHARD_REPORTS>/<stem><suffix>`, its directory made, or
+        None where nothing is recorded: no directory named, or no shard.
+
+    """
     where = os.environ.get(REPORTS)
     named = read()
     if not where or named is None:
-        return
+        return None
     k, n = named
     task = os.environ.get(TASK, "")
+    out = Path(where)
+    out.mkdir(parents=True, exist_ok=True)
+    return out / f"{slug(task)}.{k}-of-{n}.{slug(runner)}.{os.getpid()}{suffix}"
+
+
+def report(runner: str, scope: str, population: list[str], ran: list[str]) -> None:
+    """Write what this shard ran, where ORG_SHARD_REPORTS names a directory."""
+    path = recording(runner, RAN)
+    named = read()
+    if path is None or named is None:
+        return
+    k, n = named
     body = {
-        "task": task,
+        "task": os.environ.get(TASK, ""),
         "runner": runner,
         "scope": scope,
         "shard": k,
@@ -127,13 +162,80 @@ def report(runner: str, scope: str, population: list[str], ran: list[str]) -> No
         "population": sorted(population),
         "ran": sorted(ran),
     }
-    out = Path(where)
-    out.mkdir(parents=True, exist_ok=True)
-    name = f"{slug(task)}.{k}-of-{n}.{slug(runner)}.{os.getpid()}.json"
-    (out / name).write_text(json.dumps(body))
+    path.write_text(json.dumps(body))
+
+
+def stored(path: Path) -> dict[str, dict[str, float]]:
+    """Read the times the default branch kept, where it kept any.
+
+    The file is read strictly: a shape other than this is refused, by
+    name, as decoded.py refuses it.
+
+    Returns:
+        `{task: {unit: seconds}}`; none where the file is not there.
+
+    """
+    if not path.is_file():
+        return {}
+    doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+    return {
+        task: {
+            unit: decoded.as_number(seconds, f"{path}: {task}: {unit}")
+            for unit, seconds in decoded.as_object(table, f"{path}: {task}").items()
+        }
+        for task, table in doc.items()
+    }
+
+
+def times(task: str) -> dict[str, float]:
+    """Read one task's stored times, from the file ORG_SHARD_TIMES names.
+
+    Returns:
+        Each unit's seconds; none where the variable is unset or empty,
+        or names no file: the default branch has kept none yet.
+
+    """
+    where = os.environ.get(TIMES, "")
+    return stored(Path(where)).get(task, {}) if where else {}
+
+
+def deal(units: list[str], n: int, measured: dict[str, float]) -> list[list[str]]:
+    """Deal units over n shards, longest first, to the least-loaded shard.
+
+    A unit with no time costs the mean of the known ones; with none
+    known every unit costs 1, so the deal is a count deal. Ties go by
+    name, then by the lowest shard number: every shard computes the
+    whole deal and keeps its own.
+
+    Returns:
+        Each shard's units, shard 1 first, each list sorted by name.
+
+    """
+    known = [measured[u] for u in units if u in measured]
+    mean = sum(known) / len(known) if known else 1.0
+    cost = {u: measured.get(u, mean) for u in units}
+    hands: list[list[str]] = [[] for _ in range(n)]
+    loads = [0.0] * n
+    # Longest first; a stable sort keeps equal costs in name order.
+    for unit in sorted(sorted(units), key=cost.__getitem__, reverse=True):
+        # `index(min(...))` takes the first of equal loads: the lowest shard.
+        at = loads.index(min(loads))
+        hands[at].append(unit)
+        loads[at] += cost[unit]
+    return [sorted(hand) for hand in hands]
 
 
 type Key = tuple[str, str, str]
+
+
+def dealt(units: list[str], k: int, n: int) -> list[str]:
+    """Deal a row's task's units by its stored times, and keep shard k's.
+
+    Returns:
+        Shard k's units, sorted.
+
+    """
+    return deal(units, n, times(os.environ.get(TASK, "")))[k - 1]
 
 
 def load(directory: Path) -> list[dict[str, object]]:
@@ -144,7 +246,7 @@ def load(directory: Path) -> list[dict[str, object]]:
 
     """
     reports = []
-    for path in sorted(directory.rglob("*.json")):
+    for path in sorted(directory.rglob(f"*{RAN}")):
         doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
         reports.append(doc)
     return reports

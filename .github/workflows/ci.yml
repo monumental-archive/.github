@@ -141,6 +141,7 @@ jobs:
       legs: ${{ steps.shards.outputs.legs }}
       split: ${{ steps.shards.outputs.split }}
       test-split: ${{ steps.shards.outputs.test-split }}
+      shard-times: ${{ steps.shard-times.outputs.cache-matched-key }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,6 +177,31 @@ jobs:
       - name: Plan the gate's shards
         id: shards
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard plan >> "${GITHUB_OUTPUT}"'
+
+      # unattested-path: the times every shard deals by (#2664), looked
+      # up, not downloaded: the newest entry the default branch's push
+      # kept, `shard-times-<sha>`, found once here and named to every row,
+      # so every row restores the same entry and every shard computes the
+      # same deal. The key never exists, so the match is the fallback's;
+      # a plan that finds none names none, and every shard deals by count.
+      # The times decide which runner runs what, never what runs, and
+      # this job builds and signs nothing.
+      #
+      # The fallback is unconditional, on the default branch too: the one
+      # named exception to the standing above (#2664, ruled 2026-12-08).
+      # Each push saves under its own commit, so on the default branch
+      # there is never an exact hit; ORG_GATE_CACHE_FALLBACK, false
+      # there, would leave every push's plan dealing by count. What it
+      # carries forward is one time per unit, a few kilobytes, never a
+      # tool or build output per version (#1285).
+      - name: Find the shard times the default branch kept
+        id: shard-times
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: shard-times-none
+          restore-keys: shard-times-
+          lookup-only: true
   # Everything the gate runs except the extension's own suite, which the
   # `pgrx` legs below run one major each. This was the job named `ci`;
   # that name now belongs to the final job, because `ci / ci` is the one
@@ -574,6 +600,18 @@ jobs:
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" squash-message'
       # (no blank line above: lint:shell-embedded captures trailing
       # blanks into the run: block and shfmt refuses them)
+
+      # unattested-path: the times the plan found (#2664): every row
+      # restores the one entry, exactly, and deals its share by it. They
+      # decide which runner runs what, never what runs: the shards'
+      # union is held to the whole population, whatever the times say.
+      - name: Restore the shard times the plan found
+        if: ${{ needs.plan.outputs.shard-times != '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: ${{ needs.plan.outputs.shard-times }}
+
       # This leg's belt task, `ci:lint`, `ci:test` or `ci:properties`
       # (#1740); `ci` is the three of them. A lint shard runs its share
       # of `ci:lint`'s tasks instead (#2049), and a split leg's row its
@@ -597,8 +635,11 @@ jobs:
           ORG_GATE_COVERAGE_RUN: >-
             ${{ matrix.leg == 'test' && matrix.task != 'ci:test'
             && format('{0}/coverage-run', runner.temp) || '' }}
-          # Where each shard writes what it ran (#2160, belt/shard.py).
+          # Where each shard writes what it ran (#2160, belt/shard.py),
+          # and each unit's time beside it (#2664).
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports
+          # The times every shard deals by; no file, a count deal.
+          ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
@@ -634,9 +675,10 @@ jobs:
 
       # WHAT EACH SHARD RAN, KEPT FOR THE UNION (#2160): one report per
       # runner that took a share (belt/shard.py). A shard that wrote none
-      # is named by the coverage job's union check, never passed.
+      # is named by the coverage job's union check, never passed. Each
+      # unit's time rides beside it, a lint shard's too (#2664).
       - name: Keep this shard's report of what it ran
-        if: ${{ matrix.leg != 'lint' && matrix.of > 1 }}
+        if: ${{ matrix.of > 1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-reports-${{ strategy.job-index }}
@@ -1002,6 +1044,37 @@ jobs:
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard union "${REPORTS}"'
+
+      # unattested-path: the times, kept (#2664): on a push to the
+      # default branch, this run's times laid over the newest entry, a
+      # unit measured here replacing its stored time and every other unit
+      # keeping it, saved under this commit. The fallback is the plan's
+      # named exception, unconditional: without it, the default branch
+      # would restore nothing, and every unit this run skipped or cached
+      # would lose its stored time. This job signs and publishes nothing.
+      - name: Restore the newest shard times (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: shard-times-none
+          restore-keys: shard-times-
+
+      - name: Lay this run's shard times over the stored ones (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
+        env:
+          REPORTS: ${{ runner.temp }}/shard-reports
+          TIMES: ${{ runner.temp }}/shard-times.json
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" shard-times merge "${REPORTS}" "${TIMES}"'
+
+      # unattested-path: the write half of the restore above, on its
+      # standing (#1406).
+      - name: Save the shard times (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: shard-times-${{ github.sha }}
 
       - name: Gather every test row's coverage data
         if: ${{ needs.plan.outputs.test-split == 'true' }}

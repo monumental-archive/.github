@@ -2,12 +2,11 @@
 
 belt/gate_shard.py lays out the gate's rows from the repository's own
 tasks and shards.toml (#2160), and deals the `lint:*` tasks across the
-lint shards from mise/gate-shards.toml (#2049). These rows hold the
-plan to the split (one row per task, a count per task, today's matrix
-where nothing is split), every refusal of the file to its message, the
-table to the belt (every row a lint the belt defines), the deal to its
-two properties (each lint on exactly one shard; the costliest on
-different shards), and a cost to the tree.
+lint shards by the times the default branch kept (#2664). These rows
+hold the plan to the split (one row per task, a count per task, today's
+matrix where nothing is split), every refusal of the file to its
+message, and the lint deal to the stored times (the deal itself is
+belt/shard.py's, held in tests/test_shard.py).
 """
 
 import json
@@ -25,34 +24,12 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The canon's lint shards (mise/gate-shards.toml), and the test rows of
-# THREE with the own run added: its run, test:py, test:rs and test:ts.
-CANON_LINT_SHARDS = 4
+# The test rows of THREE with the own run added: its run, test:py,
+# test:rs and test:ts.
 TEST_ROWS = 4
 
 HERE = support.MISE
 CI = HERE.parent / ".github" / "workflows" / "ci.yml"
-
-
-# The cost table names the belt's lints and the matrix's count.
-def test_every_row_is_a_belt_lint() -> None:
-    """A row naming no belt lint is a stale figure, red by name."""
-    config = decoded.load_toml((HERE / "config.toml").read_bytes())
-    defined = set(decoded.as_object(config["tasks"], "tasks"))
-    stale = sorted(set(gate_shard.load().rows) - defined)
-    none: list[str] = []
-    assert none == stale
-
-
-def test_the_canon_defaults() -> None:
-    """The table's counts are defaults within the ceiling (#2160)."""
-    costs = gate_shard.load()
-    assert costs.lint_shards == CANON_LINT_SHARDS
-    mutants: dict[str, int] = {"rust": 4, "go": 4, "python": 1, "typescript": 8}
-    deep: dict[str, int] = {"python": 8, "typescript": 1, "rust": 1}
-    assert mutants == costs.languages["mutants"]
-    assert deep == costs.languages["deep-tests"]
-    assert costs.ceiling <= gate_shard.MATRIX_LIMIT
 
 
 def test_the_workflow_runs_the_plan() -> None:
@@ -65,73 +42,11 @@ def test_the_workflow_runs_the_plan() -> None:
 COSTS = gate_shard.Costs(
     lint_shards=4,
     ceiling=128,
-    default=2,
-    rows={
-        "lint:rust": (300, ("Cargo.toml",)),
-        "lint:msrv": (290, ("Cargo.toml",)),
-        "lint:shell": (40, None),
-    },
     languages={
         "mutants": {"rust": 4, "go": 4, "python": 48, "typescript": 1},
         "deep-tests": {"python": 8, "typescript": 1, "rust": 1},
     },
 )
-
-
-# Every lint once, the heavy ones apart, the same on every shard.
-def test_each_lint_on_one_shard() -> None:
-    """The union is the list, with no lint twice."""
-    names = [f"lint:t{i}" for i in range(23)]
-    hands = gate_shard.deal(names, 4, dict.fromkeys(names, 2))
-    dealt: list[str] = [n for h in hands for n in h]
-    want: list[str] = sorted(names)
-    got: list[str] = sorted(dealt)
-    assert want == got
-    assert len(dealt) == len(set(dealt))
-
-
-def test_the_heaviest_are_apart() -> None:
-    """Two compile-heavy lints never share a runner when one is free."""
-    names = ["lint:rust", "lint:msrv", "lint:shell", "lint:a", "lint:b"]
-    weigh = {n: gate_shard.cost(n, COSTS, ["Cargo.toml"]) for n in names}
-    hands = gate_shard.deal(names, 4, weigh)
-    want: list[list[str]] = [
-        ["lint:rust"],
-        ["lint:msrv"],
-        ["lint:shell"],
-        ["lint:a", "lint:b"],
-    ]
-    assert want == hands
-
-
-def test_more_shards_than_lints() -> None:
-    """A shard with nothing dealt is empty, never an error."""
-    want: list[list[str]] = [["lint:a"], []]
-    assert want == gate_shard.deal(["lint:a"], 2, {"lint:a": 2})
-
-
-# A lint weighs its row only where it does not skip.
-def test_when_names_a_tracked_file() -> None:
-    """Cargo.toml tracked: the Rust lint weighs its seconds."""
-    assert (
-        gate_shard.cost("lint:rust", COSTS, ["Cargo.toml"])
-        == COSTS.rows["lint:rust"][0]
-    )
-
-
-def test_when_names_nothing_tracked() -> None:
-    """No Cargo.toml: the Rust lint skips, so it weighs the default."""
-    assert gate_shard.cost("lint:rust", COSTS, ["go.mod"]) == COSTS.default
-
-
-def test_no_when_is_every_tree() -> None:
-    """A row without `when` weighs its seconds everywhere."""
-    assert gate_shard.cost("lint:shell", COSTS, []) == COSTS.rows["lint:shell"][0]
-
-
-def test_an_unlisted_lint() -> None:
-    """A repository's own lint weighs the default."""
-    assert gate_shard.cost("lint:docs", COSTS, ["Cargo.toml"]) == COSTS.default
 
 
 def planted(tree: Path, config: str, run: str) -> list[str]:
@@ -803,7 +718,7 @@ def test_the_help_says_each_mode(
         assert line in said, said
 
 
-# The cost table's own refusals, on planted tables.
+# The defaults table's own refusals, on planted tables.
 TABLE = """
 [shards]
 lint = 2
@@ -819,9 +734,6 @@ typescript = 1
 python = 1
 typescript = 1
 rust = 1
-
-[lint]
-default = 5
 """
 
 
@@ -833,18 +745,8 @@ default = 5
             "typescript = 1\nzig = 1\n",
             "shards.mutants: unknown ['zig']",
         ),
-        (
-            "default = 5\n",
-            'default = 5\n\n[lint.cost."lint:a"]\nseconds = 9\nwhen = []\n',
-            "lint.cost.lint:a.when: a non-empty list of pathspecs",
-        ),
-        (
-            "default = 5\n",
-            'default = 5\n\n[lint.cost."lint:a"]\nseconds = 9\nwhen = "*.rs"\n',
-            "lint.cost.lint:a.when: a non-empty list of pathspecs",
-        ),
     ],
-    ids=["an unknown language", "an empty when", "a when that is no list"],
+    ids=["an unknown language"],
 )
 def test_a_table_off_its_shape_is_refused(
     old: str, new: str, error: str, tmp_path: Path
@@ -890,17 +792,6 @@ def test_a_count_outside_the_ceiling_is_refused(shards: str, tmp_path: Path) -> 
             TABLE.replace("rust = 1\ngo", "rust = true\ngo"),
             "shards.mutants.rust is not an integer",
         ),
-        ("lint = 1\n" + TABLE.replace("[lint]", "[x]"), "lint is not an object"),
-        (
-            TABLE.replace("default = 5", "default = 5.5"),
-            "lint.default is not an integer",
-        ),
-        (TABLE + "cost = 1\n", "lint.cost is not an object"),
-        (TABLE + '[lint.cost]\n"lint:a" = 9\n', "lint.cost.lint:a is not an object"),
-        (
-            TABLE + '[lint.cost."lint:a"]\nseconds = "9"\n',
-            "lint.cost.lint:a.seconds is not an integer",
-        ),
     ],
     ids=[
         "shards",
@@ -908,11 +799,6 @@ def test_a_count_outside_the_ceiling_is_refused(shards: str, tmp_path: Path) -> 
         "shards.ceiling",
         "a language table",
         "a language's count",
-        "lint",
-        "lint.default",
-        "lint.cost",
-        "a cost row",
-        "a cost's seconds",
     ],
 )
 def test_each_field_off_its_type_is_named(
@@ -927,26 +813,16 @@ def test_each_field_off_its_type_is_named(
 
 
 def test_the_table_reads_whole(tmp_path: Path) -> None:
-    """Counts, default and rows as written; a row without `when` has None.
+    """Counts as written.
 
     The lint count at the ceiling and the ceiling at GitHub's limit are
     both in bounds.
     """
-    rows = (
-        '\n[lint.cost."lint:rust"]\nseconds = 300\nwhen = ["Cargo.toml", "*.rs"]\n'
-        '\n[lint.cost."lint:shell"]\nseconds = 40\n'
-    )
     path = tmp_path / "gate-shards.toml"
-    text = TABLE.replace("lint = 2\nceiling = 8", "lint = 256\nceiling = 256") + rows
-    path.write_text(text)
+    path.write_text(TABLE.replace("lint = 2\nceiling = 8", "lint = 256\nceiling = 256"))
     want = gate_shard.Costs(
         lint_shards=256,
         ceiling=256,
-        default=5,
-        rows={
-            "lint:rust": (300, ("Cargo.toml", "*.rs")),
-            "lint:shell": (40, None),
-        },
         languages={
             "mutants": {"rust": 1, "go": 1, "python": 1, "typescript": 1},
             "deep-tests": {"python": 1, "typescript": 1, "rust": 1},
@@ -1514,19 +1390,39 @@ def test_the_deal_prints_every_hand(
     assert capfd.readouterr().out == "lint 1/2: lint:a lint:c\nlint 2/2: lint:b\n"
 
 
-def test_the_hands_weigh_each_lint_in_this_tree(
-    gate: Gate, track: support.Track
+def test_lints_are_dealt_by_measured_times(
+    gate: Gate,
+    track: support.Track,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """lint:a's row names a tracked file: its seconds; lint:c the default."""
+    """A lint that took half the total sits alone on its shard (#2664).
+
+    The times are the default branch's, as ORG_SHARD_TIMES names them;
+    a deal blind to them puts lint:a beside lint:c.
+    """
     gate.plant({"mise.toml": LINTS}, track)
-    costs = gate_shard.Costs(
-        lint_shards=2,
-        ceiling=8,
-        default=5,
-        rows={"lint:a": (100, ("mise.toml",)), "lint:b": (1, None)},
-    )
-    want: list[list[str]] = [["lint:a"], ["lint:b", "lint:c"]]
-    assert want == gate_shard.hands(2, costs)
+    times = tmp_path / "shard-times.json"
+    kept: dict[str, dict[str, float]] = {
+        "ci:lint": {"lint:a": 30.0, "lint:b": 20.0, "lint:c": 10.0}
+    }
+    times.write_text(json.dumps(kept))
+    # The variable ci.yml's gate step names the restored file in.
+    monkeypatch.setenv("ORG_SHARD_TIMES", str(times))
+    assert gate_shard.main(["deal", "2"]) == 0
+    assert capfd.readouterr().out == "lint 1/2: lint:a\nlint 2/2: lint:b lint:c\n"
+
+
+def test_a_lint_shard_records_each_lints_time(
+    gate: Gate, track: support.Track, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recording row asks mise for its report, in the reports directory."""
+    gate.plant({"mise.toml": LINTS}, track)
+    monkeypatch.setenv(shard.REPORTS, str(tmp_path / "reports"))
+    assert gate_shard.main(["run", "lint", "ci:lint", "2", "2"]) == 0
+    report = tmp_path / "reports" / "lint-2-of-2.json"
+    assert gate.calls() == [f"|run --report-file {report} lint:b"]
 
 
 PROPERTIES = """

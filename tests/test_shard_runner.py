@@ -1,17 +1,23 @@
 """Each runner `measured` shards is handed its share in its own terms (#2160).
 
-belt/shard_runner.py turns ORG_SHARD=k/n into vitest's `--shard`,
-nextest's `--partition slice:`, a share of pytest's test files (#2177)
-and a share of `go test`'s packages. These rows call the adapter in
-process against stand-ins on PATH that keep each runner's measured
-split contract (the owner's ruling on #2160, the measurements recorded
-there):
+belt/shard_runner.py lists each runner's population, deals it by the
+times the default branch kept (belt/shard.py, #2664), and hands the
+runner this shard's share: vitest through the belt's plugin, nextest
+one exact filterset per test, pytest a share of its test files (#2177)
+and `go test` a share of its packages. Where the row records, each is
+asked for its own report of each unit's time.
 
-    vitest   k from 1; files sorted by sha1 of "/<root-relative path>",
-             cut in contiguous slices, the first N mod n one longer;
-             k < 1, k > n and n above the file count exit 1.
-    nextest  `slice:k/n`, k from 1: every matching test, by binary then
-             name, dealt round-robin.
+nextest's rows run the belt's pinned nextest (#2666) on a planted
+two-crate workspace, whose tests record themselves as they run. The
+other rows call the adapter in process against stand-ins on PATH that
+keep each runner's measured contract (the owner's ruling on #2160, the
+measurements recorded there):
+
+    vitest   k from 1; without the belt's plugin, files sorted by sha1
+             of "/<root-relative path>", cut in contiguous slices, the
+             first N mod n one longer; k < 1, k > n and n above the
+             file count exit 1. With ORG_SHARD_SHARE set, the plugin
+             keeps the files it names (mise/vitest-shards.mjs).
     pytest   no shard of its own; `--collect-only -q` prints one
              `file::test` line per test, and a run runs the files it
              is given.
@@ -21,8 +27,9 @@ there):
 Each stand-in's `run` runs its own share by that contract and records
 it, so a row holds the adapter's report to what the runner ran, and the
 shards' union to the whole suite with nothing twice; each records the
-listings it was asked for, so a row holds the adapter's argv too. The real runners
-are proven in the first consumer's own gate (monumental-archive#523).
+listings it was asked for, so a row holds the adapter's argv too. The
+real vitest is proven in its repository's own gate
+(monumental-archive#706): the belt pins neither node nor vitest.
 """
 
 from __future__ import annotations
@@ -35,15 +42,14 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, shard, shard_runner
+from belt import decoded, shard, shard_runner, shard_times
 from belt.testing.typed_pytest import fixture
 from belt.tree import MISE, ROOT
+from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from tests import support
 
 
 # The stand-ins, one Python script per runner. Each reads its fixture
@@ -51,7 +57,7 @@ if TYPE_CHECKING:
 # Every stand-in but pytest's appends each listing's argv to STUB_LISTED,
 # one listing a line, its words NUL-separated.
 VITEST = r"""
-import hashlib, os, sys
+import hashlib, json, os, sys
 files = os.environ["STUB_FILES"].split()
 args = sys.argv[1:]
 if os.environ.get("STUB_FAIL"):
@@ -70,6 +76,9 @@ def share():
         sys.exit("Error: --shard <index> must be a positive number less then <count>")
     if n > len(files):
         sys.exit("Error: --shard <count> must be a smaller than count of test files.")
+    if os.environ.get("ORG_SHARD_SHARE"):
+        with open(os.environ["ORG_SHARD_SHARE"]) as named:
+            return json.load(named)
     order = sorted(files, key=lambda f: hashlib.sha1(("/" + f).encode()).hexdigest())
     base, extra = divmod(len(order), n)
     if extra >= k:
@@ -84,32 +93,6 @@ if args[0] == "list":
 elif args[0] == "run":
     with open(os.environ["STUB_RAN"], "a") as out:
         out.write("".join(f"{f}\n" for f in share()))
-"""
-
-NEXTEST = r"""
-import json, os, sys
-tests = [line.split(" ", 1) for line in os.environ["STUB_TESTS"].split("\n") if line]
-args = sys.argv[1:]
-assert args[0] == "nextest", args
-order = sorted((b, t) for b, t in tests)
-def listed():
-    if "STUB_LISTED" in os.environ:
-        with open(os.environ["STUB_LISTED"], "a") as out:
-            out.write("\0".join(args) + "\n")
-if args[1] == "list":
-    listed()
-    suites = {}
-    for b, t in tests:
-        cases = suites.setdefault(b, {"testcases": {}})["testcases"]
-        cases[t] = {"filter-match": {"status": "matches"}}
-    print(json.dumps({"rust-suites": suites}))
-elif args[1] == "run":
-    at = args.index("--partition")
-    kind, spec = args[at + 1].split(":")
-    assert kind == "slice", kind
-    k, n = (int(x) for x in spec.split("/"))
-    with open(os.environ["STUB_RAN"], "a") as out:
-        out.write("".join(f"{b} {t}\n" for b, t in order[k - 1 :: n]))
 """
 
 PYTEST = r"""
@@ -208,7 +191,6 @@ class Runner:
         self.ran = self.base / "ran"
         stubs = (
             ("vitest", VITEST),
-            ("cargo", NEXTEST),
             ("pytest", PYTEST),
             ("python3", PYTHON3),
             ("go", GO),
@@ -234,8 +216,15 @@ class Runner:
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.base)
 
-    def share(self, argv: list[str], fixture: dict[str, str]) -> list[str]:
-        """Run what the adapter printed for one shard, as the gate's rows do.
+    def share(
+        self,
+        argv: list[str],
+        fixture: dict[str, str],
+        gained: dict[str, str] | None = None,
+    ) -> list[str]:
+        """Run what the adapter handed one shard, as the gate's rows do.
+
+        `gained` is what the adapter added to the run's environment.
 
         Returns:
             What the runner ran on that shard.
@@ -250,6 +239,7 @@ class Runner:
                     PATH=f"{self.bin}:/usr/bin:/bin",
                     STUB_RAN=str(self.ran),
                     **fixture,
+                    **(gained or {}),
                 ),
                 capture_output=True,
                 text=True,
@@ -297,29 +287,27 @@ FILES = [
 
 @pytest.mark.parametrize("n", [2, 3])
 def test_two_and_three_shards_run_the_suite_once(
-    runner: Runner,
-    n: int,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    runner: Runner, n: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """1/2 and 2/2, then 1/3 to 3/3: every file once, as reported."""
+    """1/2 and 2/2, then 1/3 to 3/3: every file once, as reported.
+
+    The run carries the share's file, which the belt's plugin keeps.
+    """
     for old in runner.reports.glob("*") if runner.reports.is_dir() else []:
         old.unlink()
     fixture = {"STUB_FILES": " ".join(FILES)}
     shares: list[list[str]] = []
     for k in range(1, n + 1):
         runner.enter(monkeypatch, f"{k}/{n}", fixture)
-        status = shard_runner.main(["--", "vitest", "run", "src"])
-        out, err = capfd.readouterr()
-        assert status == 0, err
-        shares.append(runner.share(words(out), fixture))
+        handed = shard_runner.share(["vitest", "run", "src"], k, n)
+        shares.append(runner.share(handed.command, fixture, handed.env))
     runner.whole(n, shares, FILES)
 
 
 def test_the_contract_the_stand_in_keeps(
     runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The first N mod n slices are one longer, in sha1 order."""
+    """Without the plugin: the first N mod n slices one longer, sha1 order."""
     order = sorted(FILES, key=vitest_key)
     shares: list[list[str]] = []
     for k in range(1, 2 + 1):
@@ -357,65 +345,248 @@ def test_more_shards_than_files_is_red(
     assert "so the share cannot be listed" in err
 
 
+# A two-crate workspace for the real nextest (#2666): a library test
+# binary each, and an integration test binary, every test appending its
+# unit, `<binary-id> <test>`, to the file RAN names as it runs.
+RECORD = """
+fn ran(unit: &str) {
+    use std::io::Write;
+    let path = std::env::var("RAN").expect("RAN names the record");
+    let mut out = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .unwrap();
+    // One write per line: tests run side by side, each its own process.
+    out.write_all(format!("{unit}\n").as_bytes()).unwrap();
+}
+"""
+WORKSPACE = {
+    "Cargo.toml": '[workspace]\nmembers = ["alpha", "beta"]\nresolver = "3"\n',
+    "alpha/Cargo.toml": (
+        '[package]\nname = "alpha"\nversion = "0.1.0"\nedition = "2024"\n'
+        "publish = false\n"
+    ),
+    "beta/Cargo.toml": (
+        '[package]\nname = "beta"\nversion = "0.1.0"\nedition = "2024"\n'
+        "publish = false\n"
+    ),
+    "alpha/src/lib.rs": (
+        "#[cfg(test)]\nmod tests {\n"
+        + RECORD
+        + '#[test]\nfn t_one() { ran("alpha tests::t_one") }\n'
+        + '#[test]\nfn t_two() { ran("alpha tests::t_two") }\n}\n'
+    ),
+    "beta/src/lib.rs": (
+        "#[cfg(test)]\nmod tests {\n"
+        + RECORD
+        + '#[test]\nfn t_one() { ran("beta tests::t_one") }\n}\n'
+    ),
+    "beta/tests/it.rs": (
+        RECORD
+        + '#[test]\nfn t_three() { ran("beta::it t_three") }\n'
+        + '#[test]\nfn t_four() { ran("beta::it t_four") }\n'
+    ),
+}
 TESTS = [
-    "crate::a t_one",
-    "crate::a t_two",
-    "crate::b t_one",
-    "crate$bin t_three",
-    "crate::a t_four",
+    "alpha tests::t_one",
+    "alpha tests::t_two",
+    "beta tests::t_one",
+    "beta::it t_four",
+    "beta::it t_three",
 ]
+
+
+class Workspace(NamedTuple):
+    """The planted workspace, built once, and where cargo builds it."""
+
+    root: Path
+    target: Path
+
+
+@fixture(scope="module")
+def workspace(tmp_path_factory: pytest.TempPathFactory, env: support.Env) -> Workspace:
+    """Plant the workspace and build its tests once, with the pinned nextest.
+
+    Returns:
+        The workspace.
+
+    """
+    root = tmp_path_factory.mktemp("workspace")
+    for name, text in WORKSPACE.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    target = root / "target"
+    nextest = support.tool("cargo-nextest")
+    built = subprocess.run(
+        [nextest, "nextest", "list", "--workspace"],
+        cwd=root,
+        env=env(CARGO_TARGET_DIR=str(target)),
+        capture_output=True,
+        text=True,
+    )
+    assert built.returncode == 0, built.stderr
+    return Workspace(root, target)
+
+
+class Nextest:
+    """The real nextest over the planted workspace, shard by shard."""
+
+    def __init__(self, tmp_path: Path, workspace: Workspace, env: support.Env) -> None:
+        """Hold the row's reports directory and the record its tests write."""
+        self.workspace = workspace
+        self.make_env = env
+        self.reports = tmp_path / "reports"
+        self.ran = tmp_path / "ran"
+
+    def env(self, **extra: str) -> dict[str, str]:
+        """Build the environment a row's cargo runs under.
+
+        Returns:
+            The suite's environment, the workspace's target, the record.
+
+        """
+        return self.make_env(
+            CARGO_TARGET_DIR=str(self.workspace.target), RAN=str(self.ran), **extra
+        )
+
+    def enter(self, monkeypatch: pytest.MonkeyPatch, spec: str) -> None:
+        """Stand in the workspace as shard `spec` of `test:suite`, recording."""
+        values = self.env(
+            ORG_SHARD=spec,
+            ORG_SHARD_TASK="test:suite",
+            ORG_SHARD_REPORTS=str(self.reports),
+        )
+        for name, value in values.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.chdir(self.workspace.root)
+
+    def share(self, argv: list[str]) -> list[str]:
+        """Run what the adapter handed one shard, as the gate's rows do.
+
+        Returns:
+            The tests that ran on that shard, as each recorded itself.
+
+        """
+        self.ran.write_text("")
+        if argv != TRUE:
+            done = subprocess.run(
+                argv,
+                cwd=self.workspace.root,
+                env=self.env(),
+                capture_output=True,
+                text=True,
+            )
+            assert done.returncode == 0, done.stderr
+        return sorted(self.ran.read_text().splitlines())
+
+
+@fixture
+def nextest(tmp_path: Path, workspace: Workspace, env: support.Env) -> Nextest:
+    """Give each row its own reports over the one built workspace.
+
+    Returns:
+        The row's Nextest.
+
+    """
+    return Nextest(tmp_path, workspace, env)
 
 
 @pytest.mark.parametrize("n", [2, 3])
 def test_nextest_two_and_three_shards_run_the_suite_once(
-    runner: Runner,
+    nextest: Nextest,
     n: int,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Every test once, across binaries, as reported."""
-    for old in runner.reports.glob("*") if runner.reports.is_dir() else []:
-        old.unlink()
-    fixture = {"STUB_TESTS": "\n".join(TESTS)}
+    """Every test on exactly one shard; the population is nextest's list."""
     shares: list[list[str]] = []
     for k in range(1, n + 1):
-        runner.enter(monkeypatch, f"{k}/{n}", fixture)
+        nextest.enter(monkeypatch, f"{k}/{n}")
         status = shard_runner.main(["--", "cargo", "nextest", "run", "--workspace"])
         out, err = capfd.readouterr()
         assert status == 0, err
-        shares.append(runner.share(words(out), fixture))
-    runner.whole(n, shares, TESTS)
+        shares.append(nextest.share(words(out)))
+    ran = sorted(test for share in shares for test in share)
+    assert ran == TESTS
+    reports = shard.load(nextest.reports)
+    none: list[str] = []
+    assert none == shard.union(reports, {"test:suite": n})
+    for doc in reports:
+        assert doc["population"] == TESTS
+        assert doc["ran"] == shares[decoded.as_int(doc["shard"], "shard") - 1]
 
 
-def test_the_command_gains_the_partition(
-    runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+def test_nextest_is_handed_one_exact_filterset_per_test(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """`--partition slice:k/n`, after the repository's own arguments."""
-    runner.enter(monkeypatch, "1/2", {"STUB_TESTS": "\n".join(TESTS)})
-    status = shard_runner.main(["--", "cargo", "nextest", "run", "-p", "x"])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    want: list[str] = [
+    """Its share by stored time, each test by `-E`, no `--partition`.
+
+    `beta::it t_four` took most of the time: alone on shard 1.
+    """
+    times = tmp_path / "shard-times.json"
+    stored: dict[str, dict[str, float]] = {
+        "test:suite": dict.fromkeys(TESTS, 0.1) | {"beta::it t_four": 9.0}
+    }
+    times.write_text(json.dumps(stored))
+    nextest.enter(monkeypatch, "2/2")
+    monkeypatch.setenv(shard.TIMES, str(times))
+    handed = shard_runner.share(["cargo", "nextest", "run", "--workspace"], 2, 2)
+    config = shard.recording("nextest", ".nextest.toml")
+    assert config is not None
+    want = [
         "cargo",
         "nextest",
         "run",
-        "-p",
-        "x",
-        "--partition",
-        "slice:1/2",
+        "--workspace",
+        "--tool-config-file",
+        f"org:{config}",
+        "--profile",
+        "org",
+        "-E",
+        "binary_id(=alpha) & test(=tests::t_one)",
+        "-E",
+        "binary_id(=alpha) & test(=tests::t_two)",
+        "-E",
+        "binary_id(=beta) & test(=tests::t_one)",
+        "-E",
+        "binary_id(=beta::it) & test(=t_three)",
     ]
-    assert want == words(out)
+    assert want == handed.command
+    assert nextest.share(handed.command) == [u for u in TESTS if u != "beta::it t_four"]
+
+
+def test_nextests_junit_report_times_each_test_it_ran(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The profile's report, beside the shard's, names its share's tests."""
+    nextest.enter(monkeypatch, "1/2")
+    handed = shard_runner.share(["cargo", "nextest", "run", "--workspace"], 1, 2)
+    ran = nextest.share(handed.command)
+    report = shard.recording("nextest", ".nextest.xml")
+    assert report is not None
+    assert sorted(shard_times.nextest_report(report.read_bytes())) == ran
+
+
+def test_nextest_records_nothing_where_the_row_does_not(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No reports directory: the filtersets alone, no profile."""
+    nextest.enter(monkeypatch, "1/5")
+    monkeypatch.delenv(shard.REPORTS)
+    handed = shard_runner.share(["cargo", "nextest", "run", "-p", "alpha"], 1, 5)
+    want = ["cargo", "nextest", "run", "-p", "alpha"]
+    want += ["-E", "binary_id(=alpha) & test(=tests::t_one)"]
+    assert want == handed.command
 
 
 def test_a_shard_dealt_nothing_runs_true(
-    runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two tests on three shards: the third runs `true`, never exit 4."""
-    runner.enter(monkeypatch, "3/3", {"STUB_TESTS": "\n".join(TESTS[:2])})
-    status = shard_runner.main(["--", "cargo", "nextest", "run"])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert words(out) == TRUE
+    nextest.enter(monkeypatch, "3/3")
+    handed = shard_runner.share(["cargo", "nextest", "run", "-p", "alpha"], 3, 3)
+    assert handed.command == TRUE
 
 
 PACKAGES = [
@@ -472,6 +643,7 @@ def test_options_stay_and_paths_become_files(
     ])
     out, err = capfd.readouterr()
     assert status == 0, err
+    report = shard.recording("pytest", ".pytest.xml")
     want: list[str] = [
         "python3",
         "-m",
@@ -479,6 +651,7 @@ def test_options_stay_and_paths_become_files(
         "-c",
         "cfg.toml",
         "--durations=10",
+        *("--junitxml", str(report), "-o", "junit_family=xunit1"),
         "tests/sub/test_c.py",
         "tests/test_b.py",
     ]
@@ -503,6 +676,121 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
         *("--rootdir", str(runner.base)),
         *("-o", f"pythonpath={ROOT}"),
     ]
+
+
+def test_pytest_records_nothing_where_the_row_does_not(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No reports directory: the share alone, no JUnit report."""
+    runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(TEST_FILES)})
+    monkeypatch.delenv(shard.REPORTS)
+    handed = shard_runner.share(["pytest", "tests"], 1, 2)
+    assert handed.command == ["pytest", "tests/sub/test_c.py", "tests/test_b.py"]
+
+
+# Each adapter's share is the timed deal's (#2664): `tests/test_d.py`
+# and `example.com/m/c` took most of the time, so each sits alone on
+# shard 1, where a count deal would have put another beside it.
+STORED = {
+    "test:suite": {
+        "tests/test_d.py": 9.0,
+        "tests/test_a.py": 1.0,
+        "tests/test_b.py": 1.0,
+        "tests/sub/test_c.py": 1.0,
+        "example.com/m/c": 9.0,
+        "example.com/m/a": 1.0,
+        "example.com/m/b": 1.0,
+        "example.com/m/sub/d": 1.0,
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("command", "fixture", "first"),
+    [
+        pytest.param(
+            ["pytest", "tests"],
+            {"STUB_FILES": " ".join(TEST_FILES)},
+            ["pytest", "tests/test_d.py"],
+            id="pytest",
+        ),
+        pytest.param(
+            ["go", "test", "./..."],
+            {"STUB_PACKAGES": " ".join(PACKAGES)},
+            ["go", "test", "example.com/m/c"],
+            id="go",
+        ),
+    ],
+)
+def test_pytest_and_go_shares_are_the_timed_deals(
+    command: list[str],
+    fixture: dict[str, str],
+    first: list[str],
+    runner: Runner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The heaviest unit alone on shard 1, by the stored times."""
+    times = runner.base / "shard-times.json"
+    times.write_text(json.dumps(STORED))
+    runner.enter(monkeypatch, "1/2", fixture)
+    monkeypatch.delenv(shard.REPORTS)
+    monkeypatch.setenv(shard.TIMES, str(times))
+    assert shard_runner.share(command, 1, 2).command == first
+
+
+def test_go_test_names_where_its_reader_writes(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recording row hands `measured` the reader's file, beside its report."""
+    runner.enter(monkeypatch, "1/2", {"STUB_PACKAGES": " ".join(PACKAGES)})
+    handed = shard_runner.share(["go", "test", "./..."], 1, 2)
+    assert handed.reader == shard.recording("go test", ".go.json")
+    assert handed.env == {}
+
+
+def test_go_test_starts_no_reader_where_the_row_does_not_record(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No reports directory: no reader."""
+    runner.enter(monkeypatch, "1/2", {"STUB_PACKAGES": " ".join(PACKAGES)})
+    monkeypatch.delenv(shard.REPORTS)
+    assert shard_runner.share(["go", "test", "./..."], 1, 2).reader is None
+
+
+def test_vitests_run_carries_its_share_and_its_report_vitests_listing(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The share's file and the durations' named; `ran` is vitest's own.
+
+    The stand-in, given ORG_SHARD_SHARE, lists the share as the plugin
+    makes vitest do; the report's `ran` is that listing, not the deal.
+    """
+    listing = runner.base / "listing"
+    fixture = {"STUB_FILES": " ".join(FILES), "STUB_LISTED": str(listing)}
+    runner.enter(monkeypatch, "2/2", fixture)
+    handed = shard_runner.share(["vitest", "run"], 2, 2)
+    share = shard.recording("vitest", ".share.json")
+    durations = shard.recording("vitest", ".vitest.json")
+    assert handed.env == {
+        "ORG_SHARD_SHARE": str(share),
+        "ORG_SHARD_DURATIONS": str(durations),
+    }
+    assert share is not None
+    dealt = decoded.load_json(share.read_bytes())
+    assert dealt == shard.deal(sorted(FILES), 2, {})[1]
+    (report,) = shard.load(runner.reports)
+    assert report["ran"] == dealt
+    assert handed.command == ["vitest", "run", "--shard=2/2"]
+
+
+def test_vitest_records_nothing_where_the_row_does_not(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No reports directory: vitest's own slice, nothing named."""
+    runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(FILES)})
+    monkeypatch.delenv(shard.REPORTS)
+    handed = shard_runner.share(["vitest", "run"], 1, 2)
+    assert handed == shard_runner.Handed(["vitest", "run", "--shard=1/2"])
 
 
 def test_pytest_a_shard_dealt_nothing_runs_true(
@@ -663,6 +951,9 @@ class Handed(NamedTuple):
     lists: list[list[str]]
 
 
+# The xunit1 report a recording pytest row is handed; <report> is its file.
+JUNIT = ("--junitxml", "<report>", "-o", "junit_family=xunit1")
+
 # What each adapter lists, hands on and reports, for shard 1/2.
 REPORTED_ROWS = [
     pytest.param(
@@ -676,15 +967,6 @@ REPORTED_ROWS = [
             ],
         ),
         id="vitest",
-    ),
-    pytest.param(
-        ["cargo", "nextest", "run", "-p", "x"],
-        Handed(
-            ["cargo", "nextest", "run", "-p", "x", "--partition", "slice:1/2"],
-            ("nextest", "-p x"),
-            [["nextest", "list", "-p", "x", "--message-format", "json"]],
-        ),
-        id="nextest",
     ),
     pytest.param(
         ["go", "test", "-tags", "pg", "--tags=x", "-v", "./a", "./b"],
@@ -703,7 +985,11 @@ REPORTED_ROWS = [
     pytest.param(
         ["python3", "-m", "pytest"],
         Handed(
-            ["python3", "-m", "pytest", "tests/sub/test_c.py", "tests/test_b.py"],
+            [
+                *("python3", "-m", "pytest"),
+                *JUNIT,
+                *("tests/sub/test_c.py", "tests/test_b.py"),
+            ],
             ("pytest", ""),
             [],
         ),
@@ -712,7 +998,7 @@ REPORTED_ROWS = [
     pytest.param(
         ["pytest", "-k", "x", "tests/test_a.py", "tests/test_b.py"],
         Handed(
-            ["pytest", "-k", "x", "tests/test_a.py"],
+            ["pytest", "-k", "x", *JUNIT, "tests/test_a.py"],
             ("pytest", "tests/test_a.py tests/test_b.py"),
             [],
         ),
@@ -736,7 +1022,6 @@ def test_each_adapter_reports_its_runner_and_scope(
         "1/2",
         {
             "STUB_FILES": " ".join(FILES if command[0] == "vitest" else TEST_FILES),
-            "STUB_TESTS": "\n".join(TESTS),
             "STUB_PACKAGES": "example.com/m/a example.com/m/b",
             "STUB_LISTED": str(listing),
         },
@@ -744,7 +1029,8 @@ def test_each_adapter_reports_its_runner_and_scope(
     status = shard_runner.main(["--", *command])
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert handed.share == words(out)
+    report = str(shard.recording("pytest", ".pytest.xml"))
+    assert [report if w == "<report>" else w for w in handed.share] == words(out)
     (got,) = shard.load(runner.reports)
     assert (got["runner"], got["scope"]) == handed.report
     if handed.lists:

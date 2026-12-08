@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "status": "passed",
+  "started_at": "2026-12-07T22:57:36.530811Z",
+  "ended_at": "2026-12-07T22:57:37.258062Z",
+  "duration_ms": 727,
+  "tasks": [
+    {
+      "name": "lint:toml",
+      "args": [],
+      "status": "passed",
+      "exit_code": 0,
+      "duration_ms": 242,
+      "started_at": "2026-12-07T22:57:36.618275Z",
+      "ended_at": "2026-12-07T22:57:36.860811Z"
+    },
+    {
+      "name": "lint:task-shell",
+      "args": [],
+      "status": "passed",
+      "exit_code": 0,
+      "duration_ms": 233,
+      "started_at": "2026-12-07T22:57:36.618714Z",
+      "ended_at": "2026-12-07T22:57:36.851972Z"
+    },
+    {
+      "name": "lint:go",
+      "args": [],
+      "status": "passed",
+      "exit_code": 0,
+      "duration_ms": 638,
+      "started_at": "2026-12-07T22:57:36.619357Z",
+      "ended_at": "2026-12-07T22:57:37.257695Z"
+    }
+  ]
+}

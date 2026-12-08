@@ -600,6 +600,16 @@ python = "3.15.2"
 # in a consumer (docs/tooling-verdicts.md); the task's file list is held
 # by planted rows (tests/test_machete.py, #2008).
 "github:bnjbvr/cargo-machete" = "v0.10.1"
+# The Rust test runner (#2666): a process per test, one pool across
+# every binary, exact filtersets and a JUnit report, so a Rust test
+# task can be sharded and each shard dealt by measured time (#2664).
+# `cargo test` runs one binary at a time and cannot take a share. Not
+# in the aqua registry ("no aqua-registry found for nextest-rs/nextest"),
+# and its tags carry the `cargo-nextest-` prefix, which Renovate reads
+# only through `github:` with `version_prefix` (#2491). It runs no
+# doctests: a repository runs those as a task of its own
+# (docs/tooling-verdicts.md).
+"github:nextest-rs/nextest" = { version = "0.9.152", version_prefix = "cargo-nextest-" }
 # Dockerfile lint (#403): every hadolint rule at maximum reach —
 # --failure-threshold style fails on ALL severities including style,
 # and RUN lines get shellcheck via hadolint itself. Overlap with trivy
