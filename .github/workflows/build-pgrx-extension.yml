@@ -17,8 +17,9 @@
 #   exceeds the mapping's floor, so a dependency dragging in a newer
 #   symbol fails the release instead of failing at dlopen on Debian 12.
 #
-# rust and cargo-pgrx are CALLER BUILD INPUTS, pinned in the caller's own
-# mise config. No cache of any kind: everything downstream is signed.
+# rust, cargo-pgrx and cargo-auditable are CALLER BUILD INPUTS, pinned
+# in the caller's own mise config. No cache of any kind: everything
+# downstream is signed.
 ---
 name: build-pgrx-extension
 
@@ -136,6 +137,11 @@ jobs:
     permissions:
       contents: read
     env:
+      # The list is the whole install: no `mise run` installs the rest
+      # (task auto-install is on by default; #1412).
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
       PG: ${{ matrix.pg }}
       ARCH: ${{ matrix.arch }}
       BUILD_IMAGE: ${{ matrix.build }}
@@ -152,6 +158,31 @@ jobs:
         # Before the base check, which writes through the canon's one
         # writer of workflow commands (#1660).
         uses: $/.github/actions/canon
+
+      - name: Read the caller's pinned build inputs
+        # The caller's config decides the versions; the canon decides
+        # which tools (#1333). One reader, belt/release/caller_pins.py.
+        # cargo-auditable is installed here, by mise from the caller's
+        # own pin and lock, and mounted into the build container: one
+        # pin, one installer, the bytes every other class takes (#2710).
+        id: pins
+        run: |
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+            --input-of "the pgrx-extension class" \
+            cargo-auditable >> "${GITHUB_OUTPUT}"
+      - name: Install mise and the caller's pinned cargo-auditable
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          # mise itself is a build input and floats without this pin
+          # (#117: nothing unpinned on an attested path, the installer
+          # included).
+          version: 2026.12.2
+          # No tool cache anywhere downstream of a signature.
+          cache: false
+          # Only what this job's steps call (#1333): the release path is
+          # uncached, so every tool in scope is paid for on every run.
+          # tests/release/test_job_installs.py holds the list to the calls.
+          install_args: ${{ steps.pins.outputs.install }}
 
       - name: Verify the base images are org-approved
         # Verify-before-instantiation (#117): the digest pin says which
@@ -191,18 +222,18 @@ jobs:
             org_notice "approved base: ${ref}"
           done
       - name: Resolve the caller's build-input pins
-        # rust, cargo-pgrx and cargo-auditable come from the caller's mise
-        # config, like every build input, read by the canon's one reader
-        # of a caller's pins (#1333) under whichever backend key pins
-        # them. The belt's Python, which the canon action installed
-        # (#1543); the build itself happens inside the container. A list
-        # of rust versions yields the first, the one mise puts on PATH
-        # (.github#445).
+        # rust and cargo-pgrx come from the caller's mise config, like
+        # every build input, read by the canon's one reader of a
+        # caller's pins (#1333) by their exact keys: the container hands
+        # each value to an installer other than mise, so the key must
+        # say what kind of value it is (#2710). The belt's Python, which
+        # the canon action installed (#1543); the build itself happens
+        # inside the container. A list of rust versions yields the
+        # first, the one mise puts on PATH (.github#445).
         run: |
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins env \
             --input-of "the pgrx-extension class" \
-            RUST_VERSION=rust PGRX_VERSION=cargo-pgrx \
-            AUDITABLE_VERSION=cargo-auditable >> "${GITHUB_ENV}"
+            RUST_VERSION=rust PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"
       - name: Refuse a tag whose version disagrees with the manifests
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
@@ -226,9 +257,10 @@ jobs:
         # the image's own server and sets the PostgreSQL floor (#1157,
         # #1274), then becomes postgres for build.sh — the suite, the
         # package, the debug split (debug-split.sh) and the floor block
-        # (floor.sh, floor.sql.in). Source mounted read-only and copied
-        # inside: the container must not write into the checkout, and
-        # target/ never enters it.
+        # (floor.sh, floor.sql.in). The cargo-auditable mise installed
+        # above is mounted read-only on the container's PATH. Source
+        # mounted read-only and copied inside: the container must not
+        # write into the checkout, and target/ never enters it.
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}

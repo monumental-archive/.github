@@ -105,10 +105,13 @@ def pins() -> dict[str, str]:
     """Read rust and cargo-pgrx from the caller's own mise config (#1333).
 
     rust and cargo-pgrx are caller build inputs, read by the canon's one
-    reader of a caller's pins: under whichever backend key pins them,
-    and for a LIST of rust versions (a repo that fuzzes declares a
-    nightly beside the stable one, .github#445) the first entry, the one
-    mise puts on PATH and this build must use.
+    reader of a caller's pins by their exact keys, `rust` and
+    `cargo:cargo-pgrx`, as the build leg reads them (#2710): the
+    container hands the value to `cargo install --version`, which takes
+    a crate version and nothing else. For a LIST of rust versions (a
+    repo that fuzzes declares a nightly beside the stable one,
+    .github#445) the first entry, the one mise puts on PATH and this
+    build must use.
 
     Returns:
         The build containers' RUST_VERSION and PGRX_VERSION.
@@ -119,7 +122,7 @@ def pins() -> dict[str, str]:
 
     """
     try:
-        read = caller_pins.read_pins(Path.cwd(), ["rust", "cargo-pgrx"], [], INPUT_OF)
+        read = caller_pins.read_keys(Path.cwd(), ["rust", "cargo:cargo-pgrx"], INPUT_OF)
     except caller_pins.RefusalError as refusal:
         for line in str(refusal).splitlines():
             findings.finding("", line, annotate=True)
@@ -127,10 +130,7 @@ def pins() -> dict[str, str]:
             "rust and cargo:cargo-pgrx must be pinned in this repository's mise config"
         )
         raise findings.RefusedError(msg) from refusal
-    return {
-        "RUST_VERSION": read["rust"][1][0],
-        "PGRX_VERSION": read["cargo-pgrx"][1][0],
-    }
+    return {"RUST_VERSION": read["rust"], "PGRX_VERSION": read["cargo:cargo-pgrx"]}
 
 
 def major(row: tuple[str, str]) -> int:

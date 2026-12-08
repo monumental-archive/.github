@@ -417,59 +417,96 @@ def test_two_keys_are_refused_even_when_optional(
     )
 
 
-# The versions alone, for a build that installs in its own container.
+# The versions alone, for a build that installs in its own container,
+# each read by its exact key (#2710).
 ENV_CONFIG = (
     "[tools]\nrust = [\n"
     '  { version = "1.99.1", components = "clippy" },\n'
     '  { version = "nightly-2026-07-20" },\n]\n'
     '"cargo:cargo-pgrx" = "0.19.3"\n'
-    '"github:rust-secure-code/cargo-auditable" = "0.7.7"\n'
+)
+PGRX_ENV = [
+    "env",
+    "--input-of",
+    "the pgrx-extension class",
+    "RUST_VERSION=rust",
+    "PGRX_VERSION=cargo:cargo-pgrx",
+]
+PGRX_MISSING = (
+    "::error::caller-pins: cargo:cargo-pgrx missing — pin cargo:cargo-pgrx"
+    " in this repository's mise config; it is a build input of the"
+    " pgrx-extension class\n"
 )
 
 
-def test_each_variable_gets_its_tool_version(
+def test_each_variable_gets_its_keys_version(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
-    """The pgrx build's three inputs, from either backend key."""
+    """The pgrx build's two inputs, each its own key's. Red on main."""
     repo(ENV_CONFIG)
-    status = caller_pins.main([
-        "env",
-        "--input-of",
-        "the pgrx-extension class",
-        "RUST_VERSION=rust",
-        "PGRX_VERSION=cargo-pgrx",
-        "AUDITABLE_VERSION=cargo-auditable",
-    ])
+    status = caller_pins.main(PGRX_ENV)
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
-        "RUST_VERSION=1.99.1\nPGRX_VERSION=0.19.3\nAUDITABLE_VERSION=0.7.7\n",
+        "RUST_VERSION=1.99.1\nPGRX_VERSION=0.19.3\n",
         "",
     )
 
 
-def test_a_missing_pin_is_refused_with_the_class(
+def test_the_tool_under_another_key_is_refused(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
-    """The same refusal, naming the class the input belongs to."""
-    repo('[tools]\nrust = "1.99.1"\n')
-    status = caller_pins.main([
-        "env",
-        "--input-of",
-        "the pgrx-extension class",
-        "RUST_VERSION=rust",
-        "PGRX_VERSION=cargo-pgrx",
-    ])
+    """A `github:` pin is a release tag, never handed off as a crate version."""
+    repo(
+        '[tools]\nrust = "1.99.1"\n'
+        '"github:pgcentralfoundation/cargo-pgrx" = "v0.20.1"\n'
+    )
+    status = caller_pins.main(PGRX_ENV)
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (1, "", PGRX_MISSING)
+
+
+def test_a_key_pinned_at_no_version_is_refused(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The key is there and pins nothing: the same refusal."""
+    repo('[tools]\nrust = "1.99.1"\n"cargo:cargo-pgrx" = []\n')
+    status = caller_pins.main(PGRX_ENV)
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (1, "", PGRX_MISSING)
+
+
+def test_every_missing_key_is_named(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Each key the config lacks, in the order named, under the class."""
+    repo('[tools]\n"github:rust-secure-code/cargo-auditable" = "v0.7.8"\n')
+    status = caller_pins.main(PGRX_ENV)
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
         "",
         (
-            "::error::caller-pins: cargo-pgrx missing — pin cargo-pgrx in"
-            " this"
+            "::error::caller-pins: rust missing — pin rust in this"
             " repository's mise config; it is a build input of the"
-            " pgrx-extension class\n"
+            " pgrx-extension class\n" + PGRX_MISSING
         ),
+    )
+
+
+def test_env_with_no_config_names_its_keys(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No config: the keys asked for, named in the one refusal."""
+    repo(None)
+    status = caller_pins.main(PGRX_ENV)
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        "::error::caller-pins: no mise config in this repository (mise.toml,"
+        " .mise.toml, mise/config.toml), so rust, cargo:cargo-pgrx cannot be"
+        " read; pin them in this repository's mise config: they are build"
+        " inputs of the pgrx-extension class\n"
     )
 
 
@@ -503,7 +540,7 @@ def test_a_missing_pin_is_refused_with_the_class(
         *(
             pytest.param(
                 ["env", "--input-of", INPUT_OF, pair],
-                "belt caller-pins: error: env takes VAR=TOOL pairs",
+                "belt caller-pins: error: env takes VAR=KEY pairs",
                 id=f"env {pair}",
             )
             for pair in ("rust", "=rust", "RUST_VERSION=")

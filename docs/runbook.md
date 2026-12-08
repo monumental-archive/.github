@@ -52,7 +52,7 @@ written for two moments: wiring a repository in, and a release going wrong.
    | `go-binary` | `go-targets`, `go-smoke-test` | `go` |
    | `oci-image` | `dockerfile`, `context`, `smoke-test`, and `binary-crate` **or** `prepare` | `rust`, `cargo-auditable` when either is declared |
    | `wasm-npm` | `crate-dir`, `npm-scope` | `rust`, `aqua:rustwasm/wasm-pack`, `node` |
-   | `pgrx-extension` | `extension-crate-dir`, `pg-majors`, `extension-smoke-test` | `rust`, `cargo:cargo-pgrx` (must equal the pgrx crate dep) |
+   | `pgrx-extension` | `extension-crate-dir`, `pg-majors`, `extension-smoke-test` | `rust`, `cargo:cargo-pgrx` (must equal the pgrx crate dep, under that key), `cargo-auditable` |
    | `source-archive` | none — the artifact is the tagged tree itself | — |
 
    The oci-image row is the one to read twice: the class compiles

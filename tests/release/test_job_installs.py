@@ -106,6 +106,10 @@ IN_SCOPE = [
     # The base check ahead of the build legs (#1377): stele alone.
     ("build-oci-image.yml", "bases"),
     ("build-oci-image.yml", "build"),
+    # The build legs install cargo-auditable and mount it into the
+    # container (#2710); rust and cargo-pgrx are read for it by
+    # `caller-pins env`, a span `code()` leaves out.
+    ("build-pgrx-extension.yml", "build"),
     ("build-pgrx-extension.yml", "collect"),
     ("build-pgrx-images.yml", "collect"),
     ("build-pgrx-images.yml", "image"),
@@ -576,12 +580,28 @@ def quoted(word: object) -> bool:
     )
 
 
-def printed(node: dict[str, object]) -> list[object]:
-    """Name the words of one node the shell prints and never runs.
+def env_keys(args: list[object]) -> list[object]:
+    """Name the words a `caller-pins env` call reads for a container.
 
     Returns:
-        A print's arguments, an assignment's all-quoted value, an
-        unset expansion's message; none for any other node.
+        Every word after `caller-pins env`; none for any other call.
+
+    """
+    heads = [literal(a) for a in args]
+    for at in range(len(heads) - 1):
+        if heads[at : at + 2] == ["caller-pins", "env"]:
+            return args[at + 2 :]
+    return []
+
+
+def printed(node: dict[str, object]) -> list[object]:
+    """Name the words of one node the shell prints or reads and never runs.
+
+    Returns:
+        A print's arguments, the keys a `caller-pins env` call reads
+        for a build that installs in its own container (#2710), an
+        assignment's all-quoted value, an unset expansion's message;
+        none for any other node.
 
     """
     kind = node.get("Type")
@@ -590,6 +610,8 @@ def printed(node: dict[str, object]) -> list[object]:
         args = node.get("Args")
         if decoded.is_array(args) and args and literal(args[0]) in PRINTS:
             words += args[1:]
+        if decoded.is_array(args):
+            words += env_keys(args)
     assigns = node.get("Assigns") if kind == "CallExpr" else None
     if kind == "DeclClause":
         assigns = node.get("Args")
@@ -1043,6 +1065,23 @@ def test_a_new_indirect_call_is_named(env: support.Env) -> None:
         "attach-release.yml attach: calls aqua:google/osv-scanner and does"
         " not install it"
     ) == uninstalled("attach-release.yml", "attach", job, env=env)
+
+
+def test_a_tool_named_only_in_caller_pins_env_is_not_a_call(
+    env: support.Env,
+) -> None:
+    """A key `caller-pins env` reads is installed in a container, not here."""
+    job = appended(
+        load("attach-release.yml")["attach"],
+        {
+            "name": "Planted",
+            "run": (
+                '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins env \\\n'
+                '  --input-of "x" PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"\n'
+            ),
+        },
+    )
+    assert strings() == uninstalled("attach-release.yml", "attach", job, env=env)
 
 
 def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
@@ -1726,6 +1765,15 @@ def test_each_span_is_blanked_or_kept(env: support.Env) -> None:
         ("cat <<EOF\nlefthook\nEOF", "cat <<EOF\nlefthook\nEOF"),
         # Every newline a span holds is kept.
         ('echo "a\nb" x', "echo   \n    "),
+        # The keys a `caller-pins env` call reads go; the call stays.
+        (
+            "belt caller-pins env --input-of x A=cargo:cargo-pgrx > f",
+            "belt caller-pins env"
+            + " " * len(" --input-of x A=cargo:cargo-pgrx")
+            + " > f",
+        ),
+        # `env` elsewhere in a call is not the mode.
+        ("caller-pins install env cargo-pgrx", "caller-pins install env cargo-pgrx"),
     ]
     for text, want in rows:
         assert want == code(text, env=env)

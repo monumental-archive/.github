@@ -9,7 +9,6 @@ set -euo pipefail
 : "${CRATE_DIR:?}"
 : "${RUST_VERSION:?}"
 : "${PGRX_VERSION:?}"
-: "${AUDITABLE_VERSION:?}"
 : "${FLOOR_XY:?}"
 : "${FLOOR_NUM:?}"
 export HOME=/var/lib/postgresql
@@ -22,11 +21,12 @@ chmod +x /tmp/rustup-init
 # shellcheck source=/dev/null  # written by rustup-init just above
 . "${HOME}/.cargo/env"
 cargo install cargo-pgrx --version "${PGRX_VERSION}" --locked
-cargo install cargo-auditable --version "${AUDITABLE_VERSION}" --locked
-# cargo-pgrx owns the cargo invocation, so cargo-auditable goes in
-# through its documented wrapper mechanism (REPLACING_CARGO.md): a cargo
-# shim first on PATH that delegates to the real cargo with the auditable
-# subcommand. Every binary pgrx builds then carries its dependency tree
+# cargo-auditable is the caller's pinned binary, installed by mise on
+# the runner and mounted at /usr/local/bin (build-in-container.sh,
+# #2710). cargo-pgrx owns the cargo invocation, so cargo-auditable goes
+# in through its documented wrapper mechanism (REPLACING_CARGO.md): a
+# cargo shim first on PATH that delegates to the real cargo with the
+# auditable subcommand. Every binary pgrx builds then carries its dependency tree
 # in the .dep-v0 linker section, which the split keeps and asserts.
 real_cargo=$(command -v cargo)
 mkdir -p "${HOME}/cargo-shim"
