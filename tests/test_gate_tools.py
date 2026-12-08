@@ -12,12 +12,12 @@ condition narrower than the guard. The reading follows
 tools their steps call.
 
 A call is a tool's command at command position (line start, after a
-separator, behind `xargs`), with quoted literals blanked so a message
-naming a tool is not a call; a Python helper calls what
-belt/python_runs.py reads it to call (#2037: a literal lookup or argv
-head), what any belt module it imports does, and what a belt script it
-hands `belt_scripts.script()` calls (#1911); any Python helper calls
-python3.
+separator, behind `xargs` or the belt's `measured`), with quoted
+literals blanked so a message naming a tool is not a call; a Python
+helper calls what belt/python_runs.py reads it to call (#2037: a
+literal lookup or argv head), what any belt module it imports does,
+and what a belt script it hands `belt_scripts.script()` calls (#1911);
+any Python helper calls python3.
 
 A GUARD is what a task tests before its first "skipped" exit: the
 pathspecs it hands `org_tracked` (mise/tracked.sh, #1986) or a `git
@@ -63,6 +63,12 @@ CANON = support.CANON
 # the command's own name, which the launcher sets (findings.task_name,
 # #1934).
 STEP = "gate-tools"
+# A Rust repository's `test`, in the form CONTRIBUTING.md mandates
+# ("Coverage comes from the one test run").
+MEASURED_NEXTEST = (
+    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+    " measured cargo nextest run --workspace"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -795,10 +801,11 @@ def test_an_uncalled_function_is_dropped_and_a_nested_one_kept() -> None:
         ("cargo deny check bans", "cargo-deny"),
         ("out=$(jq -r .x f)", "jq"),
         ("FOO=1 stele verify", "stele"),
+        (MEASURED_NEXTEST, "cargo-nextest"),
     ],
 )
 def test_xargs_and_cargo_subcommands_are_calls(text: str, cmd: str) -> None:
-    """`xargs -0 tool` and `cargo deny` are calls."""
+    """`xargs -0 tool`, `cargo deny` and a `measured` command are calls."""
     assert first_call(REAL, expand(REAL, text, set()), [cmd]) == 0
 
 
@@ -1130,6 +1137,19 @@ def test_a_caller_task_brings_a_belt_tool(env: support.Env) -> None:
     assert "aqua:hadolint/hadolint" in install(git_tree(tree, env=env))
     tree["scripts/t.sh"] = "#!/bin/sh\necho hadolint\n"
     assert "aqua:hadolint/hadolint" not in install(git_tree(tree, env=env))
+
+
+def test_a_measured_test_brings_nextest(env: support.Env) -> None:
+    """The mandated `measured cargo nextest run` installs nextest (#2717)."""
+    tree = {
+        **WORKFLOW,
+        "Cargo.toml": "[workspace]\n",
+        "mise.toml": '[tasks.test]\nfile = "mise-tasks/test"\n',
+        "mise-tasks/test": f"#!/usr/bin/env bash\n{MEASURED_NEXTEST}\n",
+    }
+    assert "github:nextest-rs/nextest" in install(git_tree(tree, env=env))
+    tree["mise-tasks/test"] = f"#!/usr/bin/env bash\necho '{MEASURED_NEXTEST}'\n"
+    assert "github:nextest-rs/nextest" not in install(git_tree(tree, env=env))
 
 
 def test_a_caller_pin_is_never_disabled(env: support.Env) -> None:
