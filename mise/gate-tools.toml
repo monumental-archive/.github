@@ -77,7 +77,7 @@ tasks = [
   "lint:workflow-shell",
 ]
 
-[tools.rumdl]
+[tools."aqua:rvben/rumdl"]
 # lint:markdown tests for markdown in an if/else, after its call site.
 tasks = ["lint:markdown", "lint:scaffold-assembly"]
 

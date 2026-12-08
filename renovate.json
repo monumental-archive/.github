@@ -9,12 +9,6 @@
       "enabled": false
     },
     {
-      "description": "rumdl tags its releases `vX.Y.Z` and the belt pin is bare. Without this, Renovate writes the raw tag into the pin (`rumdl = \"v0.2.53\"`, PR #470). The mise.lock refresh is Renovate running `mise lock` in its own container — measured on #567, where the belt's ORG_BELT_DIR template crashed it (#569); a bump that arrives lockless fails MISE_LOCKED on a version the lock has never heard of.",
-      "matchManagers": ["mise"],
-      "matchDepNames": ["rumdl"],
-      "extractVersion": "^v(?<version>.+)$"
-    },
-    {
       "description": "In the canon the belt IS the released artifact, so a mise pin is a change to shipped bytes and mints `fix` (#668), and so is a pin of the belt's pytest environment (`mise/pytest/pyproject.toml`, read by the pep621 manager, #2498). The org preset answers `chore` here because #558's per-manager proxy was evaluated once, org-wide, for repos whose released artifacts contain no belt tools — correct there, wrong in the one repo that ships the belt. Measured 2026-08-21: trivy 0.74.0, ruff 0.16.3 and mise 2026.8.10 sat merged on main behind a v1.51.0 tag every consumer's gate still pinned, all `chore`, nothing derived — a vulnerability scanner going stale in every gate in the org. Repo config resolves after the preset, so this overrides the top-level `chore` for those two managers alone; the scope stays the preset's, giving `fix(deps):`, two columns NARROWER than `chore(deps):`. `github:monumental-archive/stele` is a mise pin and takes `fix` with the rest — the release engine is belt bytes, and no canon release moves it, so there is no loop to guard.",
       "matchManagers": ["mise", "pep621"],
       "semanticCommitType": "fix"
