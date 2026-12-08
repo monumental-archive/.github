@@ -715,6 +715,7 @@ def test_a_local_run_says_where_it_staged(
     assert not (search_case.tmp / "summary.md").exists()
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize("task", ["audit:fuzz", "audit:go-fuzz"])
 def test_a_summary_that_cannot_be_written_is_red(
     task: str, search_case: SearchCase
@@ -1528,6 +1529,7 @@ def test_an_unknown_rust_target_is_red_naming_it(search_case: SearchCase) -> Non
     assert search_case.searched() == []
 
 
+@pytest.mark.belt_child
 def test_a_rust_target_with_no_fuzz_crate_is_red_naming_it(
     search_case: SearchCase,
 ) -> None:
@@ -1547,6 +1549,7 @@ def test_a_rust_target_with_no_fuzz_crate_is_red_naming_it(
     assert said in ran.stderr
 
 
+@pytest.mark.belt_child
 def test_a_tree_with_nothing_to_fuzz_is_skipped(search_case: SearchCase) -> None:
     """No fuzz/, no go.mod: each task says it skipped, green, before the belt."""
     search_case.write("README.md", "x\n")
@@ -1575,6 +1578,7 @@ def test_a_go_tree_with_no_fuzz_target_is_skipped(search_case: SearchCase) -> No
     )
 
 
+@pytest.mark.belt_child
 def test_a_go_target_with_no_go_mod_is_red_naming_it(search_case: SearchCase) -> None:
     """A named Go target on a tree with no go.mod is red, not skipped."""
     search_case.env["FUZZ_TARGET"] = "FuzzLoad"

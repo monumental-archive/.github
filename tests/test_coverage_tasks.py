@@ -29,7 +29,9 @@ import sys
 import tempfile
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TypedDict, Unpack
+from typing import NamedTuple, TypedDict, Unpack
+
+import pytest
 
 from belt import (
     coverage_adopt,
@@ -41,9 +43,6 @@ from belt import (
     workflow_yaml,
 )
 from tests import support
-
-if TYPE_CHECKING:
-    import pytest
 
 CANON = support.CANON
 BELT = CANON / "mise"
@@ -712,6 +711,7 @@ def test_python_only_tree_measures_and_holds(
     assert "suite ran" not in done.stderr
 
 
+@pytest.mark.belt_child
 def test_python_run_outside_measured_reports_no_figure(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -780,6 +780,7 @@ def test_statements_below_the_floor_red_by_name(
     )
 
 
+@pytest.mark.belt_child
 def test_no_floor_skips_clean(env: support.Env, task_run: support.TaskRunner) -> None:
     """A repository that tracks Python but adopted no floor owes nothing."""
     done, _ = run_in_tree("coverage:check", floor=False, env=env, task_run=task_run)
@@ -788,6 +789,7 @@ def test_no_floor_skips_clean(env: support.Env, task_run: support.TaskRunner) ->
     assert "suite ran" not in done.stderr
 
 
+@pytest.mark.belt_child
 def test_python_without_a_test_task_is_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -968,6 +970,7 @@ def test_adopt_derives_each_python_leg_from_its_own_figure(
     assert (tree / ".coverage-floor").is_file()
 
 
+@pytest.mark.belt_child
 def test_adopt_without_a_measurable_language_measures_nothing(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -1109,6 +1112,7 @@ def test_unset_writes_a_scratch_directory_and_removes_it(
     assert not scratch.exists(), scratch
 
 
+@pytest.mark.belt_child
 def test_a_run_that_wrote_no_report_is_refused(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -1131,6 +1135,7 @@ def test_a_run_that_wrote_no_report_is_refused(
     assert "upload " not in done.stdout
 
 
+@pytest.mark.belt_child
 def test_no_floor_lists_nothing(env: support.Env, task_run: support.TaskRunner) -> None:
     """No floor: skipped, and no upload line for the badge to read."""
     done, _ = run_in_tree("coverage:check", floor=False, env=env, task_run=task_run)
@@ -1319,6 +1324,7 @@ def run_python_leg(
 # not a stub: what they hold is coverage's own reading of the child.
 
 
+@pytest.mark.belt_child
 def test_a_child_run_from_a_subdirectory_is_red_by_name(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
@@ -1332,6 +1338,7 @@ def test_a_child_run_from_a_subdirectory_is_red_by_name(
     assert not wrote
 
 
+@pytest.mark.belt_child
 def test_the_same_child_from_the_root_renders_the_report(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
@@ -1344,6 +1351,7 @@ def test_the_same_child_from_the_root_renders_the_report(
     assert wrote
 
 
+@pytest.mark.belt_child
 def test_no_test_task_measures_go_test_itself_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -1361,6 +1369,7 @@ def test_no_test_task_measures_go_test_itself_by_name(
     assert "coverage:check: go leg holds its floor 80.0 (93.0%)" in done.stdout
 
 
+@pytest.mark.belt_child
 def test_a_run_with_no_counters_is_refused_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

@@ -15,6 +15,8 @@ import pytest
 
 from belt.testing.typed_pytest import fixture
 
+pytestmark = pytest.mark.belt_child
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path

@@ -199,6 +199,7 @@ def planted(
     return Planted(tmp_path, request, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_the_task_skips_off_the_canon(planted: Planted) -> None:
     """No tracked identity: the task says it skipped, stele never runs."""
     done = planted.task()
@@ -207,6 +208,7 @@ def test_the_task_skips_off_the_canon(planted: Planted) -> None:
     assert planted.logged() == []
 
 
+@pytest.mark.belt_child
 def test_the_task_asserts_the_evidence(planted: Planted) -> None:
     """The canon with both policies: the task's file calls stele, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
@@ -217,6 +219,7 @@ def test_the_task_asserts_the_evidence(planted: Planted) -> None:
     assert planted.logged() == ["\t".join(EVIDENCE)]
 
 
+@pytest.mark.belt_child
 def test_the_task_asserts_the_blast_radius(planted: Planted) -> None:
     """audit:blast-radius' file: the policy and the VEX directory, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT, "security/vex/one.json")
@@ -227,6 +230,7 @@ def test_the_task_asserts_the_blast_radius(planted: Planted) -> None:
     assert planted.logged() == ["\t".join([*call, "--vex", "security/vex"])]
 
 
+@pytest.mark.belt_child
 def test_the_blast_radius_reds_on_no_vex(planted: Planted) -> None:
     """audit:blast-radius' file with no VEX tracked: red, stele never runs."""
     planted.plant(canon_assert.IDENTITY, ASSERT)
@@ -251,6 +255,7 @@ GRANTS = [
 ]
 
 
+@pytest.mark.belt_child
 def test_the_task_asserts_the_grants(planted: Planted) -> None:
     """audit:caller-permissions' file: the policy and the tree, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT)
@@ -260,6 +265,7 @@ def test_the_task_asserts_the_grants(planted: Planted) -> None:
     assert planted.logged() == ["\t".join(GRANTS)]
 
 
+@pytest.mark.belt_child
 def test_a_short_grant_names_the_fix(planted: Planted) -> None:
     """audit:caller-permissions' file on a FAIL: stele's, then the fix."""
     planted.plant(canon_assert.IDENTITY, ASSERT)
@@ -281,6 +287,7 @@ def test_a_short_grant_names_the_fix(planted: Planted) -> None:
 TAGS = "audit:release-tags"
 
 
+@pytest.mark.belt_child
 def test_the_task_asserts_the_tags(planted: Planted) -> None:
     """audit:release-tags' file: the policy alone, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT)
@@ -291,6 +298,7 @@ def test_the_task_asserts_the_tags(planted: Planted) -> None:
     assert planted.logged() == ["\t".join(call)]
 
 
+@pytest.mark.belt_child
 def test_the_tags_red_on_no_policy(planted: Planted) -> None:
     """audit:release-tags' file with no policy tracked: red, stele never runs."""
     planted.plant(canon_assert.IDENTITY)

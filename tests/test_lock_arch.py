@@ -527,6 +527,7 @@ def test_arguments_are_refused(capfd: pytest.CaptureFixture[str]) -> None:
     assert "unrecognized arguments: x" in capfd.readouterr().err
 
 
+@pytest.mark.belt_child
 def test_the_task_skips_a_tree_with_no_lock(
     tmp_path: pathlib.Path,
     env: support.Env,
@@ -548,6 +549,7 @@ def test_the_task_skips_a_tree_with_no_lock(
     assert (done.returncode, done.stdout) == (0, skipped), done.stderr
 
 
+@pytest.mark.belt_child
 def test_the_task_hands_its_locks_to_the_command(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,

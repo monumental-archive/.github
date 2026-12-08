@@ -283,6 +283,7 @@ def test_a_nested_go_mod_is_not_shipped_go(lint: Lint) -> None:
     assert done.stdout == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_the_canon_tree_is_green(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

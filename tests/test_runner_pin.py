@@ -163,6 +163,7 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
     return Planted(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_nothing_tracked_is_skipped_by_name(planted: Planted) -> None:
     """No workflow and no template: the task says it skipped."""
     done = planted.task()
@@ -170,6 +171,7 @@ def test_nothing_tracked_is_skipped_by_name(planted: Planted) -> None:
     assert done.stdout.splitlines() == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_an_untracked_workflow_is_no_workflow(planted: Planted) -> None:
     """A workflow git does not track: still skipped, never read."""
     planted.plant(".github/workflows/ci.yml", job("ubuntu-latest"), track=False)
@@ -178,6 +180,7 @@ def test_an_untracked_workflow_is_no_workflow(planted: Planted) -> None:
     assert done.stdout.splitlines() == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_both_lists_through_the_task(planted: Planted) -> None:
     """Offenders in a workflow and a template: one finding, workflows first."""
     planted.plant("workflow-templates/a.yaml", job("macos-latest"))
@@ -193,6 +196,7 @@ def test_both_lists_through_the_task(planted: Planted) -> None:
     assert done.stderr.splitlines() == expected
 
 
+@pytest.mark.belt_child
 def test_a_template_alone_is_checked(planted: Planted) -> None:
     """Templates and no workflow: checked, not skipped."""
     planted.plant("workflow-templates/a.yml", job("ubuntu-24.04-arm"))

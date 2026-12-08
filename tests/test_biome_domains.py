@@ -443,6 +443,7 @@ def test_the_task_skips_with_no_domain_table(
     ]
 
 
+@pytest.mark.belt_child
 def test_the_task_starts_the_belt(
     planted: Planted, env: support.Env, task_run: support.TaskRunner
 ) -> None:

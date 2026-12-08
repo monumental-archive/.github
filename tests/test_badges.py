@@ -252,6 +252,7 @@ def ghcr_lines(block: list[str]) -> list[str]:
 
 
 # The task files, run as mise does: each skips on an empty tree.
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("task", "want"),
     [

@@ -441,6 +441,7 @@ def test_a_misspelt_file_name_is_red(
 
 
 # lint:markdown hands rumdl one argument per tracked name.
+@pytest.mark.belt_child
 @pytest.mark.parametrize("shell", SHELLS)
 def test_spaced_and_accented_names_pass_clean(
     shell: str, env: support.Env, task_run: support.TaskRunner
@@ -457,6 +458,7 @@ def test_spaced_and_accented_names_pass_clean(
     assert "Success: No issues found in 3 files" in done.stdout
 
 
+@pytest.mark.belt_child
 def test_a_violation_in_the_accented_name_is_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -507,6 +509,7 @@ def test_a_failed_listing_carries_gits_words_stripped(
 
 
 # A listing that fails is red, never "no files, skipped".
+@pytest.mark.belt_child
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_listing_task_fails_when_git_fails(
     shell: str, env: support.Env, task_run: support.TaskRunner
@@ -530,6 +533,7 @@ CLEAN = '#!/usr/bin/env bash\necho "ok"\n'
 SCRIPTS = ("a b.sh", "é.sh")
 
 
+@pytest.mark.belt_child
 def test_spaced_and_accented_scripts_pass_clean(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -541,6 +545,7 @@ def test_spaced_and_accented_scripts_pass_clean(
     assert "lint:shell: 2 script(s) formatted and linted" in done.stdout
 
 
+@pytest.mark.belt_child
 def test_a_finding_in_the_accented_script_is_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -555,6 +560,7 @@ def test_a_finding_in_the_accented_script_is_red_by_name(
 
 # A mise task file is a shell file (#2189): `shfmt --find` names it by
 # its shebang, so lint:shell holds it at the org's shellcheckrc.
+@pytest.mark.belt_child
 def test_a_task_file_is_linted_as_shell(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -575,6 +581,7 @@ PYTHON_CLEAN = '"""A module."""\n'
 MODULES = ("a b.py", "é.py")
 
 
+@pytest.mark.belt_child
 def test_spaced_and_accented_modules_pass_clean(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -586,6 +593,7 @@ def test_spaced_and_accented_modules_pass_clean(
     assert "2 files already formatted" in done.stdout
 
 
+@pytest.mark.belt_child
 def test_a_finding_in_the_spaced_module_is_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -753,6 +761,7 @@ def test_fuzz_build_skips_an_untracked_fuzz_crate(
     )
 
 
+@pytest.mark.belt_child
 def test_deny_finds_no_deny_toml_where_it_is_untracked(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

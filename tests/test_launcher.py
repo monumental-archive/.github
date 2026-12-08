@@ -47,6 +47,7 @@ def run(
     )
 
 
+@pytest.mark.belt_child
 def test_a_planted_belt_on_pythonpath_never_answers(
     tmp_path: Path, env: support.Env
 ) -> None:
@@ -68,6 +69,7 @@ def test_a_planted_belt_on_pythonpath_never_answers(
     assert done.returncode == support.USAGE
 
 
+@pytest.mark.belt_child
 def test_an_unknown_command_exits_2_with_its_message(env: support.Env) -> None:
     """A name no module has: 2, the usage line."""
     done = run("no-such-command", make_env=env)
@@ -76,6 +78,7 @@ def test_an_unknown_command_exits_2_with_its_message(env: support.Env) -> None:
     assert not done.stdout
 
 
+@pytest.mark.belt_child
 def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
     """`python-types` with a flag it lacks is its usage error, 2, through the shell."""
     done = subprocess.run(

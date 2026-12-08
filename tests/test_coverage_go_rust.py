@@ -14,7 +14,9 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, Unpack
+from typing import TypedDict, Unpack
+
+import pytest
 
 from belt import gate_cache_key
 from belt.testing.typed_pytest import fixture
@@ -27,9 +29,6 @@ from tests.test_coverage_tasks import (
     init_tree,
     measure_in,
 )
-
-if TYPE_CHECKING:
-    import pytest
 
 # The counter files one go run writes: one per test binary.
 TEST_BINARIES = 2
@@ -555,6 +554,7 @@ def go_one_run(env: support.Env) -> GoOneRun:
     return GoOneRun(env=env)
 
 
+@pytest.mark.belt_child
 def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) -> None:
     """Counter 1, the go figure held, the task's GOFLAGS kept and extended."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -573,6 +573,7 @@ def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) 
         assert len(counters) == 1, out
 
 
+@pytest.mark.belt_child
 def test_two_go_test_runs_in_one_command_both_land(go_one_run: GoOneRun) -> None:
     """Each `go test` writes counters of its own: nothing is overwritten."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -585,6 +586,7 @@ def test_two_go_test_runs_in_one_command_both_land(go_one_run: GoOneRun) -> None
         assert len(counters) == TEST_BINARIES, out
 
 
+@pytest.mark.belt_child
 def test_a_failing_suite_holds_no_figure_though_counters_exist(
     go_one_run: GoOneRun,
 ) -> None:
@@ -600,6 +602,7 @@ def test_a_failing_suite_holds_no_figure_though_counters_exist(
         assert len(counters) == 1, out
 
 
+@pytest.mark.belt_child
 def test_the_tasks_own_coverprofile_is_refused_by_name(go_one_run: GoOneRun) -> None:
     """A -coverprofile of its own on `go test`: refused before it runs."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -751,6 +754,7 @@ def calls(base: Path) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
+@pytest.mark.belt_child
 def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -> None:
     """Counter 1, one `cargo test`, the leg's `report`, and no build."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -779,6 +783,7 @@ def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -
         assert builds == NO_CALLS
 
 
+@pytest.mark.belt_child
 def test_a_test_command_outside_measured_is_red_naming_the_prefix(
     rust_one_run: RustOneRun,
 ) -> None:
@@ -812,6 +817,7 @@ def test_a_failed_test_leaves_coverage_check_not_run(rust_one_run: RustOneRun) -
         assert reports == NO_CALLS
 
 
+@pytest.mark.belt_child
 def test_a_pgrx_crate_the_command_built_is_absent_from_the_figure(
     rust_one_run: RustOneRun,
 ) -> None:
@@ -837,6 +843,7 @@ def test_a_pgrx_crate_the_command_built_is_absent_from_the_figure(
         )
 
 
+@pytest.mark.belt_child
 def test_coverage_exclude_set_is_red_by_name(rust_one_run: RustOneRun) -> None:
     """The removed variable, set: refused with its remedy, no figure."""
     with tempfile.TemporaryDirectory() as tmp:

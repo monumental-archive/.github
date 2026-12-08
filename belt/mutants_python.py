@@ -60,9 +60,9 @@ it, and a mutant that only slows the code needs about thirty times the
 tests' own time. A survivor is red by its module and function; a
 mutant no test reaches in process (`no tests`) is red by name, since
 belt logic is tested in process, and a call in a child is never
-linked to a mutant (#2177); so is every other outcome that is not a kill (`suspicious`, `segfault`, `not
-checked`). The counts are written for the totals job, a timeout among
-the killed.
+linked to a mutant (#2177); so is every other outcome that is not a
+kill (`suspicious`, `segfault`, `not checked`). The counts are
+written for the totals job, a timeout among the killed.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's modules, sorted, from the

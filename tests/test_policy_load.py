@@ -261,6 +261,7 @@ def test_the_task_skips_with_no_document_tracked(
     assert planted.logged() == []
 
 
+@pytest.mark.belt_child
 def test_the_task_loads_through_the_belt(
     planted: Planted, task_run: support.TaskRunner
 ) -> None:

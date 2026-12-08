@@ -812,6 +812,7 @@ def run_body(
     )
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("task")
 def test_no_cargo_toml_tracked_is_skipped(
     env: support.Env, task_run: support.TaskRunner
@@ -835,6 +836,7 @@ def test_no_cargo_toml_tracked_is_skipped(
     )
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("task")
 def test_the_body_starts_the_helper_which_exits_with_its_status(
     env: support.Env,

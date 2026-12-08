@@ -14,7 +14,11 @@ both findings, and asserts both of the task's messages.
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests import support
+
+pytestmark = pytest.mark.belt_child
 
 if TYPE_CHECKING:
     from pathlib import Path

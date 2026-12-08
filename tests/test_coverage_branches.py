@@ -305,6 +305,7 @@ def branch_case_run_task(
 TASK = "audit:coverage-branches"
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_a_floor_held(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -319,6 +320,7 @@ def test_a_floor_held(
     assert calls == BRANCH_ONLY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_below_the_floor_reds_by_name(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -335,6 +337,7 @@ def test_below_the_floor_reds_by_name(
     ) in done.stderr
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_no_such_line_skips_clean(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -348,6 +351,7 @@ def test_no_such_line_skips_clean(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_no_floor_file_skips_clean(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -374,6 +378,7 @@ def test_no_cargo_toml_skips_clean(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_coverage_exclude_is_refused_as_the_rust_leg_refuses_it(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -391,6 +396,7 @@ def test_coverage_exclude_is_refused_as_the_rust_leg_refuses_it(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_an_undeclared_nightly_reds_by_name(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -407,6 +413,7 @@ def test_an_undeclared_nightly_reds_by_name(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_a_declared_nightly_not_installed_reds_by_name(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -423,6 +430,7 @@ def test_a_declared_nightly_not_installed_reds_by_name(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_no_branches_counted_is_refused(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -437,6 +445,7 @@ def test_no_branches_counted_is_refused(
     ) in done.stderr
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_a_typed_line_is_refused_as_drift(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -454,6 +463,7 @@ def test_a_typed_line_is_refused_as_drift(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_check_measures_lines_on_stable_beside_a_branch_line(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -470,6 +480,7 @@ def test_check_measures_lines_on_stable_beside_a_branch_line(
     assert calls == LINE_ONLY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_adopt_with_the_nightly_writes_a_derived_line(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -499,6 +510,7 @@ def test_adopt_with_the_nightly_writes_a_derived_line(
     assert calls == LINE_THEN_BRANCH
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_adopt_without_the_nightly_writes_no_line(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -522,6 +534,7 @@ def test_adopt_without_the_nightly_writes_no_line(
     assert calls == LINE_ONLY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_adopt_cannot_lower_the_branch_line(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -549,6 +562,7 @@ def targets(tree: Path) -> list[str]:
     return log.read_text().splitlines()
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_the_nightly_leg_measures_into_the_nightlys_directory(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
@@ -565,6 +579,7 @@ def test_the_nightly_leg_measures_into_the_nightlys_directory(
     assert str(target / f"llvm-cov-target-{STABLE}") != nightly
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("branch_case")
 def test_a_pre_filled_directory_is_never_measured_into(
     env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner

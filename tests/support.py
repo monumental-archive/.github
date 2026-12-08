@@ -155,9 +155,10 @@ def toplevel(here: Path) -> Path:
 
 
 # The canon under test: the repository this module's directory sits in,
-# asked of git, never named from this file's place. Then the directories a test reads the delivered
-# files from (#2177): the belt's own (task bodies, tool configs,
-# tables), the release scripts, and the package.
+# asked of git, never named from this file's place. Then the
+# directories a test reads the delivered files from (#2177): the belt's
+# own (task bodies, tool configs, tables), the release scripts, and the
+# package.
 CANON = toplevel(Path(__file__).resolve().parent)
 MISE = CANON / "mise"
 RELEASE = CANON / "release"

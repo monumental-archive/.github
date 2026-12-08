@@ -166,6 +166,7 @@ def planted(
     return Planted(tmp_path, env)
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("task", "want"),
     [

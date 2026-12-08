@@ -283,6 +283,7 @@ def test_the_canon_collects_its_own_by_path(
     assert out.splitlines() == [collected]
 
 
+@pytest.mark.belt_child
 def test_a_file_outside_the_workflows_schedules_nothing(
     helper_state: Helper,
     track: support.Track,

@@ -147,6 +147,7 @@ def nested(
     return Nested(tmp_path, env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_no_workflows_is_skipped_by_name(nested: Nested) -> None:
     """No workflow file: the task says it skipped."""
     done = nested.task()
@@ -155,6 +156,7 @@ def test_no_workflows_is_skipped_by_name(nested: Nested) -> None:
     assert done.stdout.splitlines() == skipped
 
 
+@pytest.mark.belt_child
 def test_offender_is_red_through_the_task(nested: Nested) -> None:
     """The task body hands the helper every workflow; an offender is red."""
     nested.plant("clean.yml", "jobs:\n  ci:\n" + CALL + GRANT)

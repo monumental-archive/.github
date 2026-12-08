@@ -11,6 +11,8 @@ printed beside Python's.
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.test_coverage_tasks import (
     MEASURED_VITEST,
     measure_task,
@@ -20,8 +22,6 @@ from tests.test_coverage_tasks import (
 )
 
 if TYPE_CHECKING:
-    import pytest
-
     from tests import support
 
 # The stub vitest's count when the suite never ran.
@@ -39,6 +39,7 @@ LOST_TYPESCRIPT = "".join(
 
 
 # `coverage:check` over the TypeScript leg (#1357).
+@pytest.mark.belt_child
 def test_a_vitest_tree_measures_and_holds(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -55,6 +56,7 @@ def test_a_vitest_tree_measures_and_holds(
     assert vitest_runs(tree) == NO_RUNS
 
 
+@pytest.mark.belt_child
 def test_no_report_with_the_leg_recorded_reds_naming_measured(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -77,6 +79,7 @@ def test_no_report_with_the_leg_recorded_reds_naming_measured(
     assert vitest_runs(tree) == NO_RUNS
 
 
+@pytest.mark.belt_child
 def test_test_then_check_runs_the_suite_once(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -99,6 +102,7 @@ def test_test_then_check_runs_the_suite_once(
     assert "--coverage.enabled=true" in runs[0]
 
 
+@pytest.mark.belt_child
 def test_branches_below_the_floor_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -117,6 +121,7 @@ def test_branches_below_the_floor_red_by_name(
     ) in done.stderr
 
 
+@pytest.mark.belt_child
 def test_lines_below_the_floor_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -136,6 +141,7 @@ def test_lines_below_the_floor_red_by_name(
     )
 
 
+@pytest.mark.belt_child
 def test_no_floor_skips_clean(env: support.Env, task_run: support.TaskRunner) -> None:
     """A vitest tree with no floor owes nothing: `test` runs unmeasured."""
     done, tree = run_in_tree(
@@ -154,6 +160,7 @@ def test_no_floor_skips_clean(env: support.Env, task_run: support.TaskRunner) ->
     assert unmeasured == vitest_runs(tree)
 
 
+@pytest.mark.belt_child
 def test_an_unsupported_runner_reds_its_recorded_legs(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -169,6 +176,7 @@ def test_an_unsupported_runner_reds_its_recorded_legs(
     assert (done.returncode, done.stdout, done.stderr) == (1, "", LOST_TYPESCRIPT)
 
 
+@pytest.mark.belt_child
 def test_vitest_without_a_provider_reds_with_the_remedy(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -213,6 +221,7 @@ def test_mixed_python_and_typescript_prints_every_leg(
     ) == done.stdout
 
 
+@pytest.mark.belt_child
 def test_the_test_task_selection_is_the_measured_selection(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -240,6 +249,7 @@ def test_the_test_task_selection_is_the_measured_selection(
     assert "--coverage.enabled=true" in runs[0]
 
 
+@pytest.mark.belt_child
 def test_a_vitest_tree_without_a_test_task_reds_its_legs(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -255,6 +265,7 @@ def test_a_vitest_tree_without_a_test_task_reds_its_legs(
     assert (done.returncode, done.stderr) == (1, LOST_TYPESCRIPT)
 
 
+@pytest.mark.belt_child
 def test_a_coverage_flag_in_the_test_command_is_refused(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -274,6 +285,7 @@ def test_a_coverage_flag_in_the_test_command_is_refused(
     assert vitest_runs(tree) == NO_RUNS
 
 
+@pytest.mark.belt_child
 def test_check_writes_the_typescript_lcov(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

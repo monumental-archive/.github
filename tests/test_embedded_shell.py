@@ -1241,6 +1241,7 @@ def task_state(tmp_path: Path, env: support.Env) -> Task:
     return Task(tmp_path, env=env)
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("name", "message"),
     [
@@ -1266,6 +1267,7 @@ def test_no_workflows_skips_clean(
     assert f"{name}: {message}" in r.stdout
 
 
+@pytest.mark.belt_child
 def test_tracked_workflow_is_held(
     task_state: Task, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -1286,6 +1288,7 @@ def test_tracked_workflow_is_held(
     ) in r.stderr
 
 
+@pytest.mark.belt_child
 def test_fix_formats_a_tracked_literal_block_and_nothing_else(
     task_state: Task, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -1310,6 +1313,7 @@ def test_fix_formats_a_tracked_literal_block_and_nothing_else(
     )
 
 
+@pytest.mark.belt_child
 def test_untracked_workflow_is_not_read(
     task_state: Task, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -1947,6 +1951,7 @@ def track(root: Path, text: str, *, env: support.Env) -> None:
     )
 
 
+@pytest.mark.belt_child
 def test_tracked_long_body_is_red_then_generated(
     task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -2231,6 +2236,7 @@ def test_the_old_nested_call_is_named() -> None:
 # The Done-when rows of #2189, through the task itself in a planted
 # repository: a `run` string, and `mise run test` in a task file with
 # and without its marker.
+@pytest.mark.belt_child
 def test_the_task_reds_a_run_string(
     task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -2244,6 +2250,7 @@ def test_the_task_reds_a_run_string(
     )
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("marker", "red"),
     [

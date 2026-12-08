@@ -2046,6 +2046,7 @@ def the_plan_feeds_the_helper(
     return ThePlanFeedsTheHelper(tmp_path, canon=canon, env=env)
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     "row",
     [
@@ -2082,6 +2083,7 @@ def test_the_producers_stdout_is_the_helpers_input(
     assert (status, "", err) == (said, out, wrote)
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("legs", "status", "err"),
     [pytest.param(legs, status, err, id=name) for name, legs, status, err in PLAN_ROWS],

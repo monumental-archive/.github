@@ -930,6 +930,7 @@ def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
     return ran.stdout + ran.stderr
 
 
+@pytest.mark.belt_child
 def test_canon_is_the_repository_git_names_from_mutmuts_copy(
     tmp_path: Path, track: support.Track, env: support.Env
 ) -> None:
@@ -944,6 +945,7 @@ def test_canon_is_the_repository_git_names_from_mutmuts_copy(
     assert said == f"{top}\n{top / 'mise'}\n"
 
 
+@pytest.mark.belt_child
 def test_canon_in_no_repository_is_red_by_name(
     tmp_path: Path, env: support.Env
 ) -> None:

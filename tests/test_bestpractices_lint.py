@@ -230,6 +230,7 @@ def test_no_file_tracked_is_skipped_by_name(tree: Tree) -> None:
     ]
 
 
+@pytest.mark.belt_child
 def test_the_task_hands_every_tracked_file_to_the_lint(tree: Tree) -> None:
     """The root file, the stub and a .project.d file are each judged."""
     tree.plant(STUB)

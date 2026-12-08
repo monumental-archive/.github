@@ -1670,6 +1670,7 @@ def test_an_error_page_is_judged_by_its_status(gh_read: GhRead) -> None:
     )
 
 
+@pytest.mark.belt_child
 def test_the_task_runs_the_command_in_the_canon(gh_read: GhRead) -> None:
     """The task's file: guard passed, the command's own verdict."""
     gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))

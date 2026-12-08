@@ -645,7 +645,7 @@ def test_an_unmarked_row_that_starts_a_child_is_red(
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Unmarked, the child imports the rewritten package and fails: the baseline is red."""
+    """Unmarked, the child cannot import the rewritten package: the baseline is red."""
     tests = SHAPED_TESTS.format(root=ASKED_OF_GIT, mark="")
     leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
     status = launcher.ended(lambda: mutants_python.main([]))
@@ -660,7 +660,7 @@ def test_mutmuts_pytest_runs_leave_out_a_row_marked_belt_child(
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """mutmut's pytest takes `-m 'not belt_child'`: the marked red row never runs."""
+    """The pytest mutmut runs takes `-m 'not belt_child'`: the red row never runs."""
     leg(plant(tmp_path / "repo", "add", ADD, CHILD_MARKED_TESTS, track=track))
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()

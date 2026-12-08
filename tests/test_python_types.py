@@ -300,6 +300,7 @@ CLEAN = {"a.py": "X: int = 1\n"}
 
 
 # The task's own file, as mise runs it: the one belt start.
+@pytest.mark.belt_child
 def test_the_task_file_skips_no_python_clean(
     env: support.Env,
     task_run: support.TaskRunner,
@@ -318,6 +319,7 @@ def test_the_task_file_skips_no_python_clean(
     assert list[list[str]]() == done.runs
 
 
+@pytest.mark.belt_child
 def test_the_task_file_passes_the_belt_config(
     env: support.Env,
     task_run: support.TaskRunner,

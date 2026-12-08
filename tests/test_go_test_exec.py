@@ -228,6 +228,7 @@ def test_a_binary_exec_refuses_is_a_shells_status(
     assert capsys.readouterr().err == f"go-test-exec: /gone/prog: {error.strerror}\n"
 
 
+@pytest.mark.belt_child
 def test_the_launched_process_is_the_binary() -> None:
     """Exec, not a child: the pid the binary prints is the launcher's."""
     call = subprocess.Popen(

@@ -32,6 +32,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from tests import support
 
 CANON = support.CANON
@@ -148,6 +150,7 @@ def assert_ok(
     assert not done.stderr
 
 
+@pytest.mark.belt_child
 def test_the_canons_stub_passes(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -155,6 +158,7 @@ def test_the_canons_stub_passes(
     assert_ok(STUB, env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_the_canons_own_gate_passes(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -172,6 +176,7 @@ def test_the_canons_own_gate_groups_a_push_by_its_commit() -> None:
     assert "github.sha" in GROUP
 
 
+@pytest.mark.belt_child
 def test_a_trailing_comment_on_cancel_passes(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -184,6 +189,7 @@ def test_a_trailing_comment_on_cancel_passes(
     )
 
 
+@pytest.mark.belt_child
 def test_a_workflow_that_is_not_a_gate_caller_is_not_held(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -215,6 +221,7 @@ def assert_red(
     assert not done.stdout
 
 
+@pytest.mark.belt_child
 def test_the_pre_1195_stub_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -227,6 +234,7 @@ def test_the_pre_1195_stub_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_the_pre_1617_group_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -234,6 +242,7 @@ def test_the_pre_1617_group_is_red(
     assert_red(planted(GROUP, PRE_1617_GROUP), env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_a_group_on_the_ref_alone_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -241,6 +250,7 @@ def test_a_group_on_the_ref_alone_is_red(
     assert_red(planted(GROUP, OLD_GROUP), env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_cancel_true_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -248,6 +258,7 @@ def test_cancel_true_is_red(
     assert_red(planted(CANCEL, OLD_CANCEL), env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_cancel_false_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -260,6 +271,7 @@ def test_cancel_false_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_a_missing_cancel_line_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -267,6 +279,7 @@ def test_a_missing_cancel_line_is_red(
     assert_red(planted(CANCEL, ""), env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_a_missing_concurrency_block_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -279,6 +292,7 @@ def test_a_missing_concurrency_block_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_a_second_cancel_line_that_disagrees_is_red(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -297,6 +311,7 @@ def test_a_second_cancel_line_that_disagrees_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_the_task_body_hands_the_helper_the_canon(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
@@ -318,6 +333,7 @@ def test_the_task_body_hands_the_helper_the_canon(
     assert after == STUB
 
 
+@pytest.mark.belt_child
 def test_no_workflows_is_skipped_by_name(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:

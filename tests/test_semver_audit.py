@@ -656,6 +656,7 @@ def test_index_path_lowercases(planted: Planted) -> None:
     assert curled("mi/xe/mixed_case") in log
 
 
+@pytest.mark.belt_child
 def test_no_cargo_toml_is_skipped_by_the_task(
     env: support.Env, task_run: support.TaskRunner, tmp_path: Path
 ) -> None:

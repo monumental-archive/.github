@@ -193,6 +193,7 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
     return Planted(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_a_top_level_actions_directory_does_not_forbid_github_actions(
     planted: Planted,
 ) -> None:
@@ -206,6 +207,7 @@ def test_a_top_level_actions_directory_does_not_forbid_github_actions(
     assert done.stdout == "lint:actions-allowed: 1 action reference(s), all permitted\n"
 
 
+@pytest.mark.belt_child
 def test_a_disallowed_owner_in_a_top_level_action_is_red(planted: Planted) -> None:
     """An action outside .github/actions/ is read, and its owner judged."""
     ref = f"evil/thing@{SHA} # v1.0.0"
@@ -227,6 +229,7 @@ def test_a_disallowed_owner_in_a_top_level_action_is_red(planted: Planted) -> No
     assert done.stderr.splitlines()[:2] == expected
 
 
+@pytest.mark.belt_child
 def test_no_workflow_and_no_action_skips_clean(planted: Planted) -> None:
     """Applicability unchanged: nothing to read is a clean skip."""
     planted.plant({"README.md": "x\n", "my-action.yml": action("evil/thing@v1")})
@@ -237,6 +240,7 @@ def test_no_workflow_and_no_action_skips_clean(planted: Planted) -> None:
     )
 
 
+@pytest.mark.belt_child
 def test_an_unpinned_uses_in_a_top_level_action_is_red(planted: Planted) -> None:
     """Pinact is handed actions/x/action.yml and refuses its tag pin."""
     planted.plant({
@@ -251,6 +255,7 @@ def test_an_unpinned_uses_in_a_top_level_action_is_red(planted: Planted) -> None
     assert "- uses: actions/setup-go@v5" in output
 
 
+@pytest.mark.belt_child
 def test_a_pinned_top_level_action_passes(planted: Planted) -> None:
     """The control row: the same tree pinned is green."""
     planted.plant({
@@ -262,6 +267,7 @@ def test_a_pinned_top_level_action_passes(planted: Planted) -> None:
     assert done.stdout.endswith("lint:action-pins: ok\n")
 
 
+@pytest.mark.belt_child
 def test_action_pins_no_workflow_and_no_action_skips_clean(planted: Planted) -> None:
     """Applicability unchanged."""
     planted.plant({"README.md": "x\n"})
@@ -302,6 +308,7 @@ def zizmor(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Zi
     return Zizmor(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
     """Workflows and action definitions wherever they live, offline.
 
@@ -332,6 +339,7 @@ def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
     assert zizmor.args.read_text().splitlines() == expected
 
 
+@pytest.mark.belt_child
 def test_zizmor_no_workflow_and_no_action_skips_clean(zizmor: Zizmor) -> None:
     """Applicability unchanged, and zizmor is never run."""
     zizmor.plant({"README.md": "x\n"})
@@ -363,6 +371,7 @@ def deploy(environment: str) -> str:
     )
 
 
+@pytest.mark.belt_child
 def test_a_secret_read_outside_an_environment_is_red(planted: Planted) -> None:
     """The auditor persona names the audit and the line."""
     planted.plant({".github/workflows/deploy.yml": deploy("")})
@@ -375,6 +384,7 @@ def test_a_secret_read_outside_an_environment_is_red(planted: Planted) -> None:
     assert ".github/workflows/deploy.yml:14:" in done.stdout
 
 
+@pytest.mark.belt_child
 def test_the_same_job_in_an_environment_is_green(planted: Planted) -> None:
     """The control row: one `environment:` line, nothing else changed."""
     planted.plant({
@@ -385,6 +395,7 @@ def test_the_same_job_in_an_environment_is_green(planted: Planted) -> None:
     assert "No findings to report." in done.stdout
 
 
+@pytest.mark.belt_child
 def test_an_unquoted_expansion_in_a_top_level_action_is_red(planted: Planted) -> None:
     """Shellcheck refuses the block, at its line in actions/x/action.yml."""
     planted.plant({"actions/x/action.yml": run_step("Remove", ["rm $UNQUOTED"])})
@@ -397,6 +408,7 @@ def test_an_unquoted_expansion_in_a_top_level_action_is_red(planted: Planted) ->
     ) in done.stderr.splitlines()
 
 
+@pytest.mark.belt_child
 def test_a_clean_top_level_action_passes(planted: Planted) -> None:
     """The control row: the same file, quoted, is green."""
     planted.plant({"actions/x/action.yml": run_step("Remove", ['rm "${QUOTED}"'])})
@@ -460,6 +472,7 @@ def canon_sources(
     return CanonSources(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_lint_actions_follows_the_canon_source(canon_sources: CanonSources) -> None:
     """SC2119 is named, with no `.org-canon` in the tree."""
     canon_sources.plant({".github/workflows/w.yml": template("Refuse", SOURCED)})
@@ -472,6 +485,7 @@ def test_lint_actions_follows_the_canon_source(canon_sources: CanonSources) -> N
     assert canon_sources.porcelain() == before
 
 
+@pytest.mark.belt_child
 def test_lint_shell_embedded_follows_the_canon_source(
     canon_sources: CanonSources,
 ) -> None:
@@ -485,6 +499,7 @@ def test_lint_shell_embedded_follows_the_canon_source(
     assert canon_sources.porcelain() == before
 
 
+@pytest.mark.belt_child
 def test_a_source_the_canon_does_not_hold_is_red_by_name(
     canon_sources: CanonSources,
 ) -> None:
@@ -504,6 +519,7 @@ def test_a_source_the_canon_does_not_hold_is_red_by_name(
 DEBT = "security/workflow-shell-debt.txt"
 
 
+@pytest.mark.belt_child
 def test_an_oversized_block_in_a_top_level_action_is_red(planted: Planted) -> None:
     """Sixteen lines in actions/x/action.yml, unlisted, are over the ceiling."""
     planted.plant({"actions/x/action.yml": run_step("Big", SIXTEEN)})
@@ -519,6 +535,7 @@ def test_an_oversized_block_in_a_top_level_action_is_red(planted: Planted) -> No
     assert done.stderr.splitlines() == expected
 
 
+@pytest.mark.belt_child
 def test_the_workflow_templates_are_still_read(planted: Planted) -> None:
     """The selection is added to, never narrowed: templates stay."""
     planted.plant({"workflow-templates/t.yml": template("Big", SIXTEEN)})
@@ -533,6 +550,7 @@ def test_the_workflow_templates_are_still_read(planted: Planted) -> None:
     )
 
 
+@pytest.mark.belt_child
 def test_the_fixer_lowers_a_top_level_action_entry(planted: Planted) -> None:
     """Read, the entry is lowered; unread, it would be removed as gone."""
     planted.plant({
@@ -639,6 +657,7 @@ def allowlist_audit(
     return AllowlistAudit(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_the_live_setting_matching_the_belt_is_green(
     allowlist_audit: AllowlistAudit,
 ) -> None:
@@ -651,6 +670,7 @@ def test_the_live_setting_matching_the_belt_is_green(
     )
 
 
+@pytest.mark.belt_child
 def test_a_widened_live_setting_is_drift_by_name(
     allowlist_audit: AllowlistAudit,
 ) -> None:

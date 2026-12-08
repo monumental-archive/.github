@@ -207,6 +207,7 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
     return Planted(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_no_templates_is_skipped_by_name(planted: Planted) -> None:
     """No workflow-templates/: the task says it skipped."""
     shutil.rmtree(planted.tree / "workflow-templates")
@@ -216,6 +217,7 @@ def test_no_templates_is_skipped_by_name(planted: Planted) -> None:
     assert done.stdout.splitlines() == skipped
 
 
+@pytest.mark.belt_child
 def test_clean_pin_through_the_task(planted: Planted) -> None:
     """The body hands the helper the canon and the templates; no drift is ok."""
     planted.commit("docs/a.md")

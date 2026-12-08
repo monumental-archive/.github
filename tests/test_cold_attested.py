@@ -326,6 +326,7 @@ def cold_attested_state(
     return ColdAttested(tmp_path, env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_no_workflows_is_skipped_by_name(cold_attested_state: ColdAttested) -> None:
     """No workflow file: the task says it skipped."""
     done = cold_attested_state.task()
@@ -334,6 +335,7 @@ def test_no_workflows_is_skipped_by_name(cold_attested_state: ColdAttested) -> N
     assert done.stdout.splitlines() == skipped
 
 
+@pytest.mark.belt_child
 def test_a_clean_tree_passes_through_the_task(
     cold_attested_state: ColdAttested,
 ) -> None:
@@ -344,6 +346,7 @@ def test_a_clean_tree_passes_through_the_task(
     assert done.stdout.splitlines() == CLEAN
 
 
+@pytest.mark.belt_child
 def test_each_finding_is_its_own_line_through_the_task(
     cold_attested_state: ColdAttested,
 ) -> None:
@@ -357,6 +360,7 @@ def test_each_finding_is_its_own_line_through_the_task(
     )
 
 
+@pytest.mark.belt_child
 def test_an_unmarked_cache_is_red_through_the_task(
     cold_attested_state: ColdAttested,
 ) -> None:

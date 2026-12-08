@@ -147,6 +147,7 @@ def citation_state(
     return Citation(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_no_tracked_workflow_is_skipped_by_name(citation_state: Citation) -> None:
     """No workflow tracked, a minting one untracked: the task skips."""
     citation_state.plant(".github/workflows/loose.yml", MINT)
@@ -155,6 +156,7 @@ def test_no_tracked_workflow_is_skipped_by_name(citation_state: Citation) -> Non
     assert done.stdout.splitlines() == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_drift_is_red_through_the_task(citation_state: Citation) -> None:
     """A derived field edited by hand: the diff, then the finding."""
     drifted = source("CITATION.cff").replace("license: 0BSD", "license: MIT")
@@ -174,6 +176,7 @@ def test_drift_is_red_through_the_task(citation_state: Citation) -> None:
     assert done.stderr.splitlines() == want
 
 
+@pytest.mark.belt_child
 def test_a_failed_render_is_its_own_status(citation_state: Citation) -> None:
     """The render refuses: its message, its status, no verdict."""
     citation_state.plant("REUSE.toml", "x = 1\n")

@@ -211,6 +211,7 @@ CALL = "\t".join([
 SKIPPED = ["lint:caller-permissions: no workflows, skipped"]
 
 
+@pytest.mark.belt_child
 def test_no_workflows_is_skipped_by_name(planted: Planted) -> None:
     """No tracked workflow: the task says it skipped, stele never runs."""
     done = planted.task()
@@ -219,6 +220,7 @@ def test_no_workflows_is_skipped_by_name(planted: Planted) -> None:
     assert planted.logged() == []
 
 
+@pytest.mark.belt_child
 def test_an_untracked_workflow_is_no_workflow(planted: Planted) -> None:
     """A workflow git does not track: still skipped."""
     planted.plant("ci.yml", track=False)
@@ -227,6 +229,7 @@ def test_an_untracked_workflow_is_no_workflow(planted: Planted) -> None:
     assert done.stdout.splitlines() == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_a_pass_through_the_task(planted: Planted) -> None:
     """A tracked workflow: the body calls stele on the canon tree, PASS."""
     planted.plant("ci.yml")

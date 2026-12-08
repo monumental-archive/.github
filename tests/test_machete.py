@@ -22,8 +22,12 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+pytestmark = pytest.mark.belt_child
 
 if TYPE_CHECKING:
     from pathlib import Path

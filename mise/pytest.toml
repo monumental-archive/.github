@@ -48,6 +48,4 @@ empty_parameter_set_mark = "fail_at_collect"
 collect_imported_tests = false
 required_plugins = ["pytest-xdist", "hypothesis"]
 addopts = ["-p", "no:cacheprovider", "-ra"]
-markers = [
-  "belt_child: the row starts the belt's Python as a child process",
-]
+markers = ["belt_child: the row starts the belt's Python as a child process"]

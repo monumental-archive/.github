@@ -270,6 +270,7 @@ def test_stele_is_handed_the_scan_the_vex_and_the_lock(audit_deny: AuditDeny) ->
     assert Path(f"{audit_deny.log}.scan").read_text() == '{"type":"diagnostic"}\n'
 
 
+@pytest.mark.belt_child
 def test_no_lock_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:

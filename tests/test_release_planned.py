@@ -322,6 +322,7 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     )
 
 
+@pytest.mark.belt_child
 def test_the_task_judges_a_release_through_the_belt(
     repo: History, planned: str
 ) -> None:
