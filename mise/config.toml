@@ -327,7 +327,7 @@ trivy = "0.77.0"
 zizmor = "1.33.1"
 committed = "1.1.12"
 taplo = "0.10.0"
-shfmt = "3.14.1"
+shfmt = "3.15.0"
 # rumdl over markdownlint-cli2: same rule family, aqua-backed instead of
 # npm-backed — keeps Node out of the belt. Revisit if a JS suite lands.
 "aqua:rvben/rumdl" = "0.3.10"
