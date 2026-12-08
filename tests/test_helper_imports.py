@@ -61,7 +61,7 @@ def offenders(root: Path) -> list[str]:
     listed = support.tracked(root, "*.py")
     out: list[str] = []
     for path in listed:
-        text = (root / path).read_text()
+        text = support.source(root / path)
         out.extend(f"{path}:{line}" for line in loads(text))
     return out
 

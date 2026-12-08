@@ -340,7 +340,7 @@ def test_the_tree_holds_the_law() -> None:
         f"{path}:{line}: opens a URL outside {HOME}"
         for path in listed
         if path != HOME
-        for line in opens((root / path).read_text())
+        for line in opens(support.source(root / path))
     ]
     none: list[str] = []
     assert none == breaches
@@ -405,7 +405,7 @@ def test_no_belt_module_builds_a_request_itself() -> None:
         f"{path}:{line}: builds a request outside {HOME}"
         for path in listed
         if path != HOME
-        for line in builds((CANON / path).read_text())
+        for line in builds(support.source(CANON / path))
     ]
     none: list[str] = []
     assert none == breaches

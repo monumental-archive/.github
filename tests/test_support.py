@@ -958,6 +958,32 @@ def test_canon_in_no_repository_is_red_by_name(
     )
 
 
+def test_a_canon_file_is_read_from_the_index(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On disk the file is rewritten; the index holds it as written (#2696)."""
+    canon = tmp_path / "canon"
+    canon.mkdir()
+    (canon / "a.py").write_text("written\n")
+    track(canon)
+    (canon / "a.py").write_text("rewritten\n")
+    monkeypatch.setattr(support, "CANON", canon.resolve())
+    linked = tmp_path / "plant" / "a.py"
+    linked.parent.mkdir()
+    linked.symlink_to(canon / "a.py")
+    assert [support.source(canon / "a.py"), support.source(linked)] == [
+        "written\n",
+        "written\n",
+    ]
+
+
+def test_a_file_a_row_wrote_is_read_as_written(tmp_path: Path) -> None:
+    """Outside the canon there is no index to ask: the file is the text."""
+    planted = tmp_path / "stub.py"
+    planted.write_text("planted\n")
+    assert support.source(planted) == "planted\n"
+
+
 @contextlib.contextmanager
 def on_path(path: str) -> Generator[None]:
     """Replace the suite's PATH for one block, through pytest's monkeypatch.

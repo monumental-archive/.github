@@ -123,7 +123,7 @@ def legs() -> dict[str, str]:
 
     """
     return {
-        language.leg: (support.PACKAGE / language.leg).read_text()
+        language.leg: support.source(support.PACKAGE / language.leg)
         for language in testing_adoption.LANGUAGES
     }
 

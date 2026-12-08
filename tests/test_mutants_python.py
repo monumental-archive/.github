@@ -12,7 +12,9 @@ through `git ls-files`: named by asking git, as the canon's suite does,
 or from the test file's place, its tree is mutmut's copy and the leg
 judges it, its child row marked `belt_child` and left out; unmarked,
 the child cannot import the rewritten package and the run is red
-(#2696).
+(#2696). A row that reads the package's source as text reads git's
+index, which holds it as written; read from the copy's file, it reads
+mutmut's rewrite and the run is red.
 """
 
 from __future__ import annotations
@@ -174,6 +176,31 @@ ASKED_OF_GIT = """Path(
 )"""
 FROM_THE_FILE = "Path(__file__).resolve().parent.parent"
 MARKED = "@pytest.mark.belt_child\n"
+# A suite that reads its package's source as text, through `read`.
+SOURCE_TESTS = """import os
+import subprocess
+from pathlib import Path
+
+from pkg import add
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_add() -> None:
+    assert add.add(2, 3) == 5
+
+
+def test_its_source_is_as_written() -> None:
+    assert "mutmut" not in {read}
+"""
+FROM_THE_INDEX = """subprocess.run(
+        ["git", "-C", str(ROOT), "show", ":pkg/add.py"],
+        env={"PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout"""
+FROM_THE_TREE = '(ROOT / "pkg" / "add.py").read_text()'
 # A row marked as starting the belt as a child, red if it ever runs.
 CHILD_MARKED_TESTS = """import pytest
 
@@ -648,6 +675,36 @@ def test_an_unmarked_row_that_starts_a_child_is_red(
     """Unmarked, the child cannot import the rewritten package: the baseline is red."""
     tests = SHAPED_TESTS.format(root=ASKED_OF_GIT, mark="")
     leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
+    status = launcher.ended(lambda: mutants_python.main([]))
+    err = capfd.readouterr().err
+    assert status == RED
+    assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+
+
+def test_a_row_that_reads_the_source_from_the_index_reads_it_as_written(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The copy answers git: its index holds the text, not mutmut's rewrite."""
+    tests = SOURCE_TESTS.replace("{read}", FROM_THE_INDEX)
+    leg(plant(tmp_path / "repo", "add", ADD, tests, track=track))
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+
+
+def test_a_row_that_reads_the_source_from_the_tree_is_red(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The file in the copy is mutmut's rewrite: the baseline is red."""
+    tests = SOURCE_TESTS.replace("{read}", FROM_THE_TREE)
+    leg(plant(tmp_path / "repo", "add", ADD, tests, track=track))
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED

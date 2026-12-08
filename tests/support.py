@@ -38,6 +38,12 @@ A test that lists the canon's own tree calls `tracked`, never `git
 ls-files` itself, so every listing runs under the same environment and
 an empty one is red by name.
 
+A row that reads a source file as text, not by importing it, reads it
+through `source`: the canon's index for a file of the canon, so under
+mutmut it reads the text as written, not the copy's rewrite (#2696).
+
+    text = support.source(support.PACKAGE / "decoded.py")
+
 A row that runs a belt task runs its file as mise does (#1934,
 #2189), through the conftest fixture `task_run`:
 
@@ -502,6 +508,31 @@ def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
         )
         raise RuntimeError(msg)
     return names
+
+
+def source(path: Path) -> str:
+    """Read a source file's text as the canon tracks it (#2696).
+
+    Under mutmut the canon is its copy, and every belt module on disk
+    there is mutmut's rewrite; git's index holds the text as written,
+    and in the gate the two are the same. A file of the canon, or a
+    planted link to one, is read from the canon's index; a file a row
+    wrote is read as written.
+
+    Returns:
+        The file's text.
+
+    """
+    real = path.resolve()
+    if not real.is_relative_to(CANON):
+        return real.read_text()
+    return subprocess.run(
+        ["git", "-C", str(CANON), "show", f":{real.relative_to(CANON).as_posix()}"],
+        env=environment(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
 
 
 def rustc_verbose(toolchain: str = "stable") -> str:
