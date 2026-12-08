@@ -7,15 +7,18 @@ words: a survivor red by its module and function, a mutant no test
 reaches red by name, a timeout green and counted killed, a pragma with
 no reason or a region form red. The shard rows give it the names
 repo-mutants.yml gives (MUTANTS_SHARD=k/n, 1 <= k <= n). One fixture
-repository names its tree as the canon's suite does, by asking git, and
-reaches its package in process, in a child, as source and through
-`git ls-files`: the leg judges it, and named from the test file's place
-instead it is red (#2199).
+repository reaches its package in process, in a child, as source and
+through `git ls-files`: named by asking git, as the canon's suite does,
+or from the test file's place, its tree is mutmut's copy and the leg
+judges it, its child row marked `belt_child` and left out; unmarked,
+the child cannot import the rewritten package and the run is red
+(#2696).
 """
 
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
@@ -26,7 +29,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 TASK = "audit:mutants"
 RED, USAGE = 1, 2
@@ -115,10 +117,13 @@ def shout(word: str) -> str:
 '''
 # The canon suite's shape (tests/support.py): its tree named by ROOT, a
 # row that calls the package, one that runs it in a child under
-# ORG_PYTHON, one that reads its source and one that asks git.
+# ORG_PYTHON (marked as `mark` says), one that reads its source and one
+# that asks git.
 SHAPED_TESTS = """import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from pkg import core
 
@@ -134,7 +139,7 @@ def test_add() -> None:
     assert core.add(2, 3) == 5
 
 
-def test_a_child_runs_the_package() -> None:
+{mark}def test_a_child_runs_the_package() -> None:
     ran = subprocess.run(
         [os.environ["ORG_PYTHON"], "-I", "-c", CHILD, str(ROOT)],
         capture_output=True,
@@ -168,6 +173,21 @@ ASKED_OF_GIT = """Path(
     ).stdout.strip()
 )"""
 FROM_THE_FILE = "Path(__file__).resolve().parent.parent"
+MARKED = "@pytest.mark.belt_child\n"
+# A row marked as starting the belt as a child, red if it ever runs.
+CHILD_MARKED_TESTS = """import pytest
+
+from pkg import add
+
+
+def test_add() -> None:
+    assert add.add(2, 3) == 5
+
+
+@pytest.mark.belt_child
+def test_a_child() -> None:
+    raise AssertionError
+"""
 
 
 # A repository's tests that import the belt's typed fixture, the one
@@ -593,18 +613,20 @@ def test_a_malformed_shard_is_red_with_the_readers_message(
     assert not (tmp_path / "repo" / "mutants").exists()
 
 
-def test_a_suite_that_asks_git_for_its_tree_is_judged(
+@pytest.mark.parametrize("root", [ASKED_OF_GIT, FROM_THE_FILE])
+def test_a_suite_is_judged_in_the_copy_whichever_way_it_names_it(
+    root: str,
     tmp_path: Path,
     leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The tree asked of git: the child, the source and git read the repository.
+    """One tree: the source and git read the copy; the marked child is left out.
 
-    `add`'s mutant is killed in process; `shout` only a child runs, so
+    `add`'s mutant is killed in process; `shout` only the child runs, so
     its mutants are `no tests`, red by name.
     """
-    tests = SHAPED_TESTS.format(root=ASKED_OF_GIT)
+    tests = SHAPED_TESTS.format(root=root, mark=MARKED)
     leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
@@ -617,19 +639,60 @@ def test_a_suite_that_asks_git_for_its_tree_is_judged(
     assert out.endswith("audit:mutants: python: 2 mutant(s), 1 killed, shard 1/1\n")
 
 
-def test_a_suite_that_names_its_tree_from_the_test_file_is_red(
+def test_an_unmarked_row_that_starts_a_child_is_red(
     tmp_path: Path,
     leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Named from the file's place, the tree is mutmut's copy: the baseline fails."""
-    tests = SHAPED_TESTS.format(root=FROM_THE_FILE)
+    """Unmarked, the child imports the rewritten package and fails: the baseline is red."""
+    tests = SHAPED_TESTS.format(root=ASKED_OF_GIT, mark="")
     leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+
+
+def test_mutmuts_pytest_runs_leave_out_a_row_marked_belt_child(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """mutmut's pytest takes `-m 'not belt_child'`: the marked red row never runs."""
+    leg(plant(tmp_path / "repo", "add", ADD, CHILD_MARKED_TESTS, track=track))
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+
+
+def test_the_copy_answers_git_before_mutmut_starts(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`mutants/.git` names the repository's git directory, and a stale copy is gone."""
+    pointed: list[str] = []
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        if args[0] == "run":
+            pointed.extend(str(p) for p in Path("mutants").iterdir())
+            pointed.append(Path("mutants/.git").read_text())
+        out = "    pkg.add.x_add__mutmut_1: killed\n"
+        return subprocess.CompletedProcess(["mutmut", *args], 0, out, "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    root = plant(tmp_path / "repo", "add", ADD, SHARED_TESTS, track=track)
+    (root / "mutants").mkdir()
+    (root / "mutants" / "stale").write_text("")
+    leg(root)
+    status = launcher.ended(lambda: mutants_python.main([]))
+    assert status == 0, capfd.readouterr().err
+    assert pointed == ["mutants/.git", f"gitdir: {(root / '.git').resolve()}\n"]
 
 
 def test_tests_that_import_the_belts_typed_fixture_are_judged(

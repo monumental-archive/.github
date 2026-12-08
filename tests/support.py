@@ -155,10 +155,7 @@ def toplevel(here: Path) -> Path:
 
 
 # The canon under test: the repository this module's directory sits in,
-# asked of git, never named from this file's place. Under mutmut the
-# suite runs from the rewritten copy in `mutants/`, and the tree a child
-# runs, a planted tree links and a source file is read from is still the
-# repository's (#2199). Then the directories a test reads the delivered
+# asked of git, never named from this file's place. Then the directories a test reads the delivered
 # files from (#2177): the belt's own (task bodies, tool configs,
 # tables), the release scripts, and the package.
 CANON = toplevel(Path(__file__).resolve().parent)
