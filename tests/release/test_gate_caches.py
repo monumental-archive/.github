@@ -39,6 +39,19 @@ coverage job's, under its commit, on the default branch only; the plan's
 lookup and the coverage job's restore fall back to the newest entry on
 every ref; every gate row restores the plan's one entry, exactly.
 
+mutmut's state (#2698) is the second named exception (the owner's
+word, recorded on #2698): `mutants/`, which the Python mutation gate
+(`python-mutants`, the one job that holds it) restores and runs on. A
+change is judged from its base's state, so the restore asks for the
+head's commit, then the base's, then the newest under the same pytest
+environment, on every ref: on the default branch too, where each push
+is measured from its `before`, and without the fallback every push
+would build the whole package from nothing. It is paired and saved like
+every other cache, on the default branch only, under the restore's
+primary key; what a fallback carries forward is mutmut's own record of
+what it judged, which re-tests what changed (#1285's growth is a
+version per tool; this is one state per commit).
+
 The planted rows each break one property on the real file and assert the
 message that names it.
 """
@@ -65,7 +78,12 @@ CI = CANON / ".github" / "workflows" / "ci.yml"
 # the design conditions say no release, publish or continuous job gains
 # one. The coverage job (#2049) restores and saves the gate's tool cache
 # under the gate's key, to judge a sharded test leg's floor.
-CACHE_JOBS = {"coverage", "gate", "pgrx"}
+# The mutation gate's job holds mutmut's state (#2698), the second
+# named exception below.
+STATE_JOB = "python-mutants"
+CACHE_JOBS = {"coverage", "gate", "pgrx", STATE_JOB}
+# The jobs that restore and save the gate's tool cache.
+TOOL_JOBS = CACHE_JOBS - {STATE_JOB}
 # A workflow with nothing to report.
 NONE: list[str] = []
 
@@ -77,6 +95,13 @@ TIMES_KEY = "${{ needs.plan.outputs.shard-times }}"
 TIMES_NEWEST = "shard-times-none"
 TIMES_FALLBACK = "shard-times-"
 TIMES_SAVE_IF = "${{ env.ORG_GATE_CACHE_SAVE == 'true' }}"
+
+# mutmut's state (#2698): its directory, the key the restore asks for,
+# and its fallback on every ref, the base's then the environment's newest.
+STATE_PATH = "mutants"
+STATE_ENV = "mutants-python-${{ steps.state.outputs.environment }}-"
+STATE_KEY = STATE_ENV + "${{ github.sha }}"
+STATE_FALLBACK = f"{STATE_ENV}${{{{ steps.state.outputs.base }}}} {STATE_ENV}"
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
 SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
@@ -163,6 +188,9 @@ def step_findings(job_id: str, step: Step) -> list[str]:
             " (env.ORG_GATE_CACHE_SAVE == 'true' && ...)"
         )
     keys = flat(inputs(step).get("restore-keys", ""))
+    if state(step):
+        # The second named exception (#2698): state_findings holds it.
+        return out + state_findings(where, job_id, step)
     if restore and not keys:
         out.append(f"{where} restores off the default branch with no fallback")
     elif restore and not FALLBACK_KEYS.match(keys):
@@ -204,6 +232,44 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
         for sid, src in restores.items()
         if sid not in paired
     )
+    return out
+
+
+def state(step: Step) -> bool:
+    """Say whether a step is a cache step over mutmut's state (#2698).
+
+    Returns:
+        True for a cache step over `mutants/`.
+
+    """
+    return flat(inputs(step).get("path", "")) == STATE_PATH
+
+
+def state_findings(where: str, job_id: str, step: Step) -> list[str]:
+    """Hold a step over mutmut's state to its exception (#2698).
+
+    Returns:
+        One message per breach: the state outside its job, a restore
+        that asks for another key or falls back otherwise, a save off
+        the default-branch condition.
+
+    """
+    out = []
+    if job_id != STATE_JOB:
+        out.append(f"{where} holds mutmut's state outside {STATE_JOB}")
+    if "actions/cache/restore@" in field(step, "uses"):
+        if flat(inputs(step).get("key", "")) != STATE_KEY:
+            out.append(f"{where} restores mutmut's state by a key not {STATE_KEY}")
+        if flat(inputs(step).get("restore-keys", "")) != STATE_FALLBACK:
+            out.append(
+                f"{where} falls back other than to the base's state, then the"
+                " environment's newest, on every ref"
+            )
+    if writes(step) == "save" and not SAVE_IF.match(flat(field(step, "if"))):
+        out.append(
+            f"{where} saves a cache without the default-branch condition"
+            " (env.ORG_GATE_CACHE_SAVE == 'true' && ...)"
+        )
     return out
 
 
@@ -293,8 +359,8 @@ def test_ci_conforms() -> None:
 
 
 def test_every_job_has_its_caches() -> None:
-    """The two jobs each restore and save their tool cache."""
-    for job_id in CACHE_JOBS:
+    """The tool jobs each restore and save their tool cache."""
+    for job_id in TOOL_JOBS:
         job = workflow_yaml.jobs(parsed(real()))[job_id]
         names = job_installs.names(job)
         assert TOOL_RESTORE.strip("'") in names
@@ -343,7 +409,7 @@ def test_a_save_in_a_fourth_job() -> None:
     assert_named(
         plant(gate, save + gate),
         "plan: 'Save the plan cache (default branch only)' is a cache outside"
-        " ['coverage', 'gate', 'pgrx']",
+        " ['coverage', 'gate', 'pgrx', 'python-mutants']",
     )
 
 
@@ -1040,3 +1106,70 @@ def test_a_second_save_of_the_shard_times_is_named() -> None:
         in got
     )
     assert any(g.startswith("the shard times are saved by") for g in got), got
+
+
+STATE_RESTORE = "python-mutants: 'Restore the base's state'"
+STATE_SAVE = (
+    "python-mutants: 'Keep the state for the next change (default branch only)'"
+)
+STATE_KEYS = (
+    "          restore-keys: |\n"
+    "            mutants-python-${{ steps.state.outputs.environment }}-"
+    "${{ steps.state.outputs.base }}\n"
+    "            mutants-python-${{ steps.state.outputs.environment }}-\n"
+)
+
+
+def test_the_state_falls_back_on_every_ref() -> None:
+    """Mutmut's state (#2698): the exception holds, and only in its job."""
+    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))[STATE_JOB])
+    assert [field(s, "name") for s in steps if state(s)] == [
+        "Restore the base's state",
+        "Keep the state for the next change (default branch only)",
+    ]
+
+
+def test_a_state_fallback_held_to_the_others_rule() -> None:
+    """Conditioned like the others, a push would build the package from nothing."""
+    conditioned = (
+        "          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'"
+        " && 'mutants-python-' || '' }}\n"
+    )
+    assert_named(
+        plant(STATE_KEYS, conditioned),
+        f"{STATE_RESTORE} falls back other than to the base's state, then the"
+        " environment's newest, on every ref",
+    )
+
+
+def test_a_state_restored_by_the_base_alone() -> None:
+    """The restore asks for the head's commit first, so the save pairs with it."""
+    assert_named(
+        plant(
+            "          key: mutants-python-${{ steps.state.outputs.environment }}"
+            "-${{ github.sha }}\n",
+            "          key: mutants-python-${{ steps.state.outputs.environment }}"
+            "-${{ steps.state.outputs.base }}\n",
+        ),
+        f"{STATE_RESTORE} restores mutmut's state by a key not {STATE_KEY}",
+    )
+
+
+def test_a_state_saved_from_every_ref() -> None:
+    """The state's save keeps the default-branch condition."""
+    assert_named(
+        plant(
+            "        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && !cancelled() }}\n",
+            "        if: ${{ !cancelled() }}\n",
+        ),
+        f"{STATE_SAVE} saves a cache without the default-branch condition",
+    )
+
+
+def test_the_state_in_another_job() -> None:
+    """The exception is the mutation gate's alone."""
+    assert_named(
+        plant("  python-mutants:\n", "  coverage-mutants:\n"),
+        "coverage-mutants: 'Restore the base's state' holds mutmut's state"
+        " outside python-mutants",
+    )

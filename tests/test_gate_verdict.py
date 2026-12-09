@@ -13,6 +13,8 @@ from __future__ import annotations
 import subprocess
 from typing import TypedDict, Unpack
 
+import pytest
+
 from tests import support
 
 WORKFLOW = support.CANON / ".github/workflows/ci.yml"
@@ -63,6 +65,7 @@ class Verdict(TypedDict, total=False):
     majors: str
     coverage: str
     split: str
+    mutants: str
 
 
 def verdict(
@@ -82,6 +85,9 @@ def verdict(
     majors = options.get("majors", "[16, 17]")
     coverage = options.get("coverage", "skipped")
     split = options.get("split", "false")
+    # The Python mutation gate's result as the step's env hands it: a
+    # tree that adopts no Python mutation reads as success (#2698).
+    mutants = options.get("mutants", "success")
     return subprocess.run(
         ["bash", "-c", step_script()],
         env=env(
@@ -91,6 +97,7 @@ def verdict(
             MAJORS=majors,
             COVERAGE=coverage,
             SPLIT=split,
+            MUTANTS=mutants,
         ),
         capture_output=True,
         text=True,
@@ -182,4 +189,21 @@ def test_a_failed_coverage_job(env: support.Env) -> None:
     assert (
         done.stdout
         == "::error::a job the gate needs did not succeed\n  job coverage: failure\n"
+    )
+
+
+def test_python_mutants_judged(env: support.Env) -> None:
+    """The Python mutation gate passed: green (#2698)."""
+    done = verdict("success", "success", "success", mutants="success", env=env)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
+def test_python_mutants_not_passed(result: str, env: support.Env) -> None:
+    """Adopted and not green, a skip too: red, by name (#2698)."""
+    done = verdict("success", "success", "success", mutants=result, env=env)
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job python\\ mutants: {result}\n"
     )
