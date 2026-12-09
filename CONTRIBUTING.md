@@ -32,7 +32,10 @@ executable form:
    `lefthook run post-checkout`, run in that clone, is its remedy.
 
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes on
-   your machine, it passes in CI.
+   your machine, it passes in CI. The one exception is Python mutation
+   (`test:python-mutants`): CI runs it as a job of its own, from the
+   state the default branch kept, and `ci` does not collect it, since
+   a clone's first run is the whole package from nothing.
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
@@ -216,7 +219,7 @@ own work and adds the task that runs it to its row.
 
 | # | Property | What breaks without it | Mechanism | Issue |
 |---|---|---|---|---|
-| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly | Python: `audit:mutants` (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]`) [#1354] [#2177], Rust: `audit:mutants` (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355], Go: `audit:mutants` (gomu; adopt with an empty root `.gomuignore`) [#1356], TypeScript [#1358] |
+| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; Python's in the gate too | Python: `audit:mutants` weekly and `test:python-mutants` in the gate (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]`) [#1354] [#2177] [#2698], Rust: `audit:mutants` (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355], Go: `audit:mutants` (gomu; adopt with an empty root `.gomuignore`) [#1356], TypeScript [#1358] |
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged [#2163], branches held over one database [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
 | 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]) |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
@@ -238,6 +241,7 @@ own work and adds the task that runs it to its row.
 [#1549]: https://github.com/monumental-archive/.github/issues/1549
 [#1605]: https://github.com/monumental-archive/.github/issues/1605
 [#2177]: https://github.com/monumental-archive/.github/issues/2177
+[#2698]: https://github.com/monumental-archive/.github/issues/2698
 [#1930]: https://github.com/monumental-archive/.github/issues/1930
 [#2163]: https://github.com/monumental-archive/.github/issues/2163
 [#2169]: https://github.com/monumental-archive/.github/issues/2169
@@ -386,9 +390,15 @@ leg runs on as many runners as the repository splits it into: a
 runner per task of its `test`, and the shard counts in its own
 tracked `shards.toml` (#2160); the canon supplies the means and the
 defaults (`mise/gate-shards.toml`), never the split. Mutation
-testing, which
-repeats the suite once per mutant, runs on its own weekly mutation
-workflow, apart from the audit, never on a pull request. Anything
+testing, which repeats the suite once per mutant, runs on its own
+weekly mutation workflow, apart from the audit. Python's has three
+uses of one `mutmut run` on one kept directory, `mutants/`
+([#2698]): weekly, every mutant from nothing; on a push to the
+default branch, the state saved for the next change; and on a pull
+request and in the merge queue, a gate job of its own that restores
+the base's state and judges every mutant of a module the change
+holds and every mutant whose status the run changed, never a
+survivor elsewhere in the package. Anything
 that is random (the random half of property testing), needs a
 second toolchain (Rust branch coverage) or re-runs the suite at
 several times its cost (Go condition coverage) runs on the Monday

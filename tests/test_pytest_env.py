@@ -6,6 +6,7 @@ runs in, or a planted one. A refusal row asserts the whole finding.
 One row shows ORG_BELT_DIR is not read (#2638).
 """
 
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -204,3 +205,53 @@ def test_the_leg_heads_the_finding(
         pytest_env.python(f"{TASK}: python")
     refused.value.write()
     assert capfd.readouterr().err.startswith(f"{TASK}: python: uv missing — ")
+
+
+def stand_in_python(tmp_path: Path, version: str) -> str:
+    """Plant a PATH whose `python3` answers `--version` with `version`.
+
+    Returns:
+        The directory, a PATH of one entry.
+
+    """
+    bins = tmp_path / version
+    bins.mkdir()
+    stub = bins / "python3"
+    stub.write_text(f"#!/bin/sh\necho 'Python {version}'\n")
+    stub.chmod(0o755)
+    return str(bins)
+
+
+def test_the_key_is_the_lock_and_the_suites_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same lock and Python name one key; a new Python, or lock, another."""
+    lock = tmp_path / "belt" / "pytest" / "uv.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_bytes(b"version = 1\n")
+    monkeypatch.setattr(pytest_env, "MISE", lock.parent.parent)
+    monkeypatch.setenv("PATH", stand_in_python(tmp_path, "3.14.1"))
+    first = pytest_env.key(LABEL)
+    assert first == hashlib.sha256(b"version = 1\nPython 3.14.1\n").hexdigest()
+    assert pytest_env.key(LABEL) == first
+    monkeypatch.setenv("PATH", stand_in_python(tmp_path, "3.14.2"))
+    bumped = pytest_env.key(LABEL)
+    lock.write_bytes(b"version = 2\n")
+    relocked = pytest_env.key(LABEL)
+    assert first != bumped != relocked != first
+
+
+def test_no_python3_names_no_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No `python3` on PATH: the key is refused with the same remedy."""
+    monkeypatch.setenv("PATH", path_of(tmp_path, UV))
+    with pytest.raises(findings.RefusedError) as refused:
+        pytest_env.key(LABEL)
+    refused.value.write()
+    assert capfd.readouterr().err == (
+        f"{TASK}: python3 missing — the pytest environment is built on"
+        " the belt's python pin; run: mise install\n"
+    )

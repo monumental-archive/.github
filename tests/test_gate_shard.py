@@ -43,7 +43,7 @@ COSTS = gate_shard.Costs(
     lint_shards=4,
     ceiling=128,
     languages={
-        "mutants": {"rust": 4, "go": 4, "python": 48, "typescript": 1},
+        "mutants": {"rust": 4, "go": 4, "typescript": 1},
         "deep-tests": {"python": 8, "typescript": 1, "rust": 1},
     },
 )
@@ -327,8 +327,8 @@ def test_a_row_is_named_for_its_job(row: tuple[str, str, int, int], want: str) -
 
 def test_per_language_counts(plan_state: Plan) -> None:
     """The file's count wins; anything unnamed keeps the canon's."""
-    files = plan_state.plant(THREE, "[mutants]\npython = 12\n")
-    want = {"rust": 4, "go": 4, "python": 12, "typescript": 1}
+    files = plan_state.plant(THREE, "[mutants]\nrust = 12\n")
+    want = {"rust": 12, "go": 4, "typescript": 1}
     assert want == gate_shard.plan_languages("mutants", COSTS, files, plan_state.tree)
 
 
@@ -413,7 +413,7 @@ def test_a_count_of_one_needs_no_share() -> None:
 def test_every_unknown_language_is_named(planted_state: Planted) -> None:
     """Two that are not languages: two lines, not the first alone."""
     got = planted_state.red(THREE, "[mutants]\ncobol = 2\nzig = 2\n")
-    known = "(rust, go, python, typescript)"
+    known = "(rust, go, typescript)"
     want: list[str] = [
         f"shards.toml: [mutants] cobol: not a language {known}",
         f"shards.toml: [mutants] zig: not a language {known}",
@@ -441,7 +441,7 @@ def test_an_unknown_key(planted_state: Planted) -> None:
             "shards.toml: tests: not a key the file holds"
             " (lint, test, properties, mutants, deep-tests)"
         ),
-        ("shards.toml: [mutants] cobol: not a language (rust, go, python, typescript)"),
+        ("shards.toml: [mutants] cobol: not a language (rust, go, typescript)"),
     ]
     assert want == got
 
@@ -727,7 +727,6 @@ ceiling = 8
 [shards.mutants]
 rust = 1
 go = 1
-python = 1
 typescript = 1
 
 [shards.deep-tests]
@@ -824,7 +823,7 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
         lint_shards=256,
         ceiling=256,
         languages={
-            "mutants": {"rust": 1, "go": 1, "python": 1, "typescript": 1},
+            "mutants": {"rust": 1, "go": 1, "typescript": 1},
             "deep-tests": {"python": 1, "typescript": 1, "rust": 1},
         },
     )
@@ -1211,12 +1210,10 @@ def test_a_per_language_plan_reads_no_task(
         (
             "mutants",
             [
-                "rust-shards=[1, 2, 3, 4]",
-                "rust-of=4",
+                "rust-shards=[1, 2]",
+                "rust-of=2",
                 "go-shards=[1, 2, 3, 4]",
                 "go-of=4",
-                "python-shards=[1, 2]",
-                "python-of=2",
                 "typescript-shards=[1, 2, 3, 4, 5, 6, 7, 8]",
                 "typescript-of=8",
             ],
@@ -1242,21 +1239,16 @@ def test_a_per_language_plan_counts_from_one(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every leg names its shards 1..n, the mutation legs too (#2199)."""
-    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 2\n"}, track)
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\nrust = 2\n"}, track)
     assert gate_shard.main(["plan", leg]) == 0
     assert capfd.readouterr().out.splitlines() == want
 
 
-def test_a_repository_naming_no_python_count_gets_one_mutation_shard(
-    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No shards.toml: mutmut's one run over the package (#2405)."""
-    gate.plant({"mise.toml": THREE}, track)
-    assert gate_shard.main(["plan", "mutants"]) == 0
-    out = capfd.readouterr().out.splitlines()
-    assert [line for line in out if line.startswith("python-")] == [
-        "python-shards=[1]",
-        "python-of=1",
+def test_python_names_no_mutation_count(planted_state: Planted) -> None:
+    """Mutmut is one run in one directory it keeps (#2698): no Python count."""
+    got = planted_state.red(THREE, "[mutants]\npython = 2\n")
+    assert got == [
+        "shards.toml: [mutants] python: not a language (rust, go, typescript)"
     ]
 
 
@@ -1269,7 +1261,7 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
     spells MUTANTS_SHARD, is a shard to belt/shard.py, and the shares
     `every[k - 1 :: n]` hold every item of a population exactly once.
     """
-    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 3\n"}, track)
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\nrust = 3\n"}, track)
     assert gate_shard.main(["plan", "mutants"]) == 0
     plan = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
     every = [f"item{i}" for i in range(23)]

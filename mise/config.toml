@@ -2369,6 +2369,23 @@ dir = "{{cwd}}"
 # be the belt's python pin. Named in `ci` explicitly, the `test:pgrx` precedent.
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/python-properties"
 
+[tasks."test:python-mutants"]
+description = "Mutate the Python a change touched, from the base's state, and judge what it did"
+dir = "{{cwd}}"
+# Property 1 of the testing standard, "fails when any behaviour
+# changes" (#1336), in the gate, for Python (#2698): mutmut's own
+# incremental use. ci.yml's `gate (python mutants)` job restores the
+# base's `mutants/`, and this runs `mutmut run` on the head: mutmut
+# re-tests only the functions and tests the change touched. The verdict
+# is every mutant of a module the change holds, and every mutant whose
+# status the run changed (belt/mutants_python.py has the rest).
+#
+# Run by its own job only and NOT IN THE `ci` SUM, the one belt test
+# task no leg collects: with no state kept, the run builds the base's
+# first, the whole package, so a clone's first run is the weekly run's
+# cost. Guarded and skip-clean: no `setup.cfg` `[mutmut]`, nothing runs.
+file = "{{ env.ORG_BELT_DIR }}/tasks/test/python-mutants"
+
 [tasks."test:typescript-properties"]
 description = "Every tracked *.prop.test.* under the repository's vitest at the belt's fixed fast-check seed"
 dir = "{{cwd}}"
@@ -4239,7 +4256,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/rust-properties"
 
 [tasks."audit:mutants"]
-description = "Mutation testing: no unexplained surviving mutant (weekly cron, never the gate)"
+description = "Mutation testing: no unexplained surviving mutant (weekly cron, every mutant from nothing)"
 dir = "{{cwd}}"
 # Would the suite fail if the code were wrong? (#1336, property 1.)
 # Coverage counts a line as covered when a test runs it, whether or not
@@ -4248,10 +4265,12 @@ dir = "{{cwd}}"
 # (`mutants-<language>`), so a language is ONE added name in the LEGS of
 # `belt mutants`, the task's command (#2191).
 #
-# NEVER IN `ci` AND NEVER ON A PULL REQUEST: a mutation run repeats the
-# suite once per mutant. repo-mutants.yml runs it weekly: per language a
-# shard matrix (`mutants-<language>`, MUTANTS_SHARD=k/n) and a totals job
-# stating the one answer across shards (`belt mutation-totals`).
+# NEVER IN `ci`: a mutation run repeats the suite once per mutant.
+# repo-mutants.yml runs it weekly: for Rust, Go and TypeScript a shard
+# matrix (`mutants-<language>`, MUTANTS_SHARD=k/n) and a totals job
+# stating the one answer across shards (`belt mutation-totals`); for
+# Python one job, every mutant from nothing (#2698). What a pull request
+# changed in Python is judged by `test:python-mutants`, in the gate.
 # tests/test_task_contract.py holds `ci` to reaching no audit task at all.
 #
 # The measure is "no unexplained survivor", never a score; adoption is

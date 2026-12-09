@@ -5,8 +5,10 @@ mutmut, the belt's pin, on a planted repository: a package, its tests
 and mutmut's own `[mutmut]` section. Each row asserts the leg's exact
 words: a survivor red by its module and function, a mutant no test
 reaches red by name, a timeout green and counted killed, a pragma with
-no reason or a region form red. The shard rows give it the names
-repo-mutants.yml gives (MUTANTS_SHARD=k/n, 1 <= k <= n). One fixture
+no reason or a region form red. The gate rows run it as ci.yml's job
+does (`gate`), on a planted history: the mutants a change answers
+for, and with no state kept, mutmut on the base before the head
+(#2698). One fixture
 repository reaches its package in process, in a child, as source and
 through `git ls-files`: named by asking git, as the canon's suite does,
 or from the test file's place, its tree is mutmut's copy and the leg
@@ -19,13 +21,14 @@ mutmut's rewrite and the run is red.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
-from belt import launcher, mutants_python
+from belt import launcher, mutants_python, pytest_env
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -278,30 +281,27 @@ def plant(
 
 
 class Enter(Protocol):
-    """Step into a planted repository, as one shard of the matrix if named."""
+    """Step into a planted repository."""
 
-    def __call__(self, root: Path, shard: str = "") -> None:
-        """Step in; a shard is MUTANTS_SHARD, its counts beside the root."""
+    def __call__(self, root: Path) -> None:
+        """Step in."""
 
 
 @fixture
 def leg(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> Enter:
     """Step into a planted repository, as audit:mutants runs the leg.
 
-    Given a shard, the leg runs as repo-mutants.yml's matrix runs it:
-    MUTANTS_SHARD names it, and MUTANTS_SUMMARY_DIR is `summary`
-    beside the root.
+    No event: the suite's own run may be a workflow's, and a gate row
+    measures from origin/main.
 
     Returns:
         A function that steps into the root.
 
     """
     as_task(TASK)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
 
-    def enter(root: Path, shard: str = "") -> None:
-        if shard:
-            monkeypatch.setenv("MUTANTS_SHARD", shard)
-            monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(root.parent / "summary"))
+    def enter(root: Path) -> None:
         monkeypatch.chdir(root)
 
     return enter
@@ -326,7 +326,7 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
         "  pkg.calc.x_untested__mutmut_1\n"
         "  pkg.calc.x_untested__mutmut_2\n"
     ) in err
-    assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed\n")
 
 
 def test_a_timeout_is_green_and_counted_killed(
@@ -336,13 +336,11 @@ def test_a_timeout_is_green_and_counted_killed(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`i += 1` made `i -= 1` or `i = 1` never ends: the suite noticed, killed."""
-    leg(plant(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track), "1/1")
+    leg(plant(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track))
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 6 mutant(s), 6 killed, shard 1/1\n")
-    tsv = (tmp_path / "summary" / "python.tsv").read_text()
-    assert tsv == "1/1\t6\t6\t0\t0\tshard\n"
+    assert out.endswith("audit:mutants: python: 6 mutant(s), 6 killed\n")
 
 
 @pytest.mark.parametrize(
@@ -467,35 +465,6 @@ def test_a_refusal_and_a_missing_pytest_are_both_said(
     )
 
 
-@pytest.mark.parametrize(
-    "row", [pytest.param(("1/2", 3), id="first"), pytest.param(("2/2", 1), id="last")]
-)
-def test_a_shard_runs_its_share_of_the_modules(
-    row: tuple[str, int],
-    tmp_path: Path,
-    leg: Enter,
-    track: support.Track,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Of pkg, pkg.add and pkg.sub, 1/2 takes the first and third, 2/2 the second.
-
-    `pkg` has no function, so 1/2 judges pkg.sub's three mutants and 2/2
-    pkg.add's one.
-    """
-    shard, mutants = row
-    root = plant(tmp_path / "repo", "add", ADD, SHARED_TESTS, track=track)
-    (root / "pkg" / "sub.py").write_text(SUB)
-    track(root)
-    leg(root, shard)
-    status = launcher.ended(lambda: mutants_python.main([]))
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    said = f"{mutants} mutant(s), {mutants} killed, shard {shard}"
-    assert out.endswith(f"audit:mutants: python: {said}\n")
-    tsv = (tmp_path / "summary" / "python.tsv").read_text()
-    assert tsv == f"{shard}\t{mutants}\t{mutants}\t0\t0\tshard\n"
-
-
 # The ledger's verifier's shape (#2405): a docstring `__init__.py`, a
 # function-free `__main__.py` and one module with a function, so the
 # modules pkg, pkg.__main__ and pkg.chain hold mutants in pkg.chain only.
@@ -543,42 +512,18 @@ def planted_chain(root: Path, tests: str, track: support.Track) -> Path:
     return root
 
 
-def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
+def test_a_failed_run_is_red_by_its_exit(
     tmp_path: Path,
     leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """1/3 holds `pkg`, a docstring: mutmut's assertion, its list chain's.
-
-    mutmut generates every mutant and runs its stats, then asserts
-    "Filtered for specific mutants, but nothing matches" for `pkg.x*`
-    and exits 1; its list still names pkg.chain's one mutant.
-    """
-    leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track), "1/3")
-    status = launcher.ended(lambda: mutants_python.main([]))
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.endswith(
-        "audit:mutants: python: shard 1/3 holds none of the 1 mutant(s)\n"
-    )
-    tsv = (tmp_path / "summary" / "python.tsv").read_text()
-    assert tsv == "1/3\t0\t0\t0\t0\tshard\n"
-
-
-def test_a_failed_run_with_the_shards_mutants_listed_is_red(
-    tmp_path: Path,
-    leg: Enter,
-    track: support.Track,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """3/3 holds pkg.chain, and a test fails at the baseline: the run's exit."""
-    leg(planted_chain(tmp_path / "repo", BASELINE_RED, track), "3/3")
+    """A test fails at mutmut's baseline: the run's exit, whatever it listed."""
+    leg(planted_chain(tmp_path / "repo", BASELINE_RED, track))
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
-    assert not (tmp_path / "summary" / "python.tsv").exists()
 
 
 def test_a_package_with_no_mutant_is_red(
@@ -620,26 +565,6 @@ def test_a_clean_run_that_lists_no_mutant_is_red(
     assert err == "audit:mutants: python: mutmut generated no mutant\n"
 
 
-@pytest.mark.parametrize("shard", ["0/2", "3/2", "x"])
-def test_a_malformed_shard_is_red_with_the_readers_message(
-    shard: str,
-    tmp_path: Path,
-    leg: Enter,
-    track: support.Track,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """0/n, k past n, not k/n: refused by belt/shard.py, nothing run."""
-    leg(plant(tmp_path / "repo", "calc", CALC, CALC_TESTS, track=track), shard)
-    status = launcher.ended(lambda: mutants_python.main([]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (USAGE, "")
-    assert err == (
-        f"audit:mutants: python: MUTANTS_SHARD='{shard}'"
-        " is not a shard (k/n, 1 <= k <= n)\n"
-    )
-    assert not (tmp_path / "repo" / "mutants").exists()
-
-
 @pytest.mark.parametrize("root", [ASKED_OF_GIT, FROM_THE_FILE])
 def test_a_suite_is_judged_in_the_copy_whichever_way_it_names_it(
     root: str,
@@ -663,7 +588,7 @@ def test_a_suite_is_judged_in_the_copy_whichever_way_it_names_it(
         "  pkg.core.x_shout__mutmut_1\n"
     ) in err
     assert "pkg.core.x_add" not in err
-    assert out.endswith("audit:mutants: python: 2 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith("audit:mutants: python: 2 mutant(s), 1 killed\n")
 
 
 def test_an_unmarked_row_that_starts_a_child_is_red(
@@ -693,7 +618,7 @@ def test_a_row_that_reads_the_source_from_the_index_reads_it_as_written(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed\n")
 
 
 def test_a_row_that_reads_the_source_from_the_tree_is_red(
@@ -722,7 +647,7 @@ def test_mutmuts_pytest_runs_leave_out_a_row_marked_belt_child(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed\n")
 
 
 def test_the_copy_answers_git_before_mutmut_starts(
@@ -764,7 +689,7 @@ def test_tests_that_import_the_belts_typed_fixture_are_judged(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert "no tests" not in err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed\n")
 
 
 def test_a_mutated_package_named_belt_is_imported_from_the_copy(
@@ -791,7 +716,7 @@ def test_a_mutated_package_named_belt_is_imported_from_the_copy(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed\n")
 
 
 def test_no_configuration_skips_clean_by_name(
@@ -800,9 +725,9 @@ def test_no_configuration_skips_clean_by_name(
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """No [mutmut] tracked: 0, the skip named, and a skipped row for the totals."""
+    """No [mutmut] tracked: 0, and the skip named."""
     root = plant(tmp_path / "repo", "calc", CALC, CALC_TESTS, setup="", track=track)
-    leg(root, "1/2")
+    leg(root)
     status = launcher.ended(lambda: mutants_python.main([]))
     out = capfd.readouterr().out
     assert status == 0
@@ -810,7 +735,6 @@ def test_no_configuration_skips_clean_by_name(
         "audit:mutants: python: no mutmut configuration tracked"
         " (setup.cfg [mutmut]), skipped\n"
     )
-    assert (tmp_path / "summary" / "python.tsv").read_text() == "1/2\tskipped\n"
 
 
 @pytest.mark.parametrize(
@@ -843,7 +767,7 @@ def test_adopted_says_whether_the_section_is_tracked(
             ["plan"],
             (
                 "belt mutants-python: error: argument mode: invalid choice: 'plan' "
-                "(choose from 'adopted')"
+                "(choose from 'adopted', 'state', 'gate')"
             ),
             id='["plan"]',
         ),
@@ -852,7 +776,7 @@ def test_adopted_says_whether_the_section_is_tracked(
 def test_an_unknown_argument_is_a_usage_error(
     argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Only `adopted` is a verb: argparse's exit 2 and its error."""
+    """Only `adopted`, `state` and `gate` are verbs: argparse's exit 2 and its error."""
     with pytest.raises(SystemExit) as ended:
         mutants_python.main(argv)
     out, err = capfd.readouterr()
@@ -876,14 +800,6 @@ def test_a_mutants_name_reads_as_its_module_and_function(
 ) -> None:
     """Mutmut's mangled names, read back: a leading underscore is the name's."""
     assert mutants_python.function_of(name) == where
-
-
-def test_a_modules_pattern_reaches_none_of_a_submodules_mutants() -> None:
-    """`belt.release.x*` is release's own; belt.release.matrix's are not in it."""
-    assert mutants_python.patterns(["belt.release", "belt.release.matrix"]) == [
-        "belt.release.x*",
-        "belt.release.matrix.x*",
-    ]
 
 
 @pytest.mark.parametrize("argv", [[], ["adopted"]], ids=["the leg", "adopted"])
@@ -946,32 +862,14 @@ def test_an_adopted_tree_with_no_pytest_is_red_by_name(
     )
 
 
-def test_a_shard_that_holds_no_module_is_green_by_name(
-    tmp_path: Path,
-    leg: Enter,
-    track: support.Track,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """pkg, pkg.__main__ and pkg.chain: 4/4 holds none, and nothing runs."""
-    leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track), "4/4")
-    status = launcher.ended(lambda: mutants_python.main([]))
-    assert (status, capfd.readouterr()) == (
-        0,
-        ("audit:mutants: python: shard 4/4 holds none of the 3 module(s)\n", ""),
-    )
-    tsv = (tmp_path / "summary" / "python.tsv").read_text()
-    assert tsv == "4/4\t0\t0\t0\t0\tshard\n"
-    assert not (tmp_path / "repo" / "mutants").exists()
-
-
-def test_mutmut_runs_the_shards_modules_and_lists_every_mutant(
+def test_mutmut_runs_every_mutant_and_lists_them(
     tmp_path: Path,
     leg: Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """2/2 of pkg, pkg.add and pkg.sub runs pkg.add's mutants alone.
+    """One `mutmut run`, no pattern: mutmut decides what to run (#2698).
 
     The list is every mutant mutmut generated, killed ones included.
     """
@@ -986,31 +884,33 @@ def test_mutmut_runs_the_shards_modules_and_lists_every_mutant(
     root = plant(tmp_path / "repo", "add", ADD, SHARED_TESTS, track=track)
     (root / "pkg" / "sub.py").write_text(SUB)
     track(root)
-    leg(root, "2/2")
+    leg(root)
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert called == [("run", "pkg.add.x*"), ("results", "--all", "true")]
-    assert out == "audit:mutants: python: 1 mutant(s), 1 killed, shard 2/2\n"
+    assert called == [("run",), ("results", "--all", "true")]
+    assert out == "audit:mutants: python: 1 mutant(s), 1 killed\n"
 
 
 def test_the_help_is_argparses(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`--help` names the command, what it does and its one verb."""
+    """`--help` names the command, what it does and its verbs."""
     monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit) as ended:
         mutants_python.main(["--help"])
     assert ended.value.code == 0
     assert capfd.readouterr() == (
         (
-            "usage: belt mutants-python [-h] {adopted} ...\n\n"
-            "Run this shard's Python mutants\n\n"
+            "usage: belt mutants-python [-h] {adopted,state,gate} ...\n\n"
+            "Judge the Python mutants, weekly or in the gate\n\n"
             "positional arguments:\n"
-            "  {adopted}\n"
-            "    adopted   print whether the tree adopted mutation\n\n"
+            "  {adopted,state,gate}\n"
+            "    adopted             print whether the tree adopted mutation\n"
+            "    state               print what the base's state is named by\n"
+            "    gate                judge what the change did\n\n"
             "options:\n"
-            "  -h, --help  show this help message and exit\n"
+            "  -h, --help            show this help message and exit\n"
         ),
         "",
     )
@@ -1068,12 +968,329 @@ def test_every_outcome_that_is_not_a_kill_is_named() -> None:
     ]
 
 
-def test_the_summary_directory_is_made_and_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+# The gate (#2698): what a change answers for, from the base's state.
+SURVIVED = "survived"
+KILL = "killed"
+HELD = "pkg.add.x_add__mutmut_1"
+ELSEWHERE = "pkg.sub.x_sub__mutmut_1"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "judged"),
+    [
+        pytest.param(
+            {HELD: SURVIVED},
+            {HELD: SURVIVED},
+            {HELD: SURVIVED},
+            id="a survivor in a module the diff holds is judged",
+        ),
+        pytest.param(
+            {ELSEWHERE: SURVIVED},
+            {ELSEWHERE: SURVIVED},
+            {},
+            id="a standing survivor elsewhere is not",
+        ),
+        pytest.param(
+            {ELSEWHERE: KILL},
+            {ELSEWHERE: SURVIVED},
+            {ELSEWHERE: SURVIVED},
+            id="a mutant the run let live elsewhere is judged",
+        ),
+        pytest.param(
+            {},
+            {ELSEWHERE: KILL},
+            {ELSEWHERE: KILL},
+            id="a mutant the state did not hold is judged",
+        ),
+    ],
+)
+def test_the_gate_judges_what_the_change_answers_for(
+    before: dict[str, str], after: dict[str, str], judged: dict[str, str]
 ) -> None:
-    """Every parent it lacks is made; one already there is written into."""
-    folder = tmp_path / "a" / "b"
-    monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(folder))
-    mutants_python.summary("1/2", "skipped")
-    mutants_python.summary("1/2", "0\t0\t0\t0\tshard")
-    assert (folder / "python.tsv").read_text() == "1/2\t0\t0\t0\t0\tshard\n"
+    """The diff holds pkg.add: its mutants, and whatever the run changed."""
+    assert mutants_python.changed(before, after, {"pkg.add"}) == judged
+
+
+def committed(root: Path, subject: str) -> str:
+    """Commit everything in the planted repository.
+
+    Returns:
+        The commit's id.
+
+    """
+    steps: tuple[tuple[str, ...], ...] = (
+        ("add", "-A"),
+        ("-c", "commit.gpgsign=false", "commit", "-q", "-m", subject),
+    )
+    for args in steps:
+        subprocess.run(
+            ["git", "-C", str(root), *args],
+            env=support.environment(),
+            capture_output=True,
+            check=True,
+        )
+    return subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+ADD_TESTS = """from pkg import add
+
+
+def test_add() -> None:
+    assert add.add(2, 3) == 5
+"""
+
+
+def history(root: Path, track: support.Track, head: dict[str, str]) -> tuple[str, str]:
+    """Plant a base, pkg.add, on origin/main, and a head that adds files.
+
+    Returns:
+        The base's and the head's commits.
+
+    """
+    plant(root, "add", ADD, ADD_TESTS, track=track)
+    base = committed(root, "base")
+    subprocess.run(
+        ["git", "-C", str(root), "update-ref", "refs/remotes/origin/main", base],
+        check=True,
+    )
+    for path, text in head.items():
+        (root / path).write_text(text)
+    return base, committed(root, "head")
+
+
+def test_with_no_state_mutmut_runs_on_the_base_before_the_head(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No `mutants/` kept: the base's state is built first, then the head's run.
+
+    The planted runner reads which commit is checked out at each run;
+    the head is checked out again after the base's, and the listing
+    before the head's run is the base's: pkg.add's mutant, unchanged,
+    is not judged, and pkg.sub's, which the change adds, is.
+    """
+    root = tmp_path / "repo"
+    base, head = history(root, track, {"pkg/sub.py": SUB})
+    runs: list[str] = []
+    added = "pkg.sub.x_sub__mutmut_1"
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        at = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        if args[0] == "run":
+            runs.append(at)
+            return subprocess.CompletedProcess(["mutmut", *args], 0, "", "")
+        listing = f"    {HELD}: killed\n"
+        if at == head and runs == [base, head]:
+            listing += f"    {added}: killed\n"
+        return subprocess.CompletedProcess(["mutmut", *args], 0, listing, "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    leg(root)
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert runs == [base, head]
+    assert out == (
+        f"audit:mutants: python: no state kept; building it on the base {base}\n"
+        "audit:mutants: python: the change answers for 1 of 2 mutant(s)\n"
+        f"  {added}: killed\n"
+        "audit:mutants: python: 1 mutant(s), 1 killed\n"
+    )
+
+
+def test_the_gate_names_the_survivors_a_change_brings(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The real mutmut, twice: the base's state, then the head's calc module.
+
+    pkg.add's one mutant is killed on the base and left alone; the head's
+    pkg.calc brings `weak`'s survivors and `untested`'s mutants, red by
+    name.
+    """
+    root = tmp_path / "repo"
+    history(root, track, {"pkg/calc.py": CALC, "tests/test_calc.py": CALC_TESTS})
+    leg(root)
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert status == RED
+    assert "audit:mutants: python: the change answers for 5 of 6 mutant(s)\n" in out
+    assert HELD not in out
+    assert (
+        "audit:mutants: pkg.calc.weak: 2 mutant(s) survived\n"
+        "  pkg.calc.x_weak__mutmut_1\n"
+        "  pkg.calc.x_weak__mutmut_2\n"
+        "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
+        "  pkg.calc.x_untested__mutmut_1\n"
+        "  pkg.calc.x_untested__mutmut_2\n"
+    ) in err
+    assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed\n")
+
+
+def evented(
+    monkeypatch: pytest.MonkeyPatch, where: Path, name: str, event: dict[str, object]
+) -> None:
+    """Name the event the run is, and write its file, as the runner does."""
+    path = where / "event.json"
+    path.write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", name)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+
+
+@pytest.mark.parametrize("event", ["merge_group", "push", ""])
+def test_the_base_is_the_events_own(
+    event: str,
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A group's base_sha, a push's before, else where HEAD left origin/main.
+
+    The event names the base short; the leg names it whole.
+    """
+    root = tmp_path / "repo"
+    base, head = history(root, track, {"pkg/sub.py": SUB})
+    leg(root)
+    named: dict[str, dict[str, object]] = {
+        "merge_group": {
+            "merge_group": {"base_sha": base[:12], "head_sha": head, "head_ref": "x"}
+        },
+        "push": {"before": base[:12], "after": head},
+    }
+    if event:
+        evented(monkeypatch, tmp_path, event, named[event])
+    assert mutants_python.base() == base
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param(
+            (
+                {"after": "b" * 40},
+                "the event in {path} has no before, so the push's base is unknown",
+            ),
+            id="no before",
+        ),
+        pytest.param(
+            (
+                {"before": "a" * 40},
+                f"the base commit {'a' * 40} is not in the checkout",
+            ),
+            id="not in the checkout",
+        ),
+    ],
+)
+def test_a_push_with_no_base_to_read_is_refused(
+    row: tuple[dict[str, object], str],
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The event's refusal, or a base the checkout lacks: refused, by name."""
+    event, said = row
+    root = tmp_path / "repo"
+    history(root, track, {"pkg/sub.py": SUB})
+    leg(root)
+    evented(monkeypatch, tmp_path, "push", event)
+    with pytest.raises(mutants_python.RefusedError) as refused:
+        mutants_python.base()
+    assert refused.value.messages == (said.format(path=tmp_path / "event.json"),)
+
+
+def test_a_clone_with_no_origin_main_has_no_base(
+    tmp_path: Path, leg: Enter, track: support.Track
+) -> None:
+    """No origin/main to have left: refused, in git's words."""
+    root = tmp_path / "repo"
+    history(root, track, {"pkg/sub.py": SUB})
+    subprocess.run(
+        ["git", "-C", str(root), "update-ref", "-d", "refs/remotes/origin/main"],
+        check=True,
+    )
+    leg(root)
+    with pytest.raises(mutants_python.RefusedError) as refused:
+        mutants_python.base()
+    assert refused.value.messages == (
+        (
+            "HEAD has no merge base with origin/main, so the change has no base to"
+            " be measured from: fatal: Not a valid object name origin/main"
+        ),
+    )
+
+
+def test_the_state_is_named_by_the_environment_then_the_base(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`state`: the pytest environment's key, then the base, for GITHUB_OUTPUT."""
+    root = tmp_path / "repo"
+    base, _ = history(root, track, {"pkg/sub.py": SUB})
+    leg(root)
+    assert mutants_python.main(["state"]) == 0
+    key = pytest_env.key("audit:mutants: python")
+    assert capfd.readouterr() == (f"environment={key}\nbase={base}\n", "")
+
+
+def test_a_state_with_no_python_is_refused(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No `python3`: no key, said with its remedy, and nothing printed."""
+    root = tmp_path / "repo"
+    history(root, track, {"pkg/sub.py": SUB})
+    leg(root)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(support.tool("git"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    assert mutants_python.main(["state"]) == RED
+    assert capfd.readouterr() == (
+        "",
+        (
+            "audit:mutants: python: python3 missing — the pytest environment is"
+            " built on the belt's python pin; run: mise install\n"
+        ),
+    )
+
+
+def test_a_state_with_no_base_is_refused(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A push whose event names no base: the leg's finding, and nothing printed."""
+    root = tmp_path / "repo"
+    history(root, track, {"pkg/sub.py": SUB})
+    leg(root)
+    evented(monkeypatch, tmp_path, "push", {})
+    assert mutants_python.main(["state"]) == RED
+    path = tmp_path / "event.json"
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"audit:mutants: python: the event in {path} has no before, so the"
+            " push's base is unknown\n"
+        ),
+    )

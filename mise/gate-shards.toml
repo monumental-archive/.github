@@ -20,19 +20,15 @@ lint = 4
 ceiling = 128
 
 # Rust and Go four, round-robin (edtf #107 set Rust's from its first
-# run); Python one: mutmut is one run over the package, and a
-# repository names a count in its own shards.toml once a complete run
-# shows it needs one (#1530's rule; #2405);
-# TypeScript eight, StrykerJS given a share of the files (#2153).
+# run); TypeScript eight, StrykerJS given a share of the files (#2153).
+# Python has no count: mutmut is one run over the package, in one
+# directory it keeps between runs, weekly from nothing and in the gate
+# from the base's state (#2698).
 [shards.mutants]
 rust = 4
 go = 4
-python = 1
 typescript = 8
 
-# The Monday properties at a random seed: Python dealt over eight legs
-# (#1631), by count, since a random seed's times are not stored;
-# TypeScript and Rust one job each.
 [shards.deep-tests]
 python = 8
 typescript = 1

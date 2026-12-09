@@ -142,6 +142,7 @@ jobs:
       split: ${{ steps.shards.outputs.split }}
       test-split: ${{ steps.shards.outputs.test-split }}
       shard-times: ${{ steps.shard-times.outputs.cache-matched-key }}
+      python-mutants: ${{ steps.python-mutants.outputs.adopted }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,6 +178,12 @@ jobs:
       - name: Plan the gate's shards
         id: shards
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard plan >> "${GITHUB_OUTPUT}"'
+
+      # Whether the Python mutation gate runs (#2698): mutmut's own
+      # section, read from the tracked file, as repo-mutants.yml reads it.
+      - name: Python adopts mutation with mutmut's own configuration
+        id: python-mutants
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutants-python adopted >> "${GITHUB_OUTPUT}"'
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push
@@ -1123,6 +1130,83 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # WHAT A CHANGE DID TO PYTHON'S MUTANTS (#2698). mutmut keeps what it
+  # judged in `mutants/` and, between runs, re-tests only the functions
+  # and tests that changed. So the gate restores the base's state and
+  # runs `mutmut run` on the head (`test:python-mutants`): the verdict is
+  # every mutant of a module the change holds and every mutant whose
+  # status the run changed, never a survivor elsewhere in the package
+  # (belt/mutants_python.py). Only where the repository adopts Python
+  # mutation (the plan's `python-mutants`).
+  #
+  # THE STATE IS THE BASE'S. Its name is the pytest environment's key
+  # (a bump of mutmut, pytest or Python misses by construction), then
+  # the commit: the restore asks for the base's, then the newest under
+  # the same environment. Nothing restored, the leg builds the base's
+  # state first. A push to the default branch saves the state it ends
+  # with, whatever its verdict, under its own commit, the base of the
+  # next change; nothing else saves. The weekly run (repo-mutants.yml)
+  # saves the state it judged whole, and re-judges what this keeps.
+  python-mutants:
+    name: gate (python mutants)
+    needs: plan
+    if: ${{ needs.plan.outputs.python-mutants == 'true' }}
+    runs-on: ubuntu-26.04
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The base: origin/main, a merge group's base_sha or a push's
+          # before, each a commit the leg checks out.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # uv and the belt's pinned Python; the leg builds the pytest
+      # environment, mutmut in it, from its lock (#2498).
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.2
+          cache: false
+
+      - name: Name the base's state
+        id: state
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutants-python state >> "${GITHUB_OUTPUT}"'
+
+      # unattested-path: mutmut's state, written only by the default
+      # branch (below, and the weekly run), read here, where nothing is
+      # built or signed. A stale state costs re-tests; the weekly run
+      # judges every mutant again from nothing.
+      - name: Restore the base's state
+        id: state-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants
+          key: mutants-python-${{ steps.state.outputs.environment }}-${{ github.sha }}
+          restore-keys: |
+            mutants-python-${{ steps.state.outputs.environment }}-${{ steps.state.outputs.base }}
+            mutants-python-${{ steps.state.outputs.environment }}-
+
+      - name: Mutate what the change touched, and judge what it did
+        env:
+          ATLAS_TOKEN: ${{ secrets.atlas-token }}
+        run: mise run test:python-mutants
+
+      # unattested-path: the write half of the state restored above.
+      - name: Keep the state for the next change (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants
+          key: ${{ steps.state-cache.outputs.cache-primary-key }}
+
   # THE REQUIRED CHECK. `ci / ci` is the one context the org ruleset
   # names, so it must be red unless every part of the gate was green.
   # `always()` is load-bearing: without it a failed `gate` SKIPS this
@@ -1135,6 +1219,7 @@ jobs:
       - gate
       - pgrx
       - coverage
+      - python-mutants
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -1147,6 +1232,12 @@ jobs:
           MAJORS: ${{ needs.plan.outputs.majors }}
           COVERAGE: ${{ needs.coverage.result }}
           SPLIT: ${{ needs.plan.outputs.split }}
+          # The Python mutation gate's result where the tree adopts it;
+          # where it does not, the job is skipped by design and counts as
+          # passed.
+          MUTANTS: >-
+            ${{ needs.plan.outputs.python-mutants == 'true'
+            && needs.python-mutants.result || 'success' }}
         # Prints what the jobs above computed, one name/result pair at a
         # time; the pgrx legs may be skipped only when none were planned,
         # and the coverage job only when no leg was split.
@@ -1154,7 +1245,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          for pair in "plan=${PLAN}" "gate=${GATE}" "pgrx legs=${PGRX}" "coverage=${COVERAGE}"; do
+          for pair in "plan=${PLAN}" "gate=${GATE}" "pgrx legs=${PGRX}" "coverage=${COVERAGE}" "python mutants=${MUTANTS}"; do
             name=${pair%%=*} result=${pair#*=}
             [[ ${result} != success && "${name} ${result} ${SPLIT}" != "coverage skipped false" ]] || continue
             if [[ ${name} == "pgrx legs" && ${result} == skipped ]]; then

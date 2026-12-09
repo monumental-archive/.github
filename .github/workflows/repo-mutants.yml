@@ -15,9 +15,11 @@
 # scheduled check is one workflow per subject, named for what a red
 # means.
 #
-# A mutation run repeats the suite once per mutant, which is why it is a
-# cron and never the gate. The measure is no unexplained surviving
-# mutant, never a score; adoption is each language's own config file in
+# A mutation run repeats the suite once per mutant, which is why the
+# whole population is a cron. Python's gate half is ci.yml's own job,
+# `gate (python mutants)`, which judges what a pull request changed
+# from mutmut's kept state (#2698). The measure is no unexplained
+# surviving mutant, never a score; adoption is each language's own config file in
 # the repository (`.cargo/mutants.toml` for Rust, a pattern-free root
 # `.gomuignore` for Go, a root `setup.cfg` `[mutmut]` for Python, a root
 # `stryker.config.json` for TypeScript),
@@ -26,22 +28,24 @@
 # `audit:mutants` task runs one leg per language, each a belt command
 # (`belt mutants-<language>`, #2191).
 #
-# EACH LANGUAGE HAS ITS OWN JOBS (owner's ruling): a shard matrix and a
-# totals job per language, each running only its language's leg
-# (MUTANTS_LEG). Two adopted languages are two ticks, two shard counts
-# and two timeouts, and a red names its language at the job level. A
+# EACH LANGUAGE HAS ITS OWN JOBS (owner's ruling): for Rust, Go and
+# TypeScript a shard matrix and a totals job, for Python one job, each
+# running only its language's leg (MUTANTS_LEG). Two adopted languages
+# are two ticks, two timeouts, and a red names its language at the job
+# level. A
 # language's jobs run only where `adoption` finds its config tracked: a
 # repository without it shows them skipped, not run-and-skipped. The
 # guard is a job of its own because `hashFiles` is step-only — measured,
 # actionlint refuses it in `jobs.<id>.if` ("only available in
 # jobs.<job_id>.steps.*").
 #
-# Every language is sharded, and the counts are the repository's
-# (#2160): its tracked shards.toml `[mutants]` names one per language,
+# Rust, Go and TypeScript are sharded, and the counts are the
+# repository's (#2160): its tracked shards.toml `[mutants]` names one
+# per language,
 # read by the adoption job's plan step, and anything it leaves out gets
 # the canon's default (mise/gate-shards.toml). Rust was SHARDED FROM
 # THE START (owner's ruling), and its default is that ruling's four
-# shards, each judging every fourth mutant (round-robin, like Go and Python) and
+# shards, each judging every fourth mutant (round-robin, like Go) and
 # naming its own survivors, then one job stating the answer across them.
 # The count and the timeout are set from the largest consumer's run
 # (edtf #107), recorded on the job below.
@@ -89,8 +93,6 @@ jobs:
       rust-of: ${{ steps.shards.outputs.rust-of }}
       go-shards: ${{ steps.shards.outputs.go-shards }}
       go-of: ${{ steps.shards.outputs.go-of }}
-      python-shards: ${{ steps.shards.outputs.python-shards }}
-      python-of: ${{ steps.shards.outputs.python-of }}
       typescript-shards: ${{ steps.shards.outputs.typescript-shards }}
       typescript-of: ${{ steps.shards.outputs.typescript-of }}
     steps:
@@ -370,32 +372,31 @@ jobs:
           retention-days: 1
 
   mutants-python:
-    name: mutants / python (shard ${{ matrix.shard }})
+    name: mutants / python
     needs: adoption
     if: needs.adoption.outputs.python == 'true'
     runs-on: ubuntu-26.04
-    # The count is the plan's (#2160): `[mutants] python`, else the
-    # canon's one, mutmut's one run over the package (#2405). mutmut
-    # keeps its own test-to-function map from one baseline run (#2177),
-    # so there is no plan job: each shard takes every n-th module, pays
-    # the baseline once and runs mutmut with a worker per core. No
-    # fail-fast: every shard reports its own survivors. No timeout of
-    # its own yet: it is set from the first run (#2177's), by #1530's
-    # rule (slowest shard under 60 minutes, timeout about three times
-    # it).
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.adoption.outputs.python-shards) }}
+    # ONE JOB, NO SHARD (#2698). mutmut is one command over one
+    # directory, `mutants/`, that it keeps between runs; this run deletes
+    # it and judges every mutant from nothing. It is the run that
+    # re-judges what the gate's kept state keeps on purpose: mutmut's
+    # `on_dependency_change` is left at `warn`, so a changed data file or
+    # conftest.py keeps the gate's state, never this run's. Its time is
+    # not a cost (owner, 2026-12-08); no timeout of its own, GitHub's
+    # six hours, set from its first runs. Its `mutants/` is saved, as
+    # a push to the default branch saves the gate's: a state judged
+    # whole, which the gate may restore as the newest under its
+    # environment.
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
       MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
-      MUTANTS_SHARDS: ${{ needs.adoption.outputs.python-of }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # origin/main: the state's name carries the base the leg reads.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -410,62 +411,28 @@ jobs:
           version: 2026.12.2
           cache: false
 
-      # The leg writes its counts for the totals job into the summary
-      # directory (it creates it) as python.tsv.
-      - name: Mutate this shard's modules, and name every unexplained survivor
+      # The name ci.yml's gate restores by: the pytest environment's key,
+      # then the commit (belt/mutants_python.py `state`).
+      - name: Name the state
+        id: state
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutants-python state >> "${GITHUB_OUTPUT}"'
+
+      - name: Mutate the package from nothing, and name every unexplained survivor
         env:
           MUTANTS_LEG: python
-          MUTANTS_SHARD: ${{ matrix.shard }}/${{ env.MUTANTS_SHARDS }}
-          MUTANTS_SUMMARY_DIR: ${{ runner.temp }}/mutants-summary
           ATLAS_TOKEN: ${{ secrets.atlas-token }}
         run: mise run audit:mutants
 
-      # Survivors or not: the totals job needs every shard's counts. A
-      # shard that holds no mutant writes zeros; one whose run failed
-      # writes none, and is named there.
-      - name: Keep this shard's counts for the totals
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mutants-python-summary-${{ matrix.shard }}
-          path: ${{ runner.temp }}/mutants-summary/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      # This job's findings records, for the report job (#1933).
-      - name: Hand the findings to the report job
+      # unattested-path: mutmut's state, read only by ci.yml's mutation
+      # gate, which builds and signs nothing. A scheduled run is the
+      # default branch's, so every ref may read it; a stale state costs
+      # re-tests, and keeps no verdict past this run's next week.
+      - name: Keep the state judged whole
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
-
-  mutants-python-totals:
-    name: mutants / python totals
-    # One answer across Python's shards, whatever they did, wherever
-    # Python adopts. A shard whose run failed writes no counts and is
-    # named here.
-    needs:
-      - adoption
-      - mutants-python
-    if: always() && needs.adoption.outputs.python == 'true'
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
-
-      - name: Collect every shard's counts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: mutants-python-summary-*
-          path: ${{ runner.temp }}/mutants-summaries
-
-      - name: State the totals across shards
-        env:
-          SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutation-totals "${SUMMARIES}" python'
+          path: mutants
+          key: mutants-python-${{ steps.state.outputs.environment }}-${{ github.sha }}
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -612,7 +579,6 @@ jobs:
       - mutants-go
       - mutants-go-totals
       - mutants-python
-      - mutants-python-totals
       - mutants-typescript
       - mutants-typescript-totals
     if: ${{ always() }}

@@ -59,7 +59,7 @@ honestly blocked on.
 | cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own. Defaults, no retries |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
-| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771) |
+| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (one weekly job in `repo-mutants.yml`, every mutant from nothing) and the gate's `test:python-mutants` (ci.yml's `gate (python mutants)`, mutmut's incremental run from the base's kept `mutants/`, judging what a pull request changed, #2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires the file — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) tracks that language's mutation file above and a `.coverage-floor`, red by name otherwise; file names only, nothing opened; what each file holds stays its leg's business |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
@@ -3363,11 +3363,11 @@ the repository's tracked belt under `ORG_PYTHON`, unseen by coverage
 and mutation, and that command's code is tested in process too
 (#2199).
 
-- **The environment.** pytest 9.2.0, pytest-xdist 3.8.0, coverage
-  7.17.4, Hypothesis 6.170.17 and mutmut 3.8.1, one environment, every
-  package exact: mutmut and the properties run pytest in their own
-  process, and pytest imports Hypothesis. A uv project in the belt
-  since #2498 (the amendment below).
+- **The environment.** pytest, pytest-xdist, coverage, Hypothesis
+  and mutmut, one environment, every package exact
+  (`mise/pytest/pyproject.toml`): mutmut and the properties run
+  pytest in their own process, and pytest imports Hypothesis. A uv
+  project in the belt since #2498 (the amendment below).
 - **Coverage.** `measured` rewrites a `pytest …` or `<python> -m pytest
   …` command to run under coverage from that environment; any other
   command measures no Python. The start-up hook that carried coverage into
@@ -3441,6 +3441,34 @@ its mise manager, so every bump arrives red); mise's uv dependency
 sidecars (Renovate's mise step writes none); `uv run --project …
 --locked` at each call site (mypy needs the interpreter as a path,
 so one helper returning it is the one way).
+
+**Amended 2026-12-09 (#2698): one weekly run, and the gate judges
+what a pull request changed.** mutmut 3.9.0 is designed for one
+`mutmut run` in one directory: `mutants/` remembers what was judged,
+and between runs only the mutants of functions whose source changed,
+or whose tests changed, are run again. The leg was run from nothing,
+dealt over sixteen shards that each paid the baseline (8.5 minutes a
+shard on the runner, 2026-12-07) and were thrown away, so nothing ever
+judged a change before it merged: #2406, #2685 and #2696 each reached
+main green. It is now mutmut's own setup, three uses of the one
+command: the weekly job deletes `mutants/`, judges every mutant and
+saves the state; ci.yml's `gate (python mutants)` job restores the
+base's state (keyed by `pytest_env.key`, then the commit), builds it
+on the base when none is kept, runs on the head, and judges every
+mutant of a module the change holds and every mutant whose status the
+run changed, read from `mutmut results --all true` before and after;
+a push to the default branch saves the state it ends with. The
+`[mutants]` Python count, `MUTANTS_SHARD` in the Python leg and its
+totals job are gone. `on_dependency_change` stays at mutmut's default,
+`warn`: the weekly run re-judges what a kept state keeps.
+
+Rejected: gathering every shard's state into one `mutants/` (a state
+no mutmut run wrote); naming the diff's modules to `mutmut run` (a
+change to tests alone names none); a whole-package verdict in the
+gate (it blocks a change on survivors it did not write);
+`on_dependency_change = "rerun"` (any data file re-judges the
+package); restoring the weekly state alone (a week of merges between
+runs).
 
 **StrykerJS as `audit:mutants`' TypeScript leg** (#1358, under the
 testing standard of #1336; the shape is the other legs'). The measure
