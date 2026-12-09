@@ -532,7 +532,7 @@ python = "3.15.2"
 # recorded as such in docs/tooling-verdicts.md. Needs cargo+rustdoc at
 # run time (repo-side toolchain, the lint:deny shape). Like the other
 # Rust tools, unprovable in the canon — no Rust tracked.
-"github:obi1kenobi/cargo-semver-checks" = "v0.51.0"
+"github:obi1kenobi/cargo-semver-checks" = "v0.52.0"
 # Mutation testing for Rust (#1355): `audit:mutants`' Rust leg, which
 # asks whether the suite would fail if the code were wrong. The `cargo:`
 # backend, compiled from source with `--locked` (mise's default for the
