@@ -35,7 +35,7 @@ jobs:
   release:
     # No `with:` at all: the caller passes no App identity, only the
     # private key below.
-    uses: monumental-archive/.github/.github/workflows/release.yml@68738fa76e5ea232fd3c4da110799becdb9fbaa5 # v1.82.0
+    uses: monumental-archive/.github/.github/workflows/release.yml@9d543a80d2a7a3212efdc46d06e01edda880923d # v1.82.1
     permissions:
       # Required, and easy to omit. A `uses:` job with no `permissions:`
       # block inherits the WORKFLOW-level default — `permissions: {}` above
