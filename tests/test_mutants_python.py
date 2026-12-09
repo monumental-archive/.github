@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
-from belt import launcher, mutants_python, pytest_env
+from belt import findings, launcher, mutants_python, pytest_env
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -1207,9 +1207,10 @@ def test_a_push_with_no_base_to_read_is_refused(
     history(root, track, {"pkg/sub.py": SUB})
     leg(root)
     evented(monkeypatch, tmp_path, "push", event)
-    with pytest.raises(mutants_python.RefusedError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         mutants_python.base()
-    assert refused.value.messages == (said.format(path=tmp_path / "event.json"),)
+    assert str(refused.value) == said.format(path=tmp_path / "event.json")
+    assert refused.value.subject == "python"
 
 
 def test_a_clone_with_no_origin_main_has_no_base(
@@ -1223,13 +1224,11 @@ def test_a_clone_with_no_origin_main_has_no_base(
         check=True,
     )
     leg(root)
-    with pytest.raises(mutants_python.RefusedError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         mutants_python.base()
-    assert refused.value.messages == (
-        (
-            "HEAD has no merge base with origin/main, so the change has no base to"
-            " be measured from: fatal: Not a valid object name origin/main"
-        ),
+    assert str(refused.value) == (
+        "HEAD has no merge base with origin/main, so the change has no base to"
+        " be measured from: fatal: Not a valid object name origin/main"
     )
 
 
@@ -1263,7 +1262,7 @@ def test_a_state_with_no_python_is_refused(
     bin_dir.mkdir()
     (bin_dir / "git").symlink_to(support.tool("git"))
     monkeypatch.setenv("PATH", str(bin_dir))
-    assert mutants_python.main(["state"]) == RED
+    assert launcher.ended(lambda: mutants_python.main(["state"])) == RED
     assert capfd.readouterr() == (
         "",
         (
@@ -1285,7 +1284,7 @@ def test_a_state_with_no_base_is_refused(
     history(root, track, {"pkg/sub.py": SUB})
     leg(root)
     evented(monkeypatch, tmp_path, "push", {})
-    assert mutants_python.main(["state"]) == RED
+    assert launcher.ended(lambda: mutants_python.main(["state"])) == RED
     path = tmp_path / "event.json"
     assert capfd.readouterr() == (
         "",

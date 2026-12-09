@@ -127,6 +127,8 @@ from belt import (
 from belt.tracked import has, tracked
 from belt.tree import ROOT
 
+# The leg, as every finding of it names it.
+SUBJECT = "python"
 SETUP = "setup.cfg"
 COPY = "mutants"
 KILLED = frozenset({"killed", "timeout"})
@@ -174,8 +176,13 @@ class AdoptionError(ValueError):
     """The repository's mutmut configuration cannot be read as the leg needs."""
 
 
-class RefusedError(Exception):
-    """The leg cannot run, or cannot judge: one finding's message per refusal."""
+class TreeRefusedError(Exception):
+    """The tree's adoption is refused before anything runs: every refusal at once.
+
+    Several at once, each its own finding, and the pytest environment's
+    refusal said beside them (#2500), so `leg` writes them. Everything
+    after that is a `findings.RefusedError`, written by the launcher.
+    """
 
     def __init__(self, *messages: str) -> None:
         """Hold the refusals, said in order."""
@@ -342,7 +349,7 @@ def named_base() -> str:
         left origin/main.
 
     Raises:
-        RefusedError: there is no origin/main to leave.
+        findings.RefusedError: there is no origin/main to leave.
 
     """
     event = os.environ.get("GITHUB_EVENT_NAME")
@@ -356,7 +363,7 @@ def named_base() -> str:
             "HEAD has no merge base with origin/main, so the change"
             f" has no base to be measured from: {done.stderr.strip()}"
         )
-        raise RefusedError(msg)
+        raise findings.RefusedError(msg, subject=SUBJECT)
     return done.stdout.strip()
 
 
@@ -367,18 +374,18 @@ def base() -> str:
         The base's full commit id.
 
     Raises:
-        RefusedError: the event names no base, the base is not in the
-            checkout, or there is no origin/main to leave.
+        findings.RefusedError: the event names no base, the base is not
+            in the checkout, or there is no origin/main to leave.
 
     """
     try:
         named = named_base()
     except queue_head.StepError as bad:
-        raise RefusedError(str(bad)) from bad
+        raise findings.RefusedError(str(bad), subject=SUBJECT) from bad
     done = git("rev-parse", "--verify", "--quiet", f"{named}^{{commit}}")
     if done.returncode:
         msg = f"the base commit {named} is not in the checkout"
-        raise RefusedError(msg)
+        raise findings.RefusedError(msg, subject=SUBJECT)
     return done.stdout.strip()
 
 
@@ -392,7 +399,7 @@ def adopted() -> int:
     try:
         found = configuration()
     except AdoptionError as bad:
-        findings.finding("python", str(bad))
+        findings.finding(SUBJECT, str(bad))
         return EXIT_RED
     print(f"adopted={'true' if found else 'false'}")
     return 0
@@ -402,19 +409,11 @@ def state() -> int:
     """Print what ci.yml names the base's state by, for GITHUB_OUTPUT.
 
     Returns:
-        0, or 1 when the environment or the base cannot be named.
+        0; a refusal is the launcher's to write.
 
     """
-    try:
-        environment = pytest_env.key(label())
-        named = base()
-    except findings.RefusedError as refused:
-        refused.write()
-        return EXIT_RED
-    except RefusedError as bad:
-        for message in bad.messages:
-            findings.finding("python", message)
-        return EXIT_RED
+    environment = pytest_env.key(label())
+    named = base()
     print(f"environment={environment}")
     print(f"base={named}")
     return 0
@@ -450,29 +449,29 @@ def prepare() -> list[str] | None:
         The source paths, or None when the repository adopts nothing.
 
     Raises:
-        RefusedError: a configuration the leg refuses, or every refusal
-            of the pragmas and the tree at once.
+        TreeRefusedError: a configuration the leg refuses, or every
+            refusal of the pragmas and the tree at once.
 
     """
     try:
         found = configuration()
     except AdoptionError as bad:
-        raise RefusedError(str(bad)) from bad
+        raise TreeRefusedError(str(bad)) from bad
     if found is None:
         return None
     name, keys = found
     sources = source_paths(keys)
     if not sources:
         msg = f"{name} [mutmut] names no source_paths"
-        raise RefusedError(msg)
-    refused: list[str] = []
+        raise TreeRefusedError(msg)
+    refusals: list[str] = []
     files = tracked(*(str(Path(s) / "*.py") for s in sources))
     if mutation_pragmas.main(files) != 0:
-        refused.append("a pragma above is refused; nothing was mutated")
+        refusals.append("a pragma above is refused; nothing was mutated")
     if tracked(f"{COPY}/"):
-        refused.append(f"{COPY}/ is tracked; mutmut writes its copy there")
-    if refused:
-        raise RefusedError(*refused)
+        refusals.append(f"{COPY}/ is tracked; mutmut writes its copy there")
+    if refusals:
+        raise TreeRefusedError(*refusals)
     return sources
 
 
@@ -486,7 +485,7 @@ def run(venv: str) -> dict[str, str]:
         Each mutant's status, by name.
 
     Raises:
-        RefusedError: mutmut's run failed, or it lists no mutant.
+        findings.RefusedError: mutmut's run failed, or it lists no mutant.
 
     """
     Path(COPY).mkdir(exist_ok=True)
@@ -495,11 +494,11 @@ def run(venv: str) -> dict[str, str]:
     done = mutmut(venv, "run")
     if done.returncode != 0:
         msg = f"mutmut run exited {done.returncode}; see above"
-        raise RefusedError(msg)
+        raise findings.RefusedError(msg, subject=SUBJECT)
     every = statuses(venv)
     if not every:
         msg = "mutmut generated no mutant"
-        raise RefusedError(msg)
+        raise findings.RefusedError(msg, subject=SUBJECT)
     return every
 
 
@@ -524,21 +523,21 @@ def built(venv: str, measured: str) -> None:
     """Build the base's state: mutmut run with the base checked out.
 
     Raises:
-        RefusedError: a checkout fails, or the base's run does.
+        findings.RefusedError: a checkout fails, or the base's run does.
 
     """
     print(f"{label()}: no state kept; building it on the base {measured}", flush=True)
     away = git("checkout", "--quiet", "--detach", measured)
     if away.returncode:
         msg = f"the base {measured} cannot be checked out: {away.stderr.strip()}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(msg, subject=SUBJECT)
     try:
         run(venv)
     finally:
         back = git("checkout", "--quiet", "-")
     if back.returncode:
         msg = f"the head cannot be checked out again: {back.stderr.strip()}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(msg, subject=SUBJECT)
 
 
 def gate(venv: str, sources: list[str]) -> dict[str, str]:
@@ -578,32 +577,24 @@ def leg(judging: str | None) -> int:
 
     Returns:
         0 when every mutant judged was killed or the leg skips, 1
-        otherwise.
+        otherwise; a refusal after the tree's is the launcher's to write.
 
     """
     try:
         sources = prepare()
-    except RefusedError as bad:
+    except TreeRefusedError as bad:
         for message in bad.messages:
-            findings.finding("python", message)
+            findings.finding(SUBJECT, message)
         try:
             pytest_env.python(label())
-        except findings.RefusedError as refused:
-            refused.write()
+        except findings.RefusedError as missing:
+            missing.write()
         return EXIT_RED
     if sources is None:
         print(f"{label()}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         return 0
-    try:
-        venv = pytest_env.python(label())
-        judged = gate(venv, sources) if judging == "gate" else weekly(venv)
-    except findings.RefusedError as refused:
-        refused.write()
-        return EXIT_RED
-    except RefusedError as bad:
-        for message in bad.messages:
-            findings.finding("python", message)
-        return EXIT_RED
+    venv = pytest_env.python(label())
+    judged = gate(venv, sources) if judging == "gate" else weekly(venv)
     killed = sum(1 for s in judged.values() if s in KILLED)
     red = verdict(judged)
     for subject, message, names in red:
