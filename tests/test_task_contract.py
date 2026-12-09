@@ -376,10 +376,26 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     """
     own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
     assert f"\n  mutants-{lang}:\n" in own
-    assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
+
+
+@pytest.mark.parametrize("lang", [leg for leg in leg_files() if leg != "python"])
+def test_each_sharded_language_has_its_totals(lang: str) -> None:
+    """A sharded leg states one answer across its shards (#1355).
+
+    Python is one job, mutmut's one run with no shard (#2698).
+    """
+    own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
+    assert f"\n  mutants-{lang}-totals:\n" in own
     summaries = '"${SUMMARIES}"'
     assert f"belt\" mutation-totals {summaries} {lang}'\n" in own
+
+
+def test_python_mutation_is_one_job() -> None:
+    """No Python totals job and no Python shard (#2698)."""
+    own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
+    assert "\n  mutants-python-totals:\n" not in own
+    assert "mutation-totals \"${SUMMARIES}\" python" not in own
 
 
 def test_every_leg_is_one_name_of_the_task() -> None:
