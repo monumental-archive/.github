@@ -395,7 +395,7 @@ def test_python_mutation_is_one_job() -> None:
     """No Python totals job and no Python shard (#2698)."""
     own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
     assert "\n  mutants-python-totals:\n" not in own
-    assert "mutation-totals \"${SUMMARIES}\" python" not in own
+    assert 'mutation-totals "${SUMMARIES}" python' not in own
 
 
 def test_every_leg_is_one_name_of_the_task() -> None:

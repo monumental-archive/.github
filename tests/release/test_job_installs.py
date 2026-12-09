@@ -167,7 +167,8 @@ GATE_WHOLE = {
     ("ci.yml", "gate"): (
         "it runs every lint, so it needs the whole belt and every tool the"
         " caller's config pins"
-    ),    ("ci.yml", "python-mutants"): (
+    ),
+    ("ci.yml", "python-mutants"): (
         "mutmut runs the caller's own test suite, under no tool cache (#2698)"
     ),
 }
