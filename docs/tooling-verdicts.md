@@ -1392,6 +1392,17 @@ The settings below are not preferences:
   "Any"`. `tests/repo/test_python_types.py` holds both answers on the
   real mypy.
 
+- **`warn_unused_configs` is off** (#2706, the owner's word
+  2026-12-10), with the override above. A config delivered to every
+  repository holds a section some runs never use: measured on mypy
+  2.4.1, a run with no `tests.*` module prints `mise/mypy.ini: note:
+  unused section(s): [mypy-tests.*]` and exits 0, and
+  `belt/python_types.py` reds every line naming the config, so
+  `lint:python-types` was red on the canon's own belt population
+  (223 files, no test module) and in every repository whose run holds
+  none. The load check stays whole: excusing that one note in it was
+  rejected.
+
 - **A one-line docstring owes no sections** (#2746, decided
   2026-12-10): `[lint.pydoclint] ignore-one-line-docstrings = true`,
   ruff's own setting ("Skip docstrings which fit on a single line")
@@ -2514,8 +2525,9 @@ Proven by running 2.4.1:
   clippy rule: a group fails closed, an enable-list fails open). On
   top of it, every boolean `--strict` leaves at its lax value
   (`disallow_any_expr`, `_explicit`, `_decorated`, `_unimported`,
-  `warn_unreachable`, `strict_equality_for_none`,
-  `warn_unused_configs`), and every error code `mypy.errorcodes`
+  `warn_unreachable`, `strict_equality_for_none`, and
+  `warn_unused_configs` until #2706 turned it off with the
+  `[mypy-tests.*]` override), and every error code `mypy.errorcodes`
   marks off by default (13). No Python version: mypy takes the
   interpreter's, asserted to be the belt's pin.
 - **A missing config refuses (exit 2), but an unknown key and an
@@ -3506,42 +3518,42 @@ and mutation, and that command's code is tested in process too
   belt package sits in. `measured` appends it after the command's own,
   floor or none, so a repository's `test` names only its own
   arguments and its test files import the belt's typed `fixture`.
-  mutmut's run takes the config alone and the tree at the END of its
-  process's path: pytest's `pythonpath` goes to the head, ahead of
-  `mutants/`, and in the canon would let every mutant live.
+  mutmut's runs take the config alone, through `PYTEST_ADDOPTS`, and
+  nothing on their path (#2706): pytest's `pythonpath` goes to the
+  head, ahead of `mutants/`, and in the canon would let every mutant
+  live.
 - **Mutation.** mutmut mutates a copy of `belt/` (`setup.cfg`'s
   `[mutmut]`), keeps its own map of which tests reach each function
   from one baseline run, and judges each mutant by those alone, so the
   per-file map cosmic-ray needed is gone too. A mutant no test reaches
   in process (`no tests`) is red by name. Since #2706 mutmut is given
   the suite it is designed for, and reads the repository's own
-  configuration, by its three routes (mutmut 3.10.0, its README):
-  1. its `[mutmut]` section names the unit suite,
-     `pytest_add_cli_args_test_selection = tests/unit/`, whose rows
-     import the package and call it, and `also_copy`, the tracked
-     top-level paths those rows read beside it (`mise/`, `release/`);
-     the repository rows under `tests/repo/` are copied and never run;
-  2. `PYTEST_ADDOPTS`, pytest's own variable, carries the belt's
-     `-c mise/pytest.toml` after a caller's value, since the belt's
-     place differs per machine and no repository's file can name it;
-  3. its two xdist keys, `pytest_add_cli_args_stats_run` and
-     `pytest_add_cli_args_clean_run` (`-n auto`), with one warning
-     filter: mutmut loads its own xdist plugin after importing it
-     (`mutmut/runners/harness.py`), pytest warns that it cannot
-     rewrite that module's asserts, and `filterwarnings = error`
-     stops the pass. The filter names that message for that module on
-     those two passes only, and goes with the bump to a mutmut that no
-     longer raises it.
-
+  configuration, by its three routes (mutmut 3.10.0, its README).
+  First, its `[mutmut]` section names the unit suite,
+  `pytest_add_cli_args_test_selection = tests/unit/`, whose rows import
+  the package and call it, and `also_copy`, the tracked top-level paths
+  those rows read beside it (`mise/`, `release/`); the repository rows
+  under `tests/repo/` are copied and never run. Second,
+  `PYTEST_ADDOPTS`, pytest's own variable, carries the belt's `-c
+  mise/pytest.toml` after a caller's value, since the belt's place
+  differs per machine and no repository's file can name it. Third, its
+  two xdist keys, `pytest_add_cli_args_stats_run` and
+  `pytest_add_cli_args_clean_run` (`-n auto`), with one warning filter:
+  mutmut loads its own xdist plugin after importing it
+  (`mutmut/runners/harness.py`), pytest warns that it cannot rewrite
+  that module's asserts, and `filterwarnings = error` stops the pass.
+  The filter names that message for that module on those two passes
+  only, and goes with the bump to a mutmut that no longer raises it.
   Probed 2026-12-10 on a scratch repository of this shape (#2706): a
   unit row killed its mutants in the copy, the repository row was
   copied and never run, a second run with nothing changed re-ran no
   mutant, and the two passes with no filter stopped on the warning.
   Gone with it: the bootstrap that rewrote mutmut's private
-  configuration, the leg's `mutants/.git`, the marker that left a
-  child row out, the computed `also_copy` and the source reader that
-  read git's index for the text a row would otherwise have read from
-  the copy (#2696, #2199).
+  configuration, the leg's `mutants/.git`, its `-m "not belt_child"`
+  and the computed `also_copy` (#2696, #2199). The `belt_child` marks
+  go with the rows #2706's slices move, and its last slice deletes the
+  marker's registration and `support.source`, the reader of git's
+  index for a source file's text.
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The config's ignores
   for test and property files are S101, pytest's bare `assert`,

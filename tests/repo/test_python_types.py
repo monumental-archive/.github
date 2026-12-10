@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 
 from belt import pytest_env
 from tests import support
-from tests.repo import support as repo
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -101,7 +100,7 @@ def test_mypy_holds_the_package_and_frees_the_test_file(tmp_path: Path) -> None:
         [
             "mypy",
             "--config-file",
-            str(repo.MISE / "mypy.ini"),
+            str(support.MISE / "mypy.ini"),
             "--python-executable",
             venv,
             "tests/test_doc.py",
@@ -127,7 +126,7 @@ def test_ruff_frees_a_literal_in_an_assertion(tmp_path: Path) -> None:
     test = tmp_path / "test_doc.py"
     test.write_text(DOCUMENTED)
     done = subprocess.run(
-        ["ruff", "check", "--config", str(repo.MISE / "ruff.toml"), str(test)],
+        ["ruff", "check", "--config", str(support.MISE / "ruff.toml"), str(test)],
         env=support.environment(),
         capture_output=True,
         text=True,
@@ -145,7 +144,7 @@ def test_ruff_refuses_an_autouse_fixture(tmp_path: Path) -> None:
             "ruff",
             "check",
             "--config",
-            str(repo.MISE / "ruff.toml"),
+            str(support.MISE / "ruff.toml"),
             "--output-format",
             "concise",
             str(test),

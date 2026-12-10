@@ -270,11 +270,11 @@ child, such as the one that runs the launcher itself, for what only a
 real process shows: dispatch, `-I` and the exit status. The one test
 for a row: it is a repository row if and only if it needs something
 only the repository suite provides. In the canon the two are
-`tests/unit/` and `tests/repo/`, and a directory scopes the fixtures,
-so a unit row cannot reach the tree. mutmut's selection is the unit
-suite, named in the repository's `[mutmut]`: mutmut runs its tests
-in a copy of the package, and links a row to a mutant only through
-calls in the row's own process. Both suites run in the gate.
+`tests/unit/` and `tests/repo/`: a directory, unlike a marker, scopes
+the fixtures, so a unit row cannot reach the tree. mutmut's selection
+is the unit suite, named in the repository's `[mutmut]`: mutmut runs
+its tests in a copy of the package, and links a row to a mutant only
+through calls in the row's own process. Both suites run in the gate.
 
 Coverage and mutation see only what runs in the test's process:
 mutmut's map is one baseline run's, and a function only a child

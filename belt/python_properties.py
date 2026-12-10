@@ -11,9 +11,10 @@ them, so its ordinary suites run without Hypothesis. The gate half
 also holds that line: a tracked Python file that is not a property
 file and imports Hypothesis (belt/hypothesis_imports.py) is red by
 name. The belt's runner and its typed `given` are the two other files
-that may. That a property takes the belt's typed `given`, not
-Hypothesis's own, is `lint:python-types`'s: the belt's mypy reds
-Hypothesis's `given` on every property it decorates (#1604).
+that may. A property may take Hypothesis's own `given`: the belt's mypy
+reads the test package without the two flags that refused it (#2706,
+mise/mypy.ini), and the typed `given` (#1604) goes when nothing
+imports it.
 
 THE INTERPRETER IS THE BELT'S PYTEST ENVIRONMENT'S, built from its
 lock on the belt's pin, Hypothesis in it (belt/pytest_env.py, #2498).

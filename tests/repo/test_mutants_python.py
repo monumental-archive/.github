@@ -20,7 +20,6 @@ import pytest
 
 from belt import launcher, mutants_python
 from tests import support
-from tests.repo import support as repo
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -216,10 +215,11 @@ def test_a_mutated_package_named_belt_is_imported_from_the_copy(
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The canon's shape: the tree is at the end, so `mutants/` wins.
+    """The canon's shape: nothing of the belt's tree is on mutmut's path.
 
-    Ahead of the copy, `belt` would be the tree's, which has no `add`:
-    the baseline would fail and nothing would be killed.
+    `belt` is the copy's: were the belt's own tree ahead of it, `belt`
+    would have no `add`, the baseline would fail and nothing would be
+    killed.
     """
     planted = support.package_tree(
         tmp_path / "repo",
@@ -271,7 +271,7 @@ def canon_section(*, filtered: bool) -> str:
 
     """
     parser = configparser.ConfigParser()
-    parser.read_string((repo.CANON / "setup.cfg").read_text())
+    parser.read_string((support.CANON / "setup.cfg").read_text())
     lines = ["[mutmut]", "source_paths = pkg/"]
     for key in CANON_KEYS:
         words = [w for w in parser.get("mutmut", key).split("\n") if w]

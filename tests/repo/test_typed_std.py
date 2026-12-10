@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import call_names
-from tests.repo import support as repo
+from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -99,8 +99,8 @@ def opens(text: str) -> list[int]:
 # No tracked file but typed_std.py opens a URL itself (#1682).
 def test_the_tree_holds_the_law() -> None:
     """Every tracked Python file opens URLs through typed_std."""
-    root = repo.CANON
-    listed = repo.tracked(root, "*.py")
+    root = support.CANON
+    listed = support.tracked(root, "*.py")
     breaches = [
         f"{path}:{line}: opens a URL outside {HOME}"
         for path in listed
@@ -165,12 +165,12 @@ def builds(text: str) -> list[int]:
 
 def test_no_belt_module_builds_a_request_itself() -> None:
     """Every belt module builds its requests through typed_std.request."""
-    listed = repo.tracked(repo.CANON, "belt/*.py", "belt/**/*.py")
+    listed = support.tracked(support.CANON, "belt/*.py", "belt/**/*.py")
     breaches = [
         f"{path}:{line}: builds a request outside {HOME}"
         for path in listed
         if path != HOME
-        for line in builds((repo.CANON / path).read_text())
+        for line in builds((support.CANON / path).read_text())
     ]
     none: list[str] = []
     assert none == breaches

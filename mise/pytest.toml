@@ -36,9 +36,11 @@
 # No tests collected is pytest's own exit 5, red with no option. The
 # cache is off: it would be written into the working tree. One marker
 # is the belt's (#2696): `belt_child`, on a row that starts the belt's
-# Python as a child, which the mutation run leaves out
-# (belt/mutants_python.py); registered here, so every repository's run
-# knows it and one with no such row deselects nothing.
+# Python as a child; registered here, so every repository's run knows
+# it. The mutation run no longer reads it: mutmut is handed a
+# repository's unit suite (belt/mutants_python.py, #2706), and #2706's
+# slices delete the marks with the rows they move, its last the
+# registration.
 [pytest]
 minversion = "9.2.0"
 strict = true

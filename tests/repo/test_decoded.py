@@ -13,7 +13,7 @@ tests/unit/test_decoded.py's.
 import ast
 from typing import TYPE_CHECKING
 
-from tests.repo import support as repo
+from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -102,7 +102,7 @@ def judge(root: Path) -> list[str]:
 
     """
     out: list[str] = []
-    for path in repo.tracked(root, "*.py"):
+    for path in support.tracked(root, "*.py"):
         if path == LOADER:
             continue
         lines = parses((root / path).read_text())
@@ -114,7 +114,7 @@ def judge(root: Path) -> list[str]:
 def test_the_tree_holds_the_law() -> None:
     """No tracked file parses a document outside decoded.py."""
     none: list[str] = []
-    assert none == judge(repo.CANON)
+    assert none == judge(support.CANON)
 
 
 def test_each_spelling_is_a_parse() -> None:
@@ -146,4 +146,4 @@ def test_writing_is_not_parsing() -> None:
 
 def test_the_loader_is_the_one_exception() -> None:
     """decoded.py parses, and it is the file the law excepts."""
-    assert parses((repo.CANON / LOADER).read_text())
+    assert parses((support.CANON / LOADER).read_text())
