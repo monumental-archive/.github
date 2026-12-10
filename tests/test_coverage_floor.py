@@ -765,49 +765,11 @@ def test_malformed_lines_are_reported_not_skipped(line: str) -> None:
     assert "is not `<leg> <percent>`" in problems[0]
 
 
-def test_a_leg_not_held_is_no_figure_and_no_problem() -> None:
-    """`<leg> not-held` (#2163) is read apart from the figures."""
-    text = "plpgsql 85.0\nplpgsql-branches not-held\n"
-    measured, problems = cf.legs(text)
-    assert problems == NO_PROBLEMS
-    one: list[tuple[str, Decimal]] = [("plpgsql", Decimal("85.0"))]
-    assert measured == one
-    branches: list[str] = ["plpgsql-branches"]
-    none: list[str] = []
-    assert branches == cf.unheld(text)
-    assert none == cf.unheld("plpgsql 85.0\nnot-held\nx not-held y\n")
-
-
-def test_the_line_after_a_not_held_or_a_malformed_one_is_read() -> None:
-    """Neither a `not-held` nor a refused line ends the reading."""
-    measured, problems = cf.legs("plpgsql-branches not-held\ngo\nplpgsql 85.0\n")
+def test_the_line_after_a_malformed_one_is_read() -> None:
+    """A refused line does not end the reading."""
+    measured, problems = cf.legs("go\nplpgsql 85.0\n")
     one: list[tuple[str, Decimal]] = [("plpgsql", Decimal("85.0"))]
     assert (one, ["measurement 'go' is not `<leg> <percent>`"]) == (measured, problems)
-
-
-def test_every_ruled_leg_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The refusal lists every leg a ruling lets report `not-held`."""
-    monkeypatch.setattr(
-        cf, "NOT_HELD_LEGS", frozenset({"plpgsql-branches", "go-branches"})
-    )
-    _, problems = cf.legs("python-branches not-held\n")
-    assert problems == [
-        (
-            "measurement 'python-branches not-held' is not `<leg> <percent>`: only"
-            " go-branches, plpgsql-branches may report `not-held` (#2163)"
-        )
-    ]
-
-
-def test_only_a_ruled_leg_may_report_not_held() -> None:
-    """Any other leg's `not-held` is a malformed line (#2163)."""
-    measured, problems = cf.legs("python 90.0\npython-branches not-held\n")
-    python: list[tuple[str, Decimal]] = [("python", Decimal("90.0"))]
-    assert measured == python
-    refused: list[str] = [OPT_OUT]
-    assert refused == problems
-    none: list[str] = []
-    assert none == cf.unheld("python-branches not-held\n")
 
 
 # The order a file states its legs in: the gate's, then those read off it.
@@ -1459,124 +1421,6 @@ def test_legs_refuses_a_file_off_its_record(capfd: pytest.CaptureFixture[str]) -
         status = launcher.ended(lambda: cf.recorded_legs(tree.path))
         out = capfd.readouterr().out
     assert (status, out) == (1, "")
-
-
-def test_a_recorded_leg_not_held_is_named_and_not_red(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Reported but unmeasurable (#2163): not missing, nothing held."""
-    with Tree(PG_HELD) as tree:
-        status = launcher.ended(
-            lambda: cf.hold(
-                tree.path,
-                "coverage:check",
-                "plpgsql 86.0\nplpgsql-branches not-held\n",
-                GATE,
-            )
-        )
-        out, err = capfd.readouterr()
-        after = tree.text()
-    assert (status, err) == (0, "")
-    assert out == (
-        "coverage:check: plpgsql leg holds its floor 83.4 (86.0%)\n"
-        "coverage:check: plpgsql-branches leg not held: this run cannot"
-        " measure it exactly (the measurement says why); its floor 70.0"
-        " stands\n"
-    )
-    assert after == PG_HELD
-
-
-def test_a_leg_not_held_with_no_floor_yet_is_named(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Nothing to stand and nothing derived from it: named, not red."""
-    text = record(planted("plpgsql", "83.4", "85.4"))
-    with Tree(text) as tree:
-        status = launcher.ended(
-            lambda: cf.hold(
-                tree.path,
-                "coverage:check",
-                "plpgsql 86.0\nplpgsql-branches not-held\n",
-                GATE,
-            )
-        )
-        out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-    assert (
-        "coverage:check: plpgsql-branches leg not held: this run cannot"
-        " measure it exactly (the measurement says why); it has no floor"
-        " of its own yet\n"
-    ) in out
-
-
-def test_a_derivation_carries_a_leg_not_held_as_it_stands(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Its line is cut from nothing, and the record keeps demanding it."""
-    with Tree(PG_HELD) as tree:
-        status = cf.derive(
-            tree.path,
-            "plpgsql 88.0\nplpgsql-branches not-held\n",
-            "v1.2.0",
-            adopt=False,
-        )
-        out, err = capfd.readouterr()
-        parsed = clean(tree.written())
-    assert (status, err) == (0, "")
-    assert parsed.legs == ("plpgsql", "plpgsql-branches")
-    assert Decimal("86.0") == parsed.floors["plpgsql"].floor
-    assert Decimal("70.0") == parsed.floors["plpgsql-branches"].floor
-    assert "coverage-floor: plpgsql-branches 70.0 carried (not held this run)\n" in out
-
-
-def test_a_leg_not_ruled_not_held_is_refused_by_hold(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """coverage:check refuses the line by name and holds nothing."""
-    with Tree(PY_HELD) as tree:
-        status = launcher.ended(
-            lambda: cf.hold(
-                tree.path,
-                "coverage:check",
-                "python 86.0\npython-branches not-held\n",
-                GATE,
-            )
-        )
-        out, err = capfd.readouterr()
-        path = tree.path
-    assert (status, out) == (1, "")
-    assert f"{TASK}: {path} {OPT_OUT}\n" == err
-
-
-def test_a_leg_not_ruled_not_held_is_refused_by_derive(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The derivation refuses the line by name and writes nothing."""
-    with Tree(PY_HELD) as tree:
-        status = cf.derive(
-            tree.path, "python 86.0\npython-branches not-held\n", "v1.2.0", adopt=False
-        )
-        err = capfd.readouterr().err
-        after, path = tree.text(), tree.path
-    assert status == 1
-    assert after == PY_HELD
-    assert f"{TASK}: {path} {OPT_OUT}\n" == err
-
-
-# The PL/pgSQL legs on lines of their own (#2143, #2163), and the
-# Python ones, whose branch leg no ruling lets report `not-held`.
-PG_HELD = record(
-    planted("plpgsql", "83.4", "85.4"), planted("plpgsql-branches", "70.0", "72.0")
-)
-PY_HELD = record(
-    planted("python", "83.4", "85.4"), planted("python-branches", "80.0", "82.0")
-)
-
-# A `not-held` from a leg no ruling allows (#2163), as legs() names it.
-OPT_OUT = (
-    "measurement 'python-branches not-held' is not `<leg> <percent>`: only"
-    " plpgsql-branches may report `not-held` (#2163)"
-)
 
 
 def owned_record(legs: str) -> str:
@@ -2335,23 +2179,6 @@ def test_every_job_named_is_the_callers(
         f"{TASK}: the floor was derived with rust and this run measured none\n"
         + REMEDY.format(needs=cf.NEEDS["rust"], leg="rust"),
     )
-
-
-def test_a_leg_not_held_with_no_floor_is_not_written(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A derivation has nothing to carry for it, and writes no line."""
-    with Tree(record(planted("plpgsql", "83.4", "85.4"))) as tree:
-        status = cf.derive(
-            tree.path,
-            "plpgsql 88.0\nplpgsql-branches not-held\n",
-            "v1.2.0",
-            adopt=False,
-        )
-        got = (status, *capfd.readouterr())
-        parsed = clean(tree.written())
-    assert got == (0, "coverage-floor: plpgsql 83.4 -> 86.0 (measured 88.0)\n", "")
-    assert (parsed.legs, [*parsed.floors]) == (("plpgsql",), ["plpgsql"])
 
 
 def test_a_new_leg_before_a_fallen_one_is_still_judged(

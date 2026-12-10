@@ -95,58 +95,56 @@ PLAIN = "BEGIN RETURN 1; END"
 def answered(function: str, figures: str) -> dict[str, object]:
     """Write one function's reading as the database answers it (#2665).
 
-    `figures` are the statement and branch fractions, then statements,
-    executed statements, and statements that branch; the first
-    <executed> statements ran.
+    `figures` are its statements, the statements that ran, the branches
+    taken, and its branches; the first <ran> statements ran, and the
+    first <taken> branches, each once, all of them the first
+    statement's.
 
     Returns:
         The function's object in the answer.
 
     """
-    statements, branches, count, executed, branching = figures.split()
+    count, ran, taken, branches = (int(figure) for figure in figures.split())
     return {
         "function": function,
-        "statements": statements,
-        "branches": branches,
-        "statement_count": int(count),
-        "executed": int(executed),
-        "branching": int(branching),
-        "ran": list(range(1, int(executed) + 1)),
+        "statement_count": count,
+        "ran": list(range(1, ran + 1)),
+        "branches": [
+            {"stmtid": 1, "branch_num": number, "exec_count": int(number <= taken)}
+            for number in range(1, branches + 1)
+        ],
         "findings": [],
         "source": PLAIN,
     }
 
 
-# Two functions: 4 of 5 statements and every branch of its IF, then 5
-# of 10 statements and half the branches. Statements: 9 of 15, 60.00%.
-# Branches, statement-weighted: (1 x 5 + 0.5 x 10)/15 = 66.66%,
-# truncated, never rounded up.
-GUARD_READ = answered("public.guard()", "0.8 1 5 4 1")
-STAMP_READ = answered("public.stamp(integer)", "0.5 0.5 10 5 2")
+# Two functions: 4 of 5 statements and both branches of its IF, then 5
+# of 10 statements and 2 of its 4 branches. Statements: 9 of 15, 60.00%.
+# Branches: 4 of 6, 66.66%, truncated, never rounded up.
+GUARD_READ = answered("public.guard()", "5 4 2 2")
+STAMP_READ = answered("public.stamp(integer)", "10 5 2 4")
 TWO = (GUARD_READ, STAMP_READ)
 
 GUARD = (
-    "{label}: plpgsql: public.guard(): statements 4 of 5 (80.00%), branches 100.00%\n"
+    "{label}: plpgsql: public.guard(): statements 4 of 5 (80.00%),"
+    " branches 2 of 2 (100.00%)\n"
 )
 STAMP = (
     "{label}: plpgsql: public.stamp(integer): statements 5 of 10 (50.00%),"
-    " branches 50.00%\n"
+    " branches 2 of 4 (50.00%)\n"
 )
-TWO_REPORT = (
-    GUARD
-    + STAMP
-    + "{label}: plpgsql: total statements 9 of 15 (60.00%), branches 66.66%"
-    " statement-weighted\n"
+TOTAL = (
+    "{label}: plpgsql: total statements 9 of 15 (60.00%), branches 4 of 6 (66.66%)\n"
 )
+TWO_REPORT = GUARD + STAMP + TOTAL
 
 # A source digest, as a report records one (#2163).
 SOURCE = "0" * 64
 
-# A branch-free function: no IF, CASE or loop, and the extension's 1.
-TOUCH = answered("public.touch()", "1 1 2 2 0")
+# A function with no branch: no IF, CASE, loop or exception handler.
+TOUCH = answered("public.touch()", "2 2 0 0")
 TOUCH_LINE = (
-    "{label}: plpgsql: public.touch(): statements 2 of 2 (100.00%),"
-    " branches none (left out of the branch total)\n"
+    "{label}: plpgsql: public.touch(): statements 2 of 2 (100.00%), branches none\n"
 )
 
 
@@ -442,7 +440,7 @@ COLLECTED = [
         TWO_REPORT.format(label="leg"),
     ),
     Collected(
-        "a branch-free function left out of the branch total",
+        "a function with no branch adds none to the branch total",
         Database((*TWO, TOUCH)),
         COLLECT,
         0,
@@ -452,7 +450,7 @@ COLLECTED = [
             + STAMP
             + TOUCH_LINE
             + "{label}: plpgsql: total statements 11 of 17 (64.70%),"
-            " branches 66.66% statement-weighted\n"
+            " branches 4 of 6 (66.66%)\n"
         ).format(label="leg"),
     ),
     Collected(
@@ -480,23 +478,28 @@ COLLECTED = [
         UNREADABLE,
     ),
     Collected(
-        "figures that are not decimal text fail the collection",
-        Database((GUARD_READ | {"statements": 0.8},)),
+        "a branch that names no branch fails the collection",
+        Database((
+            GUARD_READ
+            | {"branches": [{"stmtid": 1, "branch_num": 0, "exec_count": 1}]},
+        )),
         COLLECT,
         1,
         "",
         FAILED.format(
-            why=ANSWERED.format(what="function 0: 'statements' is not a string")
+            why=ANSWERED.format(
+                what="function 0 branch 0: 'stmtid' and 'branch_num' count from 1"
+            )
         ),
     ),
     Collected(
         "a count that is not one fails the collection",
-        Database((GUARD_READ | {"branching": -1},)),
+        Database((GUARD_READ | {"statement_count": -1},)),
         COLLECT,
         1,
         "",
         FAILED.format(
-            why=ANSWERED.format(what="function 0: 'branching' is not a count")
+            why=ANSWERED.format(what="function 0: 'statement_count' is not a count")
         ),
     ),
     Collected(
@@ -519,7 +522,7 @@ COLLECTED = [
     ),
     Collected(
         "the profiler off is red by name, never zero",
-        Database((answered("public.guard()", "0 0 5 0 1"),), profiler="off"),
+        Database((answered("public.guard()", "5 0 0 2"),), profiler="off"),
         COLLECT,
         1,
         "",
@@ -885,14 +888,15 @@ def in_the_task(
     as_the_child(monkeypatch, env(MISE_TASK_NAME=TASK), tmp_path)
 
 
+# Two branches of one statement, as a report records them (#2169).
+THEN = {"stmtid": 2, "branch_num": 1, "exec_count": 1}
+ELSE = {"stmtid": 2, "branch_num": 2, "exec_count": 0}
+
 GOOD = {
     "function": "public.guard()",
-    "statements": "0.8",
-    "branches": "1",
     "statement_count": 5,
-    "executed": 4,
-    "branch_free": False,
     "ran": [1, 2, 3, 4],
+    "branches": [THEN, ELSE],
     "source": SOURCE,
     "findings": [],
     "suppressions": [],
@@ -920,9 +924,8 @@ def without(key: str) -> dict[str, object]:
 
 
 NOT_A_REPORT = "leg: plpgsql: the report is not a coverage report: {what}\n"
-UNNAMED = (
-    "function 0: 'ran' does not name 'executed' statements from 1 to 'statement_count'"
-)
+UNNAMED = "function 0: 'ran' or 'branches' names a statement past 'statement_count'"
+UNBRANCHED = "function 0: 'branches' is not a list of distinct branches"
 
 
 # Each row: the report file's text, then what `totals` says of it.
@@ -949,41 +952,37 @@ PLANTED: list[tuple[str, str]] = [
     ),
     (as_json(report(1)), NOT_A_REPORT.format(what="function 0 is not an object")),
     (
-        as_json(report(GOOD | {"statements": 0.8})),
-        NOT_A_REPORT.format(what="function 0: 'statements' is not a string"),
+        as_json(report(without("branches"))),
+        NOT_A_REPORT.format(what="function 0: 'branches' is not a list"),
     ),
     (
         as_json(report(without("findings"))),
         NOT_A_REPORT.format(what="function 0: 'findings' is not a list"),
     ),
     (
-        as_json(report(GOOD | {"branch_free": "no"})),
-        NOT_A_REPORT.format(what="function 0: 'branch_free' is not a boolean"),
+        as_json(report(GOOD | {"branches": [ELSE | {"exec_count": -1}]})),
+        NOT_A_REPORT.format(what="function 0 branch 0: 'exec_count' is not a count"),
     ),
     (
         as_json(report(GOOD | {"statement_count": -1})),
         NOT_A_REPORT.format(what="function 0: 'statement_count' is not a count"),
     ),
     (
-        as_json(report(GOOD | {"executed": True})),
-        NOT_A_REPORT.format(what="function 0: 'executed' is not a count"),
+        as_json(report(GOOD | {"branches": [1]})),
+        NOT_A_REPORT.format(what="function 0 branch 0 is not an object"),
     ),
     (
-        as_json(report(GOOD | {"statements": "1.5"})),
-        NOT_A_REPORT.format(
-            what="function 0: 'statements' is not a fraction from 0 to 1"
-        ),
+        as_json(report(GOOD | {"branches": [ELSE, THEN]})),
+        NOT_A_REPORT.format(what=UNBRANCHED),
     ),
     (
-        as_json(report(GOOD | {"branches": "abc"})),
-        NOT_A_REPORT.format(
-            what="function 0: 'branches' is not a fraction from 0 to 1"
-        ),
+        as_json(report(GOOD | {"branches": [THEN, THEN]})),
+        NOT_A_REPORT.format(what=UNBRANCHED),
     ),
     (
-        as_json(report(GOOD, GOOD | {"statements": "NaN"})),
+        as_json(report(GOOD, GOOD | {"branches": [THEN | {"stmtid": 0}]})),
         NOT_A_REPORT.format(
-            what="function 1: 'statements' is not a fraction from 0 to 1"
+            what="function 1 branch 0: 'stmtid' and 'branch_num' count from 1"
         ),
     ),
     (
@@ -1004,7 +1003,10 @@ PLANTED: list[tuple[str, str]] = [
             GOOD | {"ran": [0, 1, 2, 3]},
         )
     ),
-    (as_json(report(GOOD | {"ran": [1, 2, 3]})), NOT_A_REPORT.format(what=UNNAMED)),
+    (
+        as_json(report(GOOD | {"branches": [THEN | {"stmtid": 6}]})),
+        NOT_A_REPORT.format(what=UNNAMED),
+    ),
     (
         as_json(report(GOOD | {"ran": [1, 2, 3, 6]})),
         NOT_A_REPORT.format(what=UNNAMED),
@@ -1034,7 +1036,7 @@ PLANTED: list[tuple[str, str]] = [
         )
         for entry in (
             GOOD | {"ran": 4},
-            GOOD | {"ran": [True], "executed": 1},
+            GOOD | {"ran": [True]},
         )
     ),
     *(
@@ -1138,13 +1140,14 @@ MENTIONS = {
     "schema.sql": f"CREATE FUNCTION f() RETURNS trigger {CLAUSE} AS $$ $$;\n",
 }
 
+# 19 of 20 statements, 9 of 10 branches.
 HELD = (
-    answered("public.guard()", "0.9 1 10 9 1"),
-    answered("public.stamp(integer)", "1 0.8 10 10 1"),
+    answered("public.guard()", "10 9 2 2"),
+    answered("public.stamp(integer)", "10 10 7 8"),
 )
 
-# One function: 19 of 20 statements, 88% of its branches (#2143).
-STRONG = (answered("public.guard()", "0.95 0.88 20 19 1"),)
+# One function: 19 of 20 statements, 22 of its 25 branches (#2143).
+STRONG = (answered("public.guard()", "20 19 22 25"),)
 
 PYTHON_HELD = (
     "coverage:check: python leg holds its floor 80.0 (90.0%)\n"
@@ -1429,10 +1432,10 @@ def test_a_recorded_leg_that_reports_nothing_is_red_by_name(
     ) in done.stderr
 
 
-def test_two_databases_leave_the_branch_floor_as_it_stands(
+def test_two_databases_hold_the_branch_floor(
     run_leg: RunsLeg,
 ) -> None:
-    """Not held over two databases: named, and the floor file unchanged."""
+    """Over two databases both legs are held to their floors (#2169)."""
     leg = run_leg(
         HELD,
         legs="python python-branches plpgsql plpgsql-branches",
@@ -1443,16 +1446,9 @@ def test_two_databases_leave_the_branch_floor_as_it_stands(
     assert done.returncode == 0, done.stderr
     assert_held(
         PYTHON_HELD + "coverage:check: plpgsql leg holds its floor 80.0 (95.00%)\n"
-        "coverage:check: plpgsql-branches leg not held: this run cannot"
-        " measure it exactly (the measurement says why); its floor 80.0"
-        " stands\n",
+        "coverage:check: plpgsql-branches leg holds its floor 80.0 (90.00%)\n",
         done.stdout,
     )
-    assert (
-        "coverage:check: plpgsql: plpgsql-branches: not held, 2 databases;"
-        " plpgsql_check cannot merge branches across databases (#2169)\n"
-    ) in done.stderr
-    assert leg.planted == leg.floor.read_text()
 
 
 # The coverage.py stub the python leg's rows use, read from its suite.
@@ -1642,12 +1638,6 @@ def test_a_formatless_leg_beside_a_written_report(
     ) in done.stderr
 
 
-NOT_HELD_LINE = (
-    "leg: plpgsql: plpgsql-branches: not held, {n} databases; plpgsql_check"
-    " cannot merge branches across databases (#2169)\n"
-)
-
-
 def replant(planted: Planted, database: Database) -> None:
     """Change what the stub database answers, for the next teardown."""
     (planted.answers / "answer").write_text(database.document())
@@ -1685,18 +1675,76 @@ def test_statements_merge_as_the_union_of_what_ran(
     status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out == "plpgsql 93.33\nplpgsql-branches not-held\n"
+    assert out == "plpgsql 93.33\nplpgsql-branches 66.66\n"
     assert (
-        "leg: plpgsql: public.guard(): statements 4 of 5 (80.00%),"
-        " branches at least 100.00% (the highest one database read)\n"
-        "leg: plpgsql: public.stamp(integer): statements 10 of 10"
-        " (100.00%), branches at least 50.00% (the highest one database"
-        " read)\n"
+        GUARD.format(label="leg")
+        + "leg: plpgsql: public.stamp(integer): statements 10 of 10"
+        " (100.00%), branches 2 of 4 (50.00%)\n"
         "leg: plpgsql: total statements 14 of 15 (93.33%) across 2"
-        " databases, branches not held; at least 66.66%"
-        " statement-weighted, a lower bound from the highest fraction"
-        " one database read per function\n" + NOT_HELD_LINE.format(n=2)
+        " databases, branches 4 of 6 (66.66%)\n"
     ) == err
+
+
+# Databases plpgsql_check 2.12.1 answered, recorded on the image
+# docker/plpgsql-coverage-image.toml pins (#2169): FIXTURE's sign run
+# with 1 in one database (then.json) and with -1 in another
+# (else.json), and KIND run with 1 and with -1 (kind.json).
+RECORDED = CANON / "tests" / "testdata" / "plpgsql-coverage"
+
+
+def recorded(name: str) -> Database:
+    """Answer as a real database did.
+
+    Returns:
+        The stub database answering the recorded document.
+
+    """
+    return Database((), answer=(RECORDED / f"{name}.json").read_text())
+
+
+def test_branches_merge_as_the_sum_of_what_ran(
+    merging: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The then of sign in one database, its else in another: both taken."""
+    for name in ("then", "else"):
+        replant(merging, recorded(name))
+        assert pc.main(COLLECT) == 0
+    status = totals(merging.reports)
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        0,
+        "plpgsql 100.00\nplpgsql-branches 100.00\n",
+        (
+            "leg: plpgsql: sign(integer): statements 4 of 4 (100.00%),"
+            " branches 2 of 2 (100.00%)\n"
+            "leg: plpgsql: total statements 4 of 4 (100.00%) across 2"
+            " databases, branches 2 of 2 (100.00%)\n"
+        ),
+    )
+
+
+def test_every_kind_of_branch_is_counted_as_the_extension_counts(
+    merging: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """KIND's ten branches, five taken: the 0.5 plpgsql_check reads.
+
+    An IF with an ELSIF and its implicit else, a CASE with its else, a
+    FOR and a WHILE, and a block with its exception handler.
+    """
+    replant(merging, recorded("kind"))
+    assert pc.main(COLLECT) == 0
+    status = totals(merging.reports)
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        0,
+        "plpgsql 80.00\nplpgsql-branches 50.00\n",
+        (
+            "leg: plpgsql: kind(integer): statements 12 of 15 (80.00%),"
+            " branches 5 of 10 (50.00%)\n"
+            "leg: plpgsql: total statements 12 of 15 (80.00%),"
+            " branches 5 of 10 (50.00%)\n"
+        ),
+    )
 
 
 # Each row: the database, how many teardowns collect from it, then what
@@ -1714,7 +1762,7 @@ MERGED = [
     ),
     Merged(
         "a function no database ran is red by name",
-        Database((GUARD_READ, answered("public.idle()", "0 0 3 0 0"))),
+        Database((GUARD_READ, answered("public.idle()", "3 0 0 0"))),
         2,
         1,
         "",
@@ -1724,7 +1772,7 @@ MERGED = [
     ),
     Merged(
         "one database names a function it never ran",
-        Database((GUARD_READ, answered("public.stamp(integer)", "0 0 10 0 2"))),
+        Database((GUARD_READ, answered("public.stamp(integer)", "10 0 0 4"))),
         1,
         1,
         "",
@@ -1793,7 +1841,7 @@ def test_a_function_one_database_ran_is_covered(
     status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out == "plpgsql 60.00\nplpgsql-branches not-held\n"
+    assert out == TOTALLED
 
 
 def test_a_report_that_is_not_one_is_named_by_its_file(
@@ -1932,14 +1980,7 @@ def reading(function: str, source: str) -> pc.Reading:
 
     """
     return pc.Reading(
-        function=function,
-        statements=Decimal("0.5"),
-        branches=Decimal(1),
-        statement_count=2,
-        executed=1,
-        branch_free=True,
-        ran=(1,),
-        source=source,
+        function=function, statement_count=2, ran=(1,), branches=(), source=source
     )
 
 
@@ -2037,6 +2078,40 @@ BEGIN
   ELSE
     RETURN -1;
   END IF;
+END
+$$;
+"""
+# A function with every kind of branch plpgsql_check counts: an IF
+# with an ELSIF and its implicit else, a CASE with its else, a FOR and
+# a WHILE, and a block with its exception handler (#2169).
+KIND = """\
+CREATE FUNCTION public.kind(n integer) RETURNS text
+  LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  r text := 'z';
+BEGIN
+  IF n > 0 THEN
+    r := 'p';
+  ELSIF n < 0 THEN
+    r := 'n';
+  END IF;
+  CASE n
+    WHEN 1 THEN r := r || '1';
+    WHEN 2 THEN r := r || '2';
+    ELSE NULL;
+  END CASE;
+  FOR i IN 1..n LOOP
+    r := r || 'x';
+  END LOOP;
+  WHILE n > 5 LOOP
+    r := r || 'w';
+  END LOOP;
+  BEGIN
+    PERFORM 1 / (n - 3);
+  EXCEPTION WHEN division_by_zero THEN
+    r := r || 'd';
+  END;
+  RETURN r;
 END
 $$;
 """
@@ -2266,20 +2341,20 @@ def test_two_databases_merge_to_one_database_running_both(
     merged = pc.main(["totals", "leg", str(two)])
     out, err = capfd.readouterr()
     assert (single, merged) == (0, 0), single_err + err
-    assert single_out.splitlines()[0] == out.splitlines()[0] == "plpgsql 100.00"
+    assert single_out == out == "plpgsql 100.00\nplpgsql-branches 100.00\n"
     assert (
         "leg: plpgsql: sign(integer): statements 4 of 4 (100.00%),"
-        " branches at least 50.00% (the highest one database read)\n"
+        " branches 2 of 2 (100.00%)\n"
     ) in err
 
 
-def test_two_databases_leave_the_branch_floor_untouched(
+def test_coverage_check_holds_the_branch_floor_over_two_databases(
     served: Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Not held, by name and count; coverage:check changes no floor line."""
+    """coverage:check holds each leg, the branch one too (#2169)."""
     reports = tmp_path / "reports"
     monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
     for database in two_databases(served):
@@ -2287,8 +2362,7 @@ def test_two_databases_leave_the_branch_floor_untouched(
     status = pc.main(["totals", "leg", str(reports)])
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out == "plpgsql 100.00\nplpgsql-branches not-held\n"
-    assert NOT_HELD_LINE.format(n=2) in err
+    assert out == "plpgsql 100.00\nplpgsql-branches 100.00\n"
     floor = tmp_path / ".coverage-floor"
     # Each leg on its own line (#2143): the branch line apart from the
     # statement one, so the row shows which line stands.
@@ -2307,26 +2381,23 @@ def test_two_databases_leave_the_branch_floor_untouched(
     assert (status, err) == (0, "")
     assert out == (
         "coverage:check: plpgsql leg holds its floor 80.0 (100.00%)\n"
-        "coverage:check: plpgsql-branches leg not held: this run cannot"
-        " measure it exactly (the measurement says why); its floor 58.0"
-        " stands\n"
+        "coverage:check: plpgsql-branches leg holds its floor 58.0 (100.00%)\n"
     )
-    assert text == floor.read_text()
 
 
-def test_one_database_holds_the_branch_leg_as_now(
+def test_the_branches_counted_are_the_extensions_own(
     served: Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """One report: plpgsql_check's own branch figure, held."""
-    one = served.database()
-    served.sql(one, "SELECT public.sign(1);")
+    """KIND's branches taken over its branches: plpgsql_check's own figure."""
+    one = served.database(KIND)
+    served.sql(one, "SELECT public.kind(1), public.kind(-1);")
     own = served.sql(
         one,
         "CREATE EXTENSION IF NOT EXISTS plpgsql_check;"
-        " SELECT plpgsql_coverage_branches('public.sign(integer)');",
+        " SELECT plpgsql_coverage_branches('public.kind(integer)');",
     )
     reports = tmp_path / "reports"
     monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
@@ -2335,8 +2406,7 @@ def test_one_database_holds_the_branch_leg_as_now(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert own == "0.5\n"
-    assert out == "plpgsql 75.00\nplpgsql-branches 50.00\n"
-    assert "not held" not in err
+    assert out == "plpgsql 80.00\nplpgsql-branches 50.00\n"
 
 
 def test_two_concurrent_collects_leave_two_reports(
