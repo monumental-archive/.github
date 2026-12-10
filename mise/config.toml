@@ -1631,7 +1631,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/biome-domains"
 # lint:markdown — ruff covers exactly one language. (lint:biome is
 # tool-named because biome covers five.)
 [tasks."lint:python"]
-description = "Python lint + format check (ruff, select ALL + preview)"
+description = "Python lint + format check (ruff, select ALL + named preview rules)"
 dir = "{{cwd}}"
 # A tracked ruff config is REQUIRED once Python is tracked, for the same
 # reason biome's config is generated rather than defaulted, and with a

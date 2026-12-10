@@ -44,7 +44,7 @@ honestly blocked on.
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
 | biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"`, nursery included, domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Four stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Seven nursery rules are off (2026-12-06, biome 2.6.9, four #2562, one #2564, one #2570): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
-| ruff (`aqua:astral-sh/ruff`) | Python lint + format in the gate (`lint:python`) at `select = ["ALL"]` + preview |
+| ruff (`aqua:astral-sh/ruff`) | Python lint + format in the gate (`lint:python`) at `select = ["ALL"]` + named preview rules |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
@@ -1209,11 +1209,44 @@ dropped Python because the canon's own count fell from three files to
 two would have to re-adopt it for the first adopter who writes one.
 
 `ALL` in ruff means every *stable* rule; preview rules are excluded from
-it by design, so `preview = true` is what makes ALL mean all — the same
-call as biome's nursery, and mitigated the same way. Ruff is pre-1.0 and
-its **minor versions may change lint results deliberately** (rules
-promoted to stable, behaviour changed), which the pinned-plus-Renovate
-path turns into a red bump PR.
+it by design. `preview = true` alone took every preview rule ruff
+shipped, the day a bump shipped it, and the pinned-plus-Renovate path
+did not make that a red bump PR: a rule that found nothing on arrival
+arrived green, and the belt's Python was then written to whatever
+arrived (#2746). Measured 2026-12-10 over the ruff versions on one
+machine (`ruff rule --all --output-format json`, each binary):
+
+| Step | Preview rules added | Promoted to stable |
+|---|---|---|
+| 0.15.22 to 0.16.1 | 0 | 12 |
+| 0.16.1 to 0.16.2 | 0 | 0 |
+| 0.16.2 to 0.16.3 | 1 | 0 |
+| 0.16.3 to 0.17.2 | 3 | 3 |
+| 0.17.2 to 0.17.4 | 2 | 0 |
+| 0.17.4 to 0.17.5 | 3 | 0 |
+| 0.17.5 to 0.17.6 | 0 | 0 |
+
+Nine arrived, in four of the seven steps, patch releases among them;
+nobody chose one. So **a preview rule is on only when it is named**:
+`explicit-preview-rules = true`, and an `extend-select` naming, by
+rule name and sorted, the 140 of ruff 0.17.6's 145 preview rules that
+were on, generated once from that listing. `preview = true` and
+`select = ["ALL"]` stay. A bump adds no preview rule: one arrives
+when ruff promotes it to stable, through `ALL`, or when a change
+names it with its page read and probed. One ruff removes or renames
+is an unknown selector, and the bump is red by name. A rule's name in
+the list is its record that it was read and stays; there is no entry
+here for each. The 140 pages were read in full and each candidate
+probed: `no-self-use` fires on a pytest test method in a class, and
+the tree has no test class; `reimplemented-starmap`'s own page says
+`starmap` is the slower form since Python 3.12, and the tree's two
+sites are a form a reviewer could choose; the twelve
+`suspicious-*-import` rules are audit prompts like `S404`, with no
+site in the tree that meets one; `compare-to-empty-string` keeps the
+scope of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10).
+`tests/test_ruff_config.py` plants an autouse fixture, red by name.
+Ruff is pre-1.0 and its **minor versions may change lint results
+deliberately** (rules promoted to stable, behaviour changed).
 
 The measurement that justifies `lint:python` demanding a tracked config:
 the same script yields **48 findings under `ALL` and zero under ruff's
@@ -1222,7 +1255,7 @@ weaker gate — it gets a green one that looked at almost nothing. Unlike
 biome, a nested ruff config is harmless: ruff's config
 discovery is hierarchical by design, so it needs no `.stub` rename.
 
-Three settings are not preferences:
+The settings below are not preferences:
 
 - **The formatter-incompatible ignore list** (`W191`, `E111`, `E114`,
   `E117`, `D206`, `D300`, `Q000`–`Q004`, `COM812`, `COM819`, `ISC002`) is
@@ -1232,7 +1265,9 @@ Three settings are not preferences:
   `D203`/`D213` join them for a narrower reason: ruff *already* disables
   each as one half of a mutually-exclusive pair, so naming them changes
   no enforcement and only silences two warnings printed on every gate run
-  forever.
+  forever. Three of the list (`E111`, `E114`, `E117`) are preview
+  rules, and since #2746 they are off by not being named rather than
+  by an entry in `ignore`, which for an unselected rule does nothing.
 
 - **`CPY001` is off**, and the reasoning previously on record for the
   wider policy was weak. "A header travels wrongly when the file is
@@ -1272,7 +1307,9 @@ Three settings are not preferences:
   dropped signals (three merge-queue drops; 21 of 400 local runs left
   the command running). `measured` ends in `os.execvpe` and
   `go-test-exec` in `os.execvp`; the planted file's clean row covers
-  the call.
+  the call. `S404` is a preview rule: since #2746 it is off by not
+  being named, with no entry in `ignore`, and the clean row still
+  holds the import.
 
 - **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
   made the belt write code that changes nothing, at about 460 sites;
@@ -1300,6 +1337,8 @@ Three settings are not preferences:
   an audit prompt; `random` is the tool for a value that is not a
   secret. No rule was added to keep the old spellings out: each one
   that returned would be two survivors on the mutation leg.
+  `PLW1514` is a preview rule: since #2746 it is off by not being
+  named, with no entry in `ignore`.
 
 - **`PLC1901` is off for test and property files** (#2602, decided
   2026-12-07). `compare-to-empty-string` asks for `not out` in place
@@ -1317,16 +1356,60 @@ Three settings are not preferences:
   `S101` in `[lint.per-file-ignores]` for `test_*.py` and
   `prop_*.py`, and the rule stays on for every other file;
   `tests/test_ruff_config.py` plants a clean row in a test file and
-  a red row, by rule name, in any other.
+  a red row, by rule name, in any other. It is a preview rule, named.
 
-- **`target-version = "py39"` is a fact, not an aspiration.** The belt
-  does not pin Python, so the script runs on whatever `python3` a machine
-  has, and this repo's own maintainer machine resolves macOS's 3.9.6.
-  Naming a higher target would let the pyupgrade rules rewrite the script
-  into syntax that machine cannot execute. Measured at standup: findings
-  are identical from py39 to py314 with zero UP diagnostics at any of
-  them, so the conservative floor costs nothing today and is insurance
-  against the first rewrite that would.
+- **A one-line docstring owes no sections** (#2746, decided
+  2026-12-10): `[lint.pydoclint] ignore-one-line-docstrings = true`,
+  ruff's own setting ("Skip docstrings which fit on a single line")
+  and the default of pydoclint, which the `DOC` rules port.
+  `docstring-missing-returns` (`DOC201`, preview) fired on
+  `"""Return a doubled."""`, a docstring that already says what is
+  returned. Measured on `38a5e4c0`, ruff 0.17.6, every tracked Python
+  file's syntax tree (555 files): 3,663 `Returns:` sections, 2,928
+  distinct; most are documentation, and 1,040 are three words or
+  fewer ("Its bytes.", "Its exit status."), 817 in test files and 223
+  in belt code. 3,064 of the 3,663 follow a one-line summary with no
+  other prose. The same config over code as its authors write it
+  (pytest 9.2.0 `_pytest`, Hypothesis 6.170.17 and ten modules of
+  Python 3.15.2's standard library, 105,037 lines) gave 1,069
+  `DOC201`. The setting covers every `DOC` rule and has no per-rule
+  form; a docstring of more than one line still owes `Returns:` and
+  `Raises:`. `DOC201` stays on: most of its sections are
+  documentation. `tests/test_ruff_config.py` plants a clean row for
+  a one-line docstring and a red row, by rule name, for each of
+  `docstring-missing-returns` and `docstring-missing-exception`.
+
+- **`TRY003`, `EM101`, `EM102` and `EM103` are off** (#2746, decided
+  2026-12-10): a raise carries its words. `raise-vanilla-args`
+  (`TRY003`) asks for the message to be defined in the exception
+  class, one class per message, which #2706 decides against (one
+  refusal, the words at the raise); probed, it fires on
+  `raise findings.RefusedError(f"{path} is not tracked by git here", subject=path)`
+  and is silent on the same message bound to `msg` first, which does
+  nothing the rule asks. `raw-string-in-exception`,
+  `f-string-in-exception` and `dot-format-in-exception` (`EM101`,
+  `EM102`, `EM103`) share one page, whose only reason is a message
+  printed twice in a traceback, and whose remedy is `msg = ...` then
+  `raise X(msg)`; a belt refusal is written by the launcher as a
+  finding and reaches no traceback. The tree held 511 `msg =` lines
+  (472 in belt code, 39 in tests); the code over 105,037 lines above
+  gave 826 `TRY003`, 567 `EM102`, 284 `EM101` and 13 `EM103`. The
+  code is not rewritten here: every `msg =` still passes, and
+  #2706's slices take up the freed form in the files they hold. No
+  rule keeps `msg =` out. `tests/test_ruff_config.py` plants a raise
+  with a literal and one with an f-string, clean. With these four the
+  enabled set fell from 931 coded rules to 927, the difference these
+  four and nothing else.
+
+- **`target-version = "py314"` is a fact, not an aspiration.** It is
+  the interpreter the belt pins (#82): mise pins Python, and every
+  caller runs inside a mise task, so `python3` resolves to the pinned
+  build on every machine and in CI alike. It may not name a newer
+  Python than the pin, because the pyupgrade rules rewrite code into
+  whatever it names; a lower target stays legal for a repository that
+  publishes a library for older interpreters. It was `py39` while the
+  belt ran on ambient `python3` (macOS's 3.9.6), and rose with the
+  pin at zero finding cost.
 
 **`T201` is off** — `print` is the belt's Python CLI's output mechanism,
 not a debugging leftover, and the rule exists to catch strays in library
@@ -2444,6 +2527,17 @@ Proven by running 2.4.1:
   no package named: one run against the venv let a command import
   `pytest` green (#2229). With no pytest installed, every file is on
   `python3`.
+- **The standard library's `Any` takes no flag off** (#2746,
+  probed 2026-12-10, mypy 2.4.1, the delivered config). A regular
+  expression's group where it is used (`str | Any`),
+  `sys.stdin.read()` and `urlopen`'s answer are each refused, and
+  none is without `disallow_any_expr`. That flag is what refuses an
+  unvalidated `json.loads` where it is first read (#1604), and mypy
+  has no narrower switch. `belt/typed_std.py` is its cost in belt
+  code: 59 calls (`required` 39, `group` 6, `request` 6, `urlopen` 6,
+  `stdin_text` 1, `stdin_bytes` 1), each returning the honest type or
+  refusing by name, and it stays (#2706, section D). No other flag
+  beyond `strict` has a measured site.
 
 **`given`, typed by the belt** (ruled on #1604). Hypothesis types
 `given(...)` as returning `Callable[..., None]`, so on every property
