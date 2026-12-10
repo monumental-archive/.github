@@ -188,6 +188,21 @@ class Handed:
     reader: Path | None = None
 
 
+def handing(runner: str, files: Sequence[str]) -> dict[str, str]:
+    """Write a vitest run's share in the protocol's form, for its sequencer.
+
+    One file to a line, no trailing newline, beside the shard's report
+    where the row records, else in a scratch directory.
+
+    Returns:
+        What the run's environment gains: SHARE, naming the file.
+
+    """
+    share = shard.recording(runner, ".share") or Path(tempfile.mkdtemp()) / "share"
+    share.write_text("\n".join(files))
+    return {SHARE: str(share)}
+
+
 def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
     """Run a listing command for its standard output.
 
@@ -236,9 +251,7 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
     listing = [*head, "list", "--filesOnly", *rest]
     every = run_out(listing).decode().splitlines()
     mine = shard.dealt(every, k, n)
-    share = shard.recording("vitest", ".share") or Path(tempfile.mkdtemp()) / "share"
-    share.write_text("\n".join(mine))
-    env = {SHARE: str(share)}
+    env = handing("vitest", mine)
     durations = shard.recording("vitest", ".vitest.json")
     if durations is not None:
         env[DURATIONS] = str(durations)
