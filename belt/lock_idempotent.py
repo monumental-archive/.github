@@ -25,6 +25,15 @@ In order:
 
 Every finding is said before the run goes red once (#2500).
 
+With LOCK_CANDIDATES set to a directory, each drifted lock that was
+regenerated (a stray has nothing to hand over) is written there at its
+own repository path, and its finding's words, the entries that moved
+without the diff, are added to the summary beside that directory,
+`<LOCK_CANDIDATES>.md` (#2728). repo-dependencies.yml hands both to
+its `propose-lock` job, which proposes them as a pull request, so the
+proposal is the very file this run judged. Unset or empty, nothing is
+written. The tree is never written, and the run is red on any drift.
+
 Exit 0 every lock is what `mise lock` writes today, else 1.
 """
 
@@ -114,11 +123,11 @@ def moved(committed: dict[str, object], fresh: dict[str, object]) -> list[str]:
     return sorted(named)
 
 
-def drift(lock: str, fresh: Path) -> list[str]:
+def drift(lock: str, fresh: Path) -> tuple[list[str], list[str]]:
     """Spell a drifted lock's detail: the entries that moved, then the diff.
 
     Returns:
-        The finding's detail lines.
+        The lines naming the entries that moved, and the diff's lines.
 
     """
     old = Path(lock).read_bytes()
@@ -135,7 +144,26 @@ def drift(lock: str, fresh: Path) -> list[str]:
         str(fresh),
         lineterm="",
     )
-    return detail + [f"  {line}" for line in diff]
+    return detail, [f"  {line}" for line in diff]
+
+
+def summary(candidates: Path) -> Path:
+    """Name the summary file handed over beside the candidates directory.
+
+    Returns:
+        `<candidates>.md`.
+
+    """
+    return candidates.with_name(f"{candidates.name}.md")
+
+
+def hand_over(candidates: Path, lock: str, fresh: Path, said: list[str]) -> None:
+    """Write a drifted lock's fresh text at its path, and its finding's words."""
+    where = candidates / lock
+    where.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(fresh, where)
+    with summary(candidates).open("a") as out:
+        out.write("".join(f"{line}\n" for line in said))
 
 
 def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path | None:
@@ -176,11 +204,12 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
     return work / "mise.lock"
 
 
-def judged(lock: str, scratch: Path, n: int) -> Verdict:
+def judged(lock: str, scratch: Path, n: int, candidates: Path | None) -> Verdict:
     """Regenerate one lock in scratch and say what that showed.
 
     The global config is the belt's copy in scratch, or the empty file
-    where the lock's directory is the belt itself.
+    where the lock's directory is the belt itself. A drifted lock is
+    handed over to `candidates` when it is given.
 
     Returns:
         Whether the lock is what `mise lock` writes today, drifted (a
@@ -212,11 +241,11 @@ def judged(lock: str, scratch: Path, n: int) -> Verdict:
     if Path(lock).read_bytes() == fresh.read_bytes():
         print(f"{TASK}: {lock} is what `mise lock` writes today")
         return Verdict.SAME
-    findings.finding(
-        "",
-        f"{lock} is NOT what `mise lock` writes today.",
-        drift(lock, fresh),
-    )
+    headline = f"{lock} is NOT what `mise lock` writes today."
+    named, diff = drift(lock, fresh)
+    findings.finding("", headline, named + diff)
+    if candidates is not None:
+        hand_over(candidates, lock, fresh, [headline, *named])
     return Verdict.DRIFTED
 
 
@@ -229,6 +258,8 @@ def main(argv: list[str]) -> int:
     """
     argparse.ArgumentParser(prog=TASK, description=__doc__).parse_args(argv)
     locks = selections.selected("mise-locks")
+    handed = os.environ.get("LOCK_CANDIDATES")
+    candidates = Path(handed) if handed else None
     before = status()
     with tempfile.TemporaryDirectory() as made:
         scratch = Path(made).resolve()
@@ -236,7 +267,10 @@ def main(argv: list[str]) -> int:
         (scratch / "belt").mkdir()
         shutil.copyfile(MISE / "config.toml", scratch / "belt" / "config.toml")
         (scratch / "empty.toml").touch()
-        verdicts = [(lock, judged(lock, scratch, n)) for n, lock in enumerate(locks, 1)]
+        verdicts = [
+            (lock, judged(lock, scratch, n, candidates))
+            for n, lock in enumerate(locks, 1)
+        ]
     after = status()
     changed = before != after
     if changed:

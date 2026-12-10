@@ -46,6 +46,11 @@ when = ["mise.lock", "*/mise.lock"]
 [repo-dependencies.lock-idempotent]
 when = ["mise.lock", "*/mise.lock"]
 
+[repo-dependencies.propose-lock]
+# Runs no task, so no `when`: it proposes the locks the lock-idempotent
+# job handed over (#2728), and its `if:` waits only on that job having
+# run.
+
 [repo-deep-tests.fuzz]
 # audit:fuzz on fuzz/, audit:go-fuzz on a go.mod: one job runs both.
 when = ["fuzz/", "go.mod", "*/go.mod"]

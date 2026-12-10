@@ -5,8 +5,9 @@ The artifact was written by the job that ran the repository's code, so
 the rows that matter most are its refusals: a path outside the two
 corpus shapes, a `..` segment and a symbolic link each refuse the whole
 artifact, by name, with nothing committed. Each row runs `main` in
-process against a stubbed `gh` first on PATH that answers every call
-and records each one, so a row asserts exactly what was written.
+process against tests/release/stub_forge.py's stubbed `gh`, first on
+PATH, which answers every call and records each one, so a row asserts
+exactly what was written.
 
 The signed commit is belt/release/forge.py's; its own rows are in
 test_release_pr.py. The two here hold that this command fails red,
@@ -25,111 +26,24 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher
+from belt import decoded
 from belt.release import forge as release_forge
 from belt.release import propose_fuzz_corpus
 from belt.testing.typed_pytest import fixture
 from tests import support
+from tests.release import stub_forge
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 COMMAND = "propose-fuzz-corpus"
-REPO = "monumental-archive/under-test"
-OID = "c" * 40
-MAIN = "a" * 40
-BRANCH_HEAD = "b" * 40
+REPO = stub_forge.REPO
+OID = stub_forge.OID
+MAIN = stub_forge.MAIN
+BRANCH_HEAD = stub_forge.BRANCH_HEAD
 OUTSIDE = (
     "outside fuzz/corpus/<target>/<file> and <dirs>/testdata/fuzz/Fuzz<Name>/<file>"
 )
-
-# gh: every call logged, one line each, and its whole argv to
-# ${STATE}/argv, one line each with a --body's text written `<body>`
-# (the text itself is kept in ${STATE}/body). A ref read answers from
-# ${STATE}/refs (`<ref> <sha>` lines) or fails; the commit read answers
-# ${STATE}/verified (default true); the commit mutation keeps its
-# request and answers ${STATE}/oid (default OID). A call listed in
-# ${STATE}/refuse, made as a call the run cannot survive (--include),
-# is refused as the forge refused #633, and a pr
-# subcommand with a ${STATE}/pr-fails-<subcommand> file fails.
-GH = """\
-#!/usr/bin/env bash
-set -uo pipefail
-log() { printf '%s\\n' "$*" >> "${STATE}/calls"; }
-argv=("$@")
-for i in "${!argv[@]}"; do
-  [[ ${argv[i]} != --body ]] || argv[i + 1]="<body>"
-done
-printf '%s\\n' "${argv[*]}" >> "${STATE}/argv"
-headers() {
-  [[ " $* " == *" --include "* ]] || return 0
-  printf 'HTTP/2.0 %s\\r\\nX-Github-Request-Id: STUB:633\\r\\n\\r\\n' \\
-    "${status:-200 OK}"
-}
-refused() {
-  [[ " ${*:2} " == *" --include "* ]] || return 1
-  [[ -f ${STATE}/refuse ]] && grep -qxF "$1" "${STATE}/refuse" || return 1
-  status="403 Forbidden" headers "${@:2}"
-  echo "gh: Resource not accessible by integration (HTTP 403)" >&2
-  exit 1
-}
-if [[ $1 == api && $2 == graphql ]]; then
-  cat > "${STATE}/commit-request"
-  log graphql createCommitOnBranch
-  refused "graphql createCommitOnBranch" "$@"
-  headers "$@"
-  cat "${STATE}/oid" 2> /dev/null || echo "${OID}"
-  exit 0
-fi
-if [[ $1 == api ]]; then
-  path=$2 method=GET
-  for ((i = 1; i <= $#; i++)); do
-    [[ ${!i} != --method ]] || { j=$((i + 1)); method=${!j}; }
-  done
-  log "${method} ${path}"
-  refused "${method} ${path}" "$@"
-  case "${method} ${path}" in
-    "GET repos/"*"/git/ref/heads/"*)
-      ref=${path#*/git/ref/heads/}
-      sha=$(awk -v r="${ref}" '$1 == r { print $2 }' "${STATE}/refs" 2> /dev/null)
-      [[ -n ${sha} ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-      headers "$@"
-      echo "${sha}"
-      ;;
-    "GET users/"*) headers "$@"; echo 4242 ;;
-    "GET repos/"*"/commits/"*)
-      headers "$@"
-      cat "${STATE}/verified" 2> /dev/null || echo true
-      ;;
-    *) headers "$@" ;;
-  esac
-  exit 0
-fi
-if [[ $1 == pr ]]; then
-  # No checkout in the propose job: a call naming no repository is the
-  # one gh refuses there ("not a git repository").
-  repo=""
-  for ((i = 1; i < $#; i++)); do
-    [[ ${!i} != --repo ]] || { j=$((i + 1)); repo=${!j}; }
-  done
-  if [[ ${repo} != "${GITHUB_REPOSITORY}" ]]; then
-    echo "failed to run git: fatal: not a git repository" >&2
-    exit 1
-  fi
-  log pr "$2"
-  if [[ -f ${STATE}/pr-fails-$2 ]]; then echo "gh: HTTP 502" >&2; exit 1; fi
-  if [[ $2 == list ]]; then cat "${STATE}/open" 2> /dev/null; fi
-  if [[ $2 == create ]]; then echo "https://github.com/${repo}/pull/18"; fi
-  if [[ $2 == edit ]]; then echo "https://github.com/${repo}/pull/$3"; fi
-  while [[ $# -gt 0 ]]; do
-    [[ $1 != --body ]] || printf '%s' "$2" > "${STATE}/body"
-    shift
-  done
-  exit 0
-fi
-echo "gh stub: refusing '$*'" >&2
-exit 1
-"""
 
 PROPOSED: tuple[str, ...] = (
     f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
@@ -158,8 +72,8 @@ PR_LIST: tuple[str, ...] = (
 )
 
 
-class Forge:
-    """A scratch directory with the stubbed gh first on PATH."""
+class Forge(stub_forge.Forge):
+    """The stubbed forge, with the summaries tree the fuzz job hands over."""
 
     def __init__(
         self,
@@ -167,105 +81,14 @@ class Forge:
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
     ) -> None:
-        """Lay out the stub, its state and an empty artifact."""
-        self.monkeypatch = monkeypatch
-        self.capfd = capfd
-        self.tmp = tmp_path
-        self.state = self.tmp / "state"
-        self.state.mkdir()
-        self.artifact = self.tmp / "artifact"
-        self.artifact.mkdir()
+        """Lay out the stub and the artifact, then one runner's summary."""
+        super().__init__(tmp_path, monkeypatch, capfd, COMMAND)
         self.summaries = self.tmp / "summaries"
         self.summaries.mkdir()
         (self.summaries / "rust-parse_marker.md").write_text(
             "- `parse_marker`: corpus 10% to 11%\n"
         )
-        stubs = self.tmp / "stubs"
-        stubs.mkdir()
-        (stubs / "gh").write_text(GH)
-        (stubs / "gh").chmod(0o755)
-        (self.state / "refs").write_text(f"main {MAIN}\n")
-        self.env = {
-            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
-            "STATE": str(self.state),
-            "OID": OID,
-            "GH_TOKEN": support.FAKE_CREDENTIAL,
-            "GITHUB_REPOSITORY": REPO,
-            "DEFAULT_BRANCH": "main",
-            "APP_SLUG": "org-tag-mint",
-            "CANDIDATES": str(self.artifact),
-            "SUMMARIES": str(self.summaries),
-            "GITHUB_OUTPUT": str(self.tmp / "output"),
-            "ORG_FINDINGS": "",
-        }
-        monkeypatch.setattr(sys, "argv", [COMMAND])
-
-    def plant(self, path: str, text: str = "x") -> Path:
-        """Write a file into the artifact at a repository path.
-
-        Returns:
-            Its path.
-
-        """
-        where = self.artifact / path
-        where.parent.mkdir(parents=True, exist_ok=True)
-        where.write_text(text)
-        return where
-
-    def inputs(self, *unset: str) -> None:
-        """Set the step's inputs, with `unset` ones left out."""
-        for name, value in self.env.items():
-            if name in unset:
-                self.monkeypatch.delenv(name, raising=False)
-            else:
-                self.monkeypatch.setenv(name, value)
-
-    def run(self, mode: str, *unset: str) -> tuple[int, str, str]:
-        """Run one mode in process, with `unset` inputs left out.
-
-        Returns:
-            The status, and what it printed to stdout and stderr.
-
-        """
-        self.inputs(*unset)
-        self.capfd.readouterr()
-        self.monkeypatch.setattr(sys, "argv", sys.argv)
-        self.monkeypatch.setattr(findings, "_count", [0])
-        status = launcher.launch([COMMAND, mode])
-        out, err = self.capfd.readouterr()
-        return status, out, err
-
-    def calls(self) -> list[str]:
-        """Read back the forge calls, in order.
-
-        Returns:
-            One line per call; none when it made none.
-
-        """
-        log = self.state / "calls"
-        return log.read_text().splitlines() if log.exists() else []
-
-    def argv(self) -> list[str]:
-        """Read back each forge call's whole argv, in order.
-
-        Returns:
-            One line per call, a --body's text written `<body>`.
-
-        """
-        return (self.state / "argv").read_text().splitlines()
-
-    def commit(self) -> dict[str, object]:
-        """Read the createCommitOnBranch input the run sent.
-
-        Returns:
-            The mutation's input.
-
-        """
-        sent = decoded.as_object(
-            decoded.load_json((self.state / "commit-request").read_bytes()), "request"
-        )
-        variables = decoded.as_object(sent["variables"], "variables")
-        return decoded.as_object(variables["input"], "input")
+        self.env["SUMMARIES"] = str(self.summaries)
 
 
 @fixture
