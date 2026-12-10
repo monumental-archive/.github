@@ -23,12 +23,14 @@
     test `tests/it.rs`, `t_three` and `t_four`), run `cargo nextest run
     --workspace --tool-config-file org:<config> --profile org` with a
     config of `[profile.org.junit]` `path = <file>`; rust 1.97.1.
-  - `vitest-5.1.2-durations.json`: the belt's plugin
-    (`mise/vitest-shards.mjs`) in a scratch project of four test files
-    (`t/a`, `t/b`, `t/merge`, `t/x/t/merge`, each `.test.js`, each one
-    test that waits 20 ms), vitest 5.1.2 on node 26.14.0, run `vitest
-    run --shard=1/2` with ORG_SHARD_SHARE naming `["t/merge.test.js",
-    "t/b.test.js"]` and ORG_SHARD_DURATIONS this file.
+  - `vitest-5.1.2-durations.json`: the durations reporter the belt
+    carried until #2732, which wrote the `{file: milliseconds}` that
+    `belt/shard_runner.py`'s protocol keeps, in a scratch project of
+    four test files (`t/a`, `t/b`, `t/merge`, `t/x/t/merge`, each
+    `.test.js`, each one test that waits 20 ms), vitest 5.1.2 on node
+    26.14.0, run `vitest run --shard=1/2` with ORG_SHARD_SHARE naming
+    `t/merge.test.js` and `t/b.test.js` and ORG_SHARD_DURATIONS this
+    file.
   - `go-1.27.4-test.txt` and `go-1.27.4-reader.json`: `go test ./...`
     over a scratch module `ex` of two packages, `ex/a` (an empty test,
     cached from an earlier run) and `ex/b` (a test that sleeps 202 ms,

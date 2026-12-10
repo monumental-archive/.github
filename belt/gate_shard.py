@@ -51,7 +51,10 @@ integer from 1 to the canon's ceiling; anything else, an unknown key, a
 task that does not exist, or a count above 1 on a task whose command has
 no ADAPTER is red by name. Every row of a shard gets ORG_SHARD=k/n, the
 one variable every adapter reads (belt/shard.py), and reports what it
-ran; `union` holds the reports to each task's whole population.
+ran; `union` holds the reports to each task's whole population, and
+holds every shard that ran units to the time report its runner writes
+beside its report (belt/shard_times.py's FORMATS): a shard dealt
+nothing runs `true` and owes none.
 `plan mutants|deep-tests` names each language's shards 1..n too, the
 names the legs read through belt/shard.py (#2199).
 
@@ -911,11 +914,38 @@ def print_plan(leg: str | None) -> int:
     return 0
 
 
-def union(directory: str) -> int:
-    """Hold every row's shard reports to the plan's tasks.
+def untimed(directory: Path) -> list[str]:
+    """Name every shard that ran units and left its runner no time report.
 
     Returns:
-        0 when every sharded task's union is its whole population.
+        One line per such shard: its task, shard and runner.
+
+    """
+    red: list[str] = []
+    for path in sorted(directory.rglob(f"*{shard.RAN}")):
+        doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+        runner = decoded.as_str(doc.get("runner"), f"{path}: runner")
+        ran = decoded.as_array(doc.get("ran"), f"{path}: ran")
+        if runner not in shard_times.FORMATS or not ran:
+            continue
+        suffix = shard_times.FORMATS[runner][0]
+        if not path.with_name(path.name.removesuffix(shard.RAN) + suffix).is_file():
+            task = decoded.as_str(doc.get("task"), f"{path}: task")
+            k = decoded.as_int(doc.get("shard"), f"{path}: shard")
+            n = decoded.as_int(doc.get("of"), f"{path}: of")
+            red.append(
+                f"{task}: shard {k} of {n} ran {runner} and left no time"
+                f" report ({suffix}) beside its report"
+            )
+    return red
+
+
+def union(directory: str) -> int:
+    """Hold every row's shard reports to the plan's tasks, and to their times.
+
+    Returns:
+        0 when every sharded task's union is its whole population and
+        every shard that ran units left its time report.
 
     """
     try:
@@ -925,11 +955,15 @@ def union(directory: str) -> int:
             findings.finding("", line)
         return 1
     planned = {str(r["task"]): int(str(r["of"])) for r in rows if r["leg"] != "lint"}
-    return shard.main([
+    red = untimed(Path(directory))
+    for line in red:
+        findings.finding("", line)
+    whole = shard.main([
         "union",
         directory,
         *(f"{t}={n}" for t, n in sorted(planned.items())),
     ])
+    return 1 if red else whole
 
 
 class Args(argparse.Namespace):

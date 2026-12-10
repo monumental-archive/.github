@@ -20,9 +20,9 @@ the same pytest.
 
 THEN A SHARD (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
-through the belt's plugin, nextest's exact filtersets, a share of
-pytest's files or of `go test`'s packages), dealt by the times the
-default branch kept (#2664), and the shard's report is written for the
+through the repository's own sequencer, nextest's exact filtersets, a
+share of pytest's files or of `go test`'s packages), dealt by the times
+the default branch kept (#2664), and the shard's report is written for the
 gate's union check; any other command goes as it is (a setup line, or a
 belt runner that reads ORG_SHARD itself). shard_runner.py reads the
 command. Before the floor's switch: a share is not coverage. A sharded

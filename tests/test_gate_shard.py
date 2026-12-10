@@ -16,7 +16,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_measure, decoded, findings, gate_shard, launcher, shard
+from belt import (
+    coverage_measure,
+    decoded,
+    findings,
+    gate_shard,
+    launcher,
+    shard,
+    shard_times,
+)
 from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
 from tests import support
@@ -1328,6 +1336,85 @@ def test_a_sharded_task_that_reported_nothing_is_red(
     assert capfd.readouterr().err == (
         "union: test:py: planned on 2 shards, and no shard reported what it"
         " ran: its command runs no runner that takes a share\n"
+    )
+
+
+def ran(reports: Path, k: int, runner: str, units: list[str], *, timed: bool) -> None:
+    """Write shard k of 2 of test:py's report, and its time report if timed."""
+    reports.mkdir(parents=True, exist_ok=True)
+    stem = f"test-py.{k}-of-2.{shard.slug(runner)}.1"
+    body = {
+        "task": "test:py",
+        "runner": runner,
+        "scope": "",
+        "shard": k,
+        "of": 2,
+        "population": ["a", "b"],
+        "ran": units,
+    }
+    (reports / f"{stem}{shard.RAN}").write_text(json.dumps(body))
+    if timed:
+        (reports / f"{stem}{shard_times.FORMATS[runner][0]}").write_text("{}")
+
+
+@pytest.mark.parametrize("runner", sorted(shard_times.FORMATS))
+def test_a_shard_that_ran_and_left_no_times_is_red(
+    runner: str,
+    gate: Gate,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every runner: a shard that ran a unit owes its time report, by name.
+
+    The union is whole, and still exit 1.
+    """
+    as_task("union")
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: '[test]\n"test:py" = 2\n'}, track)
+    reports = gate.tree.parent / "reports"
+    ran(reports, 1, runner, ["a"], timed=False)
+    ran(reports, 2, runner, ["b"], timed=True)
+    assert gate_shard.main(["union", str(reports)]) == 1
+    suffix = shard_times.FORMATS[runner][0]
+    said = (
+        f"union: test:py: shard 1 of 2 ran {runner} and left no time report"
+        f" ({suffix}) beside its report\n"
+    )
+    assert capfd.readouterr() == (
+        "shard: every shard's share is its whole population: test:py\n",
+        said,
+    )
+
+
+@pytest.mark.parametrize(
+    ("runner", "units"),
+    [
+        pytest.param("pytest", [], id="dealt-nothing"),
+        pytest.param("make", ["a"], id="no-time-report-format"),
+    ],
+)
+def test_a_shard_that_owes_no_times_passes_without_them(
+    runner: str,
+    units: list[str],
+    gate: Gate,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A shard dealt nothing ran `true`; a runner with no time report owes none."""
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: '[test]\n"test:py" = 2\n'}, track)
+    reports = gate.tree.parent / "reports"
+    ran(reports, 1, runner, units, timed=False)
+    ran(
+        reports,
+        2,
+        runner,
+        sorted({"a", "b"} - set(units)),
+        timed=runner in shard_times.FORMATS,
+    )
+    assert gate_shard.main(["union", str(reports)]) == 0
+    assert capfd.readouterr() == (
+        "shard: every shard's share is its whole population: test:py\n",
+        "",
     )
 
 
