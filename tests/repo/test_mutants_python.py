@@ -301,7 +301,7 @@ def suites(root: Path, setup: str, track: support.Track) -> Path:
     return root
 
 
-def test_the_canon_s_section_judges_the_unit_suite_and_never_runs_the_other(
+def test_the_canon_s_section_judges_only_the_unit_suite(
     tmp_path: Path,
     leg: support.Enter,
     track: support.Track,
