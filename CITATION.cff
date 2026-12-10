@@ -12,8 +12,8 @@ authors:
     given-names: Carl
 repository-code: https://github.com/monumental-archive/.github
 license: 0BSD
-version: 1.82.1
-date-released: 2026-12-08
+version: 1.82.2
+date-released: 2026-12-10
 identifiers:
   - type: doi
     value: 10.5281/zenodo.21913604

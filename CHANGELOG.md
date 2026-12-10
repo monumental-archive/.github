@@ -10,6 +10,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.82.2](https://github.com/monumental-archive/.github/compare/v1.82.1...v1.82.2) - 2026-12-10
+
+### Fixed
+
+- update first-party canon ([#2721](https://github.com/monumental-archive/.github/pull/2721))
+- update aqua:astral-sh/uv to 0.13.12 ([#2722](https://github.com/monumental-archive/.github/pull/2722))
+- update cargo-semver-checks to v0.52.0 ([#2725](https://github.com/monumental-archive/.github/pull/2725))
+- update mutmut to ==3.10.0 ([#2730](https://github.com/monumental-archive/.github/pull/2730))
+- update shellcheck to 0.12.0 ([#2731](https://github.com/monumental-archive/.github/pull/2731))
+- merge plpgsql branches across databases ([#2733](https://github.com/monumental-archive/.github/pull/2733))
+- update aqua:embarkstudios/cargo-deny to 0.22.3 ([#2734](https://github.com/monumental-archive/.github/pull/2734))
+- update github:biomejs/biome to 2.6.10 ([#2735](https://github.com/monumental-archive/.github/pull/2735))
+- hold vitest to its share, every shard to its times ([#2737](https://github.com/monumental-archive/.github/pull/2737))
+- hand a shard its share through the sequencer ([#2738](https://github.com/monumental-archive/.github/pull/2738))
+- read vitest's JSON listing for the share ([#2740](https://github.com/monumental-archive/.github/pull/2740))
+
+### Dependencies
+
+- update monumental-archive-db to b28af97 ([#2729](https://github.com/monumental-archive/.github/pull/2729))
+
 ## [1.82.1](https://github.com/monumental-archive/.github/compare/v1.82.0...v1.82.1) - 2026-12-08
 
 ### Fixed
