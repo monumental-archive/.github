@@ -275,14 +275,6 @@ def test_the_lines_come_back_as_written() -> None:
     assert figures.figures(figures.unpack(zipped(LEGS))) == LEGS
 
 
-def test_a_leg_not_held_is_a_leg_line() -> None:
-    """`<leg> not-held` (#2163) reaches the derivation, which keeps it."""
-    text = "plpgsql 95.00\nplpgsql-branches not-held\n"
-    assert text == figures.figures(figures.unpack(zipped(text)))
-    with pytest.raises(figures.RefusedError):
-        figures.figures("plpgsql-branches held\n")
-
-
 @pytest.mark.parametrize(
     ("data", "said"),
     [

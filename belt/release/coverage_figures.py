@@ -40,9 +40,8 @@ LABEL = "release:coverage-floor"
 FILE = "coverage-figures.txt"
 # The runs that judge the tree that lands.
 EVENTS = frozenset({"merge_group", "push"})
-# One leg line as `belt coverage-measure` prints it: a percentage, or
-# `not-held` for a leg the run cannot measure exactly (#2163).
-LEG = re.compile(r"[a-z][a-z0-9-]*\s+([0-9]+(\.[0-9]+)?|not-held)")
+# One leg line as `belt coverage-measure` prints it: a percentage.
+LEG = re.compile(r"[a-z][a-z0-9-]*\s+[0-9]+(\.[0-9]+)?")
 
 
 class RefusedError(Exception):
