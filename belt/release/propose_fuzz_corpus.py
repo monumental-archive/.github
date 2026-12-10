@@ -26,12 +26,12 @@ unless every entry is a regular file at
 with every segment `[A-Za-z0-9._-]+` and none `.` or `..`. A refused
 artifact commits nothing.
 
-`propose` adds every file in ONE signed commit (belt/release/forge.py's
-`signed_commit`) on the branch `fuzz-corpus`: on its head when it
-exists, so a night's finds accumulate until reviewed, else created from
-the default branch's head. Then it opens the branch's pull request, or
-updates the open one, with every file of SUMMARIES, the merged
-summaries tree, in name order as its body.
+`propose` hands every file to belt/release/proposal.py's one proposer
+(#2728): ONE signed commit on the branch `fuzz-corpus`, on its head
+when it exists, so a night's finds accumulate until reviewed, else
+created from the default branch's head. Then it opens the branch's
+pull request, or updates the open one, with every file of SUMMARIES,
+the merged summaries tree, in name order as its body.
 
 Inputs: CANDIDATES; for `staged` also GITHUB_OUTPUT; for `handover`
 also SUMMARY and GITHUB_STEP_SUMMARY; for `propose` also GH_TOKEN (the
@@ -42,14 +42,13 @@ SUMMARIES.
 from __future__ import annotations
 
 import argparse
-import base64
 import os
 import re
 from pathlib import Path
 
-from belt import decoded, findings, fuzz_search
-from belt.release import forge
-from belt.release.release_pr import run, unset
+from belt import decoded, fuzz_search
+from belt.release import proposal
+from belt.release.release_pr import unset
 
 BRANCH = "fuzz-corpus"
 TITLE = "test(fuzz): add inputs that reach new code"
@@ -88,111 +87,25 @@ def corpus_path_refusal(path: str) -> str:
         The reason, or the empty string for a corpus path.
 
     """
-    for part in path.split("/"):
-        if part in {".", ".."}:
-            return f"a '{part}' segment"
-        if not fuzz_search.SEGMENT.fullmatch(part):
-            return "a segment outside [A-Za-z0-9._-]"
+    why = proposal.segment_refusal(path)
+    if why:
+        return why
     if any(shape.fullmatch(path) for shape in _SHAPES):
         return ""
     return _OUTSIDE
 
 
-def _raised(error: OSError) -> None:
-    """End a walk at the first directory it cannot read, raising its error."""
-    raise error
-
-
-def entries(root: Path) -> list[Path]:
-    """List everything under a directory, links never followed.
-
-    A directory that cannot be read is the walk's OSError.
-
-    Returns:
-        Every entry below `root`, in byte order of its path, so a
-        proposal's commit lists its files the same way every time.
-
-    """
-    found = [
-        top / name
-        for top, dirs, files in root.walk(on_error=_raised)
-        for name in (*dirs, *files)
-    ]
-    return sorted(found, key=os.fsencode)
-
-
-def entry_refusal(entry: Path, path: str) -> str:
-    """Say why an entry of the artifact, at `path`, is no corpus file.
-
-    Returns:
-        The reason, or the empty string for a regular file at a corpus
-        path.
-
-    """
-    if entry.is_symlink():
-        return "a symbolic link"
-    if not entry.is_file():
-        return "not a regular file"
-    return corpus_path_refusal(path)
-
-
-def check(candidates: Path) -> list[str]:
-    """Hold every entry of the artifact to the corpus shapes.
-
-    Returns:
-        The artifact's files, as repository paths, in path order.
-
-    Raises:
-        findings.RefusedError: the directory is not one, does not list,
-            holds no file, or holds an entry that is not a regular file
-            at a corpus path, every such entry named.
-
-    """
-    if not candidates.is_dir() or candidates.is_symlink():
-        msg = f"{candidates} is not the downloaded artifact directory"
-        raise findings.RefusedError(msg)
-    try:
-        listed = entries(candidates)
-    except OSError:
-        msg = f"could not list {candidates}"
-        raise findings.RefusedError(msg) from None
-    files: list[str] = []
-    refusals: list[str] = []
-    for entry in listed:
-        if entry.is_dir() and not entry.is_symlink():
-            continue
-        path = entry.relative_to(candidates).as_posix()
-        why = entry_refusal(entry, path)
-        if why:
-            refusals.append(f"refused {path}: {why}")
-        else:
-            files.append(path)
-    if refusals:
-        msg = "the artifact is refused whole; nothing is committed"
-        raise findings.RefusedError(msg, refusals)
-    if not files:
-        msg = "the artifact holds no file; nothing to propose"
-        raise findings.RefusedError(msg)
-    return files
-
-
 def staged() -> bool:
     """Write the step output `staged=true` when CANDIDATES holds a file.
 
-    Else `staged=false`, also when CANDIDATES is absent: a download
-    whose pattern matched nothing makes no directory. A step output,
-    never a job one.
+    Else `staged=false`, also when CANDIDATES is absent.
 
     Returns:
         Whether CANDIDATES holds a file.
 
     """
-    candidates = Path(os.environ["CANDIDATES"])
-    anything = candidates.is_dir() and any(
-        not p.is_symlink() and p.is_file() for p in entries(candidates)
-    )
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-        output.write(f"staged={str(anything).lower()}\n")
+    anything = proposal.holds_a_file(Path(os.environ["CANDIDATES"]))
+    proposal.write_staged(staged=anything)
     return anything
 
 
@@ -214,46 +127,6 @@ def handover() -> None:
         print("the search staged nothing; nothing to propose")
 
 
-def branch_head(repo: str) -> str:
-    """Find the head to commit on, creating the branch where it is absent.
-
-    On the branch's head when it exists: an unmerged proposal is built
-    on, never reset (#1897).
-
-    Returns:
-        The head the commit must land on.
-
-    """
-    if forge.quietly(f"repos/{repo}/git/ref/heads/{BRANCH}"):
-        head = forge.api(
-            f"read the head of {BRANCH}",
-            f"repos/{repo}/git/ref/heads/{BRANCH}",
-            "--jq",
-            ".object.sha",
-        )
-        print(f"{BRANCH} exists at {head}; adding to it")
-        return head
-    default = os.environ["DEFAULT_BRANCH"]
-    base = forge.api(
-        f"read the head of {default}",
-        f"repos/{repo}/git/ref/heads/{default}",
-        "--jq",
-        ".object.sha",
-    )
-    forge.api(
-        f"create {BRANCH} at {base}",
-        f"repos/{repo}/git/refs",
-        "--method",
-        "POST",
-        "-f",
-        f"ref=refs/heads/{BRANCH}",
-        "-f",
-        f"sha={base}",
-    )
-    print(f"created {BRANCH} at {base}")
-    return base
-
-
 def body(summaries: Path) -> str:
     """Write the pull request's body: every runner's summary, in name order.
 
@@ -265,7 +138,9 @@ def body(summaries: Path) -> str:
     """
     said = ""
     if summaries.is_dir():
-        files = [p for p in entries(summaries) if not p.is_symlink() and p.is_file()]
+        files = [
+            p for p in proposal.entries(summaries) if not p.is_symlink() and p.is_file()
+        ]
         said = "".join(decoded.load_text(p.read_bytes()) for p in files).rstrip("\n")
     return (
         "The scheduled fuzz search kept these inputs (#1897):\n\n"
@@ -278,76 +153,16 @@ def body(summaries: Path) -> str:
 def propose(candidates: Path, files: list[str]) -> None:
     """Commit every file to fuzz-corpus, then open or update its PR.
 
-    A refused forge call is forge.RefusedError, carrying its words.
-
-    Raises:
-        findings.RefusedError: a pull-request call failed; gh said why.
+    The one proposer (belt/release/proposal.py) commits the checked
+    files, with every runner's summary as the PR's body.
 
     """
-    repo = forge.repository()
-    head = branch_head(repo)
-    # Signed off as the App's bot user, as the release commit is
-    # (belt/release/release_pr.py says why the users endpoint, not `user`).
-    slug = os.environ["APP_SLUG"]
-    login = f"{slug}[bot]"
-    bot_id = forge.api(
-        f"read the bot user of {slug}", f"users/{slug}%5Bbot%5D", "--jq", ".id"
-    )
-    additions: list[object] = [
-        {
-            "path": path,
-            "contents": base64.b64encode((candidates / path).read_bytes()).decode(),
-        }
-        for path in files
-    ]
-    oid = forge.signed_commit(
-        forge.Commit(
-            noun="fuzz corpus commit",
-            branch=BRANCH,
-            head=head,
-            headline=TITLE,
-            body=f"Signed-off-by: {login} <{bot_id}+{login}@users.noreply.github.com>",
-            changes={"additions": additions, "deletions": []},
-        )
-    )
-    print(f"committed {oid} to {BRANCH}, signature verified")
-    words = body(Path(os.environ["SUMMARIES"]))
-    # No checkout here, so no git remote for gh to read the repository
-    # from: every pull-request call names it.
-    existing = run(
-        "pr",
-        "list",
-        "--repo",
-        repo,
-        "--head",
+    proposal.propose(
         BRANCH,
-        "--state",
-        "open",
-        "--json",
-        "number",
-        "--jq",
-        ".[0].number // empty",
-    )
-    if existing:
-        call: tuple[str, ...] = ("edit", existing, "--repo", repo)
-        done = f"updated PR #{existing}"
-    else:
-        default = os.environ["DEFAULT_BRANCH"]
-        call = ("create", "--repo", repo, "--head", BRANCH, "--base", default)
-        done = "opened the fuzz corpus PR"
-    status = forge.gh(
-        "pr",
-        *call,
-        "--title",
         TITLE,
-        "--body",
-        words,
-        capture=False,  # pragma: no mutate -- None leaves gh's output uncaptured as False does
-    ).returncode
-    if status:
-        msg = f"gh pr {call[0]} exited {status}"
-        raise findings.RefusedError(msg)
-    print(done)
+        body(Path(os.environ["SUMMARIES"])),
+        {path: (candidates / path).read_bytes() for path in files},
+    )
 
 
 def handover_mode() -> int:
@@ -382,7 +197,7 @@ def check_mode() -> int:
         0.
 
     """
-    files = check(Path(os.environ["CANDIDATES"]))
+    files = proposal.check(Path(os.environ["CANDIDATES"]), corpus_path_refusal)
     print(f"the artifact holds {len(files)} corpus file(s), every one at a corpus path")
     return 0
 
@@ -397,7 +212,7 @@ def propose_mode() -> int:
 
     """
     candidates = Path(os.environ["CANDIDATES"])
-    propose(candidates, check(candidates))
+    propose(candidates, proposal.check(candidates, corpus_path_refusal))
     return 0
 
 
