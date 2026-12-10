@@ -10,6 +10,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.0](https://github.com/monumental-archive/.github/compare/v1.82.2...v1.83.0) - 2026-12-10
+
+### Added
+
+- triage a release commit in the merge queue ([#2748](https://github.com/monumental-archive/.github/pull/2748))
+- propose a drifted mise.lock as a pull request ([#2752](https://github.com/monumental-archive/.github/pull/2752))
+
+### Fixed
+
+- update pipx:sqlfluff to 4.6.0 ([#2750](https://github.com/monumental-archive/.github/pull/2750))
+- name the preview rules and free the inline raise ([#2753](https://github.com/monumental-archive/.github/pull/2753))
+- start the belt as the tree, its launcher at the top ([#2751](https://github.com/monumental-archive/.github/pull/2751))
+
+### Testing
+
+- list beside the planted repository, never its .git ([#2756](https://github.com/monumental-archive/.github/pull/2756))
+
+### Dependencies
+
+- update monumental-archive-db to 6756e3e ([#2749](https://github.com/monumental-archive/.github/pull/2749))
+
 ## [1.82.2](https://github.com/monumental-archive/.github/compare/v1.82.1...v1.82.2) - 2026-12-10
 
 ### Fixed
