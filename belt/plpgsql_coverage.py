@@ -42,9 +42,9 @@ no client. Two subcommands:
                          reads every report in the directory (or the
                          one report file) and merges them. Prints
                          `plpgsql <percent>` and `plpgsql-branches
-                         <percent>` on stdout, the per-function
-                         figures on stderr, or refuses by name. Reports with no PL/pgSQL
-                         function print no totals and exit 0.
+                         <percent>` on stdout, the per-function figures
+                         on stderr, or refuses by name. Reports with no
+                         PL/pgSQL function print no totals and exit 0.
 
 The same call asks plpgsql_check's static check about every listed
 function (#1605): `plpgsql_check_function_tb` with every optional check
@@ -98,7 +98,7 @@ the statements are the denominator of plpgsql_check's own statement
 figure, the visible ones, exactly the rows of
 `plpgsql_profiler_function_statements_tb`.
 
-`plpgsql-branches` is exact the same way: taken branches over all
+`plpgsql-branches` is exact in the same way: taken branches over all
 branches, where the branches are exactly the rows of
 `plpgsql_profiler_function_branches_tb`, the ones
 `plpgsql_coverage_branches` counts (2.12.1: an IF's then, each elsif
@@ -156,15 +156,15 @@ CREATE_SQL = "CREATE EXTENSION IF NOT EXISTS plpgsql_check"
 # visible statements (the statement fraction's own denominator) the
 # count and the ids of those that ran, and every branch with its
 # execution count, by statement id and branch number: what merges
-# across databases (#2163, #2169). Its static check (#1605): plpgsql_check_function_tb
-# with every optional check on, and fatal errors reported rather than
-# ending the check at the first; a trigger function is checked against
-# each table a trigger attaches it to, since its NEW and OLD are that
-# table's rows, and relid 0 checks any other function. Then its source
-# as the database holds it. A function whose read raises is that
-# function's error, and every other function still reads. It lives in
-# pg_temp, which the listing's `pg\_%` leaves out, so it never reads
-# itself.
+# across databases (#2163, #2169). Its static check (#1605):
+# plpgsql_check_function_tb with every optional check on, and fatal
+# errors reported rather than ending the check at the first; a trigger
+# function is checked against each table a trigger attaches it to,
+# since its NEW and OLD are that table's rows, and relid 0 checks any
+# other function. Then its source as the database holds it. A function
+# whose read raises is that function's error, and every other function
+# still reads. It lives in pg_temp, which the listing's `pg\_%` leaves
+# out, so it never reads itself.
 READER_SQL = """\
 CREATE FUNCTION pg_temp.org_reading(f regprocedure, relids oid[])
   RETURNS json LANGUAGE plpgsql AS $reader$
