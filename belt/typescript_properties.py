@@ -926,11 +926,9 @@ def handed(ran: Ran) -> tuple[list[str], dict[str, str]]:
     """
     if ran.dealt.shard is None:
         return ran.dealt.files, {}
-    listed = ran.scratch.joinpath(
-        "share",  # pragma: no mutate -- a scratch file's name; vitest's sequencer reads the path from ORG_SHARD_SHARE
+    return [f"--shard={ran.dealt.shard}"], shard_runner.handing(
+        REPORTED, ran.dealt.files
     )
-    listed.write_text("\n".join(ran.dealt.files))
-    return [f"--shard={ran.dealt.shard}"], {shard_runner.SHARE: str(listed)}
 
 
 def held(ran: Ran, *, audit: bool) -> int:

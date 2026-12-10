@@ -1220,7 +1220,7 @@ def test_a_file_outside_the_share_that_ran_is_red(leg: Leg, tmp_path: Path) -> N
 def test_a_recording_shard_names_the_plugin_s_durations(
     leg: Leg, tmp_path: Path
 ) -> None:
-    """ORG_SHARD_REPORTS named: the run hands vitest the durations' file."""
+    """ORG_SHARD_REPORTS named: the durations' file, and the share recorded."""
     reports = tmp_path / "reports"
     task = "test:typescript-properties"
     env = {
@@ -1232,6 +1232,8 @@ def test_a_recording_shard_names_the_plugin_s_durations(
     assert done.returncode == 0, done.stderr
     stem = f"{shard.slug(task)}.2-of-2.{tp.REPORTED}.{os.getpid()}"
     assert done.durations == str(reports / f"{stem}.vitest.json")
+    # The share is recorded beside them (belt/shard_runner.py's `handing`).
+    assert (reports / f"{stem}.share").read_text() == "src/b.prop.test.tsx"
 
 
 def test_an_unsharded_run_names_no_durations(leg: Leg) -> None:
