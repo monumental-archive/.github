@@ -181,8 +181,8 @@ def test_a_refused_call_is_named_with_what_the_forge_said(
         forge.api("read x", "repos/org/repo/x")
     refused.value.write()
     assert (str(refused.value), refused.value.answer) == ("could not read x", REFUSAL)
-    assert refused.value.said(r"^HTTP/[0-9.]+ 403")
-    assert not refused.value.said("queued for merging")
+    assert refused.value.says(r"^HTTP/[0-9.]+ 403")
+    assert not refused.value.says("queued for merging")
     assert capfd.readouterr() == (
         "",
         (

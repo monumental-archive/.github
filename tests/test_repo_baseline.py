@@ -1429,9 +1429,8 @@ def test_a_baseline_that_is_not_one_is_refused_by_name(
     """The baseline file is read before any repository, and refused by name."""
     path = settings_file(tmp_path, "repo-baseline.json", baseline)
     monkeypatch.setattr(rb, "BASELINE", path)
-    with pytest.raises(decoded.UndecodableError) as refused_by:
-        org.check()
-    assert str(refused_by.value) == reason
+    done = org.check()
+    assert (done.status, done.out, done.err) == (1, "", f"{TASK}: {reason}\n")
     assert org.forge.calls == []
 
 
@@ -1441,9 +1440,12 @@ def test_a_queue_file_without_a_name_is_refused_by_name(
     """The queue's name is what a repository's own ruleset is matched by."""
     path = settings_file(tmp_path, "merge-queue.json", QUEUE | {"name": 1})
     monkeypatch.setattr(rb, "QUEUE", path)
-    with pytest.raises(decoded.UndecodableError) as refused_by:
-        org.check()
-    assert str(refused_by.value) == "merge-queue.json: name is not a string"
+    done = org.check()
+    assert (done.status, done.out, done.err) == (
+        1,
+        "",
+        f"{TASK}: merge-queue.json: name is not a string\n",
+    )
 
 
 def test_a_queue_file_without_rules_is_refused_by_name(
@@ -1452,9 +1454,12 @@ def test_a_queue_file_without_rules_is_refused_by_name(
     """The baseline's own ruleset is shaped as the live one is, and named."""
     path = settings_file(tmp_path, "merge-queue.json", {"name": QUEUE_NAME})
     monkeypatch.setattr(rb, "QUEUE", path)
-    with pytest.raises(decoded.UndecodableError) as refused_by:
-        org.check()
-    assert str(refused_by.value) == "merge-queue.json: rules is not a list"
+    done = org.check()
+    assert (done.status, done.out, done.err) == (
+        1,
+        "",
+        f"{TASK}: merge-queue.json: rules is not a list\n",
+    )
 
 
 # The apply half.
