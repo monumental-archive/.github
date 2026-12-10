@@ -8,6 +8,10 @@ Two pin PLC1901's scope (#2602): a test asserts the exact outcome, so
 `assert out == ""` is clean in a test file, where `not out` would pass
 on `None`, and the same line is red in any other file.
 
+Five pin #2746: a raise carries its words with no `msg` first, a
+one-line docstring owes no sections and a longer one still owes
+`Returns:` and `Raises:`, and a preview rule is on when it is named.
+
 The config turns off S404, S603 and S606: all three are bandit's audit
 prompts, and none can be passed by code that hands a process an argument
 it was given, or that becomes another program with `os.exec*` (#2313),
@@ -108,6 +112,70 @@ def test_empty(out: str) -> None:
 '''
 
 
+# A raise with its words at the site, a literal and an f-string, the
+# form TRY003 and EM101/EM102 asked to bind to `msg` first.
+RAISE = '''"""A planted helper."""
+
+
+def refuse(path: str) -> None:
+    """Refuse a path that is not tracked."""
+    if not path:
+        raise ValueError("the path is empty, so there is nothing to read here")
+    raise ValueError(f"{path} is not tracked by git here")
+'''
+
+# A function that returns and raises, under a docstring of one line.
+ONE_LINE = '''"""A planted helper."""
+
+
+def double(a: int) -> int:
+    """Return a doubled, refusing a negative."""
+    if a < 0:
+        raise ValueError(a)
+    return a * 2
+'''
+
+# A docstring of more than one line, with no `Returns:`.
+NO_RETURNS = '''"""A planted helper."""
+
+
+def double(a: int) -> int:
+    """Return a doubled.
+
+    The value is never negative.
+    """
+    return abs(a) * 2
+'''
+
+# A docstring of more than one line, with `Returns:` and no `Raises:`.
+NO_RAISES = '''"""A planted helper."""
+
+
+def double(a: int) -> int:
+    """Return a doubled.
+
+    Returns:
+        The doubled value.
+
+    """
+    if a < 0:
+        raise ValueError(a)
+    return a * 2
+'''
+
+# An autouse fixture: `pytest-fixture-autouse` is a preview rule, on
+# only because the config names it.
+AUTOUSE = '''"""A planted fixture."""
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def quiet() -> None:
+    """Quiet the run."""
+'''
+
+
 def check(
     source: str, *, env: support.Env, name: str = "helper.py"
 ) -> subprocess.CompletedProcess[str]:
@@ -189,3 +257,42 @@ def test_an_empty_string_compared_elsewhere_is_red(env: support.Env) -> None:
     done = check(EMPTY, env=env, name="x.py")
     assert done.returncode == 1, done.stdout + done.stderr
     assert "compare-to-empty-string" in done.stdout
+
+
+# A raise carries its words; one-line docstrings owe no sections (#2746).
+def test_a_message_at_the_raise_is_clean(env: support.Env) -> None:
+    """TRY003, EM101 and EM102 are off: no `msg` before a raise."""
+    done = check(RAISE, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "raise-vanilla-args" not in done.stdout
+    assert "raw-string-in-exception" not in done.stdout
+    assert "f-string-in-exception" not in done.stdout
+
+
+def test_a_one_line_docstring_owes_no_sections(env: support.Env) -> None:
+    """`ignore-one-line-docstrings`: a one-line docstring is clean."""
+    done = check(ONE_LINE, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "docstring-missing-returns" not in done.stdout
+    assert "docstring-missing-exception" not in done.stdout
+
+
+def test_a_longer_docstring_owes_its_returns(env: support.Env) -> None:
+    """DOC201 stays on for a docstring of more than one line."""
+    done = check(NO_RETURNS, env=env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "docstring-missing-returns" in done.stdout
+
+
+def test_a_longer_docstring_owes_its_raises(env: support.Env) -> None:
+    """DOC501 stays on for a docstring of more than one line."""
+    done = check(NO_RAISES, env=env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "docstring-missing-exception" in done.stdout
+
+
+def test_a_named_preview_rule_fires(env: support.Env) -> None:
+    """A preview rule the config names is on: an autouse fixture is red."""
+    done = check(AUTOUSE, env=env, name="conftest.py")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "pytest-fixture-autouse" in done.stdout

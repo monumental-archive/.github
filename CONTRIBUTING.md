@@ -150,10 +150,12 @@ holds, in every repository, for every change.
 - **A rule is turned off on evidence.** Before a rule is turned off,
   or a finding is called a false positive, it is checked against the
   compiler and the tool's own documentation, and the org's own config
-  is the first suspect. When two rules refuse each other's fix, the
-  one whose remedy is the other's finding is turned off. A
-  suppression that moves with the code it covers, at the same or a
-  narrower scope and with its reason, is not a new one.
+  is the first suspect. An unstable rule (ruff's preview) is on only
+  when it is named, after its own page is read and its remedy probed;
+  a stable rule is on with its group. When two rules refuse each
+  other's fix, the one whose remedy is the other's finding is turned
+  off. A suppression that moves with the code it covers, at the same
+  or a narrower scope and with its reason, is not a new one.
 - **The class, not the instance.** Every defect has a cause that
   produced it: a shape, a missing invariant, a tool used two ways, a
   tool that does not fit. A fix removes that cause, so that the whole
