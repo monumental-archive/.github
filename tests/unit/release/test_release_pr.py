@@ -19,7 +19,6 @@ import pytest
 
 from belt import decoded, launcher
 from belt.release import release_pr
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -483,7 +482,7 @@ class ReleaseForge:
         return [*PROCEEDED[:7], move(BRANCH, OID)]
 
 
-@fixture
+@pytest.fixture
 def forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleaseForge:
     """Give each row its own ReleaseForge.
 

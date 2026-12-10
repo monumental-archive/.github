@@ -23,7 +23,6 @@ import pytest
 
 from belt import decoded
 from belt.release import forge
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -102,7 +101,7 @@ class Forge:
         return seen
 
 
-@fixture
+@pytest.fixture
 def stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Forge:
     """Put the stub `gh` and `git` first on PATH, named as a run outside mise.
 
