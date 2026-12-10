@@ -39,11 +39,12 @@ A SHARD of the gate's row (#2160): ORG_SHARD=k/n keeps shard k's hand
 of the belt's one deal (`shard.dealt`, #2664), longest first by the
 times the default branch's last push kept, a count deal where it kept
 none, and the shard reports what it kept for the gate's union check
-(belt/shard.py). Where the row records (ORG_SHARD_REPORTS), the belt's
-vitest plugin (mise/vitest-shards.mjs `orgShards()`, which the wrapper
-config adds) writes each file's time to the file ORG_SHARD_DURATIONS
-names (`shard.recording`), for the next deal (belt/shard_times.py). The
-collection question above holds every file.
+(belt/shard.py). Where the row records (ORG_SHARD_REPORTS), the
+repository's own durations reporter, which the wrapper config keeps,
+writes each file's time to the file ORG_SHARD_DURATIONS names
+(`shard.recording`; the protocol is belt/shard_runner.py's), for the
+next deal (belt/shard_times.py). The collection question above holds
+every file.
 
 HOW THE SEED REACHES FAST-CHECK, measured on vitest 4.1.12 and
 fast-check 4.9.0 as monumental-archive locks them (the verdict entry in
@@ -53,9 +54,10 @@ process: `fc.configureGlobal`. vitest's CLI refuses `--setupFiles`
 (`CACError: Unknown option`), so the setup file reaches vitest through
 a WRAPPER CONFIG this command writes to a scratch directory and hands
 vitest with `-c`. The wrapper imports the repository's own
-vitest config unchanged and adds, for this run only, the belt's vitest
-plugin, a JSON report,
-which `unproven` reads to prove every file ran, and a reporter whose
+vitest config unchanged and adds, for this run only, to the
+repository's own reporters (vitest's "default" where it names none) a
+JSON report, which `unproven` reads to prove every file ran, and a
+reporter whose
 `onInit` hands the belt's setup file to every project vitest resolved,
 however the config declared it (#2104): a project does not inherit
 the root's `setupFiles`. The same hook sets each project's `exclude`
@@ -116,7 +118,6 @@ from belt import (
     shard,
     shard_runner,
     tracked,
-    tree,
     typed_std,
 )
 
@@ -241,8 +242,6 @@ appendFileSync(seeded, `${expect.getState().testPath}\\n`);
 WRAPPER = """\
 // Written by the belt's typescript_properties.py for one run (#1549).
 {import_line}
-// The belt's vitest plugin: each file's time, for the timed deal (#2664).
-import {{ orgShards }} from {plugin};
 const files = {files};
 const setup = {setup};
 const exclude = {exclude};
@@ -273,11 +272,12 @@ export default async (env: any) => {{
   const narrowed = test.projects === undefined ? {{ include: files, exclude }} : {{}};
   return {{
     ...config,
-    plugins: [...(config.plugins ?? []), orgShards()],
     test: {{
       ...test,
       ...narrowed,
-      reporters: ["default", "json", seeder],
+      // The repository's own reporters kept: its durations reporter
+      // times the property files too (belt/shard_runner.py's protocol).
+      reporters: [...(test.reporters ?? ["default"]), "json", seeder],
       outputFile: {{ json: process.env.ORG_PROPERTY_REPORT }},
     }},
   }};
@@ -308,8 +308,6 @@ CONFIGS = tuple(
 # The runner a shard's report and its recorded times name
 # (belt/shard_times.py's FORMATS).
 REPORTED = "typescript-properties"
-# The belt's vitest plugin, which records each file's time (#2664).
-PLUGIN = tree.MISE / "vitest-shards.mjs"
 # The audit's random seed: fast-check takes a 32-bit signed integer.
 SEED_BOUND = 2**31
 # A shell's status for a child killed by a signal.
@@ -568,7 +566,6 @@ def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
             files=json.dumps(files),
             exclude=json.dumps(DEFAULT_EXCLUDE),
             setup=json.dumps(str(setup)),
-            plugin=json.dumps(str(PLUGIN)),
         )
     )
     return wrapper
@@ -907,7 +904,7 @@ def held(ran: Ran, *, audit: bool) -> int:
         "seeded",  # pragma: no mutate -- a scratch file's name; vitest's setup reads the path from ORG_PROPERTY_SEEDED
     )
     seeded.touch()
-    # Where the row records, the belt's plugin writes each file's time.
+    # Where the row records, the repository's reporter writes each file's time.
     durations = shard.recording(REPORTED, ".vitest.json")
     recorded = {} if durations is None else {shard_runner.DURATIONS: str(durations)}
     status = subprocess.run(

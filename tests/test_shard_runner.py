@@ -2,7 +2,8 @@
 
 belt/shard_runner.py lists each runner's population, deals it by the
 times the default branch kept (belt/shard.py, #2664), and hands the
-runner this shard's share: vitest through the belt's plugin, nextest
+runner this shard's share: vitest through the repository's own
+sequencer, which the adapter holds to the share it dealt, nextest
 one exact filterset per test, pytest a share of its test files (#2177)
 and `go test` a share of its packages. Where the row records, each is
 asked for its own report of each unit's time.
@@ -13,11 +14,14 @@ other rows call the adapter in process against stand-ins on PATH that
 keep each runner's measured contract (the owner's ruling on #2160, the
 measurements recorded there):
 
-    vitest   k from 1; without the belt's plugin, files sorted by sha1
-             of "/<root-relative path>", cut in contiguous slices, the
-             first N mod n one longer; k < 1, k > n and n above the
-             file count exit 1. With ORG_SHARD_SHARE set, the plugin
-             keeps the files it names (mise/vitest-shards.mjs).
+    vitest   k from 1; without a sequencer that reads the share, files
+             sorted by sha1 of "/<root-relative path>", cut in
+             contiguous slices, the first N mod n one longer; k < 1,
+             k > n and n above the file count exit 1. With
+             ORG_SHARD_SHARE set, the repository's sequencer keeps the
+             files it names, one to a line (belt/shard_runner.py's
+             protocol); STUB_NO_SEQUENCER stands in for a config that
+             names none.
     pytest   no shard of its own; `--collect-only -q` prints one
              `file::test` line per test, and a run runs the files it
              is given.
@@ -38,6 +42,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
@@ -49,7 +54,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 
 # The stand-ins, one Python script per runner. Each reads its fixture
@@ -57,7 +61,7 @@ if TYPE_CHECKING:
 # Every stand-in but pytest's appends each listing's argv to STUB_LISTED,
 # one listing a line, its words NUL-separated.
 VITEST = r"""
-import hashlib, json, os, sys
+import hashlib, os, sys
 files = os.environ["STUB_FILES"].split()
 args = sys.argv[1:]
 if os.environ.get("STUB_FAIL"):
@@ -76,9 +80,9 @@ def share():
         sys.exit("Error: --shard <index> must be a positive number less then <count>")
     if n > len(files):
         sys.exit("Error: --shard <count> must be a smaller than count of test files.")
-    if os.environ.get("ORG_SHARD_SHARE"):
+    if os.environ.get("ORG_SHARD_SHARE") and not os.environ.get("STUB_NO_SEQUENCER"):
         with open(os.environ["ORG_SHARD_SHARE"]) as named:
-            return json.load(named)
+            return named.read().splitlines()
     order = sorted(files, key=lambda f: hashlib.sha1(("/" + f).encode()).hexdigest())
     base, extra = divmod(len(order), n)
     if extra >= k:
@@ -291,7 +295,7 @@ def test_two_and_three_shards_run_the_suite_once(
 ) -> None:
     """1/2 and 2/2, then 1/3 to 3/3: every file once, as reported.
 
-    The run carries the share's file, which the belt's plugin keeps.
+    The run carries the share's file, which the repository's sequencer keeps.
     """
     for old in runner.reports.glob("*") if runner.reports.is_dir() else []:
         old.unlink()
@@ -307,7 +311,7 @@ def test_two_and_three_shards_run_the_suite_once(
 def test_the_contract_the_stand_in_keeps(
     runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Without the plugin: the first N mod n slices one longer, sha1 order."""
+    """Without the share: the first N mod n slices one longer, sha1 order."""
     order = sorted(FILES, key=vitest_key)
     shares: list[list[str]] = []
     for k in range(1, 2 + 1):
@@ -757,40 +761,70 @@ def test_go_test_starts_no_reader_where_the_row_does_not_record(
     assert shard_runner.share(["go", "test", "./..."], 1, 2).reader is None
 
 
-def test_vitests_run_carries_its_share_and_its_report_vitests_listing(
+def test_vitests_share_file_is_the_dealt_share_one_file_to_a_line(
     runner: Runner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The share's file and the durations' named; `ran` is vitest's own.
+    """The share's file and the durations' named; `ran` is the share.
 
-    The stand-in, given ORG_SHARD_SHARE, lists the share as the plugin
-    makes vitest do; the report's `ran` is that listing, not the deal.
+    The file is beside the shard's report, its lines the deal with no
+    trailing newline.
     """
-    listing = runner.base / "listing"
-    fixture = {"STUB_FILES": " ".join(FILES), "STUB_LISTED": str(listing)}
+    fixture = {"STUB_FILES": " ".join(FILES)}
     runner.enter(monkeypatch, "2/2", fixture)
     handed = shard_runner.share(["vitest", "run"], 2, 2)
-    share = shard.recording("vitest", ".share.json")
+    share = shard.recording("vitest", ".share")
     durations = shard.recording("vitest", ".vitest.json")
     assert handed.env == {
         "ORG_SHARD_SHARE": str(share),
         "ORG_SHARD_DURATIONS": str(durations),
     }
     assert share is not None
-    dealt = decoded.load_json(share.read_bytes())
-    assert dealt == shard.deal(sorted(FILES), 2, {})[1]
+    dealt = shard.deal(sorted(FILES), 2, {})[1]
+    assert share.read_text() == "\n".join(dealt)
     (report,) = shard.load(runner.reports)
     assert report["ran"] == dealt
     assert handed.command == ["vitest", "run", "--shard=2/2"]
 
 
-def test_vitest_records_nothing_where_the_row_does_not(
+def test_vitest_is_dealt_its_share_where_the_row_does_not_record(
     runner: Runner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No reports directory: vitest's own slice, nothing named."""
+    """No reports directory: the share still handed, from a scratch file.
+
+    Every adapter takes the belt's one deal; only the durations are
+    named where the row records.
+    """
     runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(FILES)})
     monkeypatch.delenv(shard.REPORTS)
     handed = shard_runner.share(["vitest", "run"], 1, 2)
-    assert handed == shard_runner.Handed(["vitest", "run", "--shard=1/2"])
+    assert handed.command == ["vitest", "run", "--shard=1/2"]
+    assert list(handed.env) == ["ORG_SHARD_SHARE"]
+    share = Path(handed.env["ORG_SHARD_SHARE"])
+    assert share.read_text() == "\n".join(shard.deal(sorted(FILES), 2, {})[0])
+    assert not runner.reports.exists()
+
+
+def test_a_vitest_that_does_not_keep_its_share_is_red(
+    runner: Runner,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No sequencer reads the share: vitest's own slice is red, by name.
+
+    Shard 1 of 2 is dealt e, src/a and src/c; vitest's sha1 slice is
+    src/b, e and lib/d. Nothing is printed, so nothing runs.
+    """
+    fixture = {"STUB_FILES": " ".join(FILES), "STUB_NO_SEQUENCER": "1"}
+    runner.enter(monkeypatch, "1/2", fixture)
+    as_task("test:suite")
+    status = shard_runner.main(["--", "vitest", "run"])
+    said = (
+        "test:suite: vitest did not keep the share it was handed (its config"
+        " names no sequencer that reads ORG_SHARD_SHARE); the files that"
+        " differ: lib/d.test.ts, src/a.test.ts, src/b.test.ts, src/c.test.ts\n"
+    )
+    assert (status, capfd.readouterr()) == (1, ("", said))
 
 
 def test_pytest_a_shard_dealt_nothing_runs_true(

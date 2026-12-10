@@ -57,6 +57,9 @@ TASKS = {
 LOCK_BOTH = "packages:\n\n  fast-check@4.9.0:\n    x\n\n  vitest@4.1.12:\n    x\n"
 LOCK_VITEST = "packages:\n\n  vitest@4.1.12:\n    x\n"
 LOCK_FC_ONLY = "packages:\n\n  '@fast-check/vitest@0.5.0':\n    x\n"
+# The wrapper's reporters: the repository's own kept, its durations
+# reporter included, then the belt's report and seeder.
+REPORTERS = 'reporters: [...(test.reporters ?? ["default"]), "json", seeder],'
 
 PROPERTY = """\
 import { fc, test } from "@fast-check/vitest";
@@ -78,7 +81,7 @@ test("one", () => {
 # runs one without the belt's setup file, so it prints no seed line and
 # is not in the seeded list; STUB_EXIT is its exit status, and
 # STUB_SIGNAL has it die by SIGTERM, and STUB_NO_REPORT writes no
-# report. It records ORG_SHARD_DURATIONS, the belt's plugin's file.
+# report. It records ORG_SHARD_DURATIONS, the durations reporter's file.
 # Asked to `list`, it answers with
 # STUB_COLLECTS, the repository's own collection; STUB_LISTING is a
 # listing written as it is, STUB_UNLISTED writes none, and
@@ -476,7 +479,7 @@ def test_the_wrapper_imports_the_repository_config(leg: Leg) -> None:
         "project.config.setupFiles = [...project.config.setupFiles, setup];"
         in done.written()
     )
-    assert 'reporters: ["default", "json", seeder],' in done.written()
+    assert REPORTERS in done.written()
 
 
 @pytest.mark.parametrize(("body", "files"), [(GATE, GATE_FILES), (AUDIT, AUDIT_FILES)])
@@ -645,7 +648,7 @@ def test_the_staged_wrapper_seeds_projects_and_does_not_refuse() -> None:
     )
     assert "project.config.exclude = [...exclude];" in wrapper
     assert "project.config.testTimeout = 0;" in wrapper
-    assert 'reporters: ["default", "json", seeder],' in wrapper
+    assert REPORTERS in wrapper
 
 
 def test_each_project_s_property_runs_seeded_and_an_orphan_is_red(leg: Leg) -> None:
@@ -1323,9 +1326,9 @@ def test_the_stage_writes_the_wrapper_and_the_setup(
     assert f"const files = {json.dumps(staged)};" in lines
     setup = tmp_path / "org-property-setup.mts"
     assert f"const setup = {json.dumps(str(setup))};" in lines
-    assert tp.PLUGIN.is_file()
-    assert f"import {{ orgShards }} from {json.dumps(str(tp.PLUGIN))};" in lines
-    assert "    plugins: [...(config.plugins ?? []), orgShards()]," in lines
+    assert not [line for line in lines if line.startswith("import {")]
+    assert not [line for line in lines if "plugins" in line]
+    assert f"      {REPORTERS}" in lines
     assert setup.read_text() == tp.SETUP
 
 

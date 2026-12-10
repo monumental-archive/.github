@@ -85,7 +85,7 @@ def test_a_nextest_report_times_each_test() -> None:
     }
 
 
-def test_the_vitest_plugins_report_times_each_file() -> None:
+def test_the_vitest_durations_report_times_each_file() -> None:
     """Each file's milliseconds, as seconds."""
     got = shard_times.vitest_report(recorded("vitest-5.1.2-durations.json"))
     assert sorted(got) == ["t/b.test.js", "t/merge.test.js"]
