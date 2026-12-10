@@ -20,12 +20,24 @@
 #       uses: monumental-archive/.github/.github/workflows/repo-dependencies.yml@<sha> # vX.Y.Z
 #
 # The canon calls it at its running commit from self-dependencies.yml.
-# No inputs, by design — zero caller-controlled expansion.
+# No inputs, by design — zero caller-controlled expansion. One secret:
+# the release App's key, which only the `propose-lock` job reads. When
+# a lock has drifted, that job proposes the lock the audit wrote as a
+# pull request (#2728): Renovate's hosted `mise lock` runs in safe mode,
+# which ignores the belt's `locked_verify_provenance`, so it can never
+# write the upgrade the audit judges by.
 ---
 name: repo-dependencies
 
 "on":
-  workflow_call: {}
+  workflow_call:
+    secrets:
+      app-private-key:
+        # forwarding: universal
+        # Not required, so a stub that predates it still runs: with a
+        # lock staged and no key, propose-lock ends green, saying so.
+        description: Tag-mint App private key (the propose-lock job's token)
+        required: false
 permissions:
   contents: read
 
@@ -319,6 +331,11 @@ jobs:
 
       - name: Regenerate each lock in scratch and diff it
         env:
+          # Each drifted lock's fresh text, at its repository path, and
+          # the summary beside it, for propose-lock (#2728). This job
+          # runs `mise lock` on the repository's config, so it mints
+          # nothing and writes nothing but this directory.
+          LOCK_CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           # Tree-local by the same test as lock-arch above: the subject
           # is this repository's own mise.lock, reached through
           # `git ls-files`, and the question is whole-file (#904) — is
@@ -330,6 +347,98 @@ jobs:
           # regenerated file. Public reads; the default token serves.
           GITHUB_TOKEN: ${{ github.token }}
         run: mise run audit:lock-idempotent
+
+      # Red on drift, so it runs whatever the audit said; an audit that
+      # handed nothing over uploads nothing.
+      - name: Hand the drifted locks to the propose-lock job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mise-lock-candidates
+          path: ${{ runner.temp }}/mise-lock/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: findings-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/findings/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # The lock the audit wrote becomes a reviewed pull request (#2728),
+  # opened by a job that runs NO repository code: no checkout, no mise,
+  # and the artifact downloaded outside the workspace after the canon
+  # tree is linked. It is the only job here to mint a token, and it
+  # mints it only after every path in the artifact has been held to a
+  # lock's shape: the artifact was written by the job that ran `mise
+  # lock` on the repository's config, so its paths are input, not
+  # instructions. On the default branch only, and whenever the audit
+  # ran, since drift is its red. With nothing staged, or no key passed
+  # by the caller's stub, it ends green before the mint. Nothing
+  # merges the proposal.
+  propose-lock:
+    name: propose the lock mise lock writes today
+    needs: lock-idempotent
+    if: >-
+      ${{ !cancelled() && needs.lock-idempotent.result != 'skipped'
+      && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # the canon action's own install; every write is the App's
+    steps:
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # A pattern that matches nothing downloads nothing: then no lock
+      # drifted, and the job ends at the next step, green.
+      - name: Download the drifted locks
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mise-lock-candidates
+          merge-multiple: true
+          path: ${{ runner.temp }}/mise-lock
+
+      # Whether the caller passed the key is a step's to read: a job's
+      # `if:` cannot see secrets.
+      - name: Read whether there is a lock to propose
+        id: staged
+        env:
+          CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
+          KEY_PASSED: ${{ secrets.app-private-key != '' }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock staged'
+
+      - name: Refuse any entry that is no mise.lock
+        if: ${{ steps.staged.outputs.staged == 'true' }}
+        env:
+          CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock check'
+
+      # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
+      # two grants. With no owner or repositories named, the token is
+      # for this repository alone.
+      - name: Mint the proposal token
+        id: token
+        if: ${{ steps.staged.outputs.staged == 'true' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Commit the locks to mise-lock and open its pull request
+        if: ${{ steps.staged.outputs.staged == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+          CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock propose'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -357,6 +466,7 @@ jobs:
       - action-pins
       - lock-arch
       - lock-idempotent
+      - propose-lock
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10

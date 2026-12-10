@@ -7,10 +7,12 @@ writes `Planned-At: <sha>` into the Release PR body, which the squash
 carries into the release commit; the lint reds a release commit whose
 parent is not that sha, so the queue removes it before it lands.
 
-The judgment is belt/release_planned.py. Its rows call `main` in this
-process, in a real git history, and assert the exit status and the
-whole of stdout and stderr (#650). Three rows run the task's own file
-(#2189): its two skips, which stay in shell, and a release end to end.
+The trailer's read and its judgment are belt/release_planned.py. Its
+rows call `main` in this process, in a real git history, and assert
+the exit status and the whole of stdout and stderr (#650). One row
+runs the task's own file (#2189), a release end to end. The `planned`
+rows are the gate's plan job asking whether a merge group's head is a
+release commit, which is when its triage runs (#2727).
 """
 
 import subprocess
@@ -83,14 +85,14 @@ class History:
         """Commit a release planned at `planned`."""
         self.commit(f"{RELEASE}\nPlanned-At: {planned}\n")
 
-    def judged(self) -> tuple[int, str, str]:
+    def judged(self, *argv: str) -> tuple[int, str, str]:
         """Call the helper at HEAD.
 
         Returns:
             Its status, stdout and stderr.
 
         """
-        status = release_planned.main([])
+        status = release_planned.main(list(argv))
         out, err = self.capfd.readouterr()
         return status, out, err
 
@@ -305,20 +307,25 @@ def test_the_help_says_what_the_command_judges(
     out, err = capfd.readouterr()
     assert (exited.value.code, err) == (0, "")
     assert out.splitlines()[:3] == [
-        "usage: belt release-planned [-h]",
+        "usage: belt release-planned [-h] [planned]",
         "",
         "A release commit lands on the commit it was planned at",
     ]
 
 
-def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """The command takes no argument: argparse's usage error."""
+def test_a_word_that_is_not_a_mode_is_a_usage_error(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The one mode is `planned`: anything else is argparse's usage error."""
     with pytest.raises(SystemExit) as exited:
         release_planned.main(["extra"])
     _out, err = capfd.readouterr()
     assert (exited.value.code, err.splitlines()[-1]) == (
         support.USAGE,
-        "belt release-planned: error: unrecognized arguments: extra",
+        (
+            "belt release-planned: error: argument planned: invalid choice: 'extra'"
+            " (choose from 'planned')"
+        ),
     )
 
 
@@ -336,25 +343,36 @@ def test_the_task_judges_a_release_through_the_belt(
     )
 
 
-def test_the_task_skips_a_commit_without_the_trailer(repo: History) -> None:
+def test_a_commit_without_the_trailer_is_skipped(repo: History) -> None:
     """Every commit that is not a release commit skips clean, by name."""
     repo.commit("fix: an ordinary pull request")
-    done = repo.task()
-    assert (done.returncode, done.stdout, done.stderr) == (
+    assert repo.judged() == (
         0,
-        (
-            f"{NAME}: HEAD carries no Planned-At trailer, not a release commit,"
-            " skipped\n"
-        ),
+        f"{NAME}: HEAD carries no Planned-At trailer, not a release commit, skipped\n",
         "",
     )
 
 
-def test_the_task_skips_a_checkout_with_no_head(repo: History) -> None:
+def test_a_checkout_with_no_head_is_skipped(repo: History) -> None:
     """A repository with no commit yet skips clean, by name."""
-    done = repo.task()
-    assert (done.returncode, done.stdout, done.stderr) == (
-        0,
-        f"{NAME}: no HEAD commit, skipped\n",
-        "",
-    )
+    assert repo.judged() == (0, f"{NAME}: no HEAD commit, skipped\n", "")
+
+
+# The plan job's question (#2727): is the merge group's head a release
+# commit? Any Planned-At line makes it one; whether that line is right
+# is the lint's to judge, in the same gate.
+def test_planned_says_a_release_commit_is_one(repo: History, planned: str) -> None:
+    """HEAD with one Planned-At trailer: release=true."""
+    repo.release(planned)
+    assert repo.judged("planned") == (0, "release=true\n", "")
+
+
+def test_planned_says_any_other_commit_is_not(repo: History) -> None:
+    """HEAD without the trailer: release=false."""
+    repo.commit("fix: an ordinary pull request")
+    assert repo.judged("planned") == (0, "release=false\n", "")
+
+
+def test_planned_says_no_head_is_not_a_release(repo: History) -> None:
+    """A repository with no HEAD: release=false, and no failure."""
+    assert repo.judged("planned") == (0, "release=false\n", "")

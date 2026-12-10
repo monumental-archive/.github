@@ -325,7 +325,13 @@ with the triage record unchanged — stele joins the scan against
 moves. Neither leg has a warn path: a
 warning here converts the control into a log line (the #118 rule). A
 Tuesday advisory against a Wednesday release is triaged on Wednesday or
-the release does not happen. The Monday sweeps over *already-published*
+the release does not happen. The same two tasks run first in the merge
+queue, on the release commit as it will land (#2727): merging the
+Release PR is the commitment point, and a red there removes it from the
+queue before a tag exists, where the run after the tag spends a version
+number on a red that was already true. The run at the tag stays,
+because it is the last word: an advisory published between the merge
+and the publish is caught only there. The Monday sweeps over *already-published*
 releases — which no release-time gate can cover — remain: `audit:deny`
 from `repo-dependencies.yml` via each repo's `dependencies` stub, and
 `audit:blast-radius` from the canon's own `slsa.yml`.

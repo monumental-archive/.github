@@ -553,6 +553,147 @@ def test_the_help_is_the_modules_own(
     ), out
 
 
+def drifted(*locks: str) -> str:
+    """Spell the run's last finding, naming the drifted locks.
+
+    Returns:
+        The finding as the run writes it.
+
+    """
+    return (
+        f"{TASK}: drifted from today's resolution: {' '.join(locks)}\n"
+        "  Regenerating is not the whole fix, and that is the accepted cost\n"
+        "  (#904): prove the newly resolved assets actually run (#899 ran every\n"
+        "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
+        "  in a change of its own.\n"
+    )
+
+
+FRESH = 'lockfile_version = 4\n\n[[tools.rg]]\nversion = "14.1.1"\n'
+
+
+def status(tree: Tree) -> str:
+    """Read the planted tree's state, untracked files included.
+
+    Returns:
+        `git status --porcelain`'s text.
+
+    """
+    return subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=tree.dir,
+        env=tree.env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def test_a_drifted_lock_is_handed_over_at_its_path(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """LOCK_CANDIDATES set: each fresh lock at its path, its words beside them."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", "[tools]\n")
+    tree.add("b/mise.lock", LOCK)
+    tree.commit()
+    candidates = tmp_path / "handed" / "candidates"
+    monkeypatch.setenv("LOCK_CANDIDATES", str(candidates))
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", FRESH)
+    status_before = status(tree)
+    code, out, err = judged(capfd)
+    assert (code, out) == (1, "")
+    assert err.endswith(drifted("a/mise.lock", "b/mise.lock", "mise.lock")), err
+    assert status(tree) == status_before == ""
+    handed = sorted(
+        p.relative_to(candidates).as_posix()
+        for p in candidates.rglob("*")
+        if p.is_file()
+    )
+    assert handed == ["a/mise.lock", "mise.lock"]
+    assert (candidates / "mise.lock").read_text() == FRESH
+    assert (candidates / "a" / "mise.lock").read_text() == FRESH
+    assert lock_idempotent.summary(candidates) == tmp_path / "handed" / "candidates.md"
+    assert (tmp_path / "handed" / "candidates.md").read_text() == (
+        "a/mise.lock is NOT what `mise lock` writes today.\n"
+        "entries that moved (tool#occurrence):\n"
+        "jq#1 (dropped)\n"
+        "rg#2 (dropped)\n"
+        "mise.lock is NOT what `mise lock` writes today.\n"
+        "entries that moved (tool#occurrence):\n"
+        "jq#1 (dropped)\n"
+        "rg#2 (dropped)\n"
+    )
+
+
+def test_a_clean_lock_hands_nothing_over(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """LOCK_CANDIDATES set, every lock what `mise lock` writes: nothing made."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    tree.commit()
+    candidates = tmp_path / "handed" / "candidates"
+    monkeypatch.setenv("LOCK_CANDIDATES", str(candidates))
+    code, _, err = judged(capfd)
+    assert (code, err) == (0, "")
+    assert not (tmp_path / "handed").exists()
+    assert status(tree) == ""
+
+
+@pytest.mark.parametrize("handed", [None, ""], ids=["unset", "empty"])
+def test_without_lock_candidates_nothing_is_written(
+    handed: str | None,
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """No directory named: a drifted lock is red, and no file is written."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    tree.commit()
+    if handed is None:
+        monkeypatch.delenv("LOCK_CANDIDATES", raising=False)
+    else:
+        monkeypatch.setenv("LOCK_CANDIDATES", handed)
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", FRESH)
+    # Everything but the stub's own log, which the run writes.
+    before = sorted({*tmp_path.rglob("*"), tree.log})
+    code, out, err = judged(capfd)
+    assert (code, out) == (1, "")
+    assert err.startswith(f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n")
+    assert sorted(tmp_path.rglob("*")) == before
+    assert status(tree) == ""
+
+
+def test_a_stray_is_not_handed_over(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A lock with no config beside it has no fresh text to hand over."""
+    tree.add("mise.lock", LOCK)
+    tree.commit()
+    candidates = tmp_path / "handed" / "candidates"
+    monkeypatch.setenv("LOCK_CANDIDATES", str(candidates))
+    code, _, err = judged(capfd)
+    assert code == 1
+    assert "mise.lock has no tracked config beside it" in err
+    assert not (tmp_path / "handed").exists()
+
+
 @pytest.mark.belt_child
 def test_no_lock_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner

@@ -521,7 +521,7 @@ python = "3.15.2"
 # org-wide, the only SQL the org ships (pgrx extensions,
 # monumental-archive-db). Zero SQL in the canon: like biome, golangci
 # and the Rust pair, exercised first in a consumer.
-"pipx:sqlfluff" = "4.5.0"
+"pipx:sqlfluff" = "4.6.0"
 # Semver honesty for published crates (#403): the public API is checked
 # against the latest release on crates.io. audit:*, NEVER lint:* — the
 # baseline is fetched from the registry at run time, and the gate is
@@ -1631,7 +1631,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/biome-domains"
 # lint:markdown — ruff covers exactly one language. (lint:biome is
 # tool-named because biome covers five.)
 [tasks."lint:python"]
-description = "Python lint + format check (ruff, select ALL + preview)"
+description = "Python lint + format check (ruff, select ALL + named preview rules)"
 dir = "{{cwd}}"
 # A tracked ruff config is REQUIRED once Python is tracked, for the same
 # reason biome's config is generated rather than defaulted, and with a
@@ -4551,6 +4551,20 @@ dir = "{{cwd}}"
 # #899-style proof that the newly resolved assets actually run (for
 # #899: every binary executed inside ubuntu:24.04 on both
 # architectures). The org took on that obligation knowingly.
+#
+# WHERE THE FIX COMES FROM (#2728): the belt's settings carry
+# `locked_verify_provenance`, under which `mise lock` re-reads an
+# existing entry's provenance; Renovate's hosted run is in safe mode,
+# which ignores the setting, so when a publisher starts attesting a
+# release already locked, only this run writes the upgrade. So the
+# scheduled job sets LOCK_CANDIDATES, this run writes each drifted
+# lock's fresh text there (the tree still never), and
+# repo-dependencies.yml's `propose-lock` job, which runs no repository
+# code, proposes exactly that file as a pull request
+# (`belt propose-mise-lock`). Its own gate installs every tool from it
+# under the setting, which is the proof above for the entries that
+# moved. If safe mode ever honours the setting, the job goes and
+# Renovate's lock maintenance does this.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/lock-idempotent"
 
 [tasks."audit:regression-tests"]

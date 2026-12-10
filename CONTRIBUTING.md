@@ -32,7 +32,10 @@ executable form:
    `lefthook run post-checkout`, run in that clone, is its remedy.
 
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes on
-   your machine, it passes in CI.
+   your machine, it passes in CI. One exception: on a release commit in
+   the merge queue the gate also triages the lock against the advisory
+   feed (#2727), a job of the workflow's that `ci` the task never
+   reaches.
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
@@ -150,10 +153,12 @@ holds, in every repository, for every change.
 - **A rule is turned off on evidence.** Before a rule is turned off,
   or a finding is called a false positive, it is checked against the
   compiler and the tool's own documentation, and the org's own config
-  is the first suspect. When two rules refuse each other's fix, the
-  one whose remedy is the other's finding is turned off. A
-  suppression that moves with the code it covers, at the same or a
-  narrower scope and with its reason, is not a new one.
+  is the first suspect. An unstable rule (ruff's preview) is on only
+  when it is named, after its own page is read and its remedy probed;
+  a stable rule is on with its group. When two rules refuse each
+  other's fix, the one whose remedy is the other's finding is turned
+  off. A suppression that moves with the code it covers, at the same
+  or a narrower scope and with its reason, is not a new one.
 - **The class, not the instance.** Every defect has a cause that
   produced it: a shape, a missing invariant, a tool used two ways, a
   tool that does not fit. A fix removes that cause, so that the whole
@@ -392,7 +397,11 @@ workflow, apart from the audit, never on a pull request. Anything
 that is random (the random half of property testing), needs a
 second toolchain (Rust branch coverage) or re-runs the suite at
 several times its cost (Go condition coverage) runs on the Monday
-audit, never on a pull request.
+audit, never on a pull request. One exception reads the network, by
+name (#2727): a release commit in the merge queue is triaged against
+the advisory feed, because that merge is the release's commitment
+point. Every other commit, and every pull-request run, stays
+deterministic.
 
 ### Every defect issue carries the regression line
 
