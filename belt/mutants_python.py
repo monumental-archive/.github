@@ -126,8 +126,9 @@ def configuration() -> tuple[str, dict[str, str]] | None:
     try:
         parser.read_string(decoded.load_text(Path(SETUP).read_bytes()))
     except (OSError, configparser.Error) as bad:
-        msg = f"{SETUP} does not parse: {bad}"
-        raise findings.RefusedError(msg, subject=LEG) from bad
+        raise findings.RefusedError(
+            f"{SETUP} does not parse: {bad}", subject=LEG
+        ) from bad
     if not parser.has_section("mutmut"):
         return None
     return SETUP, dict(parser.items("mutmut"))
@@ -301,8 +302,9 @@ def adoption() -> list[str] | None:
     name, keys = found
     sources = source_paths(keys)
     if not sources:
-        msg = f"{name} [mutmut] names no source_paths"
-        raise findings.RefusedError(msg, subject=LEG)
+        raise findings.RefusedError(
+            f"{name} [mutmut] names no source_paths", subject=LEG
+        )
     return tracked(*(str(Path(s) / "*.py") for s in sources))
 
 
@@ -330,11 +332,17 @@ def prepare() -> list[str] | None:
         if files is None:
             return None
         if mutation_pragmas.main(files) != 0:
-            msg = "a pragma above is refused; nothing was mutated"
-            refused.append(findings.RefusedError(msg, subject=LEG))
+            refused.append(
+                findings.RefusedError(
+                    "a pragma above is refused; nothing was mutated", subject=LEG
+                )
+            )
         if tracked(f"{COPY}/"):
-            msg = f"{COPY}/ is tracked; mutmut writes its copy there"
-            refused.append(findings.RefusedError(msg, subject=LEG))
+            refused.append(
+                findings.RefusedError(
+                    f"{COPY}/ is tracked; mutmut writes its copy there", subject=LEG
+                )
+            )
         if not refused:
             return files
     try:

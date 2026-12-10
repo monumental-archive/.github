@@ -1,14 +1,15 @@
 # pytest at maximum enforcement (#2177): the belt's one pytest
-# configuration, DELIVERED and never copied, like ruff.toml. Every pytest
-# run the belt makes passes it with `-c` (belt/pytest_run.py, #2401: a
-# repository's `test`, the canon's included, through `measured`, after
-# the command's own arguments so it is the `-c` pytest reads; a shard's
-# listing; the properties through property_runner.py; mutmut's runs
-# through PYTEST_ADDOPTS, belt/mutants_python.py), so pytest reads no
-# other config file and a repository's own one weakens nothing. A repository's paths are
-# arguments in its `test` command, never keys here; so is no path of
-# the belt's: `pythonpath` here would be relative to the repository's
-# root, and the tree's place is per machine, so the runs pass it.
+# configuration, DELIVERED and never copied, like ruff.toml. Every
+# pytest run the belt makes passes it with `-c` (belt/pytest_run.py,
+# #2401: a repository's `test`, the canon's included, through
+# `measured`, after the command's own arguments so it is the `-c` pytest
+# reads; a shard's listing; the properties through property_runner.py;
+# mutmut's runs through PYTEST_ADDOPTS, belt/mutants_python.py), so
+# pytest reads no other config file and a repository's own one weakens
+# nothing. A repository's paths are arguments in its `test` command,
+# never keys here; so is no path of the belt's: `pythonpath` here would
+# be relative to the repository's root, and the tree's place is per
+# machine, so the runs pass it.
 #
 # Every strictness option pytest 9.2.0 has is on, each measured red on
 # a fixture tree (#2177's thread; tests/test_pytest_config.py holds

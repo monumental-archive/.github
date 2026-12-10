@@ -117,8 +117,7 @@ def request(
         return urllib.request.Request(
             f"http://{rest}", data=data, headers=given, method=method
         )
-    msg = f"{url} is not an http or https URL"
-    raise NotHttpError(msg)
+    raise NotHttpError(f"{url} is not an http or https URL")
 
 
 def urlopen(
@@ -139,10 +138,9 @@ def urlopen(
     chosen = urllib.request.build_opener() if opener is None else opener
     answer: object = chosen.open(request, timeout=timeout)
     if not isinstance(answer, Response):
-        msg = (
+        raise NotAResponseError(
             f"{request.full_url} answered {type(answer).__name__}, not an HTTP response"
         )
-        raise NotAResponseError(msg)
     return answer
 
 
@@ -172,11 +170,10 @@ def required(match: re.Match[str], group: int | str = 0) -> str:
     """
     start, end = match.span(group)
     if start < 0:
-        msg = (
+        raise AbsentGroupError(
             f"group {group!r} of {match.re.pattern!r} did not take part:"
             " the pattern does not guarantee it"
         )
-        raise AbsentGroupError(msg)
     return match.string[start:end]
 
 
