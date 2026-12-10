@@ -4376,7 +4376,26 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   `belt plpgsql-coverage collect <conninfo>` before it stops each
   database; the leg then calls `totals` on the reports the teardowns
   wrote. A report written is the leg's answer; the leg searches no
-  file. **Amended 2026-11-28 (#2163): every test database, merged.**
+  file. **Amended 2026-12-10 (#2169): branches merge too, exactly.**
+  plpgsql_check 2.12.0 added `plpgsql_profiler_function_branches_tb`
+  (okbob/plpgsql_check#232, from the org's request #231), one row per
+  branch: `stmtid`, `branch_num`, `branch_kind` and `exec_count`; the
+  org's database image installs 2.12.1. Each report now records every
+  function's branch rows, and `totals` merges them as it merges
+  statements: by signature, it sums `exec_count` by `stmtid` and
+  `branch_num`, and a branch is covered when its sum is above zero.
+  `plpgsql-branches` is taken branches over all branches, exact over
+  any number of databases, so the leg is held to its floor in every
+  run and `not-held` is gone, from the reader and from
+  `coverage_floor.py` alike. Measured on the pinned image: the rows are
+  exactly the branches `plpgsql_coverage_branches` counts (an IF's
+  then, each elsif and its else, implicit or written; a CASE's whens
+  and its else; a loop's body; a block and each exception handler),
+  and a function with no branch has no row. So the one-database figure
+  is a count too, not statement-weighted, and the reader no longer
+  asks for either fraction; the statement figure was already
+  executed over all statements. **Amended 2026-11-28 (#2163): every
+  test database, merged.**
   The first build read one report per run, and each teardown's
   `collect` replaced the last, so a suite with a database per test
   file was measured on whichever teardown ran last, and every function
@@ -4390,7 +4409,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   ran it. A signature whose body differs between databases is refused
   by name. After the merge, a function none of whose statements ran in
   any database is red by name, whatever the total (the owner's ruling
-  of 2026-11-27). Branches do not merge: two probes on the pinned
+  of 2026-11-27). Branches did not merge then (#2169 since merges
+  them): two probes on the pinned
   2.10.16 measured that `plpgsql_profiler_function_statements_tb`
   carries `parent_stmtid` and `block_num` but no `parent_note`, so an
   `IF … ELSE` and an `IF … ELSIF` with its implicit else give
@@ -4398,15 +4418,11 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   needs `exec_count_cond_err`, which no column returns; and that the
   shared profile is keyed by `db_oid`, so it never unions across
   databases, even template clones with identical oid, xmin and ctid.
-  No release through v2.11.1 exposes branch membership. So with one
-  report the branch leg is held as below; with more than one it prints
-  `plpgsql-branches not-held`, names why (#2169, which holds it again
-  once plpgsql_check exposes branch membership) and prints the highest
-  fraction one database read per function as a lower bound;
-  `coverage:check` holds nothing against it, and the derivation
-  carries its own line (#2143) as it stands and keeps it in the
-  `legs:` record. Only `plpgsql-branches` may report `not-held`; any
-  other leg's is refused as a malformed measurement. Rejected:
+  No release through v2.11.1 exposed branch membership. So with one
+  report the branch leg was held as below; with more than one it
+  printed `plpgsql-branches not-held` and the highest fraction one
+  database read per function as a lower bound, and `coverage:check`
+  held nothing against it, until #2169. Rejected:
   that highest fraction as the enforced figure (it undercounts whenever
   two databases took different branches), a branch derivation from
   the statement tree, the shared profile, holding the leg red until
@@ -4473,14 +4489,14 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   error and reds the leg; it is never dropped from the total.
   `plpgsql` is exact: executed statements over all statements, the
   statements being the extension's own denominator, the rows of
-  `plpgsql_profiler_function_statements_tb`. `plpgsql-branches` is
-  **statement-weighted**: the extension returns each function's branch
-  fraction without the branch count behind it, so each fraction is
-  weighted by its function's statement count. A branch-free function
-  (fraction 1 with no `IF`, `CASE` or loop) reads 1 whether or not it
-  ran and is left out of the branch total; one whose only branches are
-  exception handlers, all taken, is read the same way and left out,
-  which never raises the total. The leg's log lists every function's
+  `plpgsql_profiler_function_statements_tb`. `plpgsql-branches` was
+  **statement-weighted** until #2169: the extension returned each
+  function's branch fraction without the branch count behind it, so
+  each fraction was weighted by its function's statement count. A
+  branch-free function (fraction 1 with no `IF`, `CASE` or loop) read
+  1 whether or not it ran and was left out of the branch total; one
+  whose only branches were exception handlers, all taken, was read the
+  same way and left out. The leg's log lists every function's
   figures beside the totals, so the totals can be checked by hand.
   The two legs have no upload format (plpgsql_check numbers lines
   within a function, not a file): the report step names them and never
@@ -4492,7 +4508,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   variables. The python leg reads the same run, so a `test` task whose
   suite sits in a depend now has that depend measured for Python too,
   where it used to run the task's own `run` alone.
-  *Reopen the weighting:* plpgsql_check exposing its branch counts.
+  *Reopen the weighting:* plpgsql_check exposing its branch counts,
+  which 2.12.0 did; #2169 replaced the weighting with the count.
   **The static check (#1605) rides the same report.** In the same
   teardown call and session, the helper asks
   `plpgsql_check_function_tb` about every listed function (a trigger
