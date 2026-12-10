@@ -44,6 +44,8 @@ A failure carries its finding (#2675): the code that finds one raises
 `write`: the launcher's, or that of a caller that catches it and goes on.
 Nothing relies on a finding having been written before a raise. The
 task it is written under is the one named where it was raised (#2690).
+Its `said` is the same lines as text, for a fixer that prints what its
+lint will report (#2496, #2706); one formatter lays out both.
 
 Every belt module reaches it the one way, `from belt import findings`
 (#2177).
@@ -137,19 +139,28 @@ def _text(s: str) -> str:
     return s.encode(errors="backslashreplace").decode()
 
 
-def _say(text: str) -> None:
-    """Print one plain log line to stderr, as mise/workflow-command.sh's org_say.
+def _plain(text: str) -> str:
+    """Write one line as a plain log line, as mise/workflow-command.sh's org_say.
 
     The runner reads a line whose first non-blank characters are `::`,
     and `##[` anywhere, as a command; CR and LF would begin a new line.
     So CR and LF are written as a backslash and `r` or `n`, a leading
     `::` gets a backslash before it, and `##[` gets one before its `[`.
+
+    Returns:
+        The line as it is printed.
+
     """
     text = text.replace("\r", "\\r").replace("\n", "\\n").replace("##[", "##\\[")
     body = text.lstrip()
     if body.startswith("::"):
         text = f"{text[: len(text) - len(body)]}\\{body}"
-    print(text, file=sys.stderr)
+    return text
+
+
+def _say(text: str) -> None:
+    """Print one plain log line to stderr."""
+    print(_plain(text), file=sys.stderr)
 
 
 def records_file() -> Path | None:
@@ -229,6 +240,19 @@ class RefusedError(Exception):
         self.annotate = annotate
         self.task = task_name()
 
+    def said(self) -> str:
+        """Say the finding it carries as the writer prints it, recording nothing.
+
+        For a fixer, which ends 0 and prints what its lint will report
+        (#2496). An annotated head is said plain.
+
+        Returns:
+            The head line, then each detail line indented two spaces.
+
+        """
+        laid = _lines(*_escaped(self.task, self.subject, str(self), self.detail))
+        return "\n".join(_plain(line) for line in laid)
+
     def write(self) -> None:
         """Write the finding it carries: the launcher's, or a catcher's that goes on."""
         _write(self.task, self.subject, str(self), self.detail, annotate=self.annotate)
@@ -255,15 +279,36 @@ def _write(
 ) -> None:
     """Print one finding under `task`, record it, and count it."""
     _count[0] += 1
-    task = _text(task)
-    subject = _text(subject)
-    message = _text(message)
-    lines = [_text(line) for line in detail]
-    head = f"{task}: {subject}: {message}" if subject else f"{task}: {message}"
+    task, subject, message, lines = _escaped(task, subject, message, detail)
+    head, *indented = _lines(task, subject, message, lines)
     if annotate:
         workflow_command.error(head, stream=sys.stderr)
     else:
         _say(head)
-    for line in lines:
-        _say(f"  {line}")
+    for line in indented:
+        _say(line)
     _append(task, record(task, subject, message, lines))
+
+
+def _escaped(
+    task: str, subject: str, message: str, detail: Iterable[str]
+) -> tuple[str, str, str, list[str]]:
+    """Write each character UTF-8 cannot carry, in every field, as its escape.
+
+    Returns:
+        The task, subject, message and detail lines, escaped.
+
+    """
+    return _text(task), _text(subject), _text(message), [_text(d) for d in detail]
+
+
+def _lines(task: str, subject: str, message: str, detail: list[str]) -> list[str]:
+    """Lay out one finding: the one formatter of a finding's lines.
+
+    Returns:
+        `<task>: <subject>: <message>` (or `<task>: <message>` with an
+        empty subject), then each detail line indented two spaces.
+
+    """
+    head = f"{task}: {subject}: {message}" if subject else f"{task}: {message}"
+    return [head, *(f"  {line}" for line in detail)]

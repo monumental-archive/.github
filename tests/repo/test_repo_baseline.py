@@ -16,7 +16,9 @@ the command's own words about it. The listing is reconciled against
 the roster by `belt/roster.py`, in process.
 
 Each row carries the issue or pull request of the fix it holds, and
-fails on its assertion with that fix's code reverted (#1360).
+fails on its assertion with that fix's code reverted (#1360). The rows
+run from the canon's tracked tree, where the roster is asked of git;
+the command's helpers alone are tests/unit/test_repo_baseline.py's.
 """
 
 from __future__ import annotations
@@ -32,7 +34,6 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt import repo_baseline as rb
-from belt.testing.typed_pytest import fixture
 from belt.tree import ROOT
 from tests import support
 
@@ -94,7 +95,6 @@ PROTECTION = f"repos/{ORG}/{REPO}/branches/main/protection"
 OIDC = f"repos/{ORG}/{REPO}/actions/oidc/customization/sub"
 HOLD = f"repos/{ORG}/{REPO}/labels/hold"
 NOT_FOUND = "gh: Not Found (HTTP 404)"
-USAGE = 2
 REFUSED = "gh: Resource not accessible by personal access token (HTTP 403)"
 # gh's flags that take a value; the endpoint is the one bare argument.
 VALUED = frozenset({"-X", "--method", "--input", "-F", "--jq"})
@@ -327,7 +327,7 @@ class Org:
         return self.run("apply")
 
 
-@fixture
+@pytest.fixture
 def org(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -1051,12 +1051,6 @@ def test_a_queue_that_is_not_a_ruleset_drifts(
     )
 
 
-def test_the_queue_rules_are_ordered_by_type() -> None:
-    """Rules compare in type order, whatever order either side lists them in."""
-    shaped = rb.queue_shape({"rules": [{"type": "b"}, {"type": "a"}]}, "x")
-    assert shaped["rules"] == [{"type": "a"}, {"type": "b"}]
-
-
 def test_a_refused_queue_read_drifts(org: Org) -> None:
     """The listing carries no rules, so the ruleset is read whole, or drift."""
     endpoint = f"repos/{ORG}/{REPO}/rulesets/7"
@@ -1373,7 +1367,7 @@ def test_a_mode_that_is_not_one_is_a_usage_error(org: Org, argv: list[str]) -> N
     """Only check and apply run; anything else reads nothing."""
     with pytest.raises(SystemExit) as stopped:
         rb.main(argv)
-    assert stopped.value.code == USAGE
+    assert stopped.value.code == support.USAGE
     assert "usage: repo-baseline [-h] {check,apply}" in org.capfd.readouterr().err
     assert org.forge.calls == []
 
@@ -1429,9 +1423,8 @@ def test_a_baseline_that_is_not_one_is_refused_by_name(
     """The baseline file is read before any repository, and refused by name."""
     path = settings_file(tmp_path, "repo-baseline.json", baseline)
     monkeypatch.setattr(rb, "BASELINE", path)
-    with pytest.raises(decoded.UndecodableError) as refused_by:
-        org.check()
-    assert str(refused_by.value) == reason
+    done = org.check()
+    assert (done.status, done.out, done.err) == (1, "", f"{TASK}: {reason}\n")
     assert org.forge.calls == []
 
 
@@ -1441,9 +1434,12 @@ def test_a_queue_file_without_a_name_is_refused_by_name(
     """The queue's name is what a repository's own ruleset is matched by."""
     path = settings_file(tmp_path, "merge-queue.json", QUEUE | {"name": 1})
     monkeypatch.setattr(rb, "QUEUE", path)
-    with pytest.raises(decoded.UndecodableError) as refused_by:
-        org.check()
-    assert str(refused_by.value) == "merge-queue.json: name is not a string"
+    done = org.check()
+    assert (done.status, done.out, done.err) == (
+        1,
+        "",
+        f"{TASK}: merge-queue.json: name is not a string\n",
+    )
 
 
 def test_a_queue_file_without_rules_is_refused_by_name(
@@ -1452,9 +1448,12 @@ def test_a_queue_file_without_rules_is_refused_by_name(
     """The baseline's own ruleset is shaped as the live one is, and named."""
     path = settings_file(tmp_path, "merge-queue.json", {"name": QUEUE_NAME})
     monkeypatch.setattr(rb, "QUEUE", path)
-    with pytest.raises(decoded.UndecodableError) as refused_by:
-        org.check()
-    assert str(refused_by.value) == "merge-queue.json: rules is not a list"
+    done = org.check()
+    assert (done.status, done.out, done.err) == (
+        1,
+        "",
+        f"{TASK}: merge-queue.json: rules is not a list\n",
+    )
 
 
 # The apply half.
@@ -1777,82 +1776,3 @@ def test_a_refused_write_stops_the_apply_by_name(org: Org) -> None:
 
 
 # The real `gh`.
-
-
-def test_gh_runs_the_cli_with_the_token_it_is_given(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The call's status, output and first complaint; the token replaced."""
-    stub = tmp_path / "gh"
-    stub.write_text(
-        "#!/bin/sh\n"
-        'printf "%s|%s|" "${GH_TOKEN-unset}" "$*"\n'
-        "cat\n"
-        "echo first >&2\n"
-        "echo second >&2\n"
-        "exit 3\n"
-    )
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("GH_TOKEN", "audit-token")
-    other = "other"
-    assert rb.gh(["api", "x"], stdin=b"in") == rb.Answer(
-        3, b"audit-token|api x|in", "first"
-    )
-    assert rb.gh(["api", "y"], stdin=b"", token=other) == rb.Answer(
-        3, b"other|api y|", "first"
-    )
-
-
-def test_gh_says_nothing_when_nothing_complained(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A silent success has no complaint."""
-    stub = tmp_path / "gh"
-    stub.write_text("#!/bin/sh\nprintf ok\n")
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    assert rb.gh(["api", "x"]) == rb.Answer(0, b"ok", "")
-
-
-def test_a_difference_lists_both_sides_hunk_by_hunk() -> None:
-    """As `diff` marks them: the baseline's `<` lines, then the forge's `>`."""
-    assert rb.differences(["a", "b", "c", "d"], ["a", "B", "c", "D", "e"]) == [
-        "       < b",
-        "       > B",
-        "       < d",
-        "       > D",
-        "       > e",
-    ]
-
-
-def test_a_difference_is_exact_however_long_the_documents() -> None:
-    """No line is junk: a line common in a long document is still matched."""
-    common = ["  same,"] * 250
-    assert rb.differences(["  a,", *common], [*common, "  a,"]) == [
-        "       <   a,",
-        "       >   a,",
-    ]
-
-
-def test_a_document_is_written_as_jq_s_prints_it() -> None:
-    """Keys sorted, two-space indent, UTF-8 left as it is."""
-    assert rb.pretty({"b": "é", "a": [1]}) == [
-        "{",
-        '  "a": [',
-        "    1",
-        "  ],",
-        '  "b": "é"',
-        "}",
-    ]
-
-
-def test_a_value_is_written_as_jq_prints_it() -> None:
-    """Strings bare, everything else as compact JSON."""
-    assert [rb.raw(v) for v in ("x", True, None, 3, ["é"])] == [
-        "x",
-        "true",
-        "null",
-        "3",
-        '["é"]',
-    ]

@@ -221,7 +221,7 @@ own work and adds the task that runs it to its row.
 
 | # | Property | What breaks without it | Mechanism | Issue |
 |---|---|---|---|---|
-| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly | Python: `audit:mutants` (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]`) [#1354] [#2177], Rust: `audit:mutants` (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355], Go: `audit:mutants` (gomu; adopt with an empty root `.gomuignore`) [#1356], TypeScript [#1358] |
+| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly | Python: `audit:mutants` (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706], Rust: `audit:mutants` (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355], Go: `audit:mutants` (gomu; adopt with an empty root `.gomuignore`) [#1356], TypeScript [#1358] |
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
 | 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]) |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
@@ -256,12 +256,25 @@ Belt Python is tested in the process that runs the tests, and only
 there ([#2177]): a test imports the module and calls its functions,
 or its `main(argv)` with pytest's `capsys` and `monkeypatch` where the
 command line is the unit. A test starts a process to test what is
-not belt Python: git, stele, a shell task body, a tool. A row that
-starts the belt in that process carries the `belt_child` marker, and
-the mutation run leaves it out: mutmut links a row to a mutant only
-through calls in the row's own process. One row,
-`tests/test_launcher.py`, runs the launcher itself, for what only a
-real process shows: dispatch, `-I` and the exit status.
+not belt Python: git, stele, a shell task body, a tool.
+
+A repository's tests are two suites, by what a row is about
+([#2706]). A **unit row**'s subject is the package: it imports a
+module and calls it, may start a process that is not the package (git
+on a tree the row made, a tool), and reads the files delivered beside
+the package through the package. A **repository row**'s subject is
+the repository as a tree: a task file run as mise runs it, a planted
+tree, a tool run on the package's source, a law read from a tracked
+file's text, and every row that starts the package's Python as a
+child, such as the one that runs the launcher itself, for what only a
+real process shows: dispatch, `-I` and the exit status. The one test
+for a row: it is a repository row if and only if it needs something
+only the repository suite provides. In the canon the two are
+`tests/unit/` and `tests/repo/`: a directory, unlike a marker, scopes
+the fixtures, so a unit row cannot reach the tree. mutmut's selection
+is the unit suite, named in the repository's `[mutmut]`: mutmut runs
+its tests in a copy of the package, and links a row to a mutant only
+through calls in the row's own process. Both suites run in the gate.
 
 Coverage and mutation see only what runs in the test's process:
 mutmut's map is one baseline run's, and a function only a child
@@ -270,6 +283,7 @@ red. An in-process row also skips an interpreter start, 0.06 s on the
 runner ([#1766]), and its failure names the function.
 
 [#1766]: https://github.com/monumental-archive/.github/issues/1766
+[#2706]: https://github.com/monumental-archive/.github/issues/2706
 
 ### A copied fixture keeps its source's licence
 

@@ -70,7 +70,7 @@ class RefusedError(findings.RefusedError):
         super().__init__(message, detail)
         self.answer = answer
 
-    def said(self, pattern: str) -> bool:
+    def says(self, pattern: str) -> bool:
         """Whether the forge's answer has a line matching an ERE.
 
         Returns:

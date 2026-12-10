@@ -1,14 +1,15 @@
 # pytest at maximum enforcement (#2177): the belt's one pytest
-# configuration, DELIVERED and never copied, like ruff.toml. Every pytest
-# run the belt makes passes it with `-c` (belt/pytest_run.py, #2401: a
-# repository's `test`, the canon's included, through `measured`, after
-# the command's own arguments so it is the `-c` pytest reads; a shard's
-# listing; the properties through property_runner.py; mutmut's run
-# through its bootstrap), so pytest reads no other config file and a
-# repository's own one weakens nothing. A repository's paths are
-# arguments in its `test` command, never keys here; so is no path of
-# the belt's: `pythonpath` here would be relative to the repository's
-# root, and the tree's place is per machine, so the runs pass it.
+# configuration, DELIVERED and never copied, like ruff.toml. Every
+# pytest run the belt makes passes it with `-c` (belt/pytest_run.py,
+# #2401: a repository's `test`, the canon's included, through
+# `measured`, after the command's own arguments so it is the `-c` pytest
+# reads; a shard's listing; the properties through property_runner.py;
+# mutmut's runs through PYTEST_ADDOPTS, belt/mutants_python.py), so
+# pytest reads no other config file and a repository's own one weakens
+# nothing. A repository's paths are arguments in its `test` command,
+# never keys here; so is no path of the belt's: `pythonpath` here would
+# be relative to the repository's root, and the tree's place is per
+# machine, so the runs pass it.
 #
 # Every strictness option pytest 9.2.0 has is on, each measured red on
 # a fixture tree (#2177's thread; tests/test_pytest_config.py holds
@@ -36,9 +37,11 @@
 # No tests collected is pytest's own exit 5, red with no option. The
 # cache is off: it would be written into the working tree. One marker
 # is the belt's (#2696): `belt_child`, on a row that starts the belt's
-# Python as a child, which the mutation run leaves out
-# (belt/mutants_python.py); registered here, so every repository's run
-# knows it and one with no such row deselects nothing.
+# Python as a child; registered here, so every repository's run knows
+# it. The mutation run no longer reads it: mutmut is handed a
+# repository's unit suite (belt/mutants_python.py, #2706), and #2706's
+# slices delete the marks with the rows they move, its last the
+# registration.
 [pytest]
 minversion = "9.2.0"
 strict = true

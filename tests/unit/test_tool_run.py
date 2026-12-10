@@ -1,0 +1,126 @@
+"""tool_run.py: a tool started on a file list, as `xargs -0` starts it (#2706).
+
+The rows: no file is no invocation; a list that fits is one, the
+files in order; a list longer than the argument limit is two, every
+file handed once and in order; the worst status of the invocations is
+returned, a signal as the shell counts it; the tool's own output passes
+through; and the split itself at a limit the row names.
+"""
+
+import os
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import tool_run
+from tests import support
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# The stand-in tool: each invocation appends its arguments, one a line,
+# and a blank line, to the file `$0` names.
+RECORDER = 'for f in "$@"; do printf "%s\\n" "$f"; done >> "$0"; echo >> "$0"'
+
+
+def recorder(record: Path) -> list[str]:
+    """Name the stand-in tool, recording into `record`.
+
+    Returns:
+        The command, files to be appended.
+
+    """
+    return [support.tool("sh"), "-c", RECORDER, str(record)]
+
+
+def invocations(record: Path) -> list[list[str]]:
+    """Read back what each invocation was handed.
+
+    Returns:
+        The files of each invocation, in order.
+
+    """
+    blocks = record.read_text().split("\n\n")
+    return [block.splitlines() for block in blocks if block]
+
+
+def test_no_file_is_no_invocation(tmp_path: Path) -> None:
+    """A tool started with no file would walk the directory: it is not started."""
+    record = tmp_path / "record"
+    assert tool_run.over(recorder(record), []) == 0
+    assert not record.exists()
+
+
+def test_a_list_that_fits_is_one_invocation_in_order(tmp_path: Path) -> None:
+    """Every file, as given, once."""
+    record = tmp_path / "record"
+    assert tool_run.over(recorder(record), ["b.sql", "a dir/c.sql", "a.sql"]) == 0
+    assert invocations(record) == [["b.sql", "a dir/c.sql", "a.sql"]]
+
+
+def test_a_list_past_the_argument_limit_is_two_invocations(tmp_path: Path) -> None:
+    """Half again the limit's bytes: two, every file once, in order."""
+    record = tmp_path / "record"
+    count = os.sysconf("SC_ARG_MAX") * 3 // 2 // 100
+    files = [f"{n:099d}" for n in range(count)]
+    assert tool_run.over(recorder(record), files) == 0
+    done = invocations(record)
+    assert len(done) == 2
+    assert [name for batch in done for name in batch] == files
+
+
+def test_the_worst_status_is_returned(tmp_path: Path) -> None:
+    """One invocation red, the next clean: the red one's status."""
+    marker = tmp_path / "seen"
+    script = f"if [ -e {marker} ]; then exit 0; fi; touch {marker}; exit 3"
+    files = [f"{n:099d}" for n in range(os.sysconf("SC_ARG_MAX") * 3 // 2 // 100)]
+    assert tool_run.over([support.tool("sh"), "-c", script, "tool"], files) == 3
+
+
+def test_a_tool_a_signal_ends_is_128_and_its_number(tmp_path: Path) -> None:
+    """As the shell counts it, so a killed tool is never read as clean."""
+    command = [support.tool("sh"), "-c", 'kill -TERM "$$"', "tool"]
+    assert tool_run.over(command, [str(tmp_path / "a")]) == 128 + 15
+
+
+def test_the_tool_s_own_output_passes_through(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Nothing captured or reworded: the tool's lines, on its own streams."""
+    command = [support.tool("sh"), "-c", 'echo "out $1"; echo "err $1" >&2', "tool"]
+    assert tool_run.over(command, ["a.sql"]) == 0
+    assert capfd.readouterr() == ("out a.sql\n", "err a.sql\n")
+
+
+@pytest.mark.parametrize(
+    ("limit", "batches"),
+    [
+        pytest.param(10_000, [["aa", "bb", "cc"]], id="all fit"),
+        pytest.param(
+            sum(tool_run.cost(w) for w in ["tool", "aa", "bb"]),
+            [["aa", "bb"], ["cc"]],
+            id="exactly two fit",
+        ),
+        pytest.param(0, [["aa"], ["bb"], ["cc"]], id="none fits: one each"),
+    ],
+)
+def test_the_split_fills_each_invocation_to_the_limit(
+    limit: int, batches: list[list[str]]
+) -> None:
+    """The command's own words count; a file past the limit alone is still started."""
+    assert tool_run.batches(["tool"], ["aa", "bb", "cc"], limit) == batches
+
+
+def test_a_string_costs_its_bytes_its_terminator_and_its_pointer() -> None:
+    """Counted as encoded: a two-byte letter is two."""
+    assert (tool_run.cost("ab"), tool_run.cost("é")) == (11, 11)
+
+
+def test_the_capacity_is_the_limit_less_the_environment_and_headroom(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every environment string, as the kernel counts it, and POSIX's 2048."""
+    for name in list(os.environ):
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("A", "b")
+    assert tool_run.capacity() == os.sysconf("SC_ARG_MAX") - (3 + 1 + 8) - 2048

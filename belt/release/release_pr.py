@@ -342,8 +342,8 @@ class Release:
             self.patch(self.branch, oid, what)
         except forge.RefusedError as refused:
             if not (
-                refused.said(r"^HTTP/[0-9.]+ 422")
-                and refused.said("queued for merging cannot be updated")
+                refused.says(r"^HTTP/[0-9.]+ 422")
+                and refused.says("queued for merging cannot be updated")
             ):
                 raise
             dequeued = self.dequeue(head)
@@ -398,7 +398,7 @@ class Release:
                 f"query={mutation}",
             )
         except forge.RefusedError as refused:
-            if refused.said(
+            if refused.says(
                 r'^HTTP/[0-9.]+ 403|"type": *"FORBIDDEN"'
                 "|Resource not accessible by integration"
             ):

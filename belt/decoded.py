@@ -1,6 +1,7 @@
 """The one place the canon's Python parses a document (#1676).
 
-Every input is a typed value or one named refusal, `UndecodableError`.
+Every input is a typed value or one named refusal, `UndecodableError`,
+a kind of `findings.RefusedError`.
 JSON is read strictly (RFC 8259, with I-JSON's unique keys, RFC 7493):
 bytes that are not UTF-8, a syntax error, a duplicate key, `NaN` or
 `Infinity`, a number that does not fit a finite float, and nesting
@@ -32,8 +33,8 @@ readers here (`is_object`, `as_object`, ...) into its own dataclass, so
 a wrong shape is refused where it is read, by name. There is no reader
 for a helper's own record: each helper decodes its shape itself.
 
-Stdlib only; a module of the belt package, imported as `from belt
-import decoded` (#2177).
+Stdlib and the refusal (`belt/findings.py`) only; a module of the belt
+package, imported as `from belt import decoded` (#2177).
 """
 
 import io
@@ -43,6 +44,8 @@ import tomllib
 from typing import TYPE_CHECKING, TypeIs
 from xml.parsers import expat
 
+from belt import findings
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -51,8 +54,15 @@ if TYPE_CHECKING:
 MAX_DEPTH = 512
 
 
-class UndecodableError(ValueError):
-    """A document refused: the text says what was wrong, never where."""
+class UndecodableError(findings.RefusedError, ValueError):
+    """A document refused: the text says what was wrong, never where.
+
+    A refusal (#2706): a command that lets it go is ended by the
+    launcher with its words as one finding, never a traceback. A
+    catcher that knows the file raises its own refusal with that
+    subject, `from` this one. It is a `ValueError` too, as it was
+    first: a catcher that names `ValueError` catches it still.
+    """
 
 
 def _utf8(source: bytes) -> str:
@@ -68,8 +78,9 @@ def _utf8(source: bytes) -> str:
     try:
         return source.decode()
     except UnicodeDecodeError as exc:
-        msg = f"not UTF-8: byte {exc.start} cannot be decoded"
-        raise UndecodableError(msg) from None
+        raise UndecodableError(
+            f"not UTF-8: byte {exc.start} cannot be decoded"
+        ) from None
 
 
 def load_text(source: bytes) -> str:
@@ -99,8 +110,7 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     out: dict[str, object] = {}
     for key, value in pairs:
         if key in out:
-            msg = f"duplicate key {json.dumps(key)}"
-            raise UndecodableError(msg)
+            raise UndecodableError(f"duplicate key {json.dumps(key)}")
         out[key] = value
     return out
 
@@ -112,8 +122,7 @@ def _constant(name: str) -> float:
         UndecodableError: always.
 
     """
-    msg = f"{name} is not a JSON number"
-    raise UndecodableError(msg)
+    raise UndecodableError(f"{name} is not a JSON number")
 
 
 def _finite(text: str) -> float:
@@ -128,8 +137,7 @@ def _finite(text: str) -> float:
     """
     value = float(text)
     if not math.isfinite(value):
-        msg = f"{text} does not fit a finite number"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{text} does not fit a finite number")
     return value
 
 
@@ -161,8 +169,7 @@ def within_depth(chars: Iterable[str]) -> None:
         elif char in "[{":
             depth += 1
             if depth > MAX_DEPTH:
-                msg = f"nested deeper than {MAX_DEPTH} levels"
-                raise UndecodableError(msg)
+                raise UndecodableError(f"nested deeper than {MAX_DEPTH} levels")
         elif char in "]}":
             depth -= 1
 
@@ -190,8 +197,7 @@ def load_json(source: bytes) -> object:
         raise
     except RecursionError:
         # The backstop: a stack smaller than MAX_DEPTH needs.
-        msg = "nested too deep to decode"
-        raise UndecodableError(msg) from None
+        raise UndecodableError("nested too deep to decode") from None
     except ValueError as exc:
         # A syntax error (json's own message, kept as it is) or an
         # integer past the interpreter's digit limit.
@@ -213,8 +219,7 @@ def load_toml(source: bytes) -> dict[str, object]:
     try:
         table: object = tomllib.loads(text)
     except RecursionError:
-        msg = "nested too deep to decode"
-        raise UndecodableError(msg) from None
+        raise UndecodableError("nested too deep to decode") from None
     except ValueError as exc:
         raise UndecodableError(str(exc)) from None
     return as_object(
@@ -233,8 +238,7 @@ def _no_doctype(*_: object) -> None:
         UndecodableError: always.
 
     """
-    msg = "a document type declaration is refused"
-    raise UndecodableError(msg)
+    raise UndecodableError("a document type declaration is refused")
 
 
 def load_xml(source: bytes) -> list[Element]:
@@ -304,8 +308,7 @@ def as_object(value: object, where: str) -> dict[str, object]:
 
     """
     if not is_object(value):
-        msg = f"{where} is not an object"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where} is not an object")
     return value
 
 
@@ -320,8 +323,7 @@ def as_array(value: object, where: str) -> list[object]:
 
     """
     if not is_array(value):
-        msg = f"{where} is not a list"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where} is not a list")
     return value
 
 
@@ -336,8 +338,7 @@ def as_str(value: object, where: str) -> str:
 
     """
     if not isinstance(value, str):
-        msg = f"{where} is not a string"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where} is not a string")
     return value
 
 
@@ -352,8 +353,7 @@ def as_int(value: object, where: str) -> int:
 
     """
     if isinstance(value, bool) or not isinstance(value, int):
-        msg = f"{where} is not an integer"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where} is not an integer")
     return value
 
 
@@ -368,6 +368,5 @@ def as_number(value: object, where: str) -> float:
 
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
-        msg = f"{where} is not a number"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where} is not a number")
     return float(value)

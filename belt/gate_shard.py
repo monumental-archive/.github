@@ -93,6 +93,7 @@ from belt import (
     decoded,
     embedded_shell,
     findings,
+    launcher,
     mise_tasks,
     shard,
     shard_times,
@@ -501,11 +502,11 @@ ADAPTERS: tuple[tuple[str, Callable[[str], bool]], ...] = (
     ),
     (
         "python-properties",
-        lambda line: re.search(r"-I\s+\S+\s+python-properties\b", line) is not None,
+        lambda line: "python-properties" in launcher.launched(line),
     ),
     (
         "typescript-properties",
-        lambda line: re.search(r"-I\s+\S+\s+typescript-properties\b", line) is not None,
+        lambda line: "typescript-properties" in launcher.launched(line),
     ),
     (
         "vitest",

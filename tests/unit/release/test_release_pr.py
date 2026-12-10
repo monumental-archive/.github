@@ -19,7 +19,6 @@ import pytest
 
 from belt import decoded, launcher
 from belt.release import release_pr
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -483,7 +482,7 @@ class ReleaseForge:
         return [*PROCEEDED[:7], move(BRANCH, OID)]
 
 
-@fixture
+@pytest.fixture
 def forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleaseForge:
     """Give each row its own ReleaseForge.
 
@@ -550,9 +549,8 @@ def test_a_plan_field_that_does_not_decode_is_refused_by_name(
     """A field of the wrong type is named, never read as one left out (#1676)."""
     forge.plan.write_text(plan)
     forge.forge(PLANNED)
-    with pytest.raises(decoded.UndecodableError) as raised:
-        forge.run("open", capfd)
-    assert str(raised.value) == refused
+    status, out, err = forge.run("open", capfd)
+    assert (status, out, err) == (1, "", f"{COMMAND}: {refused}\n")
     assert list[Call]() == forge.calls()
 
 
@@ -572,9 +570,8 @@ def test_a_planned_path_that_does_not_decode_is_refused_by_name(
     commit["deletions"] = paths
     forge.plan.write_text(json.dumps(plan))
     forge.forge(PLANNED)
-    with pytest.raises(decoded.UndecodableError) as raised:
-        forge.run("open", capfd)
-    assert str(raised.value) == refused
+    status, out, err = forge.run("open", capfd)
+    assert (status, out, err) == (1, "", f"{COMMAND}: {refused}\n")
     assert [*PROCEEDED[:4], DROP] == forge.calls()
 
 
@@ -957,9 +954,12 @@ def test_a_queued_pr_that_does_not_decode_is_refused_by_name(
     before = forge.queue_release_pr()
     (forge.state / "view").write_text(view)
     forge.forge(PLANNED)
-    with pytest.raises(decoded.UndecodableError) as raised:
-        forge.run("open", capfd)
-    assert str(raised.value) == refused
+    status, out, err = forge.run("open", capfd)
+    queued = (
+        "gh: A pull request for this branch has been added to a merge queue."
+        " (HTTP 422)\n"
+    )
+    assert (status, out, err) == (1, "", f"{queued}{COMMAND}: {refused}\n")
     assert [*before, VIEW, DROP] == forge.calls()
 
 

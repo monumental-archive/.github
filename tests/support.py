@@ -121,18 +121,19 @@ import ast
 import io
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, override
+from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, override
 
 from belt import decoded, launcher
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
+
+    import pytest
 
 
 def toplevel(here: Path) -> Path:
@@ -185,23 +186,10 @@ GIT_FATAL = 128  # git's, for a fatal error
 # it: a failed read is refused as `<this> <where> exited <status>`.
 METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 
-# A belt command as a call site names it (#2177, #2743): `-I`, the tree,
-# then the command,
-# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
-# testing-adoption`. The tree may be spelled any way, `.` or quoted.
-LAUNCHED = re.compile(
-    r'-I\s+(?:"[^"]*"|[^\s"-]\S*)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b'
-)
-
-
-def launched(text: str) -> list[str]:
-    """Name every belt command a text runs through the launcher.
-
-    Returns:
-        The commands, in text order.
-
-    """
-    return [m.group(1) for m in LAUNCHED.finditer(text)]
+# A belt command as a call site names it (#2177, #2743): the launcher's
+# own reader of its launch line, never a copy (#2706).
+LAUNCHED = launcher.LAUNCH
+launched = launcher.launched
 
 
 def command_module(command: str, package: Path = PACKAGE) -> Path | None:
@@ -696,3 +684,166 @@ class Plant(Protocol):
     def __call__(self, dest: Path, names: list[str], stubs: Mapping[str, str]) -> Path:
         """Plant `names` and `stubs` at `dest`."""
         ...
+
+
+# A planted repository for `audit:mutants`' Python leg (#2177): a
+# package, its tests and mutmut's own section. Both suites plant it:
+# the unit rows run the leg with mutmut stood in, the repository rows
+# with the real one (#2706).
+MUTMUT_SETUP = (
+    "[mutmut]\nsource_paths = pkg/\npytest_add_cli_args_test_selection = tests/\n"
+)
+CALC = '''"""A fixture module."""
+
+
+def add(a: int, b: int) -> int:
+    """Add."""
+    return a + b
+
+
+def untested(a: int) -> int:
+    """Nothing calls this in process."""
+    return a * 2
+
+
+def weak(a: int) -> bool:
+    """Called, and its answer never checked."""
+    return a > 0
+'''
+CALC_TESTS = """from pkg import calc
+
+
+def test_add() -> None:
+    assert calc.add(2, 3) == 5
+
+
+def test_weak() -> None:
+    calc.weak(5)
+"""
+ADD = '''"""Addition."""
+
+
+def add(a: int, b: int) -> int:
+    """Add."""
+    return a + b
+'''
+SUB = '''"""Subtraction."""
+
+
+def sub(a: int, b: int) -> int:
+    """Subtract, and one more."""
+    return a - b - 1
+'''
+SHARED_TESTS = """from pkg import add, sub
+
+
+def test_add() -> None:
+    assert add.add(2, 3) == 5
+
+
+def test_sub() -> None:
+    assert sub.sub(3, 2) == 0
+"""
+# The ledger's verifier's shape (#2405): a docstring `__init__.py`, a
+# function-free `__main__.py` and one module with a function, so the
+# modules pkg, pkg.__main__ and pkg.chain hold mutants in pkg.chain only.
+MAIN = '''"""Run the package: statements, no function."""
+
+import sys
+
+from pkg import chain
+
+sys.exit(chain.total(1, 2) - 3)
+'''
+CHAIN = '''"""A chain."""
+
+
+def total(a: int, b: int) -> int:
+    """Add."""
+    return a + b
+'''
+CHAIN_TESTS = """from pkg import chain
+
+
+def test_total() -> None:
+    assert chain.total(2, 3) == 5
+"""
+
+
+class Planting(TypedDict, total=False):
+    """What a row plants beside its module, each with its default."""
+
+    setup: str
+    package: str
+
+
+def package_tree(
+    root: Path,
+    module: str,
+    source: str,
+    tests: str,
+    *,
+    track: Track,
+    **options: Unpack[Planting],
+) -> Path:
+    """Plant a repository: a package, its tests and its mutmut section.
+
+    Returns:
+        The repository's root.
+
+    """
+    setup = options.get("setup", MUTMUT_SETUP)
+    package = root / options.get("package", "pkg")
+    package.mkdir(parents=True)
+    (root / "tests").mkdir()
+    (package / "__init__.py").write_text('"""A package."""\n')
+    (package / f"{module}.py").write_text(source)
+    (root / "tests" / f"test_{module}.py").write_text(tests)
+    if setup:
+        (root / "setup.cfg").write_text(setup)
+    track(root)
+    return root
+
+
+def chain_tree(root: Path, tests: str, track: Track) -> Path:
+    """Plant the verifier's shape, with these tests.
+
+    Returns:
+        The repository's root.
+
+    """
+    package_tree(root, "chain", CHAIN, tests, track=track)
+    (root / "pkg" / "__main__.py").write_text(MAIN)
+    track(root)
+    return root
+
+
+class Enter(Protocol):
+    """Step into a planted repository, as one shard of the matrix if named."""
+
+    def __call__(self, root: Path, shard: str = "") -> None:
+        """Step in; a shard is MUTANTS_SHARD, its counts beside the root."""
+
+
+def mutants_leg(
+    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> Enter:
+    """Name the task audit:mutants, and step into a planted repository.
+
+    Given a shard, the leg runs as repo-mutants.yml's matrix runs it:
+    MUTANTS_SHARD names it, and MUTANTS_SUMMARY_DIR is `summary`
+    beside the root.
+
+    Returns:
+        A function that steps into the root.
+
+    """
+    as_task("audit:mutants")
+
+    def enter(root: Path, shard: str = "") -> None:
+        if shard:
+            monkeypatch.setenv("MUTANTS_SHARD", shard)
+            monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(root.parent / "summary"))
+        monkeypatch.chdir(root)
+
+    return enter

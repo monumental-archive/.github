@@ -18,11 +18,10 @@ import json
 from collections.abc import Callable
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded
-from belt.testing.typed_hypothesis import given
 
 # A JSON scalar the canon could write: no NaN, no infinity.
 SCALAR: st.SearchStrategy[object] = st.one_of(

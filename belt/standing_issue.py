@@ -123,7 +123,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, launcher, typed_std
 
 EXIT_ERROR = 2
 LABEL = "red-check"
@@ -155,12 +155,6 @@ TASK_PREFIX = re.compile(r"^\[([^\]\s]+)\] ")
 # A script a failing step's name runs: a record written outside mise
 # carries its file name as its task (#1890 item 1).
 SCRIPT = re.compile(r"([^\s/\"';&|()]+\.(?:py|sh))(?=$|[\s\"';&|)])")
-# A belt command a failing step's name runs (#2177, #2743): `-I`, the
-# tree, then the command; the launcher names the finding writer's task
-# after the command.
-LAUNCHED = re.compile(
-    r"-I\s+(?:\"[^\"]*\"|[^\s\"-]\S*)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?=$|[\s\"';&|)])"
-)
 # One final ` (…)` of a listed job name: a matrix leg's values (#1966).
 LEG = re.compile(r" \([^()]*\)$")
 # The last line of a body written from findings: each one's hash.
@@ -525,8 +519,8 @@ def step_tasks(step: str, output: list[str]) -> frozenset[str]:
         runs, and each task named in a `[<task>] ` prefix of its output.
 
     """
-    named: set[str] = set()
-    for pattern in (RUN_TASK, SCRIPT, LAUNCHED):
+    named = set(launcher.launched(step))
+    for pattern in (RUN_TASK, SCRIPT):
         named.update(typed_std.required(match, 1) for match in pattern.finditer(step))
     for line in output:
         prefixed = TASK_PREFIX.match(line)
