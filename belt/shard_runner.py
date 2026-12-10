@@ -13,17 +13,21 @@ records (ORG_SHARD_REPORTS), it also asks the runner for each unit's
 time, in the report the runner is designed to write
 (belt/shard_times.py reads each). Four runners, each in its own terms:
 
-    vitest    the population is vitest's own `list --filesOnly`, with
-              the run's own arguments, and the run is handed
+    vitest    the population is vitest's own `list --filesOnly
+              --json`, with the run's own arguments, each file named
+              relative to the run's root (the working directory) and
+              a file two projects list once; the run is handed
               `--shard=k/n` and the protocol below, which the
               repository's own config keeps: a sequencer
               (`sequence.sequencer`, a class extending vitest's
               `BaseSequencer`) that runs the share in place of vitest's
               own slice, and a reporter (`reporters`) that writes the
-              durations. The adapter lists `list --filesOnly
+              durations. The adapter lists `list --filesOnly --json
               --shard=k/n` with the share set, and a listing that is not
               the share is red by name before anything runs: vitest did
-              not keep it.
+              not keep it. The JSON listing, not the text one, because
+              with `test.projects` vitest leads each text line with
+              `[<project>] ` (#2739).
     nextest   the population is `cargo nextest list`'s matching tests,
               by binary id, then test name; the run is handed one exact
               filterset per test of its share, `-E 'binary_id(=<b>) &
@@ -52,8 +56,8 @@ time, in the report the runner is designed to write
 THE VITEST PROTOCOL, here and nowhere else:
 
     ORG_SHARD_SHARE      a file holding this shard's share, one file to
-                         a line, each as `vitest list --filesOnly` names
-                         it, no trailing newline; on every sharded run.
+                         a line, each relative to the run's root, no
+                         trailing newline; on every sharded run.
     ORG_SHARD_DURATIONS  where the reporter writes `{file:
                          milliseconds}`, as JSON; only where the row
                          records.
@@ -248,15 +252,15 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
     if rest and rest[0] == "run":
         rest = rest[1:]
     head = list(command[: at + 1])
-    listing = [*head, "list", "--filesOnly", *rest]
-    every = run_out(listing).decode().splitlines()
+    listing = [*head, "list", "--filesOnly", "--json", *rest]
+    every = vitest_files(run_out(listing))
     mine = shard.dealt(every, k, n)
     env = handing("vitest", mine)
     durations = shard.recording("vitest", ".vitest.json")
     if durations is not None:
         env[DURATIONS] = str(durations)
     sliced = [*listing, f"--shard={k}/{n}"]
-    kept = run_out(sliced, env).decode().splitlines()
+    kept = vitest_files(run_out(sliced, env))
     differ = sorted(set(kept) ^ set(mine))
     if differ:
         msg = (
@@ -267,6 +271,32 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
         raise NoAdapterError(msg)
     shard.report("vitest", " ".join(rest), every, mine)
     return Handed([*head, "run", *rest, f"--shard={k}/{n}"], env)
+
+
+def vitest_files(listing: bytes) -> list[str]:
+    """Read `vitest list --filesOnly --json`: each file, by its root-relative path.
+
+    Returns:
+        Each file once, relative to the run's root (the working
+        directory), sorted: a file two projects list is one unit.
+
+    Raises:
+        NoAdapterError: the listing is not vitest's, naming what is wrong.
+
+    """
+    root = Path.cwd().resolve()
+    files: set[str] = set()
+    try:
+        entries = decoded.as_array(decoded.load_json(listing), "the listing")
+        for index, entry in enumerate(entries):
+            where = f"listing[{index}]"
+            file = decoded.as_object(entry, where).get("file")
+            path = Path(decoded.as_str(file, f"{where}.file")).resolve()
+            files.add(path.relative_to(root, walk_up=True).as_posix())
+    except decoded.UndecodableError as err:
+        msg = f"`vitest list --filesOnly --json` is not vitest's listing: {err}"
+        raise NoAdapterError(msg) from err
+    return sorted(files)
 
 
 def nextest(command: Sequence[str], k: int, n: int) -> Handed | None:
