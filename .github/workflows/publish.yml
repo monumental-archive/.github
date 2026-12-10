@@ -642,7 +642,8 @@ jobs:
         # no warn path — the belt task guards its own applicability (no
         # go.mod skips clean; go.mod without go or govulncheck is a loud
         # failure, never a vacuous green). Network-bound (vuln.go.dev),
-        # fine on the release path, never in the ci gate.
+        # fine on the release path; in the ci gate only on a release
+        # commit in the merge queue, where it runs first (#2727).
         run: mise run audit:go-vulns
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

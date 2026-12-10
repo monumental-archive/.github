@@ -6,6 +6,11 @@ the gate was green. It stays shell in the workflow (it only prints what
 other jobs computed), so these rows lift its `run:` block out of the
 YAML by step name and run it under bash. Reading it out of the YAML is
 what keeps the test on the code that ships.
+
+The step reads its jobs from one `RESULTS` value, one job per line as
+`name=result`, with `=false` appended where a skip is not a failure
+(#2727): each row hands it the lines the workflow writes, results
+planted.
 """
 
 from __future__ import annotations
@@ -63,6 +68,8 @@ class Verdict(TypedDict, total=False):
     majors: str
     coverage: str
     split: str
+    triage: str
+    due: str
 
 
 def verdict(
@@ -73,7 +80,7 @@ def verdict(
     env: support.Env,
     **options: Unpack[Verdict],
 ) -> subprocess.CompletedProcess[str]:
-    """Run the lifted step on one set of job results.
+    """Run the lifted step on one set of job results, as `RESULTS` lines.
 
     Returns:
         The run.
@@ -82,16 +89,18 @@ def verdict(
     majors = options.get("majors", "[16, 17]")
     coverage = options.get("coverage", "skipped")
     split = options.get("split", "false")
+    triage = options.get("triage", "skipped")
+    due = options.get("due", "false")
+    results = "\n".join([
+        f"plan={plan}",
+        f"gate={gate}",
+        f"pgrx legs={pgrx}",
+        f"coverage={coverage}={split}",
+        f"release triage={triage}={due}",
+    ])
     return subprocess.run(
         ["bash", "-c", step_script()],
-        env=env(
-            PLAN=plan,
-            GATE=gate,
-            PGRX=pgrx,
-            MAJORS=majors,
-            COVERAGE=coverage,
-            SPLIT=split,
-        ),
+        env=env(RESULTS=results, MAJORS=majors),
         capture_output=True,
         text=True,
         timeout=60,
@@ -183,3 +192,41 @@ def test_a_failed_coverage_job(env: support.Env) -> None:
         done.stdout
         == "::error::a job the gate needs did not succeed\n  job coverage: failure\n"
     )
+
+
+# The release triage (#2727): due on a release commit in the merge
+# queue, and only there; every row above plants it skipped, not due.
+def test_a_release_triage_that_passed(env: support.Env) -> None:
+    """A due triage that passed is green."""
+    done = verdict(
+        "success", "success", "success", triage="success", due="true", env=env
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_failed_release_triage(env: support.Env) -> None:
+    """A due triage that failed is red, by name."""
+    done = verdict(
+        "success", "success", "success", triage="failure", due="true", env=env
+    )
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        "  job release\\ triage: failure\n"
+    )
+
+
+def test_a_release_triage_skipped_when_due(env: support.Env) -> None:
+    """A due triage that was skipped is red, as planned pgrx legs are."""
+    done = verdict("success", "success", "success", due="true", env=env)
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        "  job release\\ triage: skipped\n"
+    )
+
+
+def test_a_release_triage_skipped_when_not_due(env: support.Env) -> None:
+    """Every other commit, and every pull-request run, skips it: green."""
+    done = verdict("success", "success", "success", triage="skipped", env=env)
+    assert done.returncode == 0, done.stderr
