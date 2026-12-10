@@ -1,6 +1,7 @@
 """The one place the canon's Python parses a document (#1676).
 
-Every input is a typed value or one named refusal, `UndecodableError`.
+Every input is a typed value or one named refusal, `UndecodableError`,
+a kind of `findings.RefusedError`.
 JSON is read strictly (RFC 8259, with I-JSON's unique keys, RFC 7493):
 bytes that are not UTF-8, a syntax error, a duplicate key, `NaN` or
 `Infinity`, a number that does not fit a finite float, and nesting
@@ -32,8 +33,8 @@ readers here (`is_object`, `as_object`, ...) into its own dataclass, so
 a wrong shape is refused where it is read, by name. There is no reader
 for a helper's own record: each helper decodes its shape itself.
 
-Stdlib only; a module of the belt package, imported as `from belt
-import decoded` (#2177).
+Stdlib and the refusal (`belt/findings.py`) only; a module of the belt
+package, imported as `from belt import decoded` (#2177).
 """
 
 import io
@@ -43,6 +44,8 @@ import tomllib
 from typing import TYPE_CHECKING, TypeIs
 from xml.parsers import expat
 
+from belt import findings
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -51,8 +54,15 @@ if TYPE_CHECKING:
 MAX_DEPTH = 512
 
 
-class UndecodableError(ValueError):
-    """A document refused: the text says what was wrong, never where."""
+class UndecodableError(findings.RefusedError, ValueError):
+    """A document refused: the text says what was wrong, never where.
+
+    A refusal (#2706): a command that lets it go is ended by the
+    launcher with its words as one finding, never a traceback. A
+    catcher that knows the file raises its own refusal with that
+    subject, `from` this one. It is a `ValueError` too, as it was
+    first: a catcher that names `ValueError` catches it still.
+    """
 
 
 def _utf8(source: bytes) -> str:

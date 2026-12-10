@@ -59,7 +59,7 @@ honestly blocked on.
 | cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own. Defaults, no retries |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
-| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771) |
+| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires the file — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) tracks that language's mutation file above and a `.coverage-floor`, red by name otherwise; file names only, nothing opened; what each file holds stays its leg's business |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
@@ -1357,6 +1357,40 @@ The settings below are not preferences:
   `prop_*.py`, and the rule stays on for every other file;
   `tests/test_ruff_config.py` plants a clean row in a test file and
   a red row, by rule name, in any other. It is a preview rule, named.
+
+- **`PLR2004` is off for test and property files** (#2706, the
+  owner's word 2026-12-10). `magic-value-comparison` refuses `== 4`
+  in an assertion, and its remedy is a module constant holding one
+  small number: measured 2026-12-10, a test file written as pytest,
+  Hypothesis and functools document was refused for exactly that
+  under ruff 0.17.6, and 167 module constants in test files held one
+  small number each. A test asserts the exact outcome, and the
+  literal is the expected value; a constant stays where it names
+  something a reader needs named (`support.USAGE`, a tool's exit
+  status). It joins `S101` and `PLC1901` for `test_*.py` and
+  `prop_*.py`, for the same reason as `PLC1901`, and stays on
+  everywhere else; `tests/repo/test_python_types.py` holds a test file
+  with `== 4` clean and an autouse fixture red. `pytest-fixture-autouse`
+  stays on: what a test depends on is in its signature.
+
+- **mypy's `disallow_any_expr` and `disallow_any_decorated` are off
+  for the test package** (#2706, the owner's word 2026-12-10), one
+  override in `mise/mypy.ini`, `[mypy-tests.*]`. `@pytest.fixture`,
+  `@functools.cache` and Hypothesis's `@given` are typed `Any` by
+  their own stubs. Measured 2026-12-10 under mypy 2.4.1, a test file
+  written as the three libraries document: 4 errors under the config
+  as it was (every one of those decorators), 1 without
+  `disallow_any_expr`, 0 without both. The remedy the two flags ask
+  for was a re-typed wrapper of each library's own decorator
+  (`belt/testing/typed_pytest.py`, `typed_hypothesis.py`,
+  `typed_functools.py`), imported by every test file in every
+  repository, and the belt's tree put on every pytest, mypy and
+  mutmut path so they could import it. Belt code keeps both flags:
+  they are what sends every JSON and TOML read through
+  `belt/decoded.py`, and with the override a package module holding
+  `int(json.loads(text)["n"])` is still refused, `Expression has type
+  "Any"`. `tests/repo/test_python_types.py` holds both answers on the
+  real mypy.
 
 - **A one-line docstring owes no sections** (#2746, decided
   2026-12-10): `[lint.pydoclint] ignore-one-line-docstrings = true`,
@@ -3479,17 +3513,40 @@ and mutation, and that command's code is tested in process too
   `[mutmut]`), keeps its own map of which tests reach each function
   from one baseline run, and judges each mutant by those alone, so the
   per-file map cosmic-ray needed is gone too. A mutant no test reaches
-  in process (`no tests`) is red by name. `mutants/` is the one tree
-  the suite runs in (#2696, replacing #2199's two): the leg copies the
-  tracked tree into it (`also_copy`), since the package reads the
-  files beside it from where it sits, and writes a `.git` naming the
-  repository's git directory, so the suite, which names its tree by
-  asking git (`tests/support.py` `CANON`), names the copy. A row that
-  starts the belt as a child carries `belt_child` and is left out.
+  in process (`no tests`) is red by name. Since #2706 mutmut is given
+  the suite it is designed for, and reads the repository's own
+  configuration, by its three routes (mutmut 3.10.0, its README):
+  1. its `[mutmut]` section names the unit suite,
+     `pytest_add_cli_args_test_selection = tests/unit/`, whose rows
+     import the package and call it, and `also_copy`, the tracked
+     top-level paths those rows read beside it (`mise/`, `release/`);
+     the repository rows under `tests/repo/` are copied and never run;
+  2. `PYTEST_ADDOPTS`, pytest's own variable, carries the belt's
+     `-c mise/pytest.toml` after a caller's value, since the belt's
+     place differs per machine and no repository's file can name it;
+  3. its two xdist keys, `pytest_add_cli_args_stats_run` and
+     `pytest_add_cli_args_clean_run` (`-n auto`), with one warning
+     filter: mutmut loads its own xdist plugin after importing it
+     (`mutmut/runners/harness.py`), pytest warns that it cannot
+     rewrite that module's asserts, and `filterwarnings = error`
+     stops the pass. The filter names that message for that module on
+     those two passes only, and goes with the bump to a mutmut that no
+     longer raises it.
+
+  Probed 2026-12-10 on a scratch repository of this shape (#2706): a
+  unit row killed its mutants in the copy, the repository row was
+  copied and never run, a second run with nothing changed re-ran no
+  mutant, and the two passes with no filter stopped on the warning.
+  Gone with it: the bootstrap that rewrote mutmut's private
+  configuration, the leg's `mutants/.git`, the marker that left a
+  child row out, the computed `also_copy` and the source reader that
+  read git's index for the text a row would otherwise have read from
+  the copy (#2696, #2199).
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The config's ignores
-  for test and property files are S101, pytest's bare `assert`, and
-  PLC1901, whose `not out` would weaken an exact assertion (#2602).
+  for test and property files are S101, pytest's bare `assert`,
+  PLC1901, whose `not out` would weaken an exact assertion (#2602),
+  and PLR2004, whose constant would hide the expected value (#2706).
   Each fixture is typed `belt.testing.typed_pytest.fixture`, never
   wrapped.
 

@@ -1,8 +1,11 @@
-"""The hooks every belt test runs under, and its fixtures (#2177).
+"""The hooks every belt test runs under, and its fixtures (#2177, #2706).
 
-Two hooks hold every test, unasked. They are hooks, not autouse
-fixtures: ruff's `pytest-fixture-autouse` reds an autouse fixture and
-has no code, so a fixture would need a suppression.
+Two hooks hold every test, unasked, in both suites. They are hooks,
+`tryfirst` and `trylast`, because they must run before any fixture the
+test takes is set up and after every one is torn down: a fixture,
+autouse or not, is ordered among the others, and a session fixture set
+up first would read the job's environment before it was cleared
+(probed on pytest 9.2.0, #2706).
 
 - THE ENVIRONMENT (#1508, #857). Before a test runs, `os.environ` is
   cleared to `support.environment()`: the variables INHERITED names, HOME and
@@ -16,25 +19,25 @@ has no code, so a fixture would need a suppression.
   directory is restored for the next test. A test that needs another
   directory takes `monkeypatch.chdir`, which restores it.
 
-And these are asked for by name:
+And these are asked for by name, in both suites:
 
 - `env`: `support.environment`, the one environment a process a test
   starts is given, for the processes that remain (git, stele, a shell
-  body);
-- the tree planters (#1714, #2007, #1877): `belt` and `canon` plant a
-  whole belt or canon tree, every tracked file a link with only the
-  row's stubs replaced; `plant` links any tracked names; `track` makes
-  a planted tree a repository; `rustc` writes the stand-in compiler.
-  Each is a factory with nothing of its own to set up or tear down, so
-  each is session-scoped, which a Hypothesis property can take too;
+  body); tests/repo/conftest.py's adds the tree a started belt runs as;
+- `track` makes a tree a row made a repository, and `rustc` writes the
+  stand-in compiler (#2007, #1877). Each is a factory with nothing of
+  its own to set up or tear down, so each is session-scoped, which a
+  Hypothesis property can take too;
 - `as_task`: the task a helper runs under, named for the finding
   writer, with nothing recorded;
-- `task_run`: how mise runs a belt task's file (#1934, #2189), for a
-  row that runs the task itself;
 - `flushed`: a `support.Flushed` stood in for standard output, so a row
   can hold a line to being flushed as it is printed (#1872);
 - `alive`: a child process, sleeping, for a row that needs a live pid
   other than the runner's own (#1872).
+
+The fixtures that plant the canon's tree, and run a task's file, are
+the repository suite's (tests/repo/conftest.py), so a unit row cannot
+reach the tree.
 """
 
 from __future__ import annotations
@@ -47,12 +50,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.belt_scripts import script
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Iterator
 
 # The fixture tests run pytest on planted trees (tests/test_conftest.py,
 # tests/test_pytest_config.py).
@@ -63,7 +64,8 @@ ENVIRON: pytest.StashKey[dict[str, str]] = pytest.StashKey()
 DIRECTORY: pytest.StashKey[str] = pytest.StashKey()
 
 
-def _setup(item: pytest.Item) -> None:
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
     """Hold the directory and clear the environment before a test.
 
     Runs first, so every fixture the test takes is set up in the
@@ -77,7 +79,8 @@ def _setup(item: pytest.Item) -> None:
     os.environ.update(wanted)
 
 
-def _teardown(item: pytest.Item) -> None:
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item: pytest.Item) -> None:
     """Restore the environment, and fail a test that moved the directory.
 
     Runs last, after the test's fixtures are torn down, so a
@@ -102,13 +105,7 @@ def _teardown(item: pytest.Item) -> None:
         )
 
 
-# Called with the function, the marker returns it typed; as a
-# decorator mypy reads it as Any.
-pytest_runtest_setup = pytest.hookimpl(_setup, tryfirst=True)
-pytest_runtest_teardown = pytest.hookimpl(_teardown, trylast=True)
-
-
-@fixture(scope="session")
+@pytest.fixture(scope="session")
 def env() -> support.Env:
     """Give a row the environment a process it starts is given.
 
@@ -119,93 +116,7 @@ def env() -> support.Env:
     return support.environment
 
 
-@fixture(scope="session")
-def plant() -> support.Plant:
-    """Give a row the planter of tracked names.
-
-    Returns:
-        A planter: each name a link to the canon's file, then each stub
-        written over its link with the real file's mode (a stub with no
-        real file has the default mode), so a row that edits one never
-        writes through to the canon. Names and stubs are paths from the
-        canon's top; it returns `dest`.
-
-    """
-
-    def planted(dest: Path, names: list[str], stubs: Mapping[str, str]) -> Path:
-        dest.mkdir(parents=True, exist_ok=True)
-        for name in names:
-            link = dest / name
-            link.parent.mkdir(parents=True, exist_ok=True)
-            link.symlink_to(support.CANON / name)
-        for name, text in stubs.items():
-            path = dest / name
-            real = support.CANON / name
-            path.unlink(missing_ok=True)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-            if real.exists():
-                path.chmod(real.stat().st_mode & 0o7777)
-        return dest
-
-    return planted
-
-
-@fixture(scope="session")
-def belt(plant: support.Plant) -> support.Belt:
-    """Give a row the belt planter: `mise/`, `belt/`, `__main__.py` (#1714, #2743).
-
-    Each file is a link to the real one, so a helper that gains an
-    import, or a script that starts a new sibling, finds it with no
-    change to the row. `stubs` (a name under `mise/`, or `belt/<path>`
-    for the package, to its text) are what the row means to replace; a
-    row whose point is a file MISSING removes it after planting.
-
-        belt_dir = belt(tmp / "tree", stubs={"mutants-go.sh": STUB})
-
-    Returns:
-        A planter returning `dest/mise`, the planted belt directory
-        (ORG_BELT_DIR); `dest` is its ORG_CANON_DIR.
-
-    """
-
-    def planted(dest: Path | str, *, stubs: Mapping[str, str] | None = None) -> Path:
-        names = support.tracked(support.CANON, "__main__.py", "mise/", "belt/")
-        named = {
-            (name if name.startswith("belt/") else f"mise/{name}"): text
-            for name, text in (stubs or {}).items()
-        }
-        return plant(Path(dest), names, named) / "mise"
-
-    return planted
-
-
-@fixture(scope="session")
-def canon(plant: support.Plant) -> support.Canon:
-    """Give a row the canon planter: the belt's tree and `release/` (#1714).
-
-    `also` are pathspecs from the canon's top (an action directory,
-    `security/identity.toml`), for a row that plants `.org-canon` or a
-    canon checkout. Every file is a link, and `stubs` (a path from the
-    canon's top to its text) replace theirs, as `belt`'s do.
-
-    Returns:
-        A planter returning `dest`, as a Path.
-
-    """
-
-    def planted(
-        dest: Path | str, *also: str, stubs: Mapping[str, str] | None = None
-    ) -> Path:
-        names = support.tracked(
-            support.CANON, "__main__.py", "mise/", "belt/", "release/", *also
-        )
-        return plant(Path(dest), names, stubs or {})
-
-    return planted
-
-
-@fixture(scope="session")
+@pytest.fixture(scope="session")
 def track() -> support.Track:
     """Give a row the tracker: a tree made a repository of its files (#2007).
 
@@ -230,7 +141,7 @@ def track() -> support.Track:
     return tracking
 
 
-@fixture(scope="session")
+@pytest.fixture(scope="session")
 def rustc() -> support.Rustc:
     """Give a row the stand-in `rustc` writer (#1877).
 
@@ -249,7 +160,7 @@ def rustc() -> support.Rustc:
     return written
 
 
-@fixture
+@pytest.fixture
 def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     """Name the task a helper runs under, recording nothing (#1934).
 
@@ -269,40 +180,7 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     return name
 
 
-@fixture(scope="session")
-def task_run(tmp_path_factory: pytest.TempPathFactory) -> support.TaskRunner:
-    """Give a row what mise gives a belt task's file (#1934, #2189).
-
-    `argv` is bash, found by `tool` on the suite's PATH, so a row whose
-    child PATH holds only its stubs still runs it, then the task's file,
-    which runs on its own shebang and `set -euo pipefail`; a row that
-    runs edited text passes it as `source`, written to a file of its
-    own. `env` is what a row merges into its environment:
-    MISE_TASK_NAME, the task's name, which the finding writer reads
-    (#1890), and BASH_ENV, the belt's findings.sh, which the belt's
-    `[env]` names so every task has `org_finding`.
-
-    Returns:
-        The runner.
-
-    """
-    bash = support.tool("bash")
-    writer = str(script(support.MISE, "findings.sh"))
-
-    def run(name: str, source: str | None = None) -> support.TaskRun:
-        path = support.task_file(name)
-        if source is not None:
-            path = tmp_path_factory.mktemp("task") / path.name
-            path.write_text(source)
-            path.chmod(0o755)
-        return support.TaskRun(
-            [bash, str(path)], {"MISE_TASK_NAME": name, "BASH_ENV": writer}
-        )
-
-    return run
-
-
-@fixture
+@pytest.fixture
 def flushed(monkeypatch: pytest.MonkeyPatch) -> Callable[[], support.Flushed]:
     """Stand a recorder of flushes in for standard output (#1872).
 
@@ -326,7 +204,7 @@ def flushed(monkeypatch: pytest.MonkeyPatch) -> Callable[[], support.Flushed]:
     return install
 
 
-@fixture
+@pytest.fixture
 def alive() -> Iterator[subprocess.Popen[bytes]]:
     """Start a process that lives until the row ends (#1872).
 

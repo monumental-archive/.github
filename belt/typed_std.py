@@ -29,14 +29,16 @@ with no cast, so no helper writes its own reader.
   default opener or the one a caller hands in (one that never
   redirects). Redirects, proxies and `HTTPError` stay urllib's.
 
-Stdlib only; a module of the belt package, imported as `from belt
-import typed_std` (#2177).
+Stdlib and the refusal (`belt/findings.py`) only; a module of the belt
+package, imported as `from belt import typed_std` (#2177).
 """
 
 import io
 import sys
 import urllib.request
 from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
+
+from belt import findings
 
 if TYPE_CHECKING:
     import re
@@ -54,8 +56,12 @@ class NoStdinError(RuntimeError):
     """The process was started with no standard input to read."""
 
 
-class NotAResponseError(TypeError):
-    """An opener answered something that is not an HTTP response."""
+class NotAResponseError(findings.RefusedError):
+    """An opener answered something that is not an HTTP response.
+
+    A refusal (#2706): its catchers act on it, and one that lets it go
+    is ended by the launcher with its words as one finding.
+    """
 
 
 class NotHttpError(NotAResponseError):

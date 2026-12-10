@@ -11,44 +11,28 @@ and no input can tell) exclude its line with a reason at the site.
 ADOPTION IS MUTMUT'S OWN CONFIGURATION, tracked at the repository's
 root: a `[mutmut]` section in `setup.cfg`, the one file
 `lint:test-adoption` names. Without one the leg skips clean, by name.
-A repository's section holds only what is
-mutated (`source_paths`) and the tests that judge it
-(`pytest_add_cli_args_test_selection`); mutmut's defaults are its
-maximum (`mutate_only_covered_lines` false, `max_stack_depth` -1,
-nothing excluded, no `type_check_command`). The org writes every
-repository's section, so the leg does not police it.
+mutmut reads the section itself, and the leg reads only what is
+mutated (`source_paths`). The section names the rest, each the
+repository's own fact (#2706): the tests that judge the package
+(`pytest_add_cli_args_test_selection`), its unit suite, never a row
+that tests the repository as a tree; the tracked top-level paths those
+rows read beside the package (`also_copy`); and, where it runs them
+under xdist, mutmut's two whole-selection passes' arguments
+(`pytest_add_cli_args_stats_run`, `pytest_add_cli_args_clean_run`).
+mutmut's defaults are its maximum (`mutate_only_covered_lines` false,
+`max_stack_depth` -1, nothing excluded, no `type_check_command`). The
+org writes every repository's section, so the leg does not police it.
 
-The belt adds what is not the repository's: pytest reads the belt's
-own `mise/pytest.toml` (`-c`), a row marked `belt_child` is left out
-(`-m`), and the copy holds every tracked
-top-level path (`also_copy`), since the package reads the files that
-travel beside it (`mise/`, `release/`, …) from where it sits. mutmut
-runs in a process of its own, which imports nothing of the package
-before the mutated copy is on its path.
-
-THE TREE THE BELT PACKAGE SITS IN IS APPENDED TO THE END of that
-process's path (#2401), and its forked children inherit it, so a
-repository's tests import the belt's typed helpers
-(`from belt.testing.typed_pytest import fixture`) as every other belt
-pytest run lets them. Not pytest's `pythonpath`, which every other run
-takes (belt/pytest_run.py): that goes to the HEAD of the path, ahead of
-`mutants/`, and where the package mutated is the belt (the canon) the
-tests would import the unmutated one and every mutant would live. At
-the end, `mutants/` wins wherever the package is the one mutated; and
-in the canon mutmut drops the entry anyway, as it drops every entry
-that is the working directory. Every other belt process is started as
-the tree (`-I "${ORG_CANON_DIR:?}"`, #2743), which Python puts first.
-
-`mutants/` IS THE ONE TREE THE SUITE RUNS IN (#2696). Before mutmut
-starts, the leg writes `mutants/.git`, one line naming the
-repository's git directory (`git rev-parse --absolute-git-dir`), so
-git answers in the copy: a suite that names its tree by asking git
-(tests/support.py `CANON`) names the copy, the directory the package
-sits in. The copy shares the repository's index, which the suite only
-reads. A row that starts the belt's Python as a child carries the
-`belt_child` marker and is left out of the run: that Python is bare,
-so it cannot import mutmut's rewritten module, and mutmut links a row
-to a mutant only through calls made in the row's own process.
+THE BELT ADDS ONE THING, its pytest configuration. mutmut runs as
+`python -m mutmut` in the belt's pytest environment, with
+`PYTEST_ADDOPTS`, pytest's own variable for extra arguments, holding
+the caller's value, if any, then `-c` and the belt's
+`mise/pytest.toml`: every pytest run mutmut makes reads it, and the
+tree's place, which differs per machine, is never written in a
+repository's file. Nothing is added to the import path, and nothing of
+mutmut's own is reached into: its copy is `mutants/`, made and run as
+mutmut makes and runs it, and a repository's unit rows, run there,
+import the mutated package from it.
 
 EVERY EXCLUSION CARRIES ITS REASON, the line form only
 (belt/mutation_pragmas.py): a pragma with no reason, or a region form
@@ -90,9 +74,9 @@ from __future__ import annotations
 
 import argparse
 import configparser
-import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from collections import defaultdict
@@ -108,9 +92,10 @@ from belt import (
     typed_std,
 )
 from belt.tracked import has, tracked
-from belt.tree import ROOT
 
 LABEL = "audit:mutants: python"
+# The subject of the leg's own findings.
+LEG = "python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
@@ -123,42 +108,6 @@ RESULT = re.compile(r"\s*(\S+): (.+)")
 # (`x_<function>`, or `xǁ<class>ǁ<method>`), then its number.
 MUTANT = re.compile(r"(?P<module>.+)\.x[_ǁ](?P<function>[^.]+)__mutmut_[0-9]+")
 
-# Run in mutmut's own process: the belt's policy (its pytest
-# configuration, and no row that starts the belt as a child) added to
-# the repository's configuration, the tree the belt package sits in at the
-# end of the path, then mutmut's command line.
-BOOTSTRAP = """\
-import json
-import sys
-from dataclasses import replace
-from pathlib import Path
-
-from mutmut import configuration
-
-loaded = configuration._load_config()
-configuration._config = replace(
-    loaded,
-    pytest_add_cli_args=[
-        "-c",
-        sys.argv[1],
-        "-p",
-        "no:cacheprovider",
-        "-m",
-        "not belt_child",
-    ],
-    also_copy=[*loaded.also_copy, *(Path(p) for p in json.loads(sys.argv[3]))],
-)
-sys.path.append(sys.argv[2])
-from mutmut.__main__ import cli
-
-sys.argv = ["mutmut", *sys.argv[4:]]
-cli()
-"""
-
-
-class AdoptionError(ValueError):
-    """The repository's mutmut configuration cannot be read as the leg needs."""
-
 
 def configuration() -> tuple[str, dict[str, str]] | None:
     """Read the repository's tracked `setup.cfg` [mutmut] section.
@@ -168,7 +117,7 @@ def configuration() -> tuple[str, dict[str, str]] | None:
         repository tracks no section.
 
     Raises:
-        AdoptionError: the file does not parse.
+        findings.RefusedError: the file does not parse.
 
     """
     if not has(SETUP):
@@ -178,7 +127,7 @@ def configuration() -> tuple[str, dict[str, str]] | None:
         parser.read_string(decoded.load_text(Path(SETUP).read_bytes()))
     except (OSError, configparser.Error) as bad:
         msg = f"{SETUP} does not parse: {bad}"
-        raise AdoptionError(msg) from bad
+        raise findings.RefusedError(msg, subject=LEG) from bad
     if not parser.has_section("mutmut"):
         return None
     return SETUP, dict(parser.items("mutmut"))
@@ -310,89 +259,96 @@ def adopted() -> int:
     """Print whether the repository adopts the leg, for GITHUB_OUTPUT.
 
     Returns:
-        0, or 1 when its configuration cannot be read.
+        0.
 
     """
-    try:
-        found = configuration()
-    except AdoptionError as bad:
-        findings.finding("python", str(bad))
-        return EXIT_RED
-    print(f"adopted={'true' if found else 'false'}")
+    print(f"adopted={'true' if configuration() else 'false'}")
     return 0
 
 
 def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run mutmut, with the belt's policy, in a process of its own.
+    """Run mutmut in the pytest environment, every pytest run under the belt's config.
 
     Returns:
         The finished process; `results` is read from its output.
 
     """
-    copied = sorted({Path(p).parts[0] for p in tracked()} - {COPY})
+    given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    added = shlex.join([*given, "-c", str(pytest_run.CONFIG)])
     return subprocess.run(
-        [
-            venv,
-            "-c",
-            BOOTSTRAP,
-            str(pytest_run.CONFIG),
-            str(ROOT),
-            json.dumps(copied),
-            *args,
-        ],
+        [venv, "-m", "mutmut", *args],
+        env=os.environ | {"PYTEST_ADDOPTS": added},
         capture_output=args[0] == "results",
         text=True,
     )
 
 
-class RefusedError(Exception):
-    """The leg cannot run: one finding's message per refusal."""
-
-    def __init__(self, *messages: str) -> None:
-        """Hold the refusals, said in order."""
-        super().__init__(*messages)
-        self.messages = messages
-
-
-def prepare() -> list[str] | None:
-    """Read the adoption and hold it to the leg's rules, before anything runs.
+def adoption() -> list[str] | None:
+    """Read what the repository adopts, and hold it to the leg's rules.
 
     Returns:
         The tracked Python files under the source paths, or None when
         the repository adopts nothing.
 
     Raises:
-        RefusedError: a configuration the leg refuses, or every refusal
-            of the pragmas and the tree at once.
+        findings.RefusedError: the configuration does not parse, or
+            names nothing to mutate.
 
     """
-    try:
-        found = configuration()
-    except AdoptionError as bad:
-        raise RefusedError(str(bad)) from bad
+    found = configuration()
     if found is None:
         return None
     name, keys = found
     sources = source_paths(keys)
     if not sources:
         msg = f"{name} [mutmut] names no source_paths"
-        raise RefusedError(msg)
-    refused: list[str] = []
-    files = tracked(*(str(Path(s) / "*.py") for s in sources))
-    if mutation_pragmas.main(files) != 0:
-        refused.append("a pragma above is refused; nothing was mutated")
-    if tracked(f"{COPY}/"):
-        refused.append(f"{COPY}/ is tracked; mutmut writes its copy there")
-    if refused:
-        raise RefusedError(*refused)
-    return files
+        raise findings.RefusedError(msg, subject=LEG)
+    return tracked(*(str(Path(s) / "*.py") for s in sources))
+
+
+def prepare() -> list[str] | None:
+    """Read the adoption and hold it to the leg's rules, before anything runs.
+
+    A refused tree still says the tool it lacks (#2500): every refusal
+    is said at once, the pytest environment's last.
+
+    Returns:
+        The tracked Python files under the source paths, or None when
+        the repository adopts nothing.
+
+    Raises:
+        ExceptionGroup: each refusal, a `findings.RefusedError`, in the
+            order found.
+
+    """
+    refused: list[findings.RefusedError] = []
+    try:
+        files = adoption()
+    except findings.RefusedError as refusal:
+        refused.append(refusal)
+    else:
+        if files is None:
+            return None
+        if mutation_pragmas.main(files) != 0:
+            msg = "a pragma above is refused; nothing was mutated"
+            refused.append(findings.RefusedError(msg, subject=LEG))
+        if tracked(f"{COPY}/"):
+            msg = f"{COPY}/ is tracked; mutmut writes its copy there"
+            refused.append(findings.RefusedError(msg, subject=LEG))
+        if not refused:
+            return files
+    try:
+        pytest_env.python(LABEL)
+    except findings.RefusedError as missing:
+        refused.append(missing)
+    raise ExceptionGroup(LABEL, refused)
 
 
 def judge(venv: str, mine: list[str], where: str) -> int:
     """Run mutmut on this shard's modules and judge what it found.
 
-    The copy is made a fresh directory whose `.git` names the
-    repository's git directory, before mutmut writes into it.
+    A copy left by an earlier run is removed first, so the list read
+    is this run's alone.
 
     mutmut's list is read whatever the run's exit: the one place the
     leg looks past mutmut's status, and only to tell a shard with no
@@ -404,14 +360,6 @@ def judge(venv: str, mine: list[str], where: str) -> int:
 
     """
     shutil.rmtree(COPY, ignore_errors=True)
-    Path(COPY).mkdir()
-    git_dir = subprocess.run(
-        ["git", "rev-parse", "--absolute-git-dir"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.removesuffix("\n")
-    (Path(COPY) / ".git").write_text(f"gitdir: {git_dir}\n")
     done = mutmut(venv, "run", *patterns(mine))
     every = listed(
         mutmut(
@@ -427,10 +375,10 @@ def judge(venv: str, mine: list[str], where: str) -> int:
         summary(where, "0\t0\t0\t0\tshard")
         return 0
     if done.returncode != 0:
-        findings.finding("python", f"mutmut run exited {done.returncode}; see above")
+        findings.finding(LEG, f"mutmut run exited {done.returncode}; see above")
         return EXIT_RED
     if not every:
-        findings.finding("python", "mutmut generated no mutant")
+        findings.finding(LEG, "mutmut generated no mutant")
         return EXIT_RED
     killed = sum(1 for s in judged.values() if s in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
@@ -449,16 +397,7 @@ def run(where: str) -> int:
         otherwise.
 
     """
-    try:
-        files = prepare()
-    except RefusedError as bad:
-        for message in bad.messages:
-            findings.finding("python", message)
-        try:
-            pytest_env.python(LABEL)
-        except findings.RefusedError as refused:
-            refused.write()
-        return EXIT_RED
+    files = prepare()
     if files is None:
         print(f"{LABEL}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         summary(where, "skipped")
@@ -501,7 +440,7 @@ def main(argv: list[str]) -> int:
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except shard.ShardError as bad:
-        findings.finding("python", str(bad))
+        findings.finding(LEG, str(bad))
         return EXIT_USAGE
     k, n = named or (1, 1)
     return run(f"{k}/{n}")

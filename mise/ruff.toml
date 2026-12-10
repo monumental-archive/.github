@@ -309,8 +309,15 @@ ignore-one-line-docstrings = true
 # for the rule says the two are not equivalent where the value can be
 # another falsy thing, and calls its false-positive rate high. It
 # stays on everywhere else.
-"**/test_*.py" = ["S101", "PLC1901"]
-"**/prop_*.py" = ["S101", "PLC1901"]
+#
+# PLR2004 is off for the same files, for the same reason (#2706): a
+# test asserts the exact outcome, and the literal it compares with is
+# the expected value. Its remedy, a module constant holding one small
+# number, names nothing a reader needs named. A constant stays where it
+# does (`support.USAGE`, a tool's exit status). It stays on everywhere
+# else.
+"**/test_*.py" = ["S101", "PLC1901", "PLR2004"]
+"**/prop_*.py" = ["S101", "PLC1901", "PLR2004"]
 
 [format]
 docstring-code-format = true

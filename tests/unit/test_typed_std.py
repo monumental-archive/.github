@@ -1,18 +1,18 @@
-"""typed_std.py's two readers, row by row (#1676).
+"""typed_std.py's readers and its request, row by row (#1676, #2706).
 
 `group`: a matched group, an optional group that did not take part, a
 named group and group 0. `required` (#2431): a guaranteed group's text,
 and an optional group that did not take part, refused by name.
 `stdin_text`: standard input with text, and a process started with
-none, in process and as a real process whose descriptor 0 is closed.
-`stdin_bytes`: a descriptor's bytes as given, the descriptor left
+none. `stdin_bytes`: a descriptor's bytes as given, the descriptor left
 open, and a text stream's text encoded. `urlopen` (#1682): urllib's
 answer and an opener's, read through `Response`; an answer that is
-not one, refused by name; and the law that no other tracked file
-opens a URL itself.
+not one, refused by name, a refusal (#2706) that the launcher ends as
+one finding. `request` (#2177): an http or https URL built as given,
+any other refused by name. The law that no other tracked file opens a
+URL or builds a request is tests/repo/test_typed_std.py's.
 """
 
-import ast
 import io
 import os
 import re
@@ -21,22 +21,13 @@ from typing import TYPE_CHECKING, Self, override
 
 import pytest
 
-from belt import call_names, typed_std
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt import findings, launcher, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-HERE = support.MISE
-CANON = HERE.parent
 URL = "https://example.invalid/x"
-# The calls typeshed answers as `Any`, made only in typed_std.py.
-OPENS = frozenset({"urllib.request.urlopen", "urllib.request.OpenerDirector.open"})
-OPENER = "urllib.request.OpenerDirector"
-BUILD = "urllib.request.build_opener"
-HOME = "belt/typed_std.py"
 VERSION = re.compile(r"v(?P<major>\d+)\.(\d+)(-(?P<pre>\w+))?")
 
 
@@ -51,7 +42,7 @@ class Group:
         self.match = found
 
 
-@fixture
+@pytest.fixture
 def group_state() -> Group:
     """Give each row its own Group.
 
@@ -261,166 +252,6 @@ def test_an_answer_that_is_not_a_response_is_refused() -> None:
     assert f"{URL} answered str, not an HTTP response" == str(caught.value)
 
 
-def receivers(tree: ast.AST, qualify: Callable[[ast.expr], str | None]) -> set[str]:
-    """Spell every expression that holds an opener, as written.
-
-    Returns:
-        Each assignment target whose value builds an opener, whose
-        annotation is OpenerDirector, or whose value names one of those.
-
-    """
-    held: set[str] = set()
-    for _ in range(2):
-        for node in ast.walk(tree):
-            if isinstance(node, ast.AnnAssign) and qualify(node.annotation) == OPENER:
-                # A class's field is read as `self.<field>`.
-                name = ast.unparse(node.target)
-                held.update({name, f"self.{name}"})
-            if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
-                continue
-            value = node.value
-            builds = any(
-                isinstance(n, ast.Call) and qualify(n.func) == BUILD
-                for n in ast.walk(value)
-            )
-            names = any(ast.unparse(n) in held for n in ast.walk(value))
-            if builds or names:
-                targets = (
-                    node.targets if isinstance(node, ast.Assign) else [node.target]
-                )
-                held.update(ast.unparse(t) for t in targets)
-    return held
-
-
-def opener_held(
-    receiver: ast.expr, held: set[str], qualify: Callable[[ast.expr], str | None]
-) -> bool:
-    """Say whether `.open` is called on an opener.
-
-    Returns:
-        True for a receiver the file holds an opener in, or one it builds.
-
-    """
-    if ast.unparse(receiver) in held:
-        return True
-    return isinstance(receiver, ast.Call) and qualify(receiver.func) == BUILD
-
-
-def opens(text: str) -> list[int]:
-    """Find the lines that open a URL themselves.
-
-    Returns:
-        The line of each call to urlopen, OpenerDirector.open, or `.open`
-        on an opener the file builds or annotates, in order.
-
-    """
-    tree = ast.parse(text)
-    qualify = call_names.qualifier(tree)
-    held = receivers(tree, qualify)
-    found: list[int] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if qualify(func) in OPENS or (
-            isinstance(func, ast.Attribute)
-            and func.attr == "open"
-            and opener_held(func.value, held, qualify)
-        ):
-            found.append(node.lineno)
-    return sorted(found)
-
-
-# No tracked file but typed_std.py opens a URL itself (#1682).
-def test_the_tree_holds_the_law() -> None:
-    """Every tracked Python file opens URLs through typed_std."""
-    root = CANON
-    listed = support.tracked(root, "*.py")
-    breaches = [
-        f"{path}:{line}: opens a URL outside {HOME}"
-        for path in listed
-        if path != HOME
-        for line in opens(support.source(root / path))
-    ]
-    none: list[str] = []
-    assert none == breaches
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "import urllib.request\nurllib.request.urlopen(r)\n",
-        "import urllib.request as u\nu.urlopen(r)\n",
-        "from urllib.request import urlopen as go\ngo(r)\n",
-        "import urllib.request\nurllib.request.OpenerDirector.open(o, r)\n",
-        "import urllib.request\nurllib.request.build_opener().open(r)\n",
-        "import urllib.request\no = urllib.request.build_opener()\no.open(r)\n",
-        (
-            "import urllib.request\n"
-            "class Z:\n"
-            "    a: urllib.request.OpenerDirector\n"
-            "    def f(self, r):\n"
-            "        opener = self.a if r else self.a\n"
-            "        opener.open(r)\n"
-        ),
-    ],
-)
-def test_each_spelling_is_an_open(text: str) -> None:
-    """Planted: every way a file can open a URL itself is found."""
-    assert opens(text), text
-
-
-def test_the_typed_opener_and_a_file_are_not_opens() -> None:
-    """Planted: typed_std's urlopen, a path's open, and open() pass."""
-    text = (
-        "import typed_std\nfrom pathlib import Path\n"
-        "typed_std.urlopen(r, timeout=1, opener=o)\n"
-        "Path('x').open()\nopen('x')\n"
-    )
-    none: list[int] = []
-    assert none == opens(text)
-
-
-# The one place a request is built, for http and https only (#2177).
-def builds(text: str) -> list[int]:
-    """Find the lines that build a urllib request themselves.
-
-    Returns:
-        The line of each call to urllib.request.Request, in order.
-
-    """
-    tree = ast.parse(text)
-    qualify = call_names.qualifier(tree)
-    return sorted(
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and qualify(node.func) == "urllib.request.Request"
-    )
-
-
-def test_no_belt_module_builds_a_request_itself() -> None:
-    """Every belt module builds its requests through typed_std.request."""
-    listed = support.tracked(CANON, "belt/*.py", "belt/**/*.py")
-    breaches = [
-        f"{path}:{line}: builds a request outside {HOME}"
-        for path in listed
-        if path != HOME
-        for line in builds(support.source(CANON / path))
-    ]
-    none: list[str] = []
-    assert none == breaches
-
-
-def test_each_spelling_is_a_build() -> None:
-    """Planted: the attribute and the imported name are both found."""
-    lines: list[int] = [2, 4]
-    text = (
-        "import urllib.request\nurllib.request.Request(u)\n"
-        "from urllib.request import Request as R\nR(u)\n"
-    )
-    assert builds(text) == lines
-
-
 @pytest.mark.parametrize(
     "url",
     [
@@ -444,3 +275,33 @@ def test_any_other_url_is_refused_by_name(url: str) -> None:
     with pytest.raises(typed_std.NotHttpError) as refused:
         typed_std.request(url)
     assert str(refused.value) == f"{url} is not an http or https URL"
+
+
+def test_an_answer_that_is_not_a_response_is_a_refusal(
+    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Uncaught, the launcher ends it as its one finding, status 1 (#2706)."""
+    as_task("audit:x")
+    request = urllib.request.Request(URL)
+
+    def body() -> int:
+        typed_std.urlopen(request, timeout=1, opener=Opener("page"))
+        return 0
+
+    status = launcher.ended(body)
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", f"audit:x: {URL} answered str, not an HTTP response\n"),
+    )
+
+
+def test_a_url_that_is_not_http_is_a_refusal_of_no_subject() -> None:
+    """The refusal's words, no subject and status 1, as raised."""
+    with pytest.raises(findings.RefusedError) as caught:
+        typed_std.request("ftp://a.invalid/x")
+    refused = caught.value
+    assert (str(refused), refused.subject, refused.status) == (
+        "ftp://a.invalid/x is not an http or https URL",
+        "",
+        1,
+    )

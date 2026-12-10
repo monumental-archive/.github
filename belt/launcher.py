@@ -20,6 +20,9 @@ ends it here as the one finding it carries and its status (#2675,
 two endings are `ended`, the one copy: a test that calls a command's
 function in process ends it with it, and its status is the one
 production gives.
+`launched` reads the launch line back: the one pattern every reader of
+a task file, a workflow step or a log names its belt commands by
+(#2706).
 `sys.argv[0]` becomes the command, so a helper that names itself (the
 finding writer's fallback task name) names what was typed. An unknown
 command, or none, exits 2 with the usage line, by argparse.
@@ -30,13 +33,18 @@ from __future__ import annotations
 import argparse
 import importlib
 import importlib.util
+import re
 import sys
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from belt import findings, tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+
+# The launch line (#2743): `-I`, the tree (quoted, or a word that is no
+# option), then the command, a module's name with dashes.
+LAUNCH = re.compile(r'-I\s+(?:"[^"]*"|[^\s"-]\S*)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b')
 
 PACKAGES = (
     "belt",
@@ -95,26 +103,68 @@ def ended(call: Callable[[], int | None]) -> int:
     """Call a command's body, ending it as the launcher ends every command.
 
     A git that cannot answer is one finding in its words (#2453); a
-    refusal writes the finding it carries (#2675). A body that returns
-    nothing ended clean, and one that ends 0 after writing a finding
-    during this call ends 1 (#2280): the count is read before and
-    after, so one process can end many commands.
+    refusal writes the finding it carries (#2675). Several at once are
+    an `ExceptionGroup` (PEP 654), nested or not: each is written, in
+    the order raised (#2706). A body that returns nothing ended clean,
+    and one that ends 0 after writing a finding during this call ends
+    1 (#2280): the count is read before and after, so one process can
+    end many commands.
 
     Returns:
         The call's status, 0 for none and 1 for a 0 after a finding;
-        1 when git could not answer; the refusal's.
+        else the highest of its endings, 1 for a git that could not
+        answer and each refusal's own.
 
     """
     before = findings.written()
+    endings: list[int] = []
     try:
         status = call() or 0
-    except tracked.GitUnanswerableError as err:
-        findings.finding("", str(err))
-        return 1
-    except findings.RefusedError as refused:
-        refused.write()
-        return refused.status
-    return 1 if status == 0 and findings.written() > before else status
+    except* (tracked.GitUnanswerableError, findings.RefusedError) as group:
+        for ending in leaves(group):
+            if isinstance(ending, findings.RefusedError):
+                ending.write()
+                endings.append(ending.status)
+            else:
+                findings.finding("", str(ending))
+                endings.append(1)
+    else:
+        return 1 if status == 0 and findings.written() > before else status
+    return max(endings)
+
+
+# What the launcher ends a command on, as one finding each.
+type Ending = tracked.GitUnanswerableError | findings.RefusedError
+
+
+def leaves(group: BaseExceptionGroup[Ending]) -> Iterator[Ending]:
+    """Walk a group's endings, every nested group's in its place.
+
+    Yields:
+        Each ending, in the order raised.
+
+    """
+    for member in group.exceptions:
+        if isinstance(member, BaseExceptionGroup):
+            yield from leaves(member)
+        else:
+            yield member
+
+
+def launched(text: str) -> list[str]:
+    """Name every belt command a text starts, by the launch line (#2706).
+
+    The line is `-I`, the tree, the command (#2743):
+    `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`.
+    The tree may be spelled any way: a variable, `.`, a path, quoted.
+    This is the one reader of it; every other names its commands
+    through here.
+
+    Returns:
+        The commands, in text order.
+
+    """
+    return [found.group(1) for found in LAUNCH.finditer(text)]
 
 
 def found(command: str) -> Command | None:

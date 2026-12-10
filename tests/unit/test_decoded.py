@@ -1,135 +1,26 @@
-"""decoded.py's refusals and readers, and the law that it alone parses (#1676).
+"""decoded.py's refusals and readers (#1676, #2706).
 
 The rows: each refusal of `load_json` and `load_toml` by its message
 (a duplicate key, `NaN`, `Infinity`, overflow, depth, bytes that are
 not UTF-8, a syntax error), `load_text`'s universal newlines beside
-each parser judging its own line breaks, and each reader narrowing or
-refusing by `where`.
-
-The law: no tracked `.py` parses JSON or TOML outside `belt/decoded.py`.
-It is read from the syntax tree with import aliases resolved, so
-`import json as j`, `from json import loads` and
-`from tomllib import load as l` are each the same parse; `json.dumps`
-writes and is free. A parse anywhere else is red by file and line. The
-list of files not yet moved (#1544's shape) was emptied by #1604's
-slices and deleted by its last step, so no file is excused.
+each parser judging its own line breaks, each reader narrowing or
+refusing by `where`, and the XML reader. A refusal is
+`findings.RefusedError` (#2706): its words, no subject and status 1,
+and a command that lets it go is ended by the launcher as its one
+finding, never a traceback. The law that it alone parses is
+tests/repo/test_decoded.py's.
 """
 
-import ast
 import json
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
-from tests import support
+from belt import decoded, findings, launcher
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-# The depth decoded pins, the same on every machine, and an integer the
-# reader hands back as it went in.
-PINNED_DEPTH = 512
-AN_INT = 3
-
-HERE = support.MISE
-CANON = HERE.parent
 DEEP = 100_000
 # A raising reader: a decoded value and where it came from.
 Reader = Callable[[object, str], object]
-
-# The parses the law refuses outside decoded.py, fully qualified.
-PARSES = frozenset({
-    "json.load",
-    "json.loads",
-    "json.JSONDecoder",
-    "json.decoder.JSONDecoder",
-    "tomllib.load",
-    "tomllib.loads",
-})
-
-# The one file that parses.
-LOADER = "belt/decoded.py"
-
-
-def dotted(node: ast.expr) -> str | None:
-    """Spell an attribute chain rooted at a name.
-
-    Returns:
-        `a.b.c`, or None when the chain is not rooted at a name.
-
-    """
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if not isinstance(node, ast.Name):
-        return None
-    parts.append(node.id)
-    return ".".join(reversed(parts))
-
-
-def imported(tree: ast.Module) -> tuple[dict[str, str], list[int]]:
-    """Resolve what each imported name stands for.
-
-    Returns:
-        Each local name mapped to the qualified name it binds, and the
-        line of each import that binds a parse directly.
-
-    """
-    names: dict[str, str] = {}
-    found: list[int] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                top = alias.name.split(".")[0]
-                names[alias.asname or top] = alias.name if alias.asname else top
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            for alias in node.names:
-                qualified = f"{node.module}.{alias.name}"
-                if qualified in PARSES:
-                    found.append(node.lineno)
-                else:
-                    names[alias.asname or alias.name] = qualified
-    return names, found
-
-
-def parses(text: str) -> list[int]:
-    """Find the lines that parse a document, aliases resolved.
-
-    Returns:
-        The line of each import or use of a parse, in order.
-
-    """
-    tree = ast.parse(text)
-    names, found = imported(tree)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Attribute):
-            continue
-        chain = dotted(node)
-        if chain is None:
-            continue
-        first, _, rest = chain.partition(".")
-        if first in names and f"{names[first]}.{rest}" in PARSES:
-            found.append(node.lineno)
-    return sorted(found)
-
-
-def judge(root: Path) -> list[str]:
-    """Hold the tracked Python under root to the law.
-
-    Returns:
-        One line per parse outside the loader, by file and line.
-
-    """
-    out: list[str] = []
-    for path in support.tracked(root, "*.py"):
-        if path == LOADER:
-            continue
-        lines = parses(support.source(root / path))
-        out.extend(f"{path}:{line}: parses outside {LOADER}" for line in lines)
-    return out
 
 
 # Strict JSON: every input is a value or one named refusal.
@@ -190,7 +81,7 @@ def test_a_number_past_a_finite_float_is_refused() -> None:
 def test_nesting_past_the_bound_is_refused() -> None:
     """MAX_DEPTH decodes and one more is refused, on every machine."""
     bound = decoded.MAX_DEPTH
-    assert bound == PINNED_DEPTH
+    assert bound == 512
     deepest = b"[" * bound + b"]" * bound
     assert decoded.load_json(deepest) is not None
     message = f"nested deeper than {bound} levels"
@@ -403,8 +294,8 @@ def test_each_raising_reader_returns_its_kind() -> None:
     assert table == decoded.as_object(table, "w")
     assert items == decoded.as_array(items, "w")
     assert decoded.as_str("a", "w") == "a"
-    assert decoded.as_int(AN_INT, "w") == AN_INT
-    for number in (AN_INT, 0.5):
+    assert decoded.as_int(3, "w") == 3
+    for number in (3, 0.5):
         got = decoded.as_number(number, "w")
         assert isinstance(got, float)
         assert got == pytest.approx(number, abs=0)
@@ -448,46 +339,39 @@ def test_load_xml_refuses_by_name(source: bytes, message: str) -> None:
     assert str(caught.value) == message
 
 
-# Only decoded.py parses, and no file is excused.
-def test_the_tree_holds_the_law() -> None:
-    """No tracked file parses a document outside decoded.py."""
-    none: list[str] = []
-    assert none == judge(CANON)
-
-
-def test_each_spelling_is_a_parse() -> None:
-    """Every import spelling of a parse is found on its own line."""
-    text = (
-        "import json\n"
-        "import json as j\n"
-        "import tomllib as t\n"
-        "from json import loads\n"
-        "from tomllib import load as l\n"
-        "from json import JSONDecoder\n"
-        "import json.decoder\n"
-        "a = json.loads('1')\n"
-        "b = j.load(f)\n"
-        "c = t.loads('')\n"
-        "d = json.decoder.JSONDecoder()\n"
-        "e = json.JSONDecoder\n"
-    )
-    want: list[int] = [4, 5, 6, 8, 9, 10, 11, 12]
-    assert want == parses(text)
-
-
-def test_writing_is_not_parsing() -> None:
-    """json.dumps, and a parse named only in a string, are free."""
-    text = "import json\nx = json.dumps({})\ny = 'json.loads(s)'\n"
-    none: list[int] = []
-    assert none == parses(text)
-
-
-def test_the_loader_is_the_one_exception() -> None:
-    """decoded.py parses, and it is the file the law excepts."""
-    assert parses(support.source(CANON / LOADER))
-
-
 def test_a_document_round_trips_through_the_loader() -> None:
     """What the canon writes with json.dumps, decoded.py reads back."""
     value: object = {"a": [1, 2.5, "x", None], "b": {"c": True}}
     assert value == decoded.load_json(json.dumps(value).encode())
+
+
+def test_a_refusal_is_the_belt_s_one_refusal() -> None:
+    """Its words, no subject and status 1, as raised (#2706)."""
+    with pytest.raises(findings.RefusedError) as caught:
+        decoded.load_json(b'{"a": 1, "a": 2}')
+    refused = caught.value
+    assert (str(refused), refused.subject, refused.status) == (
+        'duplicate key "a"',
+        "",
+        1,
+    )
+
+
+def test_a_refusal_a_command_lets_go_is_its_one_finding(
+    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The launcher ends it as one finding, never a traceback (#2706)."""
+    as_task("lint:x")
+    status = launcher.ended(
+        lambda: len(decoded.as_array(decoded.load_json(b"[NaN]"), "x"))
+    )
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", "lint:x: NaN is not a JSON number\n"),
+    )
+
+
+def test_a_refusal_is_a_value_error_still() -> None:
+    """A catcher that names ValueError catches it, as before (#2706)."""
+    with pytest.raises(ValueError, match=r"^not UTF-8: byte 0 cannot be decoded$"):
+        decoded.load_text(b"\xff")
