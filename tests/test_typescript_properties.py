@@ -1217,7 +1217,7 @@ def test_a_file_outside_the_share_that_ran_is_red(leg: Leg, tmp_path: Path) -> N
     assert "every property file held" not in done.stdout
 
 
-def test_a_recording_shard_names_the_plugin_s_durations(
+def test_a_recording_shard_names_its_durations_and_share(
     leg: Leg, tmp_path: Path
 ) -> None:
     """ORG_SHARD_REPORTS named: the durations' file, and the share recorded."""
