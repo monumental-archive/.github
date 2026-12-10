@@ -21,7 +21,11 @@ measurements recorded there):
              ORG_SHARD_SHARE set, the repository's sequencer keeps the
              files it names, one to a line (belt/shard_runner.py's
              protocol); STUB_NO_SEQUENCER stands in for a config that
-             names none.
+             names none. `list --filesOnly` prints as vitest 5.1.2
+             does: with `--json`, an array of objects whose `file` is
+             absolute; without, one line a file, each led by
+             `[<project>] ` where STUB_PROJECTS names projects, a file
+             listed once per project.
     pytest   no shard of its own; `--collect-only -q` prints one
              `file::test` line per test, and a run runs the files it
              is given.
@@ -61,7 +65,7 @@ if TYPE_CHECKING:
 # Every stand-in but pytest's appends each listing's argv to STUB_LISTED,
 # one listing a line, its words NUL-separated.
 VITEST = r"""
-import hashlib, os, sys
+import hashlib, json, os, sys
 files = os.environ["STUB_FILES"].split()
 args = sys.argv[1:]
 if os.environ.get("STUB_FAIL"):
@@ -91,9 +95,19 @@ def share():
         start = extra * (base + 1) + (k - extra - 1) * base
         end = start + base
     return order[start:end]
-if args[0] == "list":
+projects = os.environ.get("STUB_PROJECTS", "").split() or [""]
+if args[0] == "list" and "--json" in args:
     listed()
-    print("\n".join(sorted(share())))
+    print(json.dumps([
+        {"file": os.path.join(os.getcwd(), f), "projectName": p}
+        for f in sorted(share())
+        for p in projects
+    ]))
+elif args[0] == "list":
+    listed()
+    print("\n".join(
+        f"[{p}] {f}" if p else f for f in sorted(share()) for p in projects
+    ))
 elif args[0] == "run":
     with open(os.environ["STUB_RAN"], "a") as out:
         out.write("".join(f"{f}\n" for f in share()))
@@ -335,6 +349,24 @@ def test_the_command_gains_the_flag(
     assert status == 0, err
     want: list[str] = ["vitest", "run", "--project", "unit", "--shard=2/2"]
     assert want == words(out)
+
+
+def test_a_vitest_with_projects_is_handed_root_relative_paths(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two projects list each file: the share holds bare root-relative paths.
+
+    vitest's text listing leads each file with `[<project>] `, a name
+    the repository's sequencer never matches (#2739); the share comes
+    from the JSON listing, each file once, and vitest keeps it.
+    """
+    fixture = {"STUB_FILES": " ".join(FILES), "STUB_PROJECTS": "unit stack"}
+    runner.enter(monkeypatch, "1/2", fixture)
+    handed = shard_runner.share(["vitest", "run"], 1, 2)
+    dealt = shard.deal(sorted(FILES), 2, {})[0]
+    share = Path(handed.env["ORG_SHARD_SHARE"])
+    assert share.read_text() == "\n".join(dealt)
+    assert runner.share(handed.command, fixture, handed.env) == dealt
 
 
 def test_more_shards_than_files_is_red(
@@ -996,8 +1028,11 @@ REPORTED_ROWS = [
             ["vitest", "run", "--project", "unit", "--shard=1/2"],
             ("vitest", "--project unit"),
             [
-                ["list", "--filesOnly", "--project", "unit"],
-                ["list", "--filesOnly", "--project", "unit", "--shard=1/2"],
+                ["list", "--filesOnly", "--json", "--project", "unit"],
+                [
+                    *("list", "--filesOnly", "--json", "--project", "unit"),
+                    "--shard=1/2",
+                ],
             ],
         ),
         id="vitest",
@@ -1110,7 +1145,7 @@ def test_a_listing_that_fails_is_said_whole(
     assert status == 1
     said = (
         "� listed\nvitest broke\n"
-        "test:suite: `vitest list --filesOnly` failed (exit 1),"
+        "test:suite: `vitest list --filesOnly --json` failed (exit 1),"
         " so the share cannot be listed\n"
     )
     assert capfd.readouterr() == ("", said)
@@ -1144,6 +1179,24 @@ def test_a_nextest_listing_out_of_shape_is_refused_by_name(
     with pytest.raises(decoded.UndecodableError) as caught:
         shard_runner.matching(listing)
     assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    ("listing", "why"),
+    [
+        pytest.param(b"{}", "the listing is not a list", id="listing"),
+        pytest.param(b"[3]", "listing[0] is not an object", id="entry"),
+        pytest.param(b"[{}]", "listing[0].file is not a string", id="file"),
+    ],
+)
+def test_a_vitest_listing_out_of_shape_is_refused_by_name(
+    listing: bytes, why: str
+) -> None:
+    """Each level of `vitest list --filesOnly --json`, read by name."""
+    with pytest.raises(shard_runner.NoAdapterError) as caught:
+        shard_runner.vitest_files(listing)
+    said = f"`vitest list --filesOnly --json` is not vitest's listing: {why}"
+    assert str(caught.value) == said
 
 
 def test_a_test_nextest_filters_out_is_no_item() -> None:
