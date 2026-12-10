@@ -589,6 +589,21 @@ def status(tree: Tree) -> str:
     ).stdout
 
 
+def beside(tree: Tree, top: Path) -> list[Path]:
+    """List every path under `top` outside the planted repository.
+
+    Returns:
+        The paths, sorted; nothing under `tree.dir`, nor it.
+
+    """
+    return sorted(
+        path
+        for entry in top.iterdir()
+        if entry != tree.dir
+        for path in (entry, *entry.rglob("*"))
+    )
+
+
 def test_a_drifted_lock_is_handed_over_at_its_path(
     tree: Tree,
     capfd: pytest.CaptureFixture[str],
@@ -668,12 +683,14 @@ def test_without_lock_candidates_nothing_is_written(
         monkeypatch.setenv("LOCK_CANDIDATES", handed)
     monkeypatch.setenv("STUB_MODE", "fresh")
     monkeypatch.setenv("STUB_FRESH", FRESH)
-    # Everything but the stub's own log, which the run writes.
-    before = sorted({*tmp_path.rglob("*"), tree.log})
+    # Everything beside the planted repository but the stub's own log,
+    # which the run writes. The repository is `status(tree)`'s: its
+    # `.git` is written by git's own detached maintenance (#2755).
+    before = sorted({*beside(tree, tmp_path), tree.log})
     code, out, err = judged(capfd)
     assert (code, out) == (1, "")
     assert err.startswith(f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n")
-    assert sorted(tmp_path.rglob("*")) == before
+    assert beside(tree, tmp_path) == before
     assert status(tree) == ""
 
 
