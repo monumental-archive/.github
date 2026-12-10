@@ -66,7 +66,7 @@ STEP = "gate-tools"
 # A Rust repository's `test`, in the form CONTRIBUTING.md mandates
 # ("Coverage comes from the one test run").
 MEASURED_NEXTEST = (
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
     " measured cargo nextest run --workspace"
 )
 
@@ -771,7 +771,7 @@ def test_a_selection_guards_with_its_own_pathspec(
     templates on the templates alone.
     """
     skip = '[[ -n ${f[0]+set} ]] || {\n  echo "x: skipped"\n  exit 0\n}\n'
-    launch = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+    launch = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
     read = f"f=() && org_nul_read f {launch} selections {selections}\n"
     lines = expand(REAL, read + skip, set())
     at = first_skip(lines)
@@ -841,7 +841,7 @@ def test_a_helper_calls_what_its_belt_import_spawns() -> None:
     stale and a consumer's gate would lack the parser.
     """
     text = (
-        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
         " embedded-shell ${files}"
     )
     assert "workflow_yaml.py" in belt_imports(REAL, "embedded_shell.py")
@@ -898,7 +898,7 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
     assert planted == python_code(tree, "runs.py").scripts
     runs = expand(
         tree,
-        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" runs',
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" runs',
         set(),
     )
     assert first_call(tree, runs, ["hadolint"]) == HADOLINT_AT
@@ -926,7 +926,7 @@ def test_a_name_in_a_message_is_charged_nothing(
     )
     says = expand(
         tree,
-        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" says',
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" says',
         set(),
     )
     assert first_call(tree, says, ["hadolint"]) is None
@@ -948,7 +948,7 @@ def test_a_list_a_wrapper_runs_is_a_call(plant: support.Plant, tmp_path: Path) -
     )
     wraps = expand(
         tree,
-        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" wraps',
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" wraps',
         set(),
     )
     assert first_call(tree, wraps, ["hadolint"]) == 1
@@ -972,8 +972,7 @@ def test_the_belt_helpers_that_run_no_belt_script() -> None:
     assert none == python_code(REAL, "testing_adoption.py").scripts
     adoption = expand(
         REAL,
-        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
-        " testing-adoption",
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" testing-adoption',
         set(),
     )
     assert first_call(REAL, adoption, ["cargo-mutants", "mutmut"]) is None

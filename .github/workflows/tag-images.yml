@@ -48,5 +48,5 @@ jobs:
         # registry token, the manifest GET and PUT and the resolve check
         # are belt/release/registry.py (#1382), tested against a stub docker
         # and a fake registry by tests/release/test_registry.py.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" registry tag'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry tag'
 ...

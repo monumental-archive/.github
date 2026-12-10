@@ -6,4 +6,4 @@ files=() && org_tracked_read files ':!vendor/**' '*.py' '*.pyi' '*.rs' '*.go' \
   echo "lint:coverage-exclusions: no Python, Rust, Go, TypeScript or JavaScript tracked, skipped"
   exit 0
 }
-printf '%s\0' "${files[@]}" | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-exclusions
+printf '%s\0' "${files[@]}" | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-exclusions

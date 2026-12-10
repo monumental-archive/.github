@@ -392,7 +392,7 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
                 "failed attempt other than run logs, which expire at 90 days.",
                 f"  REPO={owner}/<repo> TAG=<vX.Y.Z> KIND=burn \\",
                 "    RUN_URL=<the run that burned it> \\",
-                '    "${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" record-draft',
+                '    "${ORG_PYTHON}" -I "${ORG_CANON_DIR}" record-draft',
             ],
         )
     if None in listings.values() or unexplained:

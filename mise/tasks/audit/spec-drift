@@ -4,4 +4,4 @@ org_tracked_has security/identity.toml || {
   echo "audit:spec-drift: no tracked security/identity.toml, not the canon, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" spec-drift
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" spec-drift

@@ -4,4 +4,4 @@ org_tracked_has fuzz/Cargo.toml || {
   echo "lint:fuzz-build: no fuzz/, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" fuzz-corpus
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" fuzz-corpus

@@ -1335,7 +1335,7 @@ def test_each_record_reaches_the_job_whose_step_ran_it(
     stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A's record in A's issue only; verdict by its command; the rest in all."""
-    verdict = '"${ORG_PYTHON}" -I belt verdict --report r.json'
+    verdict = '"${ORG_PYTHON}" -I . verdict --report r.json'
     stubbed.jobs([
         job(1, "a", "failure"),
         job(2, "b", "failure"),

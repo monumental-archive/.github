@@ -12,7 +12,7 @@ image's own start.
 The database lives only for the length of the suite, so the reading is
 taken inside it: the repository's test teardown runs
 
-    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" \
+    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" \
         plpgsql-coverage collect <conninfo>
 
 before it stops the database, when ORG_PLPGSQL_COVERAGE names the

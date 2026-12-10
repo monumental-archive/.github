@@ -143,7 +143,7 @@ def test_the_shipped_step_calls_the_helper(job: str, mode: str) -> None:
         if "derive-release" in str(s.get("run"))
     ]
     assert runs == [
-        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" derive-release {mode}'
+        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" derive-release {mode}'
     ]
 
 

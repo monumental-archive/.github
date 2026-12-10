@@ -44,7 +44,7 @@ def test_the_workflow_runs_the_plan() -> None:
     """ci.yml's gate matrix is the plan job's output, nothing else."""
     text = CI.read_text()
     assert "      matrix: ${{ fromJSON(needs.plan.outputs.legs) }}\n" in text
-    assert 'belt" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
+    assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
 
 
 COSTS = gate_shard.Costs(
@@ -76,13 +76,13 @@ THREE = """
 depends = ["test:py", "test:ts", { task = "test:rs", optional = true }]
 
 [tasks."test:py"]
-run = "python3 -I belt measured pytest tests"
+run = "python3 -I . measured pytest tests"
 
 [tasks."test:ts"]
-run = "python3 -I belt measured pnpm exec vitest run"
+run = "python3 -I . measured pnpm exec vitest run"
 
 [tasks."test:rs"]
-run = "python3 -I belt measured cargo test --workspace"
+run = "python3 -I . measured cargo test --workspace"
 """
 
 
@@ -171,9 +171,7 @@ def plan_state(tmp_path: Path) -> Plan:
 
 def test_no_file_is_todays_matrix(plan_state: Plan) -> None:
     """One `test` run line, no file: lint shards, ci:test, ci:properties."""
-    files = planted(
-        plan_state.tree, "mise.toml", "python3 -I belt measured pytest tests"
-    )
+    files = planted(plan_state.tree, "mise.toml", "python3 -I . measured pytest tests")
     want = [*LINT_ROWS, ("test", "ci:test", 1, 1), PROPERTIES_ROW]
     assert want == legs(gate_shard.plan(COSTS, files, plan_state.tree))
 
@@ -572,7 +570,7 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" measured pytest tests'
+                ' "${ORG_CANON_DIR:?}" measured pytest tests'
             ),
             "pytest",
         ),
@@ -580,7 +578,7 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" python-properties gate'
+                ' "${ORG_CANON_DIR:?}" python-properties gate'
             ),
             "python-properties",
         ),
@@ -588,7 +586,7 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" typescript-properties gate'
+                ' "${ORG_CANON_DIR:?}" typescript-properties gate'
             ),
             "typescript-properties",
         ),
@@ -596,21 +594,21 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" measured pnpm exec vitest run'
+                ' "${ORG_CANON_DIR:?}" measured pnpm exec vitest run'
             ),
             "vitest",
         ),
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" measured cargo nextest run --workspace'
+                ' "${ORG_CANON_DIR:?}" measured cargo nextest run --workspace'
             ),
             "nextest",
         ),
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" measured go test ./...'
+                ' "${ORG_CANON_DIR:?}" measured go test ./...'
             ),
             "go test",
         ),
@@ -618,7 +616,7 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" measured cargo test'
+                ' "${ORG_CANON_DIR:?}" measured cargo test'
             ),
             None,
         ),
@@ -1141,11 +1139,11 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
 
 OWN_RUN = """
 [tasks.test]
-run = "python3 -I belt measured pytest tests"
+run = "python3 -I . measured pytest tests"
 depends = ["test:a"]
 
 [tasks."test:a"]
-run = "python3 -I belt measured pytest slow"
+run = "python3 -I . measured pytest slow"
 
 [tasks.build]
 run = "echo build"

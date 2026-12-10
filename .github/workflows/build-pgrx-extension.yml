@@ -117,7 +117,7 @@ jobs:
         # One derivation and its tests (#1385), against the mapping that
         # travels at this workflow's SHA.
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" matrix pgrx-extension \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix pgrx-extension \
             .org-canon/docker/pgrx-base-images.toml -- \
             "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
     outputs:
@@ -167,7 +167,7 @@ jobs:
         # pin, one installer, the bytes every other class takes (#2710).
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the pgrx-extension class" \
             cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned cargo-auditable
@@ -231,7 +231,7 @@ jobs:
         # inside the container. A list of rust versions yields the
         # first, the one mise puts on PATH (.github#445).
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins env \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins env \
             --input-of "the pgrx-extension class" \
             RUST_VERSION=rust PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"
       - name: Refuse a tag whose version disagrees with the manifests
@@ -248,7 +248,7 @@ jobs:
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" previous-release guard \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" previous-release guard \
             --repo "${GITHUB_REPOSITORY}" --version "${UNTRUSTED_VERSION}" \
             --crate-dir "${UNTRUSTED_CRATE_DIR}"
       - name: Build, test and package inside the target Postgres
@@ -357,7 +357,7 @@ jobs:
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           PLAN_DOC_PREFIX: sbom-pgrx-
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" inventory-plan -- "${UNTRUSTED_CRATE_DIR}" "${PG}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" inventory-plan -- "${UNTRUSTED_CRATE_DIR}" "${PG}"
       - name: Stage the plan under its artifact's name
         # The artifact carries its own name (#2178): publish.yml merges
         # every sbom-plan-* flat and reads sbom-plan-*/plan.json, so the

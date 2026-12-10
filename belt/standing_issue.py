@@ -155,10 +155,11 @@ TASK_PREFIX = re.compile(r"^\[([^\]\s]+)\] ")
 # A script a failing step's name runs: a record written outside mise
 # carries its file name as its task (#1890 item 1).
 SCRIPT = re.compile(r"([^\s/\"';&|()]+\.(?:py|sh))(?=$|[\s\"';&|)])")
-# A belt command a failing step's name runs (#2177): the launcher names
-# the finding writer's task after the command.
+# A belt command a failing step's name runs (#2177, #2743): `-I`, the
+# tree, then the command; the launcher names the finding writer's task
+# after the command.
 LAUNCHED = re.compile(
-    r"(?:^|[\s/\"'])belt[\"']?\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?=$|[\s\"';&|)])"
+    r"-I\s+(?:\"[^\"]*\"|[^\s\"-]\S*)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?=$|[\s\"';&|)])"
 )
 # One final ` (…)` of a listed job name: a matrix leg's values (#1966).
 LEG = re.compile(r" \([^()]*\)$")

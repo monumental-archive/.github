@@ -3443,7 +3443,7 @@ mutmut judges it.
 (#2177, overruling the "stdlib only (#364)" rule, which cited a bash
 standup that never weighed a Python test framework). The belt's Python
 is one package, `belt/`, run one way,
-`"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" <command>`
+`"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`
 (#2189), every command's arguments read by
 argparse. Its tests are one root, `tests/`, run in process by pytest
 under the belt's `mise/pytest.toml` (`-c`, maximum strictness, every

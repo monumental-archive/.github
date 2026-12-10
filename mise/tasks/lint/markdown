@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections markdown
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections markdown
 if [[ -n ${files[0]+set} ]]; then
   printf '%s\0' "${files[@]}" | xargs -0 rumdl check --config "${ORG_BELT_DIR:?}/rumdl.toml" || {
     org_finding "" "findings above — run fix:markdown for the fixable ones; the rest by hand"

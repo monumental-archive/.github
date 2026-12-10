@@ -252,7 +252,7 @@ echo "TN:" > "${dir}/lcov.info"
 # A vitest tree's test command, through `measured` (#2105).
 MEASURED_VITEST = (
     '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}/belt" measured node_modules/.bin/vitest run'
+    ' "${ORG_CANON_DIR:?}" measured node_modules/.bin/vitest run'
 )
 
 # Lockfile entries, in pnpm's form, by what the row plants.
@@ -728,7 +728,7 @@ def test_python_run_outside_measured_reports_no_figure(
     assert (
         "coverage:check: python: the test run measured no Python — its test"
         ' command runs\n  pytest through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured (#1667,'
+        ' "${ORG_CANON_DIR:?}" measured (#1667,'
         " #2177): `measured pytest …` or\n  `measured python3 -m pytest …`;"
         " any other Python command is not measured,\n  or no suite ran under"
         " mise\n"
@@ -802,7 +802,7 @@ def test_python_without_a_test_task_is_red_by_name(
     needs = (
         "  the python leg needs tracked *.py and a `test` task whose test"
         ' command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured; or record the'
+        ' "${ORG_CANON_DIR:?}" measured; or record the'
         " leg's removal on purpose: `# dropped: LEG <reason>` in"
         " .coverage-floor\n"
     )
@@ -1295,7 +1295,7 @@ def run_python_leg(
             [
                 environ["ORG_PYTHON"],
                 "-I",
-                str(support.CANON / "belt"),
+                str(support.CANON),
                 "measured",
                 *test_run.split(),
             ],
@@ -1386,7 +1386,7 @@ def test_a_run_with_no_counters_is_refused_by_name(
     assert (
         "coverage:check: the test task ran no measured Go — its test command"
         ' runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured (#1651), or no suite ran'
+        ' "${ORG_CANON_DIR:?}" measured (#1651), or no suite ran'
         " under mise\n"
     ) in done.stderr
     assert "go leg holds" not in done.stdout

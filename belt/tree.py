@@ -5,18 +5,17 @@ configs, tables) stay where the belt delivers them, named here once
 from this file's place in the tree, and no other module reads its own
 `__file__` to find it:
 
-- PACKAGE: the directory the package is;
-- ROOT: the tree the package sits in, the canon checkout;
-- MISE: the belt's directory. The package is started as
-  `"${ORG_CANON_DIR:?}/belt"`, and ORG_CANON_DIR is the tree whose
-  `mise/` is the belt in play, so this is that belt: no module reads
-  it, or ROOT, from the environment (#2638);
+- ROOT: the tree the package sits in, the canon checkout. The belt is
+  started as the tree, `-I "${ORG_CANON_DIR:?}"` (#2743), and a belt
+  command that starts another starts it the same way, from ROOT;
+- MISE: the belt's directory. ORG_CANON_DIR is the tree whose `mise/`
+  is the belt in play, so this is that belt: no module reads it, or
+  ROOT, from the environment (#2638);
 - RELEASE: the release scripts.
 """
 
 from pathlib import Path
 
-PACKAGE = Path(__file__).resolve().parent
-ROOT = PACKAGE.parent
+ROOT = Path(__file__).resolve().parent.parent
 MISE = ROOT / "mise"
 RELEASE = ROOT / "release"

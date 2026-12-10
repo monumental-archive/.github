@@ -147,7 +147,7 @@ def test_ci_reaches_no_audit_task() -> None:
 def test_ci_runs_no_mutation_leg() -> None:
     """No task the gate reaches names a leg, `belt mutants` or cargo-mutants."""
     defined = tasks()
-    leg = re.compile(r'mutants-[a-z]+\.sh|cargo[ -]mutants|/belt"? mutants\b')
+    leg = re.compile(r"mutants-[a-z]+\.sh|cargo[ -]mutants|-I \S+ mutants\b")
     hits = sorted(
         name for name in closure("ci", defined) if leg.search(shell(defined[name]))
     )
@@ -379,7 +379,7 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
     summaries = '"${SUMMARIES}"'
-    assert f"belt\" mutation-totals {summaries} {lang}'\n" in own
+    assert f"ORG_CANON_DIR:?}}\" mutation-totals {summaries} {lang}'\n" in own
 
 
 def test_every_leg_is_one_name_of_the_task() -> None:
@@ -423,7 +423,7 @@ FLOOR = (
 )
 SUITE_COMMAND = "pytest -q -p no:cacheprovider -n 2 tests"
 # The one way a test task starts `measured` (#2191).
-MEASURED = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured'
+MEASURED = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured'
 
 
 # How every task file opens (#2189).
@@ -595,7 +595,7 @@ def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None
                 " run measured none\n"
                 "  the python leg needs tracked *.py and a `test` task whose"
                 ' test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" measured; or'
+                ' "${ORG_CANON_DIR:?}" measured; or'
                 " record the leg's removal on purpose:"
                 f" `# dropped: {leg} <reason>` in .coverage-floor\n"
             ) in done.stderr
@@ -610,7 +610,7 @@ def test_measured_reaches_a_file_task(env: support.Env) -> None:
         probe = tasks_dir / "probe"
         probe.write_text(
             '#!/bin/sh\nPYTHONPATH=src "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-            ' "${ORG_CANON_DIR:?}/belt" measured python3 -m pytest -q'
+            ' "${ORG_CANON_DIR:?}" measured python3 -m pytest -q'
             ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
         )
         probe.chmod(0o755)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
+workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections workflows
 printf '%s\0' ${workflows[@]+"${workflows[@]}"} \
-  | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" lock-platforms
+  | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" lock-platforms

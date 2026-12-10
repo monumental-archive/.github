@@ -3,7 +3,7 @@ set -euo pipefail
 # The suite runs through the belt's `measured` (#1667): with a
 # `.coverage-floor`, coverage is measured in this one run and
 # coverage:check reads it; without one the command runs unchanged.
-# e.g. "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured pytest (Python is measured in a
+# e.g. "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured pytest (Python is measured in a
 # pytest run, #2177)
 echo "TODO: this repo has no tests yet"
 exit 1

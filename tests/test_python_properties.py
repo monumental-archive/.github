@@ -41,6 +41,7 @@ from belt import (
 )
 from belt.testing import property_runner
 from belt.testing.typed_pytest import fixture
+from belt.tree import ROOT
 from tests import support
 
 # The processes the run fans out over when it is handed four files.
@@ -825,7 +826,7 @@ def test_the_runner_starts_on_the_environment_with_every_property_file(
     assert done.checks == [GATE]
     assert done.started == [
         "-I",
-        str(python_properties.BELT),
+        str(ROOT),
         "property-runner",
         "gate",
         "pkg/deep/prop_b.py",

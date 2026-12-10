@@ -46,7 +46,7 @@ runs:
         cache: false
         install: false
     # Every step that starts the belt starts it as
-    # `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" <command>`: the
+    # `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" <command>`: the
     # belt's pinned, locked Python, never the runner's python3. PATH is
     # left alone, so the caller's own code sees the interpreter it saw
     # before.

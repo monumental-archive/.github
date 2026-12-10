@@ -6,4 +6,4 @@ org_tracked_has .bestpractices.json || {
 }
 top=$(git rev-parse --show-toplevel)
 readme=() && org_tracked_read readme ':(icase)readme' ':(icase)readme.md' ':(icase)readme.markdown'
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" bestpractices-drift .bestpractices.json "${GITHUB_REPOSITORY:-${top##*/}}" "${readme[0]:-}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" bestpractices-drift .bestpractices.json "${GITHUB_REPOSITORY:-${top##*/}}" "${readme[0]:-}"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" canon-assert \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
   --needs slsa/assert-policy.json --needs slsa/verify-policy.json evidence -- \
   --policy slsa/assert-policy.json \
   --depth full \

@@ -45,7 +45,7 @@ LABEL = "coverage:adopt"
 NO_TEST = "no test task — adoption measures the repository's own test run;"
 REMEDY = (
     'define one whose test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}"'
-    ' -I "${ORG_CANON_DIR:?}/belt" measured'
+    ' -I "${ORG_CANON_DIR:?}" measured'
 )
 NOTHING = (
     f"{LABEL}: no measurable language (go.mod, Cargo.toml, tracked *.py with a"

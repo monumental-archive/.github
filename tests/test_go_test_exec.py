@@ -38,7 +38,7 @@ NOT_FOUND = 127
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
 # The belt's Python running the belt, as go's `-exec` starts it.
-LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "go-test-exec"]
+LAUNCHER = [sys.executable, "-I", str(support.CANON), "go-test-exec"]
 
 
 class ExecdError(Exception):

@@ -65,7 +65,7 @@ CALLERS = (
     WORKFLOWS / "self-dependencies.yml",
     support.CANON / "workflow-templates" / "dependencies.yml",
 )
-LAUNCH = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-mise-lock '
+LAUNCH = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock '
 STAGED_IF = "${{ steps.staged.outputs.staged == 'true' }}"
 
 

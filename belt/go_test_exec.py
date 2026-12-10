@@ -1,6 +1,6 @@
 """The program `go` runs each binary through under a measured run (#1651).
 
-`measured` appends `-exec=<the belt's Python> -I <belt> go-test-exec` to
+`measured` appends `-exec=<the belt's Python> -I <tree> go-test-exec` to
 GOFLAGS, beside `-cover -coverpkg=./... -covermode=atomic`, and names the
 run's directory as GOCOVERDIR. `go test` then starts every test binary as
 

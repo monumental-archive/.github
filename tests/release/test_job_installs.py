@@ -448,7 +448,11 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
         (pins,) = [
             s for s in workflow_yaml.steps(job) if field(s, "id") == ref.group(1)
         ]
-        call = field(pins, "run").replace("\\\n", " ").split('belt" caller-pins', 1)[1]
+        call = (
+            field(pins, "run")
+            .replace("\\\n", " ")
+            .split('ORG_CANON_DIR:?}" caller-pins', 1)[1]
+        )
         words = shlex.split(call.split(">", 1)[0])
         it = iter(words[1:])
         for word in it:
@@ -1080,7 +1084,7 @@ def test_a_tool_named_only_in_caller_pins_env_is_not_a_call(
         {
             "name": "Planted",
             "run": (
-                '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins env \\\n'
+                '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins env \\\n'
                 '  --input-of "x" PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"\n'
             ),
         },
@@ -1264,7 +1268,7 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     job = load("release.yml")["release-pr"]
     floor = step(job, "Re-derive the coverage floor")
     assert floor["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-coverage-floor'
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-coverage-floor'
     )
     assert table(floor, "env")["GH_TOKEN"] == JOBS_OWN
     assert table(job, "permissions").get("actions") == "read"
@@ -1596,7 +1600,7 @@ def planted_uninstalled(
             load("attach-release.yml")["attach"],
             {
                 "name": "Planted",
-                "run": '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" planted-call',
+                "run": '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" planted-call',
             },
         )
         monkeypatch.setattr(f"{__name__}.CANON", root)
@@ -1958,7 +1962,7 @@ def test_the_pgrx_build_calls_the_reader() -> None:
 # python3 is pinned by nothing, and on 2026-11-18 it refused the belt's
 # own 3.14 spelling in the registry helper and broke every image publish
 # in the org. So a `run:` step starts a belt command one way only,
-# `"${ORG_PYTHON}" -I <canon>/belt <command>` (#2177), any other tracked
+# `"${ORG_PYTHON}" -I <canon> <command>` (#2177), any other tracked
 # helper as `"${ORG_PYTHON}" <helper.py>`, and the job has run the canon
 # action, which installs that interpreter and exports it, before any
 # step uses the name.
@@ -1966,8 +1970,6 @@ ACTIONS = CANON / ".github" / "actions"
 ORG_PYTHON_START = re.compile(r'"\$\{ORG_PYTHON\}"\s+$')
 INTERPRETER = re.compile(r"(?<![\w./$-])(python[\d.]*)\s+$")
 COMMAND_POSITION = re.compile(r"(?:^|[;&|(]|\$\()\s*$")
-# The launcher's directory, then the command: `-I` comes before both.
-LAUNCH = re.compile(r"-I\s+\S*belt[\"']?\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b")
 
 
 def tracked_helpers() -> set[str]:
@@ -2013,7 +2015,7 @@ def started_how(before: str) -> str | None:
 def line_starts(line: str, tracked: set[str]) -> list[tuple[str, str]]:
     """Find each tracked helper one line starts other than under ORG_PYTHON.
 
-    A launcher start is the launcher's directory after `-I`, held to the
+    A launcher start is the tree after `-I`, held to the
     interpreter before it. A helper path is a start where it stands in a
     command's place (a line's first word, or after `;`, `|`, `&`, `(`
     or `$(`), or after an interpreter's name. Anywhere else it is an
@@ -2024,7 +2026,7 @@ def line_starts(line: str, tracked: set[str]) -> list[tuple[str, str]]:
 
     """
     found: list[tuple[str, str]] = []
-    for launch in LAUNCH.finditer(line):
+    for launch in support.LAUNCHED.finditer(line):
         command = typed_std.group(launch, 1) or ""
         if f"{command.replace('-', '_')}.py" not in tracked:
             continue
@@ -2152,7 +2154,7 @@ def test_the_runners_python3_is_named(env: support.Env) -> None:
     text = PLANTED_JOB + (
         "      - name: Push the image\n"
         "        run: |\n"
-        '          python3 -I "${ORG_CANON_DIR:?}/belt" registry push'
+        '          python3 -I "${ORG_CANON_DIR:?}" registry push'
         ' --image "${IMAGE}"\n'
     )
     assert strings(
@@ -2234,9 +2236,9 @@ def test_an_argument_an_untracked_file_and_inline_code_are_not_starts(
         "          git ls-files '*.py' | wc -l\n"
         "          ./caller-build.py --release\n"
         "          python3 -c 'print(1)'\n"
-        '          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-tools'
+        '          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-tools'
         " --helper registry.py\n"
-        '          # python3 -I "${ORG_CANON_DIR:?}/belt" registry tag\n'
+        '          # python3 -I "${ORG_CANON_DIR:?}" registry tag\n'
     )
     assert strings() == interpreter_findings(
         {".github/workflows/x.yml": text}, {"registry.py", "gate_tools.py"}, env=env
@@ -2599,7 +2601,7 @@ def test_the_badge_job_downloads_beside_the_checkout() -> None:
 # runs on the first. A split leg is a row per task and shard (#2160).
 GATE_LEGS = ("lint", "test", "properties")
 RUN_LEG = (
-    '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard run'
+    '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run'
     ' "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
 )
 # The row's name is the plan's (#2160): its leg, task and shard.

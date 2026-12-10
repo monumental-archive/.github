@@ -136,7 +136,7 @@ def test_the_shipped_step_calls_the_command() -> None:
         for s in workflow_yaml.steps(job)
         if s.get("name") == "Inventory each pushed digest from the registry"
     ]
-    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" {COMMAND}' == step["run"]
+    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" {COMMAND}' == step["run"]
 
 
 def test_both_arches_are_inventoried_and_judged(

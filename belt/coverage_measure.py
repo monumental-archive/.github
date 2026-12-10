@@ -151,7 +151,7 @@ JS_FILES = (
 # The second line of every refusal of a measurement that read nothing.
 READS_NOTHING = "measurement that reads nothing must not become a floor"
 NO_TEST = "no suite ran under mise"
-MEASURED_START = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+MEASURED_START = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
 LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 # What --ignore-filename-regex reads specially: cargo-llvm-cov reads it in
 # Rust's regex syntax, and each is escaped to match itself.

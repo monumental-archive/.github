@@ -71,7 +71,7 @@ jobs:
 
       - name: Decide which jobs apply
         id: applies
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" audit-legs repo-dependencies >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-dependencies >> "${GITHUB_OUTPUT}"'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -410,13 +410,13 @@ jobs:
         env:
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           KEY_PASSED: ${{ secrets.app-private-key != '' }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-mise-lock staged'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock staged'
 
       - name: Refuse any entry that is no mise.lock
         if: ${{ steps.staged.outputs.staged == 'true' }}
         env:
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-mise-lock check'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock check'
 
       # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
       # two grants. With no owner or repositories named, the token is
@@ -438,7 +438,7 @@ jobs:
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-mise-lock propose'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock propose'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

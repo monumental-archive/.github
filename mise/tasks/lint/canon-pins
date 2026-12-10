@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
-canon_repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
+canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" identity owner)
+canon_repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" identity repo)
 yml=() && org_tracked_read yml ':!vendor/**' "*.yml" "*.yaml"
 hooks=() && org_tracked_read hooks ':!vendor/**' "lefthook.yml" "*/lefthook.yml"
 presets=() && org_tracked_read presets ':!vendor/**' "renovate.json" "*/renovate.json" ".github/renovate.json"
-workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
+workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections workflows
 # The four surfaces, the skip and the message: belt/canon_pins.py (#1911).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" canon-pins "${canon_owner}/${canon_repo}" \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-pins "${canon_owner}/${canon_repo}" \
   --yaml ${yml[@]+"${yml[@]}"} --lefthook ${hooks[@]+"${hooks[@]}"} \
   --renovate ${presets[@]+"${presets[@]}"} --workflows ${workflows[@]+"${workflows[@]}"}

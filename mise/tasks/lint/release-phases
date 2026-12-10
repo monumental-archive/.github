@@ -7,4 +7,4 @@ files=() && org_tracked_read files .github/workflows/publish.yml .github/workflo
 }
 # The barrier's rules are belt/release_phases.py (#2191): it reads each
 # orchestrator through yq and skips one that declares no workflow_call.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" release-phases "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" release-phases "${files[@]}"

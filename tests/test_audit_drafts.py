@@ -257,7 +257,7 @@ def test_an_old_draft_with_no_record_is_reported_never_deleted(walk: Walk) -> No
         "  failed attempt other than run logs, which expire at 90 days.\n"
         f"    REPO={OWNER}/<repo> TAG=<vX.Y.Z> KIND=burn \\\n"
         "      RUN_URL=<the run that burned it> \\\n"
-        '      "${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" record-draft\n'
+        '      "${ORG_PYTHON}" -I "${ORG_CANON_DIR}" record-draft\n'
     )
     assert "\\n" not in err
 

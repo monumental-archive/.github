@@ -350,12 +350,12 @@ red on any identifier a `REUSE.toml` names without its
 ### Coverage comes from the one test run
 
 The suite runs once per gate, and coverage is measured in that run
-(#1667). A repository's `test` task runs its test command through the
-belt's `measured`:
+(#1667). A repository's `test` task (its file, `mise-tasks/test`) runs
+its test command through the belt's `measured`, the belt started as the
+tree it is delivered in (#2743):
 
-```toml
-[tasks.test]
-run = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured pytest'
+```bash
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured pytest
 ```
 
 With a `.coverage-floor` in the tree, `measured` adds the measurement
@@ -371,7 +371,7 @@ is red by name.
 A Go suite runs the same way, with the repository's own flags:
 
 ```bash
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured go test -race ./...
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured go test -race ./...
 ```
 
 Every `go test` the command starts is measured (#1651), so the

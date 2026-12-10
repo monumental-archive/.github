@@ -47,8 +47,9 @@ shared lives here and nowhere else. Five layers:
    `rumdl.toml`, `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`,
    `shellcheckrc` —
    plus the shell helpers tasks call. The belt's Python is one package,
-   `belt/` at the tree root, run one way,
-   `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"
+   `belt/` at the tree root, run one way, the tree itself the
+   application (its top-level `__main__.py`, #2743),
+   `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
    <command>` (#2189), and tested in process by pytest under `tests/`
    (#2177). Those configs are DELIVERED, never
    copied: `ORG_BELT_DIR` is stated by whatever put the belt in place

@@ -2202,7 +2202,7 @@ def test_a_run_after_a_continuation_is_named_on_its_own_line() -> None:
 # #394's old line put back.
 BADGES = support.task_file("lint:badges")
 BADGES_NOW = (
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" badges lint\n'
+    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" badges lint\n'
 )
 BADGES_OLD = "mise run fix:badges > /dev/null\n"
 

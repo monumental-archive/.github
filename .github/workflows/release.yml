@@ -137,7 +137,7 @@ jobs:
           git config user.email "tag-mint[bot]@users.noreply.github.com"
           git remote set-url origin \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" tag-release
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" tag-release
   release-pr:
     name: Maintain the Release PR
     # The release-published leg closes seam 5 of #358: this job runs on
@@ -207,7 +207,7 @@ jobs:
         # No token: `belt prepare-release` derives the plan from the local
         # history and writes the tree it names, reaching no forge.
         id: prepare
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" prepare-release'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" prepare-release'
 
       - name: Derive and prove pgrx upgrade scripts
         # Upgrade SQL is a build product, never authored (#132): derived
@@ -227,7 +227,7 @@ jobs:
           VERSION: ${{ steps.prepare.outputs.version }}
           PREV_MANIFEST: ${{ steps.prepare.outputs.current }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" generate-pgrx-upgrade \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" generate-pgrx-upgrade \
             --repo "${GITHUB_REPOSITORY}" --version "${VERSION}" \
             --prev-manifest "${PREV_MANIFEST}"
 
@@ -252,7 +252,7 @@ jobs:
           # Read-only: this repository's artifact listing, one run, and
           # one artifact download (`actions: read` above).
           GH_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-coverage-floor'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-coverage-floor'
 
       - name: Mint the Release-PR token
         # Minted on both paths. A range of nothing but chore/ci/docs
@@ -283,7 +283,7 @@ jobs:
           # measurement of the tree the plan describes. Everything else
           # the commit carries is the plan's own file list (stele#155).
           EXTRA_FILES: ${{ steps.upgrade.outputs.files }} ${{ steps.floor.outputs.files }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" release-pr open'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-pr open'
 
       - name: Close a Release PR left with nothing to release
         # Merging a Release PR is the commitment point, and its title
@@ -297,5 +297,5 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           RELEASE_BRANCH: ${{ steps.prepare.outputs.branch }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" release-pr close'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-pr close'
 ...

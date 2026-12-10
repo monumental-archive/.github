@@ -2,7 +2,7 @@
 set -euo pipefail
 # The action lints' one selection (#1448): an action's run: blocks are
 # read wherever its action.yml lives, not only under .github/actions/.
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections actions
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections actions
 [[ -n ${files[0]+set} ]] || {
   echo "lint:shell-embedded: no workflows or actions, skipped"
   exit 0
@@ -11,4 +11,4 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
 # mise/ then .org-canon/ and SKIP CLEAN when it found neither — so a
 # consumer running the gate locally checked no embedded shell at all and
 # said nothing. ORG_BELT_DIR resolves in both worlds (#445).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" embedded-shell "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" embedded-shell "${files[@]}"

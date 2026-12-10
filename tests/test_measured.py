@@ -50,7 +50,7 @@ NOT_EXECUTABLE = 126
 
 TASK = "test"
 # The belt's Python running the belt: the one way a task starts it.
-LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "measured"]
+LAUNCHER = [sys.executable, "-I", str(support.CANON), "measured"]
 # The environment's interpreter the stand-in answers.
 VENV = "/venv/bin/python"
 # A test file in a repository that is not the canon, importing the
@@ -703,7 +703,7 @@ def go_cover() -> str:
         The flags.
 
     """
-    program = f"\"-exec='{sys.executable}' -I '{measured.BELT}' go-test-exec\""
+    program = f"\"-exec='{sys.executable}' -I '{ROOT}' go-test-exec\""
     return f"-cover -coverpkg=./... -covermode=atomic {program}"
 
 
@@ -847,7 +847,7 @@ def test_a_quote_in_the_program_is_refused(
     """GOFLAGS carries the program's words quoted, so not a quote in one."""
     row.plant(GO_TREE)
     row.in_run()
-    row.monkeypatch.setattr(measured, "BELT", Path(belt))
+    row.monkeypatch.setattr(measured, "ROOT", Path(belt))
     assert launcher.ended(lambda: measured.main(["go", "test"])) == 1
     assert capsys.readouterr().err == (
         f"{TASK}: '{belt}' holds a quote, which GOFLAGS cannot carry\n"

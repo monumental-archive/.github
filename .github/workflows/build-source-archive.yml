@@ -77,7 +77,7 @@ jobs:
         # than half the tracked files. belt/release/source_archive.py.
         env:
           VERSION: ${{ inputs.version }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" source-archive'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" source-archive'
       - name: Compute the subject manifest
         id: manifest
         run: |

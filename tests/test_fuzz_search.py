@@ -2833,7 +2833,7 @@ class Handover:
         page = tmp / "step-summary"
         command = decoded.as_str(step(KEPT)["run"], "run")
         assert command.strip() == (
-            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-fuzz-corpus handover'
+            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus handover'
         )
         for name, value in {
             "CANDIDATES": str(stage),
@@ -3010,7 +3010,7 @@ def test_propose_runs_only_the_canon_and_never_repository_code() -> None:
         run = decoded.as_str(s["run"], "run")
         assert re.search(r"\b(mise|cargo|go)\b", run) is None, run
         assert run.startswith(
-            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-fuzz-corpus '
+            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus '
         ), "a propose step runs the canon's belt command, nothing else"
     # The token is minted only after the paths are checked.
     names = [s.get("name") for s in steps]
@@ -3030,7 +3030,7 @@ def test_with_nothing_staged_there_is_no_mint_and_no_proposal() -> None:
     reader = names.index("Read whether any runner staged anything")
     assert (
         decoded.as_str(steps[reader]["run"], "run").strip()
-        == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-fuzz-corpus staged'
+        == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus staged'
     )
     assert steps[reader]["id"] == "staged"
     gated: list[str] = [

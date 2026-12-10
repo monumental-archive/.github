@@ -153,7 +153,7 @@ def plant() -> support.Plant:
 
 @fixture(scope="session")
 def belt(plant: support.Plant) -> support.Belt:
-    """Give a row the belt planter: the canon's `mise/` and `belt/` (#1714, #2177).
+    """Give a row the belt planter: `mise/`, `belt/`, `__main__.py` (#1714, #2743).
 
     Each file is a link to the real one, so a helper that gains an
     import, or a script that starts a new sibling, finds it with no
@@ -170,7 +170,7 @@ def belt(plant: support.Plant) -> support.Belt:
     """
 
     def planted(dest: Path | str, *, stubs: Mapping[str, str] | None = None) -> Path:
-        names = support.tracked(support.CANON, "mise/", "belt/")
+        names = support.tracked(support.CANON, "__main__.py", "mise/", "belt/")
         named = {
             (name if name.startswith("belt/") else f"mise/{name}"): text
             for name, text in (stubs or {}).items()
@@ -182,7 +182,7 @@ def belt(plant: support.Plant) -> support.Belt:
 
 @fixture(scope="session")
 def canon(plant: support.Plant) -> support.Canon:
-    """Give a row the canon planter: `mise/`, `belt/`, `release/` (#1714).
+    """Give a row the canon planter: the belt's tree and `release/` (#1714).
 
     `also` are pathspecs from the canon's top (an action directory,
     `security/identity.toml`), for a row that plants `.org-canon` or a
@@ -197,7 +197,9 @@ def canon(plant: support.Plant) -> support.Canon:
     def planted(
         dest: Path | str, *also: str, stubs: Mapping[str, str] | None = None
     ) -> Path:
-        names = support.tracked(support.CANON, "mise/", "belt/", "release/", *also)
+        names = support.tracked(
+            support.CANON, "__main__.py", "mise/", "belt/", "release/", *also
+        )
         return plant(Path(dest), names, stubs or {})
 
     return planted

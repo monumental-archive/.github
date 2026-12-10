@@ -6,5 +6,5 @@ files=() && org_tracked_read files ':!vendor/**' "*mise.toml" "*mise.*.toml" \
   echo "lint:task-shell: no mise config or task file tracked, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" embedded-shell \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" embedded-shell \
   --task-ceiling security/task-shell-debt.txt "${files[@]}"
