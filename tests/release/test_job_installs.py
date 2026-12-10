@@ -117,6 +117,10 @@ IN_SCOPE = [
     ("build-rust-binary.yml", "collect"),
     ("build-rust-crate.yml", "build"),
     ("build-wasm-npm.yml", "build"),
+    # The gate's release triage (#2727): the `sbom` job's two triage
+    # tasks, on a release commit in the merge queue, installed as that
+    # job installs them.
+    ("ci.yml", "release-triage"),
     ("continuous.yml", "commit-point"),
     ("continuous.yml", "facts"),
     ("continuous.yml", "sbom"),
@@ -154,7 +158,7 @@ WHOLE_CONFIG = {
 # The gate's jobs (ci.yml) that install a named list (#1408), and the one
 # that installs the whole config, with why. Every mise-action job in
 # ci.yml is one or the other.
-GATE_LISTS = [("ci.yml", "pgrx")]
+GATE_LISTS = [("ci.yml", "pgrx"), ("ci.yml", "release-triage")]
 GATE_WHOLE = {
     ("ci.yml", "coverage"): (
         "it runs coverage:check over a sharded test leg's data with the"
@@ -1406,23 +1410,33 @@ def test_every_named_list_job_turns_task_auto_install_off(
     assert strings() == task_auto_install(workflow, job_id, job)
 
 
-def test_a_job_without_the_setting_is_named() -> None:
-    """Planted: the SBOM job, which runs audit:deny, loses the line."""
-    job = load("publish.yml")["sbom"]
+# The jobs that run the release's dependency triage: after the tag, and
+# in the merge queue (#2727).
+TRIAGES = [("publish.yml", "sbom"), ("ci.yml", "release-triage")]
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), TRIAGES)
+def test_a_job_without_the_setting_is_named(workflow: str, job_id: str) -> None:
+    """Planted: a job that runs audit:deny loses the line."""
+    job = load(workflow)[job_id]
     decoded.as_object(job["env"], "env").pop(NO_TASK_INSTALL)
     assert strings(
-        "publish.yml sbom: installs a named list but leaves mise's task"
+        f"{workflow} {job_id}: installs a named list but leaves mise's task"
         ' auto-install on; set MISE_TASK_RUN_AUTO_INSTALL: "false" in'
         " the job's env (#1412)"
-    ) == task_auto_install("publish.yml", "sbom", job)
+    ) == task_auto_install(workflow, job_id, job)
 
 
-def test_a_tool_only_a_task_calls_must_be_listed(env: support.Env) -> None:
+@pytest.mark.parametrize(("workflow", "job_id"), TRIAGES)
+def test_a_tool_only_a_task_calls_must_be_listed(
+    workflow: str, job_id: str, env: support.Env
+) -> None:
     """Planted: cargo-deny is reached only through `mise run audit:deny`."""
-    job = planted_job("publish.yml", "sbom", " aqua:EmbarkStudios/cargo-deny")
+    job = planted_job(workflow, job_id, " aqua:EmbarkStudios/cargo-deny")
     assert strings(
-        "publish.yml sbom: calls aqua:EmbarkStudios/cargo-deny and does not install it"
-    ) == uninstalled("publish.yml", "sbom", job, env=env)
+        f"{workflow} {job_id}: calls aqua:EmbarkStudios/cargo-deny and does not"
+        " install it"
+    ) == uninstalled(workflow, job_id, job, env=env)
 
 
 # A Python helper is read through its syntax tree alone (#1903).

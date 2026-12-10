@@ -32,7 +32,10 @@ executable form:
    `lefthook run post-checkout`, run in that clone, is its remedy.
 
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes on
-   your machine, it passes in CI.
+   your machine, it passes in CI. One exception: on a release commit in
+   the merge queue the gate also triages the lock against the advisory
+   feed (#2727), a job of the workflow's that `ci` the task never
+   reaches.
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
@@ -392,7 +395,11 @@ workflow, apart from the audit, never on a pull request. Anything
 that is random (the random half of property testing), needs a
 second toolchain (Rust branch coverage) or re-runs the suite at
 several times its cost (Go condition coverage) runs on the Monday
-audit, never on a pull request.
+audit, never on a pull request. One exception reads the network, by
+name (#2727): a release commit in the merge queue is triaged against
+the advisory feed, because that merge is the release's commitment
+point. Every other commit, and every pull-request run, stays
+deterministic.
 
 ### Every defect issue carries the regression line
 

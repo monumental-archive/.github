@@ -142,6 +142,7 @@ jobs:
       split: ${{ steps.shards.outputs.split }}
       test-split: ${{ steps.shards.outputs.test-split }}
       shard-times: ${{ steps.shard-times.outputs.cache-matched-key }}
+      release: ${{ steps.release.outputs.release }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,6 +169,14 @@ jobs:
           # decoder to read: no shell takes them apart (#1880).
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor planned \
             --majors-json "${majors}"
+
+      # Whether the head is a release commit (#2727): the trailer
+      # lint:release-planned reads, read by the same helper. In a merge
+      # group it is the release commit as it will land, which the
+      # `release-triage` job below triages.
+      - name: Say whether the head is a release commit
+        id: release
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" release-planned planned >> "${GITHUB_OUTPUT}"'
 
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
@@ -1123,6 +1132,70 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # A RELEASE COMMIT IS TRIAGED BEFORE IT LANDS (#2727). The release's
+  # dependency triage ran only after the tag (publish.yml's `sbom` job,
+  # #211), so an advisory or a yank already true when the Release PR
+  # merged burned a version: edtf v2.0.2, a yanked serde, refused after
+  # its tag was minted. Merging the Release PR is the commitment point,
+  # and the merge group is the release commit as it will land, so the
+  # same two tasks run here, on a merge group whose head is a release
+  # commit, and nowhere else. It is the one exception to "the gate is
+  # deterministic" (CLAUDE.md): it reads the advisory feeds, and a feed
+  # that cannot be reached is red, and the Release PR is queued again.
+  # Red, the queue removes the Release PR: no release commit lands and
+  # no tag is minted. The publish-time triage stays the last word.
+  #
+  # It installs as the `sbom` job does, uncached, the list held to the
+  # tasks' calls by tests/release/test_job_installs.py. It mints
+  # nothing and holds only the job's read token; both tasks skip clean
+  # where no Cargo.lock or go.mod is tracked.
+  release-triage:
+    name: gate (release triage)
+    needs: plan
+    if: ${{ github.event_name == 'merge_group' && needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # The list is the whole install: no `mise run` installs the rest
+      # (#1412).
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Read the caller's pinned build inputs
+        # The caller's config decides the versions; the canon decides
+        # which tools (#1333). One reader, belt/release/caller_pins.py.
+        id: pins
+        run: |
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+            --input-of "the release triage in the merge queue" \
+            --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
+      - name: Install mise and the triage's tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.2
+          cache: false
+          install_args: >-
+            github:monumental-archive/stele aqua:EmbarkStudios/cargo-deny
+            ${{ steps.pins.outputs.install }}
+
+      - name: Triage the release commit's lock against the advisory feed
+        run: mise run audit:deny
+
+      - name: Triage the release commit's Go module graph against the advisory feed
+        run: mise run audit:go-vulns
+
   # THE REQUIRED CHECK. `ci / ci` is the one context the org ruleset
   # names, so it must be red unless every part of the gate was green.
   # `always()` is load-bearing: without it a failed `gate` SKIPS this
@@ -1135,28 +1208,35 @@ jobs:
       - gate
       - pgrx
       - coverage
+      - release-triage
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Every part of the gate passed
         env:
-          PLAN: ${{ needs.plan.result }}
-          GATE: ${{ needs.gate.result }}
-          PGRX: ${{ needs.pgrx.result }}
+          # One job per line, `name=result`, with `=false` appended where
+          # a skip is not a failure: the coverage job where no leg was
+          # split, the release triage where it is not due (#2727). A job
+          # added later is one line here and no shell.
+          RESULTS: |-
+            plan=${{ needs.plan.result }}
+            gate=${{ needs.gate.result }}
+            pgrx legs=${{ needs.pgrx.result }}
+            coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
+            release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
+              && needs.plan.outputs.release == 'true' }}
           MAJORS: ${{ needs.plan.outputs.majors }}
-          COVERAGE: ${{ needs.coverage.result }}
-          SPLIT: ${{ needs.plan.outputs.split }}
-        # Prints what the jobs above computed, one name/result pair at a
-        # time; the pgrx legs may be skipped only when none were planned,
-        # and the coverage job only when no leg was split.
+        # Reads what the jobs above computed, one job at a time: a job
+        # passes when it succeeded, or was skipped where its third field
+        # says a skip is not a failure; the pgrx legs may be skipped only
+        # when none were planned.
         # Every branch is a row in tests/test_gate_verdict.py (#1386).
         run: |
           set -euo pipefail
           status=0
-          for pair in "plan=${PLAN}" "gate=${GATE}" "pgrx legs=${PGRX}" "coverage=${COVERAGE}"; do
-            name=${pair%%=*} result=${pair#*=}
-            [[ ${result} != success && "${name} ${result} ${SPLIT}" != "coverage skipped false" ]] || continue
+          while IFS='=' read -r name result due; do
+            [[ ${result} != success && "${result} ${due}" != "skipped false" ]] || continue
             if [[ ${name} == "pgrx legs" && ${result} == skipped ]]; then
               [[ ${MAJORS} != "[]" ]] || continue
               # No canon tree in this job: one printf, whose format is a literal
@@ -1166,7 +1246,7 @@ jobs:
               printf '::error::a job the gate needs did not succeed\n  job %q: %q\n' "${name}" "${result}"
             fi
             status=1
-          done
+          done <<< "${RESULTS}"
           [[ ${status} -eq 0 ]] || exit 1
           printf 'ci: plan, gate and every pgrx leg (%q) passed\n' "${MAJORS}"
   # The badge feed, never the gate: uploads the coverage reports the

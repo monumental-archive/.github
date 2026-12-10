@@ -146,7 +146,11 @@ shared lives here and nowhere else. Five layers:
   accordingly.
 - **The gate is deterministic.** Nothing network-dependent (vulnerability
   feeds, link liveness, schema catalogs, zizmor online audits) belongs in
-  `ci` — those are `audit:*` tasks or the scheduled workflow.
+  `ci` — those are `audit:*` tasks or the scheduled workflow. One
+  exception, by name (#2727): a release commit in the merge queue is
+  triaged against the advisory feed, because that merge is the
+  release's commitment point. Every other commit, and every
+  pull-request run, stays deterministic.
 
 ## Conventions
 
@@ -217,7 +221,10 @@ where: CI runs the gate as three legs, `ci:lint`, `ci:test` and
 the repository's tasks and `shards.toml` say (#2160), and a pgrx
 extension's suite on one machine per Postgres major (#1148); locally
 `ci` runs the three legs together, ignoring the file, and the same
-script runs those majors side by side. Shared-workflow changes are
+script runs those majors side by side. One exception: the gate's
+release triage (#2727) is the workflow's, a job that runs `audit:deny`
+and `audit:go-vulns` on a release commit in the merge queue, and
+`ci` the task reaches no `audit:*` task. Shared-workflow changes are
 exercised by this repo's own `gate.yml` on every PR, and the release
 half by the canon releasing itself. That is the proof for most
 changes: no repository waits on a lab run to move its pin.
