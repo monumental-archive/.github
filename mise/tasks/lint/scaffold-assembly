@@ -6,4 +6,4 @@ stubs=() && org_tracked_read stubs "scaffold/"
   exit 0
 }
 # The assembly and the gate it runs there: belt/scaffold_assembly.py (#2191).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" scaffold-assembly
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" scaffold-assembly

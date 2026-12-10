@@ -1279,7 +1279,7 @@ def python_remedy(leg: str) -> str:
     return (
         "  the python leg needs tracked *.py and a `test` task whose test"
         ' command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured; or record'
+        ' "${ORG_CANON_DIR:?}" measured; or record'
         f" the leg's removal on purpose: `# dropped: {leg} <reason>` in"
         " .coverage-floor\n"
     )
@@ -1295,7 +1295,7 @@ def plpgsql_remedy(leg: str) -> str:
     return (
         "  the plpgsql leg needs a test command run through"
         ' "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured and its teardown to call'
+        ' "${ORG_CANON_DIR:?}" measured and its teardown to call'
         " belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set;"
         " or record the leg's removal on purpose:"
         f" `# dropped: {leg} <reason>` in .coverage-floor\n"

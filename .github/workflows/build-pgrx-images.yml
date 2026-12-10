@@ -122,7 +122,7 @@ jobs:
           UNTRUSTED_MAJORS: ${{ inputs.pg-majors }}
         # One derivation and its tests (#1385).
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" matrix pgrx-images -- "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix pgrx-images -- "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
   image:
     name: Assemble and prove the pg${{ matrix.pg }} artifact image
     needs: plan
@@ -173,7 +173,7 @@ jobs:
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" pgrx-images stage --pg "${PG}" \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pgrx-images stage --pg "${PG}" \
             --version "${UNTRUSTED_VERSION}" --crate-dir "${UNTRUSTED_CRATE_DIR}"
       - name: Resolve the image name
         id: name
@@ -204,7 +204,7 @@ jobs:
         # along in the record, applied only post-gate by tag-images.yml,
         # so the step that names the tag is the step that records it.
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" registry push --image "${IMAGE}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry push --image "${IMAGE}"
           --file .org-canon/docker/pgrx-artifact.Dockerfile --context .
           --digests /tmp/digests --pg "${PG}"
           --platform linux/amd64,linux/arm64
@@ -222,7 +222,7 @@ jobs:
         env:
           IMAGE: ${{ steps.name.outputs.image }}
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" pgrx-images prove
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pgrx-images prove
           --image "${IMAGE}" --record "/tmp/digests/pg${PG}.json"
           --pg "${PG}" --canon .org-canon
           --staged staged/amd64/image/share/extension

@@ -38,7 +38,7 @@ import subprocess
 from pathlib import PurePosixPath
 
 from belt import findings, hypothesis_imports, pytest_env, selections, tracked
-from belt.tree import PACKAGE
+from belt.tree import ROOT
 
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
 # git's default pathspec lets `*` cross a slash, so this lists every
@@ -51,9 +51,6 @@ EXEMPT = frozenset({
     "belt/testing/property_profiles.py",
     "belt/testing/typed_hypothesis.py",
 })
-# The launcher the runner is started through, on the venv's interpreter:
-# the package's own directory (belt/tree.py).
-BELT = PACKAGE
 RUNNER = "property-runner"
 REMEDY = (
     "property tests live in prop_*.py, so the ordinary suites run with"
@@ -128,5 +125,5 @@ def main(argv: list[str]) -> int:
             )
             return 1
     venv = pytest_env.python(label)
-    runner = [venv, "-I", str(BELT), RUNNER, args.profile, *files]
+    runner = [venv, "-I", str(ROOT), RUNNER, args.profile, *files]
     return subprocess.run(runner).returncode

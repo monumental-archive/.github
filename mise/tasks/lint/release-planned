@@ -9,4 +9,4 @@ grep -qE '^Planned-At:' <<< "${message}" || {
   exit 0
 }
 # The trailer's judgment is belt/release_planned.py (#2191).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" release-planned
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" release-planned

@@ -46,5 +46,5 @@ runs:
         if [[ -n ${FINDINGS} ]]; then
           args+=(--findings "${FINDINGS}")
         fi
-        "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" standing-issue "${args[@]}"
+        "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" standing-issue "${args[@]}"
 ...

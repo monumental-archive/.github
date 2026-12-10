@@ -174,7 +174,7 @@ ORG_BELT_REFUSED = '''{{ exec(command=`c='` ~ cwd | replace(from=`'`, to=`'"'"'`
 ORG_CANON_DIR = "{{ env.ORG_BELT_DIR | dirname }}"
 # THE BELT'S PYTHON, as an absolute path: every helper a belt script
 # starts runs as
-# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" <command>`
+# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`
 # (#1543, #2177, #2189), the same
 # interpreter CI's `$/.github/actions/canon` installs and exports under
 # this name. It is the belt's own `[tools]` pin, read from the belt's
@@ -708,7 +708,7 @@ description = "The gate's test leg: test, build, the coverage ratchet, test:pgrx
 dir = "{{cwd}}"
 depends = [
   # `test` once per gate, plainly (#1667). Its own test command runs
-  # through `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured`, which measures where the suite
+  # through `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured`, which measures where the suite
   # runs when the tree has a floor, so coverage:check below runs no
   # suite: it depends on this same `test`, which mise runs once in the
   # run, and reads what it measured after it ends. Both sit in this one

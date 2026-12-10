@@ -10,7 +10,8 @@ properties (belt/testing/property_runner.py).
   delivered (#2177), so pytest reads no other config file;
 - `--rootdir`: the working directory, the repository's top, so every
   test is named from there;
-- `-o pythonpath=`: the tree the belt package sits in, so a
+- `-o pythonpath=`: the tree the belt package sits in, the one the
+  belt is started as (`-I "${ORG_CANON_DIR:?}"`, #2743), so a
   repository's test file imports the belt's typed helpers with one line
   (`from belt.testing.typed_pytest import fixture`). pytest puts it at
   the HEAD of the path, which is why mutmut's run takes the config and

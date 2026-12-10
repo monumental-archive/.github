@@ -75,9 +75,10 @@ compiler; each typed here):
     belt_dir = belt(tmp / "tree", stubs={"mutants-go.sh": STUB})
     canon(work / ".org-canon")
 
-A belt is planted as the tree it is delivered in: `mise/` and the
-`belt/` package beside it (#2177), so a script that finds the package
-beside its own directory finds the planted one. `belt` returns the
+A belt is planted as the tree it is delivered in: `mise/`, the `belt/`
+package beside it (#2177) and the launcher at the top, `__main__.py`
+(#2743), so a task that starts the tree, or a script that finds the
+package beside its own directory, finds the planted one. `belt` returns the
 `mise/` directory, ORG_BELT_DIR; its parent is ORG_CANON_DIR. A stub
 named `belt/<module>.py` replaces a module of the planted package.
 
@@ -184,11 +185,13 @@ GIT_FATAL = 128  # git's, for a fatal error
 # it: a failed read is refused as `<this> <where> exited <status>`.
 METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 
-# A belt command as a call site names it (#2177): the launcher's
-# directory, then the command,
-# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"
-# testing-adoption`. The directory may be spelled any way that ends `/belt`.
-LAUNCHED = re.compile(r'/belt"?\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b')
+# A belt command as a call site names it (#2177, #2743): `-I`, the tree,
+# then the command,
+# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
+# testing-adoption`. The tree may be spelled any way, `.` or quoted.
+LAUNCHED = re.compile(
+    r'-I\s+(?:"[^"]*"|[^\s"-]\S*)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b'
+)
 
 
 def launched(text: str) -> list[str]:

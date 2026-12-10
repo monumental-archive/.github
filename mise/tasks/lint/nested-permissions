@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections workflows
 [[ -n ${files[0]+set} ]] || {
   echo "lint:nested-permissions: no workflows, skipped"
   exit 0
@@ -8,4 +8,4 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
 # Any file with a `uses:` job — reusable workflows AND caller stubs —
 # since the trap is the same in both; the logic is
 # belt/nested_permissions.py (#1911).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" nested-permissions "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" nested-permissions "${files[@]}"

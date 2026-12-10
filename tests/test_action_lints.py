@@ -688,7 +688,9 @@ def test_a_widened_live_setting_is_drift_by_name(
 def test_the_lint_and_the_audit_read_one_list(task: str) -> None:
     """Neither task file spells a pattern of its own."""
     text = support.task_file(task).read_text()
-    assert re.search(r'/belt" actions-allowed (lint|audit) --owner ', text)
+    assert re.search(
+        r'-I "\$\{ORG_CANON_DIR:\?\}" actions-allowed (lint|audit) --owner ', text
+    )
     assert "mise-action@" not in text
 
 

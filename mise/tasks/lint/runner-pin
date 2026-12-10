@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
-templates=() && org_nul_read templates "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections templates
+workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections workflows
+templates=() && org_nul_read templates "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections templates
 [[ -n ${workflows[0]+set} || -n ${templates[0]+set} ]] || {
   echo "lint:runner-pin: no workflows, skipped"
   exit 0
 }
 # The two checks and their message: belt/runner_pin.py (#1911).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" runner-pin \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" runner-pin \
   --workflows ${workflows[@]+"${workflows[@]}"} --templates ${templates[@]+"${templates[@]}"}

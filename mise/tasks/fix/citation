@@ -3,4 +3,4 @@ set -euo pipefail
 # The render is belt/citation.py, which lint:citation calls in process
 # rather than running this task: a nested `mise run` inside a task
 # races the parallel lint fan-out (#82, #764).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" citation
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" citation

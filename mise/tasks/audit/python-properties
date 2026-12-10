@@ -5,4 +5,4 @@ files=() && org_tracked_read files ':!vendor/**' '*prop_*.py'
   echo "audit:python-properties: no prop_*.py tracked, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" python-properties audit
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" python-properties audit

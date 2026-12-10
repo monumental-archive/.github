@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-locks=() && org_nul_read locks "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections mise-locks
+locks=() && org_nul_read locks "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections mise-locks
 [[ -n ${locks[0]+set} ]] || {
   echo "audit:lock-idempotent: no mise.lock tracked, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" lock-idempotent
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" lock-idempotent

@@ -5,4 +5,4 @@ locks=() && org_tracked_read locks pnpm-lock.yaml package-lock.json yarn.lock bu
   echo "lint:typescript-properties: no fast-check in a tracked lockfile, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" typescript-properties lint
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" typescript-properties lint

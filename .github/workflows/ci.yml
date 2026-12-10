@@ -157,7 +157,7 @@ jobs:
           set -euo pipefail
           # The canon's one writer of workflow commands (#1660).
           . .org-canon/mise/workflow-command.sh
-          majors=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" pgrx-plan)
+          majors=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pgrx-plan)
           echo "majors=${majors}" >> "${GITHUB_OUTPUT}"
           org_notice "pgrx legs planned: ${majors}"
           # Every leg the floor records has its owning job planned
@@ -166,7 +166,7 @@ jobs:
           # a recorded leg no job will measure is red here, by name. The
           # majors go as the plan wrote them, JSON for the helper's one
           # decoder to read: no shell takes them apart (#1880).
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor planned \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" coverage-floor planned \
             --majors-json "${majors}"
 
       # The gate's matrix, one row per runner (#2049, #2160): the lint
@@ -176,7 +176,7 @@ jobs:
       # how; a defect in the file is red here, by name.
       - name: Plan the gate's shards
         id: shards
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard plan >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"'
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push
@@ -290,7 +290,7 @@ jobs:
         if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
         env:
           ORG_QUEUE_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" queue-head'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" queue-head'
 
       # The Rust toolchains live INSIDE the directory the tool cache
       # below restores (#1165). mise installs rust through rustup, and
@@ -320,7 +320,7 @@ jobs:
       # it pins is ever disabled. Local runs are unchanged: nothing sets
       # it there.
       - name: Leave out the belt tools this tree does not need
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-tools disable'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-tools disable'
 
       # The tool cache's name (#1406): the key jdx/mise-action v5.2.7
       # rendered when it restored and saved this cache itself, reproduced
@@ -347,7 +347,7 @@ jobs:
         id: tool-key
         env:
           ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key tool mise-v2 .org-canon'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits caches exactly
@@ -487,7 +487,7 @@ jobs:
         if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
         env:
           ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
 
       # unattested-path: same standing as the Go caches above — this
       # gate signs and publishes nothing, cargo checks every registry
@@ -597,7 +597,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         # The composition, the title's own-reference refusal (#800) and
         # the CRLF body (#880): belt/squash_message.py (#1386).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" squash-message'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" squash-message'
       # (no blank line above: lint:shell-embedded captures trailing
       # blanks into the run: block and shfmt refuses them)
 
@@ -640,7 +640,7 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
@@ -814,7 +814,7 @@ jobs:
         env:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "every pgrx leg of the gate" \
             --major "postgresql-binaries=${ORG_PGRX_MAJOR}" \
             rust cargo-pgrx >> "${GITHUB_OUTPUT}"
@@ -834,7 +834,7 @@ jobs:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
           ORG_TOOL_INSTALL: jq aqua:taiki-e/cargo-llvm-cov ${{ steps.pins.outputs.install }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
             .org-canon --install "${ORG_TOOL_INSTALL}"
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the tool cache
@@ -880,7 +880,7 @@ jobs:
         id: rustc
         env:
           ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the cargo cache
@@ -996,13 +996,13 @@ jobs:
       # The gate job's tool selection and cache name, so this job
       # restores the entry the gate's test leg saved (#1406, #1410).
       - name: Leave out the belt tools this tree does not need
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-tools disable'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-tools disable'
 
       - name: Name the tool cache
         id: tool-key
         env:
           ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key tool mise-v2 .org-canon'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
 
       # unattested-path: the gate's tool cache, on the gate job's
       # standing (#1406): this job signs and publishes nothing, restores
@@ -1043,7 +1043,7 @@ jobs:
       - name: Every shard's share is its task's whole population
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard union "${REPORTS}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard union "${REPORTS}"'
 
       # unattested-path: the times, kept (#2664): on a push to the
       # default branch, this run's times laid over the newest entry, a
@@ -1065,7 +1065,7 @@ jobs:
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
           TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" shard-times merge "${REPORTS}" "${TIMES}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" shard-times merge "${REPORTS}" "${TIMES}"'
 
       # unattested-path: the write half of the restore above, on its
       # standing (#1406).
@@ -1091,7 +1091,7 @@ jobs:
         env:
           ROWS: ${{ runner.temp }}/coverage-rows
           RUN: ${{ runner.temp }}/coverage-run
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" coverage-merge "${ROWS}" "${RUN}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" coverage-merge "${ROWS}" "${RUN}"'
 
       - name: Judge the floor over every row
         if: ${{ needs.plan.outputs.test-split == 'true' }}

@@ -94,7 +94,7 @@ jobs:
         id: plan
         # One derivation and its tests: belt/release/matrix.py (#1385).
         run: |
-          "${ORG_PYTHON}" -I belt matrix base-images docker/pgrx-base-images.toml \
+          "${ORG_PYTHON}" -I . matrix base-images docker/pgrx-base-images.toml \
             >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).

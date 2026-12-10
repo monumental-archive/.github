@@ -501,11 +501,11 @@ ADAPTERS: tuple[tuple[str, Callable[[str], bool]], ...] = (
     ),
     (
         "python-properties",
-        lambda line: re.search(r'\bbelt"? python-properties\b', line) is not None,
+        lambda line: re.search(r"-I\s+\S+\s+python-properties\b", line) is not None,
     ),
     (
         "typescript-properties",
-        lambda line: re.search(r'/belt"\s+typescript-properties\b', line) is not None,
+        lambda line: re.search(r"-I\s+\S+\s+typescript-properties\b", line) is not None,
     ),
     (
         "vitest",

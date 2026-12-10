@@ -8,4 +8,4 @@ args=(--since "6 months ago" --recent "7 days ago")
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   args+=(--summary "${GITHUB_STEP_SUMMARY}")
 fi
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" regression-count "${args[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" regression-count "${args[@]}"

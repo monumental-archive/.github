@@ -202,7 +202,7 @@ NEEDS = {
     "python": (
         "the python leg needs tracked *.py and a `test` task whose test "
         'command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured'
+        ' "${ORG_CANON_DIR:?}" measured'
     ),
     "typescript": (
         "the typescript leg needs a root package.json whose lockfile pins "
@@ -211,7 +211,7 @@ NEEDS = {
     "plpgsql": (
         "the plpgsql leg needs a test command run through "
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured and its teardown to call '
+        ' "${ORG_CANON_DIR:?}" measured and its teardown to call '
         "belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set"
     ),
 }

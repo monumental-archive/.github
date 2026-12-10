@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-manifests=() && org_nul_read manifests "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections cargo-manifests
+manifests=() && org_nul_read manifests "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections cargo-manifests
 [[ -n ${manifests[0]+set} ]] || {
   echo "lint:workspace-inherit: no Cargo.toml tracked, skipped"
   exit 0
@@ -9,4 +9,4 @@ command -v cargo > /dev/null || {
   org_finding "" "Cargo.toml tracked but cargo missing — pin rust in mise.toml"
   exit 1
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" workspace-inherit
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" workspace-inherit

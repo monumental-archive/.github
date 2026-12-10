@@ -272,7 +272,7 @@ def test_a_go_and_rust_tree_measures_both_legs(
 NO_RUN = (
     "coverage:check: the test task ran no measured Rust — its test command"
     ' runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}/belt" measured (#1653), or no suite ran'
+    ' "${ORG_CANON_DIR:?}" measured (#1653), or no suite ran'
     " under mise\n"
 )
 
@@ -467,9 +467,7 @@ mkdir -p "${dir}"
 : > "${dir}/covmeta.stub"
 """
 
-MEASURED_START = (
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured'
-)
+MEASURED_START = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured'
 MEASURED = f"{MEASURED_START} go test -race ./..."
 
 
@@ -568,7 +566,7 @@ def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) 
         assert goflags.startswith(
             "-trimpath -cover -coverpkg=./... -covermode=atomic \"-exec='"
         ), goflags
-        assert goflags.endswith(f"' -I '{support.CANON / 'belt'}' go-test-exec\"\n")
+        assert goflags.endswith(f"' -I '{support.CANON}' go-test-exec\"\n")
         counters = list((Path(tmp) / "tmp").glob("org-coverage-*/go/covcounters.*"))
         assert len(counters) == 1, out
 
@@ -796,7 +794,7 @@ def test_a_test_command_outside_measured_is_red_naming_the_prefix(
         assert (
             "coverage:check: the test task ran no measured Rust — its test"
             ' command runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-            ' "${ORG_CANON_DIR:?}/belt" measured (#1653), or'
+            ' "${ORG_CANON_DIR:?}" measured (#1653), or'
             " no suite ran under mise\n"
         ) in done.stderr
         assert "rust leg holds" not in out

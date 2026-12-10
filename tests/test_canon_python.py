@@ -183,7 +183,7 @@ def test_the_interpreters_path_is_exported(
 
 
 # The belt starts one way in a workflow as in a task (#2191):
-# `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" <command>`, so the step
+# `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" <command>`, so the step
 # that exports the one name exports the other, the workspace's link.
 def test_the_canon_tree_is_exported_beside_the_interpreter(
     install_the_belts_python: InstallTheBeltsPython,
@@ -335,8 +335,8 @@ def test_the_scripts_are_found(tmp_path: Path, env: support.Env) -> None:
     one names it only in a comment, and one does not name it.
     """
     scripts = {
-        "starts.sh": '#!/usr/bin/env bash\n"${ORG_PYTHON}" -I belt run\n',
-        "comment.sh": '#!/usr/bin/env bash\n# "${ORG_PYTHON}" -I belt run\necho\n',
+        "starts.sh": '#!/usr/bin/env bash\n"${ORG_PYTHON}" -I . run\n',
+        "comment.sh": '#!/usr/bin/env bash\n# "${ORG_PYTHON}" -I . run\necho\n',
         "plain.sh": "#!/usr/bin/env bash\necho plain\n",
     }
     for name, text in scripts.items():

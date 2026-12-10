@@ -1299,7 +1299,7 @@ TS_NEEDS = (
 PG_NEEDS = (
     "the plpgsql leg needs a test command run through "
     '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}/belt" measured and its teardown to call '
+    ' "${ORG_CANON_DIR:?}" measured and its teardown to call '
     "belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set"
 )
 
@@ -1909,7 +1909,7 @@ def test_the_producers_stdout_is_the_helpers_input(
     plan = the_plan_feeds_the_helper.run_in_tree([
         sys.executable,
         "-I",
-        str(the_plan_feeds_the_helper.canon / "belt"),
+        str(the_plan_feeds_the_helper.canon),
         "pgrx-plan",
     ])
     assert plan.returncode == 0, plan.stderr

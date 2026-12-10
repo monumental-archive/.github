@@ -262,7 +262,7 @@ jobs:
         # verify-release.yml does.
         run: |
           set -euo pipefail
-          refs=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" dockerfile-bases \
+          refs=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" dockerfile-bases \
             "${UNTRUSTED_CONTEXT}/${UNTRUSTED_DOCKERFILE}")
           args=()
           while IFS= read -r ref; do
@@ -348,7 +348,7 @@ jobs:
         if: ${{ inputs.prepare != '' || inputs.binary-crate != '' }}
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "every class that ships a Rust binary" \
             rust cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -451,7 +451,7 @@ jobs:
              | if length != 1 then error("binary-crate resolves to \(length) packages") else .[0] end' \
             <<< "${meta}")
           export PACKAGE
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" rust-build
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build
       - name: Stage the plan under its artifact's name
         # The artifact carries its own name (#2178): publish.yml merges
         # every sbom-plan-* flat and reads sbom-plan-*/plan.json, so the
@@ -559,7 +559,7 @@ jobs:
         # overwrite one another) are belt/release/registry.py (#1382), tested
         # by tests/release/test_registry.py.
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" registry push --image "${IMAGE}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry push --image "${IMAGE}"
           --file "${UNTRUSTED_CONTEXT}/${UNTRUSTED_DOCKERFILE}"
           --context "${UNTRUSTED_CONTEXT}" --digests /tmp/digests
           --arch "${ARCH}"

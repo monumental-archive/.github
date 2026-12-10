@@ -199,7 +199,7 @@ CHECK = """\
 
 # A step that records through a writer outside `mise run`.
 PLAIN = """\
-      - run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" repo-baseline check'
+      - run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" repo-baseline check'
 """
 
 HELPER_STEP = """\

@@ -2,8 +2,9 @@
 
 `launch` is called in process for its dispatch. A few rows run the
 launcher as a process, the one test of belt Python that does: only a
-real process shows that `-I` keeps a planted `belt` out, and that a
-command's status reaches the shell.
+real process shows that the tree is the application (#2743), that `-I`
+keeps a planted `belt` out, and that a command's status reaches the
+shell.
 """
 
 from __future__ import annotations
@@ -28,6 +29,11 @@ PYTHON = os.environ.get("ORG_PYTHON") or sys.executable
 USAGE = "usage: belt [-h] command\n"
 # The status a planted refusal carries: neither 1 nor 0.
 REFUSED_STATUS = 3
+# A command module planted in a tree: its own words and status, so only
+# that tree's package can be the one that answered.
+PLANTED_COMMAND = (
+    f"def main(argv):\n    print('planted', argv)\n    return {REFUSED_STATUS}\n"
+)
 TYPES_REFUSED = (
     "usage: belt python-types [-h]\n"
     "belt python-types: error: unrecognized arguments: --no-such-flag\n"
@@ -44,11 +50,50 @@ def run(
 
     """
     return subprocess.run(
-        [PYTHON, "-I", str(support.PACKAGE), *argv],
+        [PYTHON, "-I", str(support.CANON), *argv],
         env=make_env(**env),
         capture_output=True,
         text=True,
     )
+
+
+@pytest.mark.belt_child
+def test_the_tree_is_the_application(
+    tmp_path: Path, belt: support.Belt, env: support.Env
+) -> None:
+    """`-I <tree> <command>`: the tree's own package answers (#2743).
+
+    The planted tree's `testing-adoption` is a stand-in, so its words
+    and status are the tree's, not the canon's.
+    """
+    tree = belt(
+        tmp_path / "tree", stubs={"belt/testing_adoption.py": PLANTED_COMMAND}
+    ).parent
+    done = subprocess.run(
+        [PYTHON, "-I", str(tree), "testing-adoption", "x"],
+        env=env(),
+        capture_output=True,
+        text=True,
+    )
+    assert (done.stdout, done.stderr) == ("planted ['x']\n", "")
+    assert done.returncode == REFUSED_STATUS
+
+
+@pytest.mark.belt_child
+def test_the_package_is_no_application(
+    tmp_path: Path, belt: support.Belt, env: support.Env
+) -> None:
+    """`-I <tree>/belt`: Python's own refusal, one way to start the belt."""
+    package = belt(tmp_path / "tree").parent / "belt"
+    done = subprocess.run(
+        [PYTHON, "-I", str(package), "testing-adoption"],
+        env=env(),
+        capture_output=True,
+        text=True,
+    )
+    said = f"{PYTHON}: can't find '__main__' module in {str(package)!r}\n"
+    assert (done.stdout, done.stderr) == ("", said)
+    assert done.returncode == 1
 
 
 @pytest.mark.belt_child
@@ -90,7 +135,7 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
             "bash",
             "-c",
             (
-                f'"{PYTHON}" -I "{support.PACKAGE}" python-types --no-such-flag;'
+                f'"{PYTHON}" -I "{support.CANON}" python-types --no-such-flag;'
                 ' echo "status $?"'
             ),
         ],

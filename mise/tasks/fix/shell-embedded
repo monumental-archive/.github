@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # The write-mode sibling of lint:shell-embedded, on its selection (#1448).
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections actions
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections actions
 [[ -n ${files[0]+set} ]] || {
   echo "fix:shell-embedded: no workflows or actions, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" embedded-shell --write "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" embedded-shell --write "${files[@]}"

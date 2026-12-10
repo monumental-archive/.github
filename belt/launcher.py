@@ -1,6 +1,7 @@
 """The launcher's dispatch (#2177): a command's name to its module's `main`.
 
-`belt/__main__.py` sets the path and calls `launch`; everything that
+`__main__.py`, at the tree's top, calls `launch` (#2743): the tree is
+the application, `-I "${ORG_CANON_DIR:?}" <command>`. Everything that
 decides is here, so a test calls it in process.
 
 `<command>` is a module's name with dashes for underscores

@@ -308,7 +308,7 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the release's advisory triage" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -341,7 +341,7 @@ jobs:
         # that will not parse cannot be judged. trivy stamps the
         # document name with the reference it was given, so the product
         # id IS the digest a consumer pulls — derived, never composed.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" inventory-digests'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" inventory-digests'
       - name: Derive this publish's VEX and gate on undecided advisories
         id: vex
         # The release path's leg, unchanged in policy and in tool

@@ -1,6 +1,6 @@
 """Run a repository's test command, measured where it runs (#1667).
 
-    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"
+    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
         measured <command> [<argument>…]
 
 (one line in a task).
@@ -57,7 +57,7 @@ command's task set is the repository's:
              where each of the suite's teardowns writes its database's
              report, one file per database (#2163).
     go       in a tree with go.mod, GOFLAGS gains the cover flags and
-             `-exec=<the belt's Python> -I <belt> go-test-exec`, and
+             `-exec=<the belt's Python> -I <tree> go-test-exec`, and
              GOCOVERDIR names the run's directory, so every test binary
              writes its counters there (#1651).
     rust     in a tree with Cargo.toml, CARGO_TARGET_DIR names a
@@ -120,15 +120,12 @@ from belt import (
     shard_runner,
     tracked,
 )
-from belt.tree import PACKAGE
+from belt.tree import ROOT
 
 USAGE = (
     'measured: no command — usage: "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}/belt" measured <test command> [<argument>…]\n'
+    ' "${ORG_CANON_DIR:?}" measured <test command> [<argument>…]\n'
 )
-# The belt package this command runs from: go-test-exec and the Rust
-# clean start from the same tree.
-BELT = PACKAGE
 # This process's standard output: the go reader's pipe goes in its place.
 STDOUT = 1
 # A Python, by the name a pytest run's command starts it with.
@@ -395,14 +392,14 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
     # GOFLAGS splits on spaces and takes one level of quoting (go help
     # environment), and `-exec` splits its value the same way: the
     # program's words are quoted, so a quote in one cannot be carried.
-    program = [sys.executable, str(BELT)]
+    program = [sys.executable, str(ROOT)]
     quoted = next((w for w in program if "'" in w or '"' in w), None)
     if quoted is not None:
         msg = f"'{quoted}' holds a quote, which GOFLAGS cannot carry"
         raise findings.RefusedError(msg)
     (run / "go").mkdir(exist_ok=True)
     env["GOCOVERDIR"] = str(run / "go")
-    exec_flag = f"\"-exec='{sys.executable}' -I '{BELT}' go-test-exec\""
+    exec_flag = f"\"-exec='{sys.executable}' -I '{ROOT}' go-test-exec\""
     cover = f"{GO_COVER} {exec_flag}"
     env["GOFLAGS"] = f"{goflags} {cover}" if goflags else cover
 
@@ -612,7 +609,7 @@ def follow_go(out: Path) -> None:
     """
     read, write = os.pipe()
     subprocess.Popen(
-        [sys.executable, "-I", str(BELT), "shard-times", "go", str(out)], stdin=read
+        [sys.executable, "-I", str(ROOT), "shard-times", "go", str(out)], stdin=read
     )
     os.dup2(write, STDOUT)
     os.close(read)

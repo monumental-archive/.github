@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, shard, shard_times
-from belt.tree import PACKAGE
+from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -301,7 +301,7 @@ def reader(out: Path) -> subprocess.Popen[bytes]:
 
     """
     return subprocess.Popen(
-        [sys.executable, "-I", str(PACKAGE), "shard-times", "go", str(out)],
+        [sys.executable, "-I", str(ROOT), "shard-times", "go", str(out)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         env=support.environment(),

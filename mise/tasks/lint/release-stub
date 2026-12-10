@@ -5,4 +5,4 @@ org_tracked_has .github/workflows/release.yml || {
   exit 0
 }
 # The stubs, the changelog and their messages: belt/release_stub.py (#2191).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" release-stub
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" release-stub

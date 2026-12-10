@@ -1,12 +1,12 @@
 """Belt task bodies start their helpers under the belt's Python (#1582).
 
 Inside `mise run`, `python3` is whatever the REPOSITORY pins, so a belt
-task that starts `python3 -I "${ORG_CANON_DIR:?}/belt" <command>` runs the
+task that starts `python3 -I "${ORG_CANON_DIR:?}" <command>` runs the
 belt under the repository's interpreter. #1543 closed this for workflow
 steps and the belt's shell scripts; these rows hold the task bodies to
 the same law: belt Python starts one way, the launcher under the belt's
 interpreter, `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I
-"${ORG_CANON_DIR:?}/belt" <command>` (#2177), the refusal riding the
+"${ORG_CANON_DIR:?}" <command>` (#2177), the refusal riding the
 expansion so no body gains a line. A tracked `.py` started as a file is
 red under any interpreter.
 
@@ -38,9 +38,9 @@ BELT = CANON / "mise" / "config.toml"
 # The one start: the interpreter, refusing an empty one by the belt's
 # own message.
 GUARDED = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}"'
-# The launcher, and the one way to start it (#2177).
-PACKAGE = "belt"
-LAUNCHER = f'{GUARDED} -I "${{ORG_CANON_DIR:?}}/{PACKAGE}"'
+# The launcher, and the one way to start it (#2177): the tree (#2743).
+TREE = "${ORG_CANON_DIR:?}"
+LAUNCHER = f'{GUARDED} -I "{TREE}"'
 LAUNCHED = re.compile(re.escape(GUARDED) + r"\s+-I\s+$")
 GUARDED_START = re.compile(re.escape(GUARDED) + r"\s+$")
 INTERPRETER = re.compile(r"(?<![\w./$-])(python[\d.]*)(?:\s+-I)?\s+$")
@@ -132,10 +132,10 @@ def helper_starts(rel: str, task: str, body: str, tracked: set[str]) -> list[str
         words = list(WORD.finditer(line))
         for at, word in enumerate(words):
             name = resolve(word.group(0), assigned)
-            if name not in tracked | {PACKAGE} or re.match(r"\w+=", word.group(0)):
+            if name not in tracked | {TREE} or re.match(r"\w+=", word.group(0)):
                 continue
             before = line[: word.start()]
-            launcher = name == PACKAGE
+            launcher = name == TREE
             if launcher and LAUNCHED.search(before):
                 continue
             command = (
@@ -195,8 +195,8 @@ def test_a_python3_start_is_named() -> None:
     """Planted: the shape every belt task had before #1582."""
     text = (
         "[tasks.\"lint:x\"]\nrun = '''\n"
-        'python3 -I "${ORG_CANON_DIR:?}/belt" gate-surface --exclude ""\n'
-        'plan=$(python3 -I "${ORG_CANON_DIR:?}/belt" msrv-plan \\\n  --x y)\n'
+        'python3 -I "${ORG_CANON_DIR:?}" gate-surface --exclude ""\n'
+        'plan=$(python3 -I "${ORG_CANON_DIR:?}" msrv-plan \\\n  --x y)\n'
         "'''\n"
     )
     want: list[str] = [
@@ -253,7 +253,7 @@ def test_a_file_or_a_launcher_without_isolation_is_named() -> None:
     text = (
         "[tasks.\"lint:w\"]\nrun = '''\n"
         f'{GUARDED} "${{ORG_BELT_DIR}}/gate_surface.py" --exclude ""\n'
-        f'{GUARDED} "${{ORG_CANON_DIR:?}}/belt" msrv-plan\n'
+        f'{GUARDED} "${{ORG_CANON_DIR:?}}" msrv-plan\n'
         "'''\n"
     )
     want: list[str] = [
@@ -276,7 +276,7 @@ def test_the_launcher_inline_code_and_arguments_pass() -> None:
         f"{LAUNCHER} gate-surface --helper registry.py\n"
         "actual=$(python3 -c 'import sys; print(sys.version)')\n"
         "python3 caller-build.py\n"
-        "# python3 -I belt registry\n"
+        '# python3 -I "${ORG_CANON_DIR:?}" registry\n'
         "'''\n"
     )
     none: list[str] = []
@@ -379,7 +379,7 @@ def test_a_belt_task_runs_its_helper_under_the_belts_python(
     """The belt's stub answers, never the repository's."""
     done = a_scratch_repository_pinning_its_own_python.run_task("lint:test-adoption")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"belt -I {CANON / 'belt'} testing-adoption\n" in done.stdout
+    assert f"belt -I {CANON} testing-adoption\n" in done.stdout
     assert "repo " not in done.stdout
 
 

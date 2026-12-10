@@ -90,7 +90,7 @@ jobs:
 
       - name: Decide which jobs apply
         id: applies
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" audit-legs repo-deep-tests >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-deep-tests >> "${GITHUB_OUTPUT}"'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -184,7 +184,7 @@ jobs:
         env:
           CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
           SUMMARY: ${{ runner.temp }}/fuzz-corpus-summary/${{ matrix.leg }}.md
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-fuzz-corpus handover'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus handover'
 
       # One artifact per target (#1897, #1899), replacing the two 30-day
       # reproducer uploads: every staged file at its repository path.
@@ -268,13 +268,13 @@ jobs:
         id: staged
         env:
           CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-fuzz-corpus staged'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus staged'
 
       - name: Refuse any path outside the two corpus shapes
         if: ${{ steps.staged.outputs.staged == 'true' }}
         env:
           CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-fuzz-corpus check'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus check'
 
       # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
       # two grants. With no owner or repositories named, the token is
@@ -297,7 +297,7 @@ jobs:
           CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           SUMMARIES: ${{ runner.temp }}/fuzz-corpus-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" propose-fuzz-corpus propose'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus propose'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -433,7 +433,7 @@ jobs:
 
       - name: Plan the properties' legs
         id: shards
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"'
 
       - name: Draw the property seed
         id: seed

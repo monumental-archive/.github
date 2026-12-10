@@ -6,4 +6,4 @@ org_tracked_has security/identity.toml || {
   echo "audit:drafts: no tracked security/identity.toml, not the canon, skipped"
   exit 0
 }
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" audit-drafts
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" audit-drafts

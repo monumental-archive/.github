@@ -6,4 +6,4 @@ org_tracked_has "${policy}" || {
   exit 0
 }
 flows=() && org_tracked_read flows '.github/workflows/build-*.yml' '.github/workflows/publish.yml'
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" plan-producers --policy "${policy}" ${flows[@]+"${flows[@]}"}
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" plan-producers --policy "${policy}" ${flows[@]+"${flows[@]}"}

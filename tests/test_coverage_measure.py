@@ -802,7 +802,7 @@ def test_a_run_that_measured_no_python_names_the_remedy(row: Row) -> None:
     assert err == (
         f"{LABEL}: python: the test run measured no Python — its test command runs\n"
         '  pytest through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured (#1667, #2177): `measured pytest …` or\n'
+        ' "${ORG_CANON_DIR:?}" measured (#1667, #2177): `measured pytest …` or\n'
         "  `measured python3 -m pytest …`; any other Python command is not"
         " measured,\n  or no suite ran under mise\n"
     )

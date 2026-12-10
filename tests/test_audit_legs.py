@@ -65,7 +65,7 @@ STRUCTURAL = ("applies", "report")
 # `adoption` job; rerouting it through the table was rejected (#1891).
 EXEMPT = ("repo-mutants",)
 TASK = re.compile(r"mise run (audit:[\w:-]+)")
-FLOOR_LEG = re.compile(r"belt\"? coverage-floor read --leg ([\w-]+)")
+FLOOR_LEG = re.compile(r"-I \S+ coverage-floor read --leg ([\w-]+)")
 # The same read made in process by a belt module the task starts
 # (#2191, #2444): `coverage_floor.floor_of(<path>, <leg>)`, the leg a
 # literal or a module name bound to one.
@@ -318,7 +318,7 @@ def job_drift(
     runs = " ".join(
         decoded.as_str(s.get("run", ""), "run") for s in workflow_yaml.steps(applies)
     )
-    if f'belt" audit-legs {stem} ' not in runs:
+    if f'ORG_CANON_DIR:?}}" audit-legs {stem} ' not in runs:
         out.append(f"{stem}.yml: applies runs no `belt audit-legs {stem}`")
     report = jobs.get("report")
     if report is not None and "applies" not in needs_of(report):

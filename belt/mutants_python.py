@@ -36,7 +36,8 @@ takes (belt/pytest_run.py): that goes to the HEAD of the path, ahead of
 tests would import the unmutated one and every mutant would live. At
 the end, `mutants/` wins wherever the package is the one mutated; and
 in the canon mutmut drops the entry anyway, as it drops every entry
-that is the working directory.
+that is the working directory. Every other belt process is started as
+the tree (`-I "${ORG_CANON_DIR:?}"`, #2743), which Python puts first.
 
 `mutants/` IS THE ONE TREE THE SUITE RUNS IN (#2696). Before mutmut
 starts, the leg writes `mutants/.git`, one line naming the

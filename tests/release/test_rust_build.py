@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 CANON = support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 COMMAND = "rust-build"
-START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" rust-build'
+START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
 GNU = "x86_64-unknown-linux-gnu"
 MUSL = "x86_64-unknown-linux-musl"
 # Cargo's own status for a failed build, and a stub tool's.

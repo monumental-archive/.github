@@ -28,7 +28,7 @@ writers="$(cd "${here}/../../mise" && pwd -P)"
 # of workflow commands (#1660), in this tree.
 # shellcheck source=mise/findings.sh
 . "${writers}/findings.sh"
-prev=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" previous-release fetch \
+prev=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" previous-release fetch \
   --repo "${GITHUB_REPOSITORY}" --version "${UNTRUSTED_VERSION}" \
   --crate-dir "${UNTRUSTED_CRATE_DIR}" --pg "${PG}" --arch "${ARCH}" \
   --tarball /tmp/prev.tar.gz --dest /tmp/prevroot)
