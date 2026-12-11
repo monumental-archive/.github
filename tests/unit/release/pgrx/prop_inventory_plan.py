@@ -24,12 +24,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release.pgrx import inventory_plan as inventory
-from belt.testing.typed_hypothesis import given
 
 CRATE = st.from_regex(r"[A-Za-z][A-Za-z0-9_-]{0,15}", fullmatch=True)
 MAJOR = st.integers(10, 99).map(str)
@@ -100,9 +99,7 @@ def test_prefix_moves_only_the_document(
         assert params["cargoPackage"] == crate
         assert entry["artifact"] == f"{crate}-pg{major}"
         assert entry["doc"] == f"{prefix}{crate}-pg{major}"
-    undocumented: list[dict[str, object]] = [
-        {k: v for k, v in entry.items() if k != "doc"} for entry in entries
-    ]
+    undocumented = [{k: v for k, v in entry.items() if k != "doc"} for entry in entries]
     assert undocumented[0] == undocumented[1]
 
 
@@ -131,7 +128,7 @@ def test_plans_or_refuses(package: object, major: str) -> None:
         patched.setattr(sys, "argv", ["inventory_plan.py"])
         patched.setenv("PLAN_DOC_PREFIX", "p:")
         patched.chdir(tmp)
-        code = inventory.main(["crate", major])
+        code = launcher.ended(lambda: inventory.main(["crate", major]))
         written = Path(tmp) / "plan" / "plan.json"
         plan = decoded.load_json(written.read_bytes()) if written.is_file() else None
     out = said.getvalue()

@@ -393,12 +393,11 @@ def hand_back(cell: Cell) -> None:
 def derive(cell: Cell, repo: str, env: dict[str, str]) -> list[str]:
     """Derive, prove and place one extension's upgrade script.
 
+    The generator's refusals (upgrade_script.write) end the run at the
+    launcher, each naming the upgrade it leaves underived.
+
     Returns:
         The paths the release commit adds or removes.
-
-    Raises:
-        findings.RefusedError: the generator refused, its findings
-            above.
 
     """
     say(f"deriving {cell.name}: {cell.prev.version} -> {cell.version} (pg{cell.pg})")
@@ -412,12 +411,7 @@ def derive(cell: Cell, repo: str, env: dict[str, str]) -> list[str]:
     # authority either way.
     release = upgrade_script.Release(cell.name, cell.prev.version, cell.version)
     upgrade = cell.work / "upgrade.sql"
-    if upgrade_script.write(release, prev_schema, new_schema, upgrade, data) != 0:
-        msg = (
-            f"no upgrade script derived for {cell.name} {cell.prev.version} ->"
-            f" {cell.version}: the generator refused it (above)"
-        )
-        raise findings.RefusedError(msg)
+    upgrade_script.write(release, prev_schema, new_schema, upgrade, data)
     prove(cell, prev_root)
     placed = cell.sql / f"{cell.name}--{cell.prev.version}--{cell.version}.sql"
     placed.parent.mkdir(exist_ok=True)
