@@ -14,8 +14,6 @@ recreates them identically on both. The list is git's, NUL-separated
 """
 
 import os
-import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 from belt import tool_run
@@ -29,12 +27,11 @@ def copied(scratch: Path) -> int:
     """Copy every tracked file into `scratch`, a link as a link.
 
     Returns:
-        rsync's status, read as the shell reads it.
+        rsync's status, read as the shell reads it; 127, in one line, for
+        no rsync (belt/tool_run.py `run`).
 
     """
     listing = b"".join(os.fsencode(path) + b"\0" for path in tracked())
-    sys.stdout.flush()
-    done = subprocess.run(
-        ["rsync", "-a0", "--files-from=-", ".", str(scratch)], input=listing
+    return tool_run.run(
+        ["rsync", "-a0", "--files-from=-", ".", str(scratch)], stdin=listing
     )
-    return tool_run.status(done.returncode)

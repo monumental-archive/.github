@@ -3,19 +3,20 @@
 A row per branch, calling `copied` in this process on a tree it tracks:
 the copy holds exactly the tracked files, an untracked one left out and
 a tracked link kept a link (#86); a tracked file gone from the disk is
-rsync's own red, its status returned (rsync's 23, a partial transfer).
+rsync's own red, its status returned (rsync's 23, a partial transfer);
+no rsync is one line naming the task, and 127 (belt/tool_run.py `run`).
 """
 
 from typing import TYPE_CHECKING
 
 from belt import tracked_copy
+from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
 
-    from tests import support
 
 # rsync's status for a transfer that could not copy every file.
 PARTIAL = 23
@@ -65,3 +66,25 @@ def test_a_tracked_file_gone_is_rsync_s_red(
     monkeypatch.chdir(tree)
     assert tracked_copy.copied(scratch) == PARTIAL
     assert "gone.txt" in capfd.readouterr().err
+
+
+def test_no_rsync_is_one_line_and_127(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    track: support.Track,
+) -> None:
+    """A machine with no rsync: the task's one line, 127, no traceback."""
+    tree, scratch = tmp_path / "tree", tmp_path / "scratch"
+    tree.mkdir()
+    scratch.mkdir()
+    (tree / "a.txt").write_text("a\n")
+    track(tree)
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:trivy")
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    monkeypatch.chdir(tree)
+    assert tracked_copy.copied(scratch) == 127
+    assert capfd.readouterr() == (
+        "",
+        "lint:trivy: rsync: No such file or directory\n",
+    )

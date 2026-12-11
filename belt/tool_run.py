@@ -126,9 +126,13 @@ def over(
 
 
 def run(
-    command: list[str], env: Mapping[str, str] = os.environ, *, starter: str = ""
+    command: list[str],
+    env: Mapping[str, str] = os.environ,
+    *,
+    starter: str = "",
+    stdin: bytes | None = None,
 ) -> int:
-    """Start the tool once, its output its own.
+    """Start the tool once, its output its own, `stdin` its standard input.
 
     Returns:
         Its status as the shell reads it; for a tool that cannot be
@@ -137,12 +141,14 @@ def run(
 
     """
     try:
-        return started(command, env)
+        return started(command, env, stdin)
     except OSError as err:
         return unstarted(err, command[0], starter or findings.task_name())
 
 
-def started(command: list[str], env: Mapping[str, str]) -> int:
+def started(
+    command: list[str], env: Mapping[str, str], stdin: bytes | None = None
+) -> int:
     """Start one invocation, the lines already printed out first.
 
     A tool that cannot be started is subprocess's `OSError`, which each
@@ -153,7 +159,7 @@ def started(command: list[str], env: Mapping[str, str]) -> int:
 
     """
     sys.stdout.flush()
-    return status(subprocess.run(command, env=env).returncode)
+    return status(subprocess.run(command, env=env, input=stdin).returncode)
 
 
 def unstarted(err: OSError, tool: str, starter: str) -> int:
