@@ -5,6 +5,9 @@ the same code. It was `mise/pgrx-test.sh` until #2191 moved it here.
 
     belt pgrx-test
 
+The task is this one command (#2706): a tree with no Cargo.toml
+tracked skips here, before anything is asked of cargo.
+
 THE UNIT IS ONE MAJOR. Run with `ORG_PGRX_MAJOR` set, it tests that
 major and nothing else: that is what one leg of the gate's fan-out
 does. Run with nothing set, it tests every major the crate declares,
@@ -71,8 +74,10 @@ from belt import (
     gate_cache_key,
     gate_surface,
     pgrx_env,
+    selections,
 )
 from belt.rust_task import NO_CARGO, has, installed_components, register
+from belt.skipped import skipped
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -152,14 +157,14 @@ def derive() -> Plan:
         if crate.kind != "pgrx":
             continue
         if not crate.dir:
-            msg = f"{crate.spec} is a pgrx extension cargo reports no directory for"
-            raise findings.RefusedError(msg)
+            raise findings.RefusedError(
+                f"{crate.spec} is a pgrx extension cargo reports no directory for"
+            )
         crates.append(crate)
     try:
         root = decoded.as_str(document.get("target_directory"), "target_directory")
     except decoded.UndecodableError as bad:
-        msg = f"cargo metadata: {bad}"
-        raise findings.RefusedError(msg) from bad
+        raise findings.RefusedError(f"cargo metadata: {bad}") from bad
     declared = tuple(sorted({m for crate in crates for m in crate.majors}))
     return Plan(crates=tuple(crates), declared=declared, root=root)
 
@@ -179,14 +184,15 @@ def fanned(value: str, declared: str) -> bool:
     try:
         planned = listed([int(m) for m in coverage_floor.planned_majors(value)])
     except decoded.UndecodableError as bad:
-        msg = f"{FANNED} '{value}' is not a JSON array of canonical major strings"
-        raise findings.RefusedError(msg) from bad
+        raise findings.RefusedError(
+            f"{FANNED} '{value}' is not a JSON array of canonical major strings"
+        ) from bad
     if planned != declared:
-        msg = (
+        raise findings.RefusedError(
             f"the gate planned legs for majors [{planned}]; the crate declares"
-            f" [{declared}]"
+            f" [{declared}]",
+            PLAN_DETAIL,
         )
-        raise findings.RefusedError(msg, PLAN_DETAIL)
     if not declared:
         return False
     print(f"{LABEL}: run by the gate's fan-out, one leg per major: {declared}")
@@ -269,16 +275,19 @@ def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
         coverage_run.SHOW_ENV, stdout=subprocess.PIPE, text=True, env=out
     )
     if shown.returncode != 0:
-        msg = f"{' '.join(coverage_run.SHOW_ENV)} exited {shown.returncode}"
-        raise findings.RefusedError(msg, status=shown.returncode)
+        raise findings.RefusedError(
+            f"{' '.join(coverage_run.SHOW_ENV)} exited {shown.returncode}",
+            status=shown.returncode,
+        )
     out |= coverage_run.exports(shown.stdout)
     # pgrx deletes the data directory on shutdown, and that is every
     # backend's working directory: a relative profile path is written
     # there and goes with it.
     profile = out.get("LLVM_PROFILE_FILE", "")
     if not Path(profile).is_absolute():
-        msg = f"pg{run.major}: the profile path '{profile}' is not absolute —"
-        raise findings.RefusedError(msg, [RELATIVE])
+        raise findings.RefusedError(
+            f"pg{run.major}: the profile path '{profile}' is not absolute —", [RELATIVE]
+        )
     # Claimed for this run before it is cleaned (#2062): a second run
     # measuring in this checkout is refused by name, never mixed in.
     coverage_owner.main(["claim", target, out["ORG_COVERAGE_RUN"]])
@@ -375,11 +384,9 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
     """
     profiles = Path(env["LLVM_PROFILE_FILE"]).parent
     if not any(profiles.glob("*.profraw")):
-        msg = (
-            f"{run.leg}: the suite passed and wrote no coverage profile — an extension"
-        )
         raise findings.RefusedError(
-            msg, ["that measured nothing must not read as held (#1656)"]
+            f"{run.leg}: the suite passed and wrote no coverage profile — an extension",
+            ["that measured nothing must not read as held (#1656)"],
         )
     report = reports / f"lcov-{run.leg}.info"
     done = subprocess.run(
@@ -396,13 +403,15 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
         env=env,
     )
     if done.returncode != 0:
-        msg = f"{run.leg}: llvm-cov report exited {done.returncode}"
-        raise findings.RefusedError(msg, status=done.returncode)
+        raise findings.RefusedError(
+            f"{run.leg}: llvm-cov report exited {done.returncode}",
+            status=done.returncode,
+        )
     pct = total(report)
     if not pct:
-        msg = f"{run.leg}: could not read a total from the report — a"
         raise findings.RefusedError(
-            msg, ["measurement that reads nothing must not become a floor"]
+            f"{run.leg}: could not read a total from the report — a",
+            ["measurement that reads nothing must not become a floor"],
         )
     return f"{run.leg} {pct}"
 
@@ -460,8 +469,9 @@ def alone(run: Run, env: Mapping[str, str], *, measured: bool) -> None:
         return
     if measured:
         raise findings.RefusedError(failed_measuring(run))
-    msg = f"{run.dir} at pg{run.major} failed"
-    raise findings.RefusedError(msg, status=done.returncode)
+    raise findings.RefusedError(
+        f"{run.dir} at pg{run.major} failed", status=done.returncode
+    )
 
 
 def failed_measuring(run: Run) -> str:
@@ -515,9 +525,10 @@ def side_by_side(prepared: list[tuple[Run, dict[str, str]]], *, measured: bool) 
             )
             sys.stderr.write((logs / f"pg{run.major}.log").read_text(errors="replace"))
     if failed:
-        msg = "failed at:" + "".join(f" pg{run.major}" for run in failed)
-        detail = [failed_measuring(run) for run in failed] if measured else []
-        raise findings.RefusedError(msg, detail)
+        raise findings.RefusedError(
+            "failed at:" + "".join(f" pg{run.major}" for run in failed),
+            [failed_measuring(run) for run in failed] if measured else [],
+        )
 
 
 def reports_dir(stack: contextlib.ExitStack, env: Mapping[str, str]) -> Path:
@@ -556,7 +567,7 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
     Returns:
         What it owes; None when it owes nothing (no extension, or the
         gate's fan-out runs the majors), said. A tree with no tracked
-        Cargo.toml is the task file's skip, before this starts.
+        Cargo.toml is `main`'s skip, before this starts.
 
     Raises:
         findings.RefusedError: a step refused, named.
@@ -577,8 +588,9 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
         ready_to_measure(env)
     only = env.get("ORG_PGRX_MAJOR")
     if only and only not in declared.split(","):
-        msg = f"asked for pg{only}; the crate declares [{declared}]"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            f"asked for pg{only}; the crate declares [{declared}]"
+        )
     majors = (int(only),) if only else plan.declared
     return Owed(
         plan=plan,
@@ -602,16 +614,20 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
     """
     fetched = subprocess.run(["cargo", "fetch", "--locked"], env=env)
     if fetched.returncode != 0:
-        msg = f"cargo fetch --locked exited {fetched.returncode}"
-        raise findings.RefusedError(msg, status=fetched.returncode)
+        raise findings.RefusedError(
+            f"cargo fetch --locked exited {fetched.returncode}",
+            status=fetched.returncode,
+        )
     # The SDK, every major's ICU headers (#1774) and every major's
     # Postgres pin (#1940), checked before anything compiles, as every
     # pgrx task does it (rust_task.py); each run adds its own major's
     # headers and a clone of its pin.
     status, prepared = register(job.majors)
     if status != 0:
-        msg = f"the majors {listed(job.majors)} could not be readied (above)"
-        raise findings.RefusedError(msg, status=status)
+        raise findings.RefusedError(
+            f"the majors {listed(job.majors)} could not be readied (above)",
+            status=status,
+        )
     return {**env, **prepared}
 
 
@@ -708,5 +724,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     # The task this reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", LABEL)
+    if not selections.selected("cargo-manifests"):
+        return skipped("no Cargo.toml tracked")
     test(dict(os.environ))
     return 0

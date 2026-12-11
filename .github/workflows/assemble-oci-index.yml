@@ -129,7 +129,7 @@ jobs:
         # The buildx floor, the index's bytes and digest, the manifest
         # PUT by digest and the registry's answer are belt/release/registry.py
         # (#1382), tested against a stub docker and a fake registry by
-        # tests/release/test_registry.py; its docstrings carry what this
+        # tests/unit/release/test_registry.py; its docstrings carry what this
         # block's comments did. It writes image, digest, images and
         # registry-subjects to this step's outputs.
         run: >-
