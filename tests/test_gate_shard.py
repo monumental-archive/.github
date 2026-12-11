@@ -28,6 +28,7 @@ from belt import (
 from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
 from tests import support
+from tests import test_gate_tools as reading
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -277,19 +278,24 @@ def test_a_named_properties_task_is_sharded(plan_state: Plan) -> None:
 
 @pytest.mark.usefixtures("plan_state")
 def test_the_applies_table_is_each_tasks_guard() -> None:
-    """Each pattern is in the task's own script, which lists that population.
+    """Each pattern is in the task's own guard, which lists that population.
 
-    The TypeScript leg's population is its module's own PROPERTY_FILES,
-    which APPLIES names rather than restates.
+    The guard is read as the gate's install table reads it, in the
+    task's shell or in its command (tests/test_gate_tools.py `guard`,
+    #2706). The TypeScript leg's population is its module's own
+    PROPERTY_FILES, which APPLIES names rather than restates.
     """
-    scripts = {"test:python-properties": "tasks/test/python-properties"}
-    names: list[str] = sorted([*scripts, "test:typescript-properties"])
+    guarded = ["test:python-properties"]
+    names: list[str] = sorted([*guarded, "test:typescript-properties"])
     applied: list[str] = sorted(gate_shard.APPLIES)
     assert names == applied
-    for task, script in scripts.items():
-        text = (HERE / script).read_text()
+    tasks = reading.belt_tasks(reading.REAL)
+    for task in guarded:
+        shell = reading.body(reading.REAL, tasks[task])
+        lines = reading.expand(reading.REAL, shell, set())
+        paths = reading.guard(reading.REAL, shell, lines).paths
         for pattern in gate_shard.APPLIES[task]:
-            assert f"'*{pattern.lstrip('*')}'" in text
+            assert f"*{pattern.lstrip('*')}" in paths
 
 
 def test_an_untracked_config_is_not_read(plan_state: Plan) -> None:
