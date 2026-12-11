@@ -257,8 +257,10 @@ def reasons() -> None:
         findings.RefusedError(
             f"{ADOPTION}:{number}: {key} entry {entry} has no # reason line above it",
             [
-                ("an exclusion records a mutant the suite cannot kill;"
-                " say why, one # line above each entry")
+                (
+                    "an exclusion records a mutant the suite cannot kill;"
+                    " say why, one # line above each entry"
+                )
             ],
             subject=LANGUAGE,
         )
@@ -268,8 +270,10 @@ def reasons() -> None:
         findings.RefusedError(
             f"{ADOPTION}:{number}: exclude_re entry {entry} pins a line and column",
             [
-                ("record the mutant at its site instead, on its line or"
-                f" the line above: {SPELLING}")
+                (
+                    "record the mutant at its site instead, on its line or"
+                    f" the line above: {SPELLING}"
+                )
             ],
             subject=LANGUAGE,
         )
@@ -405,8 +409,10 @@ def sound(found: Sequence[Record]) -> None:
                 findings.RefusedError(
                     message,
                     [
-                        (f"{SPELLING} — the mutation is cargo-mutants' own text"
-                        " for the mutant, without its ' in <function>'")
+                        (
+                            f"{SPELLING} — the mutation is cargo-mutants' own text"
+                            " for the mutant, without its ' in <function>'"
+                        )
                     ],
                     subject=LANGUAGE,
                 )
@@ -906,6 +912,7 @@ def run(named: tuple[int, int]) -> int:
 
     The reasons, the skips and the records are held first: cheap, and
     a malformed exclusion is red whatever the run would have found.
+
     Returns:
         0 when nothing is unexplained or the leg skips.
 
