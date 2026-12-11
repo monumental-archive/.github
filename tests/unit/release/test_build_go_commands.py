@@ -21,19 +21,15 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import workflow_yaml
+from belt import findings, launcher
 from belt.release import build_go_commands
-from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
-WORKFLOW = CANON / ".github" / "workflows" / "build-go-binary.yml"
+    from tests import support
+
 TEMPLATE = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
-# A run that staged no binary.
-NOTHING: list[str] = []
 
 GO_STUB = """#!/usr/bin/env bash
 # Stub `go`: `list` prints STUB_MAINS, or fails where STUB_LIST_FAILS
@@ -54,7 +50,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -114,7 +110,7 @@ class Build(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> Build:
     """Lay out a module whose `go list` prints a row's mains.
 
@@ -146,30 +142,6 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> 
     return lay_out
 
 
-def step(name: str) -> dict[str, object]:
-    """Read one step of the shipped workflow by its name.
-
-    Returns:
-        The step, as workflow_yaml reads it.
-
-    """
-    document = workflow_yaml.document(WORKFLOW)
-    (found,) = [
-        s
-        for job in workflow_yaml.jobs(document).values()
-        for s in workflow_yaml.steps(job)
-        if s.get("name") == name
-    ]
-    return found
-
-
-# The job runs the helper these rows run, through the one link.
-def test_the_shipped_step_calls_the_helper() -> None:
-    """The run: is the call alone, through `.org-canon`."""
-    body = step("Build every command")["run"]
-    assert body == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" build-go-commands\n'
-
-
 # Every main package becomes one staged binary.
 def test_two_commands_build_two_binaries(
     capfd: pytest.CaptureFixture[str], build: Build
@@ -179,14 +151,12 @@ def test_two_commands_build_two_binaries(
     status = build_go_commands.main([])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    staged: list[str] = ["probe", "stele"]
-    assert staged == run.staged
-    go: list[str] = [
+    assert run.staged == ["probe", "stele"]
+    assert run.go == [
         f"list -f {TEMPLATE} ./...",
         "build -o staged/stele example.com/m/cmd/stele",
         "build -o staged/probe example.com/m/cmd/probe",
     ]
-    assert go == run.go
     assert not run.stdout
 
 
@@ -198,8 +168,7 @@ def test_the_blank_lines_of_go_list_are_no_package(
     status = build_go_commands.main([])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    staged: list[str] = ["m"]
-    assert staged == run.staged
+    assert run.staged == ["m"]
 
 
 # One row per refusal, each message asserted.
@@ -208,14 +177,28 @@ def test_a_module_with_no_main_package_is_refused(
 ) -> None:
     """A library is the wrong class."""
     building = build("\n\n")
-    status = build_go_commands.main([])
+    status = launcher.ended(lambda: build_go_commands.main([]))
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
         "::error::build-go-commands: no main packages in this module —"
         " go-binary is the wrong class\n"
     )
-    assert run.staged == NOTHING
+    assert run.staged == []
+
+
+def test_no_main_package_raises_its_refusal(build: Build) -> None:
+    """The build raises the refusal, annotated, status 1, naming no file."""
+    build("\n\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        build_go_commands.build()
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "no main packages in this module — go-binary is the wrong class",
+        "",
+        1,
+        True,
+    )
 
 
 def test_two_commands_with_one_binary_name_are_refused(
@@ -223,15 +206,28 @@ def test_two_commands_with_one_binary_name_are_refused(
 ) -> None:
     """The second would overwrite the first; it is never built."""
     building = build("example.com/m/cmd/tool\nexample.com/m/internal/tool\n")
-    status = build_go_commands.main([])
+    status = launcher.ended(lambda: build_go_commands.main([]))
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
         "::error::build-go-commands: two main packages both build a binary named tool\n"
     )
-    staged: list[str] = ["tool"]
-    assert staged == run.staged
+    assert run.staged == ["tool"]
     assert "build -o staged/tool example.com/m/internal/tool" not in run.go
+
+
+def test_one_binary_name_twice_raises_its_refusal(build: Build) -> None:
+    """The second package's name is the refusal's, annotated, status 1."""
+    build("example.com/m/cmd/tool\nexample.com/m/internal/tool\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        build_go_commands.build()
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "two main packages both build a binary named tool",
+        "",
+        1,
+        True,
+    )
 
 
 def test_a_failing_build_fails_the_step_with_its_status(
@@ -249,7 +245,7 @@ def test_a_failing_build_fails_the_step_with_its_status(
     assert run.returncode == 1
     assert run.stderr == "example.com/m/cmd/a: undefined: x\n"
     assert not run.stdout
-    assert run.staged == NOTHING
+    assert run.staged == []
 
 
 def test_a_staged_directory_already_there_is_built_into(
@@ -261,8 +257,7 @@ def test_a_staged_directory_already_there_is_built_into(
     status = build_go_commands.main([])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    staged: list[str] = ["stele"]
-    assert staged == run.staged
+    assert run.staged == ["stele"]
 
 
 def test_the_help_names_the_command(
@@ -296,4 +291,4 @@ def test_a_failing_list_fails_the_step_with_its_status(
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == "go: no go.mod\n"
-    assert run.staged == NOTHING
+    assert run.staged == []

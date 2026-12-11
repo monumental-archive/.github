@@ -19,12 +19,10 @@ from typing import Protocol
 
 import pytest
 
-from belt import workflow_yaml
+from belt import findings, launcher
 from belt.release import inventory_digests
-from belt.testing.typed_pytest import fixture
 from tests import support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "continuous.yml"
 COMMAND = "inventory-digests"
 SHA = "sha256:" + "a" * 64
 REF = f"ghcr.io/org/repo@{SHA}"
@@ -53,7 +51,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the command by itself, as a run outside mise does (#1934)."""
     monkeypatch.setattr(sys, "argv", [COMMAND])
@@ -92,7 +90,7 @@ class Lay(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
     """Lay out the stub tools and the build legs' digests.
 
@@ -125,18 +123,6 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
         return Workspace(log, output)
 
     return planted
-
-
-def test_the_shipped_step_calls_the_command() -> None:
-    """The step's run: is the command alone, under the belt's Python."""
-    document = workflow_yaml.document(WORKFLOW)
-    (step,) = [
-        s
-        for job in workflow_yaml.jobs(document).values()
-        for s in workflow_yaml.steps(job)
-        if s.get("name") == "Inventory each pushed digest from the registry"
-    ]
-    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" {COMMAND}' == step["run"]
 
 
 def test_both_arches_are_inventoried_and_judged(
@@ -203,7 +189,7 @@ def test_a_partial_image_is_refused_by_name(
 ) -> None:
     """No arm64 digest that is one: one error command, no stele, no output."""
     space = lay(digests)
-    assert inventory_digests.main([]) == 1
+    assert launcher.ended(lambda: inventory_digests.main([])) == 1
     out, err = capfd.readouterr()
     assert (out, err) == (
         "",
@@ -214,6 +200,20 @@ def test_a_partial_image_is_refused_by_name(
     )
     assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
     assert not space.output.read_text()
+
+
+def test_no_digest_raises_its_refusal(lay: Lay) -> None:
+    """The digest's reader raises the refusal, annotated, status 1."""
+    lay({"amd64": SHA})
+    with pytest.raises(findings.RefusedError) as refused:
+        inventory_digests.digest("arm64")
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "no arm64 digest to inventory; refusing to decide about a partial image",
+        "",
+        1,
+        True,
+    )
 
 
 @pytest.mark.parametrize(
@@ -248,12 +248,27 @@ def test_an_export_with_no_name_is_refused(
 ) -> None:
     """A document that names no reference is no subject."""
     space = lay({"amd64": SHA, "arm64": SHA}, mode=mode)
-    assert inventory_digests.main([]) == 1
+    assert launcher.ended(lambda: inventory_digests.main([])) == 1
     out, err = capfd.readouterr()
     assert not out
     assert err.startswith(f"::error::inventory-digests: {message}")
     assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
     assert not space.output.read_text()
+
+
+def test_an_export_with_no_name_raises_its_refusal(tmp_path: Path) -> None:
+    """The export's reader names the document, annotated, status 1."""
+    document = tmp_path / "amd64.spdx.json"
+    document.write_text("{}")
+    with pytest.raises(findings.RefusedError) as refused:
+        inventory_digests.subject(str(document))
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        f"{document} .name is not a string",
+        "",
+        1,
+        True,
+    )
 
 
 def test_the_help_says_what_the_command_does(

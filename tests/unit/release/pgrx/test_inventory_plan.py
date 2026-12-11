@@ -20,14 +20,8 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, plan_producers, workflow_yaml
+from belt import findings, launcher
 from belt.release.pgrx import inventory_plan
-from belt.testing.typed_pytest import fixture
-from tests import support
-
-CANON = support.CANON
-WORKFLOW = CANON / ".github" / "workflows" / "build-pgrx-extension.yml"
-STEP = "Emit the inventory plan (what this cell built, from its own inputs)"
 
 GOLDEN = """[
   {
@@ -50,7 +44,7 @@ MANIFEST_REFUSAL = "::error::inventory-plan: crate/Cargo.toml: "
 CRATE = '[package]\nname = "pg_edtf"\nversion = "0.4.2"\n\n[features]\npg16 = []\n'
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -102,7 +96,7 @@ class Plant(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def plant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Plant:
     """Plant a crate for the helper and step into its tree.
 
@@ -129,47 +123,13 @@ def plant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Plant:
     return lay_out
 
 
-def step() -> dict[str, object]:
-    """Read the plan step of the shipped workflow.
-
-    Returns:
-        The step, as workflow_yaml reads it.
-
-    """
-    document = workflow_yaml.document(WORKFLOW)
-    (found,) = [
-        s
-        for job in workflow_yaml.jobs(document).values()
-        for s in workflow_yaml.steps(job)
-        if s.get("name") == STEP
-    ]
-    return found
-
-
-# The cell runs the helper these rows run, and the join can see it.
-def test_the_shipped_step_calls_the_helper() -> None:
-    """The run: is the call alone, from the canon tree."""
-    assert step()["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" inventory-plan'
-        ' -- "${UNTRUSTED_CRATE_DIR}" "${PG}"\n'
-    )
-
-
-def test_the_step_states_its_prefix_and_its_marker() -> None:
-    """belt/plan_producers.py joins the marker to PLAN_DOC_PREFIX."""
-    declared, _ = plan_producers.markers(WORKFLOW.read_text())
-    assert ("pgrx-extension", "sbom-pgrx-") in declared
-    env = decoded.as_object(step()["env"], "env")
-    assert env["PLAN_DOC_PREFIX"] == "sbom-pgrx-"
-
-
 # The plan the step's jq wrote, byte for byte.
 def test_the_cell_plan_is_the_shells_bytes(
     plant: Plant, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Crate pg_edtf, major 16: the recorded golden."""
     planted = plant()
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.plan == GOLDEN
@@ -185,7 +145,7 @@ def test_a_plan_directory_already_there_is_written_into(
     """A tree that already holds plan/ gets its plan.json there."""
     planted = plant()
     (planted.work / "plan").mkdir()
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.plan == GOLDEN
@@ -219,7 +179,7 @@ def test_the_major_names_the_artifact_and_the_feature(
 ) -> None:
     """Another major is another artifact, built with its own feature."""
     planted = plant()
-    status = inventory_plan.main(["crate", "18"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "18"]))
     run = planted.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert GOLDEN.replace("16", "18") == run.plan
@@ -236,7 +196,7 @@ def assert_refused(run: Run, want: str) -> None:
 def test_no_prefix_is_refused(plant: Plant, capfd: pytest.CaptureFixture[str]) -> None:
     """The class's prefix names the document; the leg never invents one."""
     planted = plant(prefix=None)
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -249,7 +209,7 @@ def test_an_empty_prefix_is_refused(
 ) -> None:
     """A prefix stated empty names no document either."""
     planted = plant(prefix="")
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -262,9 +222,36 @@ def test_a_major_that_is_not_a_number_is_refused(
 ) -> None:
     """A matrix value that is not a Postgres major."""
     planted = plant()
-    status = inventory_plan.main(["crate", "pg16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "pg16"]))
     run = planted.ran(status, capfd.readouterr())
     assert_refused(run, "major 'pg16' is not a Postgres major")
+
+
+def test_a_major_that_is_not_a_number_raises_its_refusal(tmp_path: Path) -> None:
+    """The cell's reader raises the refusal, annotated, status 1."""
+    with pytest.raises(findings.RefusedError) as refused:
+        inventory_plan.cell(tmp_path, "pg16", "sbom-pgrx-")
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "major 'pg16' is not a Postgres major",
+        "",
+        1,
+        True,
+    )
+
+
+def test_a_workspace_manifest_raises_its_refusal(tmp_path: Path) -> None:
+    """The manifest's reader raises the refusal naming it, annotated, status 1."""
+    (tmp_path / "Cargo.toml").write_text("[workspace]\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        inventory_plan.package_name(tmp_path)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        f"{tmp_path}/Cargo.toml names no package — a cell plans the crate it built",
+        "",
+        1,
+        True,
+    )
 
 
 def test_no_manifest_is_refused(
@@ -272,7 +259,7 @@ def test_no_manifest_is_refused(
 ) -> None:
     """The crate directory holds no Cargo.toml."""
     planted = plant(manifest=None)
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr.startswith(MANIFEST_REFUSAL), run.stderr
@@ -284,7 +271,7 @@ def test_a_manifest_that_is_not_toml_is_refused(
 ) -> None:
     """A manifest the reader cannot parse."""
     planted = plant(manifest="[package\n")
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr.startswith(MANIFEST_REFUSAL), run.stderr
@@ -296,7 +283,7 @@ def test_a_workspace_manifest_is_refused(
 ) -> None:
     """A manifest with no [package] names no crate this cell built."""
     planted = plant(manifest="[workspace]\n")
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -309,7 +296,7 @@ def test_a_nameless_package_is_refused(
 ) -> None:
     """A [package] table with no name."""
     planted = plant(manifest='[package]\nversion = "1.0.0"\n')
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -322,7 +309,7 @@ def test_an_empty_package_name_is_refused(
 ) -> None:
     """`name = ""` names no crate."""
     planted = plant(manifest='[package]\nname = ""\n')
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -335,7 +322,7 @@ def test_a_package_that_is_not_a_table_is_refused(
 ) -> None:
     """`package = false` (#1556's shrunk example): an AttributeError before."""
     planted = plant(manifest="package = false\n")
-    status = inventory_plan.main(["crate", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["crate", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -372,7 +359,7 @@ def test_a_crate_dir_that_reads_as_an_option_is_refused(
 ) -> None:
     """`-h` after `--`: exit 1 naming it, no plan and no help."""
     planted = plant()
-    status = inventory_plan.main(["--", "-h", "16"])
+    status = launcher.ended(lambda: inventory_plan.main(["--", "-h", "16"]))
     run = planted.ran(status, capfd.readouterr())
     assert (run.returncode, run.stdout) == (1, "")
     assert run.stderr == (

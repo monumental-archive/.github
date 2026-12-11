@@ -23,42 +23,30 @@ from pathlib import Path
 
 from belt import cargo_workspace, decoded, findings, workflow_command
 
-UNSET = "PLAN_DOC_PREFIX is unset — the step states the planned prefix of the class"
-
-
-class RefusedError(Exception):
-    """The plan is refused; the message says why."""
-
 
 def packages(crate_dir: str) -> list[str]:
     """Name the packages whose manifest is the crate directory's.
 
-    A read that fails ends the step at the launcher (#2444).
+    A read that fails, or metadata not the shape cargo documents
+    (the reader's refusal, naming where), ends the step at the
+    launcher (#2444).
 
     Returns:
         Their names, from `cargo metadata`.
-
-    Raises:
-        RefusedError: cargo's metadata is not the shape it documents.
 
     """
     manifest = Path(crate_dir) / "Cargo.toml"
     document = cargo_workspace.workspace(("--manifest-path", str(manifest)))
     want = str(manifest.resolve())
-    try:
-        found = [
-            decoded.as_object(p, "cargo metadata .packages[]")
-            for p in decoded.as_array(
-                document.get("packages"), "cargo metadata .packages"
-            )
-        ]
-        return [
-            decoded.as_str(p.get("name"), "cargo metadata .packages[].name")
-            for p in found
-            if p.get("manifest_path") == want
-        ]
-    except decoded.UndecodableError as e:
-        raise RefusedError(str(e)) from e
+    found = [
+        decoded.as_object(p, "cargo metadata .packages[]")
+        for p in decoded.as_array(document.get("packages"), "cargo metadata .packages")
+    ]
+    return [
+        decoded.as_str(p.get("name"), "cargo metadata .packages[].name")
+        for p in found
+        if p.get("manifest_path") == want
+    ]
 
 
 def the_package(names: list[str]) -> str:
@@ -68,12 +56,11 @@ def the_package(names: list[str]) -> str:
         Its name.
 
     Raises:
-        RefusedError: the crate directory is not exactly one package.
+        findings.RefusedError: the crate directory is not exactly one package.
 
     """
     if len(names) != 1:
-        msg = f"crate-dir resolves to {len(names)} packages"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"crate-dir resolves to {len(names)} packages")
     return names[0]
 
 
@@ -81,7 +68,11 @@ def main(argv: list[str]) -> int:
     """Run the plan step.
 
     Returns:
-        The exit status: 0 planned, 1 refused, else cargo's.
+        The exit status: 0 planned.
+
+    Raises:
+        findings.RefusedError: no planned prefix stated, a crate
+            directory that is not one package, or cargo's refusal.
 
     """
     argparse.ArgumentParser(
@@ -90,14 +81,10 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     prefix = os.environ.get("PLAN_DOC_PREFIX")
     if not prefix:
-        findings.finding("", UNSET)
-        return 1
-    try:
-        names = packages(os.environ["UNTRUSTED_CRATE_DIR"])
-        name = the_package(names)
-    except RefusedError as e:
-        findings.finding("", str(e))
-        return 1
+        raise findings.RefusedError(
+            "PLAN_DOC_PREFIX is unset — the step states the planned prefix of the class"
+        )
+    name = the_package(packages(os.environ["UNTRUSTED_CRATE_DIR"]))
     doc = prefix + name
     entries = [{"class": "wasm-npm", "doc": doc, "params": {"cargoPackage": name}}]
     Path("plan").mkdir(exist_ok=True)

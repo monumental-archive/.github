@@ -21,14 +21,10 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.release import source_archive as source
-from belt.testing.typed_hypothesis import given
-
-# The git calls one build makes.
-BUILD_CALLS = 2
 
 # GitHub's own alphabets: an owner is letters, digits and hyphens; a
 # repository name adds dots and underscores, and is never `.` or `..`.
@@ -110,10 +106,9 @@ def test_one_leading_dot_stripped(owner: str, name: str, version: str) -> None:
         env = {"VERSION": version, "GITHUB_REPOSITORY": f"{owner}/{name}"}
         notice = source.build(env)
         dist = sorted(p.name for p in (Path(tmp) / "dist").iterdir())
-    want: list[str] = [f"{base}.tar.gz"]
-    assert dist == want
+    assert dist == [f"{base}.tar.gz"]
     assert notice.startswith(f"{base}.tar.gz: "), notice
-    assert len(git.calls) == BUILD_CALLS
+    assert len(git.calls) == 2  # the build, then the check build
     for call in git.calls:
         assert f"--prefix={base}/" in call
         assert call[-1] == f"v{version}"

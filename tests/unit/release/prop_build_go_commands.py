@@ -20,11 +20,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt.release import build_go_commands as commands
-from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random
@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 # names are on a case-sensitive runner.
 ELEMENT = st.from_regex(r"[a-z0-9][a-z0-9._-]{0,6}", fullmatch=True)
 IMPORT_PATH = st.lists(ELEMENT, min_size=1, max_size=4).map("/".join)
-# Two packages, one binary name.
-CLASHING: list[str] = ["example.com/a/tool", "example.com/b/tool"]
 
 
 class Run(Protocol):
@@ -73,7 +71,7 @@ def fake_go(pkgs: list[str]) -> tuple[Run, list[str]]:
     st.lists(IMPORT_PATH, min_size=1, max_size=6, unique=True),
     st.randoms(use_true_random=False),
 )
-@example(CLASHING, None)
+@example(["example.com/a/tool", "example.com/b/tool"], None)  # one binary name
 def test_refused_exactly_on_a_shared_last_element(
     pkgs: list[str], shuffle: random.Random | None
 ) -> None:
@@ -91,7 +89,7 @@ def test_refused_exactly_on_a_shared_last_element(
         patched.chdir(tmp)
         try:
             commands.build()
-        except commands.RefusedError as e:
+        except findings.RefusedError as e:
             refused = str(e)
         staged = sorted(p.name for p in (Path(tmp) / "staged").iterdir())
     clash = [n for i, n in enumerate(names) if n in names[:i]]
@@ -100,5 +98,4 @@ def test_refused_exactly_on_a_shared_last_element(
     else:
         assert refused is None
         assert built == pkgs
-        want: list[str] = sorted(names)
-        assert staged == want
+        assert staged == sorted(names)

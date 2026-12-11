@@ -56,12 +56,12 @@ from typing import Protocol
 
 import pytest
 
+from belt import findings, launcher
 from belt.release.pgrx import upgrade_script
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt.tree import RELEASE
 
-CANON = support.CANON
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+# The recorded captures, beside the release rows (tests/release/testdata).
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
 
 # The real capture, and the real thing the release path derived from it.
 REAL_PREV = (TESTDATA / "lab_pg--0.27.0.sql").read_text()
@@ -79,8 +79,6 @@ GUARD_COLUMNS = 80
 # 58 fixed characters, so the longest name that fits is 22.
 GUARD_FIXED = len(GOOD_GUARD.format(ext=""))
 LONGEST_NAME_THAT_FITS = GUARD_COLUMNS - GUARD_FIXED
-# The two outcomes a row sees.
-WRITTEN, REFUSED = 0, 1
 
 
 @dataclass(frozen=True)
@@ -109,7 +107,7 @@ class Derive(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def derive(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -146,17 +144,23 @@ def derive(
             fragment = root / "next-data.sql"
             fragment.write_text(data)
         out = root / "upgrade.sql"
-        status = upgrade_script.write(
-            upgrade_script.Release(ext, *versions),
-            root / "prev.sql",
-            root / "new.sql",
-            out,
-            fragment,
+        status = launcher.ended(
+            lambda: upgrade_script.write(
+                upgrade_script.Release(ext, *versions),
+                root / "prev.sql",
+                root / "new.sql",
+                out,
+                fragment,
+            )
         )
         script = out.read_text() if out.exists() else ""
         return Derived(status, *capfd.readouterr(), script)
 
     return run
+
+
+# The line each refusal carries: the upgrade it leaves underived.
+UNDERIVED = "  no upgrade script derived for lab_pg 0.27.0 -> 0.28.1\n"
 
 
 def refused(*messages: str) -> Derived:
@@ -166,18 +170,20 @@ def refused(*messages: str) -> Derived:
         What the derivation answers.
 
     """
-    lines = "".join(f"::error::generate-pgrx-upgrade: lab_pg: {m}\n" for m in messages)
-    return Derived(REFUSED, "", lines, "")
+    lines = "".join(
+        f"::error::generate-pgrx-upgrade: lab_pg: {m}\n{UNDERIVED}" for m in messages
+    )
+    return Derived(1, "", lines, "")
 
 
-def stopped(message: str) -> Derived:
-    """Name a derivation stopped by a RefusedError, and no script.
+def stopped(message: str, underived: str = UNDERIVED) -> Derived:
+    """Name a derivation stopped by one refusal, and no script.
 
     Returns:
         What the derivation answers.
 
     """
-    return Derived(REFUSED, "", f"generate-pgrx-upgrade: {message}\n", "")
+    return Derived(1, "", f"generate-pgrx-upgrade: {message}\n{underived}", "")
 
 
 def written(*lines: str) -> Derived:
@@ -187,7 +193,7 @@ def written(*lines: str) -> Derived:
         What the derivation answers.
 
     """
-    return Derived(WRITTEN, "", "", HEADER + "".join(f"{line}\n" for line in lines))
+    return Derived(0, "", "", HEADER + "".join(f"{line}\n" for line in lines))
 
 
 # The DDL deltas, named once. Kept out of the concatenations below
@@ -250,7 +256,7 @@ def test_the_real_derived_script_is_reproduced_byte_for_byte(derive: Derive) -> 
     stops producing it, something in the emission changed under a
     release path whose output is immutable once tagged.
     """
-    assert derive(REAL_PREV, REAL_NEW) == Derived(WRITTEN, "", "", REAL_DERIVED)
+    assert derive(REAL_PREV, REAL_NEW) == Derived(0, "", "", REAL_DERIVED)
 
 
 def test_the_guard_is_one_line_carrying_both_meta_commands(derive: Derive) -> None:
@@ -271,7 +277,7 @@ def test_every_emitted_line_fits_the_orgs_eighty_columns(derive: Derive) -> None
     """The org's derived files meet the org's own rules (#792, ruled (a))."""
     script = derive(REAL_PREV, REAL_NEW).script
     too_long = [line for line in script.splitlines() if len(line) > GUARD_COLUMNS]
-    assert list[str]() == too_long
+    assert too_long == []
 
 
 def test_the_longest_name_that_fits_is_emitted_at_exactly_eighty(
@@ -280,7 +286,7 @@ def test_the_longest_name_that_fits_is_emitted_at_exactly_eighty(
     """The ceiling is a measured boundary, not a rounded one."""
     name = "e" * LONGEST_NAME_THAT_FITS
     result = derive(REAL_PREV, REAL_NEW, ext=name)
-    assert result.returncode == WRITTEN, result.stderr
+    assert result.returncode == 0, result.stderr
     assert len(result.script.splitlines()[0]) == GUARD_COLUMNS
 
 
@@ -296,7 +302,44 @@ def test_one_character_more_refuses_with_the_arithmetic(derive: Derive) -> None:
         f"the psql guard would exceed 80 columns: {GUARD_FIXED} + len('{name}')"
         f" = {GUARD_COLUMNS + 1} > {GUARD_COLUMNS}. The guard must stay one line"
         " (only \\echo lines are ignored by the extension loader), so shorten"
-        " the extension name or re-shape the guard in this script."
+        " the extension name or re-shape the guard in this script.",
+        UNDERIVED.replace("lab_pg", name),
+    )
+
+
+def test_an_underivable_change_raises_one_refusal_each() -> None:
+    """Two changes are a group of two, each naming the upgrade left underived."""
+    release = upgrade_script.Release("lab_pg", "0.27.0", "0.28.1")
+    diff = upgrade_script.Diff(failures=["first", "second"])
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
+        upgrade_script.accept(diff, release, declared=False)
+    underived = ("no upgrade script derived for lab_pg 0.27.0 -> 0.28.1",)
+    assert [
+        (str(e), e.detail, e.subject, e.status, e.annotate)
+        for e in raised.value.exceptions
+        if isinstance(e, findings.RefusedError)  # the group holds no nested group
+    ] == [
+        ("first", underived, "lab_pg", 1, True),
+        ("second", underived, "lab_pg", 1, True),
+    ]
+
+
+def test_a_name_the_guard_cannot_carry_raises_its_refusal() -> None:
+    """The guard raises the refusal with its arithmetic, status 1, no file."""
+    name = "e" * (LONGEST_NAME_THAT_FITS + 1)
+    with pytest.raises(findings.RefusedError) as refused:
+        upgrade_script.guard(name)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        (
+            f"the psql guard would exceed 80 columns: {GUARD_FIXED} + len('{name}')"
+            f" = {GUARD_COLUMNS + 1} > {GUARD_COLUMNS}. The guard must stay one line"
+            " (only \\echo lines are ignored by the extension loader), so shorten"
+            " the extension name or re-shape the guard in this script."
+        ),
+        "",
+        1,
+        False,
     )
 
 
@@ -520,7 +563,7 @@ def test_a_data_fragment_downgrades_refusals_and_is_folded_in(
         data=f"\n{WIDEN_MIGRATION}\n\n",
     )
     assert result == Derived(
-        WRITTEN,
+        0,
         "",
         "::warning::lab_pg: TYPE lab_pair changed since 0.27.0; in-place changes"
         " to this kind are not derivable — provide the migration in"
@@ -620,7 +663,7 @@ def test_an_unterminated_block_comment_fails_by_name(derive: Derive) -> None:
     )
 
 
-FLOOR_SQL = CANON / "release" / "pgrx" / "floor.sql.in"
+FLOOR_SQL = RELEASE / "pgrx" / "floor.sql.in"
 
 
 def floor_block(version: str = "0.27.0") -> str:
@@ -648,10 +691,12 @@ def floor_block(version: str = "0.27.0") -> str:
 PREV_REFUSED = (
     "generate-pgrx-upgrade: previous schema lab_pg--0.27.0.sql uses the reserved"
     " $pgrx_floor$ tag other than as its one leading floor block\n"
+    f"{UNDERIVED}"
 )
 NEW_REFUSED = (
     "generate-pgrx-upgrade: candidate schema lab_pg--0.28.1.sql carries the reserved"
     " $pgrx_floor$ tag; the floor block is packaging, never schema\n"
+    f"{UNDERIVED}"
 )
 BLOCK = floor_block()
 THE_TAG_ANYWHERE_ELSE_IS_REFUSED_BY_NAME_ROWS = [
@@ -683,7 +728,7 @@ def test_a_leading_block_derives_what_the_bare_pair_derives(derive: Derive) -> N
     """The block changes nothing: the real oracle pair, and a delta."""
     for new in (REAL_NEW, REAL_NEW + a_function("lab_extra")):
         bare = derive(REAL_PREV, new)
-        assert bare.returncode == WRITTEN, bare.stderr
+        assert bare.returncode == 0, bare.stderr
         assert derive(floor_block() + REAL_PREV, new) == bare
 
 
@@ -698,7 +743,7 @@ def test_the_tag_anywhere_else_is_refused_by_name(
     prev: str, new: str, derive: Derive
 ) -> None:
     """A block that is not the one leading statement is never stripped."""
-    assert derive(prev, new) == Derived(REFUSED, "", PREV_REFUSED, "")
+    assert derive(prev, new) == Derived(1, "", PREV_REFUSED, "")
 
 
 @pytest.mark.parametrize(
@@ -712,4 +757,4 @@ def test_a_candidate_carrying_the_block_is_refused_not_diffed(
     prev: str, new: str, derive: Derive
 ) -> None:
     """The candidate is a package build; the block there is a defect."""
-    assert derive(prev, new) == Derived(REFUSED, "", NEW_REFUSED, "")
+    assert derive(prev, new) == Derived(1, "", NEW_REFUSED, "")
