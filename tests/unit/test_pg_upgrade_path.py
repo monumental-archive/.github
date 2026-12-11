@@ -49,7 +49,6 @@ the command itself runs under the conftest's cleared environment.
 Run through the gate as `mise run test`, which `ci` collects.
 """
 
-import json
 import subprocess
 import sys
 import textwrap
@@ -57,7 +56,7 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 
-from belt import findings, launcher, pg_upgrade_path
+from belt import decoded, findings, launcher, pg_upgrade_path
 from tests import support
 
 if TYPE_CHECKING:
@@ -886,7 +885,7 @@ def test_a_refused_graph_is_a_finding_per_line_under_the_task(
         f"expected {NAME}--<from>--<to>.sql",
     ]
     assert capfd.readouterr() == ("", "".join(f"{ERROR}{line}\n" for line in lines))
-    assert [json.loads(each) for each in records.read_text().splitlines()] == [
+    assert [decoded.load_json(each) for each in records.read_bytes().splitlines()] == [
         {
             "v": findings.VERSION,
             "task": TASK,
