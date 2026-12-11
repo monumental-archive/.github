@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -129,12 +130,9 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
         str(config),
         "--ignore-local-config",
     ]
-    try:
-        status = tool_run.over(argv, files)
-    except FileNotFoundError as err:
-        raise findings.RefusedError(
-            "sqlfluff is not on PATH — run: mise install"
-        ) from err
+    if shutil.which("sqlfluff") is None:
+        raise findings.RefusedError("sqlfluff is not on PATH — run: mise install")
+    status = tool_run.over(argv, files)
     if mode == "fix":
         return 0 if status == VIOLATIONS_LEFT else status
     if status != 0:
