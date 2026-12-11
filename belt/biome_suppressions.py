@@ -10,12 +10,13 @@ their reason silently and widen to hide new findings. Measured with
 the belt's biome 2.5.7 on a file with nothing to suppress, and again
 on 2.6.9.
 
-`lint:biome` pipes this helper the tracked files it hands to biome,
-NUL-separated on stdin (`org_tracked`, #1986): no second tree walk.
-Prints each wide ignore as `path:line: form` to stderr, then the
-remedy, and exits 1; prints nothing and exits 0 when clean. A tracked
-path missing from the working tree is passed over; a file that is not
-UTF-8 is refused by name.
+`lint:biome` (belt/biome.py) calls `check` in process on the tracked
+files it hands to biome: no second tree walk. `belt
+biome-suppressions` reads the same list NUL-separated on stdin
+(`org_tracked`, #1986). Each wide ignore is refused as `path:line:
+form`, then the remedy, and the command exits 1; it prints nothing
+and exits 0 when clean. A tracked path missing from the working tree
+is passed over; a file that is not UTF-8 is refused by name.
 
 Only a comment counts, and the form must open the comment's text (or
 one of its lines, past a JSDoc `*`), which is where biome reads it:
@@ -238,17 +239,19 @@ def wide_ignores(path: Path, text: str) -> list[tuple[int, str]]:
     return found
 
 
-def check(names: list[str]) -> int:
-    """Check the named paths and report every wide ignore.
+def check(names: list[str]) -> None:
+    """Check the named paths and refuse every wide ignore.
 
     A file that is not UTF-8 is refused by name and stops only its own
-    scan: every other path is still judged before the one red (#2500).
+    scan: every other path is still judged, and every refusal is raised
+    together after the last (#2500).
 
-    Returns:
-        A process exit status: 0 clean, 1 on any finding or refusal.
+    Raises:
+        ExceptionGroup: each file that is not UTF-8, then the wide
+            ignores and their remedy, each a `findings.RefusedError`.
 
     """
-    refused = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+    refused: list[findings.RefusedError] = []
     found: list[str] = []
     for name in names:
         path = Path(name)
@@ -257,25 +260,30 @@ def check(names: list[str]) -> int:
         except FileNotFoundError:
             continue
         except decoded.UndecodableError as err:
-            findings.finding(name, str(err))
-            refused = True
+            refused.append(findings.RefusedError(str(err), subject=name))
             continue
         ignores = wide_ignores(path, text)
         found.extend(f"{name}:{line}: {form}" for line, form in ignores)
     if found:
-        findings.finding("", HEAD, found)
-        findings.finding("", "suppress one line, or change the config", REMEDY)
-    return int(refused or bool(found))
+        refused.extend((
+            findings.RefusedError(HEAD, found),
+            findings.RefusedError("suppress one line, or change the config", REMEDY),
+        ))
+    if refused:
+        raise ExceptionGroup("biome suppressions", refused)
 
 
 def main(argv: list[str]) -> int:
     """Check every path on stdin.
 
+    Every refusal `check` finds is raised, one group.
+
     Returns:
-        A process exit status: 0 clean, 1 on any finding or refusal.
+        0 clean.
 
     """
     argparse.ArgumentParser(
         prog="belt biome-suppressions", description="Check every path on stdin"
     ).parse_args(argv)
-    return check(stdin_paths())
+    check(stdin_paths())
+    return 0

@@ -4,8 +4,8 @@ Usage:
   belt go-vulns                       (in the repository, from its root)
 
 The task's comment in mise/config.toml has the reasons (#392, #615,
-#640). The task file keeps the skip, no go.mod tracked; the modules
-and the missing-go red are belt/go_modules.py's. Each module runs
+#640). No go.mod tracked is the skip; the modules and the missing-go
+red are belt/go_modules.py's. Each module runs
 `govulncheck -json ./...` in its own directory, and stele judges the
 scan against the canon's VEX through belt/stele_findings.py, in this
 process: the exit is a written decision, never an override, and the
@@ -14,12 +14,12 @@ judgment is stele's alone.
 In order:
 
   go missing is red (belt/go_modules.py);
-  govulncheck missing is red, naming the pin: it is the repository's
-  own build input, asserted, never installed mid-run;
-  a module's scan exiting non-zero is red on its directory, with that
-  status: `-json` exits 0 whatever it finds, so non-zero is a scan
-  that did not complete, and its partial stream never reaches the
-  judge;
+  govulncheck missing is refused, naming the pin: it is the
+  repository's own build input, asserted, never installed mid-run;
+  a module's scan exiting non-zero is refused on its directory, with
+  that status, and the walk goes on: `-json` exits 0 whatever it
+  finds, so non-zero is a scan that did not complete, and its partial
+  stream never reaches the judge;
   otherwise stele's verdict on the scan, the subject the module's path
   as `go mod edit -json` reads it from the go.mod. Every module is
   judged and every red one said, then the run is red once.
@@ -34,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, deny_audit, findings, go_modules, stele_findings
+from belt.skipped import skipped
 
 NO_SCANNER = "govulncheck missing — pin it as a build input:"
 PIN = 'mise.toml: "go:golang.org/x/vuln/cmd/govulncheck" = "<version>"'
@@ -57,21 +58,38 @@ def module_path(directory: str) -> str:
     return decoded.as_str(module.get("Path"), "Module.Path")
 
 
-def judged(scanner: str, directory: str, scan: Path, vex: Path) -> int:
-    """Scan one module and have stele judge the scan.
+def scanned(scanner: str, directory: str, scan: Path) -> None:
+    """Scan one module into `scan`.
 
-    Returns:
-        stele's status; govulncheck's own when the scan did not complete.
+    Raises:
+        findings.RefusedError: the scan did not complete, on the
+            module's directory, with govulncheck's status.
 
     """
     with scan.open("wb") as out:
         ran = subprocess.run([scanner, "-json", "./..."], cwd=directory, stdout=out)
     if ran.returncode:
-        findings.finding(
-            directory,
+        raise findings.RefusedError(
             f"govulncheck exited {ran.returncode} — the scan did not complete",
+            subject=directory,
+            status=ran.returncode,
         )
-        return ran.returncode
+
+
+def judged(scanner: str, directory: str, scan: Path, vex: Path) -> int:
+    """Scan one module and have stele judge the scan.
+
+    A scan that did not complete is said, and the walk goes on.
+
+    Returns:
+        stele's status; govulncheck's own when the scan did not complete.
+
+    """
+    try:
+        scanned(scanner, directory, scan)
+    except findings.RefusedError as refused:
+        refused.write()
+        return refused.status
     return stele_findings.main([
         "assert",
         "advisories",
@@ -89,21 +107,24 @@ def main(argv: list[str]) -> int:
     """Judge every tracked Go module's reachable advisories.
 
     Returns:
-        0 every module clean; 1 with go or govulncheck missing; else the
-        first red module's status.
+        0 every module clean or no module tracked; else the first red
+        module's status.
+
+    Raises:
+        findings.RefusedError: govulncheck is missing; go missing is
+            belt/go_modules.py's.
 
     """
     argparse.ArgumentParser(
         prog="belt go-vulns",
         description="Judge each Go module's advisories against the canon's VEX",
     ).parse_args(argv)
-    status, directories = go_modules.found()
-    if status:
-        return status
+    directories = go_modules.found()
+    if not directories:
+        return skipped("no go.mod tracked")
     scanner = shutil.which("govulncheck")
     if scanner is None:
-        findings.finding("", NO_SCANNER, [PIN])
-        return 1
+        raise findings.RefusedError(NO_SCANNER, [PIN])
     vex = deny_audit.vex_dir()
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(

@@ -6,7 +6,9 @@ language is one added entry; tests/repo/test_task_contract.py holds LEGS to
 the legs the belt delivers.
 
 EVERY LEG RUNS, THEN THE RED ONES ARE NAMED: one language's survivors
-must not hide another's. Unset, MUTANTS_LEG runs every leg; set, it
+must not hide another's. A leg that refuses (a `findings.RefusedError`,
+or several as one group) has each refusal written where it stands and
+counts red, and the next leg runs (#2706). Unset, MUTANTS_LEG runs every leg; set, it
 selects one (repo-mutants.yml's per-language jobs). A MUTANTS_LEG
 naming no leg is red, never a run of nothing.
 """
@@ -19,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from belt import (
     findings,
+    launcher,
     mutants_go,
     mutants_python,
     mutants_rust,
@@ -38,6 +41,24 @@ LEGS: dict[str, Command] = {
     "rust": mutants_rust,
     "typescript": mutants_typescript,
 }
+
+
+def leg(command: Command) -> int:
+    """Run one leg, writing each refusal it raises.
+
+    A git that cannot answer is not a refusal and ends the walk
+    (#2013).
+
+    Returns:
+        The leg's status; 1 when it refused, its refusals written.
+
+    """
+    try:
+        return command.main([])
+    except* findings.RefusedError as group:
+        for refusal in launcher.leaves(group):
+            refusal.write()
+    return 1
 
 
 def main(argv: list[str]) -> int:
@@ -60,7 +81,7 @@ def main(argv: list[str]) -> int:
             f"{SELECT}='{selected}' names no leg (belt mutants-<language>)",
         )
         return 1
-    red = [lang for lang in run if LEGS[lang].main([]) != 0]
+    red = [lang for lang in run if leg(LEGS[lang]) != 0]
     if red:
         findings.finding("", f"red leg(s): {' '.join(red)}")
         return 1

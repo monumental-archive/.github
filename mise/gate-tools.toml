@@ -94,7 +94,6 @@ when = []
 tasks = [
   "commits:check",
   "lint:belt-link",
-  "lint:biome-domains",
   "lint:codecov-yml",
   "lint:editorconfig",
   "lint:gate-surface",
