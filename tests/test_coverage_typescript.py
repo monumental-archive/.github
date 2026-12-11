@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.test_coverage_tasks import (
+from tests.repo.test_coverage_tasks import (
     MEASURED_VITEST,
     measure_task,
     run_in_tree,

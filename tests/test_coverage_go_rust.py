@@ -20,9 +20,9 @@ import pytest
 
 from belt import gate_cache_key
 from belt.testing.typed_pytest import fixture
+from belt.tree import MISE as BELT
 from tests import support
-from tests.test_coverage_tasks import (
-    BELT,
+from tests.unit.test_coverage_tasks import (
     GO,
     Measured,
     floor_of,

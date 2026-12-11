@@ -19,7 +19,6 @@ law, #650).
 Run through the gate as `mise run test`, which `ci` collects.
 """
 
-import argparse
 import io
 import sys
 from decimal import Decimal
@@ -30,7 +29,7 @@ from typing import TYPE_CHECKING, Self
 import pytest
 
 from belt import coverage_floor as cf
-from belt import launcher
+from belt import findings, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -300,6 +299,21 @@ def test_a_leg_measured_at_100_is_written_at_90(
     )
 
 
+def said(read: Callable[[], object], capfd: pytest.CaptureFixture[str]) -> str:
+    """Write the refusal a reader raises, as the launcher writes it.
+
+    Returns:
+        What it wrote to stderr; nothing reached stdout.
+
+    """
+    with pytest.raises(findings.RefusedError) as refused:
+        read()
+    refused.value.write()
+    out, err = capfd.readouterr()
+    assert not out
+    return err
+
+
 @pytest.mark.parametrize(
     ("text", "line"),
     [
@@ -316,8 +330,7 @@ def test_the_old_shape_is_refused_by_name(
     """A bare floor line, recorded or not, is refused, naming adopt."""
     with Tree(text) as tree:
         refused = f"{TASK}: {tree.path} states a bare floor line {line!r}: {SHARED}\n"
-        status = launcher.ended(lambda: cf.read(tree.path))
-        assert (status, *capfd.readouterr()) == (1, "", refused)
+        assert said(lambda: cf.load(tree.path), capfd) == refused
         status = launcher.ended(lambda: cf.hold(tree.path, TASK, "python 95\n", GATE))
         assert (status, *capfd.readouterr()) == (1, "", refused)
 
@@ -350,16 +363,10 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
 def test_no_floor_file_exits_0(capfd: pytest.CaptureFixture[str]) -> None:
     """No `.coverage-floor`: every entry point owes nothing."""
     with Tree(None) as tree:
-        status = launcher.ended(lambda: cf.read(tree.path))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "", "")
-        status = launcher.ended(lambda: cf.read(tree.path, "rust-branches"))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "", "")
+        assert cf.load(tree.path) is None
+        assert cf.floor_of(tree.path, "rust-branches") is None
+        assert cf.gate_legs(tree.path) == ()
         status = launcher.ended(lambda: cf.hold(tree.path, TASK, "go 1\n", GATE))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "", "")
-        status = launcher.ended(lambda: cf.recorded_legs(tree.path))
         out, err = capfd.readouterr()
         assert (status, out, err) == (0, "", "")
         status = launcher.ended(lambda: cf.planned(tree.path, '["15"]'))
@@ -835,15 +842,20 @@ def test_the_legs_read_off_the_gate_come_last() -> None:
 
 
 # `coverage:check`'s half: each leg's number, or a named refusal.
-def test_a_valid_floor_prints_each_gate_leg(capfd: pytest.CaptureFixture[str]) -> None:
-    """One `<leg> <floor>` line per leg the gate measures, in order."""
+def test_a_valid_floor_reads_each_gate_leg() -> None:
+    """Each leg the gate measures, in order, at its floor."""
     text = record(
         PY, planted("go", "80.0", "82.0"), planted("rust-branches", "70.0", "72.0")
     )
     with Tree(text) as tree:
-        status = launcher.ended(lambda: cf.read(tree.path))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "python 83.4\ngo 80.0\n", "")
+        loaded = cf.load(tree.path)
+        assert cf.gate_legs(tree.path) == ("python", "go")
+    if loaded is None:
+        pytest.fail("the floor did not load")
+    assert {leg: loaded.floors[leg].floor for leg in loaded.legs} == {
+        "python": Decimal("83.4"),
+        "go": Decimal("80.0"),
+    }
 
 
 def test_hand_edited_floor_is_refused_as_drift(
@@ -851,9 +863,7 @@ def test_hand_edited_floor_is_refused_as_drift(
 ) -> None:
     """A number typed over the derivation reds the gate by name."""
     with Tree(record(planted("python", "85", "85.4"))) as tree:
-        status = launcher.ended(lambda: cf.read(tree.path))
-        out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
+        err = said(lambda: cf.load(tree.path), capfd)
     assert "python floor 85 disagrees with its own record" in err
     assert "never repaired" in err
 
@@ -1059,15 +1069,11 @@ def test_the_incident_releases(capfd: pytest.CaptureFixture[str]) -> None:
     assert held("90", "94.2") == parsed.floors["python"]
 
 
-def test_a_leg_read_off_the_gate_is_capped_too(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
+def test_a_leg_read_off_the_gate_is_capped_too() -> None:
     """The legs the audit reads live under the same cap."""
     text = record(PY, planted("rust-branches", "90", "97.0"))
     with Tree(text) as tree:
-        status = launcher.ended(lambda: cf.read(tree.path, "rust-branches"))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "90\n", "")
+        assert cf.floor_of(tree.path, "rust-branches") == Decimal(90)
 
 
 # Who may write a floor, and who may not.
@@ -1195,23 +1201,17 @@ BRANCH = planted("rust-branches", "70.4", "72.4")
 
 
 # `rust-branches` and `go-branches` (#1359, #1546): the audit's legs.
-def test_read_leg_prints_the_line(capfd: pytest.CaptureFixture[str]) -> None:
-    """The audit's read: the branch floor, from the record."""
+def test_a_leg_s_floor_is_its_line() -> None:
+    """The audit's read: the branch floor, from the record, beside the gate's."""
     with Tree(record(PY, BRANCH)) as tree:
-        status = launcher.ended(lambda: cf.read(tree.path, "rust-branches"))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "70.4\n", "")
-        status = launcher.ended(lambda: cf.read(tree.path))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "python 83.4\n", "")
+        assert cf.floor_of(tree.path, "rust-branches") == Decimal("70.4")
+        assert cf.gate_legs(tree.path) == ("python",)
 
 
-def test_read_leg_without_a_line_is_empty(capfd: pytest.CaptureFixture[str]) -> None:
-    """No line: an empty answer, which the audit reads as a skip."""
+def test_a_leg_with_no_line_has_no_floor() -> None:
+    """No line: no floor, which the audit reads as a skip."""
     with Tree(record(PY)) as tree:
-        status = launcher.ended(lambda: cf.read(tree.path, "go-branches"))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "", "")
+        assert cf.floor_of(tree.path, "go-branches") is None
 
 
 def test_the_line_is_not_in_the_legs_record(capfd: pytest.CaptureFixture[str]) -> None:
@@ -1268,15 +1268,6 @@ def test_the_line_rises(capfd: pytest.CaptureFixture[str]) -> None:
     assert status == 0
     assert "rust-branches 70.4 -> 78.0 (measured 80.0)" in out
     assert held("78.0", "80.0") == parsed.floors["rust-branches"]
-
-
-# The command line both callers actually invoke.
-def test_read_dispatches(capfd: pytest.CaptureFixture[str]) -> None:
-    """`read` prints the floors for coverage:check to enforce."""
-    with Tree(record(PY)) as tree:
-        status = launcher.ended(lambda: cf.main(["--path", str(tree.path), "read"]))
-        got = (status, *capfd.readouterr())
-    assert got == (0, "python 83.4\n", "")
 
 
 REMEDY = (
@@ -1379,39 +1370,26 @@ def test_a_derivation_that_drops_a_leg_passes_with_dropped(
     assert only == kept
 
 
-def test_legs_prints_the_record(capfd: pytest.CaptureFixture[str]) -> None:
-    """One leg a line; nothing for no file."""
+def test_the_gate_legs_are_the_record_s() -> None:
+    """The record's legs, in its order."""
     with Tree(record(PY, planted("plpgsql", "80.0", "82.0"))) as tree:
-        status = launcher.ended(lambda: cf.recorded_legs(tree.path))
-        out, err = capfd.readouterr()
-        assert (status, out, err) == (0, "python\nplpgsql\n", "")
-
-
-def test_legs_dispatches(capfd: pytest.CaptureFixture[str]) -> None:
-    """`legs` prints the record's legs, as coverage:check reads them."""
-    with Tree(record(PY, planted("plpgsql", "80.0", "82.0"))) as tree:
-        status = launcher.ended(lambda: cf.main(["--path", str(tree.path), "legs"]))
-        got = (status, *capfd.readouterr())
-    assert got == (0, "python\nplpgsql\n", "")
+        assert cf.gate_legs(tree.path) == ("python", "plpgsql")
 
 
 def test_read_leg_refuses_a_file_off_its_record(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The audit's read holds the whole file to its record: 1, by name."""
+    """The audit's read holds the whole file to its record, by name."""
     with Tree("90\n") as tree:
-        status = launcher.ended(lambda: cf.read(tree.path, "rust-branches"))
-        got = (status, *capfd.readouterr())
         refused = f"{TASK}: {tree.path} states a bare floor line '90': {SHARED}\n"
-        assert got == (1, "", refused)
+        assert said(lambda: cf.floor_of(tree.path, "rust-branches"), capfd) == refused
 
 
 def test_legs_refuses_a_file_off_its_record(capfd: pytest.CaptureFixture[str]) -> None:
     """The record's legs are read through the same law."""
     with Tree("90\n") as tree:
-        status = launcher.ended(lambda: cf.recorded_legs(tree.path))
-        out = capfd.readouterr().out
-    assert (status, out) == (1, "")
+        refused = f"{TASK}: {tree.path} states a bare floor line '90': {SHARED}\n"
+        assert said(lambda: cf.gate_legs(tree.path), capfd) == refused
 
 
 def owned_record(legs: str) -> str:
@@ -1693,38 +1671,15 @@ def test_one_owner_per_leg_family(name: str, job: str) -> None:
     assert job == cf.owner(name)
 
 
-@pytest.mark.parametrize("text", ["pgrx", "pgrx:", "pgrx:015", "pgrx-pg15", "Gate"])
-def test_a_job_is_named_strictly(text: str) -> None:
-    """`hold --job` takes `gate` or `pgrx:<major>` and nothing else."""
-    assert cf.job_of("gate") == "gate"
-    assert cf.job_of("pgrx:15") == "pgrx:15"
-    with pytest.raises(argparse.ArgumentTypeError) as refused:
-        cf.job_of(text)
-    assert str(refused.value) == f"{text!r} is not a job: `gate` or `pgrx:<major>`"
-
-
 def test_the_command_line_reaches_both_checks(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`hold --job` and `planned --majors-json`, as the callers invoke them."""
+    """A major's job holds its own leg; the plan's command line holds the record."""
     with Tree(owned_record("rust pgrx-pg15")) as tree:
-        stdin = sys.stdin
-        sys.stdin = io.StringIO("pgrx-pg15 95\n")
-        try:
-            status = launcher.ended(
-                lambda: cf.main([
-                    "--path",
-                    str(tree.path),
-                    "hold",
-                    "--label",
-                    "lbl",
-                    "--job",
-                    "pgrx:15",
-                ])
-            )
-            got = (status, *capfd.readouterr())
-        finally:
-            sys.stdin = stdin
+        status = launcher.ended(
+            lambda: cf.hold(tree.path, "lbl", "pgrx-pg15 95\n", frozenset({"pgrx:15"}))
+        )
+        got = (status, *capfd.readouterr())
         status = launcher.ended(
             lambda: cf.main([
                 "--path",
@@ -1752,9 +1707,8 @@ def test_a_fuzz_line_and_its_record_are_red_by_name(
 ) -> None:
     """`fuzz-x 50` and its record: one refusal, item 3's message."""
     with Tree(record(PY) + planted("fuzz-x", "50", "52.0")) as tree:
-        status = launcher.ended(lambda: cf.read(tree.path))
-        got = (status, *capfd.readouterr())
-    assert (1, "", f"{TASK}: {tree.path} states fuzz-x: {LEFT}\n") == got
+        err = said(lambda: cf.load(tree.path), capfd)
+    assert f"{TASK}: {tree.path} states fuzz-x: {LEFT}\n" == err
 
 
 def test_every_form_that_names_a_fuzz_leg_is_refused() -> None:
@@ -1820,48 +1774,19 @@ OPTIONS = "options:\n  -h, --help            show this help message and exit\n"
     [
         (
             ["--help"],
-            "usage: belt coverage-floor [-h] [--path PATH]"
-            " {read,legs,hold,planned} ...\n"
-            "\n"
-            "the derived coverage floor\n"
-            "\n"
-            "positional arguments:\n"
-            "  {read,legs,hold,planned}\n"
-            "    read                print each gate leg's floor to enforce,"
-            " refusing drift\n"
-            "    legs                print the legs the floor's record names\n"
-            "    hold                hold `<leg> <percent>` lines on stdin to the"
-            " floor and its record\n"
-            "    planned             hold the floor's recorded legs to the jobs"
-            " this run plans\n"
-            "\n" + OPTIONS + "  --path PATH\n",
-        ),
-        (
-            ["read", "--help"],
-            "usage: belt coverage-floor read [-h] [--leg {rust-branches,go-branches}]\n"
-            "\n" + OPTIONS + "  --leg {rust-branches,go-branches}\n"
-            "                        print the floor of a leg read off the gate"
-            " (empty when it has none)\n",
-        ),
-        (
-            ["legs", "--help"],
             (
-                "usage: belt coverage-floor legs [-h]\n"
+                "usage: belt coverage-floor [-h] [--path PATH] {planned} ...\n"
+                "\n"
+                "the derived coverage floor\n"
+                "\n"
+                "positional arguments:\n"
+                "  {planned}\n"
+                "    planned    hold the floor's recorded legs to the jobs"
+                " this run plans\n"
                 "\n"
                 "options:\n"
-                "  -h, --help  show this help message and exit\n"
-            ),
-        ),
-        (
-            ["hold", "--help"],
-            (
-                "usage: belt coverage-floor hold [-h] --label LABEL --job JOB\n"
-                "\n"
-                "options:\n"
-                "  -h, --help     show this help message and exit\n"
-                "  --label LABEL\n"
-                "  --job JOB      a job the caller is (`gate` or `pgrx:<major>`): the"
-                " recorded legs it owns are the ones it must report\n"
+                "  -h, --help   show this help message and exit\n"
+                "  --path PATH\n"
             ),
         ),
         (
@@ -1892,14 +1817,8 @@ def test_the_help_says_what_each_command_does(
     ("argv", "refusal"),
     [
         ([], "the following arguments are required: command"),
-        (["hold", "--job", "gate"], "the following arguments are required: --label"),
-        (["hold", "--label", "lbl"], "the following arguments are required: --job"),
-        (
-            ["hold", "--label", "lbl", "--job", "pgrx"],
-            "argument --job: 'pgrx' is not a job: `gate` or `pgrx:<major>`",
-        ),
         (["planned"], "the following arguments are required: --majors-json"),
-        (["read", "--leg", "python"], "argument --leg: invalid choice: 'python'"),
+        (["read"], "argument command: invalid choice: 'read'"),
     ],
 )
 def test_a_command_line_short_of_its_arguments_is_refused(
@@ -1917,40 +1836,13 @@ def test_a_command_line_short_of_its_arguments_is_refused(
     assert f"error: {refusal}" in err
 
 
-def test_read_leg_dispatches(capfd: pytest.CaptureFixture[str]) -> None:
-    """`read --leg` prints the leg asked for, as the audit reads it."""
-    with Tree(record(PY, BRANCH)) as tree:
-        status = launcher.ended(
-            lambda: cf.main([
-                "--path",
-                str(tree.path),
-                "read",
-                "--leg",
-                "rust-branches",
-            ])
-        )
-        got = (status, *capfd.readouterr())
-    assert got == (0, "70.4\n", "")
-
-
-def test_every_job_named_is_the_callers(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--job` twice: the gate's legs and the major's are both judged."""
-    monkeypatch.setattr(sys, "stdin", io.StringIO("pgrx-pg15 95\n"))
+def test_every_job_named_is_the_callers(capfd: pytest.CaptureFixture[str]) -> None:
+    """Two jobs: the gate's legs and the major's are both judged."""
     with Tree(owned_record("rust pgrx-pg15")) as tree:
         status = launcher.ended(
-            lambda: cf.main([
-                "--path",
-                str(tree.path),
-                "hold",
-                "--label",
-                "lbl",
-                "--job",
-                "pgrx:15",
-                "--job",
-                "gate",
-            ])
+            lambda: cf.hold(
+                tree.path, "lbl", "pgrx-pg15 95\n", frozenset({"pgrx:15", "gate"})
+            )
         )
         got = (status, *capfd.readouterr())
     assert got == (

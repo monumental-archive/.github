@@ -25,12 +25,13 @@ the gate stayed green. A file still in that shape (a bare floor line)
 is refused by name, with the command that rewrites it; it is never
 read as "every leg at that floor".
 
-Two entry points, one definition:
+Two directions, one definition, each called in its caller's process:
 
-  read   `coverage:check` asks for the floors to enforce. The file's own
-         record is checked first: a floor that disagrees with the
-         derivation it claims is refused as DRIFT, never repaired, on the
-         reasoning that a floor found wrong is evidence the machinery was
+  load   `coverage:check` (`hold`), the Monday audits (`audited`) and
+         `test:pgrx` read the floors to enforce. The file's own record
+         is checked first: a floor that disagrees with the derivation it
+         claims is refused as DRIFT, never repaired, on the reasoning
+         that a floor found wrong is evidence the machinery was
          bypassed.
   derive the release path (`belt derive-coverage-floor`) and its
          write-mode sibling `coverage:adopt` hand over a fresh
@@ -44,7 +45,7 @@ Rust branch coverage, measured on a nightly, and `go-branches` (#1546),
 gobco's Go condition coverage. Their lines are the same shape as every
 other leg's, under the same band and the same law. They are not in the
 `legs:` record the gate demands, because `coverage:check` never
-measures them: the Monday audit reads them (`read --leg <leg>`);
+measures them: the Monday audit holds them (`audited`);
 `coverage:adopt` writes them; the release path, which measures neither,
 carries them through unchanged.
 
@@ -69,7 +70,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, tracked
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -160,7 +161,6 @@ def apart(leg: str) -> bool:
 # is the gate job's, which never measures it, and red by name.
 GATE_JOB = "gate"
 PGRX_LEG = re.compile(r"pgrx-pg([1-9][0-9]*)")
-PGRX_JOB = re.compile(r"pgrx:([1-9][0-9]*)")
 # A Postgres major as the plan spells one: digits, no leading zero.
 MAJOR = re.compile(r"[1-9][0-9]*")
 
@@ -791,30 +791,6 @@ def audited(leg: str, manifest: str, measure: Callable[[], list[str]]) -> int:
     return 0
 
 
-def read(path: Path, leg: str | None = None) -> int:
-    """Print the floors `coverage:check` (or, for a leg, the audit) enforces.
-
-    Returns:
-        0 with a `<leg> <floor>` line per gate leg on stdout (or, for a
-        leg asked for, its floor), 0 with an empty stdout when the
-        repository has adopted no floor (or no line for the leg asked
-        for). A file that does not hold to the derived-state law refuses
-        through `load`.
-
-    """
-    if leg is not None:
-        floor = floor_of(path, leg)
-        if floor is not None:
-            print(floor)
-        return 0
-    record = load(path)
-    if record is None:
-        return 0
-    for name in record.legs:
-        print(f"{name} {record.floors[name].floor}")
-    return 0
-
-
 def ratchet(record: Record, measured: dict[str, Decimal], path: Path) -> bool:
     """Hold each freshly measured leg to the floor it already has.
 
@@ -1037,18 +1013,6 @@ def gate_legs(path: Path) -> tuple[str, ...]:
     return record.legs if record else ()
 
 
-def recorded_legs(path: Path) -> int:
-    """Print the gate-measured legs the record names, one per line.
-
-    Returns:
-        0, with nothing printed when there is no floor.
-
-    """
-    for leg in gate_legs(path):
-        print(leg)
-    return 0
-
-
 def owner(leg: str) -> str:
     """Name the one job that measures a leg (#1875).
 
@@ -1058,23 +1022,6 @@ def owner(leg: str) -> str:
     """
     pgrx = PGRX_LEG.fullmatch(leg)
     return f"pgrx:{pgrx.group(1)}" if pgrx else GATE_JOB
-
-
-def job_of(text: str) -> str:
-    """Read a job as `hold --job` names it: `gate` or `pgrx:NN`.
-
-    Returns:
-        The job.
-
-    Raises:
-        argparse.ArgumentTypeError: any other spelling.
-
-    """
-    if text == GATE_JOB or PGRX_JOB.fullmatch(text):
-        return text
-    raise argparse.ArgumentTypeError(
-        f"{text!r} is not a job: `{GATE_JOB}` or `pgrx:<major>`"
-    )
 
 
 def unaccounted(record: Record, legs: list[str]) -> list[str]:
@@ -1251,18 +1198,19 @@ def planned(path: Path, majors_json: str) -> int:
 
 
 class Args(argparse.Namespace):
-    """One subcommand's arguments, each typed as parsed."""
+    """The subcommand's arguments, each typed as parsed."""
 
     path: Path
     command: str
-    leg: str | None
-    label: str
-    job: list[str]
     majors_json: str
 
 
 def main(argv: list[str]) -> int:
-    """Run one subcommand over the repository's floor file.
+    """Run the subcommand over the repository's floor file.
+
+    The floor's other readers (`coverage:check`, the Monday audits,
+    `test:pgrx`, the release) call this module in their own process;
+    only the gate's `plan` step starts it (#2706).
 
     Returns:
         A process exit status.
@@ -1273,28 +1221,6 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--path", type=Path, default=DEFAULT_PATH)
     sub = parser.add_subparsers(dest="command", required=True)
-    reader = sub.add_parser(
-        "read", help="print each gate leg's floor to enforce, refusing drift"
-    )
-    reader.add_argument(
-        "--leg",
-        choices=SEPARATE,
-        help="print the floor of a leg read off the gate (empty when it has none)",
-    )
-    sub.add_parser("legs", help="print the legs the floor's record names")
-    holder = sub.add_parser(
-        "hold",
-        help="hold `<leg> <percent>` lines on stdin to the floor and its record",
-    )
-    holder.add_argument("--label", required=True)
-    holder.add_argument(
-        "--job",
-        type=job_of,
-        action="append",
-        required=True,
-        help="a job the caller is (`gate` or `pgrx:<major>`): the recorded "
-        "legs it owns are the ones it must report",
-    )
     plan = sub.add_parser(
         "planned",
         help="hold the floor's recorded legs to the jobs this run plans",
@@ -1308,11 +1234,4 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    if args.command == "read":
-        return read(args.path, args.leg)
-    if args.command == "legs":
-        return recorded_legs(args.path)
-    if args.command == "hold":
-        hold(args.path, args.label, typed_std.stdin_text(), frozenset(args.job))
-        return 0
     return planned(args.path, args.majors_json)

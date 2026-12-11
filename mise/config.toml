@@ -3669,11 +3669,10 @@ depends = [{ task = "test", optional = true }]
 # each leg is held to a floor of its own, cut from its own figure
 # (#2143), and red by name below it. Which legs apply is the
 # measurement's own business, and every floor records its legs, so a
-# tree with a valid floor always has one to hold. The pathspec test
-# below is belt/gate_tools.py's to read (#1410): it is the guard that
-# lets the gate skip installing a coverage tool in a tree with none of
-# these. Its "no measurable language" branch runs only when the
-# tracked-file listing fails, since a floor's `legs` always answers.
+# tree with a valid floor always has one to hold. The task's file is
+# one command, `belt coverage-measure coverage:check check` (#2706): a
+# tree with no floor skips before anything is measured, and a floor
+# off its record is refused before anything is measured.
 #
 # The badge is fed from this run (#1528). Every leg writes the report
 # Codecov parses beside its number, and the last line names the files

@@ -25,7 +25,7 @@ from belt import coverage_floor as cf
 from belt import coverage_measure
 from belt.testing.typed_pytest import fixture
 from tests import support
-from tests.test_coverage_tasks import Measured, measure_in
+from tests.unit.test_coverage_tasks import Measured, measure_in
 
 if TYPE_CHECKING:
     from pathlib import Path

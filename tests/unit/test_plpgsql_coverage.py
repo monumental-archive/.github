@@ -30,14 +30,16 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 import pytest
 
 from belt import coverage_floor as cf
-from belt import coverage_measure, launcher, pytest_env
+from belt import launcher, pytest_env
 from belt import plpgsql_coverage as pc
 from belt.decoded import load_json
 from belt.tree import MISE as BELT
-from tests import support, test_coverage_tasks
+from tests.unit import test_coverage_tasks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests import support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "leg"
@@ -1179,7 +1181,7 @@ def run_leg(
     """Lay out `coverage:check` over the plpgsql leg, decided by the floor's record.
 
     The body past its guard runs in this process
-    (`check_in`), so the planted pytest environment
+    (test_coverage_tasks.check_in), so the planted pytest environment
     is the belt's (`pytest_env.MISE`) and the stub coverage.py answers
     (#2638).
 
@@ -1250,35 +1252,12 @@ def run_leg(
             teardown=teardown,
             monkeypatch=monkeypatch,
         )
-        done = check_in(tree, environ, monkeypatch=monkeypatch, capfd=capfd)
+        done = test_coverage_tasks.check_in(
+            tree, environ, monkeypatch=monkeypatch, capfd=capfd
+        )
         return Leg(done, tree / ".coverage-floor", floor)
 
     return laying_out
-
-
-def check_in(
-    root: Path,
-    environ: dict[str, str],
-    *,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> test_coverage_tasks.Measured:
-    """Run coverage:check's one command (#2706) in this process, in a tree.
-
-    As test_coverage_tasks.in_tree stands in it, MISE_TASK_NAME the
-    task's, as mise names it.
-
-    Returns:
-        The status and the two streams.
-
-    """
-    test_coverage_tasks.in_tree(
-        root, environ | {"MISE_TASK_NAME": "coverage:check"}, monkeypatch
-    )
-    capfd.readouterr()
-    status = launcher.ended(lambda: coverage_measure.main(["coverage:check", "check"]))
-    out, err = capfd.readouterr()
-    return test_coverage_tasks.Measured(status, out, err)
 
 
 def python_remedy(leg: str) -> str:

@@ -53,7 +53,7 @@ from belt import (
 )
 from belt.testing.typed_pytest import fixture
 from tests import support
-from tests.test_coverage_tasks import Measured, measure_in
+from tests.unit.test_coverage_tasks import Measured, measure_in
 
 if TYPE_CHECKING:
     from collections.abc import Callable
