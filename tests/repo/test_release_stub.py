@@ -7,8 +7,8 @@ and stderr: one row per message, and one per way a stub is read (a
 call in a comment, a call to the other stub's workflow, a tag instead
 of a SHA, another owner). The rows plant the canon's own orchestrators
 and its workflow templates, the stubs a versioned repository copies,
-so neither can drift from the lint. Two rows run the task's own file:
-the skip when no release.yml is tracked, and a green tree end to end.
+so neither can drift from the lint. One row runs the task's own file,
+a green tree end to end.
 The rows on planted text alone are tests/unit/test_release_stub.py's.
 """
 
@@ -195,17 +195,6 @@ def tree(
 
 
 # The task's own file.
-def test_no_release_yml_tracked_is_skipped_by_name(tree: Tree) -> None:
-    """No release.yml tracked: not a versioned repo, the task says it skipped."""
-    tree.plant(PUBLISH, STUB_PUBLISH)
-    done = tree.task()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [
-        "lint:release-stub: no release.yml, not a versioned repo, skipped"
-    ]
-    assert done.stderr == ""
-
-
 def test_a_versioned_repo_is_green_through_the_task(tree: Tree) -> None:
     """The task hands the tree to the command, which passes the templates."""
     tree.versioned()

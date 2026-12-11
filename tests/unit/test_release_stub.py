@@ -3,8 +3,9 @@
 Each row plants caller stubs of its own in a git tree, stands in it
 with the canon's identity planted as the package's tree, and calls the
 command, or `broken`, in this process: the order the faults are named
-in, a stub judged after one that is missing or one yq cannot read, and
-the refusals (no identity, an argument) and the help. The rows on the
+in, a stub judged after one that is missing or one yq cannot read, the
+skip (no release.yml tracked), the refusals (no identity, an argument)
+and the help. The rows on the
 canon's own stubs and the task's own file are
 tests/repo/test_release_stub.py's.
 """
@@ -86,6 +87,31 @@ def tree(
     root = tmp_path_factory.mktemp("tree")
     monkeypatch.chdir(root)
     return Tree(root, track)
+
+
+def test_no_release_yml_tracked_is_skipped_by_name(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No release.yml tracked, a publish.yml beside: the task's skip, 0 (#2706)."""
+    tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@main"))
+    assert release_stub.main([]) == 0
+    assert capfd.readouterr() == (
+        "lint:release-stub: no release.yml, not a versioned repo, skipped\n",
+        "",
+    )
+
+
+def test_an_untracked_release_yml_is_no_versioned_repo(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A release.yml on disk that git does not track: skipped (#2013)."""
+    tree.plant("README.md", "x\n")
+    (tree.root / RELEASE).parent.mkdir(parents=True)
+    (tree.root / RELEASE).write_text(caller("x"))
+    assert release_stub.main([]) == 0
+    assert capfd.readouterr().out == (
+        "lint:release-stub: no release.yml, not a versioned repo, skipped\n"
+    )
 
 
 def test_both_broken_stubs_are_named_in_order(

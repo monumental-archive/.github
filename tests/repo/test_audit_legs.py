@@ -44,7 +44,7 @@ from belt import (
     workflow_yaml,
 )
 from tests import support
-from tests import test_gate_tools as reading
+from tests.repo import test_gate_tools as reading
 from tests.unit.test_audit_legs import Table, applies
 
 WORKFLOWS = support.CANON / ".github" / "workflows"

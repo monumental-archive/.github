@@ -44,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -51,16 +52,12 @@ import pytest
 
 from belt import decoded, gate_tools, python_runs, selections, typed_std
 from belt.release import caller_pins
-from belt.testing.typed_functools import cache
-from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked as git_tracked
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-# Where the planted runs body first calls hadolint, after its setup.
-HADOLINT_AT = 3
 
 CANON = support.CANON
 # A workflow step runs the command outside mise, so its findings carry
@@ -887,6 +884,12 @@ def test_a_body_of_two_commands_is_read_by_its_shell(tmp_path: Path) -> None:
             id="a call before the guard",
         ),
         pytest.param(
+            "def main(argv):\n    if not identity.is_canon():\n"
+            '        return skipped("not the canon")\n',
+            {"security/identity.toml"},
+            id="the canon's own declaration",
+        ),
+        pytest.param(
             "def main(argv):\n    if not tracked.tracked():\n"
             '        return skipped("none")\n',
             {"*"},
@@ -1126,7 +1129,7 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" runs',
         set(),
     )
-    assert first_call(tree, runs, ["hadolint"]) == HADOLINT_AT
+    assert first_call(tree, runs, ["hadolint"]) == 3
     assert first_call(tree, runs, ["shfmt"]) is None
 
 
@@ -1487,7 +1490,7 @@ class Refusals:
         return table
 
 
-@fixture
+@pytest.fixture
 def refusals(tmp_path: Path) -> Refusals:
     """Give each row its own Refusals.
 
