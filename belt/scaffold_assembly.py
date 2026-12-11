@@ -374,10 +374,10 @@ def main(argv: list[str]) -> int:
         prog="belt scaffold-assembly",
         description="A repository built from scaffold/ survives the org's own gate",
     ).parse_args(argv)
-    task = findings.task_name()
     stubs = tracked.tracked(SCAFFOLD)
     if not stubs:
         return skipped("no tracked scaffold/, not the canon")
+    task = findings.task_name()
     canon = Path.cwd()
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch)
