@@ -1,12 +1,12 @@
-r"""lint:actions: actionlint on the workflows named, the canon's tree followed.
+r"""lint:actions: actionlint on the tracked workflows, the canon's tree followed.
 
-The task's comment in mise/config.toml has the reasons; this is the call
-it makes, moved out of the body when the body's file selection (#2007)
-took it past the 15-line ceiling.
+The task's comment in mise/config.toml has the reasons; this is the
+command its file starts (#2007, #2706).
 
-actionlint runs on exactly the files named (the tracked workflows, from
-belt/selections.py's `workflows`), never on the directory, which it
-would walk, untracked files and all. Two `-ignore` flags hold the
+actionlint runs on exactly the tracked workflows (belt/selections.py's
+`workflows`), handed through belt/tool_run.py, never on the directory,
+which it would walk, untracked files and all; with none, the command
+says it skipped. Two `-ignore` flags hold the
 documented exceptions: GitHub's `$/` self-repository syntax and the
 ubuntu-26.04 runner labels, both newer than actionlint 1.7.12, each
 anchored so any other malformed `uses:` or unknown label stays red.
@@ -18,9 +18,9 @@ shellcheck, which actionlint runs on every `run:` block, is told where
 written in the working tree.
 
 Usage:
-  belt actions-lint WORKFLOW...
+  belt actions-lint
 
-Exit 0 when actionlint passes; 1 with one finding naming the fix when it
+Exit 0 when actionlint passes; 1 with one refusal naming the fix when it
 does not (its own report is above it); 2 on a usage error or no
 actionlint on PATH. Stdlib only.
 """
@@ -29,14 +29,14 @@ from __future__ import annotations
 
 import argparse
 import os
-import subprocess
+import shutil
 import tempfile
 from pathlib import Path
 
-from belt import findings
+from belt import findings, selections, tool_run
+from belt.skipped import skipped
 from belt.tree import ROOT
 
-EXIT_RED = 1
 EXIT_ERROR = 2
 # GitHub's `$/` self-repository syntax (#165), anchored to its prefix.
 SELF_REF = 'specifying action "\\$/'
@@ -44,52 +44,35 @@ SELF_REF = 'specifying action "\\$/'
 RUNNER = 'label "ubuntu-26\\.04(-arm)?" is unknown'
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    workflows: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Run actionlint on the workflows named.
+    """Run actionlint on the tracked workflows.
 
     Returns:
-        0 when it passes, EXIT_RED when it reports, EXIT_ERROR on a
-        usage error or no actionlint.
+        0 when it passes, or there is no workflow; argparse's 2 on a
+        usage error.
+
+    Raises:
+        findings.RefusedError: actionlint reported (its report above),
+            or is not on PATH (status EXIT_ERROR).
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt actions-lint", description="Run actionlint on the workflows named"
+        prog="belt actions-lint", description="Run actionlint on the tracked workflows"
     )
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
-    )
+    parser.parse_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
+    if shutil.which("actionlint") is None:
+        raise findings.RefusedError("actionlint is not on PATH", status=EXIT_ERROR)
     with tempfile.TemporaryDirectory() as src:
         (Path(src) / ".org-canon").symlink_to(ROOT)
         opts = f"{os.environ.get('SHELLCHECK_OPTS', '')} --source-path={src}"
-        try:
-            done = subprocess.run(
-                [
-                    "actionlint",
-                    "-color",
-                    "-ignore",
-                    SELF_REF,
-                    "-ignore",
-                    RUNNER,
-                    *args.workflows,
-                ],
-                env=os.environ | {"SHELLCHECK_OPTS": opts},
-            )
-        except FileNotFoundError:
-            findings.finding("", "actionlint is not on PATH")
-            return EXIT_ERROR
-    if done.returncode != 0:
-        findings.finding(
-            "",
+        command = ["actionlint", "-color", "-ignore", SELF_REF, "-ignore", RUNNER]
+        red = tool_run.over(command, workflows, os.environ | {"SHELLCHECK_OPTS": opts})
+    if red:
+        raise findings.RefusedError(
             "actionlint findings above — fixed by hand; fix:actions only re-pins"
-            " uses: (pinact)",
+            " uses: (pinact)"
         )
-        return EXIT_RED
     return 0

@@ -42,7 +42,7 @@ applies only where the content says so: `repo-deep-tests`'s
         `<output>=<JSON list>` for each of its matrices, and the reason
         for each job on stderr.
 
-The table test (`tests/test_audit_legs.py`) holds the table to the
+The table test (`tests/repo/test_audit_legs.py`) holds the table to the
 tasks: every guarded job has a row no narrower than its task's guard,
 and an `if:` on it.
 """
@@ -101,20 +101,19 @@ def row_of(where: str, value: object) -> Row:
     row = decoded.as_object(value, where)
     unknown = sorted(set(row) - {"when", "floor"})
     if unknown:
-        msg = f"{where} carries {', '.join(unknown)}: a row has `when` and `floor`"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(
+            f"{where} carries {', '.join(unknown)}: a row has `when` and `floor`"
+        )
     when = row.get("when")
     if when is not None and not decoded.is_strings(when):
-        msg = f"{where}.when is not a list of strings"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"{where}.when is not a list of strings")
     floor = row.get("floor")
     leg = next((leg for leg in coverage_floor.SEPARATE if leg == floor), None)
     if floor is not None and leg is None:
         legs = " or ".join(coverage_floor.SEPARATE)
-        msg = (
+        raise decoded.UndecodableError(
             f"{where}.floor is not a leg read off the gate in .coverage-floor ({legs})"
         )
-        raise decoded.UndecodableError(msg)
     return Row(when=None if when is None else tuple(when), floor=leg)
 
 
@@ -125,8 +124,9 @@ def load_table(path: Path = TABLE) -> dict[str, dict[str, Row]]:
         Workflow stem to job id to its row.
 
     Raises:
-        UndecodableError: the file is not TOML, or a row has the wrong
-            shape; the text names the file and the field.
+        findings.RefusedError: the file is not TOML, or a row has the
+            wrong shape; the subject is the file, the text names the
+            field, and it is written as an error annotation.
 
     """
     try:
@@ -139,8 +139,7 @@ def load_table(path: Path = TABLE) -> dict[str, dict[str, Row]]:
             for workflow, jobs in doc.items()
         }
     except decoded.UndecodableError as err:
-        msg = f"{path}: {err}"
-        raise decoded.UndecodableError(msg) from None
+        raise findings.RefusedError(str(err), subject=str(path), annotate=True) from err
 
 
 def recorded(root: Path, tracked: list[str], leg: str) -> str | None:
@@ -219,9 +218,10 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         One entry per target.
 
     Raises:
-        UndecodableError: fuzz/Cargo.toml is not TOML, a `[[bin]]`
-            has no string name, or a `_test.go` is not UTF-8; the text
-            names the file.
+        findings.RefusedError: fuzz/Cargo.toml is not TOML, a `[[bin]]`
+            has no string name, or a `_test.go` is not UTF-8; the
+            subject is the file, and it is written as an error
+            annotation.
 
     """
     found: list[Target] = []
@@ -229,8 +229,9 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         try:
             names = bin_names((root / FUZZ_MANIFEST).read_bytes())
         except decoded.UndecodableError as err:
-            msg = f"{FUZZ_MANIFEST}: {err}"
-            raise decoded.UndecodableError(msg) from None
+            raise findings.RefusedError(
+                str(err), subject=FUZZ_MANIFEST, annotate=True
+            ) from err
         found = [
             {"kind": "rust", "target": name, "leg": leg_name(name)} for name in names
         ]
@@ -249,8 +250,7 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         try:
             text = decoded.load_text((root / path).read_bytes())
         except decoded.UndecodableError as err:
-            msg = f"{path}: {err}"
-            raise decoded.UndecodableError(msg) from None
+            raise findings.RefusedError(str(err), subject=path, annotate=True) from err
         for match in GO_FUZZ.finditer(text):
             name = str(match.group(1))
             short = name.removeprefix("Fuzz")
@@ -326,7 +326,7 @@ def matrices(
     Returns:
         The reasons, a matrix job with an empty list skipped; and each
         list output to its entries. A list that cannot be read raises
-        its reader's UndecodableError (`fuzz_targets`).
+        its reader's refusal (`fuzz_targets`).
 
     """
     reasons = dict(reasons)
@@ -382,8 +382,12 @@ def main(argv: list[str]) -> int:
     """Print one output per job of the workflow.
 
     Returns:
-        0, or 1 when the table cannot be read or has no such workflow,
-        or a matrix's list cannot be read.
+        0.
+
+    Raises:
+        findings.RefusedError: the table cannot be read or has no such
+            workflow, or a matrix's list cannot be read, each written as
+            an error annotation.
 
     """
     parser = argparse.ArgumentParser(prog="belt audit-legs")
@@ -394,26 +398,16 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    try:
-        table = load_table(args.table)
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err), annotate=True)
-        return 1
-    rows = table.get(args.workflow)
+    rows = load_table(args.table).get(args.workflow)
     if rows is None:
-        findings.finding(
-            "", f"{args.table} has no table for {args.workflow}", annotate=True
+        raise findings.RefusedError(
+            f"{args.table} has no table for {args.workflow}", annotate=True
         )
-        return 1
     tracked = git_tracked(root=args.root)
-    try:
-        reasons, lists = matrices(
-            args.workflow, applies(rows, args.root, tracked), args.root, tracked
-        )
-        reasons = refine(args.workflow, reasons, args.root, tracked)
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err), annotate=True)
-        return 1
+    reasons, lists = matrices(
+        args.workflow, applies(rows, args.root, tracked), args.root, tracked
+    )
+    reasons = refine(args.workflow, reasons, args.root, tracked)
     for job, why in reasons.items():
         print(f"audit-legs: {job}: {why}", file=sys.stderr)
         print(f"{job}={'true' if why.startswith('applies') else 'false'}")
