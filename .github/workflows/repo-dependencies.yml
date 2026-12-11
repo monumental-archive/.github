@@ -47,7 +47,7 @@ jobs:
   # toolchain: each conditional job's `if:` reads one output, so a
   # repository without its language shows it skipped, not run-and-
   # skipped. A job of its own because `hashFiles` is step-only
-  # (repo-mutants.yml's `adoption`); tests/test_audit_legs.py holds the
+  # (repo-mutants.yml's `adoption`); tests/repo/test_audit_legs.py holds the
   # table and the `if:`s to the tasks' own guards.
   applies:
     name: which jobs apply

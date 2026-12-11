@@ -48,7 +48,7 @@
 # No inputs, by design — zero caller-controlled expansion.
 # One secret: the gate's atlas-token, exported as ATLAS_TOKEN on every
 # step that runs the suite, as ci.yml's gate step does (#1927;
-# tests/test_audit_legs.py holds the three to each other).
+# tests/repo/test_audit_legs.py holds the three to each other).
 ---
 name: repo-mutants
 

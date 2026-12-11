@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import adoption_population as ap
+from belt import findings
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -324,11 +325,16 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
     [pytest.param(doc, message, id=name) for name, doc, message in REFUSALS],
 )
 def test_each_refusal_names_its_field(doc: object, message: str) -> None:
-    """A refused document says so, naming the field it could not read."""
+    """A refused document is the one refusal, naming the field it could not read."""
     text = doc if isinstance(doc, str) else json.dumps(doc)
-    with pytest.raises(ap.RefusalError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         ap.load(text.encode())
     assert str(refused.value).startswith(message), refused.value
+    assert (refused.value.subject, refused.value.detail, refused.value.status) == (
+        "",
+        (),
+        1,
+    )
 
 
 def test_the_document_reads_in_its_order() -> None:
