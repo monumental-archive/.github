@@ -1630,7 +1630,7 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
     as_task("gate")
     gate.plant({"mise.toml": THREE + LINTS}, track)
     (gate.bin / "ls-status").touch()
-    assert gate_shard.main(argv) == 1
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 1
     out, err = capfd.readouterr()
     assert (out, err) == (
         "",

@@ -364,7 +364,7 @@ def main(argv: list[str]) -> int:
         inner = Inner(tree, canon / BELT)
         try:
             names = inner.tasks()
-        except mise_tasks.MiseUnanswerableError as err:
+        except findings.RefusedError as err:
             findings.finding("", str(err))
             return EXIT_RED
         ran = gate(inner, names)

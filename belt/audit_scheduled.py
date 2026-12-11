@@ -194,8 +194,6 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     own = own_audits.tasks()
-    if own is None:
-        return EXIT_RED
     canon: str | None = None
     if own and args.workflows:
         canon = canon_of()

@@ -73,7 +73,7 @@ def start() -> int:
     """
     try:
         defined = "test" in mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
+    except findings.RefusedError as err:
         findings.finding("", str(err))
         return 1
     if not defined:

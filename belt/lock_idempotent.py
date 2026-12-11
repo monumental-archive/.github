@@ -4,7 +4,7 @@ Usage:
   belt lock-idempotent                (in the repository, from its root)
 
 The task's comment in mise/config.toml has the reasons (#899, #904).
-The task file keeps the skip, no mise.lock tracked. Each tracked lock
+No mise.lock tracked is a skip, said so. Each tracked lock
 (`mise.lock` or `*/mise.lock`, vendor/ aside) is copied to a scratch
 tree with the tracked configs beside it (`mise.toml`, `.mise.toml`,
 `config.toml`), and `mise lock` runs THERE, never in the tree. The run
@@ -16,8 +16,8 @@ itself. The fresh lock is compared byte for byte with the committed one.
 In order:
 
   a lock with no tracked config beside it is a stray, counted drifted;
-  `mise lock` failing is red: its output, then CANNOT_JUDGE on the lock,
-  and the next lock is judged;
+  `mise lock` failing is a refusal: its output, then CANNOT_JUDGE on the
+  lock, written, and the next lock is judged;
   a lock that differs is drifted, its finding naming each [[tools.*]]
   entry that moved (tool#occurrence, compared as TOML), then the diff;
   the working tree changing during the run is red, before and after;
@@ -34,7 +34,8 @@ its `propose-lock` job, which proposes them as a pull request, so the
 proposal is the very file this run judged. Unset or empty, nothing is
 written. The tree is never written, and the run is red on any drift.
 
-Exit 0 every lock is what `mise lock` writes today, else 1.
+Exit 0 when every lock is what `mise lock` writes today or none is
+tracked, else 1.
 """
 
 import argparse
@@ -48,14 +49,11 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, selections, tracked
+from belt.skipped import skipped
 from belt.tree import MISE
 
 TASK = "audit:lock-idempotent"
 CONFIGS = ("mise.toml", ".mise.toml", "config.toml")
-
-
-class LockFailedError(Exception):
-    """`mise lock` failed; the text is its output, stderr merged in order."""
 
 
 class Verdict(enum.Enum):
@@ -173,7 +171,7 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
         The fresh lock; None when no tracked config sits beside it.
 
     Raises:
-        LockFailedError: `mise lock` failed.
+        findings.RefusedError: `mise lock` failed, its output said first.
 
     """
     d = Path(lock).parent
@@ -200,7 +198,11 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
         text=True,
     )
     if done.returncode:
-        raise LockFailedError(done.stdout)
+        print(done.stdout, end="", file=sys.stderr)
+        raise findings.RefusedError(
+            f"CANNOT_JUDGE {lock} — `mise lock` failed in",
+            ["scratch (above). Not judged, not passed."],
+        )
     return work / "mise.lock"
 
 
@@ -220,13 +222,8 @@ def judged(lock: str, scratch: Path, n: int, candidates: Path | None) -> Verdict
     chosen = "empty.toml" if here == MISE else "belt/config.toml"
     try:
         fresh = regenerated(lock, scratch, n, scratch / chosen)
-    except LockFailedError as failed:
-        print(failed, end="", file=sys.stderr)
-        findings.finding(
-            "",
-            f"CANNOT_JUDGE {lock} — `mise lock` failed in",
-            ["scratch (above). Not judged, not passed."],
-        )
+    except findings.RefusedError as refused:
+        refused.write()
         return Verdict.UNJUDGED
     if fresh is None:
         findings.finding(
@@ -253,11 +250,14 @@ def main(argv: list[str]) -> int:
     """Regenerate each tracked lock in scratch and red on any difference.
 
     Returns:
-        0 when every lock is what `mise lock` writes today, else 1.
+        0 when every lock is what `mise lock` writes today, or no lock is
+        tracked (a skip); else 1.
 
     """
     argparse.ArgumentParser(prog=TASK, description=__doc__).parse_args(argv)
     locks = selections.selected("mise-locks")
+    if not locks:
+        return skipped("no mise.lock tracked")
     handed = os.environ.get("LOCK_CANDIDATES")
     candidates = Path(handed) if handed else None
     before = status()

@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_scheduled, identity
+from belt import audit_scheduled, identity, launcher
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -372,7 +372,7 @@ def test_unenumerable_own_tasks_are_red(
     """A listing mise cannot give: red, never "defines none"."""
     helper_state.config(CONFIG)
     helper_state.enter(monkeypatch, status=1)
-    status = audit_scheduled.main([])
+    status = launcher.ended(lambda: audit_scheduled.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (audit_scheduled.EXIT_RED, "")
     assert err.splitlines() == [

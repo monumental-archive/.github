@@ -5,10 +5,12 @@ missing, not TOML, or defining no audit task, a task list mise cannot
 give or that does not decode, no task of the repository's own, an
 own task mise hides, every
 own task green, a red one beside a green one (both run), and a stray
-argument. One row reads the real belt config, so the belt's own audit
-tasks are what is subtracted; one runs the task's file. The belt is
-belt/tree.py's `MISE`, planted on the module, and one row shows the
-environment's ORG_BELT_DIR is not read (#2638).
+argument. Each refusal is raised by the reader that finds it, and
+written once, by the launcher (#2706). One row reads the real belt
+config, through belt/tree.py, so the belt's own audit tasks are what is
+subtracted. The belt is belt/tree.py's `MISE`, planted on the module,
+and one row shows the environment's ORG_BELT_DIR is not read (#2638).
+The row that runs the task's file is tests/repo/test_own_audits.py's.
 
 mise is a stand-in first on PATH (support.mise_stub): it lists what the
 row names, and records each task it is asked to run.
@@ -16,14 +18,11 @@ row names, and records each task it is asked to run.
 
 import json
 import os
-import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, own_audits
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, launcher, own_audits, tree
 from tests import support
 
 if TYPE_CHECKING:
@@ -36,7 +35,7 @@ CONFIG = '[tasks."audit:fuzz"]\nrun = "x"\n\n[tasks."audit:mutants"]\nrun = "x"\
 SKIPPED = "audit: no repo-defined audit:* tasks, skipped"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -78,18 +77,18 @@ class Planted:
 def run(
     capfd: pytest.CaptureFixture[str], argv: tuple[str, ...] = ()
 ) -> tuple[int, list[str], list[str]]:
-    """Call the command's main in this process.
+    """Call the command's main in this process, ended as the launcher ends it.
 
     Returns:
         Its status, then its stdout and stderr lines.
 
     """
-    status = own_audits.main(list(argv))
+    status = launcher.ended(lambda: own_audits.main(list(argv)))
     out, err = capfd.readouterr()
     return status, out.splitlines(), err.splitlines()
 
 
-@fixture
+@pytest.fixture
 def planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Planted:
     """Give each row its own Planted.
 
@@ -167,6 +166,63 @@ def test_a_belt_config_with_no_audit_task_is_refused(
         "  repository's own",
     ]
     assert planted.ran() == []
+
+
+def refusal(refused: findings.RefusedError) -> tuple[str, tuple[str, ...], str, int]:
+    """Read what a refusal carries.
+
+    Returns:
+        Its words, its detail, its subject and its status.
+
+    """
+    return str(refused), refused.detail, refused.subject, refused.status
+
+
+def test_a_missing_belt_config_is_raised_by_its_reader(planted: Planted) -> None:
+    """`belt_audits` raises the refusal; it writes nothing itself."""
+    planted.config.unlink()
+    with pytest.raises(findings.RefusedError) as refused:
+        own_audits.belt_audits(planted.config)
+    assert refusal(refused.value) == (
+        f"{planted.config} missing — the belt's own task list is what",
+        (
+            "every other audit task is measured against; without it nothing can be",
+            "called this repository's own",
+        ),
+        "",
+        1,
+    )
+
+
+def test_a_belt_config_with_no_audit_task_is_raised_by_its_reader(
+    planted: Planted,
+) -> None:
+    """`belt_audits` raises: no audit task is not an empty set."""
+    planted.config.write_text("")
+    with pytest.raises(findings.RefusedError) as refused:
+        own_audits.belt_audits(planted.config)
+    assert refusal(refused.value) == (
+        f"no audit:* tasks found in {planted.config} — the belt config is",
+        (
+            "unreadable or has changed shape; refusing to call every audit task this",
+            "repository's own",
+        ),
+        "",
+        1,
+    )
+
+
+def test_a_failed_listing_is_raised_by_its_reader(planted: Planted) -> None:
+    """`listed` raises mise's words and why no list is the answer."""
+    planted.mise(support.listing("audit:custom"), status=3)
+    with pytest.raises(findings.RefusedError) as refused:
+        own_audits.listed()
+    assert refusal(refused.value) == (
+        "'mise tasks ls --hidden --json' failed (exit 3) — refusing to report an empty",
+        ("audit set, which would read as 'this repository defines none'",),
+        "",
+        1,
+    )
 
 
 def test_a_failed_listing_is_refused(
@@ -275,11 +331,11 @@ def test_the_real_belt_config_is_subtracted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Against the belt's own config: every belt audit task is not the repo's."""
-    config = decoded.load_toml((support.MISE / "config.toml").read_bytes())
+    config = decoded.load_toml((tree.MISE / "config.toml").read_bytes())
     tasks = decoded.as_object(config["tasks"], "tasks")
     belt = [t for t in tasks if t.startswith("audit:")]
     planted.mise(support.listing(*belt, "audit:custom"))
-    monkeypatch.setattr(own_audits, "MISE", support.MISE)
+    monkeypatch.setattr(own_audits, "MISE", tree.MISE)
     assert own_audits.tasks() == ["audit:custom"]
     assert capfd.readouterr().err == ""
 
@@ -298,34 +354,6 @@ def test_a_stray_argument_is_a_usage_error(
         == "belt own-audits: error: unrecognized arguments: audit:custom"
     )
     assert planted.ran() == []
-
-
-@pytest.mark.belt_child
-def test_the_task_runs_the_command(
-    planted: Planted, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The task's file starts the command: own tasks run, green."""
-    planted.mise(support.listing(*BELT_AUDITS, "audit:custom"))
-    as_mise = task_run(TASK)
-    environ = env(
-        ORG_BELT_DIR=str(support.MISE),
-        ORG_PYTHON=sys.executable,
-        ORG_FINDINGS="",
-    )
-    environ["PATH"] = f"{planted.bin}:{environ['PATH']}"
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=planted.tmp,
-        env=environ | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [
-        "audit: running audit:custom",
-        "audit: 1 repo-defined audit task(s), all green",
-    ]
-    assert planted.ran() == ["audit:custom"]
 
 
 def test_the_help_names_the_command_and_its_purpose(

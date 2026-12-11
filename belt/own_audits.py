@@ -36,7 +36,7 @@ repository. A consumer that overrides a belt task name keeps the belt's
 leg, which already runs `mise run audit:<name>` and so resolves to the
 override: the task still runs, exactly once.
 
-FAILS CLOSED. Every failure is a finding and no list, never an empty
+FAILS CLOSED. Every failure is a refusal and no list, never an empty
 list, because an empty list is indistinguishable from "this repo
 defines no audits", which is a green result. A check that cannot
 enumerate says so (#568).
@@ -54,6 +54,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, mise_tasks
+from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -63,29 +64,29 @@ NAME = "audit"
 PREFIX = "audit:"
 
 
-def belt_audits(config: Path) -> set[str] | None:
+def belt_audits(config: Path) -> set[str]:
     """Name the audit tasks the belt config defines.
 
     Returns:
-        The names; None after the finding when the config cannot be
-        read, is not TOML, or defines none.
+        The names.
+
+    Raises:
+        findings.RefusedError: the config cannot be read, is not TOML,
+            or defines none.
 
     """
     try:
         table = decoded.load_toml(config.read_bytes())
-    except OSError:
-        findings.finding(
-            "",
+    except OSError as err:
+        raise findings.RefusedError(
             f"{config} missing — the belt's own task list is what",
             [
                 "every other audit task is measured against; without it nothing can be",
                 "called this repository's own",
             ],
-        )
-        return None
+        ) from err
     except decoded.UndecodableError as err:
-        findings.finding("", f"{config} is not TOML: {err}")
-        return None
+        raise findings.RefusedError(f"{config} is not TOML: {err}") from err
     tasks = table.get("tasks")
     names = (
         {t for t in tasks if t.startswith(PREFIX)}
@@ -96,8 +97,7 @@ def belt_audits(config: Path) -> set[str] | None:
     # the one this reader thinks it is reading, and every answer would be
     # "all of them are yours".
     if not names:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"no audit:* tasks found in {config} — the belt config is",
             [
                 (
@@ -107,45 +107,42 @@ def belt_audits(config: Path) -> set[str] | None:
                 "repository's own",
             ],
         )
-        return None
     return names
 
 
-def listed() -> list[str] | None:
+def listed() -> list[str]:
     """List every audit task mise shows here, hidden ones left out.
 
     Returns:
-        The names; None after the finding when mise cannot list them.
+        The names.
+
+    Raises:
+        findings.RefusedError: mise cannot list them, in its words and
+            why no list is the answer.
 
     """
     try:
         every = mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
-        findings.finding(
-            "",
+    except findings.RefusedError as err:
+        raise findings.RefusedError(
             f"{err} — refusing to report an empty",
             ["audit set, which would read as 'this repository defines none'"],
-        )
-        return None
+        ) from err
     names = [name for name, task in every.items() if not task.get("hide")]
     return [n for n in names if n.startswith(PREFIX)]
 
 
-def tasks() -> list[str] | None:
+def tasks() -> list[str]:
     """Name the audit tasks this repository defines, the belt's left out.
 
+    Names that cannot be enumerated are refused, never an empty list.
+
     Returns:
-        The names, sorted, each once (none is an answer); None after the
-        finding when they cannot be enumerated.
+        The names, sorted, each once (none is an answer).
 
     """
     belt = belt_audits(MISE / "config.toml")
-    if belt is None:
-        return None
-    every = listed()
-    if every is None:
-        return None
-    return sorted(set(every) - belt)
+    return sorted(set(listed()) - belt)
 
 
 def run(task: str) -> bool:
@@ -169,9 +166,10 @@ def run(task: str) -> bool:
 def main(argv: list[str]) -> int:
     """Run every audit task this repository defines.
 
+    Tasks that cannot be enumerated are refused (`tasks`).
+
     Returns:
-        0 when each is green or there is none, 1 on a red task or when
-        the tasks cannot be enumerated.
+        0 when each is green or there is none, 1 on a red task.
 
     """
     argparse.ArgumentParser(
@@ -179,11 +177,8 @@ def main(argv: list[str]) -> int:
         description="Run this repository's own audit:* tasks",
     ).parse_args(argv)
     own = tasks()
-    if own is None:
-        return 1
     if not own:
-        print(f"{NAME}: no repo-defined audit:* tasks, skipped")
-        return 0
+        return skipped("no repo-defined audit:* tasks")
     failed = "".join(f" {t}" for t in own if not run(t))
     if failed:
         findings.finding("", f"repo-defined audit task(s) failed:{failed}")

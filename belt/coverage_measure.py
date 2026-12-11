@@ -230,19 +230,14 @@ def test_task() -> bool:
 
     The belt's one task query (belt/mise_tasks.py, #2360) is read-only,
     not a nested `mise run`, which is the #82 race. A mise that cannot
-    answer is red in its own words, never read as "no test task".
+    answer is refused in its own words (belt/mise_tasks.py), never
+    read as "no test task".
 
     Returns:
         True when mise lists the task.
 
-    Raises:
-        findings.RefusedError: mise is missing or could not list the tree's tasks.
-
     """
-    try:
-        return "test" in mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
-        raise findings.RefusedError(str(err)) from err
+    return "test" in mise_tasks.tasks()
 
 
 def number(value: object) -> str:

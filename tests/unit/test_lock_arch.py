@@ -1,18 +1,24 @@
-"""Tests for lock_arch.py, the lock architecture-agreement check."""
+"""Tests for lock_arch.py, the lock architecture-agreement check.
 
-import io
+The readers row by row, then `main` in process on a tree the row makes
+and tracks, with a stand-in gh on PATH: the tracked locks it judges
+(vendor/ aside), its skip when none is tracked, each lock that does
+not read and each listing that does not, said and the rest judged, and
+gh missing, refused (#2706).
+"""
+
 import pathlib
 import re
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import lock_arch
+from belt import findings, launcher, lock_arch
+from tests import support
 
 if TYPE_CHECKING:
-    from tests import support
+    from collections.abc import Callable
 
 # A lock with nothing to name, as a typed list.
 NO_CANDIDATES: list[lock_arch.Candidate] = []
@@ -205,7 +211,6 @@ WASM_PACK = (
 def test_every_block_of_a_tool_is_judged(tool: str, tmp_path: pathlib.Path) -> None:
     """A tool's entry is read whatever shape holds it."""
     found = lock_arch.candidates(_lock(tmp_path, tool))
-    assert found is not None
     assert [(c.tool, c.platform) for c in found] == [("wasm-pack", "macos-arm64")]
 
 
@@ -246,7 +251,6 @@ RELEASE = "wasm-bindgen/wasm-pack@v0.15.0"
 ENDPOINT = "repos/wasm-bindgen/wasm-pack/releases/tags/v0.15.0"
 TOOL = "aqua:rustwasm/wasm-pack"
 TASK = "audit:lock-arch"
-USAGE = 2
 OK = f"{TASK}: ok\n"
 # The three lines an entry with no native asset to choose prints.
 EMULATED = (
@@ -276,23 +280,25 @@ def red_entry(lock: pathlib.Path, native: str) -> str:
 
 
 class Planted:
-    """A lock, and a stand-in gh on PATH serving one release's assets."""
+    """A tracked tree holding a lock, and a stand-in gh serving one release's assets."""
 
     def __init__(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
+        track: support.Track,
         assets: str | None,
     ) -> None:
-        """Plant the lock and the stand-in.
+        """Plant the lock and the stand-in, and stand in the tree.
 
         `assets` is what the listing prints, one name per line, or None
         for a listing that does not read.
 
         """
-        self.monkeypatch = monkeypatch
-        self.lock = tmp_path / "mise.lock"
-        self.lock.write_text(DEFECT)
+        self.root = tmp_path / "repo"
+        self.track = track
+        self.lock = pathlib.Path("mise.lock")
+        self.add(self.lock, DEFECT)
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
         listing = tmp_path / "assets"
@@ -309,27 +315,46 @@ class Planted:
         monkeypatch.setenv("PATH", f"{self.bin}:/usr/bin:/bin")
         monkeypatch.setenv("MISE_TASK_NAME", TASK)
         monkeypatch.setenv("ORG_FINDINGS", "")
+        monkeypatch.chdir(self.root)
 
-    def run(
-        self, capfd: pytest.CaptureFixture[str], *names: str
-    ) -> tuple[int, str, str]:
-        """Run the command on the lock paths given, else the planted lock.
+    def add(self, lock: pathlib.Path, text: str) -> None:
+        """Write a file into the tree."""
+        path = self.root / lock
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def run(self, capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+        """Track the tree and run the command in it, ended as the launcher ends it.
 
         Returns:
             The status, stdout and stderr.
 
         """
-        listing = "".join(f"{name}\0" for name in names or (str(self.lock),))
-        self.monkeypatch.setattr(sys, "stdin", io.StringIO(listing))
-        status = lock_arch.main([])
+        self.track(self.root)
+        status = launcher.ended(lambda: lock_arch.main([]))
         out, err = capfd.readouterr()
         return status, out, err
 
 
+@pytest.fixture
+def planted(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+) -> Callable[[str | None], Planted]:
+    """Give a row the planter: the tree, its stand-in serving `assets`.
+
+    Returns:
+        The planter.
+
+    """
+
+    def plant(assets: str | None) -> Planted:
+        return Planted(tmp_path, monkeypatch, track, assets)
+
+    return plant
+
+
 def test_a_native_asset_unchosen_is_red(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The release publishes the arm64 build the lock did not name.
 
@@ -338,43 +363,36 @@ def test_a_native_asset_unchosen_is_red(
 
     """
     upper = NATIVE.upper()
-    tree = Planted(tmp_path, monkeypatch, f"{ASSET}\n{upper}\n{NATIVE}\n")
+    tree = planted(f"{ASSET}\n{upper}\n{NATIVE}\n")
     want = red_entry(tree.lock, upper) + f"{SUMMED} {TOOL}[macos-arm64]\n" + REMEDY
     assert tree.run(capfd) == (1, "", want)
 
 
 def test_every_red_entry_is_named_then_summed(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two locks red together: each entry, then one finding naming both."""
-    tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
-    other = tmp_path / "sub" / "mise.lock"
-    other.parent.mkdir()
-    other.write_text(DEFECT)
+    tree = planted(f"{NATIVE}\n")
+    other = pathlib.Path("sub/mise.lock")
+    tree.add(other, DEFECT)
     both = f"{SUMMED} {TOOL}[macos-arm64] {TOOL}[macos-arm64]\n"
     want = red_entry(tree.lock, NATIVE) + red_entry(other, NATIVE) + both + REMEDY
-    assert tree.run(capfd, str(tree.lock), str(other)) == (1, "", want)
+    assert tree.run(capfd) == (1, "", want)
 
 
 def test_no_native_asset_is_emulation_not_a_defect(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Upstream ships no arm64 build: said, and green."""
-    tree = Planted(tmp_path, monkeypatch, f"{ASSET}\nchecksums.txt\n")
+    tree = planted(f"{ASSET}\nchecksums.txt\n")
     assert tree.run(capfd) == (0, EMULATED + OK, "")
 
 
 def test_an_unread_listing_is_not_judged(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A listing gh cannot read reds: not judged, not passed."""
-    tree = Planted(tmp_path, monkeypatch, None)
+    tree = planted(None)
     want = (
         f"{TASK}: CANNOT_JUDGE {RELEASE} — the release listing did not read\n"
         "  (rate limit, or a tag that no longer exists). Not judged, not passed.\n"
@@ -383,15 +401,11 @@ def test_an_unread_listing_is_not_judged(
 
 
 def test_an_unread_listing_leaves_the_rest_judged(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One release unread, the next still asked: both said, red once."""
-    tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
-    older = tmp_path / "older" / "mise.lock"
-    older.parent.mkdir()
-    older.write_text(DEFECT.replace("v0.15.0", "v0.14.0"))
+    tree = planted(f"{NATIVE}\n")
+    tree.add(pathlib.Path("legacy/mise.lock"), DEFECT.replace("v0.15.0", "v0.14.0"))
     want = (
         f"{TASK}: CANNOT_JUDGE wasm-bindgen/wasm-pack@v0.14.0 — the release"
         " listing did not read\n"
@@ -400,7 +414,7 @@ def test_an_unread_listing_leaves_the_rest_judged(
         + f"{SUMMED} {TOOL}[macos-arm64]\n"
         + REMEDY
     )
-    assert tree.run(capfd, str(older), str(tree.lock)) == (1, "", want)
+    assert tree.run(capfd) == (1, "", want)
 
 
 def cannot_read(lock: pathlib.Path, said: str) -> str:
@@ -426,60 +440,114 @@ def cannot_read(lock: pathlib.Path, said: str) -> str:
             id="not TOML",
         ),
         pytest.param(b"tools = 1\n", "tools is not an object", id="tools not a table"),
+        pytest.param(
+            b"[tools] # \xff\n", "not UTF-8: byte 10 cannot be decoded", id="not UTF-8"
+        ),
+    ],
+)
+def test_a_lock_that_does_not_read_is_refused(
+    body: bytes, said: str, tmp_path: pathlib.Path
+) -> None:
+    """The loader's refusal, raised as the lock's, its words the detail."""
+    lock = tmp_path / "mise.lock"
+    lock.write_bytes(body)
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_arch.candidates(lock)
+    assert (
+        str(refused.value),
+        refused.value.detail,
+        refused.value.subject,
+        refused.value.status,
+    ) == (
+        f"CANNOT_JUDGE {lock} — the lock did not read",
+        (said, "Not judged, not passed."),
+        "",
+        1,
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        pytest.param(
+            b"[tools\n",
+            "Expected ']' at the end of a table declaration (at line 1, column 7)",
+            id="not TOML",
+        ),
+        pytest.param(b"tools = 1\n", "tools is not an object", id="tools not a table"),
     ],
 )
 def test_an_unreadable_lock_is_red_and_named(
     body: bytes,
     said: str,
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
+    planted: Callable[[str | None], Planted],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A lock the loader refuses: named, red, and never `ok`."""
-    tree = Planted(tmp_path, monkeypatch, None)
-    tree.lock.write_bytes(body)
+    tree = planted(None)
+    (tree.root / tree.lock).write_bytes(body)
     assert tree.run(capfd) == (1, "", cannot_read(tree.lock, said))
 
 
 def test_a_lock_that_is_not_utf8_is_red_and_named(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
-    tree = Planted(tmp_path, monkeypatch, None)
-    tree.lock.write_bytes(b"[tools] # \xff\n")
+    tree = planted(None)
+    (tree.root / tree.lock).write_bytes(b"[tools] # \xff\n")
     said = "not UTF-8: byte 10 cannot be decoded"
     assert tree.run(capfd) == (1, "", cannot_read(tree.lock, said))
 
 
 def test_an_unreadable_lock_leaves_the_rest_judged(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The first lock does not read; the second is still judged, red."""
-    tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
-    unreadable = tmp_path / "broken" / "mise.lock"
-    unreadable.parent.mkdir()
-    unreadable.write_text("tools = 1\n")
+    tree = planted(f"{NATIVE}\n")
+    unreadable = pathlib.Path("broken/mise.lock")
+    tree.add(unreadable, "tools = 1\n")
     want = (
         cannot_read(unreadable, "tools is not an object")
         + red_entry(tree.lock, NATIVE)
         + f"{SUMMED} {TOOL}[macos-arm64]\n"
         + REMEDY
     )
-    assert tree.run(capfd, str(unreadable), str(tree.lock)) == (1, "", want)
+    assert tree.run(capfd) == (1, "", want)
 
 
-def test_gh_missing_cannot_judge(
-    tmp_path: pathlib.Path,
+def test_gh_missing_is_refused(
+    planted: Callable[[str | None], Planted],
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    tmp_path: pathlib.Path,
 ) -> None:
-    """No gh, no listing: red before any lock is read."""
-    tree = Planted(tmp_path, monkeypatch, "")
-    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    """No gh, no listing: refused before any lock is read."""
+    tree = planted("")
+    tree.track(tree.root)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_arch.main([])
+    assert (
+        str(refused.value),
+        refused.value.detail,
+        refused.value.subject,
+        refused.value.status,
+    ) == (
+        "gh is missing — CANNOT_JUDGE. This check asks a",
+        ("release which assets it published; without gh it cannot ask.",),
+        "",
+        1,
+    )
+
+
+def test_gh_missing_ends_as_one_finding(
+    planted: Callable[[str | None], Planted],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    """The launcher writes the refusal, and the run is red."""
+    tree = planted("")
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
     want = (
         f"{TASK}: gh is missing — CANNOT_JUDGE. This check asks a\n"
         "  release which assets it published; without gh it cannot ask.\n"
@@ -488,15 +556,49 @@ def test_gh_missing_cannot_judge(
 
 
 def test_agreeing_and_absent_locks_are_ok(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No candidate asks nothing; an empty entry and a missing file pass."""
-    tree = Planted(tmp_path, monkeypatch, None)
-    tree.lock.write_text(DEFECT.replace(ASSET, NATIVE))
-    absent = str(tmp_path / "absent")
-    assert tree.run(capfd, "", str(tree.lock), absent) == (0, OK, "")
+    """No candidate asks nothing; a tracked lock gone from the tree passes."""
+    tree = planted(None)
+    tree.add(tree.lock, DEFECT.replace(ASSET, NATIVE))
+    gone = pathlib.Path("gone/mise.lock")
+    tree.add(gone, DEFECT)
+    tree.track(tree.root)
+    (tree.root / gone).unlink()
+    assert tree.run(capfd) == (0, OK, "")
+
+
+def test_a_tree_with_no_lock_skips(
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+) -> None:
+    """No tracked mise.lock, an untracked one beside: the task's skip line.
+
+    gh is not on PATH: a skip asks no release.
+    """
+    (tmp_path / "README.md").write_text("x\n")
+    track(tmp_path)
+    (tmp_path / "mise.lock").write_text(DEFECT)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
+    monkeypatch.chdir(tmp_path)
+    as_task(TASK)
+    status = lock_arch.main([])
+    assert (status, capfd.readouterr()) == (
+        0,
+        (f"{TASK}: no mise.lock tracked, skipped\n", ""),
+    )
+
+
+def test_a_lock_under_vendor_is_not_judged(
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Tracked locks are judged; one under vendor/ is not."""
+    tree = planted(f"{ASSET}\n")
+    tree.add(pathlib.Path("vendor/mise.lock"), DEFECT.replace("v0.15.0", "v9"))
+    assert tree.run(capfd) == (0, EMULATED + OK, "")
 
 
 def test_the_help_is_argparses(
@@ -511,7 +613,7 @@ def test_the_help_is_argparses(
     assert capfd.readouterr() == (
         (
             "usage: belt lock-arch [-h]\n\n"
-            "Judge every lock on stdin against the releases it names\n\n"
+            "Judge every tracked lock against the releases it names\n\n"
             "options:\n"
             "  -h, --help  show this help message and exit\n"
         ),
@@ -523,53 +625,5 @@ def test_arguments_are_refused(capfd: pytest.CaptureFixture[str]) -> None:
     """The command takes none."""
     with pytest.raises(SystemExit) as raised:
         lock_arch.main(["x"])
-    assert raised.value.code == USAGE
+    assert raised.value.code == support.USAGE
     assert "unrecognized arguments: x" in capfd.readouterr().err
-
-
-@pytest.mark.belt_child
-def test_the_task_skips_a_tree_with_no_lock(
-    tmp_path: pathlib.Path,
-    env: support.Env,
-    task_run: support.TaskRunner,
-    track: support.Track,
-) -> None:
-    """No tracked mise.lock: the guard skips before the belt starts."""
-    (tmp_path / "README.md").write_text("x\n")
-    track(tmp_path)
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env(ORG_FINDINGS="") | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    skipped = f"{TASK}: no mise.lock tracked, skipped\n"
-    assert (done.returncode, done.stdout) == (0, skipped), done.stderr
-
-
-@pytest.mark.belt_child
-def test_the_task_hands_its_locks_to_the_command(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    env: support.Env,
-    task_run: support.TaskRunner,
-    track: support.Track,
-) -> None:
-    """Tracked locks reach the command; one under vendor/ does not."""
-    tree = Planted(tmp_path, monkeypatch, f"{ASSET}\n")
-    (tmp_path / "vendor").mkdir()
-    (tmp_path / "vendor" / "mise.lock").write_text(DEFECT)
-    track(tmp_path)
-    as_mise = task_run(TASK)
-    environ = env(ORG_PYTHON=sys.executable, ORG_FINDINGS="")
-    environ["PATH"] = f"{tree.bin}:{environ['PATH']}"
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=environ | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout) == (0, EMULATED + OK), done.stderr
