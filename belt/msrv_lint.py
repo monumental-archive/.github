@@ -3,10 +3,9 @@
 Usage:
   belt msrv-lint
 
-The task keeps its guard (a tracked Cargo.toml), the call, and its skip
-message; everything after the guard is here, so it comes under the
+The command is lint:msrv's whole body (#2706): no tracked Cargo.toml is
+its skip, said before any tool is asked for, so it comes under the
 coverage and mutation legs (CONTRIBUTING, "A helper's language").
-Behaviour, messages and exit statuses are the body's own, unchanged.
 
 The plan is belt/msrv_plan.py's `checks`, called in process, and the
 compile surface belt/gate_surface.py's, read in process; the steps every
@@ -41,8 +40,10 @@ from belt import (
     msrv_plan,
     rust_task,
     rust_workspaces,
+    selections,
 )
 from belt.rust_task import NO_CARGO, features, output, run
+from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -118,18 +119,17 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     fetch = ["cargo", "fetch", "--locked", *at]
     status = run(fetch)
     if status != 0:
-        msg = f"{' '.join(fetch)} exited {status}"
-        raise findings.RefusedError(msg, status=status)
+        raise findings.RefusedError(f"{' '.join(fetch)} exited {status}", status=status)
     graph = ["cargo", "metadata", "--format-version", "1", "--locked", *at, *features()]
     status, metadata = output(graph)
     if status != 0:
-        msg = f"{' '.join(graph)} exited {status}"
-        raise findings.RefusedError(msg, status=status)
+        raise findings.RefusedError(f"{' '.join(graph)} exited {status}", status=status)
     try:
         document = decoded.load_json(metadata)
     except decoded.UndecodableError as bad:
-        msg = "cargo metadata did not give JSON"
-        raise findings.RefusedError(msg, [str(bad)]) from bad
+        raise findings.RefusedError(
+            "cargo metadata did not give JSON", [str(bad)]
+        ) from bad
     if not decoded.is_object(document):
         raise findings.RefusedError(cargo_workspace.NOT_AN_OBJECT)
     # belt/pgrx_env.py says, once, which major each extension is built at:
@@ -220,56 +220,67 @@ def verified() -> Compiled:
     """Read the tree's workspaces and the pins once, then run every root.
 
     The roots and the pins are read whatever the other gave: neither
-    reads the other, so a run missing both says both.
+    reads the other, so a run missing both says both, the roots' first.
 
     Returns:
-        every_root's; 1 and no group when the roots could not be named
-        (said by rust_workspaces.py).
+        every_root's.
 
     Raises:
-        findings.RefusedError: the pins could not be read, with mise's
-            status.
+        ExceptionGroup: the roots could not be named
+            (rust_workspaces.py's group), or the pins could not be read
+            (with mise's status), or both, in that order.
 
     """
-    roots = rust_workspaces.resolved()
+    refused: list[Exception] = []
+    roots: list[str] = []
+    try:
+        roots = rust_workspaces.resolved()
+    except ExceptionGroup as unplaced:
+        refused.append(unplaced)
     # Read once, before any workspace: the pins are the machine's, not a
     # workspace's.
     pins = ["mise", "ls", "rust", "--json"]
     status, listed = output(pins)
     if status != 0:
-        msg = f"{' '.join(pins)} exited {status}"
-        raise findings.RefusedError(msg, status=status)
-    if roots is None:
-        return Compiled(1, 0)
+        refused.append(
+            findings.RefusedError(f"{' '.join(pins)} exited {status}", status=status)
+        )
+    if refused:
+        raise ExceptionGroup("the roots or the pins could not be read", refused)
     return every_root(roots, listed)
 
 
 def main(argv: list[str]) -> int:
-    """Run the body after the task's guard.
+    """Hold every declared minimum to the toolchain it names.
 
     Returns:
-        The task's status.
+        The task's status: 0 when skipped or every group compiled.
+
+    Raises:
+        ExceptionGroup: cargo or mise is missing, each one said.
 
     """
     argparse.ArgumentParser(
-        prog="belt msrv-lint", description="Run the body after the task's guard"
+        prog="belt msrv-lint",
+        description="Hold every declared minimum to the toolchain it names",
     ).parse_args(argv)
+    if not selections.selected("cargo-manifests"):
+        return skipped("no Cargo.toml tracked")
     # A repo with a Cargo.toml has rust pinned as a build input; cargo
     # absent is a broken toolchain, and skipping would be the
-    # vacuous-success failure.
-    red = shutil.which("cargo") is None
-    if red:
-        findings.finding("", NO_CARGO)
-    # The pins this reads are mise's own account of them, so mise itself
-    # is an input. It is always present inside a mise task; asserted
-    # anyway, because the alternative to a red here is a check that
-    # silently sees no pins and calls a repo unpinned. Neither tool
-    # needs the other, so a run missing both says both, then is red once.
-    if shutil.which("mise") is None:
-        findings.finding("", NO_MISE)
-        return 1
-    if red:
-        return 1
+    # vacuous-success failure. The pins this reads are mise's own
+    # account of them, so mise itself is an input. It is always present
+    # inside a mise task; asserted anyway, because the alternative to a
+    # red here is a check that silently sees no pins and calls a repo
+    # unpinned. Neither tool needs the other, so a run missing both says
+    # both, then is red once.
+    missing = [
+        findings.RefusedError(said)
+        for tool, said in (("cargo", NO_CARGO), ("mise", NO_MISE))
+        if shutil.which(tool) is None
+    ]
+    if missing:
+        raise ExceptionGroup("a tool this reads is missing", missing)
     status, checked = verified()
     if status != 0:
         return status

@@ -105,7 +105,6 @@ tasks = [
   "lint:reuse",
   "lint:scaffold-assembly",
   "lint:version-mirrors",
-  "lint:workspace-inherit",
 ]
 
 [tools.yq]

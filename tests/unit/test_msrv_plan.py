@@ -23,8 +23,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import decoded, findings, gate_surface, msrv_plan
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -39,7 +38,7 @@ Pinned = dict[Version, str]
 TASK = "lint:msrv"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -388,7 +387,7 @@ class Planner(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def plan() -> Planner:
     """Plan one workspace against one toolchain listing (#2444).
 
@@ -871,7 +870,7 @@ def test_what_is_not_a_rustc_package_version_is_refused(text: str, said: str) ->
 
 def test_the_canon_floor_file_reads() -> None:
     """The tracked file itself, so a Renovate bump cannot break it."""
-    text = (support.MISE / "rust-floor.toml").read_bytes()
+    text = (MISE / "rust-floor.toml").read_bytes()
     assert msrv_plan.read_floor(text).version >= (1, 85, 0)
 
 

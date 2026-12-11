@@ -19,10 +19,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pg_clippy, pgrx_env, pgrx_postgres
+from belt import launcher, pg_clippy, pgrx_env, pgrx_postgres
 from belt.testing.typed_pytest import fixture
 from tests import support
-from tests import test_rust_lint as planted
+from tests.unit import test_rust_lint as planted
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -241,7 +241,7 @@ def test_a_workspace_outside_the_tree_is_red(
 ) -> None:
     """The roots cannot be named: red, in cargo's words, nothing fetched."""
     planted_state.enter(monkeypatch, STUB_LOCATE_FAILS="1")
-    status = pg_clippy.main([])
+    status = launcher.ended(lambda: pg_clippy.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert "error: planted: Cargo.toml could not be read" in err

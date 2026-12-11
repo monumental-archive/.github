@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import cargo_workspace, decoded, findings
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -31,7 +30,7 @@ exit "${PLANT_STATUS:-0}"
 """
 
 
-@fixture
+@pytest.fixture
 def cargo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
 ) -> Path:

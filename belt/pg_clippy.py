@@ -175,8 +175,6 @@ def main(argv: list[str]) -> int:
         findings.finding("", rust_task.NO_CARGO)
         return 1
     trees = rust_workspaces.resolved()
-    if trees is None:
-        return 1
     # EVERY WORKSPACE IN THE TREE (#2004), each run even when an earlier
     # one is red; the task exits with the last red status.
     passes = [workspace(root) for root in trees]

@@ -1,13 +1,13 @@
 """Table tests for audit:semver's command, belt/semver_audit.py (#1341).
 
-The command runs in this process in a planted git tree whose `Cargo.toml` is
-tracked, with `cargo`, `cargo-semver-checks` and `curl` as stubs on
-PATH. `cargo` answers `metadata` with the workspace the row plants;
-`curl` answers the sparse index with the status the row plants per
-crate; `cargo-semver-checks` exits 1 for a crate the row names red.
-Every stub logs its arguments, and each row asserts the exact calls and
-the exact verdict lines, so a row cannot pass by stopping somewhere
-else.
+The command runs in this process, ended as the launcher ends it (#2706),
+in a planted git tree whose `Cargo.toml` is tracked, with `cargo`,
+`cargo-semver-checks` and `curl` as stubs on PATH. `cargo` answers
+`metadata` with the workspace the row plants; `curl` answers the sparse
+index with the status the row plants per crate; `cargo-semver-checks`
+exits 1 for a crate the row names red. Every stub logs its arguments,
+and each row asserts the exact calls and the exact verdict lines, so a
+row cannot pass by stopping somewhere else.
 
 gate_surface.py is the real one: the command's population
 (belt/rust_api.py) is its derivation and nothing here re-states it.
@@ -16,6 +16,9 @@ The Postgres provisioning is the one thing replaced — belt/pgrx_env.py's
 and needs a Postgres; what is asserted here is that it runs
 once, before the first pgrx judgment, and that a failed one reds the
 majors without stopping the crates after it.
+
+The skip when no Cargo.toml is tracked, which the task file decided
+before, is the command's.
 
 `publish = false` and `publish = []` are one row's planting twice:
 cargo reports both as `"publish": []`, which is what the helper reads.
@@ -34,8 +37,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, pgrx_env, semver_audit
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, pgrx_env, rust_task, semver_audit
 from tests import support
 
 if TYPE_CHECKING:
@@ -44,7 +46,6 @@ if TYPE_CHECKING:
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
-BELT = support.MISE
 GIT = support.tool("git")
 LABEL = "audit:semver"
 INDEX = "https://index.crates.io"
@@ -229,15 +230,13 @@ class Planted:
         self,
         tmp_path: Path,
         *,
-        belt: support.Belt,
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
     ) -> None:
-        """Plant a tracked tree, a stub PATH and a belt with stub provisioning."""
+        """Plant a git tree and a stub PATH."""
         self.monkeypatch = monkeypatch
         self.capfd = capfd
-        self.plant_belt = belt
         self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -252,7 +251,6 @@ class Planted:
             stub = bins / name
             stub.write_text(body)
             stub.chmod(0o755)
-        belt_dir = self.plant_belt(self.tmp / "belt")
         self.index = self.tmp / "index"
         self.index.mkdir()
         self.log = self.tmp / "log"
@@ -260,7 +258,6 @@ class Planted:
         self.metadata = self.tmp / "metadata.json"
         self.env = clean_env(env=self.make_env) | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "ORG_BELT_DIR": str(belt_dir),
             "PLANT_LOG": str(self.log),
             "PLANT_METADATA": str(self.metadata),
             "PLANT_INDEX": str(self.index),
@@ -292,15 +289,8 @@ class Planted:
         for name, code in answers.items():
             (self.index / name).write_text(code)
 
-    def run_helper(
-        self, **env: str
-    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        """Run the command in the planted tree, as the task does.
-
-        Returns:
-            Its status and output, and the stubs' call log.
-
-        """
+    def enter(self, **env: str) -> None:
+        """Stand in the planted tree, provisioning stood in for."""
         self.monkeypatch.chdir(self.tree)
         for name in list(os.environ):
             self.monkeypatch.delenv(name)
@@ -311,16 +301,26 @@ class Planted:
         self.monkeypatch.setattr(pgrx_env, "icu_check", checked)
         self.monkeypatch.setattr(pgrx_env, "major_env", marked)
         self.capfd.readouterr()
-        status = semver_audit.main([])
+
+    def run_helper(
+        self, **env: str
+    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        """Run the command in the planted tree, as the task does.
+
+        Returns:
+            Its status and output, and the stubs' call log.
+
+        """
+        self.enter(**env)
+        status = launcher.ended(lambda: semver_audit.main([]))
         out, err = self.capfd.readouterr()
         done = subprocess.CompletedProcess([], status, out, err)
         return done, self.log.read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
-    belt: support.Belt,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -331,7 +331,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt=belt, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def semver_calls(log: list[str]) -> list[str]:
@@ -656,29 +656,23 @@ def test_index_path_lowercases(planted: Planted) -> None:
     assert curled("mi/xe/mixed_case") in log
 
 
-@pytest.mark.belt_child
-def test_no_cargo_toml_is_skipped_by_the_task(
-    env: support.Env, task_run: support.TaskRunner, tmp_path: Path
-) -> None:
-    """No tracked Cargo.toml: the task's skip line, green, and no command.
+def test_no_cargo_toml_is_the_task_s_skip(planted: Planted) -> None:
+    """No tracked Cargo.toml: the task's skip line, green, and nothing asked.
 
-    The selection is the belt's (`belt selections`, #2295), so the belt
-    starts; the command it guards never does.
+    The selection is the belt's (`cargo-manifests`, #2295); a vendored
+    Cargo.toml is not the repository's.
     """
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
-    as_mise = task_run(LABEL)
-    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env() | overrides | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout) == (
+    vendored = planted.tree / "vendor" / "up" / "Cargo.toml"
+    vendored.parent.mkdir(parents=True)
+    vendored.write_text("[package]\n")
+    planted.git("add", "vendor")
+    done, log = planted.run_helper()
+    assert (done.returncode, done.stdout, done.stderr) == (
         0,
         f"{LABEL}: no Cargo.toml tracked, skipped\n",
+        "",
     )
+    assert log == list[str]()
 
 
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
@@ -687,6 +681,14 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     bins = Path(planted.env["PATH"].split(os.pathsep)[0])
     (bins / "cargo").unlink()
     planted.env["PATH"] = f"{bins}{os.pathsep}{Path(GIT).parent}"
+    planted.enter()
+    with pytest.raises(findings.RefusedError) as raised:
+        semver_audit.main([])
+    assert (str(raised.value), raised.value.subject, raised.value.status) == (
+        rust_task.NO_CARGO,
+        "",
+        1,
+    )
     done, log = planted.run_helper()
     assert done.returncode == 1
     assert log == list[str]()
@@ -699,8 +701,9 @@ def test_unread_metadata_ends_with_cargos_status(planted: Planted) -> None:
     """Cargo's own refusal is the status: never a workspace with no crate."""
     planted.plant(package("alpha", str(planted.tree)))
     planted.metadata.unlink()
+    planted.enter()
     with pytest.raises(findings.RefusedError) as failed:
-        planted.run_helper()
+        semver_audit.main([])
     assert (str(failed.value), failed.value.status) == (
         f"{support.METADATA} exited 1",
         1,

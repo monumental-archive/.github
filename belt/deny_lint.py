@@ -165,8 +165,6 @@ def main(argv: list[str]) -> int:
         findings.finding("", NO_CARGO)
         return 1
     roots = rust_workspaces.resolved()
-    if roots is None:
-        return 1
     if not roots:
         findings.finding("", NO_MANIFEST)
         return 1
