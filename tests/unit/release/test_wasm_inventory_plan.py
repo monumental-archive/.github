@@ -67,8 +67,7 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
         (crate / "Cargo.toml").write_text("[package]\n")
         mine = str((crate / "Cargo.toml").resolve())
         meta = tmp_path / "meta.json"
-        meta_doc: dict[str, object] = {"packages": packages}
-        text = json.dumps(meta_doc).replace("CRATE_MANIFEST", mine)
+        text = json.dumps({"packages": packages}).replace("CRATE_MANIFEST", mine)
         meta.write_text(text)
         (stubs / "cargo").write_text(CARGO)
         (stubs / "cargo").chmod(0o755)

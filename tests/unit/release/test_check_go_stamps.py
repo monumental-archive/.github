@@ -64,7 +64,7 @@ def report(main: dict[str, str], settings: list[tuple[str, str]]) -> str:
 
     """
     deps = [{"Path": "golang.org/x/mod", "Version": "v0.38.0", "Sum": "h1:x="}]
-    document: dict[str, object] = {
+    document = {
         "GoVersion": "go1.26.6",
         "Path": "example.com/m/cmd/tool",
         "Main": main,

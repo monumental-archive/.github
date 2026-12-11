@@ -170,8 +170,7 @@ def build(
         for p in stubs.iterdir():
             p.chmod(0o755)
         metadata = tmp / "metadata.json"
-        document: dict[str, object] = {"packages": packages}
-        metadata.write_text(json.dumps(document))
+        metadata.write_text(json.dumps({"packages": packages}))
         log, handed = tmp / "log", tmp / "env"
         defaults = {
             "TARGET": GNU,

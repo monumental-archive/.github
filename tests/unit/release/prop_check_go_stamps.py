@@ -111,7 +111,7 @@ def render(
     if modified is not None:
         stamped.append(("vcs.modified", modified))
     main = {} if module is None else {"Path": module, "Version": "v1.0.0"}
-    document: dict[str, object] = {
+    document = {
         "GoVersion": "go1.26.6",
         "Path": "example.com/m/cmd/tool",
         "Main": main,

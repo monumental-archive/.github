@@ -70,16 +70,6 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
 pytestmark = pytest.mark.usefixtures("_outside_mise")
 
 
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings, in order.
-
-    """
-    return list(items)
-
-
 @dataclass
 class Run:
     """What the helper did."""
@@ -218,7 +208,7 @@ def test_the_tarball_is_hashed_into_every_output(
     assert run.returncode == 0, run.stdout + run.stderr
     line = f"{SUM}  {TARBALL}"
     assert f"{line}\n" == run.stdout
-    assert strings(f"pack {run.pkg} --silent") == run.npm
+    assert run.npm == [f"pack {run.pkg} --silent"]
     # Packed into dist/, where the publisher and the signer read it.
     assert sorted(p.name for p in Path.cwd().iterdir()) == [
         ".org-canon",
@@ -259,9 +249,11 @@ def test_help_names_the_command(
         pack_wasm.main(["--help"])
     assert exited.value.code == 0
     out = capfd.readouterr().out
-    assert out.splitlines()[:3] == strings(
-        "usage: belt pack-wasm [-h]", "", "Run the pack step"
-    )
+    assert out.splitlines()[:3] == [
+        "usage: belt pack-wasm [-h]",
+        "",
+        "Run the pack step",
+    ]
 
 
 @pytest.mark.parametrize("url", [f"git+{WANT}.git", f"git+{WANT}", f"{WANT}.git"])
@@ -293,7 +285,7 @@ def assert_refused(run: Run, message: str) -> None:
     """
     assert run.returncode == 1
     assert message == run.stderr
-    assert strings() == run.npm
+    assert run.npm == []
     assert not run.outputs
 
 

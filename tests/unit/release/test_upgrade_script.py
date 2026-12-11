@@ -277,7 +277,7 @@ def test_every_emitted_line_fits_the_orgs_eighty_columns(derive: Derive) -> None
     """The org's derived files meet the org's own rules (#792, ruled (a))."""
     script = derive(REAL_PREV, REAL_NEW).script
     too_long = [line for line in script.splitlines() if len(line) > GUARD_COLUMNS]
-    assert list[str]() == too_long
+    assert too_long == []
 
 
 def test_the_longest_name_that_fits_is_emitted_at_exactly_eighty(
