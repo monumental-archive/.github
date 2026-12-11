@@ -124,6 +124,7 @@ bare `print`, since pytest's captures write through.
 """
 
 import ast
+import contextlib
 import io
 import json
 import os
@@ -131,10 +132,11 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, TypeGuard, Unpack, override
+from typing import TYPE_CHECKING, NamedTuple, Protocol, TypedDict, Unpack, override
 
-from belt import decoded, identity, launcher, selections
+from belt import decoded, identity, launcher, python_runs, selections
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -241,81 +243,312 @@ def belt_modules(source: str, package: Path = PACKAGE) -> list[Path]:
     return out
 
 
-# The calls a command's guard reads the tracked files through (#2706):
-# `tracked.tracked`, `tracked.has`, `selections.selected` and
-# `identity.is_canon`.
-TRACKED_READS = frozenset({"tracked", "has", "selected", "is_canon"})
-# The calls a command may make before its guard that start nothing.
-BEFORE_GUARD = frozenset({
-    *TRACKED_READS,
-    "ArgumentParser",
-    "add_argument",
-    "parse_args",
-    "Path",
-    "cwd",
-})
+# A command's guard, read from its syntax tree (#2706). The calls that
+# read the tracked files, by the module and name each is defined at.
+READS = {
+    ("belt.tracked", "tracked"): "tracked",
+    ("belt.tracked", "has"): "has",
+    ("belt.selections", "selected"): "selected",
+    ("belt.identity", "is_canon"): "is_canon",
+}
+# How deep the reader follows a call into the function it names.
+DEPTH = 8
 
 
-def python_guard(source: str) -> frozenset[str] | None:
-    """Read the pathspecs a command tests before it may skip (#2706).
+class CommandGuard(NamedTuple):
+    """What a command tests before it may skip, and what it starts first.
+
+    `paths` are the pathspecs read on the way to its first `skipped`
+    return; `started` the tools a call on that way starts, as
+    belt/python_runs.py reads a call, which run on every tree.
+    """
+
+    paths: frozenset[str]
+    started: frozenset[str]
+
+
+@dataclass
+class _Module:
+    """One module's syntax tree, read for what the reader follows."""
+
+    name: str
+    tree: ast.Module
+
+    @cached_property
+    def functions(self) -> dict[str, ast.FunctionDef]:
+        """Name the module's top-level functions."""
+        return {
+            node.name: node
+            for node in self.tree.body
+            if isinstance(node, ast.FunctionDef)
+        }
+
+    @cached_property
+    def constants(self) -> dict[str, object]:
+        """Read the module's top-level names bound to a literal."""
+        out: dict[str, object] = {}
+        for node in self.tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                [target] = node.targets
+                if isinstance(target, ast.Name):
+                    with contextlib.suppress(ValueError):
+                        out[target.id] = ast.literal_eval(node.value)
+        return out
+
+    @cached_property
+    def imported(self) -> dict[str, tuple[str, str | None]]:
+        """Name what each imported name is: a module, or a module's name.
+
+        Returns:
+            `x` to (`belt.x`, None) for a module; (`belt.x`, `f`) for `f`.
+
+        """
+        out: dict[str, tuple[str, str | None]] = {}
+        for node in self.tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    out[alias.asname or alias.name] = (alias.name, None)
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                for alias in node.names:
+                    whole = f"{node.module}.{alias.name}"
+                    out[alias.asname or alias.name] = (node.module, alias.name)
+                    out.setdefault(
+                        f"module:{alias.asname or alias.name}", (whole, None)
+                    )
+        return out
+
+    @cached_property
+    def prelude(self) -> list[ast.stmt]:
+        """List the statements a call is read beside: imports and constants."""
+        return [
+            node
+            for node in self.tree.body
+            if isinstance(node, ast.Import | ast.ImportFrom | ast.Assign)
+        ]
+
+    def starts(self, node: ast.stmt | ast.expr, read: set[str]) -> set[str]:
+        """Name the tools a statement starts, as belt/python_runs.py reads it.
+
+        Read beside the module's imports and constants, so a call is
+        qualified as the module names it; a constant argv the statement
+        names (`[*SHFMT, "-"]`) starts what the constant heads, unless
+        the statement only hands it to a tracked-file read (`read`).
+
+        Returns:
+            The commands.
+
+        """
+        stmt = node if isinstance(node, ast.stmt) else ast.Expr(node)
+        alone = python_runs.calls(ast.Module(body=self.prelude, type_ignores=[]))
+        beside = ast.Module(body=[*self.prelude, stmt], type_ignores=[])
+        named = {n.id for n in ast.walk(stmt) if isinstance(n, ast.Name)} - read
+        constants = [
+            python_runs.calls(ast.Module(body=[*self.prelude[:i], a], type_ignores=[]))
+            for i, a in enumerate(self.prelude)
+            if isinstance(a, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id in named for t in a.targets)
+        ]
+        return (python_runs.calls(beside) - alone).union(*constants)
+
+
+@dataclass
+class _Reader:
+    """A walk from `main` to the first `skipped` return it can reach."""
+
+    sources: Callable[[str], str | None]
+    paths: set[str]
+    started: set[str]
+    on: list[tuple[str, str]]
+
+    def module(self, name: str) -> _Module | None:
+        """Parse a belt module the walk reaches, by its dotted name.
+
+        Returns:
+            The module, or None for one outside the belt or not found.
+
+        """
+        if not name.startswith("belt"):
+            return None
+        text = self.sources(name)
+        return None if text is None else _Module(name, ast.parse(text))
+
+    def callee(
+        self, mod: _Module, call: ast.Call
+    ) -> tuple[_Module, ast.FunctionDef] | None:
+        """Find the function a call names, in its module or another belt module.
+
+        Returns:
+            Its module and definition; None for any other call.
+
+        """
+        func = call.func
+        imported = mod.imported
+        where: tuple[str, str | None] | None = None
+        name = ""
+        if isinstance(func, ast.Name):
+            if func.id in mod.functions:
+                return mod, mod.functions[func.id]
+            where, name = imported.get(func.id), func.id
+        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            alias = func.value.id
+            where = imported.get(f"module:{alias}") or imported.get(alias)
+            name = func.attr
+        if where is None:
+            return None
+        module_name, attr = where
+        found = self.module(module_name)
+        if found is None:
+            return None
+        defined = found.functions.get(attr or name)
+        return None if defined is None else (found, defined)
+
+    def read(
+        self, mod: _Module, node: ast.stmt | ast.expr, env: dict[str, object]
+    ) -> bool:
+        """Read one statement or test: its process starts, its reads, its calls.
+
+        Returns:
+            True when a call it makes reaches the skip.
+
+        """
+        read: set[str] = set()
+        followed: list[tuple[ast.Call, _Module, ast.FunctionDef]] = []
+        for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
+            exists = _exists(call)
+            if exists is not None:
+                self.paths.add(exists)
+                continue
+            target = self.callee(mod, call)
+            kind = READS.get((target[0].name, target[1].name)) if target else None
+            if kind is None and target is None:
+                kind = next((k for k in READS.values() if k == _called(call)), None)
+            if kind is not None:
+                self.paths |= _pathspecs(call, kind, {**mod.constants, **env})
+                read |= {
+                    n.id
+                    for a in call.args
+                    for n in ast.walk(a)
+                    if isinstance(n, ast.Name)
+                }
+            elif target is not None:
+                followed.append((call, *target))
+        self.started |= mod.starts(node, read)
+        return any(self.follow(mod, c, into, f, env) for c, into, f in followed)
+
+    def follow(
+        self,
+        mod: _Module,
+        call: ast.Call,
+        into: _Module,
+        function: ast.FunctionDef,
+        env: dict[str, object],
+    ) -> bool:
+        """Walk a called function, its parameters bound to literal arguments.
+
+        Returns:
+            True when its walk reaches the skip.
+
+        """
+        key = (into.name, function.name)
+        if key in self.on or len(self.on) >= DEPTH:
+            return False
+        bound: dict[str, object] = {}
+        for param, arg in zip(function.args.args, call.args, strict=False):
+            value = _value(arg, {**mod.constants, **env})
+            if value is not None:
+                bound[param.arg] = value
+        self.on.append(key)
+        try:
+            return self.walk(into, function.body, bound)
+        finally:
+            self.on.pop()
+
+    def walk(self, mod: _Module, body: list[ast.stmt], env: dict[str, object]) -> bool:
+        """Read statements in order up to the first guard.
+
+        Returns:
+            True when the walk reaches a `skipped` return.
+
+        """
+        for statement in body:
+            if isinstance(statement, ast.If) and self.guards(mod, statement.body):
+                self.read(mod, statement.test, env)
+                for inner in statement.body:
+                    self.read(mod, inner, env)
+                return True
+            if self.read(mod, statement, env):
+                return True
+        return False
+
+    def guards(self, mod: _Module, body: list[ast.stmt]) -> bool:
+        """Say whether a branch is a guard: it skips, and every path ends.
+
+        Returns:
+            True when a `skipped` return is in it and each of its paths
+            ends in a return, a raise or a call of a `Never` function.
+
+        """
+        skips = any(
+            isinstance(n, ast.Return)
+            and isinstance(n.value, ast.Call)
+            and _called(n.value) == "skipped"
+            for n in ast.walk(ast.Module(body=body, type_ignores=[]))
+        )
+        return skips and self.ends(mod, body)
+
+    def ends(self, mod: _Module, body: list[ast.stmt]) -> bool:
+        """Say whether every path through a block ends it.
+
+        Returns:
+            True for a block whose last statement returns, raises, calls a
+            `Never` function, or is an `if` both of whose branches end.
+
+        """
+        if not body:
+            return False
+        last = body[-1]
+        if isinstance(last, ast.Return | ast.Raise):
+            return True
+        if isinstance(last, ast.If):
+            return self.ends(mod, last.body) and self.ends(mod, last.orelse)
+        if isinstance(last, ast.Expr) and isinstance(last.value, ast.Call):
+            target = self.callee(mod, last.value)
+            returns = target[1].returns if target else None
+            named = returns.attr if isinstance(returns, ast.Attribute) else None
+            named = returns.id if isinstance(returns, ast.Name) else named
+            return named in {"Never", "NoReturn"}
+        return False
+
+
+def python_guard(
+    source: str, sources: Callable[[str], str | None] = lambda _: None
+) -> CommandGuard | None:
+    """Read what a command tests before it may skip (#2706).
 
     A belt task's file is one command, so its guard is the command's:
-    in `main`, the first statement `if ...: return skipped(...)`. Its
-    pathspecs are the ones `main` hands `tracked`, `has` and `selected`
-    up to and including that statement, a selection's as
-    belt/selections.py names them, `is_canon`'s the identity's
-    declaration (#738), exclusions left out as the shell
-    reading leaves them. A reading can only widen: a pathspec computed
-    at run time reads as every file, `*`, as does a read with none.
+    the first `if` reachable from `main`, through nested blocks and the
+    functions it calls (its own module's, and a belt module's that
+    `sources` names), whose branch returns `skipped(...)` and ends on
+    every path. Its pathspecs are every one handed to `tracked`, `has`,
+    `selected` or `is_canon` (the identity's declaration, #738), or a
+    literal `Path(...).is_file()` or `.exists()`, on the way there: a
+    read narrowed by a filter or by content still names them, and a
+    pathspec computed at run time reads as every file, `*`. Nothing but
+    a process start counts against the guard: the tools started on the
+    way, as belt/python_runs.py reads a call, run on every tree.
 
     Returns:
-        The pathspecs; None when `main` has no skip, or calls anything
-        before it but argument parsing (a statement whose call is
-        `parse_args`, whatever it computes for the parser) and those
-        reads, which might start a tool before the guard.
+        The guard; None when `main` reaches no skip.
 
     """
-    module = ast.parse(source)
-    main = next(
-        (n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "main"),
-        None,
-    )
+    command = _Module("__main__", ast.parse(source))
+    main = command.functions.get("main")
     if main is None:
         return None
-    constants = _constants(module)
-    paths: set[str] = set()
-    for statement in main.body:
-        if _parses(statement):
-            continue
-        guard = statement.test if _skips(statement) else statement
-        for call in (n for n in ast.walk(guard) if isinstance(n, ast.Call)):
-            name = _called(call)
-            if name not in BEFORE_GUARD:
-                return None
-            if name in TRACKED_READS:
-                paths |= _pathspecs(call, name, constants)
-        if guard is not statement:
-            return frozenset(paths)
-    return None
-
-
-def _constants(module: ast.Module) -> dict[str, object]:
-    """Read a module's top-level names bound to a literal.
-
-    Returns:
-        Each name and its value; a name bound to anything else is left out.
-
-    """
-    out: dict[str, object] = {}
-    for node in module.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            [target] = node.targets
-            if isinstance(target, ast.Name):
-                try:
-                    out[target.id] = ast.literal_eval(node.value)
-                except ValueError:
-                    continue
-    return out
+    reader = _Reader(sources, set(), set(), [])
+    if not reader.walk(command, main.body, {}):
+        return None
+    return CommandGuard(frozenset(reader.paths), frozenset(reader.started))
 
 
 def _called(call: ast.Call) -> str:
@@ -331,35 +564,45 @@ def _called(call: ast.Call) -> str:
     return func.id if isinstance(func, ast.Name) else ""
 
 
-def _parses(statement: ast.stmt) -> bool:
-    """Say whether a statement parses the arguments: its call is `parse_args`.
+def _exists(call: ast.Call) -> str | None:
+    """Read `Path("<literal>").is_file()` or `.exists()` as a pathspec.
 
     Returns:
-        True for `parser.parse_args(...)`, bare or assigned.
+        The literal, or None for any other call.
 
     """
-    value = statement.value if isinstance(statement, ast.Expr | ast.Assign) else None
-    return isinstance(value, ast.Call) and _called(value) == "parse_args"
+    func = call.func
+    if not isinstance(func, ast.Attribute) or func.attr not in {"is_file", "exists"}:
+        return None
+    made = func.value
+    if (
+        isinstance(made, ast.Call)
+        and _called(made) == "Path"
+        and len(made.args) == 1
+        and isinstance(made.args[0], ast.Constant)
+        and isinstance(made.args[0].value, str)
+    ):
+        return made.args[0].value
+    return None
 
 
-def _skips(statement: ast.stmt) -> TypeGuard[ast.If]:
-    """Say whether a statement is a guard: `if ...: return skipped(...)`.
+def _value(node: ast.expr, names: dict[str, object]) -> object | None:
+    """Read an argument as a literal: a constant, or a name bound to one.
 
     Returns:
-        True for an `if` whose whole body returns a `skipped` call.
+        The value; `selections.VENDOR` as its string; None when computed.
 
     """
-    if not isinstance(statement, ast.If) or len(statement.body) != 1:
-        return False
-    [body] = statement.body
-    return (
-        isinstance(body, ast.Return)
-        and isinstance(body.value, ast.Call)
-        and _called(body.value) == "skipped"
-    )
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        return names.get(node.id)
+    if isinstance(node, ast.Attribute) and node.attr == "VENDOR":
+        return selections.VENDOR
+    return None
 
 
-def _pathspecs(call: ast.Call, name: str, constants: dict[str, object]) -> set[str]:
+def _pathspecs(call: ast.Call, kind: str, names: dict[str, object]) -> set[str]:
     """Read the pathspecs one tracked-file read names.
 
     Returns:
@@ -367,24 +610,17 @@ def _pathspecs(call: ast.Call, name: str, constants: dict[str, object]) -> set[s
         none, or with one computed at run time.
 
     """
-    if name == "is_canon":
+    if kind == "is_canon":
         return {identity.DECLARATION}
-    if name == "selected":
-        first = call.args[0] if call.args else None
-        if isinstance(first, ast.Constant) and first.value in selections.SELECTIONS:
-            named = selections.SELECTIONS[first.value]
-            return {p for p in named if not p.startswith(":!")}
+    if kind == "selected":
+        first = _value(call.args[0], names) if call.args else None
+        if isinstance(first, str) and first in selections.SELECTIONS:
+            return {p for p in selections.SELECTIONS[first] if not p.startswith(":!")}
         return {"*"}
     words: list[object] = []
     for arg in call.args:
-        node = arg.value if isinstance(arg, ast.Starred) else arg
-        if isinstance(node, ast.Constant):
-            value: object = node.value
-        elif isinstance(node, ast.Name) and node.id in constants:
-            value = constants[node.id]
-        elif isinstance(node, ast.Attribute) and node.attr == "VENDOR":
-            value = selections.VENDOR
-        else:
+        value = _value(arg.value if isinstance(arg, ast.Starred) else arg, names)
+        if value is None:
             return {"*"}
         words += value if isinstance(value, tuple | list) else [value]
     kept = {w for w in words if isinstance(w, str) and not w.startswith(":!")}
