@@ -77,14 +77,16 @@ def go_branches() -> str:
         The planted line.
 
     Raises:
-        go_toolchain.RefusedError: the row names go-branches in
+        go_toolchain.GoRefusedError: the row names go-branches in
             STUB_FAIL.
 
     """
     with Path(os.environ["STUB_LOG"]).open("a") as log:
         log.write(f"measured task={os.environ.get('MISE_TASK_NAME', '')}\n")
     if os.environ.get("STUB_FAIL") == "go-branches":
-        raise go_toolchain.RefusedError("planted: go-branches refused", ["its detail"])
+        raise go_toolchain.GoRefusedError(
+            "planted: go-branches refused", ["its detail"]
+        )
     return "go-branches 80.0"
 
 

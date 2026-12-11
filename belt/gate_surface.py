@@ -56,7 +56,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, typed_std
+from belt import decoded, findings, typed_std
 from belt.release import matrix
 from belt.tree import ROOT
 
@@ -414,7 +414,7 @@ def served(crate: Crate, want: str, mapping: Path) -> list[str]:
     """
     try:
         matrix.pgrx_extension(mapping, want)
-    except matrix.RefusalError as refusal:
+    except findings.RefusedError as refusal:
         refused = (
             f"{crate.spec} declares features for {want}, and the release "
             f"would refuse it: {refusal} — drop the feature, or pin the "

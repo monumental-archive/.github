@@ -7,17 +7,21 @@ and each job's `# phase:` marker from the comments yq keeps on the
 job's id. A marker is the last line of the comment above a job id; one
 anywhere else among a job's comments is a stray, itself a defect.
 
-An orchestrator is a workflow that declares `workflow_call`: a
+The orchestrators are the tracked publish.yml and continuous.yml, read
+in git's order; with neither tracked the command skips (#2706). An
+orchestrator is a workflow that declares `workflow_call`: a
 repository's caller stub of the same name declares none and is not
-judged (#858). Each is judged on its own, so one archetype's guard
-cannot satisfy the other's (#717).
+judged (#858), and when none is one the command skips the same way.
+Each is judged on its own, so one archetype's guard cannot satisfy the
+other's (#717).
 
 Usage:
-  belt release-phases WORKFLOW...
+  belt release-phases
 
-Exit 0 with a line per orchestrator (or the skip line when none is
-one), 1 with one finding per broken orchestrator, 2 when a workflow
-cannot be read. Stdlib plus yq.
+Exit 0 with a line per orchestrator (or the skip line), 1 with one
+refusal per broken orchestrator, 2 when a workflow cannot be read:
+each a `findings.RefusedError`, together a group, for the launcher to
+write. Stdlib plus yq.
 """
 
 from __future__ import annotations
@@ -26,10 +30,14 @@ import argparse
 import re
 from dataclasses import dataclass
 
-from belt import decoded, findings, workflow_yaml
+from belt import decoded, findings, tracked, workflow_yaml
+from belt.skipped import skipped
 
-EXIT_RED = 1
 EXIT_ERROR = 2
+# The orchestrators, as the task names them; each is judged only where
+# it declares workflow_call.
+ORCHESTRATORS = (".github/workflows/publish.yml", ".github/workflows/continuous.yml")
+NONE_HERE = "no workflow_call release orchestrator here"
 PHASES = ("admit", "build", "prove", "commit-point", "publish", "attest", "record")
 PRE_BARRIER = ("admit", "build", "prove")
 MARKER = "phase: "
@@ -328,57 +336,53 @@ def problems(found: Graph) -> list[str]:
     return bad + rejudged(found)
 
 
-def judged(name: str, found: Graph) -> bool:
-    """Say one orchestrator's verdict: a green line or the finding.
-
-    Returns:
-        True when its barrier is intact.
-
-    """
-    bad = problems(found)
-    if bad:
-        findings.finding(name, "the commitment barrier is unwired:", [*bad, *REMEDY])
-    else:
-        print(f"lint:release-phases: {name}: {len(found.jobs)} jobs, barrier intact")
-    return not bad
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    workflows: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Judge every orchestrator among the workflows named.
+    """Judge every tracked orchestrator.
 
     Returns:
-        0 when every barrier is intact, EXIT_RED when one is not,
-        EXIT_ERROR when a workflow cannot be read.
+        0 when every barrier is intact, or with the skip line when no
+        orchestrator is tracked or none declares workflow_call.
+
+    Raises:
+        ExceptionGroup: a refusal per broken orchestrator, status 1, and
+            one for a workflow that cannot be read, status EXIT_ERROR,
+            which ends the judging.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt release-phases",
         description="Judge each release orchestrator's commitment barrier",
-    )
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
-    intact: list[bool] = []
-    for name in args.workflows:
+    ).parse_args(argv)
+    names = tracked.tracked(*ORCHESTRATORS)
+    if not names:
+        return skipped(NONE_HERE)
+    judging = 0
+    refused: list[findings.RefusedError] = []
+    for name in names:
         try:
             document = workflow_yaml.document(name)
             if not calls_workflow(document):
                 continue
             found = graph(document, workflow_yaml.comments(name))
         except ValueError as err:
-            findings.finding("", str(err))
-            return EXIT_ERROR
-        intact.append(judged(name, found))
-    if not intact:
-        print(
-            "lint:release-phases: no workflow_call release orchestrator here, skipped"
-        )
-    return 0 if all(intact) else EXIT_RED
+            refused.append(findings.RefusedError(str(err), status=EXIT_ERROR))
+            break
+        judging += 1
+        bad = problems(found)
+        if bad:
+            refused.append(
+                findings.RefusedError(
+                    "the commitment barrier is unwired:",
+                    [*bad, *REMEDY],
+                    subject=name,
+                )
+            )
+        else:
+            print(
+                f"lint:release-phases: {name}: {len(found.jobs)} jobs, barrier intact"
+            )
+    if refused:
+        raise ExceptionGroup("lint:release-phases is red", refused)
+    if not judging:
+        return skipped(NONE_HERE)
+    return 0

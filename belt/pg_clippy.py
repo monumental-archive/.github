@@ -3,10 +3,9 @@
 Usage:
   belt pg-clippy
 
-The task keeps its guard (a tracked Cargo.toml), the call, and its skip
-message; everything after the guard is here, so it comes under the
+The task is this one command (#2706): its guard, a tracked Cargo.toml,
+and its skip line are here with the rest, so they come under the
 coverage and mutation legs (CONTRIBUTING, "A helper's language").
-Behaviour, messages and exit statuses are the body's own, unchanged.
 
 The crate this lints is the one the gate never compiled (#813): the
 task's comment carries that history. The plumbing it shares with
@@ -36,7 +35,9 @@ from belt import (
     findings,
     rust_task,
     rust_workspaces,
+    selections,
 )
+from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -165,15 +166,21 @@ def main(argv: list[str]) -> int:
     """Run the task's body.
 
     Returns:
-        The task's status; 2 on a usage error.
+        The task's status: 0 on a skip or a pass, a red workspace's
+        otherwise; 2 on a usage error.
+
+    Raises:
+        findings.RefusedError: Cargo.toml is tracked and cargo is not on
+            PATH.
 
     """
     argparse.ArgumentParser(
         prog="belt pg-clippy", description="Run the task's body"
     ).parse_args(argv)
+    if not selections.selected("cargo-manifests"):
+        return skipped("no Cargo.toml tracked")
     if shutil.which("cargo") is None:
-        findings.finding("", rust_task.NO_CARGO)
-        return 1
+        raise findings.RefusedError(rust_task.NO_CARGO)
     trees = rust_workspaces.resolved()
     if trees is None:
         return 1
@@ -186,8 +193,7 @@ def main(argv: list[str]) -> int:
     if status != 0:
         return status
     if not any(done.extensions for done in passes):
-        print("lint:pg-clippy: no pgrx extension tracked, skipped")
-        return 0
+        return skipped("no pgrx extension tracked")
     print(
         "lint:pg-clippy: clean at every group"
         f" (restriction minus {len(clippy_ladder.CONTRADICTIONS)} named"
