@@ -12,7 +12,7 @@
 # machine, so the runs pass it.
 #
 # Every strictness option pytest 9.2.0 has is on, each measured red on
-# a fixture tree (#2177's thread; tests/test_pytest_config.py holds
+# a fixture tree (#2177's thread; tests/unit/test_pytest_config.py holds
 # one row per option):
 #
 #   strict                     strict_config (an unknown key, exit 4),

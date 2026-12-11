@@ -16,6 +16,8 @@ it runs `if: ${{ always() }}` and holds the two grants. Each scheduled
 stub grants the same two at its calling job: in a reusable workflow
 the caller's grant is the ceiling. A planted workflow with no `report`
 job, and one whose `needs:` misses a job, are each red by message.
+These rows hold the checks on planted workflows; the two that read the
+canon's own tree are tests/repo/test_report_job.py's.
 """
 
 from __future__ import annotations
@@ -25,16 +27,21 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, workflow_yaml
-from tests import support
 
-CANON = support.CANON
 WORKFLOWS = Path(".github") / "workflows"
+
 TEMPLATES = Path("workflow-templates")
+
 LOCAL = re.compile(r"^\./\.github/workflows/([^/@]+)$")
+
 REMOTE = re.compile(r"^[^/]+/\.github/\.github/workflows/([^/@]+)@")
+
 GRANTS = {"issues": "write", "actions": "read"}
+
 ALWAYS = "${{ always() }}"
+
 NOT_CANCELLED = "${{ !cancelled() }}"
+
 HELPER = ".github/actions/standing-issue"
 
 Mapping = dict[str, object]
@@ -211,24 +218,6 @@ jobs:
     steps:
       - run: "true"
 {report}"""
-
-
-# The canon's own tree.
-def test_every_scheduled_workflow_reports() -> None:
-    """Every workflow the set computes ends with `report`; every stub grants."""
-    assert problems(CANON) == []
-
-
-def test_the_set_is_not_empty() -> None:
-    """The computation reaches direct workflows and the stubs' callees."""
-    targets, stubs = population(CANON)
-    names = {p.name for p in targets}
-    assert "slsa.yml" in names
-    assert "repo-records.yml" in names
-    assert "self-records.yml" in names
-    assert "self-deep-tests.yml" not in names
-    assert (CANON / TEMPLATES / "records.yml", "records") in stubs
-    assert CANON / TEMPLATES / "scorecard.yml" in targets
 
 
 # A planted scheduled workflow, red by message.

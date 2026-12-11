@@ -103,8 +103,7 @@ def collected_by_the_plugin(
         # profiles with a Hypothesis this run no longer has.
         monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
         kept = Kept()
-        plugins: list[object] = [kept]
-        status = int(pytester.runpytest_inprocess(*argv, plugins=plugins).ret)
+        status = int(pytester.runpytest_inprocess(*argv, plugins=[kept]).ret)
         if kept.module is not None:
             monkeypatch.setitem(sys.modules, property_runner.PLUGIN, kept.module)
         return status

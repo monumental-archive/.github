@@ -139,20 +139,20 @@ def test_ci_reaches_no_audit_task() -> None:
     defined = tasks()
     reached = closure("ci", defined)
     assert "lint:typos" in reached, "the closure walk found no lint"
-    audits: list[str] = sorted(n for n in reached if n.startswith("audit"))
-    none: list[str] = []
-    assert audits == none
+    assert sorted(n for n in reached if n.startswith("audit")) == []
 
 
 def test_ci_runs_no_mutation_leg() -> None:
     """No task the gate reaches names a leg, `belt mutants` or cargo-mutants."""
     defined = tasks()
-    leg = re.compile(r"mutants-[a-z]+\.sh|cargo[ -]mutants|-I \S+ mutants\b")
+    leg = re.compile(r"mutants-[a-z]+\.sh|cargo[ -]mutants")
     hits = sorted(
-        name for name in closure("ci", defined) if leg.search(shell(defined[name]))
+        name
+        for name in closure("ci", defined)
+        if leg.search(text := shell(defined[name]))
+        or "mutants" in support.launched(text)
     )
-    none: list[str] = []
-    assert hits == none
+    assert hits == []
 
 
 @pytest.mark.parametrize(
@@ -242,27 +242,25 @@ def leg_findings(defined: dict[str, dict[str, object]]) -> list[str]:
 # `ci` is the sum of three legs, and they run what it ran (#1740).
 def test_the_belt_conforms() -> None:
     """The real config: three legs, the gate's list split among them."""
-    none: list[str] = []
-    assert none == leg_findings(tasks())
+    assert leg_findings(tasks()) == []
 
 
 def test_each_leg_holds_its_share() -> None:
     """Coverage is judged on the leg that measures it."""
     legs = {leg: [spelt(e) for e in depends_of(tasks()[leg])] for leg in LEGS}
-    lint: list[str] = ["lint:*"]
-    test: list[str] = [
-        "test (optional)",
-        "build (optional)",
-        "coverage:check",
-        "test:pgrx",
-    ]
-    properties: list[str] = [
-        "test:python-properties",
-        "test:typescript-properties",
-    ]
-    assert lint == legs["ci:lint"]
-    assert test == legs["ci:test"]
-    assert properties == legs["ci:properties"]
+    assert legs == {
+        "ci:lint": ["lint:*"],
+        "ci:test": [
+            "test (optional)",
+            "build (optional)",
+            "coverage:check",
+            "test:pgrx",
+        ],
+        "ci:properties": [
+            "test:python-properties",
+            "test:typescript-properties",
+        ],
+    }
 
 
 def legs_plant(leg: str, depends: list[object]) -> list[str]:
@@ -279,7 +277,7 @@ def legs_plant(leg: str, depends: list[object]) -> list[str]:
 
 def test_a_fourth_line_in_ci_is_named() -> None:
     """Planted: `ci` names a task beside its legs."""
-    want: list[str] = [
+    want = [
         (
             "ci depends on"
             " ['ci:lint', 'ci:test', 'ci:properties', 'test:pgrx'],"
@@ -291,20 +289,19 @@ def test_a_fourth_line_in_ci_is_named() -> None:
 
 def test_a_dropped_entry_is_named() -> None:
     """Planted: the test leg loses the coverage ratchet."""
-    want: list[str] = ["no leg runs coverage:check"]
-    assert want == legs_plant(
+    assert legs_plant(
         "ci:test",
         [
             {"task": "test", "optional": True},
             {"task": "build", "optional": True},
             "test:pgrx",
         ],
-    )
+    ) == ["no leg runs coverage:check"]
 
 
 def test_an_entry_in_two_legs_is_named() -> None:
     """Planted: the lint leg runs the properties too."""
-    want: list[str] = [
+    want = [
         "test:python-properties is run 2 times, by ['ci:lint', 'ci:properties']",
     ]
     assert want == legs_plant("ci:lint", ["lint:*", "test:python-properties"])
@@ -312,7 +309,7 @@ def test_an_entry_in_two_legs_is_named() -> None:
 
 def test_test_made_required_is_named() -> None:
     """Planted: `test` loses its optional flag, which every repo needs."""
-    want: list[str] = [
+    want = [
         "no leg runs test (optional)",
         "test is in ['ci:test'] and was never in the gate",
     ]
@@ -331,8 +328,7 @@ def test_a_missing_leg_is_named() -> None:
     """Before #1740 there was no `ci:lint`: every lint is unrun."""
     defined = tasks()
     del defined["ci:lint"]
-    want: list[str] = ["no leg runs lint:*"]
-    assert want == leg_findings(defined)
+    assert leg_findings(defined) == ["no leg runs lint:*"]
 
 
 def leg_files() -> list[str]:
@@ -540,7 +536,6 @@ def run_mise(
     )
 
 
-@pytest.mark.belt_child
 def test_ci_runs_the_suite_once_and_measures_every_worker(env: support.Env) -> None:
     """One run: the depend's own path kept, both workers measured, the figures."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -554,7 +549,6 @@ def test_ci_runs_the_suite_once_and_measures_every_worker(env: support.Env) -> N
         assert "ci: all gates green" in out
 
 
-@pytest.mark.belt_child
 def test_no_floor_runs_test_once_and_measures_nothing(env: support.Env) -> None:
     """Without a floor `measured` is plain exec and coverage:check skips."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -567,7 +561,6 @@ def test_no_floor_runs_test_once_and_measures_nothing(env: support.Env) -> None:
         assert "leg holds its floor" not in out
 
 
-@pytest.mark.belt_child
 def test_coverage_check_alone_runs_test_once(env: support.Env) -> None:
     """Run on its own, coverage:check runs `test` and holds its floor."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -580,7 +573,6 @@ def test_coverage_check_alone_runs_test_once(env: support.Env) -> None:
             assert line in out
 
 
-@pytest.mark.belt_child
 def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None:
     """Not through `measured`: the recorded legs are named, with the remedy."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -601,7 +593,6 @@ def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None
             ) in done.stderr
 
 
-@pytest.mark.belt_child
 def test_measured_reaches_a_file_task(env: support.Env) -> None:
     """A file task with a `#!/bin/sh` shebang runs through `measured` too."""
     with tempfile.TemporaryDirectory() as tmp:

@@ -5,7 +5,7 @@ the commands it ran, in order. The helper runs in this process; `cargo`
 and `mise` are stubs on PATH that log what they were asked, the belt code
 the helper calls in process stands in by monkeypatch, and belt/pgrx_env.py's
 check and a major's environment are replaced by marks (the
-tests/test_pgrx_task_majors.py shape). Every stream is captured at
+tests/repo/test_pgrx_task_majors.py shape). Every stream is captured at
 the descriptor, so a stub's or a belt function's line lands beside the
 helper's own. Every row calls `main` in this process, ended as the
 launcher ends it (#2706): the skip when no Cargo.toml is tracked, which

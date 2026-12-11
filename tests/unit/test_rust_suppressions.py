@@ -15,7 +15,6 @@ import pytest
 
 from belt import decoded
 from belt import rust_suppressions as rsup
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,7 +24,7 @@ if TYPE_CHECKING:
 TASK = "lint:rust"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -35,8 +34,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 Found = list[tuple[int, str]]
-NOTHING: Found = []
-NO_KEYS: list[str] = []
 
 
 def allows(text: str) -> Found:
@@ -53,7 +50,7 @@ def allows(text: str) -> Found:
 def test_plain_and_cfg_attr_allows_are_found() -> None:
     """Both shapes, with their lines, in source order."""
     text = "#![allow(dead_code)]\nfn f() {}\n#![cfg_attr(test, allow(x))]\n"
-    want: Found = [
+    want = [
         (1, "#![allow(dead_code)]"),
         (3, "#![cfg_attr(test, allow(x))]"),
     ]
@@ -62,15 +59,13 @@ def test_plain_and_cfg_attr_allows_are_found() -> None:
 
 def test_spacing_inside_the_opener_is_still_an_attribute() -> None:
     """`# ! [allow (x)]` is the same attribute to rustc."""
-    want: Found = [(1, "# ! [allow (x)]")]
-    assert want == allows("# ! [allow (x)]\n")
+    assert allows("# ! [allow (x)]\n") == [(1, "# ! [allow (x)]")]
 
 
 def test_an_inner_attribute_in_a_module_body_is_found() -> None:
     """Inner attributes open any module or fn body, not only a file."""
     text = "mod m {\n    #![allow(unused)]\n}\n"
-    want: Found = [(2, "#![allow(unused)]")]
-    assert want == allows(text)
+    assert allows(text) == [(2, "#![allow(unused)]")]
 
 
 def test_expect_and_outer_allow_are_not_this_checks() -> None:
@@ -81,7 +76,7 @@ def test_expect_and_outer_allow_are_not_this_checks() -> None:
         "#[allow(dead_code)]\nfn f() {}\n"
         "#![deny(clippy::allow_attributes)]\n"
     )
-    assert allows(text) == NOTHING
+    assert allows(text) == []
 
 
 # Text that is not code, each closed exactly where Rust closes it: the
@@ -114,15 +109,13 @@ DECOYS = [
 @pytest.mark.parametrize("decoy", DECOYS)
 def test_text_in_comments_and_literals_is_not_an_attribute(decoy: str) -> None:
     """Comments, strings, raw strings, chars, lifetimes, Unicode words."""
-    want: Found = [(decoy.count("\n") + 1, "#![allow(z)]")]
-    assert want == allows(f"{decoy}#![allow(z)]")
+    assert allows(f"{decoy}#![allow(z)]") == [(decoy.count("\n") + 1, "#![allow(z)]")]
 
 
 def test_brackets_inside_an_attribute_are_its_own() -> None:
     """The attribute ends at the `]` that closes its own `[`."""
     text = "#![cfg_attr(any(), allow(x), x = [[1], [2]])]\nfn f() {}\n"
-    want: Found = [(1, "#![cfg_attr(any(), allow(x), x = [[1], [2]])]")]
-    assert want == allows(text)
+    assert allows(text) == [(1, "#![cfg_attr(any(), allow(x), x = [[1], [2]])]")]
 
 
 def test_an_inner_opener_inside_an_attribute_opens_its_own_bracket() -> None:
@@ -132,8 +125,7 @@ def test_an_inner_opener_inside_an_attribute_opens_its_own_bracket() -> None:
     the attribute's.
     """
     text = "#![attr(#![x], allow(y))]\n"
-    want: Found = [(1, "#![attr(#![x], allow(y))]")]
-    assert want == allows(text)
+    assert allows(text) == [(1, "#![attr(#![x], allow(y))]")]
 
 
 def test_allow_inside_an_attributes_own_literal_is_not_an_allow() -> None:
@@ -144,14 +136,13 @@ def test_allow_inside_an_attributes_own_literal_is_not_an_allow() -> None:
         '#![doc = r#"allow(]x"#]\n'
         "#![expect(dead_code /* allow(x) */)]\n"
     )
-    assert allows(text) == NOTHING
+    assert allows(text) == []
 
 
 def test_a_raw_identifier_is_not_a_raw_string() -> None:
     """`r#allow` is a name; the attribute after it is still read."""
     text = "fn r#allow() {}\n#![allow(x)]\n"
-    want: Found = [(2, "#![allow(x)]")]
-    assert want == allows(text)
+    assert allows(text) == [(2, "#![allow(x)]")]
 
 
 def test_a_word_is_read_whole() -> None:
@@ -162,8 +153,7 @@ def test_a_word_is_read_whole() -> None:
     a raw string that ends there, and `allow(x)` after it code.
     """
     text = '#![attr(xr"\\"allow(x)")]\n#![allow(z)]\n'
-    want: Found = [(2, "#![allow(z)]")]
-    assert want == allows(text)
+    assert allows(text) == [(2, "#![allow(z)]")]
 
 
 @pytest.mark.parametrize(
@@ -178,8 +168,7 @@ def test_a_comment_between_allow_and_its_list_is_still_an_allow(
     text: str, attribute: str
 ) -> None:
     """A comment is whitespace to rustc: `allow /* c */ (x)` allows."""
-    want: Found = [(1, attribute)]
-    assert want == allows(text)
+    assert allows(text) == [(1, attribute)]
 
 
 @pytest.mark.parametrize(
@@ -194,8 +183,8 @@ def test_a_comment_between_allow_and_its_list_is_still_an_allow(
 )
 def test_unterminated_input_ends_the_scan(text: str) -> None:
     """An unclosed comment, string, char or attribute ends cleanly."""
-    want: Found = [(1, "#![allow(x")]
-    assert (want if text.startswith("#!") else NOTHING) == allows(text)
+    want = [(1, "#![allow(x")]
+    assert (want if text.startswith("#!") else []) == allows(text)
 
 
 # Every `allow` level in every lint table, nothing else.
@@ -230,7 +219,7 @@ def test_every_table_and_both_forms_are_found() -> None:
 )
 def test_shapes_that_are_no_lint_table_are_passed_over(text: str) -> None:
     """`workspace = true`, a scalar workspace, no lints at all."""
-    assert rsup.manifest_allows(decoded.load_toml(text.encode())) == NO_KEYS
+    assert rsup.manifest_allows(decoded.load_toml(text.encode())) == []
 
 
 # The whole-group grep, moved here from the task body.
@@ -252,7 +241,7 @@ def test_a_group_suppression_is_found_on_its_own_line(tmp_path: Path) -> None:
 
 
 # The command: paths on stdin, findings and remedy on stderr.
-@fixture
+@pytest.fixture
 def listed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> Callable[[dict[str, bytes], str], int]:

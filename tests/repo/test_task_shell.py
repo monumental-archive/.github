@@ -22,7 +22,6 @@ from pathlib import Path
 
 import pytest
 
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 TASKS = support.MISE / "tasks"
@@ -83,7 +82,7 @@ class ALinkedCloneWithAFileTask:
         self.tmp = tmp_path
 
 
-@fixture
+@pytest.fixture
 def a_linked_clone_with_a_file_task(tmp_path: Path) -> ALinkedCloneWithAFileTask:
     """Give each row its own ALinkedCloneWithAFileTask.
 

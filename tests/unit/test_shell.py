@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, shell
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,7 +39,7 @@ FORMATTED = '#!/usr/bin/env bash\nif true; then\n  echo "${1:-}"\nfi\n'
 UNBRACED = '#!/usr/bin/env bash\nx=1\necho "$x"\n'
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -356,8 +355,7 @@ def test_a_comment_out_of_shape_is_refused_by_name(
 ) -> None:
     """A tree shfmt printed with a comment out of shape is never skipped."""
     stub = tmp_path / "shfmt"
-    shown: dict[str, object] = {"Type": "File", "Last": [node]}
-    tree = json.dumps(shown)
+    tree = json.dumps({"Type": "File", "Last": [node]})
     stub.write_text(f"#!/bin/sh\ncat > /dev/null\nprintf '%s' '{tree}'\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))

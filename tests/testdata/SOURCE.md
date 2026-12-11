@@ -1,7 +1,7 @@
 # Where these files come from
 
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
-  each unit's time, as `tests/test_shard_times.py` reads it, captured
+  each unit's time, as `tests/unit/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON
   to and the final newline pytest's report lacks (each document decodes
   identically).

@@ -203,7 +203,7 @@ def problems(text: str) -> list[str]:
     found = run_wide(document)
     by_id = workflow_yaml.jobs(document)
     # `report` is every scheduled workflow's last job (#1887), held by
-    # tests/test_report_job.py; this file holds the legs' shape.
+    # tests/repo/test_report_job.py; this file holds the legs' shape.
     if sorted(by_id) != ["gaining", "report", "start", "watch"]:
         expected = "start, watch, gaining and report"
         return [*found, f"the jobs are {sorted(by_id)}, not {expected}"]

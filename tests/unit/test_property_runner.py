@@ -21,7 +21,6 @@ import pytest
 
 from belt import decoded, pytest_run, shard
 from belt.testing import property_runner
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -70,7 +69,7 @@ class Pytest:
         return status
 
 
-@fixture
+@pytest.fixture
 def labelled(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     """Ready `run` with a stand-in pytest, restoring what a run sets.
 
@@ -360,7 +359,7 @@ class Ran:
         return 0
 
 
-@fixture
+@pytest.fixture
 def ran(monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]) -> Ran:
     """Put a stand-in run under `main`, naming the gate's task.
 
@@ -478,8 +477,7 @@ def test_a_shard_is_dealt_by_the_stored_times(
     """The first file by name took longest: shard 1 of 2 holds it alone."""
     times = tmp_path / "times.json"
     stored = {"a/prop_x.py": 10.0, "b/prop_y.py": 1.0, "c/prop_z.py": 1.0}
-    kept: dict[str, dict[str, float]] = {GATE_LABEL: stored}
-    times.write_text(json.dumps(kept))
+    times.write_text(json.dumps({GATE_LABEL: stored}))
     monkeypatch.setenv(shard.VARIABLE, "1/2")
     monkeypatch.setenv(shard.TASK, GATE_LABEL)
     monkeypatch.setenv(shard.TIMES, str(times))

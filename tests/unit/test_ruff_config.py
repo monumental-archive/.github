@@ -29,10 +29,14 @@ and then the row would pass for the wrong one.
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from tests import support
+from belt.tree import MISE
 
-CONFIG = support.MISE / "ruff.toml"
+if TYPE_CHECKING:
+    from tests import support
+
+CONFIG = MISE / "ruff.toml"
 
 # A helper the config must leave alone: it imports subprocess and
 # passes a module constant and an argument it was given, the shape

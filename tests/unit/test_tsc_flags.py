@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import launcher, tsc_flags
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -69,7 +68,7 @@ REMEDY = (
 )
 
 
-@fixture
+@pytest.fixture
 def stand_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
 ) -> Callable[[str], None]:

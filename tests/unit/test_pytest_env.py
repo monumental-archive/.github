@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, pytest_env
-from belt.testing.typed_pytest import fixture
 from belt.tree import MISE
 from tests import support
 
@@ -28,7 +27,7 @@ PYTHON3 = support.tool("python3")
 UV = support.tool("uv")
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as a task runs it, recording no finding."""
     as_task(TASK)
@@ -66,7 +65,7 @@ def test_the_tracked_project_builds_every_package(
     assert (done.returncode, done.stderr) == (0, "")
 
 
-@fixture
+@pytest.fixture
 def unlocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Plant a belt whose project has a pyproject.toml and no uv.lock.
 

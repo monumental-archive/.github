@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
 # The fixture tests run pytest on planted trees (tests/unit/test_conftest.py,
-# tests/test_pytest_config.py).
+# tests/unit/test_pytest_config.py).
 pytest_plugins = ("pytester",)
 
 
