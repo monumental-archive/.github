@@ -31,8 +31,7 @@ read in process, tracked only: `lint:shell-embedded` (no option) and
 (`--ceiling DEBT`) the action files and the workflow templates;
 `lint:task-shell` and `fix:task-shell` (`--task-ceiling DEBT`) every
 mise config by name and every file in a task directory, none under
-vendor/. With none, the task says so: it skipped, or, for a fixer of a
-debt file, it has nothing to fix.
+vendor/. With none, the task says it skipped (#2765).
 """
 
 from __future__ import annotations
@@ -1476,9 +1475,6 @@ def main(argv: list[str]) -> int:
 
     files, none = selected(args)
     if not files:
-        if args.write and (args.ceiling or args.task_ceiling):
-            print(f"{findings.task_name()}: {none}, nothing to fix")
-            return 0
         return skipped(none)
     if args.ceiling:
         return ceiling(files, Path(args.ceiling), write=args.write)
