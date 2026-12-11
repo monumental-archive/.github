@@ -6,9 +6,9 @@ own decisions are tests/unit/release/test_source_archive.py's rows.
 """
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "build-source-archive.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "build-source-archive.yml"
 # The job runs the command from its `.org-canon` link to this tree.
 STEP = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" source-archive'
 

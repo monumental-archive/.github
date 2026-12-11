@@ -138,7 +138,7 @@ def test_the_tool_is_given_the_environment_named(
 ) -> None:
     """A variable of the tool's own reaches it, beside the rest."""
     command = [support.tool("sh"), "-c", 'echo "$OWN $1"', "tool"]
-    env = os.environ | {"OWN": "mine"}
+    env = support.environment(OWN="mine")
     assert tool_run.over(command, ["a.yml"], env) == 0
     assert capfd.readouterr() == ("mine a.yml\n", "")
 

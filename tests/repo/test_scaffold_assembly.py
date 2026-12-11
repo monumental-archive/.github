@@ -29,6 +29,7 @@ import pytest
 
 from belt import decoded, launcher, scaffold_assembly, tracked
 from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -96,10 +97,8 @@ if task in os.environ.get("STUB_RED", "").split():
     sys.exit(1)
 """
 # The canon's stubs, the row's new one, less the declined.
-ASSEMBLED = (
-    f"{TASK}: {len(support.tracked(support.CANON, 'scaffold/')) + 1 - 4} stub(s)"
-    " assembled into a scratch repository"
-)
+STUBS = len(repo_support.tracked(repo_support.CANON, "scaffold/"))
+ASSEMBLED = f"{TASK}: {STUBS + 1 - 4} stub(s) assembled into a scratch repository"
 DECLINED = [
     f"  not assembled: {s} — {w}" for s, w in scaffold_assembly.DECLINED.items()
 ]
@@ -135,10 +134,10 @@ class Planted:
     """A planted canon tree, and a stub mise first on PATH."""
 
     def __init__(
-        self, tmp_path: Path, plant: support.Plant, track: support.Track
+        self, tmp_path: Path, plant: repo_support.Plant, track: support.Track
     ) -> None:
         """Plant the canon's files and a new stub, tracked; list every task."""
-        names = support.tracked(support.CANON, *CANON_FILES)
+        names = repo_support.tracked(repo_support.CANON, *CANON_FILES)
         stubs = {f"scaffold/{NEW}": "# A guide a new repository copies.\n"}
         self.tree = plant(tmp_path / "canon", names, stubs)
         track(self.tree)
@@ -152,7 +151,7 @@ class Planted:
         # the scratch commit is the probe's, never signed.
         signing = tmp_path / "gitconfig"
         signing.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
-        self.env = support.environment(
+        self.env = repo_support.environment(
             GIT_CONFIG_GLOBAL=str(signing),
             MISE_TASK_NAME=TASK,
             ORG_FINDINGS="",
@@ -203,7 +202,7 @@ class Planted:
 
 
 @pytest.fixture
-def planted(tmp_path: Path, plant: support.Plant, track: support.Track) -> Planted:
+def planted(tmp_path: Path, plant: repo_support.Plant, track: support.Track) -> Planted:
     """Give each row its own Planted.
 
     Returns:
@@ -226,7 +225,7 @@ def run(capfd: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, str, s
 
 
 def test_the_task_runs_the_command(
-    planted: Planted, task_run: support.TaskRunner
+    planted: Planted, task_run: repo_support.TaskRunner
 ) -> None:
     """The task's file runs the command: green, every task once."""
     as_mise = task_run(TASK)
@@ -336,7 +335,7 @@ def test_an_inherited_git_dir_is_scrubbed(
     # The planted canon was tracked, never committed: still no commit.
     head = subprocess.run(
         ["git", "-C", str(planted.tree), "rev-parse", "-q", "--verify", "HEAD"],
-        env=support.environment(),
+        env=repo_support.environment(),
         capture_output=True,
     )
     assert head.returncode == 1

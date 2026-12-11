@@ -7,7 +7,7 @@ this process, the row's environment in place for the call (#1673,
 the message printed.
 
 The reports start from stele v0.24.0's own output
-(tests/rekor_monitor/testdata/SOURCE.md).
+(tests/testdata/rekor_monitor/SOURCE.md).
 No live run produced a finding, so the finding rows add `findings` to a
 copy of the real report in code, in the shape stele's signerVerdict
 records them (internal/assert/reconcile.go at v0.24.0): subject
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 COMMAND = "certificate-issues"
 
-DATA = Path(__file__).resolve().parents[2] / "rekor_monitor" / "testdata"
+DATA = Path(__file__).resolve().parents[2] / "testdata" / "rekor_monitor"
 
 REPO = "example-owner/example-repo"
 RUN = "https://github.com/example-owner/example-repo/actions/runs/300"

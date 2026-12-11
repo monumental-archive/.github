@@ -68,7 +68,7 @@ def test_no_mypy_raises_the_refusal(
 def test_two_files_that_are_one_module_raise_two_refusals() -> None:
     """The clash and its remedy, one group of two, in the order written."""
     with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
-        python_types.import_roots(["a/helper.py", "b/helper.py"], MISE)
+        python_types.import_roots(["a/helper.py", "b/helper.py"])
     said = [
         (str(each), each.detail, each.status)
         for each in raised.value.exceptions
@@ -139,15 +139,13 @@ def test_each_seam_is_named(
 
 
 def test_the_roots_are_derived() -> None:
-    """Each file's root, then the belt's, joined for MYPYPATH."""
-    assert (["a", str(MISE)], []) == python_roots.roots(
-        ["top.py", "a/helper.py"], str(MISE)
-    )
+    """Each file's root; the top is mypy's base, and no root is the belt's."""
+    assert python_roots.roots(["top.py", "a/helper.py"]) == (["a"], [])
 
 
 def test_two_files_that_are_one_module_are_a_clash() -> None:
     """Two roots each holding helper.py: a clash, by module name."""
-    _found, clashes = python_roots.roots(["a/helper.py", "b/helper.py"], str(MISE))
+    _found, clashes = python_roots.roots(["a/helper.py", "b/helper.py"])
     assert clashes == ["helper: a/helper, b/helper"]
 
 

@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests import support
 
 
 @pytest.mark.parametrize(
@@ -35,10 +37,10 @@ def test_the_task_files_start_the_belt(
     want: str,
     tmp_path: Path,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """Each half's file runs the command: an empty tree is its skip."""
-    planted = env(ORG_CANON_DIR=str(support.CANON), ORG_PYTHON=sys.executable)
+    planted = env(ORG_CANON_DIR=str(repo_support.CANON), ORG_PYTHON=sys.executable)
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, env=planted, check=True)
     as_mise = task_run(task)
     done = subprocess.run(

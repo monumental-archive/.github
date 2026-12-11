@@ -176,7 +176,7 @@ def test_one_broken_link_is_one_record(
     status = checked()
     out, err = capfd.readouterr()
     assert status == 2, err
-    want: list[dict[str, object]] = [
+    assert records(adapter.file) == [
         {
             "v": 1,
             "task": TASK,
@@ -185,7 +185,6 @@ def test_one_broken_link_is_one_record(
             "detail": ["line 3"],
         }
     ]
-    assert records(adapter.file) == want
     assert err.splitlines() == [
         "stub lychee: checking",
         f"{TASK}: a.md: file:///t/missing.md: {NOT_FOUND}",
@@ -222,12 +221,11 @@ def test_every_entry_is_a_record_in_order(
     _out, err = capfd.readouterr()
     assert status == 2, err
     got = [(r["subject"], r["message"], r["detail"]) for r in records(adapter.file)]
-    want: list[tuple[object, object, object]] = [
+    assert got == [
         ("b.md", "https://x.invalid/: Network error", ["line 9"]),
         ("b.md", "file:///t/b.md#gone: Cannot find fragment", ["line 2"]),
         ("a.md", f"file:///t/c.md: {NOT_FOUND}", ["line 1"]),
     ]
-    assert got == want
 
 
 def test_an_unknown_shape_is_refused_by_name(

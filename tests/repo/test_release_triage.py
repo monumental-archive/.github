@@ -12,12 +12,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from belt import capability_boundary, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     import pytest
 
-WORKFLOW = support.CANON / ".github/workflows/ci.yml"
+WORKFLOW = repo_support.CANON / ".github/workflows/ci.yml"
 
 
 def test_the_triage_runs_only_on_a_release_commit_in_the_queue() -> None:

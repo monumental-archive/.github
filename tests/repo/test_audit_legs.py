@@ -45,11 +45,11 @@ from belt import (
     python_runs,
     workflow_yaml,
 )
-from tests import support
+from tests.repo import support as repo_support
 from tests.repo import test_gate_tools as reading
 from tests.unit.test_audit_legs import Table, applies
 
-WORKFLOWS = support.CANON / ".github" / "workflows"
+WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 
 # The jobs that are the shape, not a subject: the decision itself, and
 # the red-check report every scheduled workflow ends with (#1887).
@@ -161,7 +161,7 @@ def task_guard(name: str, tasks: reading.Tasks) -> Guard:
     read = "\n".join(after(text, "coverage-floor"))
     floors = frozenset(reading.found(FLOOR_LEG, read)).union(
         *(
-            module_floor_legs((support.PACKAGE / kind[3:]).read_text())
+            module_floor_legs((repo_support.PACKAGE / kind[3:]).read_text())
             for kind, _ in lines
             if kind.startswith("py:")
         )
@@ -371,8 +371,7 @@ def drift(
 # The table and the `if:`s cover every guard every job's task tests.
 def test_the_table_holds_the_workflows() -> None:
     """The real table against the real workflows and task bodies."""
-    none: list[str] = []
-    assert none == drift(audit_legs.load_table())
+    assert drift(audit_legs.load_table()) == []
 
 
 def test_a_narrow_row_is_named() -> None:
@@ -623,8 +622,7 @@ def test_the_gate_exports_the_atlas_token() -> None:
 
 def test_every_test_run_carries_the_gate_secrets() -> None:
     """The real workflows declare and export every gate secret."""
-    none: list[str] = []
-    assert none == secret_drift(read_ci(), read_tests_run())
+    assert secret_drift(read_ci(), read_tests_run()) == []
 
 
 def test_a_second_gate_secret_is_named() -> None:
@@ -679,7 +677,7 @@ def test_the_canon_tree(
     *, job: str, want: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The canon has Python properties, workflows and a lock; no Rust or Go."""
-    root = support.CANON
+    root = repo_support.CANON
     got: dict[str, bool] = {}
     for workflow in audit_legs.load_table():
         assert audit_legs.main(["--root", str(root), workflow]) == 0

@@ -21,12 +21,14 @@ from belt import coverage_floor as cf
 from belt import launcher
 from belt import plpgsql_coverage as pc
 from belt.decoded import as_object, as_str, load_toml
-from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_plpgsql_coverage import TASK, as_the_child, totals
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
+
+    from tests import support
 
 
 @pytest.fixture
@@ -37,7 +39,7 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 pytestmark = pytest.mark.usefixtures("_task")
 
-CANON = support.CANON
+CANON = repo_support.CANON
 # The database the real rows start (#2163): the org's image, digest-pinned.
 IMAGE_PIN = CANON / "docker" / "plpgsql-coverage-image.toml"
 # The image's own preloads, then the extension's, and the profiler on.

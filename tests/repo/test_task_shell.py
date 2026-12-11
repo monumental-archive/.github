@@ -19,12 +19,16 @@ clone's `conf.d` link.
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
+from tests.repo import support as repo_support
 
-TASKS = support.MISE / "tasks"
+if TYPE_CHECKING:
+    from tests import support
+
+TASKS = repo_support.MISE / "tasks"
 OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
 # Each failure, then the line that must never run.
 BODIES = {
@@ -41,7 +45,7 @@ REFUSED = "ignored for security reasons"
     "body", [pytest.param(body, id=what) for what, body in BODIES.items()]
 )
 def test_the_opening_stops_at_the_first_failure(
-    body: str, env: support.Env, task_run: support.TaskRunner
+    body: str, env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """No file reaches its last line, and each run is red."""
     as_mise = task_run("lint:demo", OPENING + body)
@@ -95,7 +99,7 @@ def a_linked_clone_with_a_file_task(tmp_path: Path) -> ALinkedCloneWithAFileTask
 
 def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
     a_linked_clone_with_a_file_task: ALinkedCloneWithAFileTask,
-    belt: support.Belt,
+    belt: repo_support.Belt,
     env: support.Env,
 ) -> None:
     """The failing pipeline reds the task, and mise warns of nothing."""

@@ -148,8 +148,7 @@ def test_every_wrongly_shaped_input_is_refused() -> None:
 
 def test_pages_flatten() -> None:
     """A paginated read's pages are one list, in order."""
-    flat: list[object] = [1, 2, 3]
-    assert sc.pages("e", [[1], [], [2, 3]]) == flat
+    assert sc.pages("e", [[1], [], [2, 3]]) == [1, 2, 3]
 
 
 class Gh(Protocol):

@@ -27,12 +27,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
+    from tests import support
+
+CANON = repo_support.CANON
 BELT = CANON / "mise"
 UV_KEY = '"aqua:astral-sh/uv"'
 
@@ -84,7 +86,9 @@ def pin(key: str) -> str:
 class LockedFromTheLinkedLock:
     """Each row: which locks hold which tool, and what a locked install says."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, belt: repo_support.Belt, env: support.Env
+    ) -> None:
         """Plant the cache tree, the linked clone and its root lock.
 
         Raises:
@@ -173,7 +177,7 @@ class LockedFromTheLinkedLock:
 
 @pytest.fixture
 def locked_from_the_linked_lock(
-    tmp_path: Path, belt: support.Belt, env: support.Env
+    tmp_path: Path, belt: repo_support.Belt, env: support.Env
 ) -> LockedFromTheLinkedLock:
     """Give each row its own LockedFromTheLinkedLock.
 

@@ -6,9 +6,9 @@ text, so it is a repository row (#2706).
 """
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-CI = support.CANON / ".github" / "workflows" / "ci.yml"
+CI = repo_support.CANON / ".github" / "workflows" / "ci.yml"
 
 
 # ci.yml runs the task on every pull request, in the test leg.
@@ -26,8 +26,7 @@ def test_the_step() -> None:
         " && github.event_name == 'pull_request' }}"
     )
     assert step.get("run") == "mise run break:check"
-    env: dict[str, object] = {
+    assert step.get("env") == {
         "PR_TITLE": "${{ github.event.pull_request.title }}",
         "PR_BODY": "${{ github.event.pull_request.body }}",
     }
-    assert step.get("env") == env

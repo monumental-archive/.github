@@ -44,10 +44,12 @@ import pytest
 from belt import decoded, typed_std, workflow_yaml
 from belt.python_runs import python_code
 from belt.release import caller_pins
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from tests import support
 
 # The credentials a step's GH_TOKEN names: the job's own, and the one the
 # token step mints.
@@ -64,7 +66,7 @@ CLAIMS_FOUND = 10
 Job = dict[str, object]
 Step = dict[str, object]
 
-CANON = support.CANON
+CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 
 
@@ -294,7 +296,7 @@ def started(run: str, command: str) -> list[str]:
     """
     return [
         run[launch.end() :]
-        for launch in support.LAUNCHED.finditer(run)
+        for launch in repo_support.LAUNCHED.finditer(run)
         if launch.group(1) == command
     ]
 
@@ -699,7 +701,7 @@ def followed(module: Path, seen: set[str], *, env: support.Env) -> str:
     out.append(scripts("\n".join(runs.scripts + runs.tasks), seen, env=env))
     out += [
         followed(imported, seen, env=env)
-        for imported in support.belt_modules(source, CANON / "belt")
+        for imported in repo_support.belt_modules(source, CANON / "belt")
     ]
     return "\n".join(out)
 
@@ -714,8 +716,8 @@ def scripts(text: str, seen: set[str], *, env: support.Env) -> str:
     """
     out = []
     tasks = belt_table("tasks")
-    for command in support.launched(text):
-        module = support.command_module(command, CANON / "belt")
+    for command in repo_support.launched(text):
+        module = repo_support.command_module(command, CANON / "belt")
         if module is not None:
             out.append(followed(module, seen, env=env))
     for name in [m.group() for m in re.finditer(r"[\w-]+\.sh\b", text)]:
@@ -752,7 +754,7 @@ def task_text(tasks: dict[str, object], task: str) -> str:
     table = decoded.as_object(tasks[task], f"[tasks.{task}]")
     run = table.get("run")
     if run is None:
-        return support.task_file(task).read_text()
+        return repo_support.task_file(task).read_text()
     steps = decoded.as_array(run, f"[tasks.{task}] run")
     refs = [decoded.as_object(s, f"[tasks.{task}] run step") for s in steps]
     return "\n".join(decoded.as_str(r["task"], f"[tasks.{task}] task") for r in refs)
@@ -1129,7 +1131,7 @@ def test_a_leg_that_lets_mise_run_install_is_named() -> None:
 
 def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
     tmp_path: Path,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1456,7 +1458,7 @@ def test_a_tool_only_a_task_calls_must_be_listed(
 # job, which installs no ruff; the reader's own rows are
 # tests/unit/release/test_job_installs.py's.
 def test_a_tool_in_a_string_is_not_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Measured on #1895: a message naming a belt tool. Red on main."""
     helper = (
@@ -1470,7 +1472,7 @@ def test_a_tool_in_a_string_is_not_a_call(
 
 
 def test_a_function_or_variable_name_is_not_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`def ruff()` and `coverage = 1` read code. Red on main."""
     helper = (
@@ -1487,7 +1489,7 @@ def test_a_function_or_variable_name_is_not_a_call(
 @pytest.mark.parametrize("line", ["import ruff.api", "from ruff import api"])
 def test_an_imported_tool_module_is_a_call(
     line: str,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1499,7 +1501,7 @@ def test_an_imported_tool_module_is_a_call(
 
 
 def test_a_script_handed_to_script_is_followed(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`script()` reaches a script; a string or a docstring does not (#2037).
 
@@ -1526,7 +1528,7 @@ def test_a_script_handed_to_script_is_followed(
 
 
 def test_a_task_in_an_argv_is_followed(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A task a subprocess call runs is reached; one a message names is not."""
     git = 'subprocess.run(["git", "status"], check=True)\n'
@@ -1558,7 +1560,7 @@ def planted_uninstalled(
     helper: str,
     also: dict[str, str] | None = None,
     *,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[str]:
@@ -1590,7 +1592,7 @@ UNSET_RED = ["attach-release.yml attach: calls lefthook and does not install it"
 def planted_shell(
     helper: str,
     *,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[str]:
@@ -1619,7 +1621,7 @@ def planted_shell(
 # not install, in the message of an unset expansion. The shell prints
 # that message and exits; it runs nothing in it.
 def test_a_local_assignment_message_is_not_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`local x="${V:?…}"`, the shape of a sourced library's guard."""
     helper = 'f() {\n  local x="${V:?run: lefthook run post-checkout}"\n}\n'
@@ -1627,7 +1629,7 @@ def test_a_local_assignment_message_is_not_a_call(
 
 
 def test_a_colon_command_message_is_not_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`: "${V:?…}"`, a stated-variable guard's shape."""
     helper = ': "${V:?run: lefthook run post-checkout}"\n'
@@ -1636,7 +1638,10 @@ def test_a_colon_command_message_is_not_a_call(
 
 @pytest.mark.parametrize("op", [":?", "?"])
 def test_a_sourced_path_message_is_not_a_call(
-    op: str, canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    op: str,
+    canon: repo_support.Canon,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`. "${V:?…}/f.sh"`, a sourced helper's shape; `?` alone too."""
     helper = f'. "${{V{op}run: lefthook run post-checkout}}/f.sh"\n'
@@ -1645,7 +1650,10 @@ def test_a_sourced_path_message_is_not_a_call(
 
 @pytest.mark.parametrize("sub", ["$(lefthook version)", "`lefthook version`"])
 def test_a_substitution_in_a_message_is_a_call(
-    sub: str, canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    sub: str,
+    canon: repo_support.Canon,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`${V:?$(lefthook …)}`: the shell runs it, so it stays code."""
     helper = f': "${{V:?{sub}}}"\n'
@@ -1670,7 +1678,7 @@ def test_a_substitution_in_a_message_is_a_call(
 )
 def test_a_call_beside_prose_is_named(
     helper: str,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1690,7 +1698,7 @@ def test_a_call_beside_prose_is_named(
 )
 def test_a_remedy_line_names_nothing(
     helper: str,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1787,7 +1795,7 @@ def test_a_job_is_only_uncommented() -> None:
 # canon root whose mise/ is the real belt, and the attach job gains a
 # step that runs it. The job installs no ruff.
 def test_a_list_argv_is_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`subprocess.run(["ruff", "check"])`: red on main, which saw nothing."""
     helper = 'import subprocess\nsubprocess.run(["ruff", "check"], check=True)\n'
@@ -1798,7 +1806,7 @@ def test_a_list_argv_is_a_call(
 
 
 def test_a_string_command_is_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first word of a string argv is the command."""
     helper = 'import subprocess\nsubprocess.run("ruff check .", shell=True)\n'
@@ -1809,7 +1817,7 @@ def test_a_string_command_is_a_call(
 
 
 def test_a_module_constant_argv_is_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A module name bound to the command reads as the command."""
     helper = (
@@ -1822,7 +1830,7 @@ def test_a_module_constant_argv_is_a_call(
 
 
 def test_a_name_in_a_message_is_not_a_call(
-    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A tool named in a message string runs nothing (#1903)."""
     helper = (
@@ -1848,7 +1856,7 @@ def test_a_name_in_a_message_is_not_a_call(
 )
 def test_a_tool_headed_list_is_a_call_wherever_it_stands(
     helper: str,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1899,7 +1907,7 @@ def test_the_pgrx_build_calls_the_reader() -> None:
     test_generate_pgrx_upgrade.py's unpinned row reads its refusal.
     """
     text = (WORKFLOWS / "build-pgrx-extension.yml").read_text()
-    assert "caller-pins" in support.launched(text)
+    assert "caller-pins" in repo_support.launched(text)
 
 
 # The canon's helpers run under the belt's Python (#1543). The runner's
@@ -1923,7 +1931,7 @@ def tracked_helpers() -> set[str]:
         The names of the canon's tracked `*.py`.
 
     """
-    return {Path(p).name for p in support.tracked(CANON, "*.py")}
+    return {Path(p).name for p in repo_support.tracked(CANON, "*.py")}
 
 
 def spelled(name: str) -> str:
@@ -1935,7 +1943,7 @@ def spelled(name: str) -> str:
 
     """
     command = name.removesuffix(".py").replace("_", "-")
-    return f"belt {command}" if support.command_module(command) else name
+    return f"belt {command}" if repo_support.command_module(command) else name
 
 
 def started_how(before: str) -> str | None:
@@ -1970,7 +1978,7 @@ def line_starts(line: str, tracked: set[str]) -> list[tuple[str, str]]:
 
     """
     found: list[tuple[str, str]] = []
-    for launch in support.LAUNCHED.finditer(line):
+    for launch in repo_support.LAUNCHED.finditer(line):
         command = typed_std.group(launch, 1) or ""
         if f"{command.replace('-', '_')}.py" not in tracked:
             continue
@@ -2437,7 +2445,7 @@ def test_every_job_declares_its_secrets_environment() -> None:
     root = CANON
     texts = {
         rel: (root / rel).read_text()
-        for rel in support.tracked(root, ".github/workflows/*.yml")
+        for rel in repo_support.tracked(root, ".github/workflows/*.yml")
     }
     assert secrets_outside_environment(texts) == []
 
@@ -2452,7 +2460,7 @@ def test_the_scan_reaches_the_environment_jobs() -> None:
             (root / rel).read_text(),
             flags=re.MULTILINE,
         )
-        for rel in support.tracked(root, ".github/workflows/*.yml")
+        for rel in repo_support.tracked(root, ".github/workflows/*.yml")
     }
     found = secrets_outside_environment(texts)
     assert (

@@ -593,8 +593,7 @@ def test_a_value_may_hold_a_colon() -> None:
     text = record(planted("python", "88", reset="split: pgrx left"))
     parsed = clean(text + "# dropped: go moved: out\n")
     assert floors({"python": held("88", None, "split: pgrx left")}) == parsed.floors
-    dropped: dict[str, str] = {"go": "moved: out"}
-    assert dropped == parsed.dropped
+    assert parsed.dropped == {"go": "moved: out"}
 
 
 def test_a_band_of_zero_is_a_band() -> None:
@@ -735,19 +734,17 @@ def test_reads_every_leg() -> None:
     """Each language the measurement printed comes back."""
     measured, problems = cf.legs("go 85.4\nrust 61.538\n")
     assert problems == NO_PROBLEMS
-    both: list[tuple[str, Decimal]] = [
+    assert measured == [
         ("go", Decimal("85.4")),
         ("rust", Decimal("61.538")),
     ]
-    assert measured == both
 
 
 def test_blank_lines_are_not_legs() -> None:
     """Trailing newlines do not become a leg."""
     measured, problems = cf.legs("\ngo 85.4\n\n")
     assert problems == NO_PROBLEMS
-    go: list[tuple[str, Decimal]] = [("go", Decimal("85.4"))]
-    assert measured == go
+    assert measured == [("go", Decimal("85.4"))]
 
 
 @pytest.mark.parametrize("line", ["go", "go 85.4 extra", "go high", "go 140"])
@@ -1365,9 +1362,7 @@ def test_a_derivation_that_drops_a_leg_passes_with_dropped(
         parsed = clean(tree.written())
     assert (status, err) == (0, "")
     assert parsed.legs == ("python",)
-    kept: list[str] = [*parsed.floors]
-    only: list[str] = ["python"]
-    assert only == kept
+    assert [*parsed.floors] == ["python"]
 
 
 def test_the_gate_legs_are_the_record_s() -> None:
@@ -1734,11 +1729,10 @@ def test_two_fuzz_legs_are_each_named_once() -> None:
         record(PY) + planted(MARKER, "88", "90.0") + planted("fuzz-load", "40", "42.0")
     )
     _, problems = cf.parse(text)
-    want: list[str] = [
+    assert [
         f"states {MARKER}: {LEFT}",
         f"states fuzz-load: {LEFT}",
-    ]
-    assert want == problems
+    ] == problems
 
 
 def test_the_gate_and_the_release_refuse_it_too(

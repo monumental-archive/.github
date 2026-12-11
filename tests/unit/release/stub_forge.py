@@ -3,7 +3,7 @@
 `gh` first on PATH answers every call a proposal makes and records
 each one, so a row asserts exactly what was written. `Forge` lays out
 the stub, its state and an empty artifact, and runs a command in
-process; tests/release/test_proposal.py, test_propose_fuzz_corpus.py
+process; tests/unit/release/test_proposal.py, test_propose_fuzz_corpus.py
 and test_propose_mise_lock.py share it.
 """
 

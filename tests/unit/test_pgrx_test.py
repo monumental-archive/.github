@@ -485,9 +485,8 @@ def test_the_hold_is_coverage_floor_py_scoped_to_its_major(planted: Planted) -> 
     planted.floor()
     done = planted.run_pgrx(PLANT_LH="18")
     assert done.returncode == 0, done.stderr
-    want: list[str] = ["pgrx-pg18 100"]
     got = [ln for ln in done.stdout.splitlines() if ln.startswith("pgrx-pg")]
-    assert want == got
+    assert got == ["pgrx-pg18 100"]
     assert f"{LABEL}: pgrx-pg18 leg holds its floor 80.0 (100%)" in done.stderr
     assert "measured none" not in done.stderr
     # The floor read is coverage_floor.py's, so a floor off its own
@@ -554,9 +553,8 @@ def test_each_major_cleans_its_workspace_before_its_suite(
     target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{STABLE}"
     mine = [ln for ln in done.log if f"|target={target}|" in ln]
     cleans = [i for i, ln in enumerate(mine) if ln.startswith("cargo llvm-cov clean ")]
-    once: list[str] = ["cargo llvm-cov clean --workspace|"]
     seen: list[str] = [mine[i].split("cwd=")[0] for i in cleans]
-    assert once == seen
+    assert seen == ["cargo llvm-cov clean --workspace|"]
     suite = next(i for i, ln in enumerate(mine) if ln.startswith("cargo pgrx test"))
     assert cleans[0] < suite
 

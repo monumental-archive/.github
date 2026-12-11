@@ -11,16 +11,20 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import coverage_floor as cf
 from belt import launcher
-from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_coverage_floor import NO_OWNER, owned_record
 
+if TYPE_CHECKING:
+    from tests import support
+
 # The canon tree this suite belongs to: its `mise/` and its workflows.
-CANON = support.CANON
+CANON = repo_support.CANON
 # The `plan` job's step, exactly as ci.yml runs it.
 PLAN_STEP = re.compile(r"^ {8}id: plan\n {8}run: \|\n((?: {10}.*\n)*)", re.MULTILINE)
 # A cargo that answers `metadata` with the planted workspace, and nothing else.
@@ -79,7 +83,7 @@ class ThePlanFeedsTheHelper:
     """
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self, tmp_path: Path, *, canon: repo_support.Canon, env: support.Env
     ) -> None:
         """Plant a workspace with one extension declaring pg15 to pg18."""
         self.plant_canon = canon
@@ -150,7 +154,7 @@ class ThePlanFeedsTheHelper:
 
 @pytest.fixture
 def the_plan_feeds_the_helper(
-    tmp_path: Path, canon: support.Canon, env: support.Env
+    tmp_path: Path, canon: repo_support.Canon, env: support.Env
 ) -> ThePlanFeedsTheHelper:
     """Give each row its own ThePlanFeedsTheHelper.
 

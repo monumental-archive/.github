@@ -33,12 +33,16 @@ import subprocess
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
+from tests.repo import support as repo_support
 
-CANON = support.CANON
+if TYPE_CHECKING:
+    from tests import support
+
+CANON = repo_support.CANON
 
 
 IDENTITY_NAME = "release guard harness"

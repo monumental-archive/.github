@@ -104,12 +104,11 @@ def test_the_two_shapes_the_file_uses() -> None:
         flags("--strict", "--allowUnreachableCode false", "--noEmit true"),
     )
     assert unreadable == []
-    want: dict[str, bool] = {
+    assert required == {
         "strict": True,
         "allowUnreachableCode": False,
         "noEmit": True,
     }
-    assert required == want
 
 
 def test_comments_and_blanks_are_not_dials() -> None:
@@ -123,8 +122,7 @@ def test_comments_and_blanks_are_not_dials() -> None:
         ),
     )
     assert unreadable == []
-    want: dict[str, bool] = {"strict": True}
-    assert required == want
+    assert required == {"strict": True}
 
 
 def test_a_value_the_check_cannot_compare_stops_it() -> None:
@@ -136,11 +134,10 @@ def test_a_value_the_check_cannot_compare_stops_it() -> None:
 def test_a_line_that_is_not_a_flag_stops_it() -> None:
     """A stray word must not be silently skipped, nor end the reading."""
     read = tsconfig_dials.dials(flags("strict", "--noEmit"))
-    want: tuple[dict[str, bool], list[str]] = (
+    assert read == (
         {"noEmit": True},
         ["strict — not a flag"],
     )
-    assert read == want
 
 
 # Comparing one resolved config against the level.

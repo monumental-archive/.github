@@ -20,13 +20,15 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from belt import decoded
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CONFIG = support.CANON / "mise" / "config.toml"
-CI = support.CANON / ".github" / "workflows" / "ci.yml"
+    from tests import support
+
+CONFIG = repo_support.CANON / "mise" / "config.toml"
+CI = repo_support.CANON / ".github" / "workflows" / "ci.yml"
 STEP = re.compile(r"uses: jdx/mise-action@")
 PIN = re.compile(r"^[ \t\r\f\v]+version:")
 
@@ -79,7 +81,7 @@ def running() -> str:
 
 
 def mise_env(
-    tmp_path: Path, env: support.Env, belt: support.Belt, scratch: str | None
+    tmp_path: Path, env: support.Env, belt: repo_support.Belt, scratch: str | None
 ) -> tuple[int, str]:
     """Run the real mise in a clone linked to a planted canon belt.
 
@@ -122,7 +124,7 @@ def mise_env(
 
 
 def test_a_min_version_above_this_mise_is_refused(
-    tmp_path: Path, env: support.Env, belt: support.Belt
+    tmp_path: Path, env: support.Env, belt: repo_support.Belt
 ) -> None:
     """A scratch `min_version` above the running mise: mise refuses, by name."""
     have = running()
@@ -136,7 +138,7 @@ def test_a_min_version_above_this_mise_is_refused(
 
 
 def test_without_the_scratch_line_the_belt_loads(
-    tmp_path: Path, env: support.Env, belt: support.Belt
+    tmp_path: Path, env: support.Env, belt: repo_support.Belt
 ) -> None:
     """The delivered belt alone, its own `min_version` the gate's: mise runs."""
     status, err = mise_env(tmp_path, env, belt, None)
@@ -149,7 +151,7 @@ def test_the_delivered_min_version_is_the_gates() -> None:
 
 
 def test_a_different_min_version_is_told_apart(
-    tmp_path: Path, belt: support.Belt
+    tmp_path: Path, belt: repo_support.Belt
 ) -> None:
     """A planted belt whose `min_version` is not the gate's differs from it."""
     gate = gate_version()

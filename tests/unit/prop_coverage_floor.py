@@ -80,7 +80,7 @@ def test_render_then_parse(
     measured = gate | apart
     floors = {leg: cf.fresh(m) for leg, m in measured.items()}
     record, problems = cf.parse(cf.render(floors, provenance))
-    assert problems == list[str]()
+    assert problems == []
     if record is None:
         pytest.fail("a rendered file did not read back")
     assert record.band == cf.BAND
@@ -185,7 +185,7 @@ def test_parse_answers_any_text(text: str) -> None:
     if record is None:
         assert problems
     else:
-        assert problems == list[str]()
+        assert problems == []
 
 
 @given(st.text(max_size=200))

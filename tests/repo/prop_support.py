@@ -19,6 +19,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from tests import support
+from tests.repo import support as repo_support
 
 IDENTITY = {
     "GIT_EDITOR": "true",
@@ -69,7 +70,7 @@ def test_only_the_allow_list_reaches_it(
             patched.delenv(name)
         for name, value in environ.items():
             patched.setenv(name, value)
-        got = support.environment(home, **overrides)
+        got = repo_support.environment(home, **overrides)
     # ORG_CANON_DIR is the package's canon, set for every fixture.
     allowed = (
         set(support.INHERITED)

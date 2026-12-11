@@ -27,16 +27,18 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from tests import support
 
 # A workflow and a step, as workflow_yaml reads them.
 Doc = dict[str, object]
 Step = dict[str, object]
 
-CANON = support.CANON
+CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 
 UPLOAD = "actions/upload-artifact@"

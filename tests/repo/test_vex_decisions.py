@@ -7,12 +7,12 @@ tests/unit/test_vex_decisions.py's.
 """
 
 from belt import vex_one_per_merge
-from tests import support
+from tests.repo import support as repo_support
 
 
 def test_the_step_starts_the_command_and_holds_no_git_diff() -> None:
     """The collect step starts `belt vex-decisions`; `git diff` is gone."""
-    workflow = (support.CANON / ".github/workflows/vex-attest.yml").read_text()
+    workflow = (repo_support.CANON / ".github/workflows/vex-attest.yml").read_text()
     start = workflow.index("        id: collect\n")
     step = workflow[start : workflow.index("\n  sign-vex:", start)]
     assert '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" vex-decisions --before' in step

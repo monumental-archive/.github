@@ -6,7 +6,7 @@ The lint's rows are tests/unit/test_coverage_exclusions.py's.
 from typing import TYPE_CHECKING
 
 from belt import coverage_exclusions as ce
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     import pytest
@@ -20,6 +20,6 @@ def test_the_canon_carries_no_coverage_exclusion(
     The row that fails before #1522: seven `_SPEC is None` guards
     carried a coverage pragma.
     """
-    monkeypatch.chdir(support.CANON)
+    monkeypatch.chdir(repo_support.CANON)
     status = ce.main([])
     assert (status, capfd.readouterr().err) == (0, "")

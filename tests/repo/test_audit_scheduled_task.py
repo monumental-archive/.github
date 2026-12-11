@@ -30,11 +30,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-BELT = support.MISE
+BELT = repo_support.MISE
 # The belt's audit tasks the planted config names, both the real belt's.
 BELT_AUDITS = ("audit:fuzz", "audit:mutants")
 CANON = "monumental-archive/.github/.github/workflows"
@@ -54,7 +55,7 @@ class Scheduled:
         *,
         env: support.Env,
         track: support.Track,
-        task_run: support.TaskRunner,
+        task_run: repo_support.TaskRunner,
     ) -> None:
         """Plant a tree with two belt audit tasks; mise lists only those."""
         self.task_run = task_run
@@ -103,7 +104,7 @@ def scheduled(
     tmp_path: Path,
     env: support.Env,
     track: support.Track,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> Scheduled:
     """Give each row its own Scheduled.
 
@@ -170,7 +171,7 @@ class OwnTasks:
         self,
         tmp_path: Path,
         *,
-        canon: support.Canon,
+        canon: repo_support.Canon,
         env: support.Env,
         track: support.Track,
     ) -> None:
@@ -199,7 +200,7 @@ class OwnTasks:
         )
 
     def run_lint(
-        self, task_run: support.TaskRunner
+        self, task_run: repo_support.TaskRunner
     ) -> subprocess.CompletedProcess[str]:
         """Run the task in the planted tree.
 
@@ -221,7 +222,7 @@ class OwnTasks:
 @pytest.fixture
 def own_tasks(
     tmp_path: Path,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
     track: support.Track,
 ) -> OwnTasks:
@@ -235,7 +236,7 @@ def own_tasks(
 
 
 def test_the_own_audits_caller_collects_them(
-    own_tasks: OwnTasks, task_run: support.TaskRunner
+    own_tasks: OwnTasks, task_run: repo_support.TaskRunner
 ) -> None:
     """A tree whose only caller is repo-own-audits.yml passes."""
     own_tasks.caller("own-audits.yml", "repo-own-audits.yml")
@@ -249,7 +250,7 @@ def test_the_own_audits_caller_collects_them(
 
 
 def test_the_retired_caller_collects_nothing(
-    own_tasks: OwnTasks, task_run: support.TaskRunner
+    own_tasks: OwnTasks, task_run: repo_support.TaskRunner
 ) -> None:
     """A tree whose only caller is the retired workflow is red, by name."""
     own_tasks.caller("audit.yml", RETIRED)
@@ -269,7 +270,7 @@ def test_the_retired_caller_collects_nothing(
 
 
 def test_another_subject_caller_collects_nothing(
-    own_tasks: OwnTasks, task_run: support.TaskRunner
+    own_tasks: OwnTasks, task_run: repo_support.TaskRunner
 ) -> None:
     """A caller of a belt-only subject workflow runs no repository task."""
     own_tasks.caller("records.yml", "repo-records.yml")

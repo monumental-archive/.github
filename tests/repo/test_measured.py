@@ -18,6 +18,7 @@ import pytest
 
 from belt import decoded
 from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_measured import CHILD_STATUS, TASK, Measured, Rust
 
 if TYPE_CHECKING:
@@ -25,21 +26,23 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 # The belt's Python running the belt: the one way a task starts it.
-LAUNCHER = [sys.executable, "-I", str(support.CANON), "measured"]
-# A test file in a repository that is not the canon, importing the
-# belt's typed fixture and nothing else of the belt's (#2401).
-TYPED_TESTS = """import pytest
+LAUNCHER = [sys.executable, "-I", str(repo_support.CANON), "measured"]
+# A test file in a repository that is not the canon, written as pytest
+# documents it, and holding that nothing of the belt's is on its path
+# (#2401, #2706).
+DOCUMENTED_TESTS = """import importlib.util
 
-from belt.testing.typed_pytest import fixture
+import pytest
 
 
-@fixture
+@pytest.fixture
 def word() -> str:
     return "a"
 
 
-{mark}def test_the_fixture_is_typed(word: str) -> None:
+{mark}def test_the_belt_is_not_on_the_path(word: str) -> None:
     assert word == "a"
+    assert importlib.util.find_spec("belt") is None
 """
 
 
@@ -97,7 +100,7 @@ def launched(
     return subprocess.run(
         [*LAUNCHER, *argv],
         cwd=tree,
-        env=support.environment(**env),
+        env=repo_support.environment(**env),
         capture_output=True,
         text=True,
         timeout=60,
@@ -124,7 +127,7 @@ def test_the_launched_process_is_the_command(row: Measured) -> None:
     call = subprocess.Popen(
         [*LAUNCHER, "sh", "-c", "echo $$"],
         cwd=tree,
-        env=support.environment(),
+        env=repo_support.environment(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -143,7 +146,9 @@ def test_it_starts_from_an_sh_line(row: Measured) -> None:
     done = subprocess.run(
         ["sh", "-c", line],
         cwd=tree,
-        env=support.environment(ORG_COVERAGE_RUN=str(row.run_dir), PYTHONPATH="src"),
+        env=repo_support.environment(
+            ORG_COVERAGE_RUN=str(row.run_dir), PYTHONPATH="src"
+        ),
         capture_output=True,
         text=True,
         timeout=60,
@@ -163,10 +168,10 @@ def test_it_starts_from_an_sh_line(row: Measured) -> None:
     ],
     ids=["green", "an unregistered marker"],
 )
-def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
+def test_a_repository_that_is_not_the_canon_runs_under_the_belt_s_config(
     row: Measured, mark: str, status: int, said: str
 ) -> None:
-    """The real pytest, no `-c` named: the fixture imports, the belt's config reads.
+    """The real pytest, no `-c` named: the belt's config reads, not its tree.
 
     The belt's `pytest.toml` registers no marker and is strict, so an
     unregistered one is pytest's usage error (exit 2): the config read
@@ -174,7 +179,9 @@ def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
     """
     tree = row.plant(floor=False)
     (tree / "tests").mkdir()
-    (tree / "tests" / "test_typed.py").write_text(TYPED_TESTS.format(mark=mark))
+    (tree / "tests" / "test_documented.py").write_text(
+        DOCUMENTED_TESTS.format(mark=mark)
+    )
     done = launched(tree, ["pytest", "tests"])
     assert done.returncode == status, done.stdout + done.stderr
     assert said in done.stdout
@@ -186,7 +193,7 @@ def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
     Two processes, as two test commands of one run are: the launcher in
     each, the second waiting on the first one's lock.
     """
-    environ = support.environment(
+    environ = repo_support.environment(
         ORG_COVERAGE_RUN=str(rust.row.tmp / "run"),
         PATH=os.environ["PATH"],
         STUB_LOG=str(rust.log),
@@ -220,7 +227,9 @@ def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
 # output. A stand-in `go` lists two packages and prints the output a real
 # `go test` printed (tests/testdata/SOURCE.md), then, where STUB_WAIT is
 # set, its pid, and waits to be signalled.
-GO_OUTPUT = support.CANON / "tests" / "testdata" / "shard-times" / "go-1.27.4-test.txt"
+GO_OUTPUT = (
+    repo_support.CANON / "tests" / "testdata" / "shard-times" / "go-1.27.4-test.txt"
+)
 
 
 GO = f"""#!{sys.executable}
@@ -275,7 +284,7 @@ def test_a_sharded_go_tests_output_is_gos_byte_for_byte(row: Measured) -> None:
     done = subprocess.run(
         [*LAUNCHER, "go", "test", "./..."],
         cwd=row.tree,
-        env=support.environment(**env),
+        env=repo_support.environment(**env),
         capture_output=True,
         timeout=60,
     )
@@ -290,7 +299,7 @@ def test_a_signal_reaches_go_test_not_the_reader(row: Measured) -> None:
     with subprocess.Popen(
         [*LAUNCHER, "go", "test", "./..."],
         cwd=row.tree,
-        env=support.environment(**env),
+        env=repo_support.environment(**env),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as call:

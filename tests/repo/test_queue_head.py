@@ -6,9 +6,9 @@ job's token alone in its environment.
 """
 
 from belt import decoded, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-CI = support.CANON / ".github" / "workflows" / "ci.yml"
+CI = repo_support.CANON / ".github" / "workflows" / "ci.yml"
 
 
 def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
@@ -17,7 +17,7 @@ def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
     found = [
         (i, s)
         for i, s in enumerate(workflow_yaml.steps(gate))
-        if "queue-head" in support.launched(str(s.get("run", "")))
+        if "queue-head" in repo_support.launched(str(s.get("run", "")))
     ]
     assert len(found) == 1, found
     ((at, step),) = found

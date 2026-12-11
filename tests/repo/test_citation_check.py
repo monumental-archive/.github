@@ -17,11 +17,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import citation_check, decoded, launcher, project_licence
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from tests import support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:citation"
@@ -44,7 +46,7 @@ def source(name: str) -> str:
         Its text.
 
     """
-    return (support.CANON / name).read_text()
+    return (repo_support.CANON / name).read_text()
 
 
 @pytest.fixture

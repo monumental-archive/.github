@@ -34,12 +34,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import launcher, zizmor_ignores
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-BELT = support.MISE
+    from tests import support
+
+BELT = repo_support.MISE
 SHA = "0123456789abcdef0123456789abcdef01234567"
 CHECKOUT = f"actions/checkout@{SHA} # v6.0.0"
 
@@ -105,7 +107,7 @@ class Planted:
     """A planted, tracked tree; a lint's verdict on it."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+        self, tmp_path: Path, *, env: support.Env, task_run: repo_support.TaskRunner
     ) -> None:
         """Make an empty git repository and a scrubbed environment."""
         self.task_run = task_run
@@ -151,7 +153,9 @@ class Planted:
 
 
 @pytest.fixture
-def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
+def planted(
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
@@ -204,7 +208,7 @@ class Zizmor(Planted):
     """
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+        self, tmp_path: Path, *, env: support.Env, task_run: repo_support.TaskRunner
     ) -> None:
         """Put a recording zizmor first on PATH."""
         super().__init__(tmp_path, env=env, task_run=task_run)
@@ -216,7 +220,9 @@ class Zizmor(Planted):
 
 
 @pytest.fixture
-def zizmor(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Zizmor:
+def zizmor(
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
+) -> Zizmor:
     """Give each row its own Zizmor.
 
     Returns:
@@ -362,7 +368,7 @@ class CanonSources(Planted):
 
 @pytest.fixture
 def canon_sources(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
 ) -> CanonSources:
     """Give each row its own CanonSources.
 
@@ -457,7 +463,7 @@ def test_the_fixer_lowers_a_top_level_action_entry(planted: Planted) -> None:
 )
 def test_the_lint_and_the_audit_read_one_list(task: str, reader: str) -> None:
     """Each task file starts the one command and spells no pattern of its own."""
-    text = support.task_file(task).read_text()
+    text = repo_support.task_file(task).read_text()
     assert launcher.launched(text) == ["actions-allowed"]
     assert text.endswith(f" actions-allowed {reader}\n")
     assert "mise-action@" not in text

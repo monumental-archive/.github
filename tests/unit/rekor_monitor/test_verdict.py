@@ -3,7 +3,7 @@
 Each row calls the command's `main` in this process with the leg's last
 step's arguments (#1673, #1699): mutation, coverage and the type checker
 see the call. Each asserts the colour and the message. The reports
-are stele v0.24.0's own (tests/rekor_monitor/testdata/SOURCE.md): a
+are stele v0.24.0's own (tests/testdata/rekor_monitor/SOURCE.md): a
 run that judged to the head (PASS, exit 0) and a run whose budget
 ended before its first chunk was done (CANNOT_JUDGE, exit 4, nothing
 judged). A row that needs a shape no live run produced edits a copy in
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 COMMAND = "verdict"
 
-DATA = Path(__file__).resolve().parents[2] / "rekor_monitor" / "testdata"
+DATA = Path(__file__).resolve().parents[2] / "testdata" / "rekor_monitor"
 
 # The budget run's stopped fact, verbatim.
 STOPPED = (

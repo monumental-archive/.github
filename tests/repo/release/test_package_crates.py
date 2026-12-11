@@ -63,8 +63,9 @@ import pytest
 from belt import decoded, workflow_yaml
 from belt.release import package_crates
 from tests import support
+from tests.repo import support as repo_support
 
-CANON = support.CANON
+CANON = repo_support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "build-rust-crate.yml"
 VERSION = "1.3.4"
 MEMBERS = ("edtf-core", "edtf-cli", "edtf-postgres")
@@ -290,7 +291,7 @@ class Package(Protocol):
 def package(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    canon: support.Canon,
+    canon: repo_support.Canon,
     env: support.Env,
 ) -> Package:
     """Lay out a workspace for the job, the arguments `Job`'s fields.

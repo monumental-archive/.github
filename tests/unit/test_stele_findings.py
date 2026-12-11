@@ -195,8 +195,7 @@ def test_the_quoted_document_is_one_record(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 1, err
-    want: list[dict[str, object]] = [QUOTED_RECORD]
-    assert adapter.records() == want
+    assert adapter.records() == [QUOTED_RECORD]
     assert err.splitlines() == [
         "stub stele: walking",
         f"{TASK}: a.spdx.json: versioned-purl: {DETAIL}",
@@ -226,7 +225,7 @@ def test_cannot_judge_without_findings_is_one_record(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 1, err
-    want: list[dict[str, object]] = [
+    assert adapter.records() == [
         {
             "v": 1,
             "task": TASK,
@@ -235,7 +234,6 @@ def test_cannot_judge_without_findings_is_one_record(
             "detail": [],
         }
     ]
-    assert adapter.records() == want
     assert out == f"{TASK}: stele: CANNOT_JUDGE\n"
 
 
@@ -253,12 +251,11 @@ def test_three_findings_are_three_records_in_order(
     _out, err = capfd.readouterr()
     assert status == 1, err
     got = [(r["subject"], r["message"], r["detail"]) for r in adapter.records()]
-    want: list[tuple[object, object, object]] = [
+    assert got == [
         ("b", "first: one", []),
         ("a", "second", ["actual: x"]),
         ("c", "third", ["expected: y"]),
     ]
-    assert got == want
 
 
 def test_another_schema_is_refused_by_name(
@@ -537,6 +534,5 @@ def test_the_pinned_stele_gives_the_one_record(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 1, err
-    want: list[dict[str, object]] = [QUOTED_RECORD]
-    assert adapter.records() == want
+    assert adapter.records() == [QUOTED_RECORD]
     assert out == f"{TASK}: stele: FAIL\n"

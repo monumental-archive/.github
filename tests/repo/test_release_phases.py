@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import launcher, release_phases
-from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_release_phases import (
     CONTINUOUS,
     PUBLISH,
@@ -31,9 +31,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests import support
+
 TASK = "lint:release-phases"
 INTACT = r"lint:release-phases: {}: \d+ jobs, barrier intact"
-FLOWS = support.CANON / ".github" / "workflows"
+FLOWS = repo_support.CANON / ".github" / "workflows"
 REAL_PUBLISH = (FLOWS / "publish.yml").read_text()
 REAL_CONTINUOUS = (FLOWS / "continuous.yml").read_text()
 
@@ -167,7 +169,7 @@ def test_a_red_graph_is_red_through_the_task(
     tmp_path: Path,
     env: support.Env,
     track: support.Track,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """The task's one belt start judges each tracked orchestrator."""
     flows = tmp_path / ".github" / "workflows"
@@ -181,7 +183,7 @@ def test_a_red_graph_is_red_through_the_task(
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,
-        env=env(ORG_BELT_DIR=str(support.MISE), ORG_PYTHON=sys.executable)
+        env=env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
         | as_mise.env,
         capture_output=True,
         text=True,

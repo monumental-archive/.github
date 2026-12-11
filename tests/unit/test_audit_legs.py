@@ -373,7 +373,11 @@ def test_two_bins_and_one_go_target_emit_three_entries(
     ])
     assert status == 0
     got = written(capfd.readouterr().out)
-    want: list[audit_legs.Target] = [
+    entries = decoded.as_array(decoded.load_json(got["fuzz-targets"].encode()), "list")
+    got_entries: list[dict[str, object]] = [
+        decoded.as_object(e, "entry") for e in entries
+    ]
+    assert got_entries == [
         {"kind": "rust", "target": "parse", "leg": "fuzz-parse"},
         {"kind": "rust", "target": "roundtrip", "leg": "fuzz-roundtrip"},
         {
@@ -384,11 +388,6 @@ def test_two_bins_and_one_go_target_emit_three_entries(
             "module": ".",
         },
     ]
-    entries = decoded.as_array(decoded.load_json(got["fuzz-targets"].encode()), "list")
-    got_entries: list[dict[str, object]] = [
-        decoded.as_object(e, "entry") for e in entries
-    ]
-    assert want == got_entries
     assert got["fuzz"] == "true"
 
 
@@ -422,8 +421,7 @@ def test_a_fuzz_crate_with_no_bin_is_skipped_by_name(env: support.Env) -> None:
     )
     assert reasons["fuzz"] == "skipped: no fuzz target is declared"
     names: list[str] = list(lists)
-    want: list[str] = ["fuzz-targets"]
-    assert want == names
+    assert names == ["fuzz-targets"]
     assert len(lists["fuzz-targets"]) == 0
 
 
@@ -461,7 +459,7 @@ def test_the_list_names_every_target_and_its_leg(env: support.Env) -> None:
         )
         for t in audit_legs.fuzz_targets(root, git_tracked(root=root))
     ]
-    want: list[Record] = [
+    assert listed == [
         ("fuzz-parse", "rust", "-", "parse", "-"),
         ("fuzz-roundtrip", "rust", "-", "roundtrip", "-"),
         ("fuzz-internal-policy-load", "go", "internal/policy", "FuzzLoad", "."),
@@ -469,7 +467,6 @@ def test_the_list_names_every_target_and_its_leg(env: support.Env) -> None:
         ("fuzz-tools-gen-gen", "go", "tools/gen", "FuzzGen", "tools"),
         ("fuzz-", "go", ".", "Fuzz", "."),
     ]
-    assert want == listed
 
 
 def test_two_packages_sharing_a_fuzz_name_get_two_legs(env: support.Env) -> None:
@@ -485,10 +482,8 @@ def test_two_packages_sharing_a_fuzz_name_get_two_legs(env: support.Env) -> None
     entries = audit_legs.fuzz_targets(root, git_tracked(root=root))
     legs: list[str] = [t["leg"] for t in entries]
     targets: list[str] = [t["target"] for t in entries]
-    want_legs: list[str] = ["fuzz-a-load", "fuzz-b-load"]
-    want_targets: list[str] = ["FuzzLoad", "FuzzLoad"]
-    assert want_legs == legs
-    assert want_targets == targets
+    assert legs == ["fuzz-a-load", "fuzz-b-load"]
+    assert targets == ["FuzzLoad", "FuzzLoad"]
 
 
 class Refusals:
@@ -576,13 +571,12 @@ def test_a_well_formed_table_decodes() -> None:
         table = Path(d) / "t.toml"
         table.write_text('[w.a]\nwhen = ["x"]\nfloor = "go-branches"\n[w.b]\n')
         got = audit_legs.load_table(table)
-    want: Table = {
+    assert {
         "w": {
             "a": audit_legs.Row(when=("x",), floor="go-branches"),
             "b": audit_legs.Row(),
         }
-    }
-    assert want == got
+    } == got
 
 
 # Each decoder message whole, and the helpers' edges (#1872).
@@ -639,8 +633,7 @@ def test_a_test_no_module_owns_does_not_end_the_search(env: support.Env) -> None
     targets: list[str] = [
         t["target"] for t in audit_legs.fuzz_targets(root, git_tracked(root=root))
     ]
-    want: list[str] = ["FuzzB"]
-    assert want == targets
+    assert targets == ["FuzzB"]
 
 
 @pytest.mark.parametrize(
@@ -697,8 +690,7 @@ def test_a_matrix_job_the_workflow_lacks_skips_only_itself(
         "w", {"here": "applies: every repository"}, tmp_path, []
     )
     assert reasons == {"here": "skipped: nothing to run"}
-    want: dict[str, list[audit_legs.Target]] = {"here-list": []}
-    assert lists == want
+    assert lists == {"here-list": []}
 
 
 def test_a_refined_job_the_workflow_lacks_is_left_out(tmp_path: Path) -> None:

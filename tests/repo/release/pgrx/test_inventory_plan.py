@@ -7,9 +7,9 @@ tests/unit/release/pgrx/test_inventory_plan.py's rows.
 """
 
 from belt import decoded, plan_producers, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "build-pgrx-extension.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "build-pgrx-extension.yml"
 STEP = "Emit the inventory plan (what this cell built, from its own inputs)"
 
 

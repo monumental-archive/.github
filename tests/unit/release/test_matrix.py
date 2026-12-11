@@ -2,7 +2,7 @@
 
 One row per branch: each known target's runner, each refusal with its
 message asserted whole, and the canon's and release-lab's real requests,
-whose expected outputs and notices in tests/release/testdata/matrix are
+whose expected outputs and notices in tests/testdata/release/matrix are
 what the shell these modes replaced printed for the same request
 against the same mapping. The requests are the ones recorded runs made:
 
@@ -26,7 +26,7 @@ import pytest
 from belt import findings, launcher
 from belt.release import matrix
 
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata" / "matrix"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release" / "matrix"
 MAPPING = str(TESTDATA / "pgrx-base-images.toml")
 
 NOTHING = "a release that builds nothing is not a release"

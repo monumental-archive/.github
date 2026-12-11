@@ -31,6 +31,7 @@ import pytest
 
 from belt import findings, launcher, pytest_env, python_types
 from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,7 +50,7 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BELT = support.MISE
+BELT = repo_support.MISE
 LABEL = TASK
 # What the seam guard says of every type-ignore comment, coded or bare.
 IGNORED = "`# type: ignore` hides a finding; type the code instead"
@@ -207,7 +208,7 @@ def ran(planted: Planted, returncode: int, stdout: str, stderr: str) -> Run:
 
 @pytest.fixture
 def typed(
-    belt: support.Belt,
+    belt: repo_support.Belt,
     env: support.Env,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -282,7 +283,7 @@ def test_a_refused_pytest_environment_is_red(typed: Typed) -> None:
     done = typed(CLEAN, stub={}, refused=True)
     assert (done.returncode, done.stdout) == (1, "")
     assert done.stderr == f"{LABEL}: {REFUSED}\n"
-    assert list[list[str]]() == done.runs
+    assert done.runs == []
 
 
 def test_a_mypy_that_is_not_the_pin_is_red(typed: Typed) -> None:
@@ -293,7 +294,7 @@ def test_a_mypy_that_is_not_the_pin_is_red(typed: Typed) -> None:
         f"{LABEL}: mypy 0.0.1 is running but the belt pins '{PIN}'\n"
         "  reinstall: mise install -f pipx:mypy\n"
     )
-    assert list[list[str]]() == done.runs
+    assert done.runs == []
 
 
 def test_a_mypy_that_names_no_version_is_red(typed: Typed) -> None:
@@ -304,7 +305,7 @@ def test_a_mypy_that_names_no_version_is_red(typed: Typed) -> None:
         f"{LABEL}: mypy unknown is running but the belt pins '{PIN}'\n"
         "  reinstall: mise install -f pipx:mypy\n"
     )
-    assert list[list[str]]() == done.runs
+    assert done.runs == []
 
 
 @pytest.mark.parametrize(
@@ -484,7 +485,7 @@ def test_two_files_that_are_one_module_are_red_by_name(typed: Typed) -> None:
         f"{LABEL}: rename one of each pair above so every module name is"
         " one file's\n"
     )
-    assert list[list[str]]() == done.runs
+    assert done.runs == []
 
 
 def test_a_coded_ignore_is_red(typed: Typed) -> None:
@@ -601,8 +602,8 @@ def test_a_repository_config_does_not_outrank_the_belt(typed: Typed) -> None:
 PROPERTY = """\
 \"\"\"A property.\"\"\"
 
+from hypothesis import given
 from hypothesis import strategies as st
-from belt.testing.typed_hypothesis import given
 
 
 class Holds:
@@ -615,7 +616,11 @@ class Holds:
 """
 
 
-# The belt's `given` under the unmodified config (#1604).
+# A test file as pytest and Hypothesis document it, in the test
+# package, under the delivered config and its `[mypy-tests.*]` (#2706).
+TESTS = {"tests/__init__.py": '"""The tests."""\n'}
+
+
 @pytest.fixture
 def _real_mypy() -> None:
     """Skip the row where the pinned mypy is absent."""
@@ -625,10 +630,10 @@ def _real_mypy() -> None:
 
 @pytest.mark.usefixtures("_real_mypy")
 def test_a_property_is_clean(typed: Typed) -> None:
-    """No finding on the decorator or the decorated test."""
-    done = typed({"prop_a.py": PROPERTY})
+    """Hypothesis's `given` on a method: no finding on it or the test (#2706)."""
+    done = typed({**TESTS, "tests/prop_a.py": PROPERTY})
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"{LABEL}: 1 file(s) clean under mypy" in done.stdout
+    assert f"{LABEL}: 2 file(s) clean under mypy" in done.stdout
 
 
 @pytest.mark.usefixtures("_real_mypy")
@@ -636,22 +641,9 @@ def test_the_body_is_still_checked(typed: Typed) -> None:
     """An `int` parameter used as a `str` is red."""
     text = PROPERTY.replace("% 2 == 0\n", "% 2 == 0\n        n.upper()\n")
     assert text != PROPERTY
-    done = typed({"prop_a.py": text})
+    done = typed({**TESTS, "tests/prop_a.py": text})
     assert done.returncode == 1
     assert 'error: "int" has no attribute "upper"  [attr-defined]' in done.stdout
-
-
-@pytest.mark.usefixtures("_real_mypy")
-def test_a_strategy_that_does_not_match_its_parameter_is_red(typed: Typed) -> None:
-    """An `int` strategy feeding a `str` parameter names the argument."""
-    text = PROPERTY.replace("n: int,", "n: str,")
-    done = typed({"prop_a.py": text})
-    assert done.returncode == 1
-    assert (
-        'error: Argument 1 to "__call__" of "Given2" has incompatible type'
-        ' "Callable[[Holds, str, DataObject], None]";'
-        ' expected "Callable[[Holds, int, DataObject], None]"  [arg-type]'
-    ) in done.stdout
 
 
 PYTEST_IMPORT = "import pytest\n"
@@ -699,8 +691,8 @@ def test_a_tests_own_file_imports_pytest_clean(name: str, typed: Typed) -> None:
 MODULE_PROPERTY = """\
 \"\"\"A property on a module function.\"\"\"
 
+from hypothesis import given
 from hypothesis import strategies as st
-from belt.testing.typed_hypothesis import given
 
 
 @given(st.integers(), st.text())
@@ -712,22 +704,10 @@ def test_pair(n: int, s: str) -> None:
 
 @pytest.mark.usefixtures("_real_mypy")
 def test_given_on_a_module_function_is_clean(typed: Typed) -> None:
-    """`given` types a module function's strategies too, no `self` (#2177)."""
-    done = typed({"prop_a.py": MODULE_PROPERTY})
+    """Hypothesis's `given` on a module function, no `self`, is clean (#2706)."""
+    done = typed({**TESTS, "tests/prop_a.py": MODULE_PROPERTY})
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"{LABEL}: 1 file(s) clean under mypy" in done.stdout
-
-
-@pytest.mark.usefixtures("_real_mypy")
-def test_a_module_strategy_that_does_not_match_is_red(typed: Typed) -> None:
-    """An `int` strategy feeding a module function's `str` is red."""
-    text = MODULE_PROPERTY.replace("n: int,", "n: str,")
-    assert text != MODULE_PROPERTY
-    done = typed({"prop_a.py": text})
-    assert done.returncode == 1
-    assert (
-        'prop_a.py:7: error: Argument 1 to "__call__" of "Given2" has incompatible type'
-    ) in done.stdout
+    assert f"{LABEL}: 2 file(s) clean under mypy" in done.stdout
 
 
 FIXTURES = """\
@@ -735,22 +715,22 @@ FIXTURES = """\
 
 from collections.abc import Iterator
 
-from belt.testing.typed_pytest import Requested, fixture
+import pytest
 
 
-@fixture
+@pytest.fixture
 def word() -> str:
     \"\"\"A word.\"\"\"
     return "a"
 
 
-@fixture(params=["a", "b"])
-def letter(request: Requested[str], word: str) -> str:
+@pytest.fixture(params=["a", "b"])
+def letter(request: pytest.FixtureRequest, word: str) -> str:
     \"\"\"Each letter in turn, after a word.\"\"\"
-    return request.param + word
+    return str(request.param) + word
 
 
-@fixture
+@pytest.fixture
 def words() -> Iterator[list[str]]:
     \"\"\"Words, torn down after.\"\"\"
     yield ["a"]
@@ -759,7 +739,7 @@ def words() -> Iterator[list[str]]:
 class TestShared:
     \"\"\"A class's rows.\"\"\"
 
-    @fixture(scope="class")
+    @pytest.fixture(scope="class")
     def shared(self) -> int:
         \"\"\"Shared by the class.\"\"\"
         return 1
@@ -771,55 +751,11 @@ class TestShared:
 
 
 @pytest.mark.usefixtures("_real_mypy")
-def test_the_typed_fixture_is_clean(typed: Typed) -> None:
-    """Bare, generator, class-scoped and parametrized fixtures, no finding."""
-    done = typed({"test_a.py": FIXTURES})
+def test_pytest_s_fixture_is_clean(typed: Typed) -> None:
+    """pytest.fixture bare, generator, class-scoped and parametrized: no finding."""
+    done = typed({**TESTS, "tests/test_a.py": FIXTURES})
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"{LABEL}: 1 file(s) clean under mypy" in done.stdout
-
-
-@pytest.mark.usefixtures("_real_mypy")
-def test_pytests_own_fixture_is_red(typed: Typed) -> None:
-    """`pytest.fixture` carries `Any` under the belt's config: the reason."""
-    text = FIXTURES.replace(
-        "from belt.testing.typed_pytest import Requested, fixture",
-        "from pytest import fixture\n\nfrom belt.testing.typed_pytest import Requested",
-    )
-    assert text != FIXTURES
-    done = typed({"test_a.py": text})
-    assert done.returncode == 1
-    assert 'test_a.py:10: error: Expression type contains "Any"' in done.stdout
-
-
-@pytest.mark.usefixtures("_real_mypy")
-def test_a_fixture_called_directly_is_red(typed: Typed) -> None:
-    """A fixture called directly is red by type, as pytest fails it at run time."""
-    text = FIXTURES + '\n\ndef test_call() -> None:\n    """Called."""\n    word()\n'
-    done = typed({"test_a.py": text})
-    assert done.returncode == 1
-    assert 'error: "object" not callable  [operator]' in done.stdout
-
-
-@pytest.mark.usefixtures("_real_mypy")
-def test_a_parametrized_fixture_s_value_is_typed_by_its_params(typed: Typed) -> None:
-    """A request typed for ints, given strings, is red (#2177)."""
-    text = FIXTURES.replace("request: Requested[str]", "request: Requested[int]")
-    assert text != FIXTURES
-    done = typed({"test_a.py": text})
-    assert done.returncode == 1
-    assert (
-        'test_a.py:14: error: Argument 1 has incompatible type "Callable[[Requested'
-        '[int], str], str]"; expected "Callable[[Requested[str], str], object]"'
-    ) in done.stdout
-
-
-@pytest.mark.usefixtures("_real_mypy")
-def test_a_form_the_belt_does_not_type_is_red(typed: Typed) -> None:
-    """A form no overload names is no overload variant, not `Any`."""
-    text = FIXTURES.replace('scope="class"', "autouse=True")
-    done = typed({"test_a.py": text})
-    assert done.returncode == 1
-    assert 'error: No overload variant of "fixture" matches' in done.stdout
+    assert f"{LABEL}: 2 file(s) clean under mypy" in done.stdout
 
 
 DOCUMENTED = '''"""A test file written as pytest, Hypothesis and functools document."""
@@ -903,14 +839,14 @@ def test_mypy_holds_the_package_and_frees_the_test_file(tmp_path: Path) -> None:
         [
             "mypy",
             "--config-file",
-            str(support.MISE / "mypy.ini"),
+            str(repo_support.MISE / "mypy.ini"),
             "--python-executable",
             venv,
             "tests/test_doc.py",
             "pkg/m.py",
         ],
         cwd=root,
-        env=support.environment(),
+        env=repo_support.environment(),
         capture_output=True,
         text=True,
     )
@@ -929,8 +865,8 @@ def test_ruff_frees_a_literal_in_an_assertion(tmp_path: Path) -> None:
     test = tmp_path / "test_doc.py"
     test.write_text(DOCUMENTED)
     done = subprocess.run(
-        ["ruff", "check", "--config", str(support.MISE / "ruff.toml"), str(test)],
-        env=support.environment(),
+        ["ruff", "check", "--config", str(repo_support.MISE / "ruff.toml"), str(test)],
+        env=repo_support.environment(),
         capture_output=True,
         text=True,
     )
@@ -947,12 +883,12 @@ def test_ruff_refuses_an_autouse_fixture(tmp_path: Path) -> None:
             "ruff",
             "check",
             "--config",
-            str(support.MISE / "ruff.toml"),
+            str(repo_support.MISE / "ruff.toml"),
             "--output-format",
             "concise",
             str(test),
         ],
-        env=support.environment(),
+        env=repo_support.environment(),
         capture_output=True,
         text=True,
     )

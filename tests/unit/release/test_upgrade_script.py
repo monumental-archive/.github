@@ -60,8 +60,8 @@ from belt import findings, launcher
 from belt.release.pgrx import upgrade_script
 from belt.tree import RELEASE
 
-# The recorded captures, beside the release rows (tests/release/testdata).
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+# The recorded captures, beside the release rows (tests/testdata/release).
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 
 # The real capture, and the real thing the release path derived from it.
 REAL_PREV = (TESTDATA / "lab_pg--0.27.0.sql").read_text()

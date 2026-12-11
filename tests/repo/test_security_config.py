@@ -37,6 +37,7 @@ import pytest
 from belt import decoded, identity, launcher
 from belt import security_config as sc
 from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -54,7 +55,7 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-HERE = support.MISE
+HERE = repo_support.MISE
 DATA = Path(__file__).resolve().parents[1] / "testdata" / "security-config"
 TREE = HERE.parent
 OWNER = "monumental-archive"

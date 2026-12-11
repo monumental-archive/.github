@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     import pytest
 
     from tests import support
+    from tests.repo import support as repo_support
 
 # Each typescript leg a floor records, lost from the run (#1666, #2143).
 # One refusal: the first leg heads it, the second follows as detail.
@@ -38,7 +39,7 @@ LOST_TYPESCRIPT = "".join(
 
 # `coverage:check` over the TypeScript leg (#1357).
 def test_a_vitest_tree_measures_and_holds(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The run's reports are read: both legs print, and no vitest runs."""
     done, tree = run_in_tree(
@@ -54,7 +55,7 @@ def test_a_vitest_tree_measures_and_holds(
 
 
 def test_no_report_with_the_leg_recorded_reds_naming_measured(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A floor that records the leg and a run with no report: red (#2105)."""
     done, tree = run_in_tree(
@@ -76,7 +77,7 @@ def test_no_report_with_the_leg_recorded_reds_naming_measured(
 
 
 def test_test_then_check_runs_the_suite_once(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """`test` through `measured`, then the check: one vitest run (#2105)."""
     done, tree = run_in_tree(
@@ -98,7 +99,7 @@ def test_test_then_check_runs_the_suite_once(
 
 
 def test_branches_below_the_floor_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """Lines holding does not carry the branch leg."""
     done, _ = run_in_tree(
@@ -116,7 +117,7 @@ def test_branches_below_the_floor_red_by_name(
 
 
 def test_lines_below_the_floor_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The line leg reds before the branch leg is read."""
     done, _ = run_in_tree(
@@ -134,7 +135,9 @@ def test_lines_below_the_floor_red_by_name(
     )
 
 
-def test_no_floor_skips_clean(env: support.Env, task_run: support.TaskRunner) -> None:
+def test_no_floor_skips_clean(
+    env: support.Env, task_run: repo_support.TaskRunner
+) -> None:
     """A vitest tree with no floor owes nothing: `test` runs unmeasured."""
     done, tree = run_in_tree(
         "coverage:check",
@@ -152,7 +155,7 @@ def test_no_floor_skips_clean(env: support.Env, task_run: support.TaskRunner) ->
 
 
 def test_an_unsupported_runner_reds_its_recorded_legs(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A jest tree's recorded typescript legs are red, never skipped.
 
@@ -167,7 +170,7 @@ def test_an_unsupported_runner_reds_its_recorded_legs(
 
 
 def test_vitest_without_a_provider_reds_with_the_remedy(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The belt pins no provider; the lockfile must."""
     done, _ = run_in_tree(
@@ -187,7 +190,7 @@ def test_vitest_without_a_provider_reds_with_the_remedy(
 
 def test_mixed_python_and_typescript_prints_every_leg(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -211,7 +214,7 @@ def test_mixed_python_and_typescript_prints_every_leg(
 
 
 def test_the_test_task_selection_is_the_measured_selection(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A `test` command narrower than vitest's config is measured as written.
 
@@ -237,7 +240,7 @@ def test_the_test_task_selection_is_the_measured_selection(
 
 
 def test_a_vitest_tree_without_a_test_task_reds_its_legs(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """No test task, no suite the gate runs: each recorded leg named."""
     done, _ = run_in_tree(
@@ -252,7 +255,7 @@ def test_a_vitest_tree_without_a_test_task_reds_its_legs(
 
 
 def test_a_coverage_flag_in_the_test_command_is_refused(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The leg owns the coverage flags: `test` reds before vitest runs."""
     done, tree = run_in_tree(
@@ -271,7 +274,7 @@ def test_a_coverage_flag_in_the_test_command_is_refused(
 
 
 def test_check_writes_the_typescript_lcov(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The upload is the measured run's own lcov, off lcov.info."""
     done, tree = run_in_tree(

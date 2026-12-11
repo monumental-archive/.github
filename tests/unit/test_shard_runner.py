@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import decoded, findings, launcher, shard, shard_runner, shard_times
-from belt.tree import MISE, ROOT
+from belt.tree import MISE
 from tests import support
 
 if TYPE_CHECKING:
@@ -706,7 +706,6 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
         "-q",
         *("-c", str(MISE / "pytest.toml")),
         *("--rootdir", str(runner.base)),
-        *("-o", f"pythonpath={ROOT}"),
     ]
 
 

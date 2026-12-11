@@ -7,7 +7,7 @@ the push for real: a release commit the plan accepts, a stand-in
 signer, and an `origin` whose pre-receive hook answers the way GitHub
 answered edtf's v1.3.5 push (#1322). The mint guard's rows read edtf's
 captures: its release listing and its extension's `sql/` directory at a
-tag (tests/release/testdata/edtf-*), through
+tag (tests/testdata/release/edtf-*), through
 belt/release/pgrx/previous_release.py (#1592). Each row runs `main` in process.
 """
 
@@ -28,7 +28,7 @@ from tests import support
 
 COMMAND = "tag-release"
 STELE_SUMMARY_END = "files=\n"
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 STELE = support.optional_tool("stele")
 JQ = support.optional_tool("jq")
 

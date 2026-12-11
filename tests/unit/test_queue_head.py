@@ -11,7 +11,7 @@ the bundle in tests/testdata/queue-head/: the group carries the old head's
 tree, and the pull request's head had already moved. The bundle is
 fetched from the real repository, not written by hand: a hand-made
 fixture would prove only what its author believed. It is kept gzipped,
-as release/testdata keeps its .crate: a bundle opens with a text
+as testdata/release keeps its .crate: a bundle opens with a text
 header, so the text linters would read it as text.
 (#1463).
 """

@@ -6,9 +6,9 @@ decisions are tests/unit/release/test_build_go_commands.py's rows.
 """
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "build-go-binary.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "build-go-binary.yml"
 
 
 def step(name: str) -> dict[str, object]:

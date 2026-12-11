@@ -269,7 +269,7 @@ esac
 """
 
 JQ = support.optional_tool("jq")
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 DEMO_CELL = "demo_ext-1.1.0-pg18-linux-arm64.tar.gz"
 
 

@@ -3873,7 +3873,7 @@ passes (#708, #694): for GENERATED files, a reason per entry,
 (`disable_noqa_except`), which uses the one-line escape as a list, the
 same few words excused at every site.
 **Four SQL files in the canon** — `release/pgrx/upgrade-snapshot.sql`
-and the three `tests/release/testdata/lab_pg--*.sql` — are handed to
+and the three `tests/testdata/release/lab_pg--*.sql` — are handed to
 sqlfluff by `lint:sql` here under the delivered config; it lints two,
 and skips the two pgrx transcripts `.sqlfluffignore` names. The rule
 set's breadth is still exercised first in monumental-archive-db.

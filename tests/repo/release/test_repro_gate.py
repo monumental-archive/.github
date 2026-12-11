@@ -21,11 +21,15 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from belt import decoded, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-CANON = support.CANON
+if TYPE_CHECKING:
+    from tests import support
+
+CANON = repo_support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "publish.yml"
 STEP = "Compare the two builds (stele verify repro)"
 CRATES = "aa  edtf-core-1.3.5.crate\nbb  edtf-cli-1.3.5.crate"

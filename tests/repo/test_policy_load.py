@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_policy_load import ASSERT, TASK, Planted
 
 if TYPE_CHECKING:
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 
 def test_the_task_loads_through_the_belt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_run: support.TaskRunner
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_run: repo_support.TaskRunner
 ) -> None:
     """One tracked document: the task's one belt start loads it."""
     planted = Planted(tmp_path, monkeypatch)
@@ -30,7 +30,7 @@ def test_the_task_loads_through_the_belt(
         cwd=planted.tree,
         env=planted.env
         | as_mise.env
-        | {"ORG_CANON_DIR": str(support.CANON), "ORG_PYTHON": sys.executable},
+        | {"ORG_CANON_DIR": str(repo_support.CANON), "ORG_PYTHON": sys.executable},
         capture_output=True,
         text=True,
     )

@@ -69,12 +69,13 @@ import pytest
 from belt import decoded
 from belt.release import prepare_release
 from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 COMMAND = "prepare-release"
-CANON = support.CANON
+CANON = repo_support.CANON
 CARGO = support.optional_tool("cargo")
 STELE = support.optional_tool("stele")
 

@@ -553,8 +553,7 @@ def test_two_seeds_of_one_target_are_both_replayed(fuzz_build: FuzzBuild) -> Non
         "lint:fuzz-build: 2 target(s) build, lockfile current, "
         "3 committed seed(s) replay clean\n"
     )
-    want: list[tuple[str, str]] = [("parse", "./a ./b "), ("round_trip", "./c ")]
-    assert seeded(calls) == want
+    assert seeded(calls) == [("parse", "./a ./b "), ("round_trip", "./c ")]
 
 
 def test_a_corpus_git_cannot_list_is_refused(

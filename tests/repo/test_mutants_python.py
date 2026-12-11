@@ -20,6 +20,7 @@ import pytest
 
 from belt import launcher, mutants_python
 from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -271,7 +272,7 @@ def canon_section(*, filtered: bool) -> str:
 
     """
     parser = configparser.ConfigParser()
-    parser.read_string((support.CANON / "setup.cfg").read_text())
+    parser.read_string((repo_support.CANON / "setup.cfg").read_text())
     lines = ["[mutmut]", "source_paths = pkg/"]
     for key in CANON_KEYS:
         words = [w for w in parser.get("mutmut", key).split("\n") if w]

@@ -47,7 +47,7 @@ SPDX-FileCopyrightText = "2026 Carl Allen"
 SPDX-License-Identifier = "0BSD"
 
 [[annotations]]
-path = ["release/testdata/edtf-core-1.3.3.crate"]
+path = ["testdata/release/edtf-core-1.3.3.crate"]
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) the edtf contributors"
 SPDX-License-Identifier = "MIT OR Apache-2.0"

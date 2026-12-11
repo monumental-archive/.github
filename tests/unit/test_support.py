@@ -247,6 +247,11 @@ def given_environment(call: ast.Call, spelled: str) -> list[ast.expr]:
     return given
 
 
+# The two builders of a child's environment (#2706): the root's, and the
+# repository suite's, which adds the tree a started belt runs as.
+ENVIRONMENTS = frozenset({"support.environment", "repo_support.environment"})
+
+
 class Environments:
     """Where each child environment in one test file comes from (#1542)."""
 
@@ -395,9 +400,7 @@ class Environments:
                 self.hermetic(r, seen | {function}) for r in found
             )
         aliases = self.values(name, call) if name else None
-        return bool(aliases) and all(
-            dotted(a) == "support.environment" for a in aliases or []
-        )
+        return bool(aliases) and all(dotted(a) in ENVIRONMENTS for a in aliases or [])
 
     def builder(self, call: ast.Call, name: str) -> bool:
         """Say whether a call is itself one of the environment's builders.
@@ -407,7 +410,7 @@ class Environments:
             the `env` fixture where an enclosing function takes it.
 
         """
-        if name == "support.environment":
+        if name in ENVIRONMENTS:
             return True
         if isinstance(call.func, ast.Attribute):
             return call.func.attr == "make_env"
@@ -487,7 +490,7 @@ class Environments:
 
 
 # What `ls-files` may carry and still be a plain listing of what a tree
-# tracks (#1618): `support.tracked`'s own question. Any other option
+# tracks (#1618): `repo_support.tracked`'s own question. Any other option
 # asks git something else (`--others`, `--modified`, `--stage`, ...).
 PLAIN_LISTING = frozenset({"-z", "--full-name", "--"})
 
@@ -498,7 +501,7 @@ def plain_listings(source: str) -> list[int]:
     The law asks what the listing is, not whose tree it is (#1618's
     amendment): an argument list holding `ls-files` whose later words
     are all pathspecs, `-z`, `--full-name` or `--` is a plain listing,
-    and a test makes it through `support.tracked(root, ...)` whatever
+    and a test makes it through `repo_support.tracked(root, ...)` whatever
     the root: the canon, a parameter, a scratch repository. The list is
     read wherever it is written: a process start, a name, the argument
     of a file's own `git()` wrapper.
@@ -538,14 +541,14 @@ PATH_PLANTERS = frozenset({"symlink_to", "hardlink_to"})
 # A fixture directory: what a test keeps under it is the test's own.
 FIXTURES = "testdata"
 
-# What names the canon's own tree in a test: `__file__`, and support's
-# paths into it.
+# What names the canon's own tree in a test: `__file__`, and the
+# repository suite's paths into it.
 TREE_ROOTS = frozenset({
     "__file__",
-    "support.CANON",
-    "support.MISE",
-    "support.RELEASE",
-    "support.PACKAGE",
+    "repo_support.CANON",
+    "repo_support.MISE",
+    "repo_support.RELEASE",
+    "repo_support.PACKAGE",
 })
 
 
@@ -559,11 +562,11 @@ def from_tree(value: ast.AST, rooted: set[str]) -> bool:
     """
     names = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
     names |= {
-        f"support.{n.attr}"
+        f"repo_support.{n.attr}"
         for n in ast.walk(value)
         if isinstance(n, ast.Attribute)
         and isinstance(n.value, ast.Name)
-        and n.value.id == "support"
+        and n.value.id == "repo_support"
     }
     fixture = any(
         isinstance(n, ast.Constant) and n.value == FIXTURES for n in ast.walk(value)
@@ -1059,7 +1062,7 @@ def test_a_single_read_is_not_a_copy() -> None:
 
 def test_every_spelling_of_a_plant_is_found() -> None:
     """Planted: each way to link or copy the tree, at its line."""
-    head = "import shutil\nfrom pathlib import Path\nBELT = support.MISE\n"
+    head = "import shutil\nfrom pathlib import Path\nBELT = repo_support.MISE\n"
     planted = {
         "symlink_to": (head + "Path('x').symlink_to(BELT / 'a.py')\n", [4]),
         "hardlink_to": (head + "Path('x').hardlink_to(BELT / 'a.py')\n", [4]),
@@ -1072,13 +1075,13 @@ def test_every_spelling_of_a_plant_is_found() -> None:
         "from shutil import copy as c": (
             (
                 "from shutil import copy as c\nfrom pathlib import Path\n"
-                "HERE = support.MISE\nc(HERE / 'a', 'x')\n"
+                "HERE = repo_support.MISE\nc(HERE / 'a', 'x')\n"
             ),
             [4],
         ),
         "a constant": (head + "S = BELT / 'a.sh'\nshutil.copy2(S, 'x')\n", [5]),
         "a local in a row": (
-            head + "def f():\n    canon = support.CANON\n"
+            head + "def f():\n    canon = repo_support.CANON\n"
             "    shutil.copyfile(canon / 'REUSE.toml', 'x')\n",
             [6],
         ),
@@ -1094,10 +1097,10 @@ def test_every_spelling_of_a_plant_is_found() -> None:
 
 def test_the_fixture_and_the_tests_own_files_are_allowed() -> None:
     """The fixture's planting, a file the row wrote, a fixture, a tool."""
-    head = "import shutil\nfrom pathlib import Path\nBELT = support.MISE\n"
+    head = "import shutil\nfrom pathlib import Path\nBELT = repo_support.MISE\n"
     allowed = {
         "belt": head
-        + "def test_x(belt: support.Belt) -> None:\n    belt('x', stubs={})\n",
+        + "def test_x(belt: repo_support.Belt) -> None:\n    belt('x', stubs={})\n",
         "a file the row wrote": (
             head + "def f(tmp):\n    src = tmp / 'a'\n    src.write_text('x')\n"
             "    shutil.copy(src, tmp / 'b')\n"
@@ -1112,7 +1115,7 @@ def test_the_fixture_and_the_tests_own_files_are_allowed() -> None:
         ),
     }
     for source in allowed.values():
-        assert list[int]() == plants_from_tree(source)
+        assert plants_from_tree(source) == []
 
 
 def test_each_plain_listing_is_refused_whatever_the_root() -> None:
@@ -1136,8 +1139,8 @@ def test_each_plain_listing_is_refused_whatever_the_root() -> None:
             'run([GIT, "ls-files", "--others", "--modified", "--exclude-standard"])\n'
         ),
         "the index": 'run([GIT, "ls-files", "--stage", "a"])\n',
-        "tracked": 'support.tracked(tree, "*.py")\n',
+        "tracked": 'repo_support.tracked(tree, "*.py")\n',
         "text": 'X = "git ls-files"\n',
     }
     for source in allowed.values():
-        assert list[int]() == plain_listings(source)
+        assert plain_listings(source) == []

@@ -11,20 +11,21 @@ import sys
 from typing import TYPE_CHECKING
 
 from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
 def test_the_task_runs_the_command(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The task's file starts the command: own tasks run, green."""
     bin_dir = tmp_path / "bin"
     support.mise_stub(bin_dir, support.listing("audit:fuzz", "audit:custom"))
     as_mise = task_run("audit")
     environ = env(
-        ORG_BELT_DIR=str(support.MISE),
+        ORG_BELT_DIR=str(repo_support.MISE),
         ORG_PYTHON=sys.executable,
         ORG_FINDINGS="",
     )

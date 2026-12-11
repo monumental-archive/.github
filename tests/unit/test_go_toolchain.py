@@ -11,7 +11,7 @@ take for a version.
 
 The callers' own rows (tests/unit/test_mutants_go.py,
 tests/unit/test_coverage_go_branches.py,
-tests/release/test_check_go_stamps.py) run their legs through it; these
+tests/unit/release/test_check_go_stamps.py) run their legs through it; these
 rows hold its own branches.
 """
 

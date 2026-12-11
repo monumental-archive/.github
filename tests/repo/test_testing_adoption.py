@@ -13,10 +13,12 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from belt import testing_adoption
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests import support
 
 # Every leg is a belt command, naming its adoption file in a constant.
 SETUP = re.compile(r'^(?:SETUP|ADOPTION) = "([^"]+)"$', re.MULTILINE)
@@ -42,7 +44,7 @@ def legs() -> dict[str, str]:
 
     """
     return {
-        language.leg: (support.PACKAGE / language.leg).read_text()
+        language.leg: (repo_support.PACKAGE / language.leg).read_text()
         for language in testing_adoption.LANGUAGES
     }
 
@@ -66,14 +68,14 @@ def drift(texts: dict[str, str]) -> list[str]:
 
 
 def test_the_canon_tree_is_green(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The canon's own tracked tree passes."""
     as_mise = task_run("lint:test-adoption")
     done = subprocess.run(
         as_mise.argv,
-        cwd=support.CANON,
-        env=env(tmp_path / "home", ORG_BELT_DIR=str(support.MISE)) | as_mise.env,
+        cwd=repo_support.CANON,
+        env=env(tmp_path / "home", ORG_BELT_DIR=str(repo_support.MISE)) | as_mise.env,
         capture_output=True,
         text=True,
     )

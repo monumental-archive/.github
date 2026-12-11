@@ -21,19 +21,21 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import release_stub, tracked
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from tests import support
 
 TASK = "lint:release-stub"
 RELEASE = ".github/workflows/release.yml"
 PUBLISH = ".github/workflows/publish.yml"
 CANON = "monumental-archive/.github"
 SHA = "8dbf48380cd738d173b6f2aa99565b2bcb5a08ee"
-TEMPLATES = support.CANON / "workflow-templates"
-FLOWS = support.CANON / ".github" / "workflows"
+TEMPLATES = repo_support.CANON / "workflow-templates"
+FLOWS = repo_support.CANON / ".github" / "workflows"
 STUB_RELEASE = (TEMPLATES / "release.yml").read_text()
 STUB_PUBLISH = (TEMPLATES / "publish.yml").read_text()
 CANON_RELEASE = (FLOWS / "release.yml").read_text()
@@ -148,7 +150,7 @@ class Tree:
 
 @pytest.fixture
 def run_task(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> Callable[[Path], subprocess.CompletedProcess[str]]:
     """Give a row the task's own file, run as mise runs it in a tree.
 
@@ -156,7 +158,7 @@ def run_task(
         The runner.
 
     """
-    environ = env(ORG_BELT_DIR=str(support.MISE), ORG_PYTHON=sys.executable)
+    environ = env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
 
     def run(root: Path) -> subprocess.CompletedProcess[str]:
         as_mise = task_run(TASK)

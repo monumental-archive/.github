@@ -13,7 +13,7 @@ each a whole belt (support.belt) whose config.toml is a stub holding
 the belt's REAL `ORG_BELT_DIR`, `ORG_BELT_REFUSED` and `BASH_ENV`
 lines, read out of mise/config.toml, plus one file task (#2189). A
 link is planted as the hooks' `belt` job makes it: the link and the
-statement beside it (support.belt_statement). A real mise renders the
+statement beside it (repo_support.belt_statement). A real mise renders the
 templates, as it does for every task (`{{ cwd }}` is mise's own, so
 nothing else renders it truly); the value it renders is then handed to
 the task's file as mise hands it, under the `task_run` fixture, and one
@@ -28,12 +28,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
+    from tests import support
+
+CANON = repo_support.CANON
 A = "a" * 40
 B = "b" * 40
 TASK = "lint:probe"
@@ -50,7 +52,7 @@ def belt_lines() -> str:
 
     """
     config = CANON / "mise" / "config.toml"
-    found = support.config_lines(
+    found = repo_support.config_lines(
         config, "env", "ORG_BELT_DIR", "ORG_BELT_REFUSED", "BASH_ENV"
     )
     return (
@@ -119,9 +121,9 @@ class Planted:
         self,
         tmp_path: Path,
         *,
-        belt: support.Belt,
+        belt: repo_support.Belt,
         env: support.Env,
-        task_run: support.TaskRunner,
+        task_run: repo_support.TaskRunner,
     ) -> None:
         """Plant both cache trees and an empty consumer repository."""
         self.task_run = task_run
@@ -184,7 +186,7 @@ class Planted:
         conf = tree / ".config" / "mise" / "conf.d"
         conf.mkdir(parents=True, exist_ok=True)
         (conf / "belt.toml").symlink_to(where / "mise" / "config.toml")
-        (conf / "belt-dir.toml").write_text(support.belt_statement(where, sha))
+        (conf / "belt-dir.toml").write_text(repo_support.belt_statement(where, sha))
 
     def mise(
         self, where: Path, *args: str, **extra: str
@@ -247,7 +249,10 @@ class Planted:
 
 @pytest.fixture
 def planted(
-    tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    belt: repo_support.Belt,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -266,7 +271,7 @@ def test_a_link_to_another_pin_refuses(planted: Planted) -> None:
 
 
 def test_a_belt_not_named_by_a_sha_is_refused_by_its_pin(
-    planted: Planted, belt: support.Belt
+    planted: Planted, belt: repo_support.Belt
 ) -> None:
     """A belt tree not named by a sha, stated with pin A; the tree pins B.
 
@@ -337,12 +342,12 @@ def test_a_belt_named_by_the_global_carrier_runs(planted: Planted) -> None:
     planted.assert_runs(planted.repo, MISE_GLOBAL_CONFIG_FILE=named)
 
 
-def test_the_canons_own_tree_runs(planted: Planted, belt: support.Belt) -> None:
+def test_the_canons_own_tree_runs(planted: Planted, belt: repo_support.Belt) -> None:
     """Carrier 2: the tree is its own belt, whatever stub or link it holds."""
     belt(planted.repo, stubs={"config.toml": belt_lines()})
     probe(planted.repo)
     statement = ".config/mise/conf.d/belt-dir.toml"
-    own = support.config_lines(CANON / statement, "env", "ORG_BELT_DIR")
+    own = repo_support.config_lines(CANON / statement, "env", "ORG_BELT_DIR")
     planted.pin(planted.repo, B)
     planted.link(planted.repo, A)
     (planted.repo / statement).write_text(f"[env]\n{own['ORG_BELT_DIR']}\n")
@@ -382,9 +387,9 @@ class OnlyTasksRefuse(Planted):
         self,
         tmp_path: Path,
         *,
-        belt: support.Belt,
+        belt: repo_support.Belt,
         env: support.Env,
-        task_run: support.TaskRunner,
+        task_run: repo_support.TaskRunner,
     ) -> None:
         """Plant the refused tree: pin B, link A."""
         super().__init__(tmp_path, belt=belt, env=env, task_run=task_run)
@@ -394,7 +399,10 @@ class OnlyTasksRefuse(Planted):
 
 @pytest.fixture
 def only_tasks_refuse(
-    tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    belt: repo_support.Belt,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
 ) -> OnlyTasksRefuse:
     """Give each row its own OnlyTasksRefuse.
 

@@ -1,7 +1,7 @@
 """The one proposer, belt/release/proposal.py, a row per branch (#2728).
 
 Each row calls the module's functions in process; the forge is
-tests/release/stub_forge.py's stubbed `gh`, first on PATH, which
+tests/unit/release/stub_forge.py's stubbed `gh`, first on PATH, which
 answers every call and records each one. The two commands that call
 the proposer have rows of their own, in test_propose_fuzz_corpus.py
 and test_propose_mise_lock.py.
@@ -17,8 +17,7 @@ import pytest
 
 from belt import findings
 from belt.release import proposal
-from belt.testing.typed_pytest import fixture
-from tests.release import stub_forge
+from tests.unit.release import stub_forge
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,7 +50,7 @@ def only_txt(path: str) -> str:
     return "" if path.endswith(".txt") else "not a .txt"
 
 
-@fixture
+@pytest.fixture
 def forge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

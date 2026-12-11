@@ -28,11 +28,8 @@ belt's pin (belt/pytest_env.py).
 
 Both runs read the same import roots (belt/python_roots.py, #1634):
 mypy follows neither a script's own directory nor the sibling root a
-file names from its `__file__`, so it is handed both, and the tree the
-belt package sits in, where a property file's `from
-belt.testing.typed_hypothesis import given` resolves as the properties
-runner resolves it (#1604, #2177). Two files that would be one module
-are red by name, before mypy is asked.
+file names from its `__file__`, so it is handed both. Two files that
+would be one module are red by name, before mypy is asked.
 
     belt python-types
 
@@ -172,7 +169,7 @@ def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]]:
     return [("python3", split.python3), (venv, split.venv)]
 
 
-def import_roots(files: list[str], belt: Path) -> str:
+def import_roots(files: list[str]) -> str:
     """Derive MYPYPATH, refusing two files that would be one module.
 
     Returns:
@@ -182,7 +179,7 @@ def import_roots(files: list[str], belt: Path) -> str:
         ExceptionGroup: two refusals, the clashes and their remedy.
 
     """
-    roots, clashes = python_roots.roots(files, str(belt.parent))
+    roots, clashes = python_roots.roots(files)
     if clashes:
         raise ExceptionGroup(
             "two tracked files would be one module",
@@ -220,7 +217,7 @@ def main(argv: list[str]) -> int:
     version = pinned_mypy(MISE)
     runs = interpreters(task, files)
     red = seams(files)
-    roots = import_roots(files, MISE)
+    roots = import_roots(files)
     for exe, population in runs:
         if population:
             red = check(MISE / "mypy.ini", exe, population, roots) or red

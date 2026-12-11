@@ -15,7 +15,7 @@ The three cases below are distinct and were being conflated:
   true first publish   no upgrade graph - decided before any release
                        call is made
 
-FIXTURES ARE REAL. tests/release/testdata's `edtf-releases.json` and
+FIXTURES ARE REAL. tests/testdata/release's `edtf-releases.json` and
 `stele-releases.json` are `gh api repos/<r>/releases` output,
 captured 2026-08-21, reduced to the fields the script reads
 (tag_name, draft, assets[].name) and pretty-printed by the belt's own
@@ -73,7 +73,7 @@ PSQL_STOPPED = 3
 # The status a row's played chown fails with.
 CHOWN_FAILED = 5
 
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 # The real git, which the stub git of the failed-listing row hands every
 # other call to.
 GIT = support.tool("git")

@@ -18,7 +18,7 @@ import pytest
 
 from belt import decoded
 from belt.tree import ROOT
-from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_shard_times import recorded
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ def reader(out: Path) -> subprocess.Popen[bytes]:
         [sys.executable, "-I", str(ROOT), "shard-times", "go", str(out)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        env=support.environment(),
+        env=repo_support.environment(),
     )
 
 

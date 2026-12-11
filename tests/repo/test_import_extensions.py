@@ -19,11 +19,15 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from tests import support
+from tests.repo import support as repo_support
 
-BELT = support.MISE
-SCAFFOLD = support.CANON / "scaffold"
+if TYPE_CHECKING:
+    from tests import support
+
+BELT = repo_support.MISE
+SCAFFOLD = repo_support.CANON / "scaffold"
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 

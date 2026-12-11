@@ -5,7 +5,7 @@ The artifact was written by the job that ran the repository's code, so
 the rows that matter most are its refusals: a path outside the two
 corpus shapes, a `..` segment and a symbolic link each refuse the whole
 artifact, by name, with nothing committed. Each row runs `main` in
-process against tests/release/stub_forge.py's stubbed `gh`, first on
+process against tests/unit/release/stub_forge.py's stubbed `gh`, first on
 PATH, which answers every call and records each one, so a row asserts
 exactly what was written.
 
@@ -30,7 +30,7 @@ from belt import decoded
 from belt.release import forge as release_forge
 from belt.release import propose_fuzz_corpus
 from tests import support
-from tests.release import stub_forge
+from tests.unit.release import stub_forge
 
 if TYPE_CHECKING:
     from pathlib import Path

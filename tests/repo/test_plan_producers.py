@@ -17,10 +17,12 @@ import pytest
 
 from belt import plan_producers as pp
 from belt import tracked
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests import support
 
 TASK = "lint:plan-producers"
 
@@ -36,7 +38,7 @@ def delivered(
 
     """
     as_task(TASK)
-    monkeypatch.chdir(support.CANON)
+    monkeypatch.chdir(repo_support.CANON)
     return pp.read(pp.POLICY, tracked.tracked(*pp.WORKFLOWS))
 
 
@@ -73,14 +75,14 @@ def test_the_crate_class_is_among_them(
 
 
 def test_the_task_joins_the_canon_through_the_belt(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The task's one belt start reads the canon's tracked files and joins them."""
     as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
-        cwd=support.CANON,
-        env=env(ORG_BELT_DIR=str(support.MISE), ORG_PYTHON=sys.executable)
+        cwd=repo_support.CANON,
+        env=env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
         | as_mise.env,
         capture_output=True,
         text=True,

@@ -21,13 +21,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     import pathlib
     from pathlib import Path
 
-CANON = support.CANON
+    from tests import support
+
+CANON = repo_support.CANON
 VERSION = "3.15.2"
 # No apostrophe in it: bash removes one inside `${VAR:?...}`, even
 # within double quotes (measured: "belt's" printed as "belts").
@@ -58,7 +60,7 @@ class InstallTheBeltsPython:
     """Each row: the planted tree and stub, and what the step did."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self, tmp_path: Path, *, canon: repo_support.Canon, env: support.Env
     ) -> None:
         """Give each row a canon tree, a stub mise and a runner's files."""
         self.plant_canon = canon
@@ -141,7 +143,7 @@ class InstallTheBeltsPython:
 
 @pytest.fixture
 def install_the_belts_python(
-    tmp_path: Path, canon: support.Canon, env: support.Env
+    tmp_path: Path, canon: repo_support.Canon, env: support.Env
 ) -> InstallTheBeltsPython:
     """Give each row its own InstallTheBeltsPython.
 
@@ -283,7 +285,7 @@ def starters(root: pathlib.Path = CANON) -> list[pathlib.Path]:
         Their paths, sorted.
 
     """
-    paths = [root / p for p in support.tracked(root, "*.sh")]
+    paths = [root / p for p in repo_support.tracked(root, "*.sh")]
     return sorted(p for p in paths if starts_helpers(p.read_text()))
 
 

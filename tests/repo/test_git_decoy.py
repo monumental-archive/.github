@@ -15,12 +15,16 @@ the very hook they are about.
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import git_decoy as gd
-from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_git_decoy import snapshot, throwaway
+
+if TYPE_CHECKING:
+    from tests import support
 
 PASSING = """\
 def test_ok():
@@ -53,7 +57,9 @@ SCRUB = '{"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}'
 class Task:
     """The `test` task's body, run over a planted tree."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, belt: repo_support.Belt, env: support.Env
+    ) -> None:
         """Give the row's scratch directories one home, removed after it."""
         self.plant_belt = belt
         self.make_env = env
@@ -80,7 +86,7 @@ class Task:
 
 
 @pytest.fixture
-def task(tmp_path: Path, belt: support.Belt, env: support.Env) -> Task:
+def task(tmp_path: Path, belt: repo_support.Belt, env: support.Env) -> Task:
     """Give each row its own Task.
 
     Returns:
@@ -100,7 +106,7 @@ def run_body(
 
     """
     return subprocess.run(
-        ["bash", str(support.CANON / "mise-tasks" / "test")],
+        ["bash", str(repo_support.CANON / "mise-tasks" / "test")],
         cwd=tree,
         env={**env(), "GIT_DIR": str(real / ".git")},
         capture_output=True,

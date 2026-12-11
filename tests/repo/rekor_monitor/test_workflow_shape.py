@@ -22,9 +22,9 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "rekor-monitor.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "rekor-monitor.yml"
 
 RUN = "${{ github.run_id }}-${{ github.run_attempt }}"
 LEG_KEY = f"ct-watch-{RUN}-${{{{ matrix.leg }}}}"

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests import support
+    from tests.repo import support as repo_support
 
 
 def measuring_step(task: str) -> str:
@@ -51,7 +52,7 @@ class Ran(Protocol):
 
 
 @pytest.fixture
-def ran(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Ran:
+def ran(tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner) -> Ran:
     """Give a row its runner: a task's file in a Go tree under its tmp_path.
 
     Returns:

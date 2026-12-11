@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests import support
+    from tests.repo import support as repo_support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "fix:gate-stub"
@@ -116,7 +117,7 @@ def test_the_pre_1617_stub_is_rewritten_and_then_passes(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """The stub every repository carries today becomes the canon's."""
     after = assert_rewritten(planted(GROUP, PRE_1617_GROUP), capfd=capfd, caller=caller)
@@ -128,7 +129,7 @@ def test_the_pre_1195_stub_is_rewritten_and_then_passes(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """Both lines wrong: both rewritten, nothing else touched."""
     after = assert_rewritten(
@@ -144,7 +145,7 @@ def test_a_missing_cancel_line_is_written(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """A block without the cancel line gets it at the block's end."""
     after = assert_rewritten(planted(CANCEL, ""), capfd=capfd, caller=caller)
@@ -182,7 +183,7 @@ def test_a_stub_with_no_concurrency_block_is_named_and_left(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """No block is never given one silently: said, 0, and the lint reds (#2496)."""
     workflow = planted("concurrency:\n" + GROUP + CANCEL, "")
@@ -255,7 +256,7 @@ def test_a_caller_is_read_as_the_lint_reads_it(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """A form feed after `uses:` is a blank to the lint, so to the fixer (#2496)."""
     workflow = planted(GROUP, PRE_1617_GROUP).replace("uses: ", "uses:\f")

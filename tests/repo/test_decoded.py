@@ -13,7 +13,7 @@ tests/unit/test_decoded.py's.
 import ast
 from typing import TYPE_CHECKING
 
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -102,7 +102,7 @@ def judge(root: Path) -> list[str]:
 
     """
     out: list[str] = []
-    for path in support.tracked(root, "*.py"):
+    for path in repo_support.tracked(root, "*.py"):
         if path == LOADER:
             continue
         lines = parses((root / path).read_text())
@@ -113,8 +113,7 @@ def judge(root: Path) -> list[str]:
 # Only decoded.py parses, and no file is excused.
 def test_the_tree_holds_the_law() -> None:
     """No tracked file parses a document outside decoded.py."""
-    none: list[str] = []
-    assert none == judge(support.CANON)
+    assert judge(repo_support.CANON) == []
 
 
 def test_each_spelling_is_a_parse() -> None:
@@ -133,17 +132,15 @@ def test_each_spelling_is_a_parse() -> None:
         "d = json.decoder.JSONDecoder()\n"
         "e = json.JSONDecoder\n"
     )
-    want: list[int] = [4, 5, 6, 8, 9, 10, 11, 12]
-    assert want == parses(text)
+    assert parses(text) == [4, 5, 6, 8, 9, 10, 11, 12]
 
 
 def test_writing_is_not_parsing() -> None:
     """json.dumps, and a parse named only in a string, are free."""
     text = "import json\nx = json.dumps({})\ny = 'json.loads(s)'\n"
-    none: list[int] = []
-    assert none == parses(text)
+    assert parses(text) == []
 
 
 def test_the_loader_is_the_one_exception() -> None:
     """decoded.py parses, and it is the file the law excepts."""
-    assert parses((support.CANON / LOADER).read_text())
+    assert parses((repo_support.CANON / LOADER).read_text())

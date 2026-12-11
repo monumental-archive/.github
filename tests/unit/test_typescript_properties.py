@@ -475,12 +475,10 @@ def test_the_runner_gets_the_fixed_seed_and_only_property_files(leg: Leg) -> Non
     assert done.returncode == 0, done.stderr
     assert (done.seed, done.runs) == ("1336", "200")
     argv = done.handed()
-    head: list[str] = ["run", "--root", done.root]
-    assert argv[:3] == head
+    assert argv[:3] == ["run", "--root", done.root]
     assert argv[3] == "-c"
     assert argv[4].endswith("/org-property.config.mts"), argv
-    filters: list[str] = ["src/a.prop.test.ts", "src/b.prop.test.tsx"]
-    assert args_after_config(argv) == filters
+    assert args_after_config(argv) == ["src/a.prop.test.ts", "src/b.prop.test.tsx"]
     assert done.share is None
     asked = (Path(done.root).parent / "out" / "list-argv").read_text().splitlines()
     assert asked[:2] == ["list", "--filesOnly"]
@@ -1021,8 +1019,7 @@ def test_a_missing_seeded_list_is_red(tmp_path: Path) -> None:
     report.write_text('{"testResults": []}')
     gone = tmp_path / "seeded"
     got = tp.unproven(report, gone, ["a.prop.test.ts"])
-    want: list[str] = [f"no seeded list at {gone} (FileNotFoundError)"]
-    assert want == got
+    assert [f"no seeded list at {gone} (FileNotFoundError)"] == got
 
 
 def test_a_seeded_list_that_is_not_utf8_is_red(tmp_path: Path) -> None:
@@ -1032,10 +1029,7 @@ def test_a_seeded_list_that_is_not_utf8_is_red(tmp_path: Path) -> None:
     seeded = tmp_path / "seeded"
     seeded.write_bytes(b"\xff")
     got = tp.unproven(report, seeded, ["a.prop.test.ts"])
-    want: list[str] = [
-        f"no seeded list at {seeded} (not UTF-8: byte 0 cannot be decoded)"
-    ]
-    assert want == got
+    assert [f"no seeded list at {seeded} (not UTF-8: byte 0 cannot be decoded)"] == got
 
 
 def test_a_report_of_the_wrong_shape(tmp_path: Path) -> None:
@@ -1224,8 +1218,7 @@ def test_a_shard_is_handed_through_the_sequencer(leg: Leg, tmp_path: Path) -> No
     reports = tmp_path / "reports"
     done = leg(GATE, files, env={"ORG_SHARD": "1/2", "ORG_SHARD_REPORTS": str(reports)})
     assert done.returncode == 0, done.stderr
-    handed: list[str] = ["--shard=1/2"]
-    assert args_after_config(done.handed()) == handed
+    assert args_after_config(done.handed()) == ["--shard=1/2"]
     # One file to a line, no trailing newline (belt/shard_runner.py).
     assert done.share == "src/a.prop.test.ts\nsrc/d.prop.test.mts"
 
@@ -1325,8 +1318,7 @@ def test_a_file_the_lint_cannot_read_is_named(
     monkeypatch.chdir(tmp_path)
     if planted is not None:
         (tmp_path / "a.ts").write_bytes(planted)
-    want: list[str] = [f"a.ts: {reason}"]
-    assert want == tp.lint_findings(["a.ts"])
+    assert [f"a.ts: {reason}"] == tp.lint_findings(["a.ts"])
 
 
 def test_the_lint_goes_on_past_a_file_it_cannot_read(
@@ -1335,14 +1327,13 @@ def test_the_lint_goes_on_past_a_file_it_cannot_read(
     """A spaced `vi . setConfig(` after an unreadable file is still named."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "b.prop.test.ts").write_text("vi . setConfig({});\n")
-    want: list[str] = [
+    assert tp.lint_findings(["a.ts", "b.prop.test.ts"]) == [
         "a.ts: [Errno 2] No such file or directory: 'a.ts'",
         (
             "b.prop.test.ts:1: restates vi.setConfig(); the belt's seed, run count"
             " and time bound own every property"
         ),
     ]
-    assert want == tp.lint_findings(["a.ts", "b.prop.test.ts"])
 
 
 def test_a_curried_test_with_no_second_call_is_read_as_one() -> None:
@@ -1510,8 +1501,9 @@ def test_unproven_holds_every_file_to_a_seeded_run(
 def test_unproven_with_no_report_is_red(tmp_path: Path) -> None:
     """No report written: red, named, before the seeded list is read."""
     gone = tmp_path / "gone.json"
-    want: list[str] = [f"no vitest JSON report at {gone} (FileNotFoundError)"]
-    assert want == tp.unproven(gone, tmp_path / "seeded", ["a.prop.test.ts"])
+    assert [f"no vitest JSON report at {gone} (FileNotFoundError)"] == tp.unproven(
+        gone, tmp_path / "seeded", ["a.prop.test.ts"]
+    )
 
 
 @pytest.mark.parametrize(

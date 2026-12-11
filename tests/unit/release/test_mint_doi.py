@@ -86,7 +86,7 @@ Every mint renders `testdata/canon-CITATION.cff`, the canon's own
 CITATION.cff recorded at c214fce2, with the row's licence and concept
 (#2706): the rows test mint_doi's logic, not the canon's file, whose own
 row is tests/repo/release/test_mint_doi.py's. The testdata is
-tests/release/testdata/.
+tests/testdata/release/.
 
 `testdata/zenodo-rdm-draft.json` is the body production Zenodo answered
 to `GET /api/records/24249135/draft` with the InvenioRDM media type,
@@ -152,7 +152,7 @@ USAGE = 2
 # A JSON object as the fake and the helper exchange it.
 Doc = dict[str, object]
 COMMAND = "mint-doi"
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 # The canon's CITATION.cff, recorded at c214fce2: the shape every mint
 # renders, with the row's licence and concept.
 CITATION = TESTDATA / "canon-CITATION.cff"
@@ -1206,8 +1206,7 @@ def test_the_rights_are_both_ids_and_land_before_the_publish(
     assert run.requests[put][2] == RDM
     sent = body_of(run.bodies[put])
     assert at(sent, "metadata", "rights") == [{"id": "mit"}, {"id": "apache-2.0"}]
-    keys: set[str] = {"metadata", "files"}
-    assert set(sent) == keys
+    assert set(sent) == {"metadata", "files"}
 
 
 def test_the_rest_of_the_draft_is_sent_back_unchanged(

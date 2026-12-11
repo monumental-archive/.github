@@ -12,13 +12,17 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import biome_suppressions as bsup
-from tests import support
+from tests.repo import support as repo_support
+
+if TYPE_CHECKING:
+    from tests import support
 
 # The task that runs the helper.
 TASK = "lint:biome"
-BELT = support.MISE
+BELT = repo_support.MISE
 SCAFFOLD = BELT.parent / "scaffold"
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")

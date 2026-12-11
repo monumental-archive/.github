@@ -52,15 +52,10 @@ def belt_arguments() -> list[str]:
     """Name the arguments every belt pytest run carries, here.
 
     Returns:
-        `-c` the belt's config, `--rootdir` the working directory and
-        `-o pythonpath=` the canon's tree.
+        `-c` the belt's config and `--rootdir` the working directory.
 
     """
-    return [
-        *("-c", str(MISE / "pytest.toml")),
-        *("--rootdir", str(Path.cwd())),
-        *("-o", f"pythonpath={ROOT}"),
-    ]
+    return [*("-c", str(MISE / "pytest.toml")), *("--rootdir", str(Path.cwd()))]
 
 
 @pytest.fixture

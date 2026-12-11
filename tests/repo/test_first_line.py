@@ -16,10 +16,14 @@ listing is several times a pipe buffer.
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from tests import support
+from tests.repo import support as repo_support
 
-BELT = support.MISE
+if TYPE_CHECKING:
+    from tests import support
+
+BELT = repo_support.MISE
 # Tracked files, each named long enough that the listing passes 600 KB.
 FILES = 3000
 NAME = "f" * 200
@@ -27,7 +31,7 @@ NAME = "f" * 200
 
 # The probe reads the first tracked file, however many follow (#679).
 def test_a_listing_past_the_pipe_buffer_is_read_whole(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """lint:licence passes a licensed tree, never dying at 141."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -40,7 +44,7 @@ def test_a_listing_past_the_pipe_buffer_is_read_whole(
             (tree / f"{NAME}{i:05}").touch()
         subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run(["git", "add", "."], cwd=tree, env=environ, check=True)
-        listing = "".join(f"{name}\n" for name in support.tracked(tree))
+        listing = "".join(f"{name}\n" for name in repo_support.tracked(tree))
         assert len(listing.encode()) > 8 * 65536
         as_mise = task_run("lint:licence")
         done = subprocess.run(

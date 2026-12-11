@@ -13,13 +13,14 @@ import pytest
 
 from belt import decoded
 from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_tsconfig_dials import PASSED, TASK, command, judged
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text()
+SCAFFOLD = (repo_support.CANON / "scaffold" / "tsconfig.json").read_text()
 # A config tsc refuses: the scaffold's, with one option tsc does not know.
 UNKNOWN = SCAFFOLD.replace(
     '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
@@ -56,7 +57,7 @@ def test_the_scaffold_stub_passes_its_own_check(
 ) -> None:
     """A scaffold that fails the org's gate is worse than none."""
     stub = decoded.load_json(
-        (support.CANON / "scaffold" / "tsconfig.json").read_bytes()
+        (repo_support.CANON / "scaffold" / "tsconfig.json").read_bytes()
     )
     status = judged(stub)
     err = capfd.readouterr().err

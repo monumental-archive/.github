@@ -29,6 +29,7 @@ import pytest
 
 from belt import types_lint
 from tests import support
+from tests.repo import support as repo_support
 from tests.unit.test_types_lint import (
     BARE_REMEDY,
     MODULE,
@@ -42,9 +43,9 @@ from tests.unit.test_types_lint import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-FLAGS = support.MISE / "tsc-flags.txt"
+FLAGS = repo_support.MISE / "tsc-flags.txt"
 
-SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text()
+SCAFFOLD = (repo_support.CANON / "scaffold" / "tsconfig.json").read_text()
 
 
 @pytest.fixture
