@@ -36,9 +36,8 @@ are red by name, before mypy is asked.
 
     belt python-types
 
-The task file skips clean before it when no Python is tracked. Prints
-mypy's output on stdout and each refusal as a finding; exits 1 when any
-is red.
+Skips clean, by name, when no Python is tracked. Prints mypy's output
+on stdout and each refusal as a finding; exits 1 when any is red.
 """
 
 import argparse
@@ -56,6 +55,7 @@ from belt import (
     python_types_seams,
     selections,
 )
+from belt.skipped import skipped
 from belt.tree import MISE
 
 
@@ -134,28 +134,27 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> bool:
     return unloaded or done.returncode != 0
 
 
-def pinned_mypy(belt: Path) -> str | None:
+def pinned_mypy(belt: Path) -> str:
     """Find mypy on PATH and hold it to the belt's pin.
 
     Returns:
-        mypy's version; None with the refusal recorded.
+        mypy's version.
+
+    Raises:
+        findings.RefusedError: mypy is missing, or not the belt's pin.
 
     """
     if shutil.which("mypy") is None:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "Python tracked but mypy is missing — the belt pins pipx:mypy;"
-            " run: mise install",
+            " run: mise install"
         )
-        return None
     pin, version = pinned(belt), running()
     if version != pin:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"mypy {version or 'unknown'} is running but the belt pins '{pin}'",
             ["reinstall: mise install -f pipx:mypy"],
         )
-        return None
     return pin
 
 
@@ -173,25 +172,31 @@ def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]]:
     return [("python3", split.python3), (venv, split.venv)]
 
 
-def import_roots(files: list[str], belt: Path) -> str | None:
+def import_roots(files: list[str], belt: Path) -> str:
     """Derive MYPYPATH, refusing two files that would be one module.
 
     Returns:
-        The roots joined by `:`; None with the clashes recorded.
+        The roots joined by `:`.
+
+    Raises:
+        ExceptionGroup: two refusals, the clashes and their remedy.
 
     """
     roots, clashes = python_roots.roots(files, str(belt.parent))
     if clashes:
-        findings.finding(
-            "",
-            "these tracked files would be one module,"
-            " so an import of that name reaches only one of them:",
-            clashes,
+        raise ExceptionGroup(
+            "two tracked files would be one module",
+            [
+                findings.RefusedError(
+                    "these tracked files would be one module,"
+                    " so an import of that name reaches only one of them:",
+                    clashes,
+                ),
+                findings.RefusedError(
+                    "rename one of each pair above so every module name is one file's"
+                ),
+            ],
         )
-        findings.finding(
-            "", "rename one of each pair above so every module name is one file's"
-        )
-        return None
     return ":".join(roots)
 
 
@@ -208,17 +213,14 @@ def main(argv: list[str]) -> int:
     )
     parser.parse_args(argv)
     task = findings.task_name()
-    # Every tracked Python source and stub, less a vendored tree: the
-    # task file's guard lists the same, and skips clean when it is empty.
+    # Every tracked Python source and stub, less a vendored tree.
     files = selections.selected("python")
+    if not files:
+        return skipped("no Python tracked")
     version = pinned_mypy(MISE)
-    if version is None:
-        return 1
     runs = interpreters(task, files)
     red = seams(files)
     roots = import_roots(files, MISE)
-    if roots is None:
-        return 1
     for exe, population in runs:
         if population:
             red = check(MISE / "mypy.ini", exe, population, roots) or red

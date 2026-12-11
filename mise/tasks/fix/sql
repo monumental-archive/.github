@@ -1,8 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-sql=() && org_nul_read sql "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections sql
-[[ -n ${sql[0]+set} ]] || {
-  echo "fix:sql: no SQL tracked, skipped"
-  exit 0
-}
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" sql-lint fix

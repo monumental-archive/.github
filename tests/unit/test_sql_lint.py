@@ -11,8 +11,9 @@ records the paths it was handed and runs the belt's REAL sqlfluff on
 them under the delivered config, so its status is sqlfluff's own. Every
 row asserts the list sqlfluff was handed and the lines printed.
 
-Four rows run the tasks' own files (the guard, lint and fix); the
-rest call `main` in this process.
+Every row calls `main` in this process (#2706): the skip when no SQL is
+tracked, which the task file's guard held before, is the command's,
+and a refusal is raised, ended as the launcher ends it.
 
 Mutation-checked when the rows drove the shell, one mutant at a time:
 the exclusion emptied reds 5 rows; a filename match
@@ -36,15 +37,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, pg_snapshots, sql_lint
+from belt import findings, launcher, sql_lint
 from belt.rust_task import NO_CARGO
-from belt.testing.typed_pytest import fixture
+from belt.tree import MISE
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-BELT = support.MISE
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # A file size past what one read of the file takes, so a skip that read
 # only its head would miss the rest.
@@ -118,14 +118,12 @@ class Planted:
         request: pytest.FixtureRequest,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
     ) -> None:
         """Make a repository, the shims, and an empty member list.
 
         The tool is asserted first, as the belt's tasks assert theirs: a
         row that needs sqlfluff fails by name without it (#1528).
         """
-        self.task_run = task_run
         self.root = tmp_path
         self.shims = Path(tempfile.mkdtemp()).resolve()
         request.addfinalizer(
@@ -140,7 +138,6 @@ class Planted:
         self.metadata = self.shims / "metadata.json"
         self.packages: list[dict[str, object]] = []
         base = env(
-            ORG_BELT_DIR=str(BELT),
             PLANT_METADATA=str(self.metadata),
             PLANT_SQLFLUFF=real_sqlfluff(),
             PLANT_SQLFLUFF_LOG=str(self.log),
@@ -215,30 +212,12 @@ class Planted:
             return []
         return sorted(self.log.read_text().splitlines())
 
-    def task(self, task: str) -> subprocess.CompletedProcess[str]:
-        """Run one task's own file in the planted repository.
 
-        Returns:
-            The finished process.
-
-        """
-        self.document()
-        as_mise = self.task_run(task)
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.root,
-            env=self.env | {"ORG_FINDINGS": ""} | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
-
-
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     request: pytest.FixtureRequest,
     env: support.Env,
-    task_run: support.TaskRunner,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -246,17 +225,17 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, request, env=env, task_run=task_run)
+    return Planted(tmp_path, request, env=env)
 
 
 type Run = Callable[[str], tuple[int, str, str]]
 
 
-@fixture
+@pytest.fixture
 def run(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> Run:
-    """Give a row the in-process call of `belt sql-lint <mode>`.
+    """Give a row the in-process call of `belt sql-lint <mode>`, ended as launched.
 
     Returns:
         The runner: its status, stdout and stderr.
@@ -265,7 +244,7 @@ def run(
 
     def called(mode: str) -> tuple[int, str, str]:
         planted.enter(monkeypatch, f"{mode}:sql")
-        status = sql_lint.main([mode])
+        status = launcher.ended(lambda: sql_lint.main([mode]))
         out, err = capfd.readouterr()
         return status, out, err
 
@@ -277,7 +256,7 @@ def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
     path = planted.root / "snapshot.sql"
     path.write_text(LAB_SNAPSHOT)
     done = subprocess.run(
-        [real_sqlfluff(), "lint", "--config", str(BELT / "sqlfluff.cfg"), str(path)],
+        [real_sqlfluff(), "lint", "--config", str(MISE / "sqlfluff.cfg"), str(path)],
         capture_output=True,
         text=True,
     )
@@ -286,47 +265,41 @@ def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
     assert "RF06" in done.stdout
 
 
-@pytest.mark.belt_child
-def test_the_lint_task_leaves_the_snapshot_out(planted: Planted) -> None:
-    """lint:sql's own file: the snapshot sqlfluff would red is not handed it."""
+def test_lint_leaves_the_snapshot_out(planted: Planted, run: Run) -> None:
+    """Linting: the snapshot sqlfluff would red is not handed it."""
     planted.member("crates/ext", pgrx=True)
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
     planted.sql("crates/ext/sql/ext--0.1.0--0.2.0.sql", CLEAN_SQL)
-    done = planted.task("lint:sql")
-    assert (done.returncode, done.stderr) == (0, "")
+    status, out, err = run("lint")
+    assert (status, err) == (0, "")
     assert planted.handed() == ["crates/ext/sql/ext--0.1.0--0.2.0.sql"]
     assert (
         "lint:sql: 1 file(s) linted, 1 pg-schema snapshot(s) left to lint:pg-schema\n"
-    ) in done.stdout
+    ) in out
 
 
-@pytest.mark.belt_child
-def test_the_fix_task_leaves_the_snapshot_byte_for_byte(planted: Planted) -> None:
-    """fix:sql's own file hands sqlfluff the same list and never rewrites it."""
+def test_fix_leaves_the_snapshot_byte_for_byte(planted: Planted, run: Run) -> None:
+    """Fixing hands sqlfluff the same list and never rewrites the snapshot."""
     planted.member("crates/ext", pgrx=True)
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
     planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
-    done = planted.task("fix:sql")
-    assert done.returncode == 0, done.stderr
+    status, _, err = run("fix")
+    assert status == 0, err
     assert planted.handed() == ["crates/plain/schema.snapshot.sql"]
     assert (planted.root / SNAPSHOT).read_text() == LAB_SNAPSHOT
     fixed = (planted.root / "crates/plain/schema.snapshot.sql").read_text()
     assert fixed != LAB_SNAPSHOT
 
 
-@pytest.mark.belt_child
 @pytest.mark.parametrize("mode", ["lint", "fix"])
-def test_no_sql_is_a_skip(mode: str, planted: Planted) -> None:
-    """The task's guard: no SQL tracked (vendor/ is not the repository's)."""
+def test_no_sql_is_the_task_s_skip(mode: str, planted: Planted, run: Run) -> None:
+    """No SQL tracked (vendor/ is not the repository's): skipped before cargo."""
     planted.member("crates/ext", pgrx=True)
     planted.sql("vendor/dep/up.sql", CLEAN_SQL)
     (planted.root / "untracked.sql").write_text(CLEAN_SQL)
-    done = planted.task(f"{mode}:sql")
-    assert (done.returncode, done.stdout, done.stderr) == (
-        0,
-        f"{mode}:sql: no SQL tracked, skipped\n",
-        "",
-    )
+    (planted.shims / "cargo").unlink()
+    planted.env["PATH"] = support.git_only(planted.shims)
+    assert run(mode) == (0, f"{mode}:sql: no SQL tracked, skipped\n", "")
     assert planted.handed() == []
 
 
@@ -355,7 +328,7 @@ def test_same_name_outside_an_extension_is_still_linted(
     planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
     planted.sql("db/schema.snapshot.sql", CLEAN_SQL)
     status, out, err = run("lint")
-    assert status == sql_lint.EXIT_RED
+    assert status == 1
     want = ["crates/plain/schema.snapshot.sql", "db/schema.snapshot.sql"]
     assert planted.handed() == want
     assert "crates/plain/schema.snapshot.sql] FAIL" in out
@@ -368,7 +341,7 @@ def test_no_extension_excludes_nothing(planted: Planted, run: Run) -> None:
     planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
     planted.sql("db/up.sql", CLEAN_SQL)
     status, _, err = run("lint")
-    assert status == sql_lint.EXIT_RED
+    assert status == 1
     assert planted.handed() == ["crates/plain/schema.snapshot.sql", "db/up.sql"]
     assert err.splitlines() == [FINDINGS_ABOVE]
 
@@ -396,7 +369,7 @@ def test_sql_over_the_size_default_is_linted(planted: Planted, run: Run) -> None
     planted.sql("db/big.sql", CLEAN_SQL.upper() * 2100 + "select 1;\n")
     assert (planted.root / "db/big.sql").stat().st_size > PAST_THE_READ
     status, out, err = run("lint")
-    assert status == sql_lint.EXIT_RED
+    assert status == 1
     assert planted.handed() == ["db/big.sql"]
     assert "L:2101 | P:   1 | CP01 | Keywords must be consistently upper case." in out
     assert "Skipping to avoid parser lock" not in out + err
@@ -428,7 +401,10 @@ def test_only_belt_owned_sql_skips_without_sqlfluff(
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_a_red_derivation_reds_before_sqlfluff(
-    mode: str, planted: Planted, run: Run, capfd: pytest.CaptureFixture[str]
+    mode: str,
+    planted: Planted,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A broken cargo must not read as "the belt owns nothing"."""
     planted.member("crates/ext", pgrx=True)
@@ -436,8 +412,9 @@ def test_a_red_derivation_reds_before_sqlfluff(
     planted.sql("db/up.sql", CLEAN_SQL)
     # No metadata document: the shim exits 101.
     planted.packages.clear()
+    planted.enter(monkeypatch, f"{mode}:sql")
     with pytest.raises(findings.RefusedError) as failed:
-        run(mode)
+        sql_lint.main([mode])
     assert (str(failed.value), failed.value.status, capfd.readouterr().out) == (
         f"{support.METADATA} exited {support.CARGO_FAILED}",
         support.CARGO_FAILED,
@@ -488,7 +465,7 @@ def test_sqlfluff_is_handed_the_mode_the_config_and_the_files(
     assert planted.argv.read_text().splitlines() == [
         mode,
         "--config",
-        str(BELT / "sqlfluff.cfg"),
+        str(MISE / "sqlfluff.cfg"),
         "--ignore-local-config",
         "db/up.sql",
     ]
@@ -540,7 +517,7 @@ def test_a_repository_escape_is_not_honoured(
         planted.sql(name, text)
     planted.sql("db/up.sql", sql)
     status, out, err = run("lint")
-    assert status == sql_lint.EXIT_RED
+    assert status == 1
     assert RF04 in out, out
     assert err.splitlines() == [FINDINGS_ABOVE]
 
@@ -569,12 +546,12 @@ def test_the_input_names_the_keyword_columns(
         planted.env[sql_lint.INPUT] = value
     planted.sql("db/up.sql", TWO_KEYWORD_COLUMNS)
     status, out, err = run("lint")
-    assert status == sql_lint.EXIT_RED
+    assert status == 1
     assert err.splitlines() == [FINDINGS_ABOVE]
     assert (RF04 in out) == reads_year, out
     assert ZONE in out, out
     config = planted.argv.read_text().splitlines()[2]
-    assert (config == str(BELT / "sqlfluff.cfg")) == reads_year, config
+    assert (config == str(MISE / "sqlfluff.cfg")) == reads_year, config
     assert not config.startswith(str(planted.root)), config
 
 
@@ -597,7 +574,7 @@ def test_a_token_that_is_not_a_word_is_refused(
     planted.env[sql_lint.INPUT] = f"zone,{token}"
     planted.sql("db/up.sql", CLEAN_SQL)
     status, out, err = run("lint")
-    assert (status, out) == (sql_lint.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == [
         f'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "{token}", which is not a word',
         '  expected a comma-separated list of column names, e.g. "year,zone"',
@@ -613,7 +590,7 @@ def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> N
     planted.env["PATH"] = support.git_only(planted.shims)
     planted.env[sql_lint.INPUT] = 'zone,year"'
     status, out, err = run("lint")
-    assert (status, out) == (pg_snapshots.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == [
         f"lint:sql: {NO_CARGO}",
         'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
@@ -632,13 +609,31 @@ def test_postgres_icu_locale_is_no_finding(planted: Planted, run: Run) -> None:
     assert "RF05" not in out, out
 
 
+def test_a_token_that_is_not_a_word_raises_the_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader raises it, for the launcher to write: no subject, status 1."""
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:sql")
+    monkeypatch.setenv(sql_lint.INPUT, "year zone")
+    with pytest.raises(findings.RefusedError) as refused:
+        sql_lint.keyword_columns()
+    got = refused.value
+    assert (str(got), got.detail, got.subject, got.status, got.task) == (
+        f'{sql_lint.INPUT} holds "year zone", which is not a word',
+        ('expected a comma-separated list of column names, e.g. "year,zone"',),
+        "",
+        1,
+        "lint:sql",
+    )
+
+
 def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:
     """No sqlfluff on PATH: one finding naming the remedy, nothing run."""
     planted.sql("db/up.sql", CLEAN_SQL)
     (planted.shims / "sqlfluff").unlink()
     planted.env["PATH"] = support.git_only(planted.shims)
     status, out, err = run("lint")
-    assert (status, out) == (sql_lint.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == ["lint:sql: sqlfluff is not on PATH — run: mise install"]
 
 

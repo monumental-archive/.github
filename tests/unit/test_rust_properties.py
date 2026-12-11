@@ -4,11 +4,13 @@
 `mise` is a STUB on PATH, a child as the real one is: the audit runs
 the repository's own `test` task through it, and the stub records each
 call, the ORG_PROPERTY_SEED it was handed and whether a PROPTEST_CASES
-reached it. The task files (#2189) keep one shell step, the skip where
-no Cargo.lock is tracked, and run by bash for that. What proptest does
-with the seed the belt's `[env]` hands it was measured on real crates
-and is recorded in docs/tooling-verdicts.md; the rows here hold the two
-`[env]` lines to exactly what was measured.
+reached it. A refusal is raised (#2706), and the rows end the call as
+the launcher does. The skip where no Cargo.lock is tracked is the
+command's, its task file one command. What proptest does with the seed
+the belt's `[env]` hands it was measured on real crates and is
+recorded in docs/tooling-verdicts.md; the rows that hold the two
+`[env]` lines to exactly what was measured are
+tests/repo/test_rust_properties.py's.
 
 Each red row asserts its message, not just the exit status: a planted
 row scored on exit alone can pass for the wrong reason.
@@ -16,16 +18,14 @@ row scored on exit alone can pass for the wrong reason.
 
 import os
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, typed_std, workflow_yaml
+from belt import decoded, findings, launcher, typed_std
 from belt import rust_properties as rp
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -34,10 +34,6 @@ if TYPE_CHECKING:
 # Two unset runs, each drawing its own seed.
 DRAWS = 2
 
-CANON = support.CANON
-CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
-LINT = "lint:rust-properties"
-AUDIT = "audit:rust-properties"
 SKIP_LINT = "lint:rust-properties: no tracked Cargo.lock locks proptest, skipped\n"
 SKIP_AUDIT = "audit:rust-properties: no tracked Cargo.lock locks proptest, skipped\n"
 PROFILES = [("lint", SKIP_LINT), ("audit", SKIP_AUDIT)]
@@ -116,7 +112,7 @@ class Tree:
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.chdir(self.root)
-        code = rp.main([profile])
+        code = launcher.ended(lambda: rp.main([profile]))
         said = self.capfd.readouterr()
         calls, seed, cases = (self.out / n for n in ("calls", "seed", "cases"))
         return Ran(
@@ -165,7 +161,7 @@ def planted(
 Planter = Callable[[dict[str, str]], Tree]
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -369,7 +365,7 @@ def test_a_seed_proptest_would_not_read_is_a_usage_error(
 ) -> None:
     """Proptest ignores a non-number without a word (measured)."""
     got = tree(LOCKED).run("audit", ORG_PROPERTY_SEED=given)
-    assert (got.returncode, got.stdout) == (rp.EXIT_USAGE, "")
+    assert (got.returncode, got.stdout) == (2, "")
     assert got.stderr == (
         "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
         f" 2^64-1, got '{given}'\n"
@@ -416,7 +412,7 @@ def test_no_test_task_is_red_by_lock_file(tree: Planter) -> None:
 def test_no_test_task_and_a_bad_seed_are_both_said(tree: Planter) -> None:
     """Neither check reads the other's result: one run says both."""
     got = tree(LOCKED).run("audit", STUB_HAS_TEST="0", ORG_PROPERTY_SEED="-1")
-    assert (got.returncode, got.stdout) == (rp.EXIT_USAGE, "")
+    assert (got.returncode, got.stdout) == (2, "")
     assert got.stderr == (
         f"audit:rust-properties: Cargo.lock{NO_TEST}"
         "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
@@ -451,66 +447,34 @@ def test_no_mise_is_red_by_the_readers_words(
     assert got.calls == NONE
 
 
+def test_a_proptest_below_1_7_raises_the_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lint raises it, for the launcher to write: each pin, the remedy."""
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:rust-properties")
+    with pytest.raises(findings.RefusedError) as refused:
+        rp.lint("lint:rust-properties", [("a/Cargo.lock", "1.6.0")])
+    got = refused.value
+    assert (str(got), got.detail, got.subject, got.status) == (
+        (
+            "proptest below 1.7.0 ignores PROPTEST_RNG_SEED,"
+            " so the gate's seed never reaches it:"
+        ),
+        (
+            "a/Cargo.lock: proptest 1.6.0 is below 1.7.0",
+            "update proptest to 1.7.0 or later (cargo update -p proptest)",
+        ),
+        "",
+        1,
+    )
+
+
 def test_a_named_task_is_kept(tree: Planter) -> None:
     """MISE_TASK_NAME set by mise is the finding's task, not the label."""
     got = tree({"Cargo.lock": lock(("proptest", "1.0.0"))}).run(
         "lint", MISE_TASK_NAME="ci:lint"
     )
     assert got.stderr.startswith("ci:lint: proptest below 1.7.0")
-
-
-# The task files: the one shell step, the skip with no Cargo.lock.
-@pytest.mark.belt_child
-@pytest.mark.parametrize("task", [LINT, AUDIT])
-@pytest.mark.parametrize(
-    "files",
-    [{"README.md": "x\n"}, {"Cargo.lock": lock(("rand", "0.9.0"))}],
-    ids=["no lock", "a lock"],
-)
-def test_the_task_file_skips_or_starts_the_belt(
-    task: str,
-    files: dict[str, str],
-    tree: Planter,
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> None:
-    """No lock tracked: the file's own skip; else the belt's.
-
-    The locks are the belt's selection (`belt selections cargo-locks`,
-    #2295), so the belt starts either way.
-    """
-    root = tree(files).root
-    python = support.tool("python3")
-    as_mise = task_run(task)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=root,
-        env=env(ORG_PYTHON=python) | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    skip = f"{task}: no tracked Cargo.lock locks proptest, skipped\n"
-    assert (done.returncode, done.stdout, done.stderr) == (0, skip, "")
-
-
-# The gate's seed is the belt's, and nothing in the gate moves it.
-def test_the_belt_env_sets_the_seed_and_no_timeout() -> None:
-    """mise/config.toml's two `[env]` lines, exactly as #1930 writes them."""
-    env = decoded.as_object(CONFIG["env"], "env")
-    assert (
-        env.get("PROPTEST_RNG_SEED")
-        == "{{ get_env(name='ORG_PROPERTY_SEED', default='1') }}"
-    )
-    assert env.get("PROPTEST_TIMEOUT") == "0"
-    assert "PROPTEST_CASES" not in env
-
-
-def test_the_gate_workflow_sets_no_property_seed() -> None:
-    """ci.yml never sets ORG_PROPERTY_SEED, so the gate's seed is 1."""
-    path = CANON / ".github" / "workflows" / "ci.yml"
-    runs = "\n".join(r.text for r in workflow_yaml.runs(path))
-    assert "ORG_PROPERTY_SEED" not in runs
-    assert "ORG_PROPERTY_SEED" not in path.read_text()
 
 
 # rust_properties.py's readings, in process.
@@ -594,7 +558,7 @@ def test_a_profile_that_is_neither_is_a_usage_error(
     with pytest.raises(SystemExit) as ended:
         rp.main(["fix"])
     out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (rp.EXIT_USAGE, "")
+    assert (ended.value.code, out) == (support.USAGE, "")
     assert err.splitlines()[-1] == (
         "belt rust-properties: error: argument profile: invalid choice: 'fix'"
         " (choose from 'lint', 'audit')"

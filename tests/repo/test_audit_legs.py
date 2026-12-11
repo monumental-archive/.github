@@ -407,17 +407,17 @@ def test_a_guarded_job_with_no_if_is_named() -> None:
 
 
 def test_a_row_on_an_unguarded_job_is_named() -> None:
-    """Planted: links runs everywhere, so a `when` would skip it."""
+    """Planted: regression-tests runs everywhere, so a `when` would skip it."""
     table = audit_legs.load_table()
-    table["repo-records"]["links"] = audit_legs.Row(when=("*.md",))
+    table["repo-records"]["regression-tests"] = audit_legs.Row(when=("*.md",))
     got = drift(table)
     assert (
-        "repo-records.yml: links runs audit:links before any guard;"
-        " its row must carry no `when`"
+        "repo-records.yml: regression-tests runs audit:regression-tests before"
+        " any guard; its row must carry no `when`"
     ) in got
     assert (
-        "repo-records.yml: applies declares bestpractices; the conditional"
-        " rows and lists are bestpractices links"
+        "repo-records.yml: applies declares bestpractices links; the"
+        " conditional rows and lists are bestpractices links regression-tests"
     ) in got
 
 

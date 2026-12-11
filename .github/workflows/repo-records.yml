@@ -40,6 +40,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       bestpractices: ${{ steps.applies.outputs.bestpractices }}
+      links: ${{ steps.applies.outputs.links }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,6 +66,8 @@ jobs:
 
   links:
     name: tracked links resolve
+    needs: applies
+    if: ${{ needs.applies.outputs.links == 'true' }}
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}

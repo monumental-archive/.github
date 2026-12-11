@@ -13,9 +13,8 @@ there are a red no edit can clear, and its fixes would make
 one derivation; a red derivation reds the task before sqlfluff runs,
 never reading as "the belt owns nothing".
 
-The task keeps its guard (tracked SQL) and its skip message, as
-lint:rust does; only the belt's snapshots tracked is a skip that says
-so here.
+No SQL tracked is a skip, said before the snapshots are derived;
+only the belt's snapshots tracked is a skip that says so.
 `lint` reds with a finding when sqlfluff does and otherwise counts what
 it linted; `fix` runs sqlfluff's non-interactive fixer on the fixer
 contract (#2496): sqlfluff's 1, violations left once the fixable ones
@@ -42,14 +41,14 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
+import shutil
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, pg_snapshots, selections
+from belt import decoded, findings, pg_snapshots, selections, tool_run
+from belt.skipped import skipped
 from belt.tree import MISE
 
-EXIT_RED = 1
 # sqlfluff fix's status for violations it left; its fixes are written.
 VIOLATIONS_LEFT = 1
 # The tool's arguments, per mode, before the config and the files.
@@ -65,46 +64,35 @@ class Args(argparse.Namespace):
     mode: str
 
 
-def selected(
-    mode: str, owned: list[pg_snapshots.Snapshot]
-) -> tuple[list[str], int] | None:
+def linted(files: list[str], owned: list[pg_snapshots.Snapshot]) -> list[str]:
     """Choose the tracked SQL sqlfluff is handed: the belt's snapshots left out.
 
-    Only the snapshots tracked is a skip, said here.
-
     Returns:
-        The files and how many snapshots were left out; None on a skip.
+        The files, in order.
 
     """
-    files = selections.selected("sql")
     paths = {each.path for each in owned}
-    linted = [file for file in files if file not in paths]
-    skipped = len(files) - len(linted)
-    if not linted:
-        counted = f" ({skipped} pg-schema snapshot(s))" if mode == "lint" else ""
-        print(f"{mode}:sql: only belt-owned SQL tracked{counted}, skipped")
-        return None
-    return linted, skipped
+    return [file for file in files if file not in paths]
 
 
-def keyword_columns() -> list[str] | None:
+def keyword_columns() -> list[str]:
     """Read the repository's keyword-named columns from ORG_SQL_KEYWORD_COLUMNS.
 
     Returns:
         Each comma-separated token, trimmed, blanks dropped (empty when
-        the value is); None after the finding when a token is not a bare
-        word.
+        the value is).
+
+    Raises:
+        findings.RefusedError: a token is not a bare word.
 
     """
     words = [token.strip() for token in os.environ.get(INPUT, "").split(",")]
     for word in words:
         if word and not WORD.fullmatch(word):
-            findings.finding(
-                "",
+            raise findings.RefusedError(
                 f'{INPUT} holds "{word}", which is not a word',
                 ['expected a comma-separated list of column names, e.g. "year,zone"'],
             )
-            return None
     return [word for word in words if word]
 
 
@@ -124,13 +112,15 @@ def composed(rules: str, columns: list[str]) -> str:
     )
 
 
-def sqlfluff(mode: str, linted: list[str], skipped: int, config: Path) -> int:
+def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
     """Run sqlfluff over the files under the one config it is handed.
 
     Returns:
         `fix`: 0 for violations left, else sqlfluff's status. `lint`: 0
-        with the count said, or EXIT_RED with a finding. EXIT_RED when
-        there is no sqlfluff.
+        with the count said.
+
+    Raises:
+        findings.RefusedError: there is no sqlfluff, or `lint` found.
 
     """
     argv = [
@@ -140,21 +130,18 @@ def sqlfluff(mode: str, linted: list[str], skipped: int, config: Path) -> int:
         str(config),
         "--ignore-local-config",
     ]
-    try:
-        status = subprocess.run([*argv, *linted]).returncode
-    except FileNotFoundError:
-        findings.finding("", "sqlfluff is not on PATH — run: mise install")
-        return EXIT_RED
+    if shutil.which("sqlfluff") is None:
+        raise findings.RefusedError("sqlfluff is not on PATH — run: mise install")
+    status = tool_run.over(argv, files)
     if mode == "fix":
         return 0 if status == VIOLATIONS_LEFT else status
     if status != 0:
-        findings.finding(
-            "", "findings above — run fix:sql for the fixable ones; the rest by hand"
+        raise findings.RefusedError(
+            "findings above — run fix:sql for the fixable ones; the rest by hand"
         )
-        return EXIT_RED
     print(
-        f"lint:sql: {len(linted)} file(s) linted,"
-        f" {skipped} pg-schema snapshot(s) left to lint:pg-schema"
+        f"lint:sql: {len(files)} file(s) linted,"
+        f" {left} pg-schema snapshot(s) left to lint:pg-schema"
     )
     return 0
 
@@ -163,10 +150,11 @@ def main(argv: list[str]) -> int:
     """Run sqlfluff over the tracked SQL the belt does not own.
 
     Returns:
-        0 on a skip or a pass, the derivation's status when it is red
-        (a value of ORG_SQL_KEYWORD_COLUMNS that is not words said
-        beside it), EXIT_RED on a lint finding or such a value,
-        `fix`'s status from `sqlfluff`; argparse's 2 on a usage error.
+        0 on a skip or a pass, the derivation's status when it is red,
+        `fix`'s status from `sqlfluff`; argparse's 2 on a usage error. A
+        lint finding, no sqlfluff, or a value of ORG_SQL_KEYWORD_COLUMNS
+        that is not words (said beside a red derivation too) is a
+        refusal.
 
     """
     parser = argparse.ArgumentParser(
@@ -177,23 +165,25 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
+    files = selections.selected("sql")
+    if not files:
+        return skipped("no SQL tracked")
     status, owned = pg_snapshots.derive()
     if status != 0:
         # A red derivation does not hide a value that is not words (#2500).
         keyword_columns()
         return status
-    chosen = selected(args.mode, owned)
-    if chosen is None:
-        return 0
+    chosen = linted(files, owned)
+    left = len(files) - len(chosen)
+    if not chosen:
+        counted = f" ({left} pg-schema snapshot(s))" if args.mode == "lint" else ""
+        return skipped(f"only belt-owned SQL tracked{counted}")
     columns = keyword_columns()
-    if columns is None:
-        return EXIT_RED
-    linted, skipped = chosen
     delivered = MISE / "sqlfluff.cfg"
     if not columns:
-        return sqlfluff(args.mode, linted, skipped, delivered)
+        return sqlfluff(args.mode, chosen, left, delivered)
     rules = decoded.load_text(delivered.read_bytes())
     with tempfile.NamedTemporaryFile("w") as config:
         config.write(composed(rules, columns))
         config.flush()
-        return sqlfluff(args.mode, linted, skipped, Path(config.name))
+        return sqlfluff(args.mode, chosen, left, Path(config.name))

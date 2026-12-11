@@ -2918,8 +2918,9 @@ dir = "{{cwd}}"
 # broken link is a finding record (#1955), subject the file and the
 # line in the detail, and the exit status is lychee's own. The names go
 # on one command line, not through xargs: a split list is two reports
-# and xargs' 123 in place of lychee's status. No skip exit: the
-# task runs everywhere (mise/audit-legs.toml).
+# and xargs' 123 in place of lychee's status. It skips on a tree
+# tracking no markdown, and its job applies only where one does
+# (mise/audit-legs.toml).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/links"
 
 [tasks."audit:actions"]

@@ -6,7 +6,8 @@ on PATH that logs its arguments, says a line on stderr, prints the
 row's document and exits with the row's status. One row runs the
 belt's pinned stele itself on an SPDX document with one versionless
 PURL: the row that meets the real tool. The refusal of each field of
-the wrong type is read from `read_report`, called on the document.
+the wrong type, and of another schema, is read from `read_report`,
+called on the document: a refusal of the belt's one kind (#2706).
 """
 
 import json
@@ -17,15 +18,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, stele_findings
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, stele_findings
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "audit:inventory"
-PASSED_THROUGH = 2  # a status of stele's the task passes on
 
 STUB = """\
 import os, sys
@@ -177,7 +176,7 @@ class Adapter:
         return got[0]["subject"], str(got[0]["message"])
 
 
-@fixture
+@pytest.fixture
 def adapter(tmp_path: Path, env: support.Env) -> Adapter:
     """Give each row its own Adapter.
 
@@ -373,7 +372,30 @@ def test_a_field_that_does_not_decode_is_refused_by_name(
     """Each field the reader reads names itself when it is the wrong type."""
     with pytest.raises(stele_findings.NotAReportError) as refused:
         stele_findings.read_report(json.dumps(document).encode())
-    assert str(refused.value) == f"the output is not stele's report: {reason}"
+    got = refused.value
+    assert isinstance(got, findings.RefusedError)
+    assert (str(got), got.subject, got.status) == (
+        f"the output is not stele's report: {reason}",
+        "",
+        1,
+    )
+
+
+def test_another_schema_is_a_refusal_naming_both(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Schema 10 is the belt's one refusal, both numbers in its words."""
+    monkeypatch.setenv("MISE_TASK_NAME", TASK)
+    with pytest.raises(stele_findings.NotAReportError) as refused:
+        stele_findings.read_report(report("PASS", schema=10).encode())
+    got = refused.value
+    assert isinstance(got, findings.RefusedError)
+    assert (str(got), got.subject, got.status, got.task) == (
+        "the report is schema 10; this adapter reads schema 9",
+        "",
+        1,
+        TASK,
+    )
 
 
 def test_the_verdict_line_is_flushed(
@@ -392,10 +414,10 @@ def test_stele_s_status_is_the_exit(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A status of 2 from stele with a PASS document exits 2."""
-    adapter.answer(monkeypatch, report("PASS"), PASSED_THROUGH)
+    adapter.answer(monkeypatch, report("PASS"), 2)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
-    assert status == PASSED_THROUGH, err
+    assert status == 2, err
     assert adapter.records() == []
 
 

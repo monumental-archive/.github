@@ -28,8 +28,7 @@ the environment (#1631, #2160).
 
     belt python-properties gate|audit
 
-The task file skips clean before it when no `*prop_*.py` is tracked;
-this skips clean, by name, when none of those is named `prop_*.py`.
+Skips clean, by name, when no tracked file is named `prop_*.py`.
 Exits 1 with a refusal, else the runner's status.
 """
 
@@ -39,6 +38,7 @@ import subprocess
 from pathlib import PurePosixPath
 
 from belt import findings, hypothesis_imports, pytest_env, selections, tracked
+from belt.skipped import skipped
 from belt.tree import ROOT
 
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
@@ -95,8 +95,11 @@ def main(argv: list[str]) -> int:
     """Find the property files, hold the line, and run them on the venv.
 
     Returns:
-        0 when skipped or every property held; 1 with a refusal or a
-        failed run.
+        0 when skipped or every property held; the runner's status.
+
+    Raises:
+        findings.RefusedError: a file that is not a property file
+            imports Hypothesis, each named.
 
     """
     parser = argparse.ArgumentParser(
@@ -113,18 +116,15 @@ def main(argv: list[str]) -> int:
     os.environ.setdefault("MISE_TASK_NAME", label)
     files = [f for f in tracked.tracked(*PROPERTIES) if is_property(f)]
     if not files:
-        print(f"{label}: no prop_*.py tracked, skipped")
-        return 0
+        return skipped("no prop_*.py tracked")
     if args.profile == "gate":
         leaked = leaks()
         if leaked:
-            findings.finding(
-                "",
+            raise findings.RefusedError(
                 "these import Hypothesis (or cannot be read) but are not"
                 " prop_*.py files:",
                 [*leaked, REMEDY],
             )
-            return 1
     venv = pytest_env.python(label)
     runner = [venv, "-I", str(ROOT), RUNNER, args.profile, *files]
     return subprocess.run(runner).returncode
