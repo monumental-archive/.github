@@ -18,19 +18,28 @@ the union of every `[[source]]` row's `spec_ids` and every
 mapping may name an id the pin does not have (a renamed anchor left
 behind).
 
-Canon-only: the task's guard skips a tree with no identity
-declaration, so a missing input here is red by name, never a skip
-(#738). Network, so an audit, never the gate.
+Canon-only: a tree that tracks no identity declaration is not the
+canon, and is skipped; on the canon a missing input is red by name,
+never a skip (#738). Each red is a `findings.RefusedError`, those found
+in one run raised together (#2706). Network, so an audit, never the
+gate.
 """
 
 import argparse
 import difflib
 import urllib.error
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, findings, tracked, typed_std
+from belt.skipped import skipped
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 TAG = "audit:spec-drift"
+# The canon's identity: the tree that tracks it is the canon (#738).
+IDENTITY = "security/identity.toml"
 PAGE = "https://slsa.dev/spec/v1.2/source-requirements"
 FETCH_SECONDS = 60
 MATRIX = "slsa/spec-source-matrix.txt"
@@ -116,21 +125,22 @@ def mapped(text: bytes) -> list[str]:
     return sorted(ids)
 
 
-def coverage(pin: list[str], names: list[str]) -> bool:
+def coverage(pin: list[str], names: list[str]) -> Iterator[findings.RefusedError]:
     """Hold the mappings to the pin, both ways.
 
-    Returns:
-        False when every pinned id is mapped or declined and every
-        mapped id is pinned; True with findings otherwise. The pin
-        equals the page by now, so each of its lines is `id tick-count`.
+    The pin equals the page by now, so each of its lines is
+    `id tick-count`.
+
+    Yields:
+        A refusal naming the pinned ids nothing maps or declines, then
+        one naming the mapped ids the pin lacks; none when both hold.
 
     """
     ids = [line.split()[0] for line in pin]
     uncovered = [i for i in ids if i not in names]
     stale = [i for i in names if i not in ids]
     if uncovered:
-        findings.finding(
-            "",
+        yield findings.RefusedError(
             "spec requirement(s) neither mapped nor declined:"
             + "".join(f" {i}" for i in uncovered),
             (
@@ -139,46 +149,33 @@ def coverage(pin: list[str], names: list[str]) -> bool:
             ),
         )
     if stale:
-        findings.finding(
-            "",
+        yield findings.RefusedError(
             "mapping names id(s) the spec does not have:"
             + "".join(f" {i}" for i in stale),
             ("an anchor was renamed or removed; re-map against the live page",),
         )
-    return bool(uncovered or stale)
 
 
-def judge() -> int:
-    """Compare the live page with the pin, then the mappings with the pin.
+def compared() -> list[str]:
+    """Compare the live page with the pin.
 
     Returns:
-        The process exit status. A page that could not be fetched is
-        `fetch`'s refusal: nothing was compared.
+        The pin, equal to the page.
+
+    Raises:
+        findings.RefusedError: the page could not be fetched, yields no
+            requirement rows, or differs from the pin.
 
     """
-    missing = [f for f in (MATRIX, REQUIREMENTS) if not tracked.has(f)]
-    if missing:
-        findings.finding(
-            "",
-            "on the canon, and input(s) this leg reads are missing:"
-            + "".join(f" {f}" for f in missing),
-            ("a canon-only audit reds on a missing input, never skips (#738).",),
-        )
-    if MATRIX in missing:
-        # The comparison and the coverage both read the pin.
-        return 1
     live = extract(fetch(PAGE))
     if not live:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "extracted zero requirement rows — the page shape changed;",
             ("that is itself drift: re-derive the extraction and re-map (#349 S2)",),
         )
-        return 1
     pin = pinned(Path(MATRIX).read_text())
     if sorted(pin) != sorted(live):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the spec's requirement matrix moved:",
             (
                 *difflib.unified_diff(
@@ -188,27 +185,61 @@ def judge() -> int:
                 "slsa/spec-source-matrix.txt (#349 S2, the #203 lesson)",
             ),
         )
-        return 1
-    # The coverage reads the mappings, so it runs only when they are there.
-    if missing or coverage(pin, mapped(Path(REQUIREMENTS).read_bytes())):
-        return 1
-    print(f"{TAG}: {len(pin)} requirement(s), matrix unchanged, all covered")
-    return 0
+    return pin
+
+
+def judge() -> int:
+    """Compare the live page with the pin, then the mappings with the pin.
+
+    A missing input is said, and the page is still compared when the
+    pin is there; the mappings are held to the pin only when they are
+    there and the page equals it.
+
+    Returns:
+        0 when the matrix is unchanged and covered.
+
+    Raises:
+        ExceptionGroup: a `findings.RefusedError` per red, in the order
+            found.
+
+    """
+    missing = [f for f in (MATRIX, REQUIREMENTS) if not tracked.has(f)]
+    refused: list[findings.RefusedError] = []
+    if missing:
+        refused.append(
+            findings.RefusedError(
+                "on the canon, and input(s) this leg reads are missing:"
+                + "".join(f" {f}" for f in missing),
+                ("a canon-only audit reds on a missing input, never skips (#738).",),
+            )
+        )
+    # The comparison and the coverage both read the pin.
+    if MATRIX not in missing:
+        try:
+            pin = compared()
+        except findings.RefusedError as drifted:
+            refused.append(drifted)
+        else:
+            if not missing:
+                refused.extend(coverage(pin, mapped(Path(REQUIREMENTS).read_bytes())))
+            if not refused:
+                print(
+                    f"{TAG}: {len(pin)} requirement(s), matrix unchanged, all covered"
+                )
+                return 0
+    raise ExceptionGroup("the matrix or its mappings disagree", refused)
 
 
 def main(argv: list[str]) -> int:
     """Hold the pinned matrix to the live spec, and the mappings to the pin.
 
     Returns:
-        0 when the matrix is unchanged and covered; 1 with findings when
-        it moved, is not covered, or an input cannot be read.
+        0 when the matrix is unchanged and covered, or off the canon.
 
     """
     argparse.ArgumentParser(
         prog="belt spec-drift", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    try:
-        return judge()
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err))
-        return 1
+    if not tracked.has(IDENTITY):
+        return skipped(f"no tracked {IDENTITY}, not the canon")
+    return judge()
