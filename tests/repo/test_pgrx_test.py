@@ -18,7 +18,6 @@ from tests import support
 from tests.unit.test_pgrx_test import (
     LABEL,
     MAJORS,
-    NOTHING,
     STABLE,
     Planted,
     suites,
@@ -183,7 +182,7 @@ def test_check_runs_no_suite_names_the_legs_and_excludes_the_crate(
         **coverage_tasks.measured_run(),
     )
     assert done.returncode == 0, done.stderr
-    assert suites(log) == NOTHING
+    assert suites(log) == []
     for major in MAJORS:
         assert (
             f"coverage:check: pgrx-pg{major}: measured and held by test:pgrx"
@@ -198,7 +197,7 @@ def test_check_runs_no_suite_names_the_legs_and_excludes_the_crate(
         f"cargo llvm-cov report --ignore-filename-regex ^{ext}/ --lcov"
     ), report
     built = [ln for ln in log if ln.startswith("cargo llvm-cov --workspace")]
-    assert built == NOTHING
+    assert built == []
     assert "coverage:check: rust leg holds its floor 80.0 (90%)" in done.stdout
 
 

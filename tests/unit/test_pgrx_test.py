@@ -134,10 +134,6 @@ MAJORS = [17, 18]
 # (#1877), under the `stable` toolchain they set.
 STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
-# What a row expects when a stub was never called, typed so the
-# comparison carries no Any.
-NOTHING: list[str] = []
-
 FLAGS = ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS")
 
 # The statuses the stub cargo exits with when a row plants a failure.
@@ -501,7 +497,7 @@ def test_the_hold_is_coverage_floor_py_scoped_to_its_major(planted: Planted) -> 
     done = planted.run_pgrx(PLANT_LH="18")
     assert done.returncode == 1
     assert f"{LABEL}: .coverage-floor" in done.stderr
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_every_declared_major_side_by_side_holds_its_own(planted: Planted) -> None:
@@ -610,7 +606,7 @@ def test_no_floor_runs_the_plain_suite_and_prints_no_figure(planted: Planted) ->
     (suite,) = suites(done.log)
     assert "|target=|profile=" in suite
     coverage = [ln for ln in done.log if ln.startswith("cargo llvm-cov")]
-    assert coverage == NOTHING
+    assert coverage == []
 
 
 def test_measure_runs_every_major_instrumented_and_holds_nothing(
@@ -648,7 +644,7 @@ def test_a_failed_suite_prints_no_figure(planted: Planted) -> None:
         " measures nothing\n"
     ) in done.stderr
     reports = [ln for ln in done.log if ln.startswith("cargo llvm-cov report")]
-    assert reports == NOTHING
+    assert reports == []
 
 
 @pytest.mark.parametrize("floor", [False, True])
@@ -770,7 +766,7 @@ def test_a_failed_show_env_is_its_status(planted: Planted) -> None:
     planted.floor()
     done = planted.run_pgrx(PLANT_SHOW_ENV_FAIL="1")
     assert done.returncode == SHOW_ENV_FAILED
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_no_profile_path_is_refused(planted: Planted) -> None:
@@ -779,7 +775,7 @@ def test_no_profile_path_is_refused(planted: Planted) -> None:
     done = planted.run_pgrx(PLANT_NO_PROFILE_EXPORT="1")
     assert done.returncode == 1
     assert (f"{LABEL}: pg18: the profile path '' is not absolute —\n") in done.stderr
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_a_relative_profile_path_is_refused(planted: Planted) -> None:
@@ -792,7 +788,7 @@ def test_a_relative_profile_path_is_refused(planted: Planted) -> None:
         "  the backends write it inside the data directory pgrx deletes on"
         " shutdown\n"
     ) in done.stderr
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_a_directory_another_live_run_holds_is_refused(planted: Planted) -> None:
@@ -814,8 +810,8 @@ def test_a_directory_another_live_run_holds_is_refused(planted: Planted) -> None
     ) in done.stderr
     assert "pgrx-pg18" not in done.stdout
     cleaned = [ln for ln in done.log if ln.startswith("cargo llvm-cov clean")]
-    assert cleaned == NOTHING
-    assert suites(done.log) == NOTHING
+    assert cleaned == []
+    assert suites(done.log) == []
 
 
 def test_a_refused_clean_builds_nothing(planted: Planted) -> None:
@@ -834,7 +830,7 @@ def test_a_refused_clean_builds_nothing(planted: Planted) -> None:
     assert (
         f"{LABEL}: the workspace clean of {measured_dir(planted, 18)} did not happen"
     ) in done.stderr
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_the_run_is_claimed_before_the_clean(planted: Planted) -> None:
@@ -855,7 +851,7 @@ def test_an_empty_run_is_red_by_name(planted: Planted) -> None:
         f"{LABEL}: ORG_COVERAGE_RUN is empty — the run a measured build directory"
         " is\n  claimed for; the belt's [env] names it, so run this through mise\n"
     )
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_no_llvm_tools_is_red_by_name(planted: Planted) -> None:
@@ -940,7 +936,7 @@ def test_a_major_the_crate_does_not_declare_is_refused(planted: Planted) -> None
     done = planted.run_pgrx(ORG_PGRX_MAJOR="16")
     assert done.returncode == 1
     assert done.stderr == f"{LABEL}: asked for pg16; the crate declares [17,18]\n"
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_no_cargo_manifest_tracked_skips(planted: Planted) -> None:
@@ -952,7 +948,7 @@ def test_no_cargo_manifest_tracked_skips(planted: Planted) -> None:
         f"{LABEL}: no Cargo.toml tracked, skipped\n",
         "",
     )
-    assert done.log == NOTHING
+    assert done.log == []
 
 
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
@@ -974,7 +970,7 @@ def test_no_extension_is_skipped(planted: Planted) -> None:
     done = planted.run_pgrx()
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{LABEL}: no pgrx extension tracked, skipped\n"
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_an_extension_after_a_plain_crate_is_tested(planted: Planted) -> None:
@@ -1042,7 +1038,7 @@ def test_a_failed_fetch_is_its_status(planted: Planted) -> None:
     status = 7
     done = planted.run_pgrx(PLANT_FETCH_STATUS=str(status))
     assert done.returncode == status
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_a_refused_check_compiles_nothing(planted: Planted) -> None:
@@ -1054,7 +1050,7 @@ def test_a_refused_check_compiles_nothing(planted: Planted) -> None:
     planted.monkeypatch.setattr(pgrx_env, "check", refuse)
     done = planted.run_pgrx()
     assert done.returncode == 1
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 @pytest.mark.parametrize("floor", [False, True])
@@ -1071,7 +1067,7 @@ def test_a_major_that_cannot_be_provisioned_compiles_nothing(
     planted.monkeypatch.setattr(pgrx_env, "major_env", refuse)
     done = planted.run_pgrx(ORG_PGRX_MAJOR="")
     assert done.returncode == 1
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_an_unpinned_major_compiles_nothing(planted: Planted) -> None:
@@ -1079,7 +1075,7 @@ def test_an_unpinned_major_compiles_nothing(planted: Planted) -> None:
     planted.pins = None
     done = planted.run_pgrx()
     assert done.returncode == 1
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_a_failed_listing_is_mises_status(planted: Planted) -> None:
@@ -1087,7 +1083,7 @@ def test_a_failed_listing_is_mises_status(planted: Planted) -> None:
     status = 6
     done = planted.run_pgrx(PLANT_MISE_STATUS=str(status))
     assert done.returncode == status
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_with_no_task_named_the_findings_are_test_pgrx(planted: Planted) -> None:
@@ -1141,7 +1137,7 @@ def test_the_producers_stdout_holds_against_the_declaration(
     assert done.stdout == (
         f"{LABEL}: run by the gate's fan-out, one leg per major: 15,16,17,18\n"
     )
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_a_plan_that_missed_a_major_is_red_by_name(fanned_plan: FannedPlan) -> None:
@@ -1155,7 +1151,7 @@ def test_a_plan_that_missed_a_major_is_red_by_name(fanned_plan: FannedPlan) -> N
         " where it\n"
         "  does — a major with no leg is a major nothing tested (#1148)\n"
     )
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 def test_an_empty_plan_for_no_extension_is_skipped(planted: Planted) -> None:
@@ -1178,7 +1174,7 @@ def test_a_value_that_is_not_the_plans_shape_is_refused(
         f"{LABEL}: ORG_PGRX_FANNED '{value}' is not a JSON array of"
         " canonical major strings\n"
     ) == done.stderr
-    assert suites(done.log) == NOTHING
+    assert suites(done.log) == []
 
 
 class CoverageMeasure:

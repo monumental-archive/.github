@@ -274,8 +274,7 @@ def test_the_build_sees_its_clone_and_an_empty_home(
     assert marker.stat().st_mtime_ns == (clone / "share" / "marker").stat().st_mtime_ns
     assert int(Path(home).stat().st_mtime) == OLD
     entries = [one.name for one in Path(home).iterdir()]
-    empty: list[str] = []
-    assert empty == entries
+    assert entries == []
     # cargo is asked for its target directory, and never to init.
     asked = ["metadata --no-deps --format-version 1 --locked"]
     assert asked == postgres_case.cargo()
@@ -298,8 +297,7 @@ def test_one_target_one_clone_two_targets_two(postgres_case: PostgresCase) -> No
     relative = built(CARGO_TARGET_DIR="a")[config]
     key = hashlib.sha256(str(postgres_case.work / "a").encode()).hexdigest()[:16]
     assert f"/pgrx-postgres/{key}/" in relative
-    none: list[str] = []
-    assert none == postgres_case.cargo()
+    assert postgres_case.cargo() == []
     # Unset, cargo's own answer.
     unset = built()[config]
     key = hashlib.sha256(str(postgres_case.target).encode()).hexdigest()[:16]
@@ -397,8 +395,7 @@ def test_a_copy_that_fails_is_red_and_leaves_nothing(
     )
     key = hashlib.sha256(str(postgres_case.target).encode()).hexdigest()[:16]
     holder = postgres_case.cache / "org-belt" / "pgrx-postgres" / key / "pg16"
-    nothing: list[Path] = []
-    assert nothing == list(holder.iterdir())
+    assert list(holder.iterdir()) == []
 
 
 def test_a_file_system_error_is_red_by_name(
@@ -835,8 +832,7 @@ def test_majors_are_ordered_as_numbers() -> None:
 def test_no_extension_yields_nothing() -> None:
     """Plain crates only: nothing."""
     surface = [crate("plain@0.1.0"), crate("core@0.1.0")]
-    none: list[tuple[gate_surface.Crate, int]] = []
-    assert none == pgrx_env.highest(surface)
+    assert pgrx_env.highest(surface) == []
     assert not pgrx_env.union([])
 
 

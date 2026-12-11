@@ -246,7 +246,7 @@ def test_no_dockerfile_tracked_skips(
 ) -> None:
     """No Dockerfile outside vendor/: a skip."""
     tree.plant(files)
-    status = from_digests.main([])
+    status = launcher.ended(lambda: from_digests.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert (out.splitlines(), err) == (SKIPPED, "")
@@ -263,7 +263,7 @@ def test_every_base_pinned_passes(
         "Dockerfile.dev": f"FROM {BASE}\n",
         "vendor/y/Dockerfile": "FROM rust:1\n",
     })
-    status = from_digests.main([])
+    status = launcher.ended(lambda: from_digests.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert (out.splitlines(), err) == ([f"{TASK}: ok"], "")
@@ -275,7 +275,7 @@ def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) 
         "Dockerfile": f"FROM rust:1.97-slim AS build\nFROM {BASE}\n",
         "docker/app.Dockerfile": "FROM debian:trixie\nFROM build\n",
     })
-    status = from_digests.main([])
+    status = launcher.ended(lambda: from_digests.main([]))
     out, err = capfd.readouterr()
     assert status == from_digests.EXIT_RED
     assert (out, err.splitlines()) == (
@@ -291,6 +291,20 @@ def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     )
 
 
+def test_an_unpinned_base_raises_the_refusal(tree: Tree) -> None:
+    """The lint raises the one refusal: its words, its hint, EXIT_RED."""
+    tree.plant({"Dockerfile": "FROM rust:1\n"})
+    with pytest.raises(findings.RefusedError) as raised:
+        from_digests.main([])
+    refused = raised.value
+    assert (str(refused), refused.detail, refused.subject, refused.status) == (
+        "FROM without a digest pin: Dockerfile(rust:1)",
+        (HINT.strip(),),
+        "",
+        1,
+    )
+
+
 def test_a_nested_dockerfile_variant_is_read(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -300,7 +314,7 @@ def test_a_nested_dockerfile_variant_is_read(
     unpinned base there was green.
     """
     tree.plant({"sub/Dockerfile.x": "FROM debian:trixie\n"})
-    status = from_digests.main([])
+    status = launcher.ended(lambda: from_digests.main([]))
     out, err = capfd.readouterr()
     assert status == from_digests.EXIT_RED
     assert (out, err.splitlines()) == (
@@ -317,7 +331,7 @@ def test_a_refused_dockerfile_is_the_status(
 ) -> None:
     """A FROM naming no image ends the lint with the refusal's status."""
     tree.plant({"Dockerfile": "FROM --platform=linux/amd64\n"})
-    status = from_digests.main([])
+    status = launcher.ended(lambda: from_digests.main([]))
     out, err = capfd.readouterr()
     assert status == dockerfile_bases.EXIT_REFUSED
     assert (out, err.splitlines()) == (

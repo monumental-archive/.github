@@ -15,8 +15,10 @@ base must carry `@sha256:`.
 
   no Dockerfile tracked: a skip, exit 0;
   a Dockerfile `bases` refuses (unreadable, or a FROM naming no image):
-  its finding, exit 2, never read as a file with no bases;
-  a base without a digest: one finding naming each `file(ref)`, exit 1.
+  its refusal, exit 2, never read as a file with no bases;
+  a base without a digest: one refusal naming each `file(ref)`, exit 1.
+
+Each refusal is written by the launcher (#2706).
 
 Usage:
   belt from-digests
@@ -29,7 +31,8 @@ from __future__ import annotations
 import argparse
 
 from belt import findings, selections
-from belt.dockerfile_bases import EXIT_REFUSED, bases
+from belt.dockerfile_bases import bases
+from belt.skipped import skipped
 
 EXIT_RED = 1
 DIGEST = "@sha256:"
@@ -39,33 +42,28 @@ def main(argv: list[str]) -> int:
     """Judge every tracked Dockerfile's bases for a digest pin.
 
     Returns:
-        0 on a skip or a pass, EXIT_RED on an unpinned base,
-        EXIT_REFUSED on a refused file; argparse's 2 on a usage error.
+        0 on a skip or a pass; argparse's 2 on a usage error.
+
+    Raises:
+        findings.RefusedError: a file `bases` refuses, with its
+            EXIT_REFUSED; an unpinned base, with EXIT_RED.
 
     """
     argparse.ArgumentParser(
         prog="belt from-digests",
         description="Every FROM in a tracked Dockerfile is digest-pinned",
     ).parse_args(argv)
-    task = findings.task_name()
     files = selections.selected("dockerfiles")
     if not files:
-        print(f"{task}: no Dockerfiles tracked, skipped", flush=True)
-        return 0
-    bad: list[str] = []
-    for each in files:
-        try:
-            refs = bases(each)
-        except findings.RefusedError as err:
-            findings.finding("", str(err))
-            return EXIT_REFUSED
-        bad.extend(f"{each}({ref})" for ref in refs if DIGEST not in ref)
+        return skipped("no Dockerfiles tracked")
+    bad = [
+        f"{each}({ref})" for each in files for ref in bases(each) if DIGEST not in ref
+    ]
     if bad:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "FROM without a digest pin:" + "".join(f" {one}" for one in bad),
             ["pin as image:tag@sha256:… — Renovate rolls tag and digest together"],
+            status=EXIT_RED,
         )
-        return EXIT_RED
-    print(f"{task}: ok", flush=True)
+    print(f"{findings.task_name()}: ok", flush=True)
     return 0
