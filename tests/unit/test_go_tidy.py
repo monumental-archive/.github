@@ -2,7 +2,8 @@
 
 Each row plants a git tree and, on a PATH of its own, a `go` that logs
 its directory and arguments, prints a diff, and exits 1 in the module
-the row names; it stands in the tree and calls the command's `main`.
+the row names; it stands in the tree and calls the command's `main`,
+ended as the launcher ends it.
 Each branch's message is asserted whole, and each run read back from
 the log.
 """
@@ -13,8 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import go_tidy
-from belt.testing.typed_pytest import fixture
+from belt import go_tidy, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -75,7 +75,7 @@ class Tree:
         return text.replace(str(self.dir), ".").splitlines()
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     env: support.Env,
@@ -116,7 +116,7 @@ def judged(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str
         Its status, standard output and standard error.
 
     """
-    status = go_tidy.main(list(argv))
+    status = launcher.ended(lambda: go_tidy.main(list(argv)))
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -152,6 +152,28 @@ def test_an_untidy_root_module_is_named_as_go_mod(
     tree.track("go.mod")
     monkeypatch.setenv("RED_IN", ".")
     assert judged(capfd) == (1, DIFF, UNTIDY.format("go.mod"))
+
+
+@pytest.mark.parametrize(
+    ("task", "argv"),
+    [("lint:go-tidy", []), ("fix:go-tidy", ["--fix"])],
+    ids=["lint", "fix"],
+)
+def test_no_go_mod_is_the_task_s_skip(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+    task: str,
+    argv: list[str],
+) -> None:
+    """No go.mod tracked (a vendored one is not the repository's): the skip.
+
+    Said before go is looked for, and go never runs.
+    """
+    (tree.bin / "go").unlink()
+    tree.track("vendor/x/go.mod")
+    as_task(task)
+    assert judged(capfd, *argv) == (0, f"{task}: no go.mod tracked, skipped\n", "")
 
 
 def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:

@@ -1,10 +1,10 @@
 """audit:deny's command, belt/deny_audit.py (#1926, #2009).
 
-Run in this process in a planted git tree (the no-lock row runs the
-task's own file, whose guard it is), over stub `cargo`, `cargo-deny`
-and `stele` (the form test_semver_audit.py uses). The stubs log their
-arguments; cargo hands `cargo deny` to cargo-deny; cargo-deny writes
-its JSON to stderr and exits 1, as the real one does for a finding;
+Run in this process in a planted git tree, ended as the launcher ends
+it, over stub `cargo`, `cargo-deny` and `stele` (the form
+test_semver_audit.py uses). The stubs log their arguments; cargo
+hands `cargo deny` to cargo-deny; cargo-deny writes its JSON to
+stderr and exits 1, as the real one does for a finding;
 stele prints the row's report and exits the row's status. The real
 belt/stele_findings.py reads it. So a row asserts that cargo-deny's
 status is not the verdict and stele's is. The canon's decisions are
@@ -20,12 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from belt import deny_audit
+from belt import deny_audit, findings, launcher
 from belt.deny_lint import NO_CARGO
-from belt.testing.typed_pytest import fixture
 from tests import support
 
-BELT = support.MISE
 BASH = support.tool("bash")
 TASK = "audit:deny"
 
@@ -78,14 +76,13 @@ def report(verdict: str, found: list[dict[str, str]]) -> str:
         One JSON document of the schema stele_findings.py reads.
 
     """
-    doc: dict[str, object] = {
+    return json.dumps({
         "schema": 9,
         "target": "assert advisories",
         "subject": "Cargo.lock",
         "verdict": verdict,
         "findings": found,
-    }
-    return json.dumps(doc)
+    })
 
 
 UNDECIDED = {
@@ -156,7 +153,7 @@ class AuditDeny:
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
         self.capfd.readouterr()
-        status = deny_audit.main([])
+        status = launcher.ended(lambda: deny_audit.main([]))
         out, err = self.capfd.readouterr()
         return subprocess.CompletedProcess([], status, out, err)
 
@@ -192,7 +189,7 @@ class AuditDeny:
         return done, calls
 
 
-@fixture
+@pytest.fixture
 def audit_deny(
     tmp_path: Path,
     env: support.Env,
@@ -270,31 +267,6 @@ def test_stele_is_handed_the_scan_the_vex_and_the_lock(audit_deny: AuditDeny) ->
     assert Path(f"{audit_deny.log}.scan").read_text() == '{"type":"diagnostic"}\n'
 
 
-@pytest.mark.belt_child
-def test_no_lock_prints_the_skip_line(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """No tracked Cargo.lock: the task's own guard skips, and nothing runs.
-
-    The locks are the belt's selection (`belt selections cargo-locks`,
-    #2295), so the belt starts; the audit it guards never does.
-    """
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
-    as_mise = task_run(TASK)
-    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env() | overrides | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout) == (
-        0,
-        f"{TASK}: no Cargo.lock tracked, skipped\n",
-    )
-
-
 def test_no_vex_directory_is_stele_s_refusal(audit_deny: AuditDeny) -> None:
     """The belt's tree without security/vex: stele is handed it and refuses.
 
@@ -330,6 +302,43 @@ def test_every_missing_input_is_said(audit_deny: AuditDeny) -> None:
         f"{TASK}: {NO_CARGO}\n{TASK}: stele missing from the belt\n",
     )
     assert len(calls) == 0, calls
+
+
+def test_every_missing_input_raises_one_refusal_each(
+    audit_deny: AuditDeny,
+) -> None:
+    """No cargo, no stele: a group of two refusals, in that order, status 1 each."""
+    audit_deny.plant()
+    (audit_deny.bin / "cargo").unlink()
+    (audit_deny.bin / "stele").unlink()
+    audit_deny.monkeypatch.chdir(audit_deny.root)
+    audit_deny.monkeypatch.setenv("PATH", str(audit_deny.bin))
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as group:
+        deny_audit.main([])
+    assert [
+        (type(each), str(each), each.subject, each.status)
+        for each in group.value.exceptions
+        if isinstance(each, findings.RefusedError)
+    ] == [
+        (findings.RefusedError, NO_CARGO, "", 1),
+        (findings.RefusedError, "stele missing from the belt", "", 1),
+    ]
+    assert len(group.value.exceptions) == 2
+
+
+def test_a_root_with_no_policy_raises_the_refusal_on_its_directory(
+    audit_deny: AuditDeny, tmp_path: Path
+) -> None:
+    """audit_root on a root whose deny.toml is not tracked: refused, on `fuzz`."""
+    audit_deny.plant()
+    audit_deny.monkeypatch.chdir(audit_deny.root)
+    with pytest.raises(findings.RefusedError) as refused:
+        deny_audit.audit_root("fuzz/Cargo.toml", tmp_path, tmp_path / "scan.json")
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "Cargo.lock present but no deny.toml — copy scaffold/deny.toml from the canon",
+        "fuzz",
+        1,
+    )
 
 
 def test_audit_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:

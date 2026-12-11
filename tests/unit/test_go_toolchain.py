@@ -10,8 +10,9 @@ after printing a text report whose words a positional reader would
 take for a version.
 
 The callers' own rows (tests/test_mutants_go.py,
-tests/test_coverage_go_branches.py, tests/release/test_check_go_stamps.py)
-run their legs through it; these rows hold its own branches.
+tests/unit/test_coverage_go_branches.py,
+tests/release/test_check_go_stamps.py) run their legs through it; these
+rows hold its own branches.
 """
 
 import os
@@ -20,8 +21,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, go_toolchain
-from belt.go_toolchain import BuildInfo, RefusedError
-from belt.testing.typed_pytest import fixture
+from belt.go_toolchain import BuildInfo, GoRefusedError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,7 +57,7 @@ class Plant(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def plant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Plant:
     """Lay out a GOROOT holding the stub go, and the tool beside it.
 
@@ -91,13 +91,14 @@ def test_a_build_older_than_the_running_go_is_refused_naming_it(
 ) -> None:
     """The v0.3.0 gomu's Go under Go 1.27: refused, the version named."""
     tool = plant('{"GoVersion": "go1.24.13"}')
-    with pytest.raises(RefusedError) as caught:
+    with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
-    assert caught.value.message == (
+    assert str(caught.value) == (
         f"{tool} was built with go1.24.13, older than the go1.27.4 it runs under —"
     )
-    assert caught.value.detail == [REBUILD, INSTALL]
-    assert str(caught.value) == caught.value.message
+    assert caught.value.detail == (REBUILD, INSTALL)
+    assert (caught.value.subject, caught.value.status) == ("", 1)
+    assert isinstance(caught.value, findings.RefusedError)
 
 
 def test_a_failing_go_is_refused_with_no_word_of_its_output(
@@ -105,13 +106,13 @@ def test_a_failing_go_is_refused_with_no_word_of_its_output(
 ) -> None:
     """Not a Go executable: the one message, nothing of go's report."""
     tool = plant("", status=1)
-    with pytest.raises(RefusedError) as caught:
+    with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
     said = caught.value
-    assert said.message == f"{tool} carries no Go build information — {REBUILD}"
-    assert said.detail == [INSTALL]
-    assert "go1.99.9" not in said.message
-    assert "sentinel" not in said.message
+    assert str(said) == f"{tool} carries no Go build information — {REBUILD}"
+    assert said.detail == (INSTALL,)
+    assert "go1.99.9" not in str(said)
+    assert "sentinel" not in str(said)
 
 
 def test_a_tool_at_a_path_with_a_space_reads_its_version(plant: Plant) -> None:
@@ -141,12 +142,10 @@ def test_no_readable_build_go_is_refused_by_one_message(
 ) -> None:
     """The report's words are never printed as a version."""
     tool = plant(report)
-    with pytest.raises(RefusedError) as caught:
+    with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
-    assert caught.value.message == (
-        f"{tool} carries no Go build information — {REBUILD}"
-    )
-    assert caught.value.detail == [INSTALL]
+    assert str(caught.value) == f"{tool} carries no Go build information — {REBUILD}"
+    assert caught.value.detail == (INSTALL,)
 
 
 @pytest.mark.parametrize("version", ["go1.27.4", "go1.28", "go1.28.0"])
@@ -162,23 +161,21 @@ def test_a_missing_go_is_refused_naming_why_it_is_needed(
 ) -> None:
     """No go on PATH at all: the caller's reason, and the pin to add."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(RefusedError) as caught:
+    with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
-    assert caught.value.message == (
-        "go.mod present but go missing — pin go in mise.toml"
-    )
-    assert caught.value.detail == []
+    assert str(caught.value) == "go.mod present but go missing — pin go in mise.toml"
+    assert caught.value.detail == ()
 
 
 def test_a_missing_tool_is_refused_with_its_install(plant: Plant) -> None:
     """The belt pins it lazy: the install that brings it."""
     plant('{"GoVersion": "go1.27.4"}')
-    with pytest.raises(RefusedError) as caught:
+    with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("absent-2332", PIN, NEEDED)
-    assert caught.value.message == (
+    assert str(caught.value) == (
         "absent-2332 missing — the belt pins it lazy; install it by name:"
     )
-    assert caught.value.detail == [INSTALL]
+    assert caught.value.detail == (INSTALL,)
 
 
 # build_info: the decoded object, none, or go's failure refused.
@@ -365,9 +362,9 @@ def test_a_shim_mise_names_no_binary_for_is_refused(
     (shim / "probe").symlink_to("mise")
     monkeypatch.setenv("STUB_WHICH", named)
     monkeypatch.setenv("STUB_WHICH_STATUS", str(status))
-    with pytest.raises(RefusedError) as caught:
+    with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
-    assert caught.value.message == (
+    assert str(caught.value) == (
         "probe resolves to a mise shim and `mise which probe` names no binary"
     )
 

@@ -8,9 +8,8 @@ writes a scan naming its directory and exits with the status a row
 plants beside the go.mod; stele prints the scan it was handed to
 stderr and answers PASS, or FAIL with one finding for the subject
 RED_SUBJECT names. The real belt/stele_findings.py reads stele's
-report. The skip row runs the task's own file, whose guard it is; the
-rest call the command's `main` in this process. Each branch's message
-is asserted whole.
+report. Each row calls the command's `main` in this process, ended as
+the launcher ends it. Each branch's message is asserted whole.
 """
 
 import subprocess
@@ -20,8 +19,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, go_vulns
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, go_vulns, launcher
+from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -101,7 +100,7 @@ class Tree:
         return [line.split("|") for line in lines]
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     env: support.Env,
@@ -142,7 +141,7 @@ def judged(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
         Its status, standard output and standard error.
 
     """
-    status = go_vulns.main([])
+    status = launcher.ended(lambda: go_vulns.main([]))
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -171,10 +170,10 @@ def stele(module: str, scan: str) -> list[str]:
     """Spell stele's logged call judging one module's scan.
 
     Returns:
-        The call, with the canon's VEX.
+        The call, with the VEX of the tree the belt sits in.
 
     """
-    vex = str(support.CANON / "security" / "vex")
+    vex = str(ROOT / "security" / "vex")
     return [
         "stele",
         ".",
@@ -296,27 +295,54 @@ def test_no_govulncheck_is_red_naming_the_pin(
     assert tree.calls() == []
 
 
-@pytest.mark.belt_child
-def test_no_module_prints_the_skip_line(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+def test_no_module_is_the_task_s_skip(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No tracked go.mod: the task's own guard skips, the scan never runs.
+    """No go.mod tracked (a vendored one is not the repository's): the skip.
 
-    The selection is the belt's (`belt selections go-modules`, #2295).
+    Said before go or govulncheck is looked for; nothing runs. The
+    selection is the belt's (`go-modules`, #2295).
     """
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env() | {"ORG_PYTHON": str(support.tool("python3"))} | as_mise.env,
-        capture_output=True,
-        text=True,
+    (tree.bin / "go").unlink()
+    (tree.bin / "govulncheck").unlink()
+    tree.module("vendor/x", "example.com/vendored")
+    assert judged(capfd) == (0, f"{TASK}: no go.mod tracked, skipped\n", "")
+    assert tree.calls() == []
+
+
+def test_no_govulncheck_raises_the_refusal_naming_the_pin(tree: Tree) -> None:
+    """The scanner missing is one refusal: the pin to add, status 1."""
+    tree.module(".", "example.com/one")
+    (tree.bin / "govulncheck").unlink()
+    with pytest.raises(findings.RefusedError) as refused:
+        go_vulns.main([])
+    assert (
+        str(refused.value),
+        refused.value.detail,
+        refused.value.subject,
+        refused.value.status,
+    ) == (
+        "govulncheck missing — pin it as a build input:",
+        ('mise.toml: "go:golang.org/x/vuln/cmd/govulncheck" = "<version>"',),
+        "",
+        1,
     )
-    assert (done.returncode, done.stdout) == (
-        0,
-        f"{TASK}: no go.mod tracked, skipped\n",
-    ), done.stderr
+
+
+def test_an_incomplete_scan_raises_the_refusal_on_its_directory(
+    tree: Tree, tmp_path: Path
+) -> None:
+    """`scanned`: govulncheck exits 3, refused on the module with that status."""
+    tree.module("cmd/tool", "example.com/tool", status=3)
+    with pytest.raises(findings.RefusedError) as refused:
+        go_vulns.scanned(
+            str(tree.bin / "govulncheck"), "cmd/tool", tmp_path / "scan.json"
+        )
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "govulncheck exited 3 — the scan did not complete",
+        "cmd/tool",
+        3,
+    )
 
 
 @pytest.mark.parametrize(

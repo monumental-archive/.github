@@ -88,27 +88,29 @@ def variant_without(
     return None
 
 
-def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] | None:
+def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
     """Write one variant per declared skip into `out`.
 
     Returns:
-        `(spec, path)` per entry, none when there are none; None when
-        the file cannot be read or an entry cannot be isolated, the
-        finding said.
+        `(spec, path)` per entry, none when there are none.
+
+    Raises:
+        findings.RefusedError: the file cannot be read or decoded, on
+            the file; or an entry cannot be isolated.
 
     """
     source = pathlib.Path(config)
     try:
         raw = source.read_bytes()
     except OSError as error:
-        findings.finding(str(source), f"cannot be read: {error.strerror}")
-        return None
+        raise findings.RefusedError(
+            f"cannot be read: {error.strerror}", subject=str(source)
+        ) from error
     try:
         text = load_text(raw)
         skips = entries(load_toml(raw))
     except UndecodableError as error:
-        findings.finding(str(source), str(error))
-        return None
+        raise findings.RefusedError(str(error), subject=str(source)) from error
     lines = text.splitlines(keepends=True)
     written: list[tuple[str, pathlib.Path]] = []
     counted: dict[tuple[str, str], int] = {}
@@ -117,11 +119,10 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] |
         counted[key, spec] = occurrence + 1
         kept = variant_without(lines, key, spec, occurrence)
         if kept is None:
-            # Declared but unmatchable by the line rule: report rather
+            # Declared but unmatchable by the line rule: refuse rather
             # than skip, because a skip this cannot test is a skip
             # nothing is checking.
-            findings.finding("", f"cannot isolate {key} '{spec}'")
-            return None
+            raise findings.RefusedError(f"cannot isolate {key} '{spec}'")
         path = out / f"without-{index}.toml"
         path.write_text("".join(kept))
         written.append((spec, path))
