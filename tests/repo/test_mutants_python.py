@@ -14,6 +14,8 @@ filter names it. The leg's own decisions are tests/unit/test_mutants_python.py's
 """
 
 import configparser
+import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -329,3 +331,53 @@ def test_the_xdist_passes_with_no_filter_are_stopped_by_the_warning(
     assert status == 1
     assert "PytestAssertRewriteWarning: Module already imported" in out + err
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+
+
+# Unit rows that read the canon's identity declaration (security/),
+# through belt/identity.py, measured red in mutmut's copy (#2706).
+IDENTITY_ROWS = (
+    "tests/unit/test_audit_scheduled.py::test_a_red_belt_half_stays_red",
+    (
+        "tests/unit/test_zizmor_signer.py"
+        "::test_two_of_one_audit_in_one_file_are_two_messages"
+    ),
+)
+
+
+def test_the_unit_rows_reading_the_identity_pass_in_mutmuts_copy(
+    tmp_path: Path,
+) -> None:
+    """The canon's `also_copy` holds the tree its unit rows read (#2706).
+
+    mutmut copies the package, the tests and setup.cfg, then each path
+    `also_copy` names; a unit row that reads another tracked path fails
+    its clean run there. The copy is planted from the canon's own
+    tracked files and section, and the rows that read the identity run
+    in it.
+    """
+    section = configparser.ConfigParser()
+    section.read(repo_support.CANON / "setup.cfg")
+    copied = section["mutmut"]["also_copy"].split()
+    for name in repo_support.tracked(
+        repo_support.CANON, "belt", "tests", "setup.cfg", *copied
+    ):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((repo_support.CANON / name).read_bytes())
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            *("-c", str(tmp_path / "mise" / "pytest.toml")),
+            *("--rootdir", str(tmp_path)),
+            *("-p", "no:cacheprovider", "-n", "0", "-q"),
+            *IDENTITY_ROWS,
+        ],
+        cwd=tmp_path,
+        env=support.environment(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout[-2000:]

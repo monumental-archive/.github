@@ -3562,7 +3562,8 @@ and mutation, and that command's code is tested in process too
   First, its `[mutmut]` section names the unit suite,
   `pytest_add_cli_args_test_selection = tests/unit/`, whose rows import
   the package and call it, and `also_copy`, the tracked top-level paths
-  those rows read beside it (`mise/`, `release/`); the repository rows
+  those rows read beside it (`.github/`, `docker/`, `mise/`,
+  `release/`, `security/`); the repository rows
   under `tests/repo/` are copied and never run. Second,
   `PYTEST_ADDOPTS`, pytest's own variable, carries the belt's `-c
   mise/pytest.toml` after a caller's value, since the belt's place
