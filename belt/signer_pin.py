@@ -16,13 +16,16 @@ With none of these, no signer reference at all is a skip, said by
 name.
 
 Usage:
-  belt signer-pin OWNER/REPO SIGNER-WORKFLOW WORKFLOW...
+  belt signer-pin
 
-OWNER/REPO is the canon and SIGNER-WORKFLOW the signer's workflow path,
-both from security/identity.toml, read by the task. Each workflow is
-read as UTF-8, strictly. Exit 0 with one line, 1 with the findings, 2
-on a usage error or with every workflow that cannot be read named.
-Stdlib only.
+The workflows are belt/selections.py's, tracked in the working
+directory's tree, asked of git there as the pin file is (#2013); none
+is a skip, said so (#2706). The canon is `identity.repository()` and
+the signer's workflow path the identity's `signer-workflow` (#579).
+Each workflow is read as UTF-8, strictly; every one that cannot be is
+a refusal, the file its subject, all of them raised together. Exit 0
+with one line, 1 with the findings, 2 on a usage error or with every
+workflow that cannot be read named. Stdlib only.
 """
 
 from __future__ import annotations
@@ -31,8 +34,8 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings, tracked
-from belt.arguments import repository
+from belt import decoded, findings, identity, selections, tracked
+from belt.skipped import skipped
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -185,47 +188,38 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
     return 0
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    canon: str
-    signer: str
-    workflows: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Check the signer references in every workflow named.
+    """Check the signer references in every tracked workflow.
 
     Returns:
-        0 when they hold, EXIT_RED on a violation, EXIT_ERROR on a
-        usage error or once every unreadable workflow is named.
+        0 when they hold, or there is no workflow; EXIT_RED on a
+        violation; argparse's 2 on a usage error.
+
+    Raises:
+        ExceptionGroup: every workflow that cannot be read, each a
+            `findings.RefusedError` naming it, status EXIT_ERROR. The
+            digests agree across every workflow, so one unread leaves
+            nothing whole to judge.
 
     """
-    # `belt identity` names a missing field on stderr and prints nothing, so
-    # an empty owner or repository arrives here as "/x" or "x/".
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt signer-pin",
-        description="Check the signer references in every workflow named",
-    )
-    parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
-    parser.add_argument("signer", metavar="SIGNER-WORKFLOW")
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
-    if not args.signer:
-        parser.error("the signer workflow is empty")
+        description="Check the signer references in every tracked workflow",
+    ).parse_args(argv)
+    workflows = selections.selected("workflows", root=Path.cwd())
+    if not workflows:
+        return skipped("no workflows")
+    canon = identity.repository()
+    signer = identity.field("signer-workflow")
     texts: dict[str, list[str]] = {}
-    unreadable = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-    for name in args.workflows:
+    unread: list[findings.RefusedError] = []
+    for name in workflows:
         try:
             texts[name] = lines_of(decoded.load_text(Path(name).read_bytes()))
         except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"{name}: {err}")
-            unreadable = True
-    # The digests agree across every workflow, so one unread leaves
-    # nothing whole to judge.
-    if unreadable:
-        return EXIT_ERROR
-    return judge(args.canon, args.signer, texts)
+            unread.append(
+                findings.RefusedError(str(err), subject=name, status=EXIT_ERROR)
+            )
+    if unread:
+        raise ExceptionGroup("workflows that cannot be read", unread)
+    return judge(canon, signer, texts)

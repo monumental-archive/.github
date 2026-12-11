@@ -1,10 +1,10 @@
 """lint:release-stub: a versioned repo carries its release stubs and changelog.
 
 The task's comment in mise/config.toml has the reasons; this is its
-logic (#2191). The task keeps its skip, no tracked
-.github/workflows/release.yml, so the gate-tools table reads it
-(mise/gate-tools.toml, #1410). After it, each of the archetype's two
-stubs is judged:
+logic (#2191). A tree that does not track .github/workflows/release.yml
+is no versioned repository, a skip, said so (#2706); the gate-tools
+table reads that guard from `main` (mise/gate-tools.toml, #1410).
+After it, each of the archetype's two stubs is judged:
 
   not tracked: `(missing)`;
   declaring `workflow_call` (belt/release_phases.py's reading): in the
@@ -18,7 +18,8 @@ stubs is judged:
 
 Each stub is read through belt/workflow_yaml.py, yq: a job's `uses`
 as the document holds it, so a commented-out line is no call. The
-canon's coordinates are `identity.field` (#579).
+canon's coordinates are `identity.repository()` (#579), whose refusal
+is the launcher's finding.
 
 A root CHANGELOG.md must be tracked, not merely present: the release
 runs from a checkout of the ref, so an untracked file on somebody's
@@ -41,10 +42,12 @@ from pathlib import PurePath
 
 from belt import findings, identity, tracked, workflow_yaml
 from belt.release_phases import calls_workflow
+from belt.skipped import skipped
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-STUBS = (".github/workflows/release.yml", ".github/workflows/publish.yml")
+RELEASE = ".github/workflows/release.yml"
+STUBS = (RELEASE, ".github/workflows/publish.yml")
 CHANGELOG = "CHANGELOG.md"
 
 
@@ -103,19 +106,18 @@ def main(argv: list[str]) -> int:
     (#2500).
 
     Returns:
-        0 when both are in place; EXIT_RED with a finding for each
-        fault, or when the identity cannot be read; EXIT_ERROR when a stub
-        cannot be read, after every other finding is said.
+        0 when both are in place, or no release.yml is tracked; EXIT_RED
+        with a finding for each fault, or when the identity cannot be read;
+        EXIT_ERROR when a stub cannot be read, after every other finding
+        is said.
 
     """
     argparse.ArgumentParser(
         prog="belt release-stub", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    try:
-        canon = f"{identity.field('owner')}/{identity.field('repo')}"
-    except identity.IdentityError as err:
-        findings.finding("", str(err))
-        return EXIT_RED
+    if not tracked.has(RELEASE):
+        return skipped("no release.yml, not a versioned repo")
+    canon = identity.repository()
     bad, refused = broken(canon)
     changelog = tracked.has(CHANGELOG)
     for refusal in refused:
