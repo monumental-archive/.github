@@ -20,6 +20,13 @@ A tool that cannot be started ends it as `xargs` ends it: a tool not
 found is xargs' line on standard error and 127, one found but not
 executable its line and 126, and no later invocation is made.
 
+A command that starts a tool once, with no file list (gitleaks over
+the history, trivy over a scratch tree), starts it with `run`, the one
+start `over` makes per invocation. A tool that cannot be started is
+the same one line and status, named by what started it: `xargs` for
+`over`, as it was; the task for a single start, as bash named its
+script, with 127 as bash's "command not found" (#2706).
+
 No file is no invocation and 0: a tool started with no file argument
 walks the directory, and a belt linter lints tracked files only
 (#1986). A command skips before it gets here (belt/skipped.py).
@@ -29,6 +36,8 @@ import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING
+
+from belt import findings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -109,14 +118,50 @@ def over(
     """
     worst = 0
     for batch in batches(command, files, capacity(env)):
-        sys.stdout.flush()
         try:
-            done = subprocess.run([*command, *batch], env=env)
-        except FileNotFoundError:
-            print(f"xargs: {command[0]}: No such file or directory", file=sys.stderr)
-            return NOT_FOUND
-        except PermissionError:
-            print(f"xargs: {command[0]}: Permission denied", file=sys.stderr)
-            return NOT_EXECUTABLE
-        worst = max(worst, status(done.returncode))
+            worst = max(worst, started([*command, *batch], env))
+        except OSError as err:
+            return unstarted(err, command[0], "xargs")
     return worst
+
+
+def run(
+    command: list[str], env: Mapping[str, str] = os.environ, *, starter: str = ""
+) -> int:
+    """Start the tool once, its output its own.
+
+    Returns:
+        Its status as the shell reads it; for a tool that cannot be
+        started, `unstarted`'s line and status, named by the starter,
+        the task unless named.
+
+    """
+    try:
+        return started(command, env)
+    except OSError as err:
+        return unstarted(err, command[0], starter or findings.task_name())
+
+
+def started(command: list[str], env: Mapping[str, str]) -> int:
+    """Start one invocation, the lines already printed out first.
+
+    A tool that cannot be started is subprocess's `OSError`, which each
+    caller hands to `unstarted`.
+
+    Returns:
+        Its status as the shell reads it.
+
+    """
+    sys.stdout.flush()
+    return status(subprocess.run(command, env=env).returncode)
+
+
+def unstarted(err: OSError, tool: str, starter: str) -> int:
+    """Say why a tool could not be started, as its starter says it.
+
+    Returns:
+        127 for a tool not found, 126 for any other refusal to start it.
+
+    """
+    print(f"{starter}: {tool}: {err.strerror}", file=sys.stderr)
+    return NOT_FOUND if isinstance(err, FileNotFoundError) else NOT_EXECUTABLE

@@ -85,3 +85,19 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         gitleaks.main(["x"])
     assert ended.value.code == 2
     assert capfd.readouterr().err.startswith("usage: belt gitleaks")
+
+
+def test_no_gitleaks_is_one_line_and_127(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    track: support.Track,
+) -> None:
+    """A belt with no gitleaks: the task's one line, 127, no traceback."""
+    committed(tmp_path, "hello\n", track)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    monkeypatch.chdir(tmp_path)
+    assert (launcher.ended(lambda: gitleaks.main([])), capfd.readouterr()) == (
+        127,
+        ("", "lint:gitleaks: gitleaks: No such file or directory\n"),
+    )

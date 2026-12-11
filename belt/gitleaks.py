@@ -9,7 +9,7 @@ Usage:
   belt gitleaks
 
 Exit 0 on a skip; otherwise gitleaks' own status, its report its own
-words.
+words; 127 for no gitleaks, in one line (belt/tool_run.py `run`).
 """
 
 import argparse
@@ -37,5 +37,4 @@ def main(argv: list[str]) -> int:
     )
     if repository.returncode != 0:
         return skipped("not a git repository")
-    scanned = subprocess.run(["gitleaks", "git", "--redact", "--no-banner", "."])
-    return tool_run.status(scanned.returncode)
+    return tool_run.run(["gitleaks", "git", "--redact", "--no-banner", "."])

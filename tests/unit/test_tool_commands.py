@@ -152,7 +152,7 @@ ROWS = {
         "new.toml",
         [["taplo", "fmt", "--config", str(MISE / "taplo-org.toml")]],
         ["a.toml"],
-        "fix:toml: no TOML tracked, nothing to fix\n",
+        "fix:toml: no TOML tracked, skipped\n",
         "",
     ),
     "lint:hadolint": Row(
@@ -252,7 +252,7 @@ def record(monkeypatch: pytest.MonkeyPatch) -> Record:
     """
 
     def recorded(*statuses: int) -> Calls:
-        calls: Calls = []
+        calls = []
 
         def over(
             command: list[str], files: list[str], env: Mapping[str, str] = os.environ

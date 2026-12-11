@@ -15,7 +15,6 @@ status, its report its own words.
 
 import argparse
 import shutil
-import subprocess
 
 from belt import findings, tool_run
 from belt.skipped import skipped
@@ -42,5 +41,4 @@ def main(argv: list[str]) -> int:
         return skipped("no release.yml, not a versioned repo")
     if shutil.which("stele") is None:
         raise findings.RefusedError("stele missing from the belt")
-    checked = subprocess.run(["stele", "derive", "bump", "--git-dir", ".", "--check"])
-    return tool_run.status(checked.returncode)
+    return tool_run.run(["stele", "derive", "bump", "--git-dir", ".", "--check"])

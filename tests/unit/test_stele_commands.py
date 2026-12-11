@@ -106,6 +106,17 @@ def test_no_stele_is_refused_by_name(
     )
 
 
+@pytest.mark.usefixtures("no_stele")
+def test_no_stele_is_release_preview_s_one_line_and_127(
+    ran: Ran, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """release:preview names no refusal of its own: the start's one line."""
+    assert (ran("release:preview", [RELEASE]), capfd.readouterr()) == (
+        127,
+        ("", "release:preview: stele: No such file or directory\n"),
+    )
+
+
 @pytest.mark.parametrize("task", COMMANDS)
 def test_stele_s_status_is_the_command_s(
     task: str, ran: Ran, capfd: pytest.CaptureFixture[str]

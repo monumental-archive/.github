@@ -9,11 +9,11 @@ Usage:
   belt reuse-lint
 
 Exit 0 on a skip; otherwise reuse's own status, its report its own
-words; rsync's, if the copy fails.
+words; rsync's, if the copy fails; 127 for no reuse, in one line
+(belt/tool_run.py `run`).
 """
 
 import argparse
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -39,5 +39,4 @@ def main(argv: list[str]) -> int:
         status = tracked_copy.copied(Path(scratch))
         if status != 0:
             return status
-        linted = subprocess.run(["reuse", "--root", scratch, "lint"])
-        return tool_run.status(linted.returncode)
+        return tool_run.run(["reuse", "--root", scratch, "lint"])

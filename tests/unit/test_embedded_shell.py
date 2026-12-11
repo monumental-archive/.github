@@ -1250,10 +1250,7 @@ def planted(
     [
         ("lint:shell-embedded", "no workflows or actions, skipped"),
         ("lint:workflow-shell", "no workflows, actions or templates, skipped"),
-        (
-            "fix:workflow-shell",
-            "no workflows, actions or templates, nothing to fix",
-        ),
+        ("fix:workflow-shell", "no workflows, actions or templates, skipped"),
         ("fix:shell-embedded", "no workflows or actions, skipped"),
     ],
 )
@@ -1917,7 +1914,7 @@ def test_tracked_long_body_is_red_then_generated(
     ("name", "message"),
     [
         ("lint:task-shell", "no mise config or task file tracked, skipped"),
-        ("fix:task-shell", "no mise config or task file tracked, nothing to fix"),
+        ("fix:task-shell", "no mise config or task file tracked, skipped"),
     ],
 )
 def test_no_mise_config_skips_clean(

@@ -10,11 +10,11 @@ repository has tracked files, so the command never skips.
 Usage:
   belt trivy
 
-Exit trivy's own status, 1 for a finding; rsync's, if the copy fails.
+Exit trivy's own status, 1 for a finding; rsync's, if the copy fails;
+127 for no trivy, in one line (belt/tool_run.py `run`).
 """
 
 import argparse
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -36,7 +36,7 @@ def main(argv: list[str]) -> int:
         status = tracked_copy.copied(Path(scratch))
         if status != 0:
             return status
-        scanned = subprocess.run([
+        return tool_run.run([
             "trivy",
             "fs",
             "--scanners",
@@ -47,4 +47,3 @@ def main(argv: list[str]) -> int:
             "1",
             scratch,
         ])
-        return tool_run.status(scanned.returncode)

@@ -9,11 +9,11 @@ no release, and is the task's skip.
 Usage:
   belt release-preview
 
-Exit 0 on a skip; otherwise stele's own status.
+Exit 0 on a skip; otherwise stele's own status; 127 for no stele, in
+one line (belt/tool_run.py `run`).
 """
 
 import argparse
-import subprocess
 
 from belt import tool_run
 from belt.skipped import skipped
@@ -35,5 +35,4 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not has(RELEASE):
         return skipped("no release.yml")
-    derived = subprocess.run(["stele", "derive", "version", "--git-dir", "."])
-    return tool_run.status(derived.returncode)
+    return tool_run.run(["stele", "derive", "version", "--git-dir", "."])
