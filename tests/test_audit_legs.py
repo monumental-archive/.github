@@ -145,7 +145,8 @@ def task_guard(name: str, tasks: reading.Tasks) -> Guard:
         it reads.
 
     """
-    lines = reading.expand(reading.REAL, reading.body(reading.REAL, tasks[name]), set())
+    shell = reading.body(reading.REAL, tasks[name])
+    lines = reading.expand(reading.REAL, shell, set())
     text = "\n".join(t for _, t in lines)
     floors = frozenset(reading.found(FLOOR_LEG, text)).union(
         *(
@@ -154,8 +155,7 @@ def task_guard(name: str, tasks: reading.Tasks) -> Guard:
             if kind.startswith("py:")
         )
     )
-    skip = reading.first_skip(lines)
-    paths = reading.guard_paths(lines[: skip + 1]) if skip is not None else set()
+    paths = reading.guard(reading.REAL, shell, lines).paths
     if not paths or "*" in paths:
         return Guard(name, None, floors)
     return Guard(name, frozenset(paths), floors)
