@@ -12,7 +12,7 @@
 #   floor  a leg that must also be recorded in the tracked
 #          .coverage-floor, read through coverage_floor.py's parser
 #
-# The rows are derived, not remembered: tests/test_audit_legs.py reads
+# The rows are derived, not remembered: tests/repo/test_audit_legs.py reads
 # each job's `mise run audit:*` tasks and the belt scripts they run, and
 # fails when a row's `when` misses a pathspec a task's guard tests, when
 # a job whose task is guarded carries no `if:`, or when a row conditions
