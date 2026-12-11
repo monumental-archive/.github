@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert chains -- \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
+  --needs slsa/assert-policy.json --needs slsa/verify-policy.json chains -- \
   --policy slsa/assert-policy.json \
   --verify-policy slsa/verify-policy.json
