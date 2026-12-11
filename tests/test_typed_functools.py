@@ -9,7 +9,7 @@ lint:python-types' to hold.
 from typing import TYPE_CHECKING
 
 from belt.testing.typed_functools import cache
-from tests.test_gate_tools import Tree
+from tests.repo.test_gate_tools import Tree
 
 if TYPE_CHECKING:
     from pathlib import Path

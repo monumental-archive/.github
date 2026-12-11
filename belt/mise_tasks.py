@@ -18,7 +18,7 @@ mapping; a caller that keeps a finding of its own catches it, and every
 other caller ends red, the launcher writing it.
 
 The module starts no process but mise, so importing it charges a gate
-task no other tool (tests/test_gate_tools.py). Stdlib only, besides
+task no other tool (tests/repo/test_gate_tools.py). Stdlib only, besides
 belt/decoded.py and belt/findings.py.
 """
 

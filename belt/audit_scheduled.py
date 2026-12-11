@@ -24,7 +24,7 @@ matches when no `[a-z-]` follows it, so `audit:fuzz` is not
 Usage:
   belt audit-scheduled
 
-The canon's OWNER/REPO (security/identity.toml, `identity.field`) is
+The canon's OWNER/REPO (security/identity.toml, `identity.repository`) is
 read when there are own tasks and workflows. Each file is read as UTF-8,
 strictly. Exit 0 with each half's line, 1 on a finding or when the own
 tasks or the canon cannot be read, 2 on a read error. Stdlib only.
@@ -167,17 +167,13 @@ def own_half(own: list[str], lines: list[str], canon: str | None) -> int:
 def canon_of() -> str:
     """Name the canon, as the identity declaration states it.
 
+    A declaration that cannot name it is `identity`'s refusal.
+
     Returns:
         OWNER/REPO.
 
-    Raises:
-        findings.RefusedError: the declaration cannot name it.
-
     """
-    try:
-        return f"{identity.field('owner')}/{identity.field('repo')}"
-    except identity.IdentityError as err:
-        raise findings.RefusedError(str(err)) from err
+    return identity.repository()
 
 
 def main(argv: list[str]) -> int:

@@ -28,7 +28,7 @@ from belt import (
 from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
 from tests import support
-from tests import test_gate_tools as reading
+from tests.repo import test_gate_tools as reading
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -281,7 +281,7 @@ def test_the_applies_table_is_each_tasks_guard() -> None:
     """Each pattern is in the task's own guard, which lists that population.
 
     The guard is read as the gate's install table reads it, in the
-    task's shell or in its command (tests/test_gate_tools.py `guard`,
+    task's shell or in its command (tests/repo/test_gate_tools.py `guard`,
     #2706). The TypeScript leg's population is its module's own
     PROPERTY_FILES, which APPLIES names rather than restates.
     """
