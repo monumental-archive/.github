@@ -43,7 +43,11 @@ emit, so a marker cannot outlive its producer and a producer cannot arrive
 without one. A marker is only ever a name for something both files already
 say.
 
-Deterministic: two sets of tracked files, no network, no runner.
+Deterministic: two sets of tracked files, no network, no runner. The
+command reads them itself: the tracked assert policy, and the tracked
+build-*.yml legs and publish.yml. With no policy tracked it skips
+(#2706). An input that does not read, and a join that disagrees, are
+each a `findings.RefusedError`, for the launcher to write.
 """
 
 import argparse
@@ -51,9 +55,13 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, tracked, typed_std
+from belt.skipped import skipped
 
 NAME = "plan-producers"
+POLICY = "slsa/assert-policy.json"
+# The legs that produce plans, and the orchestrator that guards them.
+WORKFLOWS = (".github/workflows/build-*.yml", ".github/workflows/publish.yml")
 
 # The declaration this check joins on. A line comment, so it reads the same
 # in a YAML comment and inside a `run:` block's bash.
@@ -106,8 +114,7 @@ def _entry(value: object, where: str) -> tuple[str, bool]:
     prefix = decoded.as_str(entry.get("prefix", ""), f"{where}.prefix")
     planned = entry.get("planned", False)
     if not isinstance(planned, bool):
-        msg = f"{where}.planned is not a boolean"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"{where}.planned is not a boolean")
     return prefix, planned
 
 
@@ -379,54 +386,78 @@ def judge(policy: Policy, files: dict[str, str]) -> list[str]:
     return found
 
 
-class Args(argparse.Namespace):
-    """The command line, typed where argparse writes it."""
+def loaded(policy: str) -> Policy:
+    """Read the policy file and decode it.
 
-    policy: Path
-    workflows: list[Path]
+    Returns:
+        The classes and obligations it declares.
+
+    Raises:
+        RefusedError: it does not read as JSON, or a field it holds is
+            wrongly shaped, named by the file.
+
+    """
+    try:
+        document = decoded.load_json(Path(policy).read_bytes())
+    except (OSError, decoded.UndecodableError) as bad:
+        raise findings.RefusedError(
+            f"{policy} does not read as JSON", [str(bad)]
+        ) from bad
+    try:
+        return read_policy(document)
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(str(bad), subject=policy) from bad
+
+
+def read(policy: str, workflows: list[str]) -> tuple[Policy, dict[str, str]]:
+    """Read the policy and every workflow, refusing each that does not read.
+
+    The join needs the policy and every workflow: a file it could not
+    read would show as a missing producer. So every input that does
+    not read is refused, each by name, and red once (#2500).
+
+    Returns:
+        The decoded policy, and each workflow's text by its path.
+
+    Raises:
+        ExceptionGroup: a refusal per input that does not read, the
+            policy's first.
+
+    """
+    unread: list[findings.RefusedError] = []
+    files: dict[str, str] = {}
+    for path in workflows:
+        try:
+            files[path] = decoded.load_text(Path(path).read_bytes())
+        except OSError as bad:
+            unread.append(findings.RefusedError(f"{path} does not read", [str(bad)]))
+    try:
+        decoded_policy = loaded(policy)
+    except findings.RefusedError as refused:
+        raise ExceptionGroup("the join's inputs", [refused, *unread]) from None
+    if unread:
+        raise ExceptionGroup("the join's inputs", unread)
+    return decoded_policy, files
 
 
 def main(argv: list[str]) -> int:
     """Run the check over the tracked policy and workflows.
 
-    The join needs the policy and every workflow: a file it could not
-    read would show as a missing producer. So every input that does
-    not read is said first, each by name, and red once (#2500).
-
     Returns:
-        0 when every planned obligation has its producer and every producer
-        its obligation, 1 otherwise.
+        0 when every planned obligation has its producer and every
+        producer its obligation, or with the skip line when no policy
+        is tracked.
+
+    Raises:
+        RefusedError: the obligations and their producers disagree.
 
     """
-    parser = argparse.ArgumentParser(prog="belt plan-producers", description=__doc__)
-    parser.add_argument("--policy", required=True, type=Path)
-    parser.add_argument("workflows", nargs="*", type=Path)
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    argparse.ArgumentParser(prog="belt plan-producers", description=__doc__).parse_args(
+        argv
     )
-
-    policy: Policy | None = None
-    try:
-        document = decoded.load_json(args.policy.read_bytes())
-    except (OSError, decoded.UndecodableError) as bad:
-        findings.finding("", f"{args.policy} does not read as JSON", [str(bad)])
-    else:
-        try:
-            policy = read_policy(document)
-        except decoded.UndecodableError as bad:
-            findings.finding(str(args.policy), str(bad))
-
-    files: dict[str, str] = {}
-    unread = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
-    for path in args.workflows:
-        try:
-            files[str(path)] = decoded.load_text(path.read_bytes())
-        except OSError as bad:
-            findings.finding("", f"{path} does not read", [str(bad)])
-            unread = True
-    if policy is None or unread:
-        return 1
+    if not tracked.has(POLICY):
+        return skipped("no committed assert policy")
+    policy, files = read(POLICY, tracked.tracked(*WORKFLOWS))
 
     declared = obligations(policy)
     if not declared:
@@ -435,8 +466,7 @@ def main(argv: list[str]) -> int:
 
     found = judge(policy, files)
     if found:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the planned obligations and their producers disagree",
             [
                 *found,
@@ -450,7 +480,6 @@ def main(argv: list[str]) -> int:
                 ),
             ],
         )
-        return 1
 
     print(
         f"{NAME}: {len(declared)} planned obligation(s) joined to their "

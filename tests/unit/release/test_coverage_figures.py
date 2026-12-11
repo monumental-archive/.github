@@ -2,7 +2,7 @@
 
 `coverage_figures.py`'s decisions, row by row, each refusal asserted by
 its message. `belt derive-coverage-floor`, which reads them, is run end
-to end in tests/release/test_derive_coverage_floor.py, on the helpers
+to end in tests/unit/release/test_derive_coverage_floor.py, on the helpers
 below.
 
 The forge's answers are shaped on real ones: the artifacts listing and
@@ -16,6 +16,7 @@ import zipfile
 
 import pytest
 
+from belt import findings
 from belt.release import coverage_figures as figures
 
 SHA = "977d99f0ee27ca9d8a3c9c4cf5911105c88241bf"
@@ -192,9 +193,13 @@ NONE = f"no unexpired gate artifact coverage-figures-{SHA}"
 )
 def test_refusals_say_why(given: object, said: str) -> None:
     """No artifact, an expired one, another commit's, a strange listing."""
-    with pytest.raises(figures.RefusedError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         figures.choose(given, SHA)
-    assert str(raised.value) == said
+    assert (str(raised.value), raised.value.subject, raised.value.status) == (
+        said,
+        "",
+        1,
+    )
 
 
 @pytest.mark.parametrize(
@@ -257,9 +262,13 @@ def test_a_green_merge_group_or_push_run_is_named(event: str) -> None:
 )
 def test_judge_refusals_say_why(given: object, said: str) -> None:
     """Another commit, a pull request's run, a run not green, not a run."""
-    with pytest.raises(figures.RefusedError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         figures.judge(given, SHA)
-    assert str(raised.value) == said
+    assert (str(raised.value), raised.value.subject, raised.value.status) == (
+        said,
+        "",
+        1,
+    )
 
 
 def test_a_run_with_no_address_is_named_by_its_id() -> None:
@@ -309,7 +318,7 @@ def test_the_lines_come_back_as_written() -> None:
 )
 def test_figures_refusals_say_why(data: bytes, said: str) -> None:
     """Empty, a stray line, no file in the zip, not a zip, not UTF-8."""
-    with pytest.raises(figures.RefusedError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         figures.figures(figures.unpack(data))
     assert said in str(raised.value)
 
@@ -330,7 +339,7 @@ def test_choose_reads_the_legs_name_only() -> None:
     }
     got = figures.choose(listing(gate, pg17), SHA, "pgrx-pg17")
     assert figures.Choice(2, 20) == got
-    with pytest.raises(figures.RefusedError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         figures.choose(listing(gate), SHA, "pgrx-pg17")
     assert f"no unexpired gate artifact coverage-figures-pgrx-pg17-{SHA}" in str(
         raised.value
@@ -350,6 +359,6 @@ def test_choose_reads_the_legs_name_only() -> None:
 def test_exactly_the_leg(text: str, said: str) -> None:
     """Its line alone; another major's, or a second line, is refused."""
     assert figures.figures("pgrx-pg17 96.5\n", "pgrx-pg17") == "pgrx-pg17 96.5\n"
-    with pytest.raises(figures.RefusedError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         figures.figures(text, "pgrx-pg17")
     assert said in str(raised.value)

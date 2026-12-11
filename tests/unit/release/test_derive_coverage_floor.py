@@ -7,7 +7,7 @@ name and the step measures; and the floor written is the same either
 way on one recorded figure. On main before #1622 the first row fails:
 the step measures with an artifact present.
 
-The forge's answers are built by tests/release/test_coverage_figures.py's
+The forge's answers are built by tests/unit/release/test_coverage_figures.py's
 helpers, shaped on real ones.
 """
 
@@ -22,9 +22,8 @@ import pytest
 from belt import coverage_floor, coverage_measure, findings, launcher
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
-from belt.testing.typed_pytest import fixture
 from tests import support
-from tests.release.test_coverage_figures import (
+from tests.unit.release.test_coverage_figures import (
     LEGS,
     OTHER,
     artifact,
@@ -93,21 +92,26 @@ def measure(label: str, selector: str = "all") -> list[str]:
 
     """
     if label != derive_coverage_floor.LABEL:
-        msg = f"coverage-measure asked as {label}"
-        raise findings.RefusedError(msg, status=ASKED_AS_ANOTHER)
+        raise findings.RefusedError(
+            f"coverage-measure asked as {label}", status=ASKED_AS_ANOTHER
+        )
     if selector == "pgrx-majors":
         if os.environ.get("STUB_MAJORS_FAIL"):
-            msg = "the stub majors listing failed"
-            raise findings.RefusedError(msg, status=MAJORS_FAILED)
+            raise findings.RefusedError(
+                "the stub majors listing failed", status=MAJORS_FAILED
+            )
         return os.environ.get("STUB_MAJORS", "").split()
     if selector != "pgrx":
-        msg = "coverage-measure measured outside mise: no run to read"
-        raise findings.RefusedError(msg, status=OUTSIDE_MISE)
+        raise findings.RefusedError(
+            "coverage-measure measured outside mise: no run to read",
+            status=OUTSIDE_MISE,
+        )
     with (Path(os.environ["STUB_DIR"]) / "measured.log").open("a") as log:
         log.write("pgrx\n")
     if os.environ.get("STUB_NO_MEASURE"):
-        msg = "the stub measurement (pgrx) was called"
-        raise findings.RefusedError(msg, status=MEASURED_WHEN_FORBIDDEN)
+        raise findings.RefusedError(
+            "the stub measurement (pgrx) was called", status=MEASURED_WHEN_FORBIDDEN
+        )
     return os.environ["STUB_PGRX_LEGS"].splitlines()
 
 
@@ -132,8 +136,8 @@ printf '%s' "${STUB_LEGS}" > "${ORG_COVERAGE_REPORTS}/coverage-figures.txt"
 PGRX_LEGS = "pgrx-pg17 96.5\npgrx-pg18 96.25\n"
 # What the stub measurement was asked for: the gate's legs, or the
 # extension's.
-MEASURED_ALL: list[str] = ["all"]
-MEASURED_PGRX: list[str] = ["pgrx"]
+MEASURED_ALL = ["all"]
+MEASURED_PGRX = ["pgrx"]
 
 
 class Derive:
@@ -145,14 +149,12 @@ class Derive:
         capfd: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
         *,
-        belt: support.Belt,
         env: support.Env,
     ) -> None:
         """Plant the stubs and a committed tree with a floor; run from it."""
         self.capfd = capfd
         self.monkeypatch = monkeypatch
         self.base = Path(str(tmp_path))
-        belt_dir = belt(self.base / "canon")
         monkeypatch.setattr(coverage_measure, "lines", measure)
         self.stubs = self.base / "stubs"
         self.stubs.mkdir()
@@ -195,7 +197,6 @@ class Derive:
             "STUB_PGRX_LEGS": PGRX_LEGS,
             "STUB_MAJORS": "",
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
-            "ORG_BELT_DIR": str(belt_dir),
             "ORG_FINDINGS": "",
             # Recorded first, so the name `main` defaults is undone.
             "MISE_TASK_NAME": "",
@@ -275,12 +276,11 @@ class Derive:
         return values[0]
 
 
-@fixture
+@pytest.fixture
 def derive_state(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    belt: support.Belt,
     env: support.Env,
 ) -> Derive:
     """Give each row its own Derive.
@@ -289,7 +289,7 @@ def derive_state(
         The row's Derive.
 
     """
-    return Derive(tmp_path, capfd, monkeypatch, belt=belt, env=env)
+    return Derive(tmp_path, capfd, monkeypatch, env=env)
 
 
 def test_the_version_is_required(
@@ -305,13 +305,44 @@ def test_the_version_is_required(
     assert derive_state.emitted() is None
 
 
+@pytest.mark.usefixtures("derive_state")
+def test_no_version_raises_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No VERSION: one `findings.RefusedError`, its words, no subject, status 1."""
+    monkeypatch.delenv("VERSION")
+    with pytest.raises(findings.RefusedError) as refused:
+        derive_coverage_floor.main([])
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "VERSION must be set (the version being released)",
+        "",
+        1,
+    )
+
+
+def test_a_failed_measurement_raises_the_refusal(
+    derive_state: Derive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """coverage:check red: `measured` raises the refusal naming the commit."""
+    monkeypatch.setenv("STUB_CHECK_FAIL", "1")
+    with pytest.raises(findings.RefusedError) as refused:
+        derive_coverage_floor.measured(derive_state.sha)
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        f"coverage:check failed measuring {derive_state.sha} (above)",
+        "",
+        1,
+    )
+
+
 def test_no_floor_file_is_an_adoption_decision_not_a_failure(
     derive_state: Derive,
 ) -> None:
     """The belt offers the mechanism; the committed file is the adoption."""
     (derive_state.tree / ".coverage-floor").unlink()
     status, out, err = derive_state.derive(measure=False)
-    assert (status, out, err) == (0, "no .coverage-floor, skipped\n", "")
+    assert (status, out, err) == (
+        0,
+        "release:coverage-floor: no .coverage-floor, skipped\n",
+        "",
+    )
     assert derive_state.emitted() is not None
     assert not derive_state.emitted()
     assert not derive_state.measured()

@@ -3,7 +3,7 @@
 The properties of `test_mint_doi.py`'s fixed rows (#1556):
 
 - R: `read_citation` answers on any text at all, and `licence_ids` on
-  any licence line answers or refuses by name (`RefusedError`); neither
+  any licence line answers or refuses by name (`findings.RefusedError`); neither
   dies with anything else.
 - T: an author and a concept DOI written in the generator's format are
   read back as written, whatever other lines surround them.
@@ -17,12 +17,11 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt.release import mint_doi as mint
-from belt.testing.typed_hypothesis import given
 
 SPDX = st.from_regex(r"[A-Za-z0-9.+-]{1,12}", fullmatch=True)
 # An id-shaped word, or one of the words the expression may not hold.
@@ -60,7 +59,7 @@ def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
 
 JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
 # Two ids, to be reordered.
-TWO_IDS: list[str] = ["MIT", "Apache-2.0"]
+TWO_IDS = ["MIT", "Apache-2.0"]
 
 
 def ids_or_refusal(licence: str) -> list[str] | None:
@@ -71,12 +70,12 @@ def ids_or_refusal(licence: str) -> list[str] | None:
         name the line is re-raised.
 
     Raises:
-        RefusedError: a refusal that does not name the line.
+        findings.RefusedError: a refusal that does not name the line.
 
     """
     try:
         return mint.licence_ids(licence)
-    except mint.RefusedError as refused:
+    except findings.RefusedError as refused:
         if not str(refused).startswith(f"CITATION.cff license '{licence}' "):
             raise
         return None
@@ -151,10 +150,8 @@ def test_order_insensitive(words: list[str], data: st.DataObject | None) -> None
     assert (first is None) == (second is None), (words, moved)
     if first is not None and second is not None:
         sorted_first: list[str] = sorted(first)
-        sorted_second: list[str] = sorted(second)
-        assert sorted_first == sorted_second
-        lowered: list[str] = [w.lower() for w in words]
-        assert first == lowered
+        assert sorted_first == sorted(second)
+        assert first == [w.lower() for w in words]
 
 
 # I and T: compacting twice is compacting once, and reads back.
