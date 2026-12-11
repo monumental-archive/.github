@@ -41,8 +41,9 @@ The projects and the resolving are belt/tsconfig.py's (#2133): every
 tracked tsconfig.json outside vendor/ is judged, and one tsc cannot
 parse is refused before it is judged, because `--showConfig` alone
 prints the keys it could read from one and exits 0. A refused config
-does not stop the others being judged; the run is red at the end, with
-one more finding counting the configs checked.
+does not stop the others being judged: each config's refusals are
+written as it is judged, and the run ends on one more refusal counting
+the configs checked.
 
 Usage: belt tsconfig-dials
 """
@@ -51,15 +52,15 @@ import argparse
 import json
 from typing import TYPE_CHECKING
 
-from belt import findings, tsconfig
+from belt import findings, launcher, tsconfig
 from belt.decoded import UndecodableError, is_object, load_json, load_text
+from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 NAME = "tsconfig-dials"
-TASK = "lint:tsconfig-dials"
 
 # A bare flag turns its dial on; `--flag false` is how tsc-flags.txt
 # writes the dials whose permissive default is `undefined`. Those are the
@@ -122,62 +123,96 @@ def judge(stated: dict[str, object], required: dict[str, bool]) -> list[str]:
     return found
 
 
-def check(flags: Path, name: str, document: bytes) -> int:
-    """Judge one resolved tsconfig against the org's level.
+def compiler_options(name: str, document: bytes) -> dict[str, object]:
+    """Read the dials a resolved tsconfig states.
 
     Returns:
-        A process exit status: 0 at the level, 1 with every finding.
+        Its `compilerOptions`, empty when it states none.
+
+    Raises:
+        findings.RefusedError: the document is not a JSON object, or its
+            `compilerOptions` is not one; the config named.
 
     """
-    # The level and the config are two inputs, each said when it is
-    # wrong; the dials are compared only when both are whole.
-    required, unreadable = dials(flags)
-    if unreadable:
-        findings.finding("", f"{flags} has a flag this check cannot read", unreadable)
-    elif not required:
-        findings.finding("", f"{flags} names no dial at all")
-
     try:
         resolved = load_json(document)
     except UndecodableError as bad:
-        findings.finding(name, "tsc did not resolve to JSON", [str(bad)])
-        return 1
+        raise findings.RefusedError(
+            "tsc did not resolve to JSON", [str(bad)], subject=name
+        ) from bad
     # tsc --showConfig prints an object; anything else is not a config
     # this can judge (#1555: an array raised AttributeError).
     if not is_object(resolved):
-        findings.finding(name, "tsc did not resolve to an object")
-        return 1
+        raise findings.RefusedError("tsc did not resolve to an object", subject=name)
     stated = resolved.get("compilerOptions", {})
     if not is_object(stated):
-        findings.finding(name, "compilerOptions is not an object")
-        return 1
-    if unreadable or not required:
-        return 1
-    found = judge(stated, required)
-    if found:
-        findings.finding(
-            "",
-            f"{name} does not state the org's level",
-            [
-                *found,
-                (
-                    "copy the dials from scaffold/tsconfig.json, or extend a config "
-                    "that has them —"
-                ),
-                "stricter than the org is always allowed and is never inspected",
-            ],
+        raise findings.RefusedError("compilerOptions is not an object", subject=name)
+    return stated
+
+
+def check(flags: Path, name: str, document: bytes) -> None:
+    """Judge one resolved tsconfig against the org's level.
+
+    The level and the config are two inputs, each refused when it is
+    wrong; the dials are compared only when both are whole.
+
+    Raises:
+        ExceptionGroup: the level, then the config, each a
+            `findings.RefusedError`; or the dials absent or weaker.
+
+    """
+    refused: list[findings.RefusedError] = []
+    required, unreadable = dials(flags)
+    if unreadable:
+        refused.append(
+            findings.RefusedError(
+                f"{flags} has a flag this check cannot read", unreadable
+            )
         )
-        return 1
+    elif not required:
+        refused.append(findings.RefusedError(f"{flags} names no dial at all"))
+    try:
+        stated = compiler_options(name, document)
+    except findings.RefusedError as refusal:
+        refused.append(refusal)
+    else:
+        found = [] if refused else judge(stated, required)
+        if found:
+            refused.append(
+                findings.RefusedError(
+                    f"{name} does not state the org's level",
+                    [
+                        *found,
+                        (
+                            "copy the dials from scaffold/tsconfig.json, or extend a"
+                            " config that has them —"
+                        ),
+                        (
+                            "stricter than the org is always allowed and is never"
+                            " inspected"
+                        ),
+                    ],
+                )
+            )
+    if refused:
+        raise ExceptionGroup(name, refused)
     print(f"{NAME}: {name}: {len(required)} dial(s) at the org's level")
-    return 0
 
 
 def main(argv: list[str]) -> int:
     """Judge every tracked tsconfig.json against the org's level.
 
+    Each config is judged whatever the last one found: its refusals are
+    written as they are found, and the run goes on (#2706).
+
+    No tsc is `tsconfig.require`'s refusal, before any config is read.
+
     Returns:
-        0 when every config is at the level, or none is tracked; 1 when
-        tsc is missing, or any config is refused or below the level.
+        0 when every config is at the level, or none is tracked.
+
+    Raises:
+        findings.RefusedError: any config refused or below the level,
+            counting the configs checked.
 
     """
     parser = argparse.ArgumentParser(
@@ -187,17 +222,18 @@ def main(argv: list[str]) -> int:
 
     configs = tsconfig.projects()
     if not configs:
-        print(f"{TASK}: no tsconfig.json tracked, skipped")
-        return 0
-    if not tsconfig.installed():
-        return 1
-    status = 0
+        return skipped("no tsconfig.json tracked")
+    tsconfig.require()
+    below: list[str] = []
     for cfg in configs:
-        document = tsconfig.resolve(cfg)
-        if document is None or check(MISE / "tsc-flags.txt", cfg, document):
-            status = 1
-    if status:
-        findings.finding(
-            "", f"{len(configs)} config(s) checked, at least one below the org's level"
+        try:
+            check(MISE / "tsc-flags.txt", cfg, tsconfig.resolve(cfg))
+        except* findings.RefusedError as group:
+            for refusal in launcher.leaves(group):
+                refusal.write()
+            below.append(cfg)
+    if below:
+        raise findings.RefusedError(
+            f"{len(configs)} config(s) checked, at least one below the org's level"
         )
-    return status
+    return 0

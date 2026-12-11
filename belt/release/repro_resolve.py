@@ -40,10 +40,6 @@ MANIFEST = pathlib.Path("evidence-manifest.json")
 RELEASE_TAG = re.compile(r"^v[0-9]")
 
 
-class StepError(Exception):
-    """A refusal: the message is printed as the step's error."""
-
-
 def types_its_entries(manifest: bytes) -> bool:
     """Say whether a manifest names its first entry, the typing the step reads.
 
@@ -54,25 +50,27 @@ def types_its_entries(manifest: bytes) -> bool:
         True when the first entry is an object with such a name.
 
     Raises:
-        StepError: The manifest is not a JSON object, or its entries
-            are not a list.
+        findings.RefusedError: The manifest is not a JSON object, or its
+            entries are not a list.
 
     """
     try:
         doc = decoded.load_json(manifest)
     except decoded.UndecodableError as err:
-        msg = f"{MANIFEST} is not JSON: {err}"
-        raise StepError(msg) from err
+        raise findings.RefusedError(
+            f"{MANIFEST} is not JSON: {err}", annotate=True
+        ) from err
     if not decoded.is_object(doc):
-        msg = f"{MANIFEST} is not a JSON object"
-        raise StepError(msg)
+        raise findings.RefusedError(f"{MANIFEST} is not a JSON object", annotate=True)
     entries = doc.get("entries") or []
     # Entries that are not a list type nothing; `{"entries": true}` and
     # `{"entries": {"": null}}` died here as a TypeError and a KeyError
     # (#1556).
     if not decoded.is_array(entries):
-        msg = f"{MANIFEST} is not an evidence manifest: its entries are not a list"
-        raise StepError(msg)
+        raise findings.RefusedError(
+            f"{MANIFEST} is not an evidence manifest: its entries are not a list",
+            annotate=True,
+        )
     first = entries[0] if entries else None
     name = first.get("name") if decoded.is_object(first) else None
     if isinstance(name, str):
@@ -90,8 +88,8 @@ def resolve(repo: str) -> tuple[str, str]:
         The tag, and the lines to append to `GITHUB_OUTPUT`.
 
     Raises:
-        StepError: The latest release is not a v* release, or it has no
-            checksums to prove against.
+        findings.RefusedError: The latest release is not a v* release, or
+            it has no checksums to prove against.
 
     """
     tag = subprocess.run(
@@ -111,8 +109,9 @@ def resolve(repo: str) -> tuple[str, str]:
         text=True,
     ).stdout.strip()
     if not RELEASE_TAG.match(tag):
-        msg = f"latest release tag {tag} is not a v* release"
-        raise StepError(msg)
+        raise findings.RefusedError(
+            f"latest release tag {tag} is not a v* release", annotate=True
+        )
     subprocess.run(
         [
             "gh",
@@ -129,8 +128,10 @@ def resolve(repo: str) -> tuple[str, str]:
         check=True,
     )
     if not CHECKSUMS.is_file() or CHECKSUMS.stat().st_size == 0:
-        msg = f"release {tag} has no checksums.txt — nothing to prove against"
-        raise StepError(msg)
+        raise findings.RefusedError(
+            f"release {tag} has no checksums.txt — nothing to prove against",
+            annotate=True,
+        )
     subprocess.run(
         [
             "gh",
@@ -174,8 +175,11 @@ def resolve(repo: str) -> tuple[str, str]:
 def main(argv: list[str]) -> int:
     """Resolve the release and hand its facts to the next jobs.
 
+    A release that cannot be resolved is refused, and the launcher
+    writes the refusal.
+
     Returns:
-        The step's exit status: 0 resolved, 1 refused, else `gh`'s.
+        The step's exit status: 0 resolved, else `gh`'s.
 
     """
     argparse.ArgumentParser(
@@ -186,9 +190,6 @@ def main(argv: list[str]) -> int:
         tag, outputs = resolve(os.environ["GITHUB_REPOSITORY"])
     except subprocess.CalledProcessError as failed:
         return failed.returncode
-    except StepError as err:
-        findings.finding("", str(err), annotate=True)
-        return 1
     with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         out.write(outputs)
     workflow_command.notice(f"proving {tag} reproduces")

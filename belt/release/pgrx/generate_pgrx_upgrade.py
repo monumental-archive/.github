@@ -117,19 +117,17 @@ def pins() -> dict[str, str]:
         The build containers' RUST_VERSION and PGRX_VERSION.
 
     Raises:
-        findings.RefusedError: either is unpinned, after each refusal of
-            the reader's.
+        ExceptionGroup: either is unpinned: each refusal of the
+            reader's, then this build's.
 
     """
     try:
         read = caller_pins.read_keys(Path.cwd(), ["rust", "cargo:cargo-pgrx"], INPUT_OF)
-    except caller_pins.RefusalError as refusal:
-        for line in str(refusal).splitlines():
-            findings.finding("", line, annotate=True)
-        msg = (
+    except* findings.RefusedError as refused:
+        unpinned = findings.RefusedError(
             "rust and cargo:cargo-pgrx must be pinned in this repository's mise config"
         )
-        raise findings.RefusedError(msg) from refusal
+        raise ExceptionGroup("the build's pins", [refused, unpinned]) from None
     return {"RUST_VERSION": read["rust"], "PGRX_VERSION": read["cargo:cargo-pgrx"]}
 
 
