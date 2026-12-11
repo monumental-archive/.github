@@ -8,23 +8,26 @@ copies the tracked set into a scratch tree (belt/tracked_copy.py) and
 points trivy there. trivy also reads an escape beside what it scans, a
 `.trivyignore`; the command refuses it with `--ignorefile ""`.
 
-The rows call the command's `main` in this process with the belt's
-real trivy, in a tree they track: an untracked Dockerfile beside a
-tracked clean file is never scanned, and a tracked escape over the one
-finding it names is not honoured. This file runs under the belt's tools
-(`mise run test`, or `mise x --`).
+The rows call the command's `main` in this process, in a tree they
+track: trivy is started once, its arguments the task's, on a scratch
+tree holding the tracked files and not an untracked Dockerfile beside
+them (the start recorded, as the scratch tree stands when trivy would
+read it); and with the belt's real trivy, a tracked escape over the
+one finding it names is not honoured. One row runs the real trivy: two
+at once, on parallel workers, share trivy's one cache. That row runs
+under the belt's tools (`mise run test`, or `mise x --`).
 """
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, tracked_copy, trivy
+from belt import launcher, tool_run, tracked_copy, trivy
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 # A FROM scratch image with no health check: DS-0026 and no other
 # finding (measured on trivy 0.76.2).
@@ -60,17 +63,35 @@ def scanned(
 
 
 def test_an_untracked_dockerfile_is_not_scanned(
-    tmp_path: Path, track: support.Track, scanned: Callable[[], tuple[int, str]]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    as_task: Callable[[str], None],
 ) -> None:
     """The checkout beside the tracked files never reaches the scanner (#86)."""
+    as_task("lint:trivy")
     (tmp_path / "README.md").write_text("# x\n")
     track(tmp_path)
     toolbelt = tmp_path / ".org-toolbelt"
     toolbelt.mkdir()
     (toolbelt / "Dockerfile").write_text(UNHEALTHY)
-    status, out = scanned()
-    assert status == 0, out
-    assert "DS-0026" not in out
+    seen = []
+
+    copy = tool_run.run
+
+    def run(command: list[str], stdin: bytes | None = None) -> int:
+        if command[0] == "rsync":
+            return copy(command, stdin=stdin)
+        scratch = Path(command[-1])
+        files = sorted(str(p.relative_to(scratch)) for p in scratch.rglob("*"))
+        seen.append((command[:-1], files))
+        return 0
+
+    monkeypatch.setattr(tool_run, "run", run)
+    monkeypatch.chdir(tmp_path)
+    assert launcher.ended(lambda: trivy.main([])) == 0
+    flags = ["--scanners", "misconfig,secret", "--ignorefile", "", "--exit-code", "1"]
+    assert seen == [(["trivy", "fs", *flags], ["README.md"])]
 
 
 def test_the_escape_is_not_honoured(

@@ -76,7 +76,7 @@ def test_gitleaks_red_is_the_command_s_status(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
     """Started once over the history, redacted; its red is the command's."""
-    started: list[list[str]] = []
+    started = []
 
     def run(command: list[str]) -> int:
         started.append(command)
