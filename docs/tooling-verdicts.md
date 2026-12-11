@@ -3257,7 +3257,7 @@ path without aqua, and the belt's first use of it. Like biome and
 golangci-lint this tool is **unprovable in the canon** (no Rust
 tracked; `lint:machete` skips clean here) and is exercised first in a
 consumer; only the task's file list is held here, by planted rows that
-run the real tool (`tests/test_machete.py`, #2008). *Reopen:* an
+run the real tool (`tests/unit/test_machete.py`, #2008). *Reopen:* an
 aqua-registry package appearing (move the pin), or machete growing a
 no-write metadata mode (reconsider precision).
 
