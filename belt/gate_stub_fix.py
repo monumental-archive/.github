@@ -6,8 +6,10 @@ the shared workflow nor Renovate reaches it, so when the canon changes
 the wanted group every repository's pin bump turns the lint red. This
 makes that bump `mise run fix` instead of a hand edit.
 
-It judges the files the lint judges — each workflow that calls the
-canon's `ci.yml` and runs on `pull_request` — and in each one touches
+It judges the files the lint judges — each tracked workflow
+(belt/selections.py's) that calls the canon's `ci.yml`
+(`identity.repository()`) and runs on `pull_request`; none tracked is
+a skip, said so (#2706) — and in each one touches
 only the top-level `concurrency:` block's `group` and
 `cancel-in-progress` lines: a wrong line is rewritten in place, its
 indent and any trailing comment kept; a missing one is written at the
@@ -21,16 +23,16 @@ The wanted text, and the reading of a line (which workflow is a caller,
 which concurrency line is already right), are this module's, and
 lint:gate-stub imports them: the fixer sees each line exactly as its
 lint does, so what it leaves is what the lint reports (#2496). The rows
-in tests/test_gate_stub_fix.py run this helper and then the lint on its
-output.
+in tests/unit/test_gate_stub_fix.py run this helper and then the lint
+on its output.
 """
 
 import argparse
 import re
 from pathlib import Path
 
-from belt import decoded
-from belt.arguments import repository
+from belt import decoded, identity, selections
+from belt.skipped import skipped
 
 NAME = "fix:gate-stub"
 
@@ -142,34 +144,26 @@ def fix(text: str) -> str | None:
     return "".join(lines)
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    canon: str
-    files: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Fix every gate caller named on the command line.
+    """Fix every gate caller among the tracked workflows.
 
     Returns:
-        0, whether or not a caller had no concurrency block to rewrite.
+        0, whether or not a caller had no concurrency block to rewrite,
+        or there is no workflow; argparse's 2 on a usage error.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt gate-stub-fix",
-        description="Fix every gate caller named on the command line",
-    )
-    parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
-    parser.add_argument("files", nargs="*", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
+        description="Fix every tracked gate caller",
+    ).parse_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
+    canon = identity.repository()
     refused = []
-    for path in map(Path, args.files):
+    for path in map(Path, workflows):
         text = decoded.load_text(path.read_bytes())
-        if not caller(text.split("\n"), args.canon):
+        if not caller(text.split("\n"), canon):
             continue
         new = fix(text)
         if new is None:

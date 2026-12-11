@@ -18,7 +18,8 @@ stubs is judged:
 
 Each stub is read through belt/workflow_yaml.py, yq: a job's `uses`
 as the document holds it, so a commented-out line is no call. The
-canon's coordinates are `identity.field` (#579).
+canon's coordinates are `identity.repository()` (#579), whose refusal
+is the launcher's finding.
 
 A root CHANGELOG.md must be tracked, not merely present: the release
 runs from a checkout of the ref, so an untracked file on somebody's
@@ -111,11 +112,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt release-stub", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    try:
-        canon = f"{identity.field('owner')}/{identity.field('repo')}"
-    except identity.IdentityError as err:
-        findings.finding("", str(err))
-        return EXIT_RED
+    canon = identity.repository()
     bad, refused = broken(canon)
     changelog = tracked.has(CHANGELOG)
     for refusal in refused:

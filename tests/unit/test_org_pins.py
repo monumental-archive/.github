@@ -7,7 +7,10 @@ out, and makes each clone a real git tree of the files the row plants,
 so the references are read from tracked files as on the runner. Every
 call is recorded with the environment it carried. The canon is
 `acme/.github` (a dot, so an unescaped pattern would over-match), the
-roster a tracked `slsa/assert-policy.json` in the row's own tree.
+roster a tracked `slsa/assert-policy.json` in the row's own tree, which
+tracks `security/identity.toml` as the canon does (#738). A refusal is
+ended as the launcher ends it (`launcher.ended`), several at once a
+group written in order (#2706).
 
 Every row asserts the command's own words.
 """
@@ -24,8 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, identity, org_pins
-from belt.testing.typed_pytest import fixture
+from belt import canon_lag, findings, identity, launcher, org_pins
 from tests import support
 
 if TYPE_CHECKING:
@@ -39,7 +41,6 @@ TAGS = ["v1.0.0", "v1.1.0", "v1.2.0"]
 LATEST = TAGS[-1]
 HOUR = 3600
 DAY = 24 * HOUR
-USAGE = 2
 
 
 def references(version: str = LATEST) -> dict[str, str]:
@@ -185,12 +186,12 @@ class Org:
         policy.parent.mkdir(exist_ok=True)
         policy.write_text(json.dumps(body))
         self.track(self.tree)
-        status = org_pins.main([])
+        status = launcher.ended(lambda: org_pins.main([]))
         out, err = self.capfd.readouterr()
         return status, out, err
 
 
-@fixture
+@pytest.fixture
 def org(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -215,7 +216,9 @@ def org(
     (bin_dir / "gh").write_text("#!/bin/sh\nexit 99\n")
     (bin_dir / "gh").chmod(0o755)
     tree = tmp_path / "tree"
-    tree.mkdir()
+    (tree / "security").mkdir(parents=True)
+    (tree / "security" / "identity.toml").write_text('owner = "acme"\n')
+    track(tree)
     monkeypatch.setattr(identity, "ROOT", canon)
     monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
     monkeypatch.setenv("GH_TOKEN", "the-token")
@@ -272,6 +275,37 @@ def test_tags_sort_as_versions(org: Org) -> None:
     assert (status, out) == (
         0,
         f"{TASK}: 3 canon references across 1 repos, all at v1.10.0\n",
+    )
+
+
+def test_a_tree_that_is_not_the_canon_is_skipped(
+    org: Org, track: support.Track, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No tracked security/identity.toml: the task's skip line, nothing read."""
+    other = tmp_path / "other"
+    other.mkdir()
+    track(other)
+    monkeypatch.chdir(other)
+    assert org_pins.main([]) == 0
+    assert org.capfd.readouterr() == (
+        f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n",
+        "",
+    )
+    assert org.forge.calls == []
+
+
+def test_an_untracked_declaration_is_no_canon(org: Org) -> None:
+    """On disk and untracked, the declaration makes no canon: skipped (#2013)."""
+    org.track(org.tree)
+    subprocess.run(
+        ["git", "rm", "-q", "--cached", "security/identity.toml"],
+        cwd=org.tree,
+        env=support.environment(),
+        check=True,
+    )
+    assert org_pins.main([]) == 0
+    assert org.capfd.readouterr().out == (
+        f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n"
     )
 
 
@@ -336,6 +370,56 @@ def test_an_undecodable_listing_is_red(listing: str, why: str, org: Org) -> None
         "",
         red(f"orgs/{OWNER}/repos is unreadable: {why}"),
     )
+
+
+def test_a_listing_gh_cannot_make_is_the_one_refusal(org: Org) -> None:
+    """The reader raises its words: no subject, status 1 (#2706)."""
+    org.forge.listing_status = 4
+    with pytest.raises(findings.RefusedError) as refused:
+        org_pins.listing(OWNER, {})
+    assert str(refused.value) == f"orgs/{OWNER}/repos could not be listed (gh exit 4)"
+    assert (refused.value.subject, refused.value.status) == ("", 1)
+
+
+def test_an_undecodable_listing_is_the_one_refusal(org: Org) -> None:
+    """Not pages of repositories: refused with the loader's words (#2706)."""
+    org.forge.listing = '{"name": "alpha"}'
+    with pytest.raises(findings.RefusedError) as refused:
+        org_pins.listing(OWNER, {})
+    assert str(refused.value) == (
+        f"orgs/{OWNER}/repos is unreadable: the pages is not a list"
+    )
+    assert (refused.value.subject, refused.value.status) == ("", 1)
+
+
+def test_tags_git_cannot_list_are_the_one_refusal(org: Org) -> None:
+    """A listing git cannot make is refused, never an empty one (#2706)."""
+    org.forge.tags_status = 128
+    with pytest.raises(findings.RefusedError) as refused:
+        org_pins.tagged(CANON, {})
+    assert (
+        str(refused.value) == f"could not list the tags of https://github.com/{CANON}"
+    )
+    assert (refused.value.subject, refused.value.status) == ("", 1)
+
+
+def test_a_missing_part_is_a_group_of_refusals(
+    org: Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No token and no org: one refusal each, in order, raised together (#2706)."""
+    assert org.tree.is_dir()
+    monkeypatch.setenv("GH_TOKEN", "")
+    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
+        org_pins.setting()
+    said = [str(refusal) for refusal in raised.value.exceptions]
+    assert said == [
+        "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,",
+        (
+            "GITHUB_REPOSITORY_OWNER unset — audit:org-pins walks an org the"
+            " environment names (#579) — Actions sets it; a local run exports it"
+        ),
+    ]
 
 
 def test_an_unseen_repository_is_red_before_any_clone(org: Org) -> None:
@@ -680,15 +764,15 @@ def test_no_gh_is_red(
     org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The walk lists and reads through gh."""
-    monkeypatch.setenv("PATH", str(tmp_path / "tree"))
-    assert org_pins.main([]) == 1
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "git-only"))
+    assert launcher.ended(lambda: org_pins.main([])) == 1
     assert org.capfd.readouterr() == ("", red("gh missing"))
 
 
 def test_no_token_is_cannot_judge(org: Org, monkeypatch: pytest.MonkeyPatch) -> None:
     """A tokenless run would print findings about repositories it never saw."""
     monkeypatch.setenv("GH_TOKEN", "")
-    assert org_pins.main([]) == 1
+    assert launcher.ended(lambda: org_pins.main([])) == 1
     assert org.capfd.readouterr() == (
         "",
         red(
@@ -705,7 +789,7 @@ def test_no_token_is_cannot_judge(org: Org, monkeypatch: pytest.MonkeyPatch) -> 
 def test_no_owner_is_red(org: Org, monkeypatch: pytest.MonkeyPatch) -> None:
     """The org walked is the one the environment names (#579)."""
     monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
-    assert org_pins.main([]) == 1
+    assert launcher.ended(lambda: org_pins.main([])) == 1
     assert org.capfd.readouterr() == (
         "",
         red(
@@ -719,9 +803,9 @@ def test_no_identity_is_red(
     org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The canon is named by its identity declaration, never a default."""
-    monkeypatch.setattr(identity, "ROOT", tmp_path / "tree")
-    assert org_pins.main([]) == 1
-    declaration = tmp_path / "tree" / "security" / "identity.toml"
+    monkeypatch.setattr(identity, "ROOT", tmp_path / "bare")
+    assert launcher.ended(lambda: org_pins.main([])) == 1
+    declaration = tmp_path / "bare" / "security" / "identity.toml"
     assert org.capfd.readouterr() == (
         "",
         red(
@@ -735,12 +819,12 @@ def test_every_missing_part_is_said_in_one_run(
     org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """No gh, token, owner or identity: four findings, one red."""
-    monkeypatch.setenv("PATH", str(tmp_path / "tree"))
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "git-only"))
     monkeypatch.setenv("GH_TOKEN", "")
     monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
-    monkeypatch.setattr(identity, "ROOT", tmp_path / "tree")
-    assert org_pins.main([]) == 1
-    declaration = tmp_path / "tree" / "security" / "identity.toml"
+    monkeypatch.setattr(identity, "ROOT", tmp_path / "bare")
+    assert launcher.ended(lambda: org_pins.main([])) == 1
+    declaration = tmp_path / "bare" / "security" / "identity.toml"
     assert org.capfd.readouterr() == (
         "",
         red("gh missing")
@@ -767,7 +851,7 @@ def test_an_argument_is_a_usage_error(org: Org) -> None:
     """The command takes none."""
     with pytest.raises(SystemExit) as raised:
         org_pins.main(["extra"])
-    assert raised.value.code == USAGE
+    assert raised.value.code == support.USAGE
     assert "unrecognized arguments: extra" in org.capfd.readouterr().err
 
 
