@@ -36,6 +36,7 @@ helper reads, `containerimage.digest`.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -51,16 +52,15 @@ from typing import ClassVar, NotRequired, TypedDict, override
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings, launcher
 from belt.release import registry
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The docker calls one push makes: the login, then the build.
 BUILD_CALLS = 2
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -86,7 +86,7 @@ def dumps(value: object) -> str:
     return json.dumps(value)
 
 
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
 VERSION = TESTDATA / "registry-buildx-version.txt"
 DRY_RUN = TESTDATA / "registry-index-dry-run.out"
 INSPECT = TESTDATA / "registry-inspect-manifest.out"
@@ -341,7 +341,7 @@ class Harness:
         self.env["STUB_DRY_RUN"] = str(path)
 
 
-@fixture
+@pytest.fixture
 def harness(request: pytest.FixtureRequest, tmp_path: Path) -> Harness:
     """Give each row its own Harness.
 
@@ -357,7 +357,7 @@ def test_the_captured_version_passes() -> None:
     """Buildx v0.36.1-desktop.1, as captured, is above the floor."""
     try:
         registry.buildx_floor(VERSION.read_text())
-    except registry.RefusedError as e:
+    except findings.RefusedError as e:
         pytest.fail(f"refused: {e}")
 
 
@@ -366,7 +366,7 @@ def test_the_floor_itself_passes() -> None:
     """0.12.0 is the floor, not below it."""
     try:
         registry.buildx_floor("github.com/docker/buildx v0.12.0 abc\n")
-    except registry.RefusedError as e:
+    except findings.RefusedError as e:
         pytest.fail(f"refused: {e}")
 
 
@@ -382,11 +382,18 @@ def test_refusals() -> None:
         ("github.com/docker/buildx dev abc\nv0.13.0\n", "buildx unknown"),
     ]
     for text, shown in rows:
-        with pytest.raises(registry.RefusedError) as cm:
+        with pytest.raises(findings.RefusedError) as cm:
             registry.buildx_floor(text)
         assert (
-            str(cm.value)
-            == f"{shown} < 0.12: index annotations would be dropped silently"
+            str(cm.value),
+            cm.value.subject,
+            cm.value.status,
+            cm.value.annotate,
+        ) == (
+            f"{shown} < 0.12: index annotations would be dropped silently",
+            "",
+            1,
+            True,
         )
 
 
@@ -395,10 +402,12 @@ def test_assemble_refuses_below_the_floor_before_any_push(
 ) -> None:
     """The assemble step asserts the floor first."""
     harness.version("github.com/docker/buildx v0.11.2 abc\n")
-    code = registry.main(
-        ["assemble", "--digests", str(harness.tmp), "--tag", "1.2.3"],
-        harness.env,
-        origin=harness.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(harness.tmp), "--tag", "1.2.3"],
+            harness.env,
+            origin=harness.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -416,7 +425,11 @@ def test_a_pgrx_push_refuses_below_the_floor(
 ) -> None:
     """The pgrx index carries annotations, so its push asserts the floor."""
     harness.version("github.com/docker/buildx v0.11.2 abc\n")
-    code = registry.main([*pgrx_push(harness.tmp)], harness.env, origin=harness.origin)
+    code = launcher.ended(
+        lambda: registry.main(
+            [*pgrx_push(harness.tmp)], harness.env, origin=harness.origin
+        )
+    )
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert (
@@ -463,7 +476,7 @@ def test_non_string_values_render_as_compact_json() -> None:
 )
 def test_facts_that_are_not_an_object_refuse(facts: str, why: str) -> None:
     """Jq died on these; the helper names what it was given, and why."""
-    with pytest.raises(registry.RefusedError) as cm:
+    with pytest.raises(findings.RefusedError) as cm:
         registry.facts_pairs(facts)
     assert str(cm.value) == f"FACTS could not be read: {why}"
 
@@ -531,7 +544,11 @@ def test_a_per_architecture_push(
 ) -> None:
     """Labels only, no floor, the raw digest in <digests>/<arch>."""
     harness.env["STUB_META"] = dumps({"containerimage.digest": AMD})
-    code = registry.main([*oci_push(harness.tmp)], harness.env, origin=harness.origin)
+    code = launcher.ended(
+        lambda: registry.main(
+            [*oci_push(harness.tmp)], harness.env, origin=harness.origin
+        )
+    )
     out = "".join(capfd.readouterr())
     assert code == 0, out
     calls = harness.docker_calls()
@@ -572,7 +589,9 @@ def test_no_metadata_file_is_a_private_one_of_the_run(
     argv = oci_push(harness.tmp)
     at = argv.index("--metadata-file")
     del argv[at : at + 2]
-    code = registry.main(argv, harness.env, origin=harness.origin)
+    code = launcher.ended(
+        lambda: registry.main(argv, harness.env, origin=harness.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 0, out
     build = harness.docker_calls()[1]["argv"]
@@ -588,7 +607,11 @@ def test_no_metadata_file_is_a_private_one_of_the_run(
 def test_a_pgrx_index_push(harness: Harness, capfd: pytest.CaptureFixture[str]) -> None:
     """Both platforms, labels and index annotations, a JSON record."""
     harness.env["STUB_META"] = dumps({"containerimage.digest": AMD})
-    code = registry.main([*pgrx_push(harness.tmp)], harness.env, origin=harness.origin)
+    code = launcher.ended(
+        lambda: registry.main(
+            [*pgrx_push(harness.tmp)], harness.env, origin=harness.origin
+        )
+    )
     out = "".join(capfd.readouterr())
     assert code == 0, out
     argv = harness.argvs()
@@ -640,7 +663,7 @@ def test_a_pgrx_push_names_its_tag(
     monkeypatch.setenv("PYTHON_COLORS", "0")
     argv = pgrx_push(harness.tmp)[:-2]
     with pytest.raises(SystemExit) as stopped:
-        registry.main(argv, harness.env, origin=harness.origin)
+        launcher.ended(lambda: registry.main(argv, harness.env, origin=harness.origin))
     assert stopped.value.code == support.USAGE
     assert capfd.readouterr().err == (
         "usage: belt registry [-h] {push,assemble,tag} ...\n"
@@ -677,7 +700,11 @@ def test_no_digest_from_the_push(
             harness.env.pop("STUB_META", None)
             if meta is not None:
                 harness.env["STUB_META"] = meta
-            code = registry.main([*argv], harness.env, origin=harness.origin)
+            code = launcher.ended(
+                functools.partial(
+                    registry.main, [*argv], harness.env, origin=harness.origin
+                )
+            )
             out = "".join(capfd.readouterr())
             assert code == 1, out
             assert f"::error::registry: {message}: {why}\n" in out
@@ -691,7 +718,11 @@ def test_a_failed_build_refuses_on_its_status(
     """The build's exit status is not masked by the metadata read."""
     harness.env["STUB_META"] = dumps({"containerimage.digest": AMD})
     harness.env["STUB_BUILD_RC"] = "1"
-    code = registry.main([*oci_push(harness.tmp)], harness.env, origin=harness.origin)
+    code = launcher.ended(
+        lambda: registry.main(
+            [*oci_push(harness.tmp)], harness.env, origin=harness.origin
+        )
+    )
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert f"::error::registry: {'docker buildx build --file exited 1'}\n" in out
@@ -710,7 +741,7 @@ class Assemble(Harness):
         (self.digests / "arm64").write_text(ARM)
 
 
-@fixture
+@pytest.fixture
 def assemble_state(request: pytest.FixtureRequest, tmp_path: Path) -> Assemble:
     """Give each row its own Assemble.
 
@@ -727,10 +758,12 @@ def test_the_captured_index_goes_up_under_its_own_digest(
     """The exact dry-run bytes less the newline, PUT by digest."""
     body = DRY_RUN.read_bytes()[:-1]
     index = "sha256:" + hashlib.sha256(body).hexdigest()
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 0, out
@@ -785,10 +818,18 @@ def test_the_images_output_keeps_a_tag_as_written(
     assemble_state: Assemble, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The `images` output is UTF-8 JSON, a tag's text unescaped, as jq wrote it."""
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3-größe"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            [
+                "assemble",
+                "--digests",
+                str(assemble_state.digests),
+                "--tag",
+                "1.2.3-größe",
+            ],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 0, out
@@ -820,10 +861,12 @@ def test_a_missing_per_architecture_digest(
         else:
             (assemble_state.digests / arch).write_text(content)
         Path(assemble_state.env["STUB_LOG"]).unlink(missing_ok=True)
-        code = registry.main(
-            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1"],
-            assemble_state.env,
-            origin=assemble_state.origin,
+        code = launcher.ended(
+            lambda: registry.main(
+                ["assemble", "--digests", str(assemble_state.digests), "--tag", "1"],
+                assemble_state.env,
+                origin=assemble_state.origin,
+            )
         )
         out = "".join(capfd.readouterr())
         assert code == 1, out
@@ -838,10 +881,12 @@ def test_a_trailing_newline_on_the_digest_file_is_read_as_cat_read_it(
 ) -> None:
     """`$(cat f)` dropped trailing newlines; so does the helper."""
     (assemble_state.digests / "arm64").write_text(ARM + "\n")
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 0, out
@@ -853,10 +898,12 @@ def test_a_dry_run_not_ending_in_a_newline(
 ) -> None:
     """No guessing at the manifest bytes; nothing PUT."""
     assemble_state.dry_run(data)
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -885,10 +932,18 @@ def test_a_media_type_that_is_not_an_oci_index(
     ]
     for data, message in rows:
         assemble_state.dry_run(data)
-        code = registry.main(
-            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-            assemble_state.env,
-            origin=assemble_state.origin,
+        code = launcher.ended(
+            lambda: registry.main(
+                [
+                    "assemble",
+                    "--digests",
+                    str(assemble_state.digests),
+                    "--tag",
+                    "1.2.3",
+                ],
+                assemble_state.env,
+                origin=assemble_state.origin,
+            )
         )
         out = "".join(capfd.readouterr())
         assert code == 1, out
@@ -906,10 +961,12 @@ def test_a_registry_answering_another_digest_for_the_index(
     stored = body.replace(b'"schemaVersion": 2', b'"schemaVersion":2')
     answered = "sha256:" + hashlib.sha256(stored).hexdigest()
     assert answered != index
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -938,10 +995,12 @@ def test_a_registry_answering_no_digest(
     """An inspect that names no digest is refused with the reason."""
     assemble_state.env["STUB_INSPECT_OUT"] = inspected
     index = "sha256:" + hashlib.sha256(DRY_RUN.read_bytes()[:-1]).hexdigest()
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -957,10 +1016,12 @@ def test_a_failed_put_names_the_request(
 ) -> None:
     """No token issued: the PUT answers 401, refused with the URL."""
     Fake.token_body = b'{"token": "wrong"}'
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -985,10 +1046,12 @@ def test_no_token_from_the_endpoint(
 ) -> None:
     """A token endpoint answering no token refuses before the PUT, with why."""
     Fake.token_body = body
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -1006,10 +1069,12 @@ def test_an_empty_token_from_the_endpoint(
 ) -> None:
     """An empty token is no credential: refused before the PUT."""
     Fake.token_body = b'{"token": ""}'
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -1027,10 +1092,12 @@ def test_a_token_endpoint_that_refuses_names_the_request(
 ) -> None:
     """A 401 from the token endpoint is refused with its GET and URL."""
     Fake.token_status = 401
-    code = registry.main(
-        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
-        assemble_state.env,
-        origin=assemble_state.origin,
+    code = launcher.ended(
+        lambda: registry.main(
+            ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+            assemble_state.env,
+            origin=assemble_state.origin,
+        )
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
@@ -1076,7 +1143,7 @@ class Tag(Harness):
     """tag-images.yml: the gated bytes under each tag, proven by a read."""
 
 
-@fixture
+@pytest.fixture
 def tag_state(request: pytest.FixtureRequest, tmp_path: Path) -> Tag:
     """Give each row its own Tag.
 
@@ -1094,7 +1161,9 @@ def test_the_gated_bytes_go_up_under_the_tag(
     images = gated()
     digest = decoded.as_str(gated_entry(images)["digest"], "digest")
     tag_state.env["UNTRUSTED_IMAGES"] = images
-    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    code = launcher.ended(
+        lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 0, out
     token, get, put = Fake.log
@@ -1112,7 +1181,9 @@ def test_a_manifest_served_with_no_type_goes_up_with_none(
 ) -> None:
     """The type round-trips as it came: absent on the GET, empty on the PUT."""
     tag_state.env["UNTRUSTED_IMAGES"] = gated(ctype="")
-    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    code = launcher.ended(
+        lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 0, out
     _token, get, put = Fake.log
@@ -1139,7 +1210,9 @@ def test_input_that_is_not_an_array_of_triples(
     ]
     for images, why in rows:
         tag_state.env["UNTRUSTED_IMAGES"] = images
-        code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+        code = launcher.ended(
+            lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+        )
         out = "".join(capfd.readouterr())
         assert code == 1, out
         assert f"::error::registry: UNTRUSTED_IMAGES could not be read: {why}\n" in out
@@ -1151,7 +1224,9 @@ def test_input_that_names_no_image(
 ) -> None:
     """An empty array tags nothing, and is refused for it."""
     tag_state.env["UNTRUSTED_IMAGES"] = "[]"
-    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    code = launcher.ended(
+        lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert "::error::registry: UNTRUSTED_IMAGES names no image\n" in out
@@ -1183,7 +1258,9 @@ def test_field_whitelists(tag_state: Tag, capfd: pytest.CaptureFixture[str]) -> 
     ]
     for change, message in rows:
         tag_state.env["UNTRUSTED_IMAGES"] = dumps([{**ok, **change}])
-        code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+        code = launcher.ended(
+            lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+        )
         out = "".join(capfd.readouterr())
         assert code == 1, out
         assert f"::error::registry: {message}\n" in out
@@ -1197,7 +1274,9 @@ def test_a_bad_later_entry_refuses_before_the_first_is_tagged(
     first = gated_entry(gated())
     bad = {**first, "tag": "1 2"}
     tag_state.env["UNTRUSTED_IMAGES"] = dumps([first, bad])
-    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    code = launcher.ended(
+        lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert f"::error::registry: {'implausible tag'}\n" in out
@@ -1216,7 +1295,9 @@ def test_a_tag_that_resolves_to_another_digest(
     )
     resolved = "sha256:" + hashlib.sha256(stored).hexdigest()
     tag_state.env["UNTRUSTED_IMAGES"] = images
-    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    code = launcher.ended(
+        lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert (
@@ -1232,7 +1313,9 @@ def test_a_digest_the_registry_does_not_hold(
 ) -> None:
     """A 404 on the GET refuses with the request, nothing PUT."""
     tag_state.env["UNTRUSTED_IMAGES"] = gated(digest=ARM)
-    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    code = launcher.ended(
+        lambda: registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert re.search(
@@ -1274,7 +1357,7 @@ def test_registry_url_in_the_environment_changes_nothing(
         raise urllib.error.URLError(reason)
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", refuse)
-    code = registry.main(["tag"])
+    code = launcher.ended(lambda: registry.main(["tag"]))
     out = "".join(capfd.readouterr())
     assert code == 1, out
     url = "https://ghcr.io/token?scope=repository:a/b:pull,push&service=ghcr.io"
@@ -1290,7 +1373,7 @@ def test_an_answer_that_is_not_a_response_is_refused(
     """What answered is not an HTTP response: refused by name (#1682)."""
     url = "https://ghcr.io/v2/a/b/manifests/1"
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", support.answers_none)
-    with pytest.raises(registry.RefusedError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         registry.Registry.request("GET", url, {})
     assert f"{url} answered NoneType, not an HTTP response" == str(caught.value)
 
@@ -1299,7 +1382,9 @@ def test_an_unset_input_is_named(
     harness: Harness, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No UNTRUSTED_IMAGES: the variable is named, exit 1."""
-    code = registry.main(["tag"], harness.env, origin=harness.origin)
+    code = launcher.ended(
+        lambda: registry.main(["tag"], harness.env, origin=harness.origin)
+    )
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert f"::error::registry: {'UNTRUSTED_IMAGES is not set'}\n" in out
@@ -1378,7 +1463,7 @@ def test_an_operation_is_required(
     """No operation named: a usage error, nothing run."""
     monkeypatch.setenv("PYTHON_COLORS", "0")
     with pytest.raises(SystemExit) as stopped:
-        registry.main([], {})
+        launcher.ended(lambda: registry.main([], {}))
     assert stopped.value.code == support.USAGE
     assert capsys.readouterr().err == (
         "usage: belt registry [-h] {push,assemble,tag} ...\n"
@@ -1399,5 +1484,5 @@ def test_the_record_directory_is_made_in_a_parent_that_exists(
     at = argv.index("--digests")
     argv[at + 1] = str(harness.tmp / "absent" / "digests")
     with pytest.raises(FileNotFoundError):
-        registry.main(argv, harness.env, origin=harness.origin)
+        launcher.ended(lambda: registry.main(argv, harness.env, origin=harness.origin))
     assert not (harness.tmp / "absent").exists()

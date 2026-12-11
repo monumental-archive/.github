@@ -3,7 +3,7 @@
 The properties of `test_mint_doi.py`'s fixed rows (#1556):
 
 - R: `read_citation` answers on any text at all, and `licence_ids` on
-  any licence line answers or refuses by name (`RefusedError`); neither
+  any licence line answers or refuses by name (`findings.RefusedError`); neither
   dies with anything else.
 - T: an author and a concept DOI written in the generator's format are
   read back as written, whatever other lines surround them.
@@ -17,12 +17,11 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt.release import mint_doi as mint
-from belt.testing.typed_hypothesis import given
 
 SPDX = st.from_regex(r"[A-Za-z0-9.+-]{1,12}", fullmatch=True)
 # An id-shaped word, or one of the words the expression may not hold.
@@ -71,12 +70,12 @@ def ids_or_refusal(licence: str) -> list[str] | None:
         name the line is re-raised.
 
     Raises:
-        RefusedError: a refusal that does not name the line.
+        findings.RefusedError: a refusal that does not name the line.
 
     """
     try:
         return mint.licence_ids(licence)
-    except mint.RefusedError as refused:
+    except findings.RefusedError as refused:
         if not str(refused).startswith(f"CITATION.cff license '{licence}' "):
             raise
         return None

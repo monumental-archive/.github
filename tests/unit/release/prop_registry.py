@@ -11,7 +11,7 @@ The properties of `test_registry.py`'s fixed rows (#1556):
 - V: `read_arch_digests` answers in the order it is asked, whichever
   order the per-architecture files were written in.
 - R: on any text, `parse_images` and `facts_pairs` answer or refuse by
-  name (`RefusedError`); on any bytes, so does `index_bytes`. None of
+  name (`findings.RefusedError`); on any bytes, so does `index_bytes`. None of
   them dies with anything else — including on JSON nested deeper than
   the parser recurses, the shape an untrusted input can take.
 
@@ -25,11 +25,11 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt.release import registry
-from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random
@@ -112,7 +112,7 @@ def refused_or(call: Callable[[], object]) -> object:
     """
     try:
         return call()
-    except registry.RefusedError:
+    except findings.RefusedError:
         return None
 
 

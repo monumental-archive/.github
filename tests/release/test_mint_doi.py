@@ -121,9 +121,8 @@ from unittest import mock
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings, launcher
 from belt.release import mint_doi
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -202,7 +201,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -931,7 +930,7 @@ class Clock:
         self.now += seconds
 
 
-@fixture
+@pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     """Hand the helper a clock of its own.
 
@@ -952,7 +951,7 @@ class Mint(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def mint(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env, clock: Clock
 ) -> Iterator[Mint]:
@@ -1061,7 +1060,7 @@ class OneId:
         self.minting = mint("0BSD")
 
 
-@fixture
+@pytest.fixture
 def one_id(mint: Mint) -> OneId:
     """Give each row its own OneId.
 
@@ -1074,7 +1073,9 @@ def one_id(mint: Mint) -> OneId:
 
 def test_it_publishes(one_id: OneId, capfd: pytest.CaptureFixture[str]) -> None:
     """The helper exits green with the stub's DOIs, and says so."""
-    status = mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    )
     run = one_id.minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "::notice::DOI 10.5281/zenodo.101 (concept 10.5281/zenodo.100)" in run.stdout
@@ -1088,7 +1089,9 @@ def test_the_vocabulary_is_asked_for_the_one_id(
     one_id: OneId, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The vocabulary is asked for exactly the one id."""
-    status = mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    )
     run = one_id.minting.ran(status, capfd.readouterr())
     asked = [u for m, u, _ in run.requests if "/vocabularies/" in u]
     assert asked == strings("https://zenodo.org/api/vocabularies/licenses/0bsd")
@@ -1098,7 +1101,9 @@ def test_the_legacy_licence_is_the_id(
     one_id: OneId, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The legacy deposit carries the id, lowercased."""
-    status = mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    )
     run = one_id.minting.ran(status, capfd.readouterr())
     assert run.legacy_metadata()["license"] == "0bsd"
 
@@ -1107,7 +1112,9 @@ def test_no_rdm_request_and_no_sentence(
     one_id: OneId, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One id makes no InvenioRDM request and adds no sentence."""
-    status = mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    )
     run = one_id.minting.ran(status, capfd.readouterr())
     assert run.made("GET", "/api/records/") == NOTHING
     assert run.made("PUT", "/api/records/") == NOTHING
@@ -1125,7 +1132,7 @@ class TwoIds:
         self.minting = mint("MIT OR Apache-2.0")
 
 
-@fixture
+@pytest.fixture
 def two_ids(mint: Mint) -> TwoIds:
     """Give each row its own TwoIds.
 
@@ -1140,7 +1147,9 @@ def test_two_ids_it_publishes(
     two_ids: TwoIds, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The helper exits green with the stub's DOI."""
-    status = mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    )
     run = two_ids.minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
 
@@ -1149,7 +1158,9 @@ def test_the_vocabulary_is_asked_for_each_before_any_deposit(
     two_ids: TwoIds, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Each id is checked, in order, before the deposit is created."""
-    status = mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    )
     run = two_ids.minting.ran(status, capfd.readouterr())
     asked = run.made("GET", "/api/vocabularies/licenses/")
     ids: list[str] = [run.requests[i][1].rsplit("/", 1)[1] for i in asked]
@@ -1162,7 +1173,9 @@ def test_the_description_quotes_the_expression_exactly(
     two_ids: TwoIds, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The description ends quoting the expression as written."""
-    status = mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    )
     run = two_ids.minting.ran(status, capfd.readouterr())
     want: Doc = {
         "title": "monumental-archive/edtf",
@@ -1182,7 +1195,9 @@ def test_the_rights_are_both_ids_and_land_before_the_publish(
     two_ids: TwoIds, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Both ids go on the draft after the legacy PUT, before the publish."""
-    status = mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    )
     run = two_ids.minting.ran(status, capfd.readouterr())
     (get,) = run.made("GET", "/api/records/101/draft")
     (put,) = run.made("PUT", "/api/records/101/draft")
@@ -1204,7 +1219,9 @@ def test_the_rest_of_the_draft_is_sent_back_unchanged(
     two_ids: TwoIds, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Only rights changes in what is sent back."""
-    status = mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    )
     run = two_ids.minting.ran(status, capfd.readouterr())
     (put,) = run.made("PUT", "/api/records/101/draft")
     sent = body_of(run.bodies[put])
@@ -1219,7 +1236,9 @@ def test_the_published_record_is_read_back_after_the_publish(
     two_ids: TwoIds, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The published record's licences are read, with the RDM shape."""
-    status = mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
+    )
     run = two_ids.minting.ran(status, capfd.readouterr())
     (publish,) = run.made("POST", "/api/deposit/depositions/101/actions/publish")
     reads = run.published_reads()
@@ -1232,7 +1251,9 @@ def test_the_published_record_is_read_back_after_the_publish(
 def test_and_takes_the_same_path(capfd: pytest.CaptureFixture[str], mint: Mint) -> None:
     """AND is accepted and quoted the same way as OR."""
     minting = mint("MIT AND Apache-2.0")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "Licensed under the SPDX expression MIT AND Apache-2.0," in decoded.as_str(
@@ -1254,7 +1275,9 @@ def test_a_published_record_with_one_id_is_red_by_name(
 ) -> None:
     """Publish kept one of two ids: red, naming the DOI."""
     minting = mint("MIT OR Apache-2.0", published="one")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert SHORT in run.stdout
@@ -1266,7 +1289,9 @@ def test_a_read_that_fails_is_unverified_never_a_pass(
 ) -> None:
     """A published record that cannot be read is red as unverified."""
     minting = mint("MIT OR Apache-2.0", published="fail")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -1282,7 +1307,9 @@ def test_a_rerun_over_a_published_record_with_one_id_is_red(
 ) -> None:
     """The #484 convergence path reaches the same check."""
     minting = mint("MIT OR Apache-2.0", published="one", concept="10.5281/zenodo.100")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert SHORT in run.stdout
@@ -1295,7 +1322,9 @@ def test_a_rerun_over_a_published_record_with_both_is_green(
 ) -> None:
     """A rerun over a complete record converges green."""
     minting = mint("MIT OR Apache-2.0", concept="10.5281/zenodo.100")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "::notice::DOI 10.5281/zenodo.101" in run.stdout
@@ -1309,7 +1338,9 @@ def test_one_id_never_reads_the_published_record(
     """0BSD, fresh or rerun: no published read, whatever it would say."""
     for concept in (None, "10.5281/zenodo.100"):
         minting = mint("0BSD", published="fail", concept=concept)
-        status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+        status = launcher.ended(
+            functools.partial(mint_doi.main, ["--pipeline", PIPELINE], minting.environ)
+        )
         run = minting.ran(status, capfd.readouterr())
         assert run.returncode == 0, run.stdout
         assert run.published_reads() == NOTHING
@@ -1326,7 +1357,9 @@ def assert_refused(run: Run, message: str) -> None:
 def test_with_is_refused_by_name(capfd: pytest.CaptureFixture[str], mint: Mint) -> None:
     """WITH refuses, naming the operator."""
     minting = mint("GPL-2.0-only WITH Classpath-exception-2.0")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -1341,7 +1374,9 @@ def test_parentheses_are_refused_by_name(
 ) -> None:
     """Parentheses refuse by name."""
     minting = mint("(MIT OR Apache-2.0)")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -1354,7 +1389,9 @@ def test_a_dangling_operator_is_refused(
 ) -> None:
     """An expression ending in an operator refuses."""
     minting = mint("MIT OR")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -1367,7 +1404,9 @@ def test_an_id_absent_from_the_vocabulary_is_refused_naming_it(
 ) -> None:
     """An id the vocabulary 404s refuses, naming it."""
     minting = mint("MIT OR Not-A-Licence")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -1382,7 +1421,9 @@ def test_a_read_back_missing_an_id_never_publishes(
 ) -> None:
     """A read-back short of an id refuses before the publish."""
     minting = mint("MIT OR Apache-2.0", collapse=True)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -1649,7 +1690,9 @@ def test_the_canon_converges_on_its_recorded_record(
 ) -> None:
     """The canon's own concept at v1.68.4: green, no write, no read-back."""
     minting = canon_mint(mint, canon_zenodo(), version="1.68.4")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert (
@@ -1676,7 +1719,9 @@ def test_edtf_converges_after_verifying_both_licences(
         zenodo=edtf_zenodo(),
         version="1.3.5",
     )
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert f"::notice::DOI 10.5281/zenodo.{EDTF_PREV}" in run.stdout
@@ -1695,7 +1740,7 @@ class ALaterMint:
         self.minting = canon_mint(mint, canon_zenodo())
 
 
-@fixture
+@pytest.fixture
 def a_later_mint(mint: Mint) -> ALaterMint:
     """Give each row its own ALaterMint.
 
@@ -1710,7 +1755,9 @@ def test_it_publishes_the_new_version(
     a_later_mint: ALaterMint, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Green through the concept's redirect, with the new DOI (#337)."""
-    status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert (
@@ -1727,7 +1774,9 @@ def test_the_concept_is_resolved_through_the_redirect_without_a_token(
     a_later_mint: ALaterMint, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The oracle follows the measured 301 as a public read."""
-    status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     latest = f"{ORIGIN}/api/records/{CANON_CONCEPT}/versions/latest"
     first = [r[1] for r in run.requests].index(latest)
@@ -1742,7 +1791,9 @@ def test_newversion_grows_from_the_latest_and_no_title_search(
     a_later_mint: ALaterMint, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Newversion is asked of the resolved record; no title guard runs."""
-    status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     path = f"{DEP}/{CANON_PREV}/actions/newversion"
     assert len(run.made("POST", path)) == 1
@@ -1754,7 +1805,9 @@ def test_the_draft_is_read_from_latest_draft(
     a_later_mint: ALaterMint, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The deposition read is the URL newversion answered."""
-    status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     (newv,) = run.made("POST", f"{DEP}/{CANON_PREV}/actions/newversion")
     assert run.requests[newv + 1] == (
@@ -1768,7 +1821,9 @@ def test_the_inherited_file_is_deleted_before_the_upload(
     a_later_mint: ALaterMint, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """v1.68.4's tarball goes, by its captured id, before the new one."""
-    status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     (gone,) = run.made("DELETE", f"{DEP}/{CANON_DRAFT}/files/{INHERITED}")
     (put,) = run.made("PUT", f"{BUCKET}/.github-1.68.5.tar.gz")
@@ -1782,7 +1837,9 @@ def test_the_new_draft_carries_this_release(
     a_later_mint: ALaterMint, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The tarball and metadata go to the captured draft, then publish."""
-    status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     (put,) = run.made("PUT", f"{BUCKET}/.github-1.68.5.tar.gz")
     assert run.bodies[put] == b"tarball"
@@ -1803,7 +1860,9 @@ def test_the_creator_is_family_comma_given(
     `Allen<TAB>    , Carl`; Zenodo normalised it to `Allen, Carl` on
     the record. The helper sends what the record states.
     """
-    status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
+    )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     meta = run.legacy_metadata(CANON_DRAFT)
     creators: list[object] = [{"name": "Allen, Carl"}]
@@ -1823,7 +1882,9 @@ def test_two_licences_go_on_the_new_draft(
     )
     z.records[f"plain/{CANON_DRAFT}"] = z.published_record
     minting = canon_mint(mint, z, licence="MIT OR Apache-2.0")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     (put,) = run.made("PUT", f"/api/records/{CANON_DRAFT}/draft")
@@ -1840,7 +1901,9 @@ def test_the_published_record_in_the_draft_listing_is_kept(
 ) -> None:
     """C2 as captured lists v1.68.4 itself: nothing but the old file goes."""
     minting = canon_mint(mint, canon_zenodo())
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "deleting stale" not in run.stdout
@@ -1858,7 +1921,9 @@ def test_a_stale_draft_is_deleted_before_newversion(
     """
     z = canon_zenodo(drafts=captured("drafts-during"))
     minting = canon_mint(mint, z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert (
@@ -1879,7 +1944,9 @@ def test_both_together_delete_only_the_draft(
         drafts=[*captured_list("drafts-before"), *captured_list("drafts-during")]
     )
     minting = canon_mint(mint, z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     deleted = [r[1] for r in run.requests if r[0] == "DELETE"]
@@ -1897,7 +1964,9 @@ def test_a_lost_response_over_a_landed_publish_is_recovered(
 ) -> None:
     """The connection drops, the record landed: green, 20 s spacing."""
     minting = canon_mint(mint, canon_zenodo(publish="drop", appear_after=1))
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert f"::notice::DOI 10.5281/zenodo.{CANON_DRAFT}" in run.stdout
@@ -1921,7 +1990,9 @@ def test_a_failed_publish_that_never_lands_is_red(
 ) -> None:
     """Nothing published: three reads, 20 s apart, then red by name."""
     minting = canon_mint(mint, canon_zenodo(publish="fail"))
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2001,7 +2072,9 @@ def test_the_canons_first_mint_is_refused_on_the_measured_answers(
     z = first_mint_zenodo([])
     z.titles_by_query = measured_titles()
     minting = mint("0BSD", zenodo=z, version="1.68.5", repo=CANON_REPO)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2024,7 +2097,9 @@ def test_a_title_with_no_dot_is_refused_on_the_measured_answers(
     z = first_mint_zenodo([])
     z.titles_by_query = measured_titles()
     minting = mint("0BSD", zenodo=z, version="1.3.6", repo="monumental-archive/edtf")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2044,7 +2119,9 @@ def test_the_old_query_answer_could_never_refuse(
         version="1.68.5",
         repo=CANON_REPO,
     )
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert run.summary == (
@@ -2064,7 +2141,9 @@ def test_an_unsubmitted_title_alone_does_not_refuse(
         version="1.68.5",
         repo=CANON_REPO,
     )
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "**First mint**" in run.summary
@@ -2078,7 +2157,9 @@ def test_a_title_on_a_later_page_refuses(
     z = first_mint_zenodo([])
     z.title_pages = [[draft] * mint_doi.LISTING_PAGE, captured("drafts-before")]
     minting = mint("0BSD", zenodo=z, version="1.68.5", repo=CANON_REPO)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2102,7 +2183,9 @@ def test_a_listing_page_that_cannot_be_read_refuses(
     z = first_mint_zenodo([])
     z.title_pages = [[draft] * mint_doi.LISTING_PAGE, page]
     minting = mint("0BSD", zenodo=z, version="1.68.5", repo=CANON_REPO)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     url = (
@@ -2130,7 +2213,9 @@ def test_a_listing_still_full_at_the_page_bound_refuses(
     z.title_pages = [[draft] * mint_doi.LISTING_PAGE] * 3
     monkeypatch.setattr(mint_doi, "LISTING_MAX_PAGES", 3)
     minting = mint("0BSD", zenodo=z, version="1.68.5", repo=CANON_REPO)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2148,7 +2233,9 @@ def test_a_vocabulary_answering_500_refuses_as_unchecked(
     z = stub_zenodo("both", None)
     z.vocab_status = 500
     minting = mint("0BSD", zenodo=z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2173,7 +2260,9 @@ def test_no_authors_refuses_before_any_request(
         if "family-names" not in line and "given-names" not in line
     )
     minting = mint("0BSD", cff=cff)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2189,7 +2278,9 @@ def test_no_citation_refuses_by_name(
 ) -> None:
     """Gh failing to fetch CITATION.cff is red, naming the tag."""
     minting = mint("0BSD", cff="")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2210,7 +2301,9 @@ def test_a_failed_read_refuses_though_its_body_decodes(
     decodes to a whole CITATION.cff: the read failed, so it refuses.
     """
     minting = mint("0BSD", cff_status=1)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2226,7 +2319,9 @@ def test_a_concept_doi_without_a_record_id_refuses(
 ) -> None:
     """A recorded concept DOI must end in a Zenodo record id."""
     minting = mint("0BSD", concept="10.5281/zenodo.abc")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2242,7 +2337,9 @@ def test_an_unresolvable_concept_refuses(
 ) -> None:
     """A concept with no published version is red by name, nothing created."""
     minting = mint("0BSD", concept="10.5281/zenodo.555")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2346,7 +2443,7 @@ def test_refused() -> None:
         ("MIT OR", "is not a complete expression"),
     ]
     for licence, why in rows:
-        with pytest.raises(mint_doi.RefusedError) as caught:
+        with pytest.raises(findings.RefusedError) as caught:
             mint_doi.licence_ids(licence)
         assert str(caught.value) == (
             f"CITATION.cff license '{licence}' {why} — the record carries"
@@ -2357,7 +2454,7 @@ def test_refused() -> None:
 # Each answer Zenodo gives is read once, or refused by name (#1682).
 def refused(call: Callable[[], object], message: str) -> None:
     """Assert calling `call` refuses with exactly `message`."""
-    with pytest.raises(mint_doi.RefusedError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         call()
     assert message == str(caught.value)
 
@@ -2369,14 +2466,14 @@ def test_an_answer_that_is_not_a_response_is_refused(
     url = "https://zenodo.invalid/api/records/1"
     z = mint_doi.Zenodo("https://zenodo.invalid", "t", "a")
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", support.answers_none)
-    with pytest.raises(mint_doi.RefusedError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         z.public(url)
     assert f"{url} answered NoneType, not an HTTP response" == str(caught.value)
 
 
 def test_an_answer_that_is_not_json_is_refused() -> None:
     """Named with the decoder's reason."""
-    with pytest.raises(mint_doi.RefusedError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         mint_doi.loaded(b"<html>", "the new deposition")
     assert str(caught.value).startswith("the new deposition is not JSON: ")
 
@@ -2446,7 +2543,9 @@ def test_a_newversion_answer_with_no_draft_link_is_refused(
 ) -> None:
     """No deposit is grown from an answer that names no draft."""
     minting = canon_mint(mint, canon_zenodo(newversion_body={"links": {}}))
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2459,7 +2558,9 @@ def test_a_draft_listing_entry_that_is_not_an_object_is_refused(
 ) -> None:
     """The stale-draft sweep reads depositions, nothing else."""
     minting = canon_mint(mint, canon_zenodo(drafts=[1]))
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2475,7 +2576,9 @@ def test_a_title_listing_entry_that_is_not_an_object_is_refused(
     minting = mint(
         "0BSD", zenodo=first_mint_zenodo([1]), version="1.68.5", repo=CANON_REPO
     )
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2531,7 +2634,9 @@ def test_a_later_mint_refuses_each_unreadable_answer(
     z = canon_zenodo()
     z.planted[route] = (200, body, {})
     minting = canon_mint(mint, z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert f"::error::mint-doi: {message}\n" in run.stdout
@@ -2576,7 +2681,9 @@ def test_a_first_mint_refuses_each_unreadable_answer(
     z = stub_zenodo("both", None)
     z.planted[route] = (200, body, {})
     minting = mint("MIT OR Apache-2.0", zenodo=z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert f"::error::mint-doi: {message}\n" in run.stdout
@@ -2605,7 +2712,9 @@ def test_an_unreadable_published_record_says_why(
     z = stub_zenodo("both", None)
     z.planted["GET /api/records/101"] = answer
     minting = mint("MIT OR Apache-2.0", zenodo=z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr.endswith(
@@ -2631,7 +2740,9 @@ def test_a_publish_answer_with_no_doi_is_red(
     z = stub_zenodo("both", None)
     z.planted[f"POST {DEP}/101/actions/publish"] = (200, answer, {})
     minting = mint("0BSD", zenodo=z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr == (
@@ -2649,7 +2760,9 @@ def test_a_recovered_publish_is_verified_by_its_record(
     z = canon_zenodo(publish="drop", appear_after=1)
     z.records[CANON_DRAFT] = recorded_object(DRAFT)
     minting = canon_mint(mint, z, licence="MIT OR Apache-2.0")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert (
@@ -2726,7 +2839,9 @@ def test_an_authenticated_read_retries_every_error(
     z = first_mint_zenodo([])
     z.title_pages = [answer]
     minting = mint("0BSD", zenodo=z, version="1.68.5", repo=CANON_REPO)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert len(run.made("GET", f"{DEP}?q=title")) == tries
@@ -2856,7 +2971,7 @@ def test_the_pipeline_sentence_is_required(
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.setenv("PYTHON_COLORS", "0")
     with pytest.raises(SystemExit) as caught:
-        mint_doi.main([])
+        launcher.ended(lambda: mint_doi.main([]))
     assert caught.value.code == USAGE
     assert capsys.readouterr().err.endswith(
         "belt mint-doi: error: the following arguments are required: --pipeline\n"
@@ -2868,7 +2983,7 @@ def test_the_step_reads_its_own_environment(
 ) -> None:
     """Handed no environment, the step reads the process's, as a step does."""
     with mock.patch.dict(os.environ, one_id.minting.environ, clear=True):
-        status = mint_doi.main(["--pipeline", PIPELINE])
+        status = launcher.ended(lambda: mint_doi.main(["--pipeline", PIPELINE]))
     run = one_id.minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
 
@@ -2880,7 +2995,9 @@ def test_a_create_that_fails_is_red_naming_the_request(
     z = stub_zenodo("both", None)
     z.planted[f"POST {DEP}"] = (500, {}, {})
     minting = mint("0BSD", zenodo=z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr == (
@@ -2894,7 +3011,9 @@ def test_a_tarball_that_cannot_be_fetched_is_red(
 ) -> None:
     """The gh CLI's own error is passed on, what UTF-8 cannot read replaced."""
     minting = mint("0BSD", tar_fail=True)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr == (
@@ -2909,7 +3028,9 @@ def test_a_citation_that_is_not_utf8_is_no_citation(
 ) -> None:
     """The read succeeded, but its content does not decode: refused by name."""
     minting = mint("0BSD", cff_raw=b"\xff")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert "::error::mint-doi: no CITATION.cff at v1.3.5 — " in run.stdout
@@ -2954,7 +3075,9 @@ def test_a_converged_record_with_no_doi_is_refused(
     else:
         latest["doi"] = doi
     minting = canon_mint(mint, z, version="1.68.4")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr.endswith(
@@ -2973,7 +3096,9 @@ def test_a_recovered_record_with_no_doi_is_refused(
     assert landed is not None
     del landed["doi"]
     minting = canon_mint(mint, z)
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr.endswith(
@@ -2991,7 +3116,9 @@ def test_a_link_http_cannot_send_is_no_answer(
     minting = canon_mint(
         mint, canon_zenodo(newversion_body={"links": {"latest_draft": bad}})
     )
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr.endswith(
@@ -3006,7 +3133,9 @@ def test_a_repository_name_with_no_owner_is_red(
 ) -> None:
     """GITHUB_REPOSITORY is owner/name; anything else ends the step by name."""
     minting = mint("0BSD", repo="edtf")
-    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr.endswith(

@@ -46,7 +46,7 @@ from urllib.parse import quote
 from belt import decoded, findings, typed_std, workflow_command
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Mapping
 
 RDM = "application/vnd.inveniordm.v1+json"
 JSON = "application/json"
@@ -87,15 +87,6 @@ FIRST = (
 FIRST_CONCEPT = "first release — concept DOI equals this version"
 
 
-class RefusedError(Exception):
-    """A refusal: one annotated finding, its cause the detail, exit 1."""
-
-    def __init__(self, message: str, detail: Iterable[str] = ()) -> None:
-        """Keep the refusal and the lines that say what caused it."""
-        super().__init__(message)
-        self.detail = list(detail)
-
-
 class HttpError(Exception):
     """A request that did not answer 2xx, or did not answer at all."""
 
@@ -111,14 +102,13 @@ def loaded(raw: bytes, what: str) -> object:
         The decoded value.
 
     Raises:
-        RefusedError: it is not JSON, naming `what`.
+        findings.RefusedError: it is not JSON, naming `what`.
 
     """
     try:
         return decoded.load_json(raw)
     except decoded.UndecodableError as e:
-        msg = f"{what} is not JSON: {e}"
-        raise RefusedError(msg) from e
+        raise findings.RefusedError(f"{what} is not JSON: {e}", annotate=True) from e
 
 
 def an_object(value: object, where: str) -> dict[str, object]:
@@ -128,13 +118,13 @@ def an_object(value: object, where: str) -> dict[str, object]:
         The object.
 
     Raises:
-        RefusedError: it is not one, naming `where`.
+        findings.RefusedError: it is not one, naming `where`.
 
     """
     try:
         return decoded.as_object(value, where)
     except decoded.UndecodableError as e:
-        raise RefusedError(str(e)) from None
+        raise findings.RefusedError(str(e), annotate=True) from None
 
 
 def loaded_object(raw: bytes, what: str) -> dict[str, object]:
@@ -154,13 +144,13 @@ def a_string(value: object, where: str) -> str:
         The string.
 
     Raises:
-        RefusedError: it is not one, naming `where`.
+        findings.RefusedError: it is not one, naming `where`.
 
     """
     try:
         return decoded.as_str(value, where)
     except decoded.UndecodableError as e:
-        raise RefusedError(str(e)) from None
+        raise findings.RefusedError(str(e), annotate=True) from None
 
 
 def a_list(value: object, where: str) -> list[object]:
@@ -170,13 +160,13 @@ def a_list(value: object, where: str) -> list[object]:
         The list.
 
     Raises:
-        RefusedError: it is not one, naming `where`.
+        findings.RefusedError: it is not one, naming `where`.
 
     """
     try:
         return decoded.as_array(value, where)
     except decoded.UndecodableError as e:
-        raise RefusedError(str(e)) from None
+        raise findings.RefusedError(str(e), annotate=True) from None
 
 
 def nonempty(value: object) -> str | None:
@@ -218,7 +208,7 @@ def deposition(raw: bytes, what: str) -> Deposition:
         Its id, links and file ids.
 
     Raises:
-        RefusedError: not that shape, naming `what` and the field.
+        findings.RefusedError: not that shape, naming `what` and the field.
 
     """
     dep = loaded_object(raw, what)
@@ -227,12 +217,10 @@ def deposition(raw: bytes, what: str) -> Deposition:
     for item in a_list(dep.get("files") or [], f"{what}'s files"):
         entry = an_object(item, f"a file of {what}")
         if "id" not in entry:
-            msg = f"a file of {what} has no id"
-            raise RefusedError(msg)
+            raise findings.RefusedError(f"a file of {what} has no id", annotate=True)
         files.append(f"{entry['id']}")
     if "id" not in dep:
-        msg = f"{what} has no id"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"{what} has no id", annotate=True)
     return Deposition(
         id=rendered(dep["id"]),
         self_url=a_string(links.get("self"), f"{what}'s links.self"),
@@ -257,8 +245,7 @@ def rights_ids(value: object, where: str) -> str:
     for right in decoded.as_array(meta.get("rights"), f"{where}'s rights"):
         entry = decoded.as_object(right, f"a right of {where}")
         if "id" not in entry:
-            msg = f"a right of {where} has no id"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(f"a right of {where} has no id")
         ids.append(entry["id"])
     return compact(ids)
 
@@ -348,17 +335,17 @@ def licence_ids(licence: str) -> list[str]:
         The ids, lowercased, in order.
 
     Raises:
-        RefusedError: the expression is not plain ids joined by OR/AND.
+        findings.RefusedError: the expression is not plain ids joined by OR/AND.
 
     """
     ids: list[str] = []
     why = _licence_fault(licence, ids)
     if why:
-        msg = (
+        raise findings.RefusedError(
             f"CITATION.cff license '{licence}' {why} — the record carries"
-            " plain SPDX ids joined by OR or AND"
+            " plain SPDX ids joined by OR or AND",
+            annotate=True,
         )
-        raise RefusedError(msg)
     return ids
 
 
@@ -445,7 +432,7 @@ class Zenodo:
 
         Raises:
             HttpError: no answer at all.
-            RefusedError: what answered is not an HTTP response.
+            findings.RefusedError: what answered is not an HTTP response.
 
         """
         bearer = f"Bearer {self.token}" if ask.auth else None
@@ -465,7 +452,7 @@ class Zenodo:
             ) as resp:
                 return resp.status, resp.read()
         except typed_std.NotAResponseError as e:
-            raise RefusedError(str(e)) from None
+            raise findings.RefusedError(str(e), annotate=True) from None
         except urllib.error.HTTPError as e:
             # The error is the response: read it, then close it, or its
             # socket is left for the collector.
@@ -658,14 +645,13 @@ class Mint:
             0, the green exit.
 
         Raises:
-            RefusedError: the record's `doi` is not a string, or is empty.
+            findings.RefusedError: the record's `doi` is not a string, or is empty.
 
         """
         where = f"the latest published record {latest.recid}'s doi"
         doi = a_string(latest.doi, where)
         if not doi:
-            msg = f"{where} is empty"
-            raise RefusedError(msg)
+            raise findings.RefusedError(f"{where} is empty", annotate=True)
         self.verify_published(latest.recid, doi)
         return self.done(doi, latest.concept, extra)
 
@@ -696,7 +682,7 @@ class Mint:
         unverified, never a pass. One id: no read.
 
         Raises:
-            RefusedError: unreadable, or states other licences.
+            findings.RefusedError: unreadable, or states other licences.
 
         """
         if len(self.ids) <= 1:
@@ -712,17 +698,18 @@ class Mint:
                 f"the published record {recid}",
             )
         except (HttpError, decoded.UndecodableError) as e:
-            msg = (
+            raise findings.RefusedError(
                 f"the published record {recid} could not be read back — the"
-                f" licences of DOI {doi} are unverified"
-            )
-            raise RefusedError(msg, [str(e)]) from e
+                f" licences of DOI {doi} are unverified",
+                [str(e)],
+                annotate=True,
+            ) from e
         if got != want:
-            msg = (
+            raise findings.RefusedError(
                 f"the published record's licences read back as {got}, not {want}"
-                f" — the DOI {doi} states less than CITATION.cff"
+                f" — the DOI {doi} states less than CITATION.cff",
+                annotate=True,
             )
-            raise RefusedError(msg)
 
     def fetch(self) -> tuple[bytes, Citation]:
         """Fetch the tag's source tarball and its CITATION.cff.
@@ -737,14 +724,15 @@ class Mint:
             The tarball's bytes and the parsed citation.
 
         Raises:
-            RefusedError: either fetch fails.
+            findings.RefusedError: either fetch fails.
 
         """
         tar = gh(self.env, "api", f"repos/{self.repo}/tarball/{self.tag}")
         if tar.returncode != 0:
             sys.stderr.write(tar.stderr.decode(errors="replace"))
-            msg = f"the source tarball of {self.tag} could not be fetched"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"the source tarball of {self.tag} could not be fetched", annotate=True
+            )
         cff = gh(
             self.env,
             "api",
@@ -758,11 +746,11 @@ class Mint:
             with contextlib.suppress(ValueError):
                 text = base64.b64decode(cff.stdout).decode()
         if text is None:
-            msg = (
+            raise findings.RefusedError(
                 f"no CITATION.cff at {self.tag} — a DOI-minting repo derives one"
-                " from REUSE.toml (fix:citation; lint:citation gates this upstream)"
+                " from REUSE.toml (fix:citation; lint:citation gates this upstream)",
+                annotate=True,
             )
-            raise RefusedError(msg)
         return tar.stdout, read_citation(text)
 
     def check_vocabulary(self, licence: str) -> None:
@@ -772,7 +760,7 @@ class Mint:
         the vocabulary's no.
 
         Raises:
-            RefusedError: an id is absent, or the answer is not 200.
+            findings.RefusedError: an id is absent, or the answer is not 200.
 
         """
         for i in self.ids:
@@ -780,17 +768,17 @@ class Mint:
                 f"{self.zenodo.base}/api/vocabularies/licenses/{i}"
             )
             if code == HTTPStatus.NOT_FOUND:
-                msg = (
+                raise findings.RefusedError(
                     f"licence id '{i}' (from CITATION.cff '{licence}') is not in"
-                    " Zenodo's licence vocabulary"
+                    " Zenodo's licence vocabulary",
+                    annotate=True,
                 )
-                raise RefusedError(msg)
             if code != HTTPStatus.OK:
-                msg = (
+                raise findings.RefusedError(
                     f"Zenodo's licence vocabulary answered HTTP {code} for '{i}'"
-                    " — not minting on an unchecked licence"
+                    " — not minting on an unchecked licence",
+                    annotate=True,
                 )
-                raise RefusedError(msg)
 
     def read_listing(self, query: str) -> list[dict[str, object]]:
         """Read a deposition listing to its end, page by page (#1389).
@@ -804,7 +792,7 @@ class Mint:
             Every entry, in the order the pages answered.
 
         Raises:
-            RefusedError: the listing could not be read to its end, or
+            findings.RefusedError: the listing could not be read to its end, or
                 holds an entry that is not a deposition.
 
         """
@@ -828,12 +816,12 @@ class Mint:
             )
             if len(got) < LISTING_PAGE:
                 return entries
-        msg = (
+        raise findings.RefusedError(
             f"the deposition listing ({query}) could not be read to its end"
             f" ({len(entries)} entries read) — a first mint is never checked"
-            " against part of it"
+            " against part of it",
+            annotate=True,
         )
-        raise RefusedError(msg)
 
     def first_deposit(self) -> Deposition:
         """Create a deposition for a first mint, behind the title guard.
@@ -846,7 +834,7 @@ class Mint:
             The new deposition.
 
         Raises:
-            RefusedError: a submitted deposition bears the title.
+            findings.RefusedError: a submitted deposition bears the title.
 
         """
         # The FULL title, quoted, slash encoded (#1389). Measured in run
@@ -862,12 +850,12 @@ class Mint:
         if any(
             d.get("title") == self.repo and d.get("submitted") is True for d in listing
         ):
-            msg = (
+            raise findings.RefusedError(
                 "a submitted deposition already bears this title but CITATION.cff"
                 " records no concept DOI — record it under identifiers: before"
-                " minting again"
+                " minting again",
+                annotate=True,
             )
-            raise RefusedError(msg)
         created = self.zenodo.post(
             f"{self.zenodo.base}/api/deposit/depositions", b"{}", content_type=JSON
         )
@@ -929,7 +917,7 @@ class Mint:
         and changes nothing else. A PUT, so it retries.
 
         Raises:
-            RefusedError: the read-back names other ids.
+            findings.RefusedError: the read-back names other ids.
 
         """
         z = self.zenodo
@@ -938,8 +926,7 @@ class Mint:
         draft = loaded_object(z.get(url, accept=RDM), what)
         meta = an_object(draft.get("metadata"), f"{what}'s metadata")
         if "files" not in draft:
-            msg = f"{what} has no files"
-            raise RefusedError(msg)
+            raise findings.RefusedError(f"{what} has no files", annotate=True)
         meta["rights"] = self.rights
         body = compact({"metadata": meta, "files": draft["files"]}).encode()
         what = f"{what}'s read-back"
@@ -947,13 +934,13 @@ class Mint:
         try:
             got = rights_ids(back, what)
         except decoded.UndecodableError as e:
-            raise RefusedError(str(e)) from None
+            raise findings.RefusedError(str(e), annotate=True) from None
         if got != compact(self.ids):
-            msg = (
+            raise findings.RefusedError(
                 f"the draft's licences read back as {got}, not the"
-                f" {compact(self.rights)} CITATION.cff states — not publishing"
+                f" {compact(self.rights)} CITATION.cff states — not publishing",
+                annotate=True,
             )
-            raise RefusedError(msg)
 
     def metadata(self, cff: Citation, pipeline: str) -> str:
         """Write the legacy deposit's metadata document.
@@ -992,16 +979,16 @@ class Mint:
             The record id.
 
         Raises:
-            RefusedError: the DOI does not end in one.
+            findings.RefusedError: the DOI does not end in one.
 
         """
         recid = concept_doi.rpartition(".")[2]
         if not recid.isascii() or not recid.isdecimal():
-            msg = (
+            raise findings.RefusedError(
                 f"CITATION.cff concept DOI '{concept_doi}' does not end"
-                " in a Zenodo record id"
+                " in a Zenodo record id",
+                annotate=True,
             )
-            raise RefusedError(msg)
         return recid
 
     def upload(self, dep: Deposition, tarball: bytes, metadata: str) -> None:
@@ -1031,7 +1018,7 @@ class Mint:
         """
         try:
             answer = loaded_object(self.zenodo.post(dep.publish), "the publish answer")
-        except (HttpError, RefusedError) as e:
+        except (HttpError, findings.RefusedError) as e:
             print(e, file=sys.stderr)
             return None
         doi = nonempty(answer.get("doi"))
@@ -1064,16 +1051,16 @@ class Mint:
             The exit status.
 
         Raises:
-            RefusedError: any refusal.
+            findings.RefusedError: any refusal.
 
         """
         tarball, cff = self.fetch()
         if not cff.creators:
-            msg = (
+            raise findings.RefusedError(
                 "CITATION.cff carries no authors — the record credits people,"
-                " never an account name"
+                " never an account name",
+                annotate=True,
             )
-            raise RefusedError(msg)
         self.ids = licence_ids(cff.licence)
         self.check_vocabulary(cff.licence)
         metadata = self.metadata(cff, pipeline)
@@ -1084,11 +1071,11 @@ class Mint:
             # which record does newversion grow from?
             latest = self.oracle(concept_recid)
             if latest is None:
-                msg = (
+                raise findings.RefusedError(
                     f"the concept record {concept_recid} did not resolve to a"
-                    " latest published version"
+                    " latest published version",
+                    annotate=True,
                 )
-                raise RefusedError(msg)
             if latest.version == self.version:
                 return self.converged(latest, ALREADY)
             dep = self.new_version(concept_recid, latest.recid)
@@ -1106,11 +1093,11 @@ class Mint:
             if status is not None:
                 return status
         if published is None:
-            msg = (
+            raise findings.RefusedError(
                 "publish failed and the concept's latest published version is"
-                f" not {self.version}"
+                f" not {self.version}",
+                annotate=True,
             )
-            raise RefusedError(msg)
         doi, concept = published
         self.verify_published(dep.id, doi)
         return self.done(doi, concept, FIRST if concept_recid is None else None)
@@ -1126,7 +1113,12 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     """Run the step from its environment.
 
     Returns:
-        The exit status: 0 published (or converged), 1 refused.
+        The exit status: 0 published (or converged).
+
+    Raises:
+        findings.RefusedError: a refusal, annotated, raised where it is
+            found; a failed request or an answer that does not decode,
+            uncaught below, is one here, named by its kind.
 
     """
     parser = argparse.ArgumentParser(
@@ -1152,8 +1144,5 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     )
     try:
         return mint.run(args.pipeline)
-    except RefusedError as e:
-        findings.finding("", str(e), e.detail, annotate=True)
     except (HttpError, ValueError) as e:
-        findings.finding("", f"{type(e).__name__}: {e}", annotate=True)
-    return 1
+        raise findings.RefusedError(f"{type(e).__name__}: {e}", annotate=True) from e

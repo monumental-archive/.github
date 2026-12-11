@@ -65,16 +65,14 @@ from typing import TYPE_CHECKING, Protocol, override
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings, launcher
 from belt.release import publish_crates
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
-CANON = support.CANON
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
 INDEX = TESTDATA / "crates-index"
 CRATE = TESTDATA / "edtf-core-1.3.3.crate"
 METADATA = TESTDATA / "edtf-cargo-metadata.json"
@@ -119,7 +117,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -237,7 +235,7 @@ class Publish(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def publish(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env
 ) -> Publish:
@@ -361,7 +359,7 @@ def test_nothing_published_adds_no_exclusion(
 ) -> None:
     """404s and a file without the version leave cargo's flags alone."""
     publishing = publish(WASM)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     want: list[str] = [PUBLISH]
@@ -376,7 +374,7 @@ def test_some_published_excludes_exactly_those_and_names_them(
 ) -> None:
     """The v1.3.3 re-run: edtf-core is there, the rest are not."""
     publishing = publish(CORE | WASM)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     want: list[str] = [f"{PUBLISH} --exclude edtf-core"]
@@ -393,7 +391,7 @@ def test_all_published_runs_no_cargo_publish_and_exits_0(
     """A finished leg is success, and it mints no token."""
     others = ("calendars", "normalize", "wasm", "cli", "postgres")
     publishing = publish(CORE, unpublished=tuple(f"edtf-{m}" for m in others))
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert list[str]() == run.publishes()
@@ -413,7 +411,7 @@ def test_a_checksum_mismatch_fails_naming_both(
     """A resume must be resuming the same bytes."""
     planted = b"not the bytes v1.3.3 uploaded\n"
     publishing = publish(CORE | WASM, crate=planted)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert (
@@ -429,7 +427,7 @@ def test_an_index_503_fails_naming_the_status(
 ) -> None:
     """An unread index is never read as "not published"."""
     publishing = publish({"ed/tf/edtf-core": "503"} | WASM)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode != 0
     assert run.stderr == (
@@ -445,7 +443,7 @@ def test_every_index_read_names_the_org_and_the_layout(
 ) -> None:
     """One read per member that publishes, each with the UA."""
     publishing = publish(WASM)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     reads = [(u, a) for u, a in run.curl if u.startswith("https://index.")]
     want = [
@@ -481,13 +479,18 @@ def test_each_shape_refuses_by_name(body: bytes) -> None:
         del url, headers, data
         return publish_crates.Response(200, body)
 
-    with pytest.raises(publish_crates.RefusalError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         publish_crates.published_checksum("edtf-core", "1.3.3", "ua", fetch)
     assert str(refused.value) == (
         "the crates.io index for edtf-core"
         " (https://index.crates.io/ed/tf/edtf-core) is not one JSON"
         " record per line with a cksum; an unread index is not"
         ' "not published"'
+    )
+    assert (refused.value.subject, refused.value.status, refused.value.annotate) == (
+        "",
+        1,
+        True,
     )
 
 
@@ -512,7 +515,7 @@ def test_a_skipped_crate_is_said_before_cargo_runs(
     """The skip reaches the job log before cargo publish's own lines."""
     publish(CORE | WASM)
     out = flushed()
-    publish_crates.main([])
+    launcher.ended(lambda: publish_crates.main([]))
     assert out.at[0] == "edtf-core: already on crates.io at 1.3.3, skipped\n"
 
 
@@ -522,7 +525,7 @@ def test_a_member_the_build_excluded_still_publishes(
 ) -> None:
     """edtf-postgres: in the old exclusion, `publish` unset - it ships."""
     publishing = publish(WASM)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert ("https://index.crates.io/ed/tf/edtf-postgres", USER_AGENT) in run.curl
@@ -536,7 +539,7 @@ def test_a_publish_false_member_is_not_in_the_set(
 ) -> None:
     """`publish = false` is the one way out, and it is the manifest's."""
     publishing = publish(CORE, unpublished=("edtf-postgres",))
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     want = [
@@ -555,7 +558,7 @@ def test_the_token_is_masked_and_handed_to_cargo(
 ) -> None:
     """OIDC, then the exchange with the org's UA, masked, into cargo's env."""
     publishing = publish(WASM)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "::add-mask::stub\n" in run.stdout
@@ -582,7 +585,7 @@ def test_a_refused_exchange_names_the_status_and_the_header(
 ) -> None:
     """The 403 a missing UA draws is named, with where to look first."""
     publishing = publish(WASM, exchange=403)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -598,7 +601,7 @@ def test_a_refused_oidc_request_names_the_status(
 ) -> None:
     """No OIDC token, no exchange, no publish."""
     publishing = publish(WASM, oidc=500)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -632,7 +635,7 @@ def test_an_oidc_answer_with_no_token_is_refused() -> None:
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t",
             "ORG_USER_AGENT": USER_AGENT,
         }
-        with pytest.raises(publish_crates.RefusalError) as refused:
+        with pytest.raises(findings.RefusedError) as refused:
             publish_crates.exchange_token(env, fetch)
         assert str(refused.value).startswith(said), refused.value
 
@@ -669,7 +672,7 @@ def test_an_exchange_answer_with_no_token_is_refused() -> None:
         publish_crates.Response(200, b'{"value": "jwt"}'),
         publish_crates.Response(200, b'{"token": null}'),
     )
-    with pytest.raises(publish_crates.RefusalError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         publish_crates.exchange_token(EXCHANGE_ENV, fetch)
     assert (
         str(refused.value)
@@ -693,7 +696,7 @@ def test_a_host_that_never_answered_is_named_as_nothing(
         publish_crates.Response(oidc, b'{"value": "jwt"}'),
         publish_crates.Response(exchanged, b'{"token": "t"}'),
     )
-    with pytest.raises(publish_crates.RefusalError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         publish_crates.exchange_token(EXCHANGE_ENV, fetch)
     assert str(refused.value).startswith(said), refused.value
 
@@ -706,9 +709,14 @@ def test_cargo_metadata_with_no_target_directory_is_refused(
     cargo.write_text("""#!/usr/bin/env bash\necho '{"target_directory": 1}'\n""")
     cargo.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    with pytest.raises(publish_crates.RefusalError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         publish_crates.workspace()
     assert str(refused.value) == "cargo metadata's target_directory is not a string"
+    assert (refused.value.subject, refused.value.status, refused.value.annotate) == (
+        "",
+        1,
+        True,
+    )
 
 
 def test_an_answer_that_is_not_a_response_is_refused(
@@ -717,7 +725,7 @@ def test_an_answer_that_is_not_a_response_is_refused(
     """What answered is not an HTTP response: refused by name (#1682)."""
     url = "https://index.crates.io/ed/tf/edtf-core"
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", support.answers_none)
-    with pytest.raises(publish_crates.RefusalError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         publish_crates.http(url, {})
     assert f"{url} answered NoneType, not an HTTP response" == str(caught.value)
 
@@ -727,7 +735,7 @@ def test_an_index_that_never_answered_is_named(
 ) -> None:
     """No answer at all is "nothing", never "not published"."""
     publishing = publish({"ed/tf/edtf-core": "000"} | WASM)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert (
@@ -740,45 +748,18 @@ def test_cargo_publish_s_own_exit_is_the_run_s(
 ) -> None:
     """A failed upload fails the run with cargo's own status."""
     publishing = publish(WASM, publish_rc=101)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == support.CARGO_FAILED
 
 
-# The command: refusals and failed commands as job-log lines.
-@fixture
-def failing(monkeypatch: pytest.MonkeyPatch) -> Callable[[BaseException], None]:
-    """Make the job's `run` raise a row's failure.
-
-    Returns:
-        A function that plants `failure` as what `run` raises.
-
-    """
-
-    def plant(failure: BaseException) -> None:
-        def refuse(*_args: object, **_kwargs: object) -> int:
-            raise failure
-
-        monkeypatch.setattr(publish_crates, "run", refuse)
-
-    return plant
-
-
-def test_a_refusal_is_printed_and_exits_1(
-    capfd: pytest.CaptureFixture[str], failing: Callable[[BaseException], None]
-) -> None:
-    """The refusal's own line, exit 1."""
-    failing(publish_crates.RefusalError("stop"))
-    status = publish_crates.main([])
-    assert (status, capfd.readouterr().err) == (1, "::error::publish-crates: stop\n")
-
-
+# The command: failed commands as job-log lines.
 def test_a_failed_package_names_itself_and_its_status(
     capfd: pytest.CaptureFixture[str], publish: Publish
 ) -> None:
     """A failed `cargo package` is named, and its exit is the run's."""
     publishing = publish(CORE | WASM, package_rc=support.CARGO_FAILED)
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == support.CARGO_FAILED
     assert run.stderr == (
@@ -795,7 +776,7 @@ def test_success_is_run_s_exit(monkeypatch: pytest.MonkeyPatch) -> None:
         return 0
 
     monkeypatch.setattr(publish_crates, "run", published)
-    assert publish_crates.main([]) == 0
+    assert launcher.ended(lambda: publish_crates.main([])) == 0
 
 
 # The member set is read from the one cargo metadata run.
@@ -805,7 +786,7 @@ def test_metadata_not_cargo_s_shape_is_refused_by_field(
     """An unread member set is never "nothing to publish"."""
     publishing = publish(CORE | WASM)
     Path(os.environ["STUB_METADATA"]).write_text('{"workspace_members": []}')
-    status = publish_crates.main([])
+    status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -870,7 +851,7 @@ class Echo(http.server.BaseHTTPRequestHandler):
         del format, args
 
 
-@fixture
+@pytest.fixture
 def host() -> Iterator[str]:
     """Serve `Echo` on this machine for the row.
 

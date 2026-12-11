@@ -9,7 +9,7 @@ row's answer:
   where the record sits among the others, and what else they hold,
   moves neither.
 - R: on any 200 body at all — any bytes — the reader answers or
-  refuses by name (`RefusalError`); an index it cannot read is never
+  refuses by name (`findings.RefusedError`); an index it cannot read is never
   "not published", and it never dies with anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -19,11 +19,11 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 from typing import TYPE_CHECKING
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt.release import publish_crates as publish
-from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random
@@ -106,7 +106,7 @@ def test_answers_or_refuses(body: bytes, version: str) -> None:
     """A checksum, None, or the step's own refusal naming the crate."""
     try:
         got = read(body, version)
-    except publish.RefusalError as refused:
+    except findings.RefusedError as refused:
         said = str(refused)
     else:
         assert got is None or isinstance(got, str)

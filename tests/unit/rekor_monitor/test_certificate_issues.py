@@ -17,6 +17,7 @@ and log, and the claims read.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import sys
@@ -424,7 +425,7 @@ def test_subject_not_a_ct_index(
     for item, why in rows.values():
         harness.doc["findings"] = [item]
         argv = harness.enter(monkeypatch)
-        status = launcher.ended(lambda: certificate_issues.main(argv))
+        status = launcher.ended(functools.partial(certificate_issues.main, argv))
         err = capfd.readouterr().err
         assert status == certificate_issues.EXIT_ERROR
         assert harness.gh_calls() == list[list[str]]()
@@ -457,7 +458,7 @@ def test_a_search_answer_that_is_not_a_list_of_issues(
     }
     for answer, why in rows.items():
         argv = harness.enter(monkeypatch, STUB_LIST=answer)
-        status = launcher.ended(lambda: certificate_issues.main(argv))
+        status = launcher.ended(functools.partial(certificate_issues.main, argv))
         err = capfd.readouterr().err
         assert status == certificate_issues.EXIT_ERROR
         assert err.strip() == (
@@ -490,7 +491,7 @@ def test_findings_that_are_not_a_list(
     for value in values:
         harness.doc["findings"] = value
         argv = harness.enter(monkeypatch)
-        status = launcher.ended(lambda: certificate_issues.main(argv))
+        status = launcher.ended(functools.partial(certificate_issues.main, argv))
         err = capfd.readouterr().err
         assert status == certificate_issues.EXIT_ERROR
         assert err.strip() == (
