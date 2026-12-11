@@ -28,7 +28,7 @@
 # workflows' `jdx/mise-action` `version:` (renovate.json), and
 # tests/test_belt_min_version.py holds it to ci.yml's.
 # renovate: mise-min-version
-min_version = "2026.12.2"
+min_version = "2026.12.3"
 
 [settings]
 # mise.lock records resolved versions, per-platform URLs and checksums.
