@@ -91,10 +91,7 @@ when = []
 # The callers reach jq through the functions BASH_ENV delivers:
 # org_finding, org_finding_annotated, and org_tracked_has, which reports
 # through them (#2391).
-tasks = [
-  "lint:scaffold-assembly",
-  "lint:workspace-inherit",
-]
+tasks = ["lint:scaffold-assembly", "lint:workspace-inherit"]
 
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
