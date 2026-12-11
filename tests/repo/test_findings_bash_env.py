@@ -9,32 +9,26 @@ under the belt's bash and under `/bin/bash` (3.2 on macOS).
 A body calls `org_finding`, and a bash the body starts calls it too:
 both print the belt's form and append a record. Without BASH_ENV the
 same body has no writer, so the rows hold the variable, not some
-other route. The belt's `[env]` names the file beside the belt.
+other route. That the belt's `[env]` names the file beside the belt,
+and `org_task`, are tests/unit/test_findings_bash_env.py's rows.
 
 bash skips BASH_ENV for a `-c` string whose stdin is a socket, or with
 SSH_CLIENT set, at a shell level under 2: its rsh/sshd branch reads
 ~/.bashrc and returns first (#1934). A task file is a script, not a
 `-c` string, so the branch never runs for it: the file keeps the
 writer where a plain `bash -c` loses it.
-
-A script run outside `mise run` states its task with `org_task`
-(#1979), and a Python child it starts records under that name, not
-its own file's: the export is the function's, so no site can forget it.
 """
 
 import socket
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from belt import decoded
-from belt.testing.typed_pytest import fixture
+from belt import decoded, tree
 from tests import support
 
-MISE = support.MISE
-WRITER = MISE / "findings.sh"
+WRITER = tree.MISE / "findings.sh"
 SYSTEM_BASH = Path("/bin/bash")
 TASK = "lint:demo"
 
@@ -46,8 +40,7 @@ bash -c 'org_finding "" "said by a child"'
 
 PRINTED = f"{TASK}: a/b.toml: is wrong\n  first detail\n{TASK}: said by a child\n"
 
-NO_DETAIL: list[str] = []
-EXPECTED: list[dict[str, object]] = [
+EXPECTED = [
     {
         "v": 1,
         "task": TASK,
@@ -60,31 +53,12 @@ EXPECTED: list[dict[str, object]] = [
         "task": TASK,
         "subject": "",
         "message": "said by a child",
-        "detail": NO_DETAIL,
+        "detail": [],
     },
 ]
 
 
 PROBE = "type -t org_finding || echo none"
-
-PLANTED = """. "$1"
-org_task test:planted
-"$2" "$3"
-"""
-
-# The child prints the task it was handed, as the finding writer reads
-# it (tests/test_findings.py holds the writer to MISE_TASK_NAME).
-CHILD = 'printf "%s: m\\n" "${MISE_TASK_NAME-unset}" >&2\n'
-
-
-def config() -> dict[str, object]:
-    """Read the belt's config.
-
-    Returns:
-        Its top-level tables.
-
-    """
-    return decoded.load_toml((MISE / "config.toml").read_bytes())
 
 
 def bashes() -> list[tuple[str, str]]:
@@ -109,17 +83,8 @@ class BashEnvRows:
         """Set up the rows' state."""
         self.task_run = task_run
         self.make_env = env
-        self.set_up_tmp(tmp_path)
-        self.set_up_test_bash_env_rows(tmp_path)
-
-    def set_up_tmp(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-    def set_up_test_bash_env_rows(self, tmp_path: Path) -> None:
-        """Give each row a directory of its own."""
-        self.root = Path(str(tmp_path))
-        self.file = self.root / "out" / "job.jsonl"
+        self.root = tmp_path
+        self.file = tmp_path / "out" / "job.jsonl"
 
     def run_body(
         self,
@@ -147,7 +112,7 @@ class BashEnvRows:
         )
 
 
-@fixture
+@pytest.fixture
 def bash_env_rows(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> BashEnvRows:
@@ -230,60 +195,3 @@ def test_without_bash_env_a_body_has_no_writer(
     done = bash_env_rows.run_body(bash, writer=False)
     assert done.returncode == support.NOT_FOUND
     assert "org_finding: command not found" in done.stderr
-
-
-@pytest.mark.usefixtures("bash_env_rows")
-def test_the_belt_names_its_writer_in_bash_env() -> None:
-    """`[env]` names findings.sh beside the belt, empty with no belt."""
-    env = decoded.as_object(config()["env"], "env")
-    assert (
-        env["BASH_ENV"]
-        == "{% if env.ORG_BELT_DIR %}{{ env.ORG_BELT_DIR }}/findings.sh{% endif %}"
-    )
-    assert WRITER.is_file()
-
-
-# `org_task` names a bare script's task for every child (#1979).
-def run_planted(
-    *, make_env: support.Env, **env: str
-) -> subprocess.CompletedProcess[str]:
-    """Run a script that sources the writer, then starts a child.
-
-    Returns:
-        The finished process.
-
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "planted.sh").write_text(PLANTED)
-        (root / "child.sh").write_text(CHILD)
-        given = make_env(ORG_FINDINGS="", **env)
-        if "MISE_TASK_NAME" not in env:
-            assert "MISE_TASK_NAME" not in given
-        return subprocess.run(
-            [
-                "bash",
-                str(root / "planted.sh"),
-                str(WRITER),
-                support.tool("bash"),
-                str(root / "child.sh"),
-            ],
-            capture_output=True,
-            text=True,
-            env=given,
-            cwd=root,
-        )
-
-
-def test_a_bare_script_names_its_task_to_a_child(env: support.Env) -> None:
-    """With no MISE_TASK_NAME, the child is handed the script's task."""
-    done = run_planted(make_env=env)
-    assert done.returncode == 0, done.stderr
-    assert done.stderr == "test:planted: m\n"
-
-
-def test_a_name_mise_gave_wins(env: support.Env) -> None:
-    """Under mise run, mise's own name reaches the child unchanged."""
-    done = run_planted(MISE_TASK_NAME="lint:demo", make_env=env)
-    assert done.returncode == 0, done.stderr
-    assert done.stderr == "lint:demo: m\n"

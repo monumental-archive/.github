@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import exec_bits
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,7 +50,7 @@ class Tree:
         self.git("add", "--", name)
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     env: support.Env,

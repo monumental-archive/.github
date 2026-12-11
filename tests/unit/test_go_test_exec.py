@@ -9,14 +9,12 @@ arguments and runs it; any other binary (`go run` also goes through
 `os.execvp` replaced by a recorder, so a row reads exactly what the
 program handed on, or with a real binary that exec refuses. That the
 launched process becomes the binary is read from the launcher run in a
-child.
+child, in tests/repo/test_go_test_exec.py.
 """
 
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 from typing import TYPE_CHECKING, NoReturn
 
 import pytest
@@ -33,12 +31,8 @@ LEAD = [
     "-test.gocoverdir=/go-build/b001/gocoverdir",
     "-test.timeout=10m0s",
 ]
-# A shell's status for a command it cannot find.
-NOT_FOUND = 127
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
-# The belt's Python running the belt, as go's `-exec` starts it.
-LAUNCHER = [sys.executable, "-I", str(support.CANON), "go-test-exec"]
 
 
 class ExecdError(Exception):
@@ -185,7 +179,7 @@ def test_a_binary_not_found_is_a_shells_127(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """No such binary: 127, as a shell's `exec`, with the reason."""
-    assert go_test_exec.main(["/gone/prog"]) == NOT_FOUND
+    assert go_test_exec.main(["/gone/prog"]) == support.NOT_FOUND
     assert capsys.readouterr().err == (
         "go-test-exec: /gone/prog: No such file or directory\n"
     )
@@ -226,17 +220,3 @@ def test_a_binary_exec_refuses_is_a_shells_status(
     monkeypatch.setattr(os, "execvp", refused)
     assert go_test_exec.main(["/gone/prog"]) == status
     assert capsys.readouterr().err == f"go-test-exec: /gone/prog: {error.strerror}\n"
-
-
-@pytest.mark.belt_child
-def test_the_launched_process_is_the_binary() -> None:
-    """Exec, not a child: the pid the binary prints is the launcher's."""
-    call = subprocess.Popen(
-        [*LAUNCHER, "sh", "-c", "echo $$"],
-        env=support.environment(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    out, err = call.communicate(timeout=60)
-    assert (call.returncode, out) == (0, f"{call.pid}\n"), err

@@ -4,7 +4,7 @@ Each row stands in a planted tree tracking one caller and calls the
 fixer in process, the canon read from the tree's identity: the canon's
 stub with a line swapped, and a block in each form the lint reads. A
 rewritten stub is then linted through the task's own file (`lint`,
-from tests/test_gate_stub_task.py), so what the fixer writes is what
+from tests/repo/test_gate_stub_task.py), so what the fixer writes is what
 the lint passes (#2496). The fixer's rows on text alone are
 tests/unit/test_gate_stub_fix.py's.
 """
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import gate_stub_fix
-from tests.test_gate_stub_task import (
+from tests.repo.test_gate_stub_task import (
     CANCEL,
     GATE,
     GROUP,

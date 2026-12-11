@@ -14,17 +14,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import mutation_totals
-from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
-
 LABEL = "audit:mutants: rust"
-RED = 1
-USAGE = 2
 
 
 class Totals:
@@ -57,7 +53,7 @@ class Totals:
         return status
 
 
-@fixture
+@pytest.fixture
 def totals(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -90,7 +86,7 @@ def test_a_survivor_in_one_shard_reds_the_total(totals: Totals) -> None:
     for k in range(1, 4):
         totals.shard(k, f"{k}/4\t3\t3\t0\t0\twhole")
     totals.shard(4, "4/4\t3\t2\t1\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [f"{LABEL}: across 4 shards: 12 mutants, 11 killed, 1 survived, 0 excluded"]
     assert totals.out == want
     want = [f"{LABEL}: red — the survivors are named in their shards' logs"]
@@ -103,7 +99,7 @@ def test_missing_shard_is_red_by_name(totals: Totals, missing: int) -> None:
     for k in range(1, 5):
         if k != missing:
             totals.shard(k, f"{k}/4\t3\t3\t0\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [f"{LABEL}: shard {missing}/4 reported nothing — it died or judged nothing"]
     assert totals.err == want
     assert not totals.out
@@ -115,7 +111,7 @@ def test_the_totals_reach_the_log_before_the_survivor_finding(
     """The totals line is flushed, so the red after it never comes first."""
     totals.shard(1, "1/1\t3\t2\t1\t0\twhole")
     out = flushed()
-    assert mutation_totals.main([str(totals.dir), "rust"]) == RED
+    assert mutation_totals.main([str(totals.dir), "rust"]) == 1
     want = f"{LABEL}: across 1 shards: 3 mutants, 2 killed, 1 survived, 0 excluded\n"
     assert out.at == [want]
 
@@ -123,7 +119,7 @@ def test_the_totals_reach_the_log_before_the_survivor_finding(
 def test_a_survivor_beside_a_missing_shard_is_said_too(totals: Totals) -> None:
     """A missing shard does not hide a survivor in a shard that reported."""
     totals.shard(1, "1/2\t3\t2\t1\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [
         f"{LABEL}: shard 2/2 reported nothing — it died or judged nothing",
         f"{LABEL}: red — the survivors are named in their shards' logs",
@@ -143,7 +139,7 @@ def test_some_skipped_and_some_judged_is_red(totals: Totals) -> None:
     """Shards disagree about adoption: the leg cannot be both."""
     totals.shard(1, "1/2\tskipped")
     totals.shard(2, "2/2\t3\t3\t0\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [f"{LABEL}: some shards skipped and some judged"]
     assert not totals.out
 
@@ -152,7 +148,7 @@ def test_shards_disagreeing_about_n_is_red(totals: Totals) -> None:
     """Two shard counts are two matrices: the first row's n is the one."""
     totals.shard(1, "1/2\t3\t3\t0\t0\twhole")
     totals.shard(2, "2/3\t3\t3\t0\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [
         f"{LABEL}: shards disagree about n (2, 3)",
         f"{LABEL}: shard 2/2 reported nothing — it died or judged nothing",
@@ -163,7 +159,7 @@ def test_a_first_row_with_no_n_disagrees_with_the_rest(totals: Totals) -> None:
     """The first row's n is the one, even when it states none: red."""
     totals.shard(1, "1\t3\t3\t0\t0\twhole")
     totals.shard(2, "2/2\t3\t3\t0\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [f"{LABEL}: shards disagree about n (, 2)"]
 
 
@@ -172,7 +168,7 @@ def test_a_shard_reported_twice_is_red(totals: Totals) -> None:
     totals.shard(1, "1/2\t3\t3\t0\t0\twhole")
     totals.shard(2, "2/2\t3\t3\t0\t0\twhole")
     totals.shard(3, "2/2\t3\t3\t0\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [f"{LABEL}: shard 2/2 reported twice"]
 
 
@@ -180,7 +176,7 @@ def test_every_refusal_is_named_in_row_order(totals: Totals) -> None:
     """Refusals do not stop at the first: each is its own finding."""
     totals.shard(1, "1/3\t3\t3\t0\t1\twhole")
     totals.shard(2, "2/3\t3\t3\t0\t2\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [
         f"{LABEL}: shards disagree about excluded (1, 2)",
         f"{LABEL}: shard 3/3 reported nothing — it died or judged nothing",
@@ -191,7 +187,7 @@ def test_whole_shards_disagreeing_about_excluded_is_red(totals: Totals) -> None:
     """A `whole` row reports the population's figure; the rows must agree."""
     totals.shard(1, "1/2\t3\t3\t0\t1\twhole")
     totals.shard(2, "2/2\t3\t3\t0\t2\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [f"{LABEL}: shards disagree about excluded (1, 2)"]
 
 
@@ -199,7 +195,7 @@ def test_a_first_whole_row_with_no_excluded_count_disagrees(totals: Totals) -> N
     """An empty count is a count: the next row's must match it."""
     totals.shard(1, "1/2\t3\t3\t0\t\twhole")
     totals.shard(2, "2/2\t3\t3\t0\t2\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [f"{LABEL}: shards disagree about excluded (, 2)"]
 
 
@@ -237,7 +233,7 @@ def test_whole_and_shard_rows_mixed_is_red(totals: Totals) -> None:
     """Rows that disagree about what excluded covers cannot be totalled."""
     totals.shard(1, "1/2\t3\t3\t0\t1\twhole")
     totals.shard(2, "2/2\t3\t3\t0\t1\tshard")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [f"{LABEL}: shards disagree about what excluded covers (whole, shard)"]
     assert totals.err == want
 
@@ -252,7 +248,7 @@ def test_whole_and_shard_rows_mixed_is_red(totals: Totals) -> None:
 def test_the_last_field_is_read_as_written(totals: Totals, covers: str) -> None:
     """Only the file's closing newlines go; the coverage column is exact."""
     totals.shard(1, f"1/1\t3\t3\t0\t1\t{covers}")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [
         (
             f'{LABEL}: shard 1/1 says its excluded count covers "{covers}",'
@@ -265,7 +261,7 @@ def test_the_last_field_is_read_as_written(totals: Totals, covers: str) -> None:
 def test_a_shard_is_split_at_its_first_slash(totals: Totals) -> None:
     """`1/2/2` is shard 1 of `2/2`: the shard it names after it is missing."""
     totals.shard(1, "1/2/2\t3\t3\t0\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [f"{LABEL}: shard 2/2/2 reported nothing — it died or judged nothing"]
     assert totals.err == want
 
@@ -273,7 +269,7 @@ def test_a_shard_is_split_at_its_first_slash(totals: Totals) -> None:
 def test_a_row_with_no_coverage_column_is_red(totals: Totals) -> None:
     """A five-column row says nothing about its excluded count: red."""
     totals.shard(1, "1/1\t3\t3\t0\t1")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [f'{LABEL}: shard 1/1 says its excluded count covers "", not whole or shard']
     assert totals.err == want
 
@@ -282,7 +278,7 @@ def test_no_mutant_in_any_shard_is_red(totals: Totals) -> None:
     """Each shard may hold none; the whole population may not."""
     totals.shard(1, "1/2\t0\t0\t0\t0\tshard", lang="typescript")
     totals.shard(2, "2/2\t0\t0\t0\t0\tshard", lang="typescript")
-    assert totals.run_totals("typescript") == RED
+    assert totals.run_totals("typescript") == 1
     want = [
         (
             "audit:mutants: typescript: no shard mutated anything"
@@ -295,7 +291,7 @@ def test_no_mutant_in_any_shard_is_red(totals: Totals) -> None:
 
 def test_no_summary_at_all_is_red(totals: Totals) -> None:
     """Nothing downloaded: every shard died, never a clean zero."""
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [
         (
             f"{LABEL}: no shard reported a summary"
@@ -308,7 +304,7 @@ def test_no_summary_at_all_is_red(totals: Totals) -> None:
 def test_empty_summaries_are_no_summary(totals: Totals) -> None:
     """A file holding only blank lines is no row: the same named red."""
     totals.shard(1, "\n")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [
         (
             f"{LABEL}: no shard reported a summary"
@@ -321,7 +317,7 @@ def test_empty_summaries_are_no_summary(totals: Totals) -> None:
 def test_missing_directory_is_named_not_mute(totals: Totals) -> None:
     """No artifact means no directory: the same named red, not a crash."""
     shutil.rmtree(totals.dir)
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     want = [
         (
             f"{LABEL}: no shard reported a summary"
@@ -339,7 +335,7 @@ def test_only_the_named_language_is_totalled(totals: Totals) -> None:
     assert totals.run_totals() == 0, totals.err
     want = [f"{LABEL}: across 2 shards: 4 mutants, 4 killed, 0 survived, 0 excluded"]
     assert totals.out == want
-    assert totals.run_totals("go") == RED
+    assert totals.run_totals("go") == 1
     want = [
         (
             "audit:mutants: go: across 2 shards:"
@@ -355,7 +351,7 @@ def test_rows_are_read_in_shard_order(totals: Totals) -> None:
         totals.shard(k, f"{k}/3\t1\t1\t0\t0\twhole")
     totals.shard(9, "9/5\t1\t1\t0\t0\twhole")
     totals.shard(10, "10/4\t1\t1\t0\t0\twhole")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err == [
         f"{LABEL}: shards disagree about n (3, 5)",
         f"{LABEL}: shards disagree about n (3, 4)",
@@ -375,7 +371,7 @@ def test_unnamed_task_is_audit_mutants(
 ) -> None:
     """A workflow step names no task: the findings are audit:mutants's."""
     monkeypatch.delenv("MISE_TASK_NAME")
-    assert totals.run_totals() == RED
+    assert totals.run_totals() == 1
     assert totals.err[0].startswith(f"{LABEL}: no shard reported a summary")
 
 
@@ -383,7 +379,7 @@ def test_language_is_required(totals: Totals) -> None:
     """No language named: refused, never a total of everything."""
     with pytest.raises(SystemExit) as refused:
         mutation_totals.main([str(totals.dir)])
-    assert refused.value.code == USAGE
+    assert refused.value.code == support.USAGE
     assert "<language>" in totals.capsys.readouterr().err
 
 

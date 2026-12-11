@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, once
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,7 +44,7 @@ class Once:
         return act
 
 
-@fixture
+@pytest.fixture
 def once_state(tmp_path: Path) -> Once:
     """Give each row its own Once.
 
