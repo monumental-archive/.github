@@ -1359,6 +1359,19 @@ The settings below are not preferences:
   `tests/unit/test_ruff_config.py` plants a clean row in a test file and
   a red row, by rule name, in any other. It is a preview rule, named.
 
+- **`S101` is off under every `tests/` directory** (#2706, the
+  closing pull request). The helpers a suite's two halves share moved
+  out of the test files into `tests/support/<subject>.py`, and four of
+  them assert as the rows they came from do. S101 is written for
+  production code that `python -O` would strip an assert from; nothing
+  under `tests/` is production code or run that way, the reason it was
+  already off for `test_*.py` and `prop_*.py`. `tests/unit/
+  test_ruff_config.py` holds an assert in a planted `tests/helper.py`
+  clean and the same assert outside `tests/` red. ruff matches a
+  directory's glob on the resolved path (measured on 0.17.6: a file
+  reached through macOS's `/var` link is not matched), so the rows plant
+  under the resolved temporary directory.
+
 - **`PLR2004` is off for test and property files** (#2706, the
   owner's word 2026-12-10). `magic-value-comparison` refuses `== 4`
   in an assertion, and its remedy is a module constant holding one
@@ -3566,7 +3579,7 @@ and mutation, and that command's code is tested in process too
 Removed with the flat shape: the belt's own runner
 (`unittest_guarded.py`), the start-up hook (`startup_hook.py`), the
 cosmic-ray leg and its map, and `hermetic.py`'s subprocess fixtures
-(now `tests/support.py` and the conftest's environment, which every
+(now `tests/support/shared.py` and the conftest's environment, which every
 test runs in).
 
 *Reopen:* a test that needs belt Python in a child to observe what it

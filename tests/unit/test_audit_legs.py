@@ -22,10 +22,8 @@ import pytest
 
 from belt import audit_legs, coverage_floor, decoded, findings, launcher
 from belt.tracked import tracked as git_tracked
-from tests import support
-
-# Workflow stem to job id to its row, as `load_table` reads the table.
-Table = dict[str, dict[str, audit_legs.Row]]
+from tests.support import shared as support
+from tests.support.audit_legs import applies
 
 # A workflow step runs the helper outside mise, so its findings carry the
 # command's own name, which the launcher makes argv[0]
@@ -69,17 +67,6 @@ def floor_file(*legs: str) -> str:
     return coverage_floor.render(
         {leg: coverage_floor.fresh(m) for leg, m in measured.items()}, "v1.0.0"
     )
-
-
-def applies(out: str) -> dict[str, bool]:
-    """Read what the helper wrote, as $GITHUB_OUTPUT would read it.
-
-    Returns:
-        Job id to whether it applies.
-
-    """
-    pairs = [line.split("=", 1) for line in out.splitlines()]
-    return {job: value == "true" for job, value in pairs}
 
 
 def written(out: str) -> dict[str, str]:

@@ -22,7 +22,7 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 TASK = "lint:plan-producers"
 

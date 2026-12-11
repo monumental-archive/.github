@@ -22,13 +22,13 @@ from belt import launcher
 from belt import plpgsql_coverage as pc
 from belt.decoded import as_object, as_str, load_toml
 from tests.repo import support as repo_support
-from tests.unit.test_plpgsql_coverage import TASK, as_the_child, totals
+from tests.support.plpgsql_coverage import TASK, as_the_child, totals
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 
 @pytest.fixture

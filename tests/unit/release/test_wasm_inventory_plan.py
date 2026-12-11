@@ -13,7 +13,7 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import wasm_inventory_plan
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

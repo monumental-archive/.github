@@ -13,7 +13,7 @@ the writer's, are tests/unit/test_workflow_command.py's.
 from pathlib import Path
 
 from tests.repo import support as repo_support
-from tests.unit.test_workflow_command import command_strings
+from tests.support.workflow_command import command_strings
 
 CANON = repo_support.CANON
 MODULE = Path("belt/workflow_command.py")

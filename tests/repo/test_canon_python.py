@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     import pathlib
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 CANON = repo_support.CANON
 VERSION = "3.15.2"

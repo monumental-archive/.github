@@ -26,8 +26,8 @@ from typing import TypedDict, Unpack
 
 import pytest
 
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 BELT = repo_support.MISE
 # The machine's own bash as well (#1986): on a Mac it is 3.2, which has

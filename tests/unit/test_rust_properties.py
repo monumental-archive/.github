@@ -26,7 +26,7 @@ import pytest
 
 from belt import decoded, findings, launcher, typed_std
 from belt import rust_properties as rp
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

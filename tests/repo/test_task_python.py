@@ -32,7 +32,7 @@ from belt import decoded
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 # A lower bound that keeps the law from passing vacuously.
 MANY_BODIES = 30

@@ -43,7 +43,7 @@ from belt import (
     rust_workspaces,
 )
 from belt.tree import MISE
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

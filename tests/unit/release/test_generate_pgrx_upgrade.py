@@ -62,7 +62,7 @@ from belt import decoded, launcher, pg_upgrade_path
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -180,7 +180,7 @@ IDENTITY_EMAIL = "harness@example.invalid"
 
 
 def hermetic_env(home: Path, *, env: support.Env, **overrides: str) -> dict[str, str]:
-    """Build a fixture's environment through tests/support.py (#1508, #1514).
+    """Build a fixture's environment through tests/support/shared.py (#1508, #1514).
 
     Returns:
         support.env for `home`, with this harness's git identity, and

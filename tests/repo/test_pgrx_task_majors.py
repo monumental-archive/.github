@@ -38,8 +38,8 @@ from belt import (
     pgrx_postgres,
     rust_lint,
 )
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

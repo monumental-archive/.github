@@ -19,58 +19,20 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import types_lint
-from tests import support
+from tests.support import shared as support
+from tests.support.types_lint import (
+    BARE_REMEDY,
+    MODULE,
+    NOCHECK_REMEDY,
+    SOURCE,
+    TASK,
+    Planter,
+    command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-TASK = "lint:types"
-
-SOURCE = "export const a = 1;\n"
-
-MODULE = '{"name": "fixture", "private": true, "type": "module"}\n'
-
-NOCHECK_REMEDY = (
-    "  use @ts-expect-error with a written reason on the single line that needs it"
-)
-
-BARE_REMEDY = (
-    "  the compiler retires the directive when the error goes; it cannot supply the why"
-)
-
-
-class Planter:
-    """Plant a row's files as a tracked tree and stand in it, as the task does."""
-
-    def __init__(
-        self,
-        tree: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        as_task: Callable[[str], None],
-        track: support.Track,
-    ) -> None:
-        """Hold the row's tree and the fixtures that stand it in."""
-        self.tree = tree
-        self.monkeypatch = monkeypatch
-        self.as_task = as_task
-        self.track = track
-
-    def __call__(self, files: dict[str, str]) -> Path:
-        """Plant and track `files`, make node_modules and step in.
-
-        Returns:
-            The tree.
-
-        """
-        self.as_task(TASK)
-        for name, text in files.items():
-            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.tree / name).write_text(text)
-        self.track(self.tree)
-        (self.tree / "node_modules").mkdir()
-        self.monkeypatch.chdir(self.tree)
-        return self.tree
 
 
 @pytest.fixture
@@ -87,16 +49,6 @@ def planted(
 
     """
     return Planter(tmp_path, monkeypatch, as_task, track)
-
-
-def command() -> int:
-    """Run the command as the task file does.
-
-    Returns:
-        Its status.
-
-    """
-    return types_lint.main([])
 
 
 @pytest.mark.parametrize(

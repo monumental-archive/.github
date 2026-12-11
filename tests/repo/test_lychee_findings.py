@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_lychee_findings import NOT_FOUND, TASK, records
+from tests.support import shared as support
+from tests.support.lychee_findings import NOT_FOUND, TASK, records
 
 if TYPE_CHECKING:
     from pathlib import Path

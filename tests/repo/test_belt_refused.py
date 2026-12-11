@@ -33,7 +33,7 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 CANON = repo_support.CANON
 A = "a" * 40

@@ -48,7 +48,7 @@ stand-in cargo first on PATH: no hermetic tree makes a real offline
 update fail.
 
 WHAT IT MAY NOT TOUCH. The suite's hooks clear the process to
-tests/support.py's environment; a row's HOME is its own, so neither
+tests/support/shared.py's environment; a row's HOME is its own, so neither
 git nor stele reads the machine's configuration (#857).
 
 The rows that lay out no tree (the runner's inputs, the help and a
@@ -68,8 +68,8 @@ import pytest
 
 from belt import decoded
 from belt.release import prepare_release
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

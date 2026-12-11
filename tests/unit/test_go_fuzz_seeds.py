@@ -35,7 +35,7 @@ import pytest
 
 from belt import findings, launcher
 from belt import go_fuzz_seeds as command
-from tests import support
+from tests.support import shared as support
 
 BASH = support.tool("bash")
 # A scratch repository must not inherit the caller's git: under a hook,

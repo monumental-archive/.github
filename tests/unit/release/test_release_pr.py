@@ -19,7 +19,7 @@ import pytest
 
 from belt import decoded, launcher
 from belt.release import release_pr
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

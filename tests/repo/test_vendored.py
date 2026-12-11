@@ -12,13 +12,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import vendored
-from tests.unit.test_vendored import MANIFEST, TASK, Tree, red, skill_tree
+from tests.support.vendored import MANIFEST, TASK, Tree, red, skill_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
     from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 TASK_ROWS = [
     pytest.param(

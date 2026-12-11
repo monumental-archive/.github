@@ -30,8 +30,8 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 import pytest
 
 from belt import findings, launcher, pytest_env, python_types
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -41,7 +41,7 @@ import pytest
 
 from belt import decoded, findings, identity, launcher
 from belt import zizmor_signer as signer
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -20,7 +20,7 @@ from belt import gate_tools, selections
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 
 def test_action_definitions_at_any_depth_and_nothing_else(

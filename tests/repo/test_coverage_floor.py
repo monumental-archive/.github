@@ -18,10 +18,10 @@ import pytest
 from belt import coverage_floor as cf
 from belt import launcher
 from tests.repo import support as repo_support
-from tests.unit.test_coverage_floor import NO_OWNER, owned_record
+from tests.support.coverage_floor import NO_OWNER, owned_record
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 # The canon tree this suite belongs to: its `mise/` and its workflows.
 CANON = repo_support.CANON

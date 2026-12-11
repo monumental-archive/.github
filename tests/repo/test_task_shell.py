@@ -26,7 +26,7 @@ import pytest
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 TASKS = repo_support.MISE / "tasks"
 OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"

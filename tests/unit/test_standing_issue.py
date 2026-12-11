@@ -31,7 +31,7 @@ from belt import standing_issue as standing
 if TYPE_CHECKING:
     import urllib.request
 
-    from tests import support
+    from tests.support import shared as support
 
 REPO = "example-owner/example-repo"
 WORKFLOW = "slsa"

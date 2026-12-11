@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_tsconfig_dials import PASSED, TASK, command, judged
+from tests.support import shared as support
+from tests.support.tsconfig_dials import PASSED, TASK, command, judged
 
 if TYPE_CHECKING:
     from collections.abc import Callable

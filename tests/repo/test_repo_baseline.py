@@ -35,8 +35,8 @@ import pytest
 from belt import decoded, findings, launcher
 from belt import repo_baseline as rb
 from belt.tree import ROOT
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

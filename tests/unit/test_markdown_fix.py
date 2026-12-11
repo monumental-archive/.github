@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from tests import support
+    from tests.support import shared as support
 
 # MD033, raw HTML, which rumdl reports and never rewrites, beside MD009,
 # trailing spaces, which it removes.

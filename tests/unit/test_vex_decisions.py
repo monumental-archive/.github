@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import vex_decisions, vex_one_per_merge
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

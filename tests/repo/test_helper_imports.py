@@ -8,7 +8,7 @@ that loads a file by path, as tests/unit/test_helper_imports.py's
 from typing import TYPE_CHECKING
 
 from tests.repo import support as repo_support
-from tests.unit.test_helper_imports import loads
+from tests.support.helper_imports import loads
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import gitleaks, launcher, tool_run
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

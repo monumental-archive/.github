@@ -25,7 +25,7 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 CONFIG = repo_support.CANON / "mise" / "config.toml"
 CI = repo_support.CANON / ".github" / "workflows" / "ci.yml"

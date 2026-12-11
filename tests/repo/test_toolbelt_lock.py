@@ -12,13 +12,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.unit.test_toolbelt_lock import CONFIG, LOCK, TASK
+from tests.support.toolbelt_lock import CONFIG, LOCK, TASK
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
     from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 TASK_ROWS = [
     pytest.param(

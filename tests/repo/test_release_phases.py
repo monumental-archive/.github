@@ -16,7 +16,7 @@ import pytest
 
 from belt import launcher, release_phases
 from tests.repo import support as repo_support
-from tests.unit.test_release_phases import (
+from tests.support.release_phases import (
     CONTINUOUS,
     PUBLISH,
     STREAM,
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 TASK = "lint:release-phases"
 INTACT = r"lint:release-phases: {}: \d+ jobs, barrier intact"

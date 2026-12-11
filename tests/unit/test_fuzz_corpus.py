@@ -40,7 +40,7 @@ from pathlib import Path
 import pytest
 
 from belt import findings, fuzz_corpus, launcher
-from tests import support
+from tests.support import shared as support
 
 # Stands in for cargo. `metadata` succeeds when no refusal is planted and
 # otherwise prints the planted text on stderr and exits 101, as cargo

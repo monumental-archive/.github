@@ -5,7 +5,7 @@ tests/unit/test_findings_handoff.py's; these read the canon's tree.
 """
 
 from tests.repo import support as repo_support
-from tests.unit.test_findings_handoff import population, problems
+from tests.support.findings_handoff import population, problems
 
 CANON = repo_support.CANON
 

@@ -1,4 +1,4 @@
-"""support.py's fixture environment, under environments nobody wrote down.
+"""The shared fixture environment, under environments nobody wrote down.
 
 The properties of `test_support.py`'s fixed rows (#1548), over
 generated suite environments and overrides:
@@ -18,8 +18,8 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 IDENTITY = {
     "GIT_EDITOR": "true",

@@ -298,7 +298,10 @@ ignore-one-line-docstrings = true
 # Tests assert with a bare `assert`, pytest's idiom (#2177), and under
 # `ALL` a bare assert trips S101, which is written for production code
 # that `python -O` would strip it from. A test is never run that way,
-# so S101 is off for test and property files only, and nowhere else.
+# so S101 is off for test and property files, and for every file under
+# a `tests/` directory: the helpers a suite shares assert as its rows do
+# (#2706), and nothing there is production code. It stays on everywhere
+# else.
 # PT009 and PT027 stay on: a `self.assertEqual` or `self.assertRaises`
 # is red, so a suite cannot keep the unittest idiom beside pytest's.
 #
@@ -318,6 +321,7 @@ ignore-one-line-docstrings = true
 # else.
 "**/test_*.py" = ["S101", "PLC1901", "PLR2004"]
 "**/prop_*.py" = ["S101", "PLC1901", "PLR2004"]
+"**/tests/**" = ["S101"]
 
 [format]
 docstring-code-format = true

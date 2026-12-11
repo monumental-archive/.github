@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, findings, gate_surface, launcher, pgrx_env
-from tests import support
+from tests.support import shared as support
 
 # The task a finding names: here test:pgrx.
 TASK = "test:pgrx"

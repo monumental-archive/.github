@@ -29,7 +29,7 @@ from belt import decoded, findings, launcher, lock_platforms
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 NAME = "lint:lock-platforms"
 STUB_PATH = ".github/workflows/publish.yml"

@@ -1,11 +1,11 @@
-"""Tests for support.py's canon side and the law it holds the suite to (#1514).
+"""Tests for tests/repo/support.py and the law it holds the suite to (#1514).
 
 The helper: the environment a fixture is given carries only what
 INHERITED names and what the helper sets, ORG_CANON_DIR among them.
 A task file runs under bash with the finding writer (#1934, #2189);
 `config_lines` reads each key's whole line; its reader names the files
 a checkout tracks (#1618), and an empty listing is red. Its CANON is
-the repository git names for the directory support.py sits in, a
+the repository git names for the directory tests/repo/support.py sits in, a
 decoy's GIT_DIR in force or not (#2199, #2696); `source` reads a canon
 file from git's index. The belt and canon planters link every tracked
 file and stub only what a row names. The law: no test file in the
@@ -25,9 +25,9 @@ from pathlib import Path
 import pytest
 
 from belt import decoded
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_support import (
+from tests.support import shared as support
+from tests.support.laws import (
     PLANTED,
     Environments,
     copies,
@@ -52,6 +52,17 @@ def source_text(path: str) -> str:
     return (CANON / path).read_text()
 
 
+def support_module(name: str) -> str | None:
+    """Read a tests/support module of the canon by its dotted name.
+
+    Returns:
+        Its text, or None for a name that is no such module.
+
+    """
+    path = CANON / f"{name.replace('.', '/')}.py"
+    return path.read_text() if path.is_file() else None
+
+
 def listed_test_files() -> list[str]:
     """Name every test file under the discovery root, in both suites.
 
@@ -72,7 +83,7 @@ def listed_test_files() -> list[str]:
 # Excepted by name: the helpers themselves, and this file's two halves,
 # which plant and name the spellings it looks for.
 EXCEPTED = frozenset({
-    "tests/support.py",
+    "tests/support/shared.py",
     "tests/repo/support.py",
     "tests/repo/test_support.py",
     "tests/unit/test_support.py",
@@ -228,7 +239,7 @@ IMPORT_COPY = (
 
 
 def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
-    """Import a copy of the two support modules planted in `tests`, wherever.
+    """Import a copy of the support modules planted in `tests`, wherever.
 
     The copy is imported in a process of its own, ahead of the suite's
     own `tests` package, under the row's overrides.
@@ -240,10 +251,9 @@ def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
     for package in (tests, tests / "repo"):
         package.mkdir(parents=True)
         (package / "__init__.py").write_text("")
-        shutil.copyfile(
-            repo_support.CANON / package.relative_to(tests.parent) / "support.py",
-            package / "support.py",
-        )
+    for name in ("support/__init__.py", "support/shared.py", "repo/support.py"):
+        (tests / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(repo_support.CANON / "tests" / name, tests / name)
     ran = subprocess.run(
         [sys.executable, "-I", "-c", IMPORT_COPY, str(tests.parent), str(CANON)],
         env=env(**overrides),
@@ -411,7 +421,7 @@ def test_no_test_builds_a_child_environment_by_hand() -> None:
         f"{path}:{line}"
         for path in listed_test_files()
         if path not in EXCEPTED
-        for line in Environments(source_text(path)).built_by_hand()
+        for line in Environments(source_text(path), support_module).built_by_hand()
     ]
     assert offenders == []
 

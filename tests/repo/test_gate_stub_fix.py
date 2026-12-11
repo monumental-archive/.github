@@ -30,8 +30,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
     from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "fix:gate-stub"

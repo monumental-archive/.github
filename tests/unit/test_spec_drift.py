@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 
 from belt import findings, launcher, spec_drift, typed_std
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     import urllib.request

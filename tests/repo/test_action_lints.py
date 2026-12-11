@@ -39,7 +39,7 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 BELT = repo_support.MISE
 SHA = "0123456789abcdef0123456789abcdef01234567"

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from belt import tsconfig
 from tests.repo import support as repo_support
-from tests.unit.test_tsconfig import STRICT, options
+from tests.support.tsconfig import STRICT, options
 
 if TYPE_CHECKING:
     from pathlib import Path

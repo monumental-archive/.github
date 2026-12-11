@@ -32,7 +32,7 @@ from pathlib import Path
 
 from belt import workflow_yaml
 from tests.repo import support as repo_support
-from tests.unit.test_workflow_command_sh import (
+from tests.support.workflow_command_sh import (
     PRINTS,
     grouped,
     rule_one,

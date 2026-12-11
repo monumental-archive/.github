@@ -18,7 +18,7 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 # Every leg is a belt command, naming its adoption file in a constant.
 SETUP = re.compile(r'^(?:SETUP|ADOPTION) = "([^"]+)"$', re.MULTILINE)

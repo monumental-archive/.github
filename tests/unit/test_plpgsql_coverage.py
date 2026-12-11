@@ -34,15 +34,13 @@ from belt import launcher, pytest_env
 from belt import plpgsql_coverage as pc
 from belt.decoded import load_json
 from belt.tree import MISE as BELT
-from tests.unit import test_coverage_tasks
+from tests.support import coverage_tasks
+from tests.support.plpgsql_coverage import TASK, as_the_child, totals
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
-
-# The task that runs the helper, whose name its findings carry (#1934).
-TASK = "leg"
+    from tests.support import shared as support
 
 
 @pytest.fixture
@@ -227,22 +225,6 @@ def run(
         capture_output=True,
         text=True,
     )
-
-
-def as_the_child(
-    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], cwd: Path
-) -> None:
-    """Give the helper's in-process call the environment a child had (#1711).
-
-    The environment a script row handed the child is this process's for
-    the call, cleared and set, so the helper starts the stub psql it
-    finds on that PATH, as the child did.
-    """
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.chdir(cwd)
 
 
 class Teardown(NamedTuple):
@@ -747,16 +729,6 @@ COLLECTED = [
 ]
 
 
-def totals(reports: Path) -> int:
-    """Total the reports as the leg does, ended as the launcher ends it.
-
-    Returns:
-        The command's status; a refusal's words written (#2675).
-
-    """
-    return launcher.ended(lambda: pc.main(["totals", "leg", str(reports)]))
-
-
 @pytest.mark.parametrize("row", COLLECTED, ids=[row.name for row in COLLECTED])
 def test_collect_then_totals(
     plant: Callable[[Database], Planted],
@@ -1150,7 +1122,7 @@ PYTHON_HELD = (
 class Leg:
     """coverage:check's body run in a planted tree, and the floor it read."""
 
-    done: test_coverage_tasks.Measured
+    done: coverage_tasks.Measured
     floor: Path
     planted: str
 
@@ -1181,7 +1153,7 @@ def run_leg(
     """Lay out `coverage:check` over the plpgsql leg, decided by the floor's record.
 
     The body past its guard runs in this process
-    (test_coverage_tasks.check_in), so the planted pytest environment
+    (coverage_tasks.check_in), so the planted pytest environment
     is the belt's (`pytest_env.MISE`) and the stub coverage.py answers
     (#2638).
 
@@ -1216,7 +1188,7 @@ def run_leg(
         (stubs / "coverage").write_text(COVERAGE)
         (stubs / "coverage").chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
-        test_coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()
@@ -1252,7 +1224,7 @@ def run_leg(
             teardown=teardown,
             monkeypatch=monkeypatch,
         )
-        done = test_coverage_tasks.check_in(
+        done = coverage_tasks.check_in(
             tree, environ, monkeypatch=monkeypatch, capfd=capfd
         )
         return Leg(done, tree / ".coverage-floor", floor)
@@ -1443,7 +1415,7 @@ def test_two_databases_hold_the_branch_floor(
 
 
 # The coverage.py stub the python leg's rows use, read from its suite.
-COVERAGE = str(test_coverage_tasks.COVERAGE)
+COVERAGE = str(coverage_tasks.COVERAGE)
 
 # `mise tasks ls --hidden --json`: each task planted in STUB_TASKS, by
 # its file's name.
@@ -1477,7 +1449,7 @@ class RunsMeasure(Protocol):
 
     def __call__(
         self, selector: str = "all", *, python: bool = True, no_xml: bool = False
-    ) -> test_coverage_tasks.Measured:
+    ) -> coverage_tasks.Measured:
         """Plant the run, python and PL/pgSQL, then measure."""
         ...
 
@@ -1501,7 +1473,7 @@ def run_measure(
         *,
         python: bool = True,
         no_xml: bool = False,
-    ) -> test_coverage_tasks.Measured:
+    ) -> coverage_tasks.Measured:
         """Lay out `belt coverage-measure` over a planted run, python and PL/pgSQL.
 
         One run per row, in the row's own tmp_path: reports go to
@@ -1518,7 +1490,7 @@ def run_measure(
             (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
-        test_coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()
@@ -1553,7 +1525,7 @@ def run_measure(
             teardown=COLLECTS_ONCE,
             monkeypatch=monkeypatch,
         )
-        return test_coverage_tasks.measure_in(
+        return coverage_tasks.measure_in(
             tree,
             environ,
             ["leg", selector],

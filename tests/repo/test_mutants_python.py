@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import launcher, mutants_python
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

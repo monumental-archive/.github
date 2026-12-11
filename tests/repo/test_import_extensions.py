@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 BELT = repo_support.MISE
 SCAFFOLD = repo_support.CANON / "scaffold"

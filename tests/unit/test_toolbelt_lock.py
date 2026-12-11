@@ -14,33 +14,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, toolbelt_lock
-from tests import support
+from tests.support import shared as support
+from tests.support.toolbelt_lock import CONFIG, LOCK, TASK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-TASK = "lint:toolbelt-lock"
 
-CONFIG = """\
-[tools]
-node = "26.5.1"
-"aqua:rust-lang/rust" = [
-  { version = "1.97.1", components = "clippy" },
-  "nightly-2026-11-01",
-]
-"""
-LOCK = """\
-[[tools.node]]
-version = "26.5.1"
-backend = "core:node"
-
-[[tools."aqua:rust-lang/rust"]]
-version = "1.97.1"
-
-[[tools."aqua:rust-lang/rust"]]
-version = "nightly-2026-11-01"
-"""
 UNREADABLE = "  a file this cannot read is not one it may pass"
 
 

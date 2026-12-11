@@ -39,7 +39,7 @@ from belt import (
 )
 from belt.tree import MISE as BELT
 from tests.repo import support as repo_support
-from tests.unit.test_coverage_tasks import (
+from tests.support.coverage_tasks import (
     COVERAGE,
     GO,
     MISE,
@@ -55,7 +55,7 @@ from tests.unit.test_coverage_tasks import (
 if TYPE_CHECKING:
     import pytest
 
-    from tests import support
+    from tests.support import shared as support
 
 CANON = repo_support.CANON
 

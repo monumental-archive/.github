@@ -28,9 +28,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import types_lint
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_types_lint import (
+from tests.support import shared as support
+from tests.support.types_lint import (
     BARE_REMEDY,
     MODULE,
     NOCHECK_REMEDY,

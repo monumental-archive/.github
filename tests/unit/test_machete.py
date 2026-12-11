@@ -16,7 +16,7 @@ tools (`mise run test`, or `mise x --`).
 from typing import TYPE_CHECKING
 
 from belt import launcher, machete
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

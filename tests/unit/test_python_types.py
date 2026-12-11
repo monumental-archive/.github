@@ -15,7 +15,7 @@ import pytest
 
 from belt import decoded, findings, python_roots, python_types, python_types_seams
 from belt.tree import MISE
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

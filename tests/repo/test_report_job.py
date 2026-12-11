@@ -23,7 +23,7 @@ and the checks they share, are tests/unit/test_report_job.py's.
 from __future__ import annotations
 
 from tests.repo import support as repo_support
-from tests.unit.test_report_job import TEMPLATES, population, problems
+from tests.support.report_job import TEMPLATES, population, problems
 
 CANON = repo_support.CANON
 

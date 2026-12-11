@@ -13,12 +13,12 @@ import sys
 from typing import TYPE_CHECKING
 
 from tests.repo import support as repo_support
-from tests.unit.test_biome_domains import TASK, VERSION, Planted
+from tests.support.biome_domains import TASK, VERSION, Planted
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 
 def test_the_task_starts_the_belt_on_the_three_files(

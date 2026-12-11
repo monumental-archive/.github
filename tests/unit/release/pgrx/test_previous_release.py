@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 
 from belt.release.pgrx import previous_release as previous
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

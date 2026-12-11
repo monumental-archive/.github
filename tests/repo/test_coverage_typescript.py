@@ -22,8 +22,8 @@ from tests.repo.test_coverage_tasks import (
 if TYPE_CHECKING:
     import pytest
 
-    from tests import support
     from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 # Each typescript leg a floor records, lost from the run (#1666, #2143).
 # One refusal: the first leg heads it, the second follows as detail.

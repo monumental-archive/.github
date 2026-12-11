@@ -23,7 +23,7 @@ from belt import decoded
 from belt.rekor_monitor import verdict
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 COMMAND = "verdict"
 

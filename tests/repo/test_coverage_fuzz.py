@@ -23,9 +23,9 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import coverage_measure
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_coverage_tasks import Measured, measure_in
+from tests.support import shared as support
+from tests.support.coverage_tasks import Measured, measure_in
 
 if TYPE_CHECKING:
     from pathlib import Path

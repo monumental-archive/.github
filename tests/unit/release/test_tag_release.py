@@ -24,7 +24,7 @@ import pytest
 from belt import decoded, launcher
 from belt.release import tag_release
 from belt.release.notes import GROUPS, ORDER
-from tests import support
+from tests.support import shared as support
 
 COMMAND = "tag-release"
 STELE_SUMMARY_END = "files=\n"

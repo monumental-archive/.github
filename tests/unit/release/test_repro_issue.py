@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt.release import repro_issue
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

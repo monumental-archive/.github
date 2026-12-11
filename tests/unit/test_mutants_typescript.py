@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import findings, launcher, mutants_typescript
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

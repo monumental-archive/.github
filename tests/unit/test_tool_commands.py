@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 PINACT = ["pinact", "run", "--config", str(MISE / "pinact.yaml")]
 RUMDL = ["rumdl", "check", "--config", str(MISE / "rumdl.toml")]

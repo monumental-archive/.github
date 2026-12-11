@@ -10,7 +10,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from tests.repo import support as repo_support
-from tests.unit.test_policy_load import ASSERT, TASK, Planted
+from tests.support.policy_load import ASSERT, TASK, Planted
 
 if TYPE_CHECKING:
     from pathlib import Path

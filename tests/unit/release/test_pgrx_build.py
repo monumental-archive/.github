@@ -33,7 +33,7 @@ import pytest
 
 from belt.release.pgrx import previous_release
 from belt.tree import RELEASE
-from tests import support
+from tests.support import shared as support
 
 PGRX = RELEASE / "pgrx"
 BASH = support.tool("bash")

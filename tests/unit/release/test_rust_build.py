@@ -28,7 +28,7 @@ from belt.release import rust_build
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 COMMAND = "rust-build"
 GNU = "x86_64-unknown-linux-gnu"

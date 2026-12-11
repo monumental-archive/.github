@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 RELEASE = ("release", "belt/release")
 NOT_A_PREDECESSOR = ("belt/release/repro_resolve.py",)

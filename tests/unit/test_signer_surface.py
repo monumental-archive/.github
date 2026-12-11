@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, identity, launcher, signer_surface
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

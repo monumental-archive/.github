@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, tree
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from tests.repo import support as repo_support

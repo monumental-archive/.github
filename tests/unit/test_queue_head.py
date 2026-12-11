@@ -38,7 +38,7 @@ import pytest
 from belt import findings, launcher, queue_head
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 # A workflow step runs the command outside mise, so its findings carry
 # the command's own name, which the launcher sets (findings.task_name,

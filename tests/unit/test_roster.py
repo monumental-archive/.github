@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 ROSTER = ["alpha", "beta", "gamma"]
 PATH = "assert-policy.json"

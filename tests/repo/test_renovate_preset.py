@@ -47,7 +47,7 @@ import pytest
 
 from belt import decoded
 from tests.repo import support as repo_support
-from tests.unit.test_renovate_preset import compiled
+from tests.support.renovate_preset import compiled
 
 PRESET = repo_support.CANON / "default.json"
 

@@ -49,7 +49,7 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from tests import support
+    from tests.support import shared as support
 
 # The credentials a step's GH_TOKEN names: the job's own, and the one the
 # token step mints.

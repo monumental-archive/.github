@@ -24,7 +24,7 @@ from hypothesis import strategies as st
 
 from belt import findings, tree
 from belt.testing import property_runner
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

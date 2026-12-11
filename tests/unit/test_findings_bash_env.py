@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, tree
-from tests import support
+from tests.support import shared as support
 
 WRITER = tree.MISE / "findings.sh"
 

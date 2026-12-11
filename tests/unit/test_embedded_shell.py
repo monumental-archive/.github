@@ -29,7 +29,7 @@ from belt.tree import MISE
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 # The weights rows read: the folded block's three lines, and the five
 # lines of a block with a heredoc and comments, which weight counts as

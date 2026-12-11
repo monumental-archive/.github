@@ -1,13 +1,13 @@
 """The repository suite's utilities: the canon as a tree (#1714, #2177, #2706).
 
-What a repository row asks for beyond tests/support.py: the canon's
-tree and the delivered directories in it, the files it tracks, a task
+What a repository row asks for beyond tests/support/shared.py: the
+canon's tree and the delivered directories in it, the files it tracks, a task
 file run as mise runs it, a command's guard read from its source, and
 the environment a started belt is given. A unit row reaches none of
 it: this module, and the fixtures in this directory's conftest.py, are
 this suite's alone. A row imports it beside the root's:
 
-    from tests import support
+    from tests.support import shared as support
     from tests.repo import support as repo_support
 
 THE CANON is the repository this module's directory sits in, asked of
@@ -17,7 +17,7 @@ release scripts (`RELEASE`) and the package (`PACKAGE`). A row reads a
 file of the tree with `read_text()`: no repository row runs in
 mutmut's copy, which runs the unit suite alone (setup.cfg).
 
-THE ENVIRONMENT A STARTED BELT IS GIVEN is tests/support.py's, plus
+THE ENVIRONMENT A STARTED BELT IS GIVEN is tests/support/shared.py's, plus
 the tree the belt is started as, ORG_CANON_DIR: the canon's own, or
 the parent of a planted belt the row names as ORG_BELT_DIR. This
 directory's `env` fixture is it.
@@ -78,7 +78,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from belt import decoded, identity, launcher, python_runs, selections
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -90,7 +90,7 @@ def environment(
     tools: Iterable[str] = (),
     **overrides: str,
 ) -> dict[str, str]:
-    """Build a started belt's environment: tests/support.py's, and its tree.
+    """Build a started belt's environment: the shared one, and its tree.
 
     Returns:
         `support.environment`'s, with ORG_CANON_DIR the canon's own;

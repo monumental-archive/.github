@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_measured import CHILD_STATUS, TASK, Measured, Rust
+from tests.support import shared as support
+from tests.support.measured import CHILD_STATUS, TASK, Measured, Rust
 
 if TYPE_CHECKING:
     from collections.abc import Callable

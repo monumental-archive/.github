@@ -32,7 +32,7 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from tests import support
+    from tests.support import shared as support
 
 # A workflow and a step, as workflow_yaml reads them.
 Doc = dict[str, object]

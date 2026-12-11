@@ -19,7 +19,7 @@ import pytest
 
 from belt import canon_assert
 from tests.repo import support as repo_support
-from tests.unit.test_canon_assert import (
+from tests.support.canon_assert import (
     ASSERT,
     EVIDENCE,
     FAIL,
@@ -36,7 +36,7 @@ from tests.unit.test_canon_assert import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 
 class TaskPlanted(Planted):

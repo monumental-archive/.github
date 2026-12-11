@@ -54,7 +54,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import registry
-from tests import support
+from tests.support import shared as support
 
 # The docker calls one push makes: the login, then the build.
 BUILD_CALLS = 2

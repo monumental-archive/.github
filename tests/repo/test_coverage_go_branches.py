@@ -18,13 +18,13 @@ from typing import TYPE_CHECKING, Protocol, Unpack
 import pytest
 
 from belt import coverage_floor as cf
-from tests.unit.test_coverage_go_branches import BRANCH, EMPTY, MAIN, Plant, planted
+from tests.support.coverage_go_branches import BRANCH, EMPTY, MAIN, Plant, planted
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
     from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 
 def measuring_step(task: str) -> str:

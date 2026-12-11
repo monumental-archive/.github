@@ -19,8 +19,8 @@ if TYPE_CHECKING:
     import pathlib
     from pathlib import Path
 
-    from tests import support
     from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 CANON = "example-org/.github"
 SHA = "0123456789abcdef0123456789abcdef01234567"

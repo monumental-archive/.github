@@ -20,11 +20,11 @@ import pytest
 
 from belt.tree import MISE as BELT
 from tests.repo import support as repo_support
-from tests.unit.test_coverage_go_rust import CARGO, RUSTUP
-from tests.unit.test_coverage_tasks import floor_of
+from tests.support.coverage_go_rust import CARGO, RUSTUP
+from tests.support.coverage_tasks import floor_of
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 GO_EXEC = """\
 #!/usr/bin/env bash

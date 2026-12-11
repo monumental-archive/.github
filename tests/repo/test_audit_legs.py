@@ -47,7 +47,7 @@ from belt import (
 )
 from tests.repo import support as repo_support
 from tests.repo import test_gate_tools as reading
-from tests.unit.test_audit_legs import Table, applies
+from tests.support.audit_legs import Table, applies
 
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 

@@ -62,8 +62,8 @@ import pytest
 
 from belt import decoded, workflow_yaml
 from belt.release import package_crates
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 CANON = repo_support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "build-rust-crate.yml"

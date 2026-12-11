@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 BELT = repo_support.MISE
 # Tracked files, each named long enough that the listing passes 600 KB.

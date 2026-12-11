@@ -29,7 +29,7 @@ import pytest
 from belt import decoded
 from belt.release import forge as release_forge
 from belt.release import propose_fuzz_corpus
-from tests import support
+from tests.support import shared as support
 from tests.unit.release import stub_forge
 
 if TYPE_CHECKING:

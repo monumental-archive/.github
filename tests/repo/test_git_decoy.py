@@ -21,10 +21,10 @@ import pytest
 
 from belt import git_decoy as gd
 from tests.repo import support as repo_support
-from tests.unit.test_git_decoy import snapshot, throwaway
+from tests.support.git_decoy import snapshot, throwaway
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 PASSING = """\
 def test_ok():
@@ -50,7 +50,7 @@ def test_stage_a_fixture(tmp_path):
 
 
 # The careful harness's environment, planted as code into a module that
-# cannot import support.py: what git needs and nothing of git's own.
+# cannot import tests/support: what git needs and nothing of git's own.
 SCRUB = '{"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}'
 
 

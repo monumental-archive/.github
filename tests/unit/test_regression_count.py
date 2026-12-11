@@ -22,7 +22,7 @@ from belt import regression_count as rc
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 # A git with no user or system config: no signing hook, no template,
 # no default branch preference leaks in from the machine running this.

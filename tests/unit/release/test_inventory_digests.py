@@ -21,7 +21,7 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import inventory_digests
-from tests import support
+from tests.support import shared as support
 
 COMMAND = "inventory-digests"
 SHA = "sha256:" + "a" * 64

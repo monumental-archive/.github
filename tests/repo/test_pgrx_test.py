@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.repo import support as repo_support
-from tests.unit.test_pgrx_test import (
+from tests.support.pgrx_test import (
     LABEL,
     MAJORS,
     STABLE,
@@ -26,7 +26,7 @@ from tests.unit.test_pgrx_test import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 # The stand-ins for pgrx_env.py and pgrx_postgres.py in the planted
 # belt: `check` logs the majors it was asked for, and `major_env` adds

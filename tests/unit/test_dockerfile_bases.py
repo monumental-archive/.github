@@ -16,16 +16,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import dockerfile_bases, findings, from_digests, launcher
-from tests import support
+from tests.support import shared as support
+from tests.support.dockerfile_bases import HINT, PINNED, TASK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-TASK = "lint:from-digests"
-PINNED = "rust:1.97-slim@sha256:" + "a" * 64
 BASE = "debian:trixie-slim@sha256:" + "b" * 64
-HINT = "  pin as image:tag@sha256:… — Renovate rolls tag and digest together"
 
 
 @pytest.fixture

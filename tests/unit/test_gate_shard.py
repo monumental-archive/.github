@@ -27,11 +27,12 @@ from belt import (
     shard_times,
 )
 from belt.tracked import tracked
+from tests.support.gate_shard import legs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 
 COSTS = gate_shard.Costs(
@@ -71,16 +72,6 @@ run = "python3 -I . measured pnpm exec vitest run"
 [tasks."test:rs"]
 run = "python3 -I . measured cargo test --workspace"
 """
-
-
-def legs(rows: list[dict[str, object]]) -> list[tuple[object, ...]]:
-    """Read the plan's rows as (leg, task, shard, of).
-
-    Returns:
-        One tuple per runner.
-
-    """
-    return [(r["leg"], r["task"], r["shard"], r["of"]) for r in rows]
 
 
 LINT_ROWS: list[tuple[object, ...]] = [("lint", "ci:lint", i, 4) for i in range(1, 5)]

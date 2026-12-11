@@ -36,8 +36,8 @@ import pytest
 
 from belt import decoded, identity, launcher
 from belt import security_config as sc
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

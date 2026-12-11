@@ -13,7 +13,7 @@ import pytest
 
 from belt import findings
 from belt.release import package_crates
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

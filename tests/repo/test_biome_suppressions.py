@@ -18,7 +18,7 @@ from belt import biome_suppressions as bsup
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 # The task that runs the helper.
 TASK = "lint:biome"

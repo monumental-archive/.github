@@ -15,9 +15,9 @@ from typing import TYPE_CHECKING
 
 from belt import launcher
 from belt.testing import property_runner
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE
+from tests.support import shared as support
+from tests.support.launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE
 
 if TYPE_CHECKING:
     from pathlib import Path

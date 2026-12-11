@@ -24,7 +24,7 @@ import pytest
 from belt.tree import MISE, RELEASE, ROOT
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 PGRX = RELEASE / "pgrx"
 

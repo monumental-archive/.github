@@ -25,7 +25,7 @@ import pytest
 
 from belt import audit_drafts, findings, launcher
 from belt.release import forge
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

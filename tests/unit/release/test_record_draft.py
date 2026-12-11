@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 COMMAND = "record-draft"
 RUN = "https://example/run/1"

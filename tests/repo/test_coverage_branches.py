@@ -27,9 +27,9 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import gate_cache_key
-from tests import support
 from tests.repo import support as repo_support
-from tests.unit.test_coverage_branches import BRANCH, MAIN, SKIP, TASK
+from tests.support import shared as support
+from tests.support.coverage_branches import BRANCH, MAIN, SKIP, TASK
 
 CANON = repo_support.CANON
 BELT = CANON / "mise"

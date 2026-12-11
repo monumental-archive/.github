@@ -40,7 +40,7 @@ import pytest
 from belt import findings, launcher, sql_lint
 from belt.rust_task import NO_CARGO
 from belt.tree import MISE
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

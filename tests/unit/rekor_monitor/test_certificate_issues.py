@@ -30,7 +30,7 @@ from belt import decoded, findings, launcher
 from belt.rekor_monitor import certificate_issues
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 COMMAND = "certificate-issues"
 

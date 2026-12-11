@@ -20,8 +20,8 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from tests import support
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 HERE = repo_support.MISE
 CANON = HERE.parent

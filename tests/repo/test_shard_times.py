@@ -19,7 +19,7 @@ import pytest
 from belt import decoded
 from belt.tree import ROOT
 from tests.repo import support as repo_support
-from tests.unit.test_shard_times import recorded
+from tests.support.shard_times import recorded
 
 if TYPE_CHECKING:
     from pathlib import Path

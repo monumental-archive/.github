@@ -10,7 +10,7 @@ no rsync is one line naming the task, and 127 (belt/tool_run.py `run`).
 from typing import TYPE_CHECKING
 
 from belt import tracked_copy
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

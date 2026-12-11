@@ -20,7 +20,7 @@ import pytest
 
 from belt import findings, launcher, pytest_env, python_properties
 from belt.tree import ROOT
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

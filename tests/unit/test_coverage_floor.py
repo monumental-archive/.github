@@ -30,24 +30,18 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import findings, launcher
-from tests import support
+from tests.support import shared as support
+from tests.support.coverage_floor import (
+    NO_OWNER,
+    REMEDY,
+    leg_names,
+    owned_record,
+    planted,
+    record,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-
-def leg_names(text: str) -> list[str]:
-    """Name each leg a file states a line for, in order.
-
-    Returns:
-        Each line's first word, outside a comment.
-
-    """
-    return [
-        line.split()[0]
-        for line in text.splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
 
 
 def floors(value: dict[str, cf.Held]) -> dict[str, cf.Held]:
@@ -58,54 +52,6 @@ def floors(value: dict[str, cf.Held]) -> dict[str, cf.Held]:
 
     """
     return value
-
-
-def planted(
-    name: str,
-    floor: str,
-    measured: str | None = None,
-    reset: str | None = None,
-) -> str:
-    """Build one leg's section: its record and its line.
-
-    Returns:
-        `# <leg> measured: <m>` (or `# <leg> reset: <why>`) and
-        `<leg> <floor>`.
-
-    """
-    stated = f"reset: {reset}" if reset is not None else f"measured: {measured}"
-    return f"# {name} {stated}\n{name} {floor}\n"
-
-
-def record(
-    *sections: str,
-    legs: str | None = None,
-    band: str | None = "2",
-    derived: str | None = "v0.20.0",
-    extra: tuple[str, ...] = (),
-) -> str:
-    """Build a floor file with the fields a row wants stated.
-
-    `legs` defaults to every section's leg that the gate measures.
-
-    Returns:
-        The file text: the comment record, then each leg's section.
-
-    """
-    named = [
-        found
-        for section in sections
-        for found in leg_names(section)
-        if not cf.apart(found)
-    ]
-    lines = ["# Coverage floor -- DERIVED STATE, not a number to edit (#652).", "#"]
-    if band is not None:
-        lines.append(f"# band: {band}")
-    if derived is not None:
-        lines.append(f"# derived: {derived}")
-    lines.append(f"# legs: {' '.join(named) if legs is None else legs}")
-    lines.extend(extra)
-    return "\n".join(lines) + "\n" + "".join(sections)
 
 
 # The rows' usual leg: measured 85.4, so its floor is 83.4.
@@ -1267,10 +1213,6 @@ def test_the_line_rises(capfd: pytest.CaptureFixture[str]) -> None:
     assert held("78.0", "80.0") == parsed.floors["rust-branches"]
 
 
-REMEDY = (
-    "  {needs}; or record the leg's removal on purpose:"
-    " `# dropped: {leg} <reason>` in .coverage-floor\n"
-)
 TS_NEEDS = (
     "the typescript leg needs a root package.json whose lockfile pins "
     "vitest and a coverage provider, and a `test` task that runs vitest"
@@ -1387,18 +1329,7 @@ def test_legs_refuses_a_file_off_its_record(capfd: pytest.CaptureFixture[str]) -
         assert said(lambda: cf.gate_legs(tree.path), capfd) == refused
 
 
-def owned_record(legs: str) -> str:
-    """Build a floor that records `legs`, each measured 92.0 and held at 90.
-
-    Returns:
-        The file text.
-
-    """
-    return record(*(planted(name, "90", "92.0") for name in legs.split()))
-
-
 PGRX15 = frozenset({"pgrx:15"})
-NO_OWNER = REMEDY.replace("{needs}", "restore what the leg measures")
 
 
 # A record whose pgrx-pg14 leg was dropped with its major.
