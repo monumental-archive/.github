@@ -1453,7 +1453,7 @@ dir = "{{cwd}}"
 #   node src/main.ts
 #   biome lint --write src   (the rule at its default, on the .js form)
 #
-# tests/test_import_extensions.py keeps the fixture: the `.ts` form clean
+# tests/repo/test_import_extensions.py keeps the fixture: the `.ts` form clean
 # in lint:biome and lint:types, the `.js` form red in lint:biome by the
 # rule's name. A repository that emits JavaScript with tsc does so from
 # its own build config with `rewriteRelativeImportExtensions`.

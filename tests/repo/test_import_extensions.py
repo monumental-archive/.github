@@ -20,17 +20,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from tests import support
 
-pytestmark = pytest.mark.belt_child
-
-# The imports the row plants without their extension, one finding each.
-PLANTED_IMPORTS = 2
-
 BELT = support.MISE
-SCAFFOLD = BELT.parent / "scaffold"
+SCAFFOLD = support.CANON / "scaffold"
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -152,6 +145,6 @@ def test_lint_biome_names_the_rule(env: support.Env) -> None:
         done = run(tree, "lint:biome", env=env)
     out = STYLE.sub("", done.stdout + done.stderr)
     assert done.returncode != 0, out
-    assert out.count("lint/correctness/useImportExtensions") == PLANTED_IMPORTS, out
+    assert out.count("lint/correctness/useImportExtensions") == 2, out
     assert "Safe fix: Add import extension .ts." in out
     assert "Safe fix: Add import extension .mts." in out

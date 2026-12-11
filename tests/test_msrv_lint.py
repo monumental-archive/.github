@@ -263,7 +263,7 @@ class Planted:
 
         `roots` is what rust_workspaces.resolved answers, None for a tree
         it refused: the root manifest alone unless a row says otherwise
-        (tests/test_msrv_roots.py runs the real one).
+        (tests/unit/test_msrv_roots.py runs the real one).
         """
         monkeypatch.chdir(self.tree)
         for name in list(os.environ):

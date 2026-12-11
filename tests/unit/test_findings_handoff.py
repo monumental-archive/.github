@@ -17,6 +17,8 @@ nothing unless the workflow hands it on, so in every workflow whose
 
 The set is computed from the files, never listed. A planted workflow
 missing either half is red by message, naming the workflow and the job.
+The canon's own workflows are held to it in
+tests/repo/test_findings_handoff.py.
 """
 
 from __future__ import annotations
@@ -25,9 +27,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, workflow_yaml
-from tests import support
 
-CANON = support.CANON
 WORKFLOWS = Path(".github") / "workflows"
 HELPER = ".github/actions/standing-issue"
 UPLOAD = "actions/upload-artifact@"
@@ -232,21 +232,6 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
 {report}"""
-
-
-# The canon's own workflows.
-def test_every_job_hands_its_findings_on() -> None:
-    """Every job uploads as its last step; every report reads them."""
-    assert problems(CANON) == []
-
-
-def test_the_set_is_the_reporting_workflows() -> None:
-    """The computation reaches a direct workflow, a callee and a stub."""
-    names = {p.name for p in population(CANON)}
-    assert "slsa.yml" in names
-    assert "repo-mutants.yml" in names
-    assert "self-records.yml" in names
-    assert "gate.yml" not in names
 
 
 # A planted reporting workflow, red by message.

@@ -7,8 +7,10 @@ checkout is the case it is for, so each row nests a tree two levels
 inside a scratch directory whose `mise.toml` defines a task the tree
 does not, and asks the real mise which tasks it sees in the tree.
 
-The canon's own file and the scaffold's stub are both rows: every
-repository copies the stub, and the canon is a repository. Neither the
+The row here plants no file: the defect the file fixes. The canon's
+own file and the scaffold's stub are tests/repo/test_miserc.py's rows:
+every repository copies the stub, and the canon is a repository.
+Neither the
 environment nor a hook supplies a ceiling here: `MISE_CEILING_PATHS`
 is not on the suite's allow-list (support.INHERITED), so the row's mise
 has none but the file's.
@@ -20,15 +22,13 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
-import pytest
-
 from belt import decoded
-from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
+    from tests import support
+
 MISERC = ".miserc.toml"
 
 
@@ -95,17 +95,6 @@ def nested(tmp_path: Path, miserc: Path | None) -> Path:
     if miserc is not None:
         shutil.copyfile(miserc, tree / MISERC)
     return tree
-
-
-@pytest.mark.parametrize(
-    "miserc", [CANON / MISERC, CANON / "scaffold" / MISERC], ids=["canon", "scaffold"]
-)
-def test_a_nested_tree_loads_nothing_above_it(
-    miserc: Path, tmp_path: Path, env: support.Env
-) -> None:
-    """With the file, the tree lists its own task and not the parent's."""
-    tree = nested(tmp_path, miserc)
-    assert listed(tree, tmp_path, env) == {"own"}
 
 
 def test_without_the_file_the_parent_leaks_in(tmp_path: Path, env: support.Env) -> None:

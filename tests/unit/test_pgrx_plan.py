@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, pgrx_plan, tracked
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -101,7 +100,7 @@ class Planted:
         monkeypatch.chdir(self.tree)
 
 
-@fixture
+@pytest.fixture
 def planted(tmp_path: Path) -> Planted:
     """Give each row its own Planted.
 

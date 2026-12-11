@@ -1231,7 +1231,7 @@ jobs:
         # passes when it succeeded, or was skipped where its third field
         # says a skip is not a failure; the pgrx legs may be skipped only
         # when none were planned.
-        # Every branch is a row in tests/test_gate_verdict.py (#1386).
+        # Every branch is a row in tests/repo/test_gate_verdict.py (#1386).
         run: |
           set -euo pipefail
           status=0

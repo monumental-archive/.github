@@ -13,7 +13,7 @@ leaves at 0, and the fix's status when biome writes no summary (#2496).
 
 The generator's own rows are tests/test_biome_config.py's; the task end
 to end, through mise, is tests/repo/test_biome_suppressions.py's and
-tests/test_import_extensions.py's.
+tests/repo/test_import_extensions.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
