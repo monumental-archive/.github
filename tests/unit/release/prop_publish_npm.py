@@ -14,11 +14,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.release import publish_npm as publish
-from belt.testing.typed_hypothesis import given
 
 PART = st.integers(0, 10**6)
 TRIPLE = st.tuples(PART, PART, PART)

@@ -17,14 +17,16 @@ PATH that record what they were given.
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt.testing.typed_pytest import fixture
-from tests import support
+import pytest
 
-HERE = support.RELEASE
-CANON = HERE.parent
-PGRX = (CANON / "release" / "pgrx").resolve()
-WRITERS = (CANON / "mise").resolve()
+from belt.tree import MISE, RELEASE, ROOT
+
+if TYPE_CHECKING:
+    from tests import support
+
+PGRX = RELEASE / "pgrx"
 
 # A stub that appends its argv, one argument per line and a blank line
 # after, to $STUB_LOG, reads and drops its stdin, and exits 0.
@@ -98,7 +100,7 @@ class Script:
         return [block.split("\n") for block in text.split("\n\n") if block.strip()]
 
 
-@fixture
+@pytest.fixture
 def script_state(tmp_path: Path, env: support.Env) -> Script:
     """Give each row its own Script.
 
@@ -123,7 +125,7 @@ class TagVersion(Script):
             (self.work / "Cargo.toml").write_text(workspace)
 
 
-@fixture
+@pytest.fixture
 def tag_version(tmp_path: Path, env: support.Env) -> TagVersion:
     """Give each row its own TagVersion.
 
@@ -195,7 +197,7 @@ class Containers(Script):
         return self.run_script(
             PGRX / "upgrade-previous.sh",
             ORG_PYTHON=self.fetcher(prev),
-            ORG_CANON_DIR=str(support.CANON),
+            ORG_CANON_DIR=str(ROOT),
             GITHUB_REPOSITORY="o/r",
             UNTRUSTED_VERSION="1.1.0",
             UNTRUSTED_CRATE_DIR="crates/edtf-pg",
@@ -205,7 +207,7 @@ class Containers(Script):
         )
 
 
-@fixture
+@pytest.fixture
 def containers(tmp_path: Path, env: support.Env) -> Containers:
     """Give each row its own Containers.
 
@@ -219,9 +221,9 @@ def containers(tmp_path: Path, env: support.Env) -> Containers:
 def mounts(argv: list[str]) -> None:
     """Hold one docker run to the canon's mounts and the writer's name."""
     assert f"{PGRX}:/pgrx:ro" in argv
-    assert f"{WRITERS}/findings.sh:/opt/org/findings.sh:ro" in argv
-    assert f"{WRITERS}/workflow-command.sh:/opt/org/workflow-command.sh:ro" in argv
-    assert f"{WRITERS}/tracked.sh:/opt/org/tracked.sh:ro" in argv
+    assert f"{MISE}/findings.sh:/opt/org/findings.sh:ro" in argv
+    assert f"{MISE}/workflow-command.sh:/opt/org/workflow-command.sh:ro" in argv
+    assert f"{MISE}/tracked.sh:/opt/org/tracked.sh:ro" in argv
     assert "ORG_FINDINGS_WRITER=/opt/org/findings.sh" in argv
 
 

@@ -22,10 +22,8 @@ WHAT RUNS. The Package step's helper, belt/release/package_crates.py
 bodies of `Compute the subject manifest` and `Emit the inventory
 plan`, cut out of `.github/workflows/build-rust-crate.yml` as shipped,
 in order, the two bodies under `bash -c`, with a stub `cargo` first on
-PATH. One row starts the helper as the job does instead, through a
-`.org-canon` link to this tree exactly as the canon action lays it
-out: the script contract (it starts, and exits with cargo's own
-status and message).
+PATH. The helper's rows that read no workflow, its help and a failing
+`cargo metadata`, are tests/unit/release/test_package_crates.py's.
 `sha256sum`, `sed` and `jq` are the real ones; GITHUB_OUTPUT is a real
 file the hash step writes and the test reads back. One row holds the
 shipped Package step to the helper call, so what runs here is what the
@@ -62,9 +60,8 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, findings, workflow_yaml
+from belt import decoded, workflow_yaml
 from belt.release import package_crates
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 CANON = support.CANON
@@ -115,7 +112,7 @@ done
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -289,7 +286,7 @@ class Package(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def package(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -391,26 +388,6 @@ def test_the_shipped_step_calls_the_helper() -> None:
     assert step_body("Package") == (
         f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" {COMMAND}'
     )
-
-
-def test_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help prints the command's usage and what it runs.
-
-    sys.argv holds no --help, so only the argv given asks for it.
-    """
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as exited:
-        package_crates.main(["--help"])
-    assert exited.value.code == 0
-    assert capfd.readouterr().out.splitlines()[:3] == [
-        "usage: belt package-crates [-h]",
-        "",
-        "Run the Package step",
-    ]
 
 
 # One row per branch of the Package step (#1273).
@@ -632,24 +609,3 @@ def test_metadata_not_cargo_s_shape_fails_by_field(
         "::error::package-crates: cargo metadata's workspace_members is not a list\n"
     )
     assert not run.outputs
-
-
-def test_a_failing_cargo_metadata_fails_with_its_status(
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Cargo's own status and message, and no member set."""
-    stub = tmp_path / "cargo"
-    stub.write_text(
-        "#!/usr/bin/env bash\necho 'error: lock file needs updating' >&2\nexit 101\n"
-    )
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    with pytest.raises(findings.RefusedError) as failed:
-        package_crates.published()
-    assert (str(failed.value), failed.value.status) == (
-        f"{support.METADATA} exited {support.CARGO_FAILED}",
-        support.CARGO_FAILED,
-    )
-    assert capfd.readouterr() == ("", "error: lock file needs updating\n")

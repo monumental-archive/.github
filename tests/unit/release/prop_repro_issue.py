@@ -18,11 +18,10 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import dataclasses
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.release import repro_issue as repro
-from belt.testing.typed_hypothesis import given
 
 TAG = st.from_regex(
     r"v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(-[a-z0-9.]{1,6})?", fullmatch=True

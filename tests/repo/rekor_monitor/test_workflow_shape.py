@@ -22,7 +22,6 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 WORKFLOW = support.CANON / ".github" / "workflows" / "rekor-monitor.yml"
@@ -329,7 +328,7 @@ class Shape:
         self.text = WORKFLOW.read_text()
 
 
-@fixture
+@pytest.fixture
 def shape() -> Shape:
     """Give each row its own Shape.
 

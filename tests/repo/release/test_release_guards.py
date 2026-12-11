@@ -33,13 +33,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
 
-from belt.testing.typed_pytest import fixture
+import pytest
+
 from tests import support
-
-if TYPE_CHECKING:
-    import pytest
 
 CANON = support.CANON
 
@@ -183,7 +180,7 @@ class InventoryStepWiring:
         return result, argv, root
 
 
-@fixture
+@pytest.fixture
 def inventory_step_wiring(tmp_path: Path, env: support.Env) -> InventoryStepWiring:
     """Give each row its own InventoryStepWiring.
 

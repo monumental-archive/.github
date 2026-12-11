@@ -14,6 +14,9 @@ shared library built here, so they need `cc`, `readelf`, `objcopy` and
 `strip` (GNU, ELF). Where those are absent (a Mac) the rows are skipped
 by name; on the gate's runner a missing tool is a failure, never a skip
 that reads like a pass (#364).
+
+The law that no tracked script finds a predecessor as "latest" reads
+the canon's tree, and is tests/repo/release/test_pgrx_build.py's.
 """
 
 import json
@@ -29,18 +32,17 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from belt.release.pgrx import previous_release
-from belt.testing.typed_pytest import fixture
+from belt.tree import RELEASE
 from tests import support
 
-CANON = support.CANON
-PGRX = CANON / "release" / "pgrx"
+PGRX = RELEASE / "pgrx"
 BASH = support.tool("bash")
 ON_RUNNER = os.environ.get("GITHUB_ACTIONS") == "true"
 # What a helper's call answered: its status, stdout and stderr.
 type Done = tuple[int, str, str]
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -152,7 +154,7 @@ class FloorBlock:
         )
 
 
-@fixture
+@pytest.fixture
 def floor_block(tmp_path: Path, env: support.Env) -> FloorBlock:
     """Give each row its own FloorBlock.
 
@@ -279,7 +281,7 @@ esac
 """
 
 JQ = support.optional_tool("jq")
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
 DEMO_CELL = "demo_ext-1.1.0-pg18-linux-arm64.tar.gz"
 
 
@@ -365,7 +367,7 @@ class PreviousRelease:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
 
-@fixture
+@pytest.fixture
 def previous_release_state(tmp_path: Path, env: support.Env) -> PreviousRelease:
     """Give each row its own PreviousRelease.
 
@@ -530,7 +532,7 @@ class PreviousTarball(PreviousRelease):
         return tarball
 
 
-@fixture
+@pytest.fixture
 def previous_tarball(tmp_path: Path, env: support.Env) -> PreviousTarball:
     """Give each row its own PreviousTarball.
 
@@ -640,7 +642,7 @@ class OnePredecessor(PreviousRelease):
         self.graph(*names, *extra)
 
 
-@fixture
+@pytest.fixture
 def one_predecessor(tmp_path: Path, env: support.Env) -> OnePredecessor:
     """Give each row its own OnePredecessor.
 
@@ -751,7 +753,7 @@ class OlderLine(PreviousRelease):
         self.graph("demo_ext--1.2.3--1.2.4.sql", "demo_ext--1.2.4--1.3.0.sql")
 
 
-@fixture
+@pytest.fixture
 def older_line(tmp_path: Path, env: support.Env) -> OlderLine:
     """Give each row its own OlderLine.
 
@@ -796,34 +798,6 @@ def test_the_guard_owes_no_downgrade_path(
     out = capfd.readouterr().out
     assert status == 0, out
     assert out == "::notice::upgrade path 1.2.4 -> 1.2.5 present\n"
-
-
-# No tracked file under release/ finds a predecessor as "latest" (#1592).
-#
-# `gh release view` with no tag answers GitHub's latest release, which
-# is the forge's opinion of newest and not what an installation can be
-# sitting on. The predecessor is previous_release.py's to answer.
-NOT_A_PREDECESSOR = ("belt/release/repro_resolve.py",)
-UNTAGGED = re.compile(r"""\brelease["',\s]*view["',]*\s+["']?--""")
-
-
-def test_no_untagged_release_view() -> None:
-    """Every `gh release view` in release/ names the release it reads."""
-    root = CANON
-    tracked = support.tracked(root, "release")
-    found = []
-    for path in tracked:
-        name = Path(path).name
-        if "/testdata/" in path or name.startswith(("test_", "prop_")):
-            continue
-        if path in NOT_A_PREDECESSOR:
-            continue
-        text = (root / path).read_text(errors="replace")
-        found += [
-            f"{path}:{text.count(chr(10), 0, hit.start()) + 1}"
-            for hit in UNTAGGED.finditer(text)
-        ]
-    assert strings() == found
 
 
 # --------------------------------------------------------------------
@@ -893,7 +867,7 @@ class ContainerScripts:
         return self.calls.read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def container_scripts(tmp_path: Path, env: support.Env) -> ContainerScripts:
     """Give each row its own ContainerScripts.
 
@@ -1022,8 +996,7 @@ def elf_tools_present() -> bool:
 
     """
     if MISSING and ON_RUNNER:
-        msg = f"the gate's runner lacks {', '.join(MISSING)}"
-        raise AssertionError(msg)
+        raise AssertionError(f"the gate's runner lacks {', '.join(MISSING)}")
     if MISSING:
         return False
     probe = subprocess.run(["readelf", "--version"], capture_output=True)
@@ -1146,7 +1119,7 @@ class DebugSplit:
         )
 
 
-@fixture
+@pytest.fixture
 def debug_split(tmp_path: Path, env: support.Env) -> DebugSplit:
     """Give each row its own DebugSplit.
 
@@ -1256,7 +1229,7 @@ class GlibcFloor:
         )
 
 
-@fixture
+@pytest.fixture
 def glibc_floor(tmp_path: Path, env: support.Env) -> GlibcFloor:
     """Give each row its own GlibcFloor.
 

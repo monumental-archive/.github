@@ -50,8 +50,8 @@ import pytest
 
 from belt import workflow_yaml
 from tests import support
-from tests.release import test_job_installs as job_installs
-from tests.release.test_job_installs import Job, Step, field, inputs, parsed, table
+from tests.repo.release import test_job_installs as job_installs
+from tests.repo.release.test_job_installs import Job, Step, field, inputs, parsed, table
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -644,8 +644,11 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
         name = f"{where}: {job_id}"
         installs = [i for i, s in enumerate(steps) if s in job_installs.mise_steps(job)]
         named = [(i, s) for i, s in enumerate(steps) if field(s, "id") == "rustc"]
-        if not named or 'ORG_CANON_DIR:?}" gate-cache-key cargo' not in field(
-            named[0][1], "run"
+        if not named or not any(
+            after.split()[:1] == ["cargo"]
+            for after in job_installs.started(
+                field(named[0][1], "run"), "gate-cache-key"
+            )
         ):
             out.append(f"{name}: no `belt gate-cache-key cargo` step with id rustc")
             continue

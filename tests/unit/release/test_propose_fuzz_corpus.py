@@ -29,7 +29,6 @@ import pytest
 from belt import decoded
 from belt.release import forge as release_forge
 from belt.release import propose_fuzz_corpus
-from belt.testing.typed_pytest import fixture
 from tests import support
 from tests.release import stub_forge
 
@@ -91,7 +90,7 @@ class Forge(stub_forge.Forge):
         self.env["SUMMARIES"] = str(self.summaries)
 
 
-@fixture
+@pytest.fixture
 def forge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -534,7 +533,7 @@ class Runners(Forge):
         shutil.copy(summary, self.summaries / summary.name)
 
 
-@fixture
+@pytest.fixture
 def runners(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

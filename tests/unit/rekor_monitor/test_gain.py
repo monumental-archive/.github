@@ -7,9 +7,10 @@ outcome appends one finding to ORG_FINDINGS, read back by the belt's
 strict reader over `json.loads`; a green one appends nothing.
 
 The checkpoints are stele v0.24.0's own files, captured from
-ctfe.sigstore.dev/2022 on 2026-11-17 (testdata/SOURCE.md): one at the
-head it verified, one 25,905 entries behind it. A row that needs another
-position edits `next` or `treeHead.treeSize` of a copy in code. The legs'
+ctfe.sigstore.dev/2022 on 2026-11-17
+(tests/rekor_monitor/testdata/SOURCE.md): one at the head it verified,
+one 25,905 entries behind it. A row that needs another position edits
+`next` or `treeHead.treeSize` of a copy in code. The legs'
 reports are the budget run's own, its `stopped` fact edited per row.
 """
 
@@ -26,14 +27,13 @@ import pytest
 
 from belt import decoded
 from belt.rekor_monitor import gain
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from tests import support
 
 COMMAND = "gain"
 
-DATA = Path(__file__).resolve().parent / "testdata"
+DATA = Path(__file__).resolve().parents[2] / "rekor_monitor" / "testdata"
 
 MESSAGE = "the signer-identity watch is behind"
 NEXT = "Checkpoint next index (everything before it is judged): "
@@ -214,7 +214,7 @@ class Rows:
         ]
 
 
-@fixture
+@pytest.fixture
 def rows_state(tmp_path: Path, env: support.Env) -> Rows:
     """Give each row its own Rows.
 

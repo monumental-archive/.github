@@ -22,15 +22,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt.release import repro_issue
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-# `gh issue create --repo <repo> --title <title> --body <body>`.
-CREATE_ARGS = 8
 # The status the stub `gh` fails with, when a row sets GH_STATUS.
 GH_FAILED = 3
 
@@ -120,11 +117,12 @@ class FileAnIssue:
         assert args[:4] == create
         assert args[4] == "--title"
         assert args[6] == "--body"
-        assert len(args) == CREATE_ARGS, args
+        # `gh issue create --repo <repo> --title <title> --body <body>`.
+        assert len(args) == 8, args
         return args[5], args[7]
 
 
-@fixture
+@pytest.fixture
 def file_an_issue(tmp_path: Path, env: support.Env) -> FileAnIssue:
     """Give each row its own FileAnIssue.
 

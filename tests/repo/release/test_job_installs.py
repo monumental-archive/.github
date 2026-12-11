@@ -31,7 +31,6 @@ that keeps everything. The coverage upload installs nothing at all
 GATE_NONE holds it to measuring nothing.
 """
 
-import ast
 import copy
 import re
 import shlex
@@ -42,7 +41,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, python_runs, typed_std, workflow_yaml
+from belt import decoded, typed_std, workflow_yaml
 from belt.python_runs import python_code
 from belt.release import caller_pins
 from tests import support
@@ -282,8 +281,7 @@ def scalar(value: object, where: str) -> str:
         return "true" if value else "false"
     if isinstance(value, (str, int, float)):
         return str(value)
-    msg = f"{where} is not a scalar"
-    raise decoded.UndecodableError(msg)
+    raise decoded.UndecodableError(f"{where} is not a scalar")
 
 
 def field(mapping: dict[str, object], key: str) -> str:
@@ -294,6 +292,21 @@ def field(mapping: dict[str, object], key: str) -> str:
 
     """
     return scalar(mapping.get(key), key)
+
+
+def started(run: str, command: str) -> list[str]:
+    """Read what follows each start of a belt command, by the launch line.
+
+    Returns:
+        For each start of `command` in `run`, the text after its name to
+        the end of `run`.
+
+    """
+    return [
+        run[launch.end() :]
+        for launch in support.LAUNCHED.finditer(run)
+        if launch.group(1) == command
+    ]
 
 
 def table(mapping: dict[str, object], key: str) -> dict[str, str]:
@@ -410,7 +423,8 @@ def tool_cache_restored(job: Job) -> bool:
 
     The gate's jobs install with `cache: false` because `actions/cache`
     steps either side restore and save the tool cache instead: cached, so
-    not a release install, and held by tests/release/test_gate_caches.py.
+    not a release install, and held by
+    tests/repo/release/test_gate_caches.py.
 
     Returns:
         True when an `actions/cache/restore` step restores the mise dir.
@@ -438,8 +452,7 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
     (step,) = mise_steps(job)
     args = inputs(step).get("install_args", "")
     if not args:
-        msg = "the job's mise-action step names no install_args"
-        raise ValueError(msg)
+        raise ValueError("the job's mise-action step names no install_args")
     keys = re.sub(r"\$\{\{.*?\}\}", " ", args).split()
     ref = re.search(r"steps\.([\w-]+)\.outputs\.install", args)
     needed: list[str] = []
@@ -448,11 +461,7 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
         (pins,) = [
             s for s in workflow_yaml.steps(job) if field(s, "id") == ref.group(1)
         ]
-        call = (
-            field(pins, "run")
-            .replace("\\\n", " ")
-            .split('ORG_CANON_DIR:?}" caller-pins', 1)[1]
-        )
+        call = started(field(pins, "run").replace("\\\n", " "), "caller-pins")[0]
         words = shlex.split(call.split(">", 1)[0])
         it = iter(words[1:])
         for word in it:
@@ -512,8 +521,7 @@ def code(text: str, *, env: support.Env) -> str:
     )
     if parsed.returncode:
         why = parsed.stderr.decode(errors="replace").strip()
-        msg = f"shfmt cannot parse the text: {why}"
-        raise ValueError(msg)
+        raise ValueError(f"shfmt cannot parse the text: {why}")
     out = bytearray(source)
     for start, end in prose(decoded.load_json(parsed.stdout)):
         for at in range(start, end):
@@ -1448,36 +1456,8 @@ def test_a_tool_only_a_task_calls_must_be_listed(
 # A tool named in a comment, a message, a variable or a function runs
 # nothing; a subprocess argv and an import are what the tree says
 # runs. Each planted row adds a step running the helper to the attach
-# job, which installs no ruff.
-def test_an_inline_suppression_is_not_a_call() -> None:
-    """Measured on #1490: `# ruff: ignore[...]` after the code."""
-    helper = (
-        "import subprocess\n"
-        'subprocess.run(["git", "status"], check=True)'
-        "  # ruff: ignore[start-process-with-partial-path]\n"
-    )
-    expected: set[str] = {"git", "subprocess"}
-    assert expected == python_code(helper).commands
-
-
-def test_a_hash_inside_a_string_is_code() -> None:
-    """A `#` in a string literal is not a comment; the argv stays whole."""
-    line = 'subprocess.run(["sh", "-c", "echo # not a comment"])  # a comment'
-    runs = python_code(f"import subprocess\n{line}\n")
-    run: set[str] = {"sh", "subprocess"}
-    argv: list[str] = ["sh", "-c", "echo # not a comment"]
-    assert run == runs.commands
-    assert argv == runs.tasks
-
-
-def test_an_unreadable_helper_fails_by_name() -> None:
-    """Never "calls nothing" for a helper the parser cannot read."""
-    with pytest.raises(
-        ValueError, match=r"^release/broken\.py: the parser cannot read it \("
-    ):
-        python_code('import subprocess\nx = """unterminated\n', "release/broken.py")
-
-
+# job, which installs no ruff; the reader's own rows are
+# tests/unit/release/test_job_installs.py's.
 def test_a_tool_in_a_string_is_not_a_call(
     canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1894,33 +1874,6 @@ def test_a_tool_headed_list_is_a_call_wherever_it_stands(
     )
 
 
-def test_every_import_form_is_read() -> None:
-    """An aliased module and an imported function, all four calls."""
-    helper = (
-        "import subprocess as sp\n"
-        "from subprocess import Popen as Spawn, check_call\n"
-        'sp.run(["one"])\nsp.check_output(("two", "x"))\n'
-        'check_call(args=["three"])\nSpawn("four x")\n'
-    )
-    expected: set[str] = {"one", "two", "three", "four"}
-    assert expected == python_runs.calls(ast.parse(helper))
-
-
-@pytest.mark.parametrize(
-    ("helper", "expected"),
-    [
-        ('X = ["cargo", "llvm-cov", "report"]\n', {"cargo", "cargo-llvm-cov"}),
-        ('X = ("cargo", "--locked")\n', {"cargo"}),
-        ('X = ["cargo", "Two words"]\n', {"cargo"}),
-        ('X = ["git", "status"]\n', {"git"}),
-    ],
-    ids=["plugin", "a flag", "prose", "not cargo"],
-)
-def test_a_cargo_subcommand_is_its_plugin(helper: str, expected: set[str]) -> None:
-    """`["cargo", "llvm-cov", …]` calls cargo-llvm-cov, as shell's form does."""
-    assert expected == python_runs.calls(ast.parse(helper))
-
-
 # belt/release/caller_pins.py is the canon's one reader of a caller's pins.
 def test_no_other_reader_in_release_or_the_workflows() -> None:
     """Every script under release/ and every workflow, read whole."""
@@ -2253,23 +2206,8 @@ ORG_FLAG = re.compile(r"(?<![\w-])--org\b")
 # A commented block header hides no body from these laws (#1837).
 #
 # Each header form is read by workflow_yaml, whose own rows hold them;
-# these hold a commented header of their own and a start beneath one.
-def test_a_commented_header_is_read(tmp_path: Path) -> None:
-    """A `run: | # zizmor: ...` step is read whole."""
-    path = tmp_path / "action.yml"
-    path.write_text(
-        "name: x\nruns:\n  using: composite\n  steps:\n"
-        "    - name: Install\n      shell: bash\n"
-        "      run: | # zizmor: ignore[github-env]\n"
-        "        set -euo pipefail\n"
-        "        echo ok\n"
-    )
-    runs = decoded.as_object(workflow_yaml.document(path)["runs"], "runs")
-    found = [s for s in workflow_yaml.steps(runs) if field(s, "name") == "Install"]
-    assert len(found) == 1
-    assert field(found[0], "run") == "set -euo pipefail\necho ok\n"
-
-
+# this holds a start beneath one, and
+# tests/unit/release/test_job_installs.py a commented header of its own.
 def test_a_start_under_a_commented_header_is_named(env: support.Env) -> None:
     """Planted: a helper started in a commented-header body is red."""
     text = (

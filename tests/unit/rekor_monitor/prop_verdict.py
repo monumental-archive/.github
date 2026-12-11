@@ -26,11 +26,10 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 from typing import TypedDict
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.rekor_monitor import verdict
-from belt.testing.typed_hypothesis import given
 
 # Past the JSON parser's depth: a RecursionError, not a ValueError.
 DEEP = b"[" * 100_000

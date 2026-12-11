@@ -2,12 +2,12 @@
 
 Each row calls the command's `main` in this process with the leg's last
 step's arguments (#1673, #1699): mutation, coverage and the type checker
-see the call. Each asserts the colour
-and the message. The reports are stele v0.24.0's own
-(testdata/SOURCE.md): a run that judged to the head (PASS, exit 0) and a
-run whose budget ended before its first chunk was done (CANNOT_JUDGE,
-exit 4, nothing judged). A row that needs a shape no live run produced
-edits a copy in code and says which field.
+see the call. Each asserts the colour and the message. The reports
+are stele v0.24.0's own (tests/rekor_monitor/testdata/SOURCE.md): a
+run that judged to the head (PASS, exit 0) and a run whose budget
+ended before its first chunk was done (CANNOT_JUDGE, exit 4, nothing
+judged). A row that needs a shape no live run produced edits a copy in
+code and says which field.
 """
 
 from __future__ import annotations
@@ -21,14 +21,13 @@ import pytest
 
 from belt import decoded
 from belt.rekor_monitor import verdict
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from tests import support
 
 COMMAND = "verdict"
 
-DATA = Path(__file__).resolve().parent / "testdata"
+DATA = Path(__file__).resolve().parents[2] / "rekor_monitor" / "testdata"
 
 # The budget run's stopped fact, verbatim.
 STOPPED = (
@@ -119,7 +118,7 @@ class Verdict:
         return argv
 
 
-@fixture
+@pytest.fixture
 def verdict_state(tmp_path: Path, env: support.Env) -> Verdict:
     """Give each row its own Verdict.
 

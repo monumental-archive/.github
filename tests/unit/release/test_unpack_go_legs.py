@@ -12,21 +12,19 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt.release import unpack_go_legs
-from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 COMMAND = "unpack-go-legs"
 LEGS = ("tool_linux_amd64", "tool_linux_arm64")
-# argparse's status for a usage error.
-USAGE = 2
 NO_ARCHIVES = (
     "::error::unpack-go-legs: the go-binary build artifact holds no archives\n"
 )
 
 
-@fixture
+@pytest.fixture
 def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Name the command by itself and work in a scratch workspace.
 
@@ -112,7 +110,7 @@ def test_an_argument_is_a_usage_error(
     with pytest.raises(SystemExit) as stopped:
         unpack_go_legs.main(["extra"])
     out, err = capfd.readouterr()
-    assert (stopped.value.code, out) == (USAGE, "")
+    assert (stopped.value.code, out) == (support.USAGE, "")
     assert err.endswith("belt unpack-go-legs: error: unrecognized arguments: extra\n")
     assert not (work / "shipped").exists()
 

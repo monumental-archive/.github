@@ -21,11 +21,10 @@ import tempfile
 from typing import Protocol
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.release import package_crates as crates
-from belt.testing.typed_hypothesis import given
 
 MEMBER = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 # Each member's version, the verified run's crates, the unverified

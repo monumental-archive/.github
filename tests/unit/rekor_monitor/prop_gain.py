@@ -25,14 +25,10 @@ import json
 import tempfile
 from pathlib import Path
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.rekor_monitor import gain, verdict
-from belt.testing.typed_hypothesis import given
-
-# The lines gain.detail writes for any run, read or not.
-DETAIL_LINES = 5
 
 # Past the JSON parser's depth: a RecursionError, not a ValueError.
 DEEP = b"[" * 100_000
@@ -166,7 +162,8 @@ def test_never_raises(start: bytes, end: bytes, kept: str) -> None:
     if isinstance(last, str):
         assert outcome.red
     lines = gain.detail(gain.start_count(first, kept), last, outcome.why, [])
-    assert len(lines) == DETAIL_LINES
+    # The lines gain.detail writes for any run, read or not.
+    assert len(lines) == 5
 
 
 @given(POINT, POINT)

@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 import pytest
 
 from belt.release import publish_npm
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -74,7 +73,7 @@ DEBUG_LOG = f"""0 verbose cli /usr/bin/node /usr/bin/npm
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -142,7 +141,7 @@ class NpmCall(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NpmCall:
     """Lay out the publish job's stub npm and dist/, and enter it.
 
