@@ -6,8 +6,9 @@ declaration that is not well formed, every input that cannot be read
 said in one run, an allowlist arm with no row, a row not on the
 allowlist, a caller gone, a caller that no longer requests its type,
 an empty declaration, every disagreement reported together, and
-agreement. Two rows run the task's file: its guard skips a tree with
-no identity, and on a canon tree it starts the command.
+agreement; and off the canon, a tree with no identity, the skip. Each
+row ends the command as the launcher ends it: every red is a refusal
+(#2706). The task's file is tests/repo/test_signer_surface.py's.
 
 The planted tree is a git repository (the `track` fixture), because the
 command asks git whether a caller is tracked. `gh` is a stand-in first
@@ -25,15 +26,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import identity, signer_surface
-from belt.testing.typed_pytest import fixture
+from belt import findings, identity, launcher, signer_surface
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "audit:signer-surface"
-USAGE = 2  # argparse's status for a command line it refuses
 WORKFLOW = "monumental-archive/signer/.github/workflows/sign.yml"
 ENDPOINT = "repos/monumental-archive/signer/contents/.github/workflows/sign.yml"
 VEX = "https://openvex.dev/ns/v0.2.0"
@@ -60,7 +59,7 @@ ADVICE = [
 DISAGREE = f"{TASK}: the surface and its callers disagree:"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -140,12 +139,12 @@ class Planted:
                     ),
                 )),
             )
-        status = signer_surface.main([])
+        status = launcher.ended(lambda: signer_surface.main([]))
         out, err = capfd.readouterr()
         return status, err.splitlines(), out
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> Planted:
@@ -198,7 +197,7 @@ def test_an_untracked_declaration_reds(
         env=support.environment(),
         check=True,
     )
-    status = signer_surface.main([])
+    status = launcher.ended(lambda: signer_surface.main([]))
     assert (status, capfd.readouterr().err.splitlines()[0]) == (
         1,
         (
@@ -457,50 +456,45 @@ def test_a_stray_argument_is_a_usage_error(
     """The command takes no argument; argparse refuses one."""
     with pytest.raises(SystemExit) as cm:
         signer_surface.main(["x"])
-    assert cm.value.code == USAGE
+    assert cm.value.code == support.USAGE
     assert "unrecognized arguments: x" in capfd.readouterr().err
 
 
-def test_the_task_skips_a_tree_with_no_identity(
+def test_a_tree_with_no_identity_is_skipped(
     tmp_path: Path,
-    env: support.Env,
-    task_run: support.TaskRunner,
     track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Off the canon the task's guard skips clean, before the belt starts."""
+    """Off the canon the command skips clean, and reads nothing."""
     (tmp_path / "README.md").write_text("x\n")
+    (tmp_path / "security").mkdir()
+    (tmp_path / "security/identity.toml").write_text("")
     track(tmp_path)
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
+    subprocess.run(
+        ["git", "rm", "-q", "--cached", "security/identity.toml"],
         cwd=tmp_path,
-        env=env(ORG_FINDINGS="") | as_mise.env,
-        capture_output=True,
-        text=True,
+        env=support.environment(),
+        check=True,
     )
-    assert (done.returncode, done.stdout) == (
+    monkeypatch.chdir(tmp_path)
+    status = launcher.ended(lambda: signer_surface.main([]))
+    assert (status, *capfd.readouterr()) == (
         0,
         f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n",
-    ), done.stderr
-
-
-@pytest.mark.belt_child
-def test_the_task_runs_the_command(
-    planted: Planted, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """On a canon tree the task's file starts the command, which agrees."""
-    planted.track(planted.tree)
-    as_mise = task_run(TASK)
-    environ = env(ORG_PYTHON=sys.executable, ORG_FINDINGS="")
-    environ["PATH"] = f"{planted.bin}:{environ['PATH']}"
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=planted.tree,
-        env=environ | as_mise.env,
-        capture_output=True,
-        text=True,
+        "",
     )
-    assert (done.returncode, done.stdout) == (
-        0,
-        f"{TASK}: 1 declared type(s), allowlist and callers agree\n",
-    ), done.stderr
+
+
+@pytest.mark.usefixtures("planted")
+def test_a_signer_gh_cannot_read_is_a_refusal() -> None:
+    """The read itself: a refusal of no subject, status 1."""
+    with pytest.raises(findings.RefusedError) as caught:
+        signer_surface.gh_raw("o/r/.github/workflows/sign.yml")
+    refused = caught.value
+    assert (str(refused), refused.subject, refused.status, refused.detail) == (
+        "could not read the signer's sign.yml — no comparison was made",
+        "",
+        1,
+        (),
+    )

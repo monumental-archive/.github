@@ -26,13 +26,14 @@ opened), from the names the belt already keys on:
   siblings), `*.test.*` or `*.spec.*`.
 
 Each row of `LANGUAGES` names the mutation leg whose guard it mirrors,
-and tests/test_testing_adoption.py reads that guard out of the leg (the
-Python leg's `SETUP`, every other leg's `ADOPTION`), so the rule and the
-leg cannot name different files.
+and tests/repo/test_testing_adoption.py reads that guard out of the leg
+(the Python leg's `SETUP`, every other leg's `ADOPTION`), so the rule
+and the leg cannot name different files.
 
-Usage: `org_tracked | belt testing-adoption`, from the repository's root.
-Exits 0 when every shipped language is adopted (or none is shipped),
-1 with one line per missing file otherwise.
+Usage: `belt testing-adoption`, from the repository's root, which reads
+the tracked files itself. Exits 0 when every shipped language is
+adopted, and skips when none is shipped; else a refusal per missing
+file, together, status 1.
 """
 
 import argparse
@@ -40,8 +41,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from belt import findings
-from belt.tracked import stdin_paths
+from belt import findings, tracked
+from belt.skipped import skipped
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -155,10 +156,10 @@ def shipped(paths: Iterable[str]) -> list[tuple[Language, str]]:
         (language, file) pairs, in `LANGUAGES` order.
 
     """
-    tracked = list(paths)
+    listed = list(paths)
     found: list[tuple[Language, str]] = []
     for language in LANGUAGES:
-        hits = [path for path in tracked if language.ships(path)]
+        hits = [path for path in listed if language.ships(path)]
         if hits:
             found.append((language, min(hits, key=_shallowest)))
     return found
@@ -172,41 +173,42 @@ def missing_files(paths: Iterable[str]) -> list[str]:
         the floor once, naming every language that owes it.
 
     """
-    tracked = set(paths)
-    ships = shipped(tracked)
+    listed = set(paths)
+    ships = shipped(listed)
     lines = [
-        f"{NAME}: ships {language.name} ({where}) but tracks no "
+        f"ships {language.name} ({where}) but tracks no "
         f"{language.mutation} — {MUTATION_REMEDY}"
         for language, where in ships
-        if language.mutation not in tracked
+        if language.mutation not in listed
     ]
-    if ships and FLOOR not in tracked:
+    if ships and FLOOR not in listed:
         owing = ", ".join(f"{language.name} ({where})" for language, where in ships)
-        lines.append(f"{NAME}: ships {owing} but tracks no {FLOOR} — {FLOOR_REMEDY}")
+        lines.append(f"ships {owing} but tracks no {FLOOR} — {FLOOR_REMEDY}")
     return lines
 
 
 def main(argv: list[str]) -> int:
-    """Judge the tracked tree read from standard input.
+    """Judge the tracked tree.
 
     Returns:
-        0 when every shipped language is adopted, 1 when a file is missing.
+        0 when every shipped language is adopted, or none is shipped.
+
+    Raises:
+        ExceptionGroup: a `findings.RefusedError` per missing file.
 
     """
     argparse.ArgumentParser(
-        prog="belt testing-adoption",
-        description="Judge the tracked tree read from standard input",
+        prog="belt testing-adoption", description="Judge the tracked tree"
     ).parse_args(argv)
-    paths = stdin_paths()
+    paths = tracked.tracked()
     ships = shipped(paths)
     if not ships:
-        print(f"{NAME}: ships none of Rust, Go, Python, TypeScript, skipped")
-        return 0
+        return skipped("ships none of Rust, Go, Python, TypeScript")
     missing = missing_files(paths)
     if missing:
-        for line in missing:
-            findings.finding("", line.removeprefix(f"{NAME}: "))
-        return 1
+        raise ExceptionGroup(
+            "adoption files missing", [findings.RefusedError(line) for line in missing]
+        )
     names = ", ".join(language.name for language, _ in ships)
     print(f"{NAME}: ok ({names} adopted)")
     return 0

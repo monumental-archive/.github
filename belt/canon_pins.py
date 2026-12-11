@@ -2,30 +2,34 @@ r"""lint:canon-pins: every canon reference is a version Renovate can bump.
 
 Renovate is the bump mechanism (#133); a reference nothing can bump
 silently rots, the v0.16.1 failure class. The task's comment in
-mise/config.toml has the history; this is its logic (#1911). Four
-surfaces, each counted as a canon reference:
+mise/config.toml has the history; this is its logic (#1911). The
+canon is `identity.repository()` (#579), and each surface is the
+tracked files it names, vendor/ aside (#2706). Four surfaces, each
+counted as a canon reference:
 
-  YAML: each line that is not commented before its `uses:` and uses
-  `<canon>/…` carries `@<40-hex> # vX.Y.Z`;
-  lefthook configs naming `github.com/<canon>`: some line is
-  `ref: v<digit>…`, a tag, never a branch;
-  Renovate configs naming `github><canon>`: the reference carries
-  `#v<digit>…`;
-  workflows: no line that is not commented before it checks the canon
-  out (`repository: <canon>` ending the line). Canon content reaches a
-  job only through `uses: $/.github/actions/canon` (#165).
+  YAML, every `*.yml` and `*.yaml`: each line that is not commented
+  before its `uses:` and uses `<canon>/…` carries `@<40-hex> # vX.Y.Z`;
+  lefthook configs (`lefthook.yml`, `*/lefthook.yml`) naming
+  `github.com/<canon>`: some line is `ref: v<digit>…`, a tag, never a
+  branch;
+  Renovate configs (`renovate.json`, `*/renovate.json`,
+  `.github/renovate.json`) naming `github><canon>`: the reference
+  carries `#v<digit>…`;
+  workflows (belt/selections.py's): no line that is not commented
+  before it checks the canon out (`repository: <canon>` ending the
+  line). Canon content reaches a job only through
+  `uses: $/.github/actions/canon` (#165).
 
 No reference on any surface: skipped, by name. Otherwise every
 offender is named in one finding, surface by surface in the order
-above, files in the order given; else one line with the count.
+above, files in git's order; else one line with the count.
 
 Usage:
-  belt canon-pins OWNER/REPO [--yaml YAML...] [--lefthook LEFTHOOK...]
-    [--renovate RENOVATE...] [--workflows WORKFLOW...]
+  belt canon-pins
 
 Each file is read as bytes, as grep reads it; lines split on "\n"
-alone, as grep's. Exit 0 with one line, 1 with every offender named, 2 on a usage
-or read error. Stdlib only.
+alone, as grep's. Exit 0 with one line, 1 with every offender named, 2
+on a usage error or a file that cannot be read. Stdlib only.
 """
 
 from __future__ import annotations
@@ -34,8 +38,9 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
-from belt.arguments import repository
+from belt import findings, identity, selections
+from belt.skipped import skipped
+from belt.tracked import tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -43,6 +48,10 @@ EXIT_ERROR = 2
 SPACE = r"[ \t\r\f\v]"
 VERSIONED = re.compile(r"@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+")
 TAG_REF = re.compile(rf"^{SPACE}*ref:{SPACE}*v[0-9]", re.MULTILINE)
+# The tracked files each of the first three surfaces reads.
+YAML = ("*.yml", "*.yaml")
+LEFTHOOK = ("lefthook.yml", "*/lefthook.yml")
+RENOVATE = ("renovate.json", "*/renovate.json", ".github/renovate.json")
 
 
 def read(path: Path) -> str:
@@ -55,14 +64,16 @@ def read(path: Path) -> str:
         Its text, each undecodable byte a lone surrogate.
 
     Raises:
-        ValueError: the file cannot be read.
+        findings.RefusedError: the file cannot be read, named as its subject,
+            status EXIT_ERROR.
 
     """
     try:
         return path.read_bytes().decode(errors="surrogateescape")
     except OSError as err:
-        msg = f"{path}: cannot be read: {err}"
-        raise ValueError(msg) from err
+        raise findings.RefusedError(
+            f"cannot be read: {err}", subject=str(path), status=EXIT_ERROR
+        ) from err
 
 
 class Lint:
@@ -137,20 +148,9 @@ class Lint:
             )
             return EXIT_RED
         if not self.found:
-            print("lint:canon-pins: no canon references, skipped")
-            return 0
+            return skipped("no canon references")
         print(f"lint:canon-pins: {self.found} canon references, all versioned")
         return 0
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    canon: str
-    yaml: list[str]
-    lefthook: list[str]
-    renovate: list[str]
-    workflows: list[str]
 
 
 def main(argv: list[str]) -> int:
@@ -158,36 +158,21 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when every reference is versioned or there is none, EXIT_RED
-        with every offender named, EXIT_ERROR on a usage or read error.
+        with every offender named; argparse's 2 on a usage error.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt canon-pins",
         description="Check every canon reference on the four surfaces",
-    )
-    parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
-    parser.add_argument("--yaml", nargs="*", default=list[str]())
-    parser.add_argument("--lefthook", nargs="*", default=list[str]())
-    parser.add_argument("--renovate", nargs="*", default=list[str]())
-    parser.add_argument(
-        "--workflows", nargs="*", default=list[str](), metavar="WORKFLOW"
-    )
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
-    lint = Lint(args.canon)
+    ).parse_args(argv)
+    lint = Lint(identity.repository())
     surfaces = (
-        (lint.yaml, args.yaml),
-        (lint.lefthook, args.lefthook),
-        (lint.renovate, args.renovate),
-        (lint.workflow, args.workflows),
+        (lint.yaml, tracked(selections.VENDOR, *YAML)),
+        (lint.lefthook, tracked(selections.VENDOR, *LEFTHOOK)),
+        (lint.renovate, tracked(selections.VENDOR, *RENOVATE)),
+        (lint.workflow, selections.selected("workflows")),
     )
     for check, names in surfaces:
         for name in names:
-            try:
-                check(name, read(Path(name)))
-            except ValueError as err:
-                findings.finding("", str(err))
-                return EXIT_ERROR
+            check(name, read(Path(name)))
     return lint.report()

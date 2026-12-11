@@ -322,7 +322,7 @@ jobs:
       # installed all 34 belt tools in every repository, then 29 of 74
       # lints skipped on stele. mise/gate-tools.toml says when each tool
       # is needed — derived from the tasks and held to them by
-      # tests/test_gate_tools.py — and the helper disables the rest
+      # tests/repo/test_gate_tools.py — and the helper disables the rest
       # (MISE_DISABLE_TOOLS): not installed, not auto-installed by
       # `mise run`, not on PATH, so a lint that needs one reds by name.
       # The caller's own config installs exactly as it did, and no tool
