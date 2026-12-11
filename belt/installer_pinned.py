@@ -10,10 +10,12 @@ and the `version: YYYY.N.N` pins. A file with more steps than pins is
 red, named with both counts; a file with no step is not judged.
 
 Usage:
-  belt installer-pinned WORKFLOW...
+  belt installer-pinned
 
-Each workflow is read as UTF-8, strictly. Exit 0 with one line, 1 with
-every short file named, 2 on a usage or read error. Stdlib only.
+The workflows are the tracked ones (belt/selections.py's `workflows`);
+with none, the command says it skipped. Each is read as UTF-8,
+strictly. Exit 0 with one line, 1 with every short file named, 2 on a
+usage or read error, the refusal naming the file. Stdlib only.
 """
 
 from __future__ import annotations
@@ -22,9 +24,9 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, selections
+from belt.skipped import skipped
 
-EXIT_RED = 1
 EXIT_ERROR = 2
 # grep's [[:space:]] within one line. load_text reads a CRLF or a lone CR
 # as a newline, so a line holds no CR.
@@ -49,48 +51,44 @@ def shortfall(text: str) -> tuple[int, int] | None:
     return steps, pins
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    workflows: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Judge every workflow named.
+    """Judge every tracked workflow.
 
     Returns:
-        0 when every step is pinned, EXIT_RED when one is not,
-        EXIT_ERROR on a usage or read error.
+        0 when every step is pinned, or there is no workflow to judge;
+        argparse's 2 on a usage error.
+
+    Raises:
+        findings.RefusedError: a workflow that cannot be read (status
+            EXIT_ERROR, naming it), or workflows short of pins, each
+            named with its counts.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt installer-pinned", description="Judge every workflow named"
+        prog="belt installer-pinned", description="Judge every tracked workflow"
     )
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
     bad = ""
-    for name in args.workflows:
-        path = Path(name)
+    for name in workflows:
         try:
-            text = decoded.load_text(path.read_bytes())
+            text = decoded.load_text(Path(name).read_bytes())
         except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"{path}: {err}")
-            return EXIT_ERROR
+            raise findings.RefusedError(
+                str(err), subject=name, status=EXIT_ERROR
+            ) from err
         short = shortfall(text)
         if short is not None:
             bad += f" {name}({short[0]} steps, {short[1]} version pins)"
     if bad:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"mise-action without a mise version pin:{bad}",
             [
                 "the installer is a build input — an unpinned mise delivers",
                 "same-day releases straight into attested builds (v0.18.2 darwin leg)",
             ],
         )
-        return EXIT_RED
     print("lint:installer-pinned: ok")
     return 0
