@@ -5,8 +5,8 @@ its arguments, says a line on stderr and exits with the status the row
 gives the document it is handed. The helper's rows call `main` in this
 process and assert every line printed: both documents loading, one
 refused, one unreadable, stele missing, an untracked document left
-alone. The task's rows run its file: the skip with no document
-tracked, and a load end to end.
+alone, and the skip with no document tracked. The row that runs the
+task's file, a load end to end, is tests/repo/test_policy_load.py's.
 """
 
 from __future__ import annotations
@@ -17,8 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import policy_load
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, policy_load
 from tests import support
 
 if TYPE_CHECKING:
@@ -26,7 +25,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASK = "lint:policy-load"
-USAGE = 2  # argparse's status for a command line it refuses
 ASSERT = "slsa/assert-policy.json"
 VERIFY = "slsa/verify-policy.json"
 # The stub answers STUB_<document's stem> as its status, 0 when unset.
@@ -101,7 +99,7 @@ class Planted:
         return self.log.read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -188,10 +186,48 @@ def test_stele_missing_is_named(
     """No stele on PATH reds by name, before anything is loaded."""
     planted.plant(VERIFY)
     planted.monkeypatch.setenv("PATH", support.git_only(planted.tree.parent / "bare"))
-    assert policy_load.main([]) == 1
+    assert launcher.ended(lambda: policy_load.main([])) == 1
     out, err = capfd.readouterr()
     assert out == ""
     assert err.splitlines() == [f"{TASK}: stele missing from the belt"]
+
+
+def test_stele_missing_raises_the_refusal(planted: Planted) -> None:
+    """No stele on PATH: one `findings.RefusedError`, status 1, no subject."""
+    planted.plant(ASSERT)
+    planted.monkeypatch.setenv("PATH", support.git_only(planted.tree.parent / "bare"))
+    with pytest.raises(findings.RefusedError) as refused:
+        policy_load.main([])
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "stele missing from the belt",
+        "",
+        1,
+    )
+
+
+def test_no_document_tracked_is_the_task_s_skip(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No tracked policy document: the skip by name, stele never asked."""
+    planted.plant(ASSERT, track=False)
+    assert policy_load.main([]) == 0
+    assert capfd.readouterr() == (
+        f"{TASK}: no committed policy documents, skipped\n",
+        "",
+    )
+    assert planted.logged() == []
+
+
+def test_the_skip_comes_before_stele_is_sought(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No tracked document and no stele on PATH: still the skip, not a refusal."""
+    planted.monkeypatch.setenv("PATH", support.git_only(planted.tree.parent / "bare"))
+    assert policy_load.main([]) == 0
+    assert capfd.readouterr() == (
+        f"{TASK}: no committed policy documents, skipped\n",
+        "",
+    )
 
 
 def test_an_argument_is_a_usage_error(
@@ -200,7 +236,7 @@ def test_an_argument_is_a_usage_error(
     """The command takes no argument: argparse refuses one with 2."""
     with pytest.raises(SystemExit) as stopped:
         policy_load.main(["slsa"])
-    assert stopped.value.code == USAGE
+    assert stopped.value.code == support.USAGE
     assert planted.logged() == []
     _, err = capfd.readouterr()
     assert "unrecognized arguments: slsa" in err
@@ -225,49 +261,3 @@ def test_the_help_says_what_the_command_loads(
         "",
         "Load every committed policy document against the pinned stele",
     ]
-
-
-def run_task(
-    planted: Planted, task_run: support.TaskRunner
-) -> subprocess.CompletedProcess[str]:
-    """Run the task's file in the planted tree.
-
-    Returns:
-        The finished process.
-
-    """
-    as_mise = task_run(TASK)
-    return subprocess.run(
-        as_mise.argv,
-        cwd=planted.tree,
-        env=planted.env
-        | as_mise.env
-        | {"ORG_CANON_DIR": str(support.CANON), "ORG_PYTHON": sys.executable},
-        capture_output=True,
-        text=True,
-    )
-
-
-def test_the_task_skips_with_no_document_tracked(
-    planted: Planted, task_run: support.TaskRunner
-) -> None:
-    """No tracked policy document: a skip by name, stele never asked."""
-    planted.plant(ASSERT, track=False)
-    done = run_task(planted, task_run)
-    assert done.returncode == 0
-    assert done.stdout.splitlines() == [
-        f"{TASK}: no committed policy documents, skipped"
-    ]
-    assert planted.logged() == []
-
-
-@pytest.mark.belt_child
-def test_the_task_loads_through_the_belt(
-    planted: Planted, task_run: support.TaskRunner
-) -> None:
-    """One tracked document: the task's one belt start loads it."""
-    planted.plant(ASSERT)
-    done = run_task(planted, task_run)
-    assert done.returncode == 0
-    assert done.stdout.splitlines() == [LOADS_ONE]
-    assert planted.logged() == [f"verify policy --assert-policy {ASSERT}"]

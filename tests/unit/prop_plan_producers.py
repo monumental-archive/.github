@@ -14,10 +14,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import plan_producers as pp
-from belt.testing.typed_hypothesis import given
 
 CLASS = st.from_regex(r"[a-z]{3,6}-[a-z]{3,6}", fullmatch=True)
 PREFIX = st.from_regex(r"sbom-[a-z]{2,6}-", fullmatch=True)

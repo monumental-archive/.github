@@ -6,12 +6,16 @@ guard is the engine. For each of the two policy documents git tracks,
 loader every stele verb uses, its output passed through. Its two
 exits are two instructions (stele#210): 1 is the document's verdict,
 anything else this task's own input. Nothing here reads the epoch.
+With neither document tracked the command skips (#2706). Each
+document's finding is written as its load ends, under stele's own
+words, which it points at.
 
 Usage:
   belt policy-load
 
-Exit 0 when every tracked document loads (none tracked included), 1 on
-a finding or stele missing from PATH. Stdlib only, and stele on PATH.
+Exit 0 when every tracked document loads, or with the skip line; 1 on
+a finding, or with the refusal when stele is missing from PATH. Stdlib
+only, and stele on PATH.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ import shutil
 import subprocess
 
 from belt import findings, tracked
+from belt.skipped import skipped
 
 # Each committed policy document, with the flag stele loads it by.
 DOCUMENTS = (
@@ -36,8 +41,11 @@ def main(argv: list[str]) -> int:
     """Load each tracked policy document with the pinned stele.
 
     Returns:
-        0 when every one loads, 1 otherwise; argparse's 2 on a usage
-        error.
+        0 when every one loads, or none is tracked; 1 otherwise;
+        argparse's 2 on a usage error.
+
+    Raises:
+        RefusedError: stele is missing from PATH.
 
     """
     argparse.ArgumentParser(
@@ -45,9 +53,10 @@ def main(argv: list[str]) -> int:
         description="Load every committed policy document against the pinned stele",
     ).parse_args(argv)
     pending = [(path, flag) for path, flag in DOCUMENTS if tracked.has(path)]
+    if not pending:
+        return skipped("no committed policy documents")
     if shutil.which("stele") is None:
-        findings.finding("", "stele missing from the belt")
-        return EXIT_RED
+        raise findings.RefusedError("stele missing from the belt")
     checked = 0
     for path, flag in pending:
         code = subprocess.run(["stele", "verify", "policy", flag, path]).returncode

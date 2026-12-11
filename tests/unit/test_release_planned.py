@@ -8,9 +8,10 @@ carries into the release commit; the lint reds a release commit whose
 parent is not that sha, so the queue removes it before it lands.
 
 The trailer's read and its judgment are belt/release_planned.py. Its
-rows call `main` in this process, in a real git history, and assert
-the exit status and the whole of stdout and stderr (#650). One row
-runs the task's own file (#2189), a release end to end. The `planned`
+rows call `main` in this process, in a real git history, ended as the
+launcher ends it, and assert the exit status and the whole of stdout
+and stderr (#650). The row that runs the task's own file is
+tests/repo/test_release_planned.py's. The `planned`
 rows are the gate's plan job asking whether a merge group's head is a
 release commit, which is when its triage runs (#2727).
 """
@@ -21,8 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import release_planned
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, release_planned
 from tests import support
 
 if TYPE_CHECKING:
@@ -45,14 +45,12 @@ class History:
         root: Path,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
         capfd: pytest.CaptureFixture[str],
     ) -> None:
         """Initialise an empty repository at `root`."""
         self.root = root
-        self.task_run = task_run
         self.capfd = capfd
-        self.env = env(ORG_BELT_DIR=str(support.MISE), ORG_PYTHON=sys.executable)
+        self.env = env()
         self.git("init", "-q", "-b", "main")
 
     def git(self, *args: str) -> str:
@@ -86,34 +84,18 @@ class History:
         self.commit(f"{RELEASE}\nPlanned-At: {planned}\n")
 
     def judged(self, *argv: str) -> tuple[int, str, str]:
-        """Call the helper at HEAD.
+        """Call the helper at HEAD, ended as the launcher ends it.
 
         Returns:
             Its status, stdout and stderr.
 
         """
-        status = release_planned.main(list(argv))
+        status = launcher.ended(lambda: release_planned.main(list(argv)))
         out, err = self.capfd.readouterr()
         return status, out, err
 
-    def task(self) -> subprocess.CompletedProcess[str]:
-        """Run the task's own file at HEAD.
 
-        Returns:
-            The finished process, stdout and stderr captured as text.
-
-        """
-        as_mise = self.task_run(NAME)
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.root,
-            env=self.env | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
-
-
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(NAME)
@@ -122,11 +104,10 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-@fixture
+@pytest.fixture
 def repo(
     tmp_path: Path,
     env: support.Env,
-    task_run: support.TaskRunner,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> History:
@@ -138,10 +119,10 @@ def repo(
     """
     root = tmp_path.resolve()
     monkeypatch.chdir(root)
-    return History(root, env=env, task_run=task_run, capfd=capfd)
+    return History(root, env=env, capfd=capfd)
 
 
-@fixture
+@pytest.fixture
 def planned(repo: History) -> str:
     """Commit the default-branch commit a release is planned at.
 
@@ -281,6 +262,42 @@ def test_a_release_with_no_parent_is_red(repo: History) -> None:
     )
 
 
+def test_a_release_off_its_plan_raises_the_refusal(repo: History, planned: str) -> None:
+    """Off its plan: one `findings.RefusedError`, its words and status 1."""
+    parent = repo.commit("fix: queued ahead")
+    repo.release(planned)
+    with pytest.raises(findings.RefusedError) as refused:
+        release_planned.main([])
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        f"the release was planned at {planned} but lands on {parent}:",
+        "",
+        1,
+    )
+    assert refused.value.detail == (
+        "1 commit would ship without release notes;",
+        "the Release PR is regenerated on the next push (#1472)",
+    )
+
+
+def test_a_bad_trailer_and_no_parent_raise_a_refusal_each(repo: History) -> None:
+    """Both said in one run: a group of two refusals, in order."""
+    repo.release("f" * 12)
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
+        release_planned.main([])
+    assert [
+        (str(refused), refused.detail, refused.status)
+        for refused in raised.value.exceptions
+        if isinstance(refused, findings.RefusedError)
+    ] == [
+        (
+            "HEAD's Planned-At trailer is not one full commit sha:",
+            (f"Planned-At: {'f' * 12}",),
+            1,
+        ),
+        ("HEAD has no parent in this checkout", (), 1),
+    ]
+
+
 def test_a_bad_trailer_and_no_parent_are_both_red(repo: History) -> None:
     """A root commit with a short trailer names both, then reds once."""
     repo.release("f" * 12)
@@ -326,20 +343,6 @@ def test_a_word_that_is_not_a_mode_is_a_usage_error(
             "belt release-planned: error: argument planned: invalid choice: 'extra'"
             " (choose from 'planned')"
         ),
-    )
-
-
-@pytest.mark.belt_child
-def test_the_task_judges_a_release_through_the_belt(
-    repo: History, planned: str
-) -> None:
-    """The task file's one belt start reaches the helper."""
-    repo.release(planned)
-    done = repo.task()
-    assert (done.returncode, done.stdout, done.stderr) == (
-        0,
-        f"{NAME}: the release lands on {planned}, where it was planned\n",
-        "",
     )
 
 

@@ -6,10 +6,11 @@ ARE the mechanism — a join that passes when a class has no producer is
 exactly the silence that let `rust-crate` owe an SBOM document nothing
 emitted for forty releases.
 
-The first row is the delivered tree itself: the canon's own policy and its
-own workflows must join clean as they stand, so a class added to
-`slsa/assert-policy.json` without a producer reds this file too, not only
-the gate.
+The rows on the delivered tree itself (the canon's own policy and its own
+workflows must join clean as they stand, so a class added to
+`slsa/assert-policy.json` without a producer reds a row too, not only the
+gate) are tests/repo/test_plan_producers.py's. The command's rows plant a
+tracked tree, stand in it, and call `main` ended as the launcher ends it.
 
 Mutation-checked: each planted row was run against a helper with the
 corresponding check removed and observed to pass, which is the failure it
@@ -21,20 +22,20 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings, launcher
 from belt import plan_producers as pp
-from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests import support
+
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:plan-producers"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -43,9 +44,7 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-REPO = support.CANON
-POLICY = REPO / "slsa" / "assert-policy.json"
-WORKFLOWS = REPO / ".github" / "workflows"
+POLICY = "slsa/assert-policy.json"
 
 # The smallest policy carrying the shape under test: one class owing one
 # planned document, one owing an unplanned asset, one owing nothing.
@@ -125,59 +124,7 @@ def crate(leg: str) -> dict[str, str]:
     return tree(**{"build-rust-crate": leg, "build-pgrx-extension": PGRX_LEG})
 
 
-def delivered() -> tuple[pp.Policy, dict[str, str]]:
-    """Read the canon's real policy and its real producer surface.
-
-    Returns:
-        The decoded policy and the workflow files the check reads.
-
-    """
-    root = REPO
-    policy_file = root / POLICY.relative_to(REPO)
-    policy = pp.read_policy(decoded.load_json(policy_file.read_bytes()))
-    workflows = root / WORKFLOWS.relative_to(REPO)
-    paths = [*sorted(workflows.glob("build-*.yml")), workflows / "publish.yml"]
-    return policy, {str(p.relative_to(root)): p.read_text() for p in paths}
-
-
 WHOLE = crate(CRATE_LEG)
-
-
-# The canon's own policy and workflows, exactly as they ship.
-@fixture
-def _set_up_test_delivered_tree_test() -> None:
-    """Skip where the canon's documents are not in the tree."""
-    if not POLICY.exists() or not WORKFLOWS.is_dir():
-        pytest.skip("not the canon's tree")
-
-
-@pytest.mark.usefixtures("_set_up_test_delivered_tree_test")
-def test_the_delivered_tree_joins_clean() -> None:
-    """Every planned obligation the org declares has its producer."""
-    policy, files = delivered()
-    assert pp.judge(policy, files) == list[str]()
-
-
-@pytest.mark.usefixtures("_set_up_test_delivered_tree_test")
-def test_the_policy_declares_planned_obligations() -> None:
-    """An empty obligation set would make every row above vacuous."""
-    policy, _ = delivered()
-    assert pp.obligations(policy)
-
-
-@pytest.mark.usefixtures("_set_up_test_delivered_tree_test")
-def test_the_crate_class_is_among_them() -> None:
-    """The defect's own class, joined rather than merely present.
-
-    stele writes the crate plan (stele#396, #1371): the leg names its
-    class, and the prefix is the policy's own, read back here.
-    """
-    policy, files = delivered()
-    assert ("rust-crate", "sbom-cargo-") in pp.obligations(policy)
-    crate = files[".github/workflows/build-rust-crate.yml"]
-    assert ("rust-crate", "sbom-cargo-") in pp.markers(crate)[0]
-    assert "sbom-cargo-" in pp.emitted(crate, policy)
-    assert pp.emitted(crate) == set[str]()
 
 
 # Which rows of the policy are this check's population.
@@ -417,14 +364,87 @@ def test_a_policy_with_no_planned_obligations_is_nothing_to_join() -> None:
     assert pp.obligations(pp.read_policy(empty)) == set[tuple[str, str]]()
 
 
-def test_an_unreadable_policy_is_this_checks_own_input(
+class Tree:
+    """A planted repository the row stands in; the command's verdict on it."""
+
+    def __init__(
+        self,
+        root: Path,
+        track: support.Track,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        """Hold the tree, its tracker and the row's capture."""
+        self.root = root
+        self.track = track
+        self.capfd = capfd
+
+    def plant(self, files: dict[str, str]) -> None:
+        """Write files by their paths from the tree's top, and track the tree."""
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.track(self.root)
+
+    def policy(self, doc: object) -> None:
+        """Plant the assert policy, `doc` as JSON."""
+        self.plant({POLICY: json.dumps(doc)})
+
+    def unread(self, *names: str) -> None:
+        """Take tracked files off the disk, so they do not read."""
+        for name in names:
+            (self.root / name).unlink()
+
+    def judged(self) -> tuple[int, str, str]:
+        """Call the command, ended as the launcher ends it.
+
+        Returns:
+            Its status, stdout and stderr.
+
+        """
+        status = launcher.ended(lambda: pp.main([]))
+        out, err = self.capfd.readouterr()
+        return status, out, err
+
+
+@pytest.fixture
+def planted(
+    tmp_path: Path,
+    track: support.Track,
     capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A policy that will not decode stops the check, loudly."""
-    missing = REPO / "slsa" / "no-such-policy.json"
-    assert pp.main(["--policy", str(missing)]) == 1
-    err = capfd.readouterr().err
-    assert "does not read as JSON" in err
+    monkeypatch: pytest.MonkeyPatch,
+) -> Tree:
+    """Give a row an empty repository to stand in.
+
+    Returns:
+        The row's tree.
+
+    """
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return Tree(tmp_path, track, capfd)
+
+
+def test_no_policy_tracked_is_the_task_s_skip(planted: Tree) -> None:
+    """No tracked assert policy: the skip by name, the workflows unread."""
+    planted.plant({**WHOLE, "assert-policy.json": json.dumps(POLICY_DOC)})
+    assert planted.judged() == (
+        0,
+        "lint:plan-producers: no committed assert policy, skipped\n",
+        "",
+    )
+
+
+def test_an_unreadable_policy_is_this_checks_own_input(planted: Tree) -> None:
+    """A tracked policy that will not read stops the check, loudly."""
+    planted.policy(POLICY_DOC)
+    planted.unread(POLICY)
+    status, out, err = planted.judged()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{TASK}: {POLICY} does not read as JSON\n"
+        f"  [Errno 2] No such file or directory: '{POLICY}'\n"
+    )
 
 
 # Every field the check reads, wrongly shaped, and its refusal.
@@ -494,162 +514,164 @@ def test_the_fixture_decodes() -> None:
     )
 
 
-def test_main_refuses_a_wrongly_shaped_policy(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_main_refuses_a_wrongly_shaped_policy(planted: Tree) -> None:
     """The refusal reaches the exit, by file and field."""
-    bad = tmp_path / "policy.json"
-    bad.write_text('{"evidence": {"classes": []}}')
-    assert pp.main(["--policy", str(bad)]) == 1
-    err = capfd.readouterr().err
-    assert err == f"{TASK}: {bad}: evidence.classes is not an object\n"
-
-
-def test_main_refuses_a_duplicate_key_as_json(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The strict loader's refusal keeps the check's own words."""
-    bad = tmp_path / "policy.json"
-    bad.write_text('{"evidence": {}, "evidence": {}}')
-    assert pp.main(["--policy", str(bad)]) == 1
-    err = capfd.readouterr().err
-    assert err == f'{TASK}: {bad} does not read as JSON\n  duplicate key "evidence"\n'
-
-
-def test_every_unreadable_input_is_said(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A bad policy does not hide the workflows that do not read either."""
-    policy = tmp_path / "policy.json"
-    policy.write_text('{"evidence": {"classes": []}}')
-    first = tmp_path / "first.yml"
-    second = tmp_path / "second.yml"
-    assert pp.main(["--policy", str(policy), str(first), str(second)]) == 1
-    err = capfd.readouterr().err
-    assert err == (
-        f"{TASK}: {policy}: evidence.classes is not an object\n"
-        f"{TASK}: {first} does not read\n"
-        f"  [Errno 2] No such file or directory: '{first}'\n"
-        f"{TASK}: {second} does not read\n"
-        f"  [Errno 2] No such file or directory: '{second}'\n"
+    planted.policy({"evidence": {"classes": []}})
+    assert planted.judged() == (
+        1,
+        "",
+        f"{TASK}: {POLICY}: evidence.classes is not an object\n",
     )
 
 
-def planted_policy(tmp_path: Path, doc: object) -> Path:
-    """Write a policy document beside the row.
-
-    Returns:
-        Its path.
-
-    """
-    path = tmp_path / "policy.json"
-    path.write_text(json.dumps(doc))
-    return path
-
-
-def planted_workflows(tmp_path: Path, files: dict[str, str]) -> list[str]:
-    """Write workflow files beside the row, as `tree` names them.
-
-    Returns:
-        Their paths, as the command line names them.
-
-    """
-    paths: list[str] = []
-    for name, text in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        paths.append(str(path))
-    return paths
+def test_a_wrongly_shaped_policy_raises_the_refusal_by_file(planted: Tree) -> None:
+    """The field's words, the policy as the subject, status 1."""
+    planted.policy({"evidence": {"classes": []}})
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        pp.main([])
+    [refused] = raised.value.exceptions
+    assert isinstance(refused, findings.RefusedError)
+    assert (str(refused), refused.subject, refused.status) == (
+        "evidence.classes is not an object",
+        POLICY,
+        1,
+    )
 
 
-def test_main_joins_the_planted_tree_clean(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_main_refuses_a_duplicate_key_as_json(planted: Tree) -> None:
+    """The strict loader's refusal keeps the check's own words."""
+    planted.plant({POLICY: '{"evidence": {}, "evidence": {}}'})
+    assert planted.judged() == (
+        1,
+        "",
+        f'{TASK}: {POLICY} does not read as JSON\n  duplicate key "evidence"\n',
+    )
+
+
+def test_every_unreadable_input_is_said(planted: Tree) -> None:
+    """A bad policy does not hide the workflows that do not read either."""
+    first = ".github/workflows/build-first.yml"
+    second = ".github/workflows/build-second.yml"
+    planted.plant({first: "", second: ""})
+    planted.policy({"evidence": {"classes": []}})
+    planted.unread(first, second)
+    assert planted.judged() == (
+        1,
+        "",
+        (
+            f"{TASK}: {POLICY}: evidence.classes is not an object\n"
+            f"{TASK}: {first} does not read\n"
+            f"  [Errno 2] No such file or directory: '{first}'\n"
+            f"{TASK}: {second} does not read\n"
+            f"  [Errno 2] No such file or directory: '{second}'\n"
+        ),
+    )
+
+
+def test_main_joins_the_planted_tree_clean(planted: Tree) -> None:
     """Every obligation produced: 0, and the join counted on stdout."""
-    policy = planted_policy(tmp_path, POLICY_DOC)
-    workflows = planted_workflows(tmp_path, WHOLE)
-    assert pp.main(["--policy", str(policy), *workflows]) == 0
-    out, err = capfd.readouterr()
-    assert not err
-    assert out == (
-        "plan-producers: 2 planned obligation(s) joined to their producers"
-        " across 2 workflow(s)\n"
+    planted.policy(POLICY_DOC)
+    planted.plant(WHOLE)
+    assert planted.judged() == (
+        0,
+        (
+            "plan-producers: 2 planned obligation(s) joined to their producers"
+            " across 2 workflow(s)\n"
+        ),
+        "",
+    )
+
+
+def test_only_the_legs_and_publish_yml_are_read(planted: Tree) -> None:
+    """A tracked workflow that is neither a build leg nor publish.yml is not joined."""
+    planted.policy(POLICY_DOC)
+    planted.plant({
+        **WHOLE,
+        ".github/workflows/publish.yml": "name: publish\n",
+        ".github/workflows/release.yml": "# plan-producer: rust-crate sbom-x-\n",
+    })
+    assert planted.judged() == (
+        0,
+        (
+            "plan-producers: 2 planned obligation(s) joined to their producers"
+            " across 3 workflow(s)\n"
+        ),
+        "",
     )
 
 
 def test_main_with_a_readable_policy_is_red_on_an_unreadable_workflow(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    planted: Tree,
 ) -> None:
     """The policy reads; a workflow that does not is red, and no join runs."""
-    policy = planted_policy(tmp_path, POLICY_DOC)
-    workflows = planted_workflows(tmp_path, WHOLE)
-    missing = tmp_path / "missing.yml"
-    assert pp.main(["--policy", str(policy), *workflows, str(missing)]) == 1
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert err == (
-        f"{TASK}: {missing} does not read\n"
-        f"  [Errno 2] No such file or directory: '{missing}'\n"
+    missing = ".github/workflows/build-missing.yml"
+    planted.policy(POLICY_DOC)
+    planted.plant({**WHOLE, missing: ""})
+    planted.unread(missing)
+    assert planted.judged() == (
+        1,
+        "",
+        (
+            f"{TASK}: {missing} does not read\n"
+            f"  [Errno 2] No such file or directory: '{missing}'\n"
+        ),
     )
 
 
-def test_main_says_every_broken_join_once(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_main_says_every_broken_join_once(planted: Tree) -> None:
     """A class with no producer: 1, one finding, each break in its detail."""
-    policy = planted_policy(tmp_path, POLICY_DOC)
-    workflows = planted_workflows(tmp_path, tree(**{"build-pgrx-extension": PGRX_LEG}))
-    assert pp.main(["--policy", str(policy), *workflows]) == 1
-    out, err = capfd.readouterr()
-    assert not out
-    assert err == (
-        f"{TASK}: the planned obligations and their producers disagree\n"
-        "  class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
-        " no workflow declares itself its producer — a release declaring the"
-        " class refuses pre-publish in `stele assert plans`\n"
-        "  a planned obligation is a document some build leg must emit an"
-        " inventory plan for;\n"
-        "  declare the producer with `# plan-producer: <class> <prefix>` beside"
-        " the class name.\n"
+    planted.policy(POLICY_DOC)
+    planted.plant(tree(**{"build-pgrx-extension": PGRX_LEG}))
+    assert planted.judged() == (
+        1,
+        "",
+        (
+            f"{TASK}: the planned obligations and their producers disagree\n"
+            "  class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`\n"
+            "  a planned obligation is a document some build leg must emit an"
+            " inventory plan for;\n"
+            "  declare the producer with `# plan-producer: <class> <prefix>` beside"
+            " the class name.\n"
+        ),
     )
 
 
-def test_main_with_nothing_planned_has_nothing_to_join(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_main_with_nothing_planned_has_nothing_to_join(planted: Tree) -> None:
     """A policy that plans nothing: 0, said, whatever the workflows hold."""
-    empty = {"evidence": {"classes": {"source-archive": {"bundles": ["a"]}}}}
-    policy = planted_policy(tmp_path, empty)
-    workflows = planted_workflows(tmp_path, WHOLE)
-    assert pp.main(["--policy", str(policy), *workflows]) == 0
-    out, err = capfd.readouterr()
-    assert not err
-    assert out == (
-        "plan-producers: the policy declares no planned obligations, nothing to join\n"
+    planted.policy({"evidence": {"classes": {"source-archive": {"bundles": ["a"]}}}})
+    planted.plant(WHOLE)
+    assert planted.judged() == (
+        0,
+        "plan-producers: the policy declares no planned obligations, nothing to join\n",
+        "",
+    )
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command reads its own files: a path named is argparse's error."""
+    with pytest.raises(SystemExit) as done:
+        pp.main(["--policy", POLICY])
+    assert done.value.code == 2
+    assert capfd.readouterr().err.splitlines()[-1] == (
+        f"belt plan-producers: error: unrecognized arguments: --policy {POLICY}"
     )
 
 
 def test_help_names_the_command_and_its_inputs(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`--help`: the policy is required, the workflows are positional."""
+    """`--help`: the usage, the description, and no argument but help."""
     monkeypatch.setenv("COLUMNS", "80")
     with pytest.raises(SystemExit) as done:
         pp.main(["--help"])
     assert done.value.code == 0
     out = capsys.readouterr().out
     assert out.startswith(
-        "usage: belt plan-producers [-h] --policy POLICY [workflows ...]\n"
+        "usage: belt plan-producers [-h]\n"
         "\n"
         "Join the policy's planned SBOM obligations to the legs that produce"
         " them. Org\n"
     )
-    assert out.endswith(
-        "positional arguments:\n"
-        "  workflows\n"
-        "\n"
-        "options:\n"
-        "  -h, --help       show this help message and exit\n"
-        "  --policy POLICY\n"
-    )
+    assert out.endswith("options:\n  -h, --help  show this help message and exit\n")
