@@ -3,9 +3,11 @@
 The stub records every argv and answers `issue list` from the row's
 canned search result (or fails). Each row calls the helper's `main` in
 this process, the row's environment in place for the call (#1673,
-#1699), and asserts what gh received and the message printed.
+#1699), ended as the launcher ends it, and asserts what gh received and
+the message printed.
 
-The reports start from stele v0.24.0's own output (testdata/SOURCE.md).
+The reports start from stele v0.24.0's own output
+(tests/rekor_monitor/testdata/SOURCE.md).
 No live run produced a finding, so the finding rows add `findings` to a
 copy of the real report in code, in the shape stele's signerVerdict
 records them (internal/assert/reconcile.go at v0.24.0): subject
@@ -23,16 +25,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings, launcher
 from belt.rekor_monitor import certificate_issues
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from tests import support
 
 COMMAND = "certificate-issues"
 
-DATA = Path(__file__).resolve().parent / "testdata"
+DATA = Path(__file__).resolve().parents[2] / "rekor_monitor" / "testdata"
 
 REPO = "example-owner/example-repo"
 RUN = "https://github.com/example-owner/example-repo/actions/runs/300"
@@ -153,7 +154,7 @@ class Harness:
         ]
 
 
-@fixture
+@pytest.fixture
 def harness(tmp_path: Path, env: support.Env) -> Harness:
     """Give each row its own Harness.
 
@@ -169,7 +170,7 @@ def test_no_findings_files_nothing(
 ) -> None:
     """The real report, no findings: exit 0, gh never called."""
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert harness.gh_calls() == list[list[str]]()
@@ -186,7 +187,7 @@ def test_one_issue_per_certificate(
         finding(448199999, "run", "the forge answers 404 for run 1"),
     ]
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     out, err = capfd.readouterr()
     assert status == 0, err
     calls = harness.gh_calls()
@@ -232,7 +233,7 @@ def test_one_condition_twice_is_one_line(
         finding(448200001, "chain", "the digest is\nnot the release's"),
     ]
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
     calls = harness.gh_calls()
@@ -253,7 +254,7 @@ def test_already_filed_is_not_filed_again(
         {"number": 6, "title": f"{PREFIX} 448200001 did not reconcile (run)"},
     ]
     argv = harness.enter(monkeypatch, STUB_LIST=json.dumps(listing))
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     out, err = capfd.readouterr()
     assert status == 0, err
     searched: list[list[str]] = [search(448200001)]
@@ -270,7 +271,7 @@ def test_a_longer_index_is_not_this_one(
         {"number": 5, "title": f"{PREFIX} 4482000010 did not reconcile (run)"},
     ]
     argv = harness.enter(monkeypatch, STUB_LIST=json.dumps(listing))
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
     create: list[str] = ["issue", "create"]
@@ -283,7 +284,7 @@ def test_search_failure_saves_nothing(
     """The dedupe search failing: exit 2 by name, nothing created."""
     harness.doc["findings"] = [finding(448200001, "run", "gone")]
     argv = harness.enter(monkeypatch, STUB_LIST_FAIL="1")
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     searched: list[list[str]] = [search(448200001)]
@@ -301,7 +302,7 @@ def test_create_failure_saves_nothing(
     """An issue that cannot be created: exit 2 by name."""
     harness.doc["findings"] = [finding(448200001, "run", "gone")]
     argv = harness.enter(monkeypatch, STUB_CREATE_FAIL="1")
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert err.strip() == (
@@ -318,7 +319,7 @@ def test_no_report(
     harness.write_report = False
     harness.report.write_text("")
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert harness.gh_calls() == list[list[str]]()
@@ -337,7 +338,7 @@ def test_report_not_json(
     text = "stele assert: the run could not see enough\n"
     harness.report.write_text(text)
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     prefix = "certificate-issues: stele's report is not JSON: "
@@ -354,7 +355,7 @@ def test_report_not_utf8(
     harness.write_report = False
     harness.report.write_bytes(b"\x80")
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR, err
     assert err.startswith("certificate-issues: stele's report is not JSON: ")
@@ -367,7 +368,7 @@ def test_report_nested_past_the_parser(
     harness.write_report = False
     harness.report.write_bytes(b"[" * 100_000)
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR, err
     assert err.startswith("certificate-issues: stele's report is not JSON: ")
@@ -379,13 +380,25 @@ def test_report_from_another_target(
     """Another verb's report: exit 2 by name, nothing filed."""
     harness.doc["target"] = "assert tags"
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert err.strip() == (
         "certificate-issues:"
         " the report is not stele's assert signer-certificates report;"
         " the checkpoint is not saved"
+    )
+
+
+def test_a_report_from_another_target_raises_the_refusal() -> None:
+    """The reader's refusal: its words, no subject, this tool's status 2."""
+    report = json.dumps({"target": "assert tags"}).encode()
+    with pytest.raises(findings.RefusedError) as refused:
+        certificate_issues.report_of(report)
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "the report is not stele's assert signer-certificates report",
+        "",
+        2,
     )
 
 
@@ -411,7 +424,7 @@ def test_subject_not_a_ct_index(
     for item, why in rows.values():
         harness.doc["findings"] = [item]
         argv = harness.enter(monkeypatch)
-        status = certificate_issues.main(argv)
+        status = launcher.ended(lambda: certificate_issues.main(argv))
         err = capfd.readouterr().err
         assert status == certificate_issues.EXIT_ERROR
         assert harness.gh_calls() == list[list[str]]()
@@ -423,7 +436,7 @@ def test_no_repository(
 ) -> None:
     """GITHUB_REPOSITORY unset: exit 2 by name, gh never called."""
     argv = harness.enter(monkeypatch, GITHUB_REPOSITORY="")
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert harness.gh_calls() == list[list[str]]()
@@ -444,7 +457,7 @@ def test_a_search_answer_that_is_not_a_list_of_issues(
     }
     for answer, why in rows.items():
         argv = harness.enter(monkeypatch, STUB_LIST=answer)
-        status = certificate_issues.main(argv)
+        status = launcher.ended(lambda: certificate_issues.main(argv))
         err = capfd.readouterr().err
         assert status == certificate_issues.EXIT_ERROR
         assert err.strip() == (
@@ -460,7 +473,7 @@ def test_a_search_answer_that_is_not_json(
     """A search answer that is not strict JSON: exit 2 by name."""
     harness.doc["findings"] = [finding(448200001, "run", "gone")]
     argv = harness.enter(monkeypatch, STUB_LIST='{"a": 1, "a": 2}')
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert err.strip() == (
@@ -477,7 +490,7 @@ def test_findings_that_are_not_a_list(
     for value in values:
         harness.doc["findings"] = value
         argv = harness.enter(monkeypatch)
-        status = certificate_issues.main(argv)
+        status = launcher.ended(lambda: certificate_issues.main(argv))
         err = capfd.readouterr().err
         assert status == certificate_issues.EXIT_ERROR
         assert err.strip() == (
@@ -494,7 +507,7 @@ def test_report_with_a_key_twice(
     harness.write_report = False
     harness.report.write_text('{"target": "x", "target": "y"}')
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert err.strip() == (
@@ -510,7 +523,7 @@ def test_the_issue_filed(
     """A certificate's issue, every argument and the whole body."""
     harness.doc["findings"] = [finding(448200001, "run", "gone")]
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
     detail = finding(448200001, "run", "gone")["detail"]
@@ -547,7 +560,7 @@ def test_fields_left_out_are_empty(
     del harness.doc["subject"]
     harness.doc["findings"] = [{"subject": "CT index 5"}]
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
     call = harness.gh_calls()[1]
@@ -566,7 +579,7 @@ def test_a_filed_certificate_does_not_stop_the_next(
     ]
     listing = [{"number": 6, "title": f"{PREFIX} 448200001 did not reconcile (run)"}]
     argv = harness.enter(monkeypatch, STUB_LIST=json.dumps(listing))
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     out, err = capfd.readouterr()
     assert status == 0, err
     heads = [c[:2] for c in harness.gh_calls()]
@@ -584,7 +597,7 @@ def test_a_failure_that_says_nothing(
     """The forge failing with no output: exit 2, the absence named."""
     harness.doc["findings"] = [finding(448200001, "run", "gone")]
     argv = harness.enter(monkeypatch, STUB_CREATE_QUIET="1")
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert err.strip() == (
@@ -599,7 +612,7 @@ def test_no_report_file(
     """No report file at all: exit 2, named as stele writing none."""
     harness.write_report = False
     argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert err.strip() == (
@@ -615,7 +628,7 @@ def test_repository_unset(
     """GITHUB_REPOSITORY absent, not only empty: exit 2 by name."""
     argv = harness.enter(monkeypatch)
     monkeypatch.delenv("GITHUB_REPOSITORY")
-    status = certificate_issues.main(argv)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert harness.gh_calls() == list[list[str]]()

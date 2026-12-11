@@ -61,7 +61,7 @@ def forge(path: str) -> bytes:
         The body gh printed.
 
     Raises:
-        RefusedError: gh failed, so the answer is not the forge's.
+        findings.RefusedError: gh failed, so the answer is not the forge's.
 
     """
     sys.stderr.flush()
@@ -70,8 +70,7 @@ def forge(path: str) -> bytes:
         stdout=subprocess.PIPE,
     )
     if done.returncode:
-        msg = f"gh api {path} exited {done.returncode}"
-        raise figures.RefusedError(msg)
+        raise findings.RefusedError(f"gh api {path} exited {done.returncode}")
     return done.stdout
 
 
@@ -95,14 +94,14 @@ def read(sha: str, leg: str = "") -> str:
         where = figures.judge(figures.parse(forge(f"{api}/runs/{choice.run}")), sha)
         zipped = forge(f"{api}/artifacts/{choice.artifact}/zip")
         legs = figures.figures(figures.unpack(zipped), leg)
-    except figures.RefusedError as refused:
+    except findings.RefusedError as refused:
         print(f"{LABEL}: not reading the gate's figures: {refused}", file=sys.stderr)
         return ""
     print(f"{LABEL}: read {name} from {where}", file=sys.stderr)
     return legs
 
 
-def measured(sha: str) -> str | None:
+def measured(sha: str) -> str:
     """Measure the gate's legs the way the gate does (#1667).
 
     coverage:check depends on the repository's `test`, whose test
@@ -111,7 +110,10 @@ def measured(sha: str) -> str | None:
     gate's.
 
     Returns:
-        The leg lines; None, after a finding, when coverage:check failed.
+        The leg lines.
+
+    Raises:
+        findings.RefusedError: coverage:check failed.
 
     """
     print(f"{LABEL}: measuring {sha}", file=sys.stderr)
@@ -123,8 +125,9 @@ def measured(sha: str) -> str | None:
             env=os.environ | {"ORG_COVERAGE_REPORTS": reports},
         )
         if done.returncode:
-            findings.finding("", f"coverage:check failed measuring {sha} (above)")
-            return None
+            raise findings.RefusedError(
+                f"coverage:check failed measuring {sha} (above)"
+            )
         return decoded.load_text((Path(reports) / figures.FILE).read_bytes())
 
 
@@ -178,8 +181,6 @@ def derive(version: str) -> int:
         check=True,
     ).stdout.strip()
     legs = read(sha) or measured(sha)
-    if legs is None:
-        return 1
     source = f"{legs}\n{extension(sha)}\n"
     status = coverage_floor.derive(
         coverage_floor.DEFAULT_PATH,
@@ -198,6 +199,9 @@ def main(argv: list[str]) -> int:
     Returns:
         The step's exit status.
 
+    Raises:
+        findings.RefusedError: VERSION is not set.
+
     """
     argparse.ArgumentParser(
         prog="belt derive-coverage-floor",
@@ -207,6 +211,5 @@ def main(argv: list[str]) -> int:
     os.environ.setdefault("MISE_TASK_NAME", LABEL)
     version = os.environ.get("VERSION")
     if not version:
-        findings.finding("", "VERSION must be set (the version being released)")
-        return 1
+        raise findings.RefusedError("VERSION must be set (the version being released)")
     return derive(version)
