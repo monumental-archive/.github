@@ -59,10 +59,11 @@ TASK = re.compile(r"mise run (audit:[\w:-]+)")
 # The leg a `coverage-floor` launch reads, in the words after the command.
 FLOOR_LEG = re.compile(r"^read --leg ([\w-]+)", re.MULTILINE)
 # The same read made in process by a belt module the task starts
-# (#2191, #2444): `coverage_floor.floor_of(<path>, <leg>)`, the leg a
-# literal or a module name bound to one.
-FLOOR_OF = "floor_of"
-LEG_ARG = 1
+# (#2191, #2444): `coverage_floor.floor_of(<path>, <leg>)`, or the one
+# holder of a coverage audit, `coverage_floor.audited(<leg>, ...)`
+# (#2706); each reader's name to its leg's place, the leg a literal or
+# a module name bound to one.
+LEG_ARGS = {"floor_of": 1, "audited": 0}
 
 
 def after(text: str, command: str) -> list[str]:
@@ -84,7 +85,8 @@ def module_floor_legs(source: str) -> frozenset[str]:
     """Read the floor legs a belt module asks coverage_floor for.
 
     Returns:
-        The leg of each `coverage_floor.floor_of` call that names one.
+        The leg of each `coverage_floor.floor_of` or `audited` call
+        that names one.
 
     """
     tree = ast.parse(source)
@@ -95,8 +97,8 @@ def module_floor_legs(source: str) -> frozenset[str]:
             case ast.Call(
                 func=ast.Attribute(value=ast.Name(id="coverage_floor"), attr=attr),
                 args=args,
-            ) if attr == FLOOR_OF and len(args) > LEG_ARG:
-                leg = python_runs.literal(args[LEG_ARG], names)
+            ) if attr in LEG_ARGS and len(args) > LEG_ARGS[attr]:
+                leg = python_runs.literal(args[LEG_ARGS[attr]], names)
                 if leg:
                     out.add(leg)
             case _:
@@ -449,11 +451,29 @@ def test_a_floor_no_task_reads_is_named() -> None:
         ('X = coverage_floor.gate_legs(P, "rust-branches")\n', set()),
         ("X = coverage_floor.floor_of(P)\n", set()),
         ("X = coverage_floor.floor_of(P, name)\n", set()),
+        (
+            'X = coverage_floor.audited("go-branches", M, measure)\n',
+            {"go-branches"},
+        ),
+        (
+            'LEG = "rust-branches"\nX = coverage_floor.audited(LEG, M, measure)\n',
+            {"rust-branches"},
+        ),
+        ("X = coverage_floor.audited()\n", set()),
     ],
-    ids=["literal", "module name", "not floor_of", "no leg", "computed"],
+    ids=[
+        "literal",
+        "module name",
+        "not floor_of",
+        "no leg",
+        "computed",
+        "audited literal",
+        "audited module name",
+        "audited no leg",
+    ],
 )
 def test_a_module_names_the_floor_it_reads(source: str, legs: set[str]) -> None:
-    """A belt module's in-process `floor_of(<path>, <leg>)` is a leg its task reads."""
+    """A module's in-process `floor_of` or `audited` leg is a leg its task reads."""
     assert set(module_floor_legs(source)) == legs
 
 
