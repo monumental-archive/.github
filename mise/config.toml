@@ -26,7 +26,7 @@
 # runs, naming `mise self-update`. The hard form: `{ soft = … }` only
 # warns. Renovate moves this line in the pull request that moves the
 # workflows' `jdx/mise-action` `version:` (renovate.json), and
-# tests/test_belt_min_version.py holds it to ci.yml's.
+# tests/repo/test_belt_min_version.py holds it to ci.yml's.
 # renovate: mise-min-version
 min_version = "2026.12.3"
 
@@ -598,7 +598,7 @@ python = "3.15.2"
 # closest-to-policy path without aqua. Like biome and golangci-lint,
 # unprovable here: the canon tracks no Rust, so it is exercised first
 # in a consumer (docs/tooling-verdicts.md); the task's file list is held
-# by planted rows (tests/test_machete.py, #2008).
+# by planted rows (tests/unit/test_machete.py, #2008).
 "github:bnjbvr/cargo-machete" = "v0.10.1"
 # The Rust test runner (#2666): a process per test, one pool across
 # every binary, exact filtersets and a JUnit report, so a Rust test
@@ -832,7 +832,7 @@ dir = "{{cwd}}"
 # Tracked files only (#1986), on the standing rule: given no paths,
 # typos walks the directory and reads every file git does not ignore,
 # so a local `cargo mutants` run's mutants.out/ logs reddened the gate.
-# The list comes from org_tracked; --force-exclude keeps the config's
+# The list is git's (belt/typos.py); --force-exclude keeps the config's
 # extend-exclude applying to the paths named. typos still checks each
 # named file's NAME.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/typos"
@@ -1001,18 +1001,20 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/hadolint"
 
 [tasks."lint:gitleaks"]
-description = "Secret scan at commit depth, full history (gitleaks git)"
+description = "Secret scan at commit depth, HEAD's full history (gitleaks git)"
 dir = "{{cwd}}"
 # `git` mode, never `dir`: history scanning is tracked-only by
 # construction (no walker to wander into .git/lefthook caches), reaches
 # secrets that were committed and deleted — invisible to every
 # tip-of-tree scanner, still live to anyone who clones — and is
-# deterministic over the commit set. --redact because a CI log line
-# printing the matched secret would itself be a disclosure in a public
-# repo. No config file by design: gitleaks' DEFAULT ruleset is its
-# maximum, so requiring a config would invert the ruff/biome trap — a
-# .gitleaks.toml appears only when a real finding demands a written
-# allowlist, and an unexplained one is a finding in review.
+# deterministic over the commit set: HEAD's history, `--log-opts=HEAD`,
+# never every ref the clone fetched, so another branch's commit cannot
+# red this one's gate (belt/gitleaks.py, #2706). --redact because a CI
+# log line printing the matched secret would itself be a disclosure in
+# a public repo. No config file by design: gitleaks' DEFAULT ruleset
+# is its maximum, so requiring a config would invert the ruff/biome
+# trap — a .gitleaks.toml appears only when a real finding demands a
+# written allowlist, and an unexplained one is a finding in review.
 # A red here is a rotation, then an ignore: the secret is in history,
 # so removing it from the tip fixes nothing — rotate the credential,
 # record the dead finding's fingerprint in .gitleaksignore with a
@@ -1045,8 +1047,9 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/editorconfig"
 [tasks."lint:yaml"]
 description = "YAML lint (yamllint, full rule inventory at error + --strict)"
 dir = "{{cwd}}"
-# The org's yamllint config is DELIVERED, never copied: the task file
-# passes -c "${ORG_BELT_DIR}/yamllint.yaml" explicitly, so delivery
+# The org's yamllint config is DELIVERED, never copied: the command
+# (belt/yaml_lint.py) passes -c with the belt's own mise/yamllint.yaml
+# explicitly, so delivery
 # never depends on yamllint's upward discovery and a repo tracks no
 # copy of its own (it joined the delivered set in dd5eea7, #455). The
 # rule set matters because yamllint's fallback is its own `default`
@@ -1453,7 +1456,7 @@ dir = "{{cwd}}"
 #   node src/main.ts
 #   biome lint --write src   (the rule at its default, on the .js form)
 #
-# tests/test_import_extensions.py keeps the fixture: the `.ts` form clean
+# tests/repo/test_import_extensions.py keeps the fixture: the `.ts` form clean
 # in lint:biome and lint:types, the `.js` form red in lint:biome by the
 # rule's name. A repository that emits JavaScript with tsc does so from
 # its own build config with `rewriteRelativeImportExtensions`.
@@ -2277,8 +2280,9 @@ dir = "{{cwd}}"
 # --no-default-features, where their lint expectations do not fire and
 # `-D warnings` turns each one into an error.
 #
-# The body after its guard is belt/pg_clippy.py (#1911), on the plumbing
-# lint:rust and fix:rust share in belt/rust_lint.py.
+# The task is belt/pg_clippy.py, one command, its guard included
+# (#1911, #2706), on the plumbing lint:rust and fix:rust share in
+# belt/rust_lint.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/pg-clippy"
 
 [tasks."lint:pg-schema"]

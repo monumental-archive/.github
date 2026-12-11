@@ -10,14 +10,15 @@ HEAD's `Planned-At:` lines must be exactly one, naming a full commit
 sha, and that sha must be HEAD^. Otherwise red, counting the commits
 between the plan and HEAD^ when the planned commit is in the checkout.
 A trailer that is not one sha and a HEAD with no parent are both said
-in one run. A checkout with no HEAD, and a HEAD with no trailer, skip
-clean by name.
+in one run, a group of two refusals (#2706). A checkout with no HEAD,
+and a HEAD with no trailer, skip clean by name.
 
 Usage:
   belt release-planned               (in the repository)
   belt release-planned planned       (release=true|false, for GITHUB_OUTPUT)
 
-Exit 0 with one line, 1 with the finding. Stdlib plus git.
+Exit 0 with one line, 1 with the finding, raised as
+`findings.RefusedError` for the launcher to write. Stdlib plus git.
 """
 
 import argparse
@@ -25,6 +26,7 @@ import re
 import subprocess
 
 from belt import findings
+from belt.skipped import skipped
 
 NAME = "lint:release-planned"
 TRAILER = "Planned-At:"
@@ -73,33 +75,41 @@ def judged(lines: list[str]) -> int:
     """Judge a release commit's Planned-At lines against HEAD^.
 
     Returns:
-        0 when the release lands where it was planned, 1 otherwise.
+        0 when the release lands where it was planned.
+
+    Raises:
+        RefusedError: it lands elsewhere.
+        ExceptionGroup: the trailer is not one sha, HEAD has no parent,
+            or both, one refusal each.
 
     """
     matched = PLANNED.fullmatch(lines[0]) if len(lines) == 1 else None
-    if matched is None:
-        findings.finding(
-            "", "HEAD's Planned-At trailer is not one full commit sha:", lines
-        )
     parent = git("rev-parse", "--verify", "HEAD^").stdout.strip()
+    unjudged: list[findings.RefusedError] = []
+    if matched is None:
+        unjudged.append(
+            findings.RefusedError(
+                "HEAD's Planned-At trailer is not one full commit sha:", lines
+            )
+        )
     if not parent:
         plan = f"; it was planned at {matched['sha']}" if matched else ""
-        findings.finding("", f"HEAD has no parent in this checkout{plan}")
+        unjudged.append(
+            findings.RefusedError(f"HEAD has no parent in this checkout{plan}")
+        )
     if matched is None or not parent:
-        return 1
+        raise ExceptionGroup("the release commit cannot be judged", unjudged)
     planned = matched["sha"]
-    if parent == planned:
-        print(f"{NAME}: the release lands on {planned}, where it was planned")
-        return 0
-    findings.finding(
-        "",
-        f"the release was planned at {planned} but lands on {parent}:",
-        [
-            f"{between(planned, parent)} would ship without release notes;",
-            "the Release PR is regenerated on the next push (#1472)",
-        ],
-    )
-    return 1
+    if parent != planned:
+        raise findings.RefusedError(
+            f"the release was planned at {planned} but lands on {parent}:",
+            [
+                f"{between(planned, parent)} would ship without release notes;",
+                "the Release PR is regenerated on the next push (#1472)",
+            ],
+        )
+    print(f"{NAME}: the release lands on {planned}, where it was planned")
+    return 0
 
 
 class Args(argparse.Namespace):
@@ -113,7 +123,8 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when the release lands where it was planned, when HEAD is not
-        a release commit, and in `planned` mode; 1 otherwise.
+        a release commit, and in `planned` mode; `judged` raises the
+        refusals.
 
     """
     parser = argparse.ArgumentParser(
@@ -136,11 +147,7 @@ def main(argv: list[str]) -> int:
         print(f"release={'true' if lines else 'false'}")
         return 0
     if lines is None:
-        print(f"{NAME}: no HEAD commit, skipped")
-        return 0
+        return skipped("no HEAD commit")
     if not lines:
-        print(
-            f"{NAME}: HEAD carries no Planned-At trailer, not a release commit, skipped"
-        )
-        return 0
+        return skipped("HEAD carries no Planned-At trailer, not a release commit")
     return judged(lines)

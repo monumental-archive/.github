@@ -112,7 +112,7 @@ jobs:
           # tools `belt tag-release` runs are installed: `stele` derives
           # the plan, `gitsign` signs the tag. git and gh are the runner's,
           # and the belt's Python the canon action's.
-          # `tests/release/test_job_installs.py` holds this list to the
+          # `tests/repo/release/test_job_installs.py` holds this list to the
           # command's calls.
           install_args: github:monumental-archive/stele aqua:sigstore/gitsign
 

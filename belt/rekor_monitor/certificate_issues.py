@@ -16,7 +16,9 @@ The workflow saves the checkpoint only when this exits 0, so a finding
 that could not be filed is judged again by the next run, never skipped.
 Exits 2 by name, filing nothing more, when stele wrote no report, the
 report is not stele's signer-certificates report, a finding's subject is
-not a CT index, or a forge read or write fails.
+not a CT index, or a forge read or write fails: each a
+`findings.RefusedError` at status 2, raised where it is found, which
+`main` says leaves the checkpoint unsaved, for the launcher to write.
 
 Usage:
   belt certificate-issues --report FILE --run-url URL
@@ -40,10 +42,6 @@ TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
 SUBJECT = re.compile(r"^CT index (\d+)$")
 PREFIX = "rekor-monitor: certificate at CT index"
-
-
-class FindingsError(Exception):
-    """Nothing more can be filed; the run must go red and save nothing."""
 
 
 class Args(argparse.Namespace):
@@ -117,29 +115,32 @@ def report_of(content: bytes) -> Report:
         The report's log and findings.
 
     Raises:
-        FindingsError: no report, not stele's signer-certificates one,
+        findings.RefusedError: no report, not stele's signer-certificates one,
             findings that are not a list of objects, or a finding whose
             subject is not a CT index.
 
     """
     if not content:
-        raise FindingsError(NO_REPORT)
+        raise findings.RefusedError(NO_REPORT, status=EXIT_ERROR)
     # Not UTF-8, past the parser's digit limit or its depth: each was a
     # traceback, exit 1, until prop_certificate_issues.py read bytes (#1557).
     try:
         report = decoded.load_json(content)
     except decoded.UndecodableError as err:
-        msg = f"stele's report is not JSON: {err}"
-        raise FindingsError(msg) from err
+        raise findings.RefusedError(
+            f"stele's report is not JSON: {err}", status=EXIT_ERROR
+        ) from err
     if not decoded.is_object(report) or report.get("target") != TARGET:
-        msg = f"the report is not stele's {TARGET} report"
-        raise FindingsError(msg)
+        raise findings.RefusedError(
+            f"the report is not stele's {TARGET} report", status=EXIT_ERROR
+        )
     listed = report.get("findings")
     if listed is None:
         listed = []
     if not decoded.is_array(listed):
-        msg = f"the report's findings are not a list: {listed!r}"
-        raise FindingsError(msg)
+        raise findings.RefusedError(
+            f"the report's findings are not a list: {listed!r}", status=EXIT_ERROR
+        )
     return Report(
         log=str(report.get("subject", "")),
         findings=tuple(read_finding(item) for item in listed),
@@ -153,19 +154,21 @@ def read_finding(value: object) -> Finding:
         The finding, its subject read as a CT index.
 
     Raises:
-        FindingsError: it is not an object, or its subject is not a CT
+        findings.RefusedError: it is not an object, or its subject is not a CT
             index. Refused by name, never a traceback (#1332): a
             traceback exits 1, and this tool's refusal is 2.
 
     """
     if not decoded.is_object(value):
-        msg = f"a finding is not an object: {value!r}"
-        raise FindingsError(msg)
+        raise findings.RefusedError(
+            f"a finding is not an object: {value!r}", status=EXIT_ERROR
+        )
     subject = value.get("subject", "")
     match = SUBJECT.match(subject) if isinstance(subject, str) else None
     if not match:
-        msg = f"a finding's subject is not a CT index: {subject!r}"
-        raise FindingsError(msg)
+        raise findings.RefusedError(
+            f"a finding's subject is not a CT index: {subject!r}", status=EXIT_ERROR
+        )
     return Finding(
         index=int(match.group(1)),
         assertion=str(value.get("assertion", "")),
@@ -254,15 +257,16 @@ def gh(*args: str) -> bytes:
         gh's standard output, as it came.
 
     Raises:
-        FindingsError: gh exited non-zero.
+        findings.RefusedError: gh exited non-zero.
 
     """
     proc = subprocess.run(["gh", *args], capture_output=True)
     if proc.returncode != 0:
         verb = " ".join(args[:2])
         detail = proc.stderr.decode().strip() or "no output"
-        msg = f"gh {verb} failed (exit {proc.returncode}): {detail}"
-        raise FindingsError(msg)
+        raise findings.RefusedError(
+            f"gh {verb} failed (exit {proc.returncode}): {detail}", status=EXIT_ERROR
+        )
     return proc.stdout
 
 
@@ -273,7 +277,7 @@ def already_filed(repo: str, index: int) -> int | None:
         Its number, or None when none was filed.
 
     Raises:
-        FindingsError: the search answered something that is not JSON,
+        findings.RefusedError: the search answered something that is not JSON,
             or not a list of issues each with a number and a title.
 
     """
@@ -294,8 +298,10 @@ def already_filed(repo: str, index: int) -> int | None:
     try:
         answer = decoded.load_json(out)
     except decoded.UndecodableError as err:
-        msg = f"gh issue list answered something that is not JSON: {err}"
-        raise FindingsError(msg) from err
+        raise findings.RefusedError(
+            f"gh issue list answered something that is not JSON: {err}",
+            status=EXIT_ERROR,
+        ) from err
     pattern = filed_title(index)
     try:
         for at, item in enumerate(decoded.as_array(answer, "the answer")):
@@ -303,8 +309,10 @@ def already_filed(repo: str, index: int) -> int | None:
             if pattern.match(decoded.as_str(issue.get("title"), f"issue {at}: title")):
                 return decoded.as_int(issue.get("number"), f"issue {at}: number")
     except decoded.UndecodableError as err:
-        msg = f"gh issue list answered something that is not a list of issues: {err}"
-        raise FindingsError(msg) from err
+        raise findings.RefusedError(
+            f"gh issue list answered something that is not a list of issues: {err}",
+            status=EXIT_ERROR,
+        ) from err
     return None
 
 
@@ -340,7 +348,12 @@ def main(argv: list[str]) -> int:
     """File the report's findings.
 
     Returns:
-        0 when every finding has its issue, EXIT_ERROR otherwise.
+        0 when every finding has its issue.
+
+    Raises:
+        findings.RefusedError: GITHUB_REPOSITORY is not set, or nothing
+            more can be filed: the run goes red and saves nothing, at
+            EXIT_ERROR.
 
     """
     parser = argparse.ArgumentParser(
@@ -354,13 +367,13 @@ def main(argv: list[str]) -> int:
     )
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
-        findings.finding("", "GITHUB_REPOSITORY is not set")
-        return EXIT_ERROR
+        raise findings.RefusedError("GITHUB_REPOSITORY is not set", status=EXIT_ERROR)
     try:
         done = file_all(repo, read_report(args.report), args.run_url)
-    except FindingsError as err:
-        findings.finding("", f"{err}; the checkpoint is not saved")
-        return EXIT_ERROR
+    except findings.RefusedError as refused:
+        raise findings.RefusedError(
+            f"{refused}; the checkpoint is not saved", status=refused.status
+        ) from refused
     for line in done:
         print(f"findings: {line}")
     print(f"findings: {len(done)} certificate(s) did not reconcile")

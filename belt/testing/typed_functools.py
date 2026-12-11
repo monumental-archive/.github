@@ -3,7 +3,7 @@
 typeshed types `functools.cache` as taking `Callable[..., _T]`, so
 under the belt's mypy (`disallow_any_expr`, mise/mypy.ini) the
 decorator itself is an `Any` expression and reds every function it
-caches, whatever the function says. tests/release/test_job_installs.py
+caches, whatever the function says. tests/repo/release/test_job_installs.py
 records the same refusal. As `fixture` is (belt/testing/typed_pytest.py)
 and `given` is (belt/testing/typed_hypothesis.py), `cache` is given an
 exact type here instead: a ParamSpec in, the same signature out, so a

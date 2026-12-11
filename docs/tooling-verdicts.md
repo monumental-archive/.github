@@ -1014,7 +1014,7 @@ workflow and action files by hand, line by line from indentation, and
 each hand reader was a guess at the grammar patched shape by shape
 (#1352, #1396, #1431, #1837). Measured 2026-11-20 at `cfcffe29` against
 a real parser over the canon's 49 workflows, 181 jobs and 562 steps:
-`tests/release/test_job_installs.py`'s `steps()` missed no real step, and
+`tests/repo/release/test_job_installs.py`'s `steps()` missed no real step, and
 returned 184 things that were not steps, in 50 jobs (every entry of a
 `needs:` list sits at a step's indent), and 13 single-quoted `run:`
 values with their quotes on. #1837 was a 40-line step body no law read,
@@ -1753,7 +1753,7 @@ biome lint --write src    # the rule at its default, on the .js form
 ```
 
 with the 2026-11-26 flags file, which did not yet name the flag.
-`tests/test_import_extensions.py` keeps the fixture in the suite: the
+`tests/repo/test_import_extensions.py` keeps the fixture in the suite: the
 `.ts` form clean in `lint:biome` and `lint:types`, the `.js` form red
 in `lint:biome` naming the rule.
 
@@ -2553,7 +2553,7 @@ Proven by running 2.4.1:
   is imported by it. A file reaching a sibling root names
   it from its own `__file__` with a `sys.path` entry, which holds under
   every runner and inside mutmut's copy; a law row in
-  `tests/test_helper_imports.py` refuses a load by path. mypy follows
+  `tests/repo/test_helper_imports.py` refuses a load by path. mypy follows
   neither a script's own directory nor that entry, so
   `belt/python_types.py` passes the roots as `MYPYPATH`, derived from
   the tracked files by `belt/python_roots.py` and never listed in the
@@ -2679,7 +2679,7 @@ rewrites the working tree in place, one mutant at a time — a job killed
 mid-run leaves a mutated file behind.
 
 *What the leg does for gomu, each measured from its v0.3.0 source and
-held by a stub row* (`tests/test_mutants_go.py`; no row runs gomu):
+held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
 
 - **Adoption is a tracked root `.gomuignore` with no pattern.** gomu
   has no config file; `.gomuignore` is the one file it reads. A pattern
@@ -3257,7 +3257,7 @@ path without aqua, and the belt's first use of it. Like biome and
 golangci-lint this tool is **unprovable in the canon** (no Rust
 tracked; `lint:machete` skips clean here) and is exercised first in a
 consumer; only the task's file list is held here, by planted rows that
-run the real tool (`tests/test_machete.py`, #2008). *Reopen:* an
+run the real tool (`tests/unit/test_machete.py`, #2008). *Reopen:* an
 aqua-registry package appearing (move the pin), or machete growing a
 no-write metadata mode (reconsider precision).
 
@@ -4356,8 +4356,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   adopted — and the line it draws is:
   - **In the gate, deterministically:** every pure decision. The
     predecessor search over a recorded forge listing
-    (`tests/release/test_generate_pgrx_upgrade.py`, including the three tag
-    histories an import can arrive with); the derive-notes input
+    (`tests/unit/release/test_generate_pgrx_upgrade.py`, including the
+    three tag histories an import can arrive with); the derive-notes input
     contract and `belt prepare-release`'s own tree refusals
     (`test_prepare_release.py`); the upgrade-script generator's whole
     statement-classification table and its psql-guard arithmetic

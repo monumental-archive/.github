@@ -45,7 +45,8 @@ workspace-inherited version reads as cargo reads it.
 Usage: belt pg-upgrade-path, in the repository's root.
 
 Exit status: 0 every version reaches the current one, 1 refused, 2
-usage.
+usage. A refusal is one finding per line, each an error annotation
+under the task's name, written by the launcher (#2706).
 """
 
 import argparse
@@ -56,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, tracked, workflow_command
+from belt import decoded, findings, tracked, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -66,18 +67,23 @@ TASK = "lint:pg-upgrade-path"
 # The derived record, at the repository root beside `.coverage-floor`
 # and for the same reason (#652, #825). The name is also written by
 # `belt generate-pgrx-upgrade`; the end-to-end row in
-# tests/release/test_generate_pgrx_upgrade.py derives a tree and lints
-# it, so a rename on one side reds rather than silently reading nothing.
+# tests/unit/release/test_generate_pgrx_upgrade.py derives a tree and
+# lints it, so a rename on one side reds rather than silently reading
+# nothing.
 RECORD = ".pgrx-installable"
 
 
-class RefusedError(Exception):
-    """The graph or the record is refused; the lines say why."""
+def refusals(*lines: str) -> list[findings.RefusedError]:
+    """Make a refusal of a graph or a record: one finding per line, in order.
 
-    def __init__(self, *lines: str) -> None:
-        """Hold the refusal's lines, said in order."""
-        super().__init__(*lines)
-        self.lines = lines
+    Returns:
+        Each line as an annotated refusal ending EXIT_REFUSED.
+
+    """
+    return [
+        findings.RefusedError(line, annotate=True, status=EXIT_REFUSED)
+        for line in lines
+    ]
 
 
 @dataclass(frozen=True)
@@ -99,7 +105,8 @@ class Graph:
         """Read the graph off the scripts' names.
 
         Raises:
-            RefusedError: a script's name is not `<name>--<from>--<to>.sql`.
+            ExceptionGroup: of findings.RefusedError, a script's name is
+                not `<name>--<from>--<to>.sql`.
 
         """
         pattern = re.compile(r"^" + re.escape(name) + r"--(.+?)--(.+)\.sql$")
@@ -109,11 +116,13 @@ class Graph:
         for path in paths:
             match = pattern.match(Path(path).name)
             if not match:
-                said = (
-                    f"cannot parse upgrade script name: {Path(path).name}",
-                    f"expected {name}--<from>--<to>.sql",
+                raise ExceptionGroup(
+                    TASK,
+                    refusals(
+                        f"cannot parse upgrade script name: {Path(path).name}",
+                        f"expected {name}--<from>--<to>.sql",
+                    ),
                 )
-                raise RefusedError(*said)
             self.edges[match.group(1)].append(match.group(2))
             self.released.add(match.group(1))
             self.targets.add(match.group(2))
@@ -152,8 +161,8 @@ def read_record(path: str) -> dict[str, Installable] | None:
         provenance.
 
     Raises:
-        RefusedError: the record does not carry its derivation, or names
-            an extension twice.
+        ExceptionGroup: of findings.RefusedError, the record does not
+            carry its derivation, or names an extension twice.
 
     """
     try:
@@ -182,12 +191,14 @@ def read_record(path: str) -> dict[str, Installable] | None:
     if not observed or not derived:
         problems.append("carries no `# observed:` and `# derived:` derivation")
     if problems:
-        said = (
-            *(f"{path} {problem}" for problem in problems),
-            f"{path} is derived state written by the release path;",
-            "regenerate it by re-running the Release PR, never by hand",
+        raise ExceptionGroup(
+            TASK,
+            refusals(
+                *(f"{path} {problem}" for problem in problems),
+                f"{path} is derived state written by the release path;",
+                "regenerate it by re-running the Release PR, never by hand",
+            ),
         )
-        raise RefusedError(*said)
     provenance = f"{derived}, observed {observed}"
     return {
         extension: Installable(frozenset(versions), provenance)
@@ -268,7 +279,7 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
     """Judge one extension's graph, printing what it found.
 
     Raises:
-        RefusedError: a version is stranded.
+        ExceptionGroup: of findings.RefusedError, a version is stranded.
 
     """
     graph = Graph(name, paths)
@@ -281,12 +292,14 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
         print(line)
     lost = stranded(name, version, graph, installable)
     if lost:
-        said = (
-            *lost,
-            f"add {sql_dir}/{name}--<from>--<to>.sql to connect them",
-            "an empty file is correct when the SQL surface did not change",
+        raise ExceptionGroup(
+            TASK,
+            refusals(
+                *lost,
+                f"add {sql_dir}/{name}--<from>--<to>.sql to connect them",
+                "an empty file is correct when the SQL surface did not change",
+            ),
         )
-        raise RefusedError(*said)
     # Claim exactly what was checked: without the record, nothing about
     # publication was seen.
     if installable is None:
@@ -328,8 +341,8 @@ def check() -> None:
     """Judge every tracked extension in the working directory's tree.
 
     Raises:
-        RefusedError: an extension's graph is refused, or its crate
-            version cannot be resolved.
+        ExceptionGroup: of findings.RefusedError, an extension's graph
+            is refused, or its crate version cannot be resolved.
 
     """
     controls = tracked.tracked("*.control")
@@ -350,11 +363,13 @@ def check() -> None:
             continue
         version = crate_version(crate_dir)
         if not version:
-            said = (
-                f"could not resolve the {name} crate version"
-                f" from {crate_dir}/Cargo.toml"
+            raise ExceptionGroup(
+                TASK,
+                refusals(
+                    f"could not resolve the {name} crate version"
+                    f" from {crate_dir}/Cargo.toml"
+                ),
             )
-            raise RefusedError(said)
         judge(name, version, sql_dir, scripts)
         checked += 1
     print(f"{TASK}: {checked} extension(s) checked")
@@ -363,9 +378,12 @@ def check() -> None:
 def main(argv: list[str]) -> int:
     """Run the lint over the working directory's tree.
 
+    A refused graph or record ends the command at the launcher, each
+    line a finding, with EXIT_REFUSED.
+
     Returns:
-        The exit status: 0 every version reaches the current one, 1
-        refused, 2 usage.
+        0 when every version reaches the current one; argparse's 2 on a
+        usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -373,10 +391,5 @@ def main(argv: list[str]) -> int:
         description="Every published pgrx extension version reaches the current one",
     )
     parser.parse_args(argv)
-    try:
-        check()
-    except RefusedError as refused:
-        for line in refused.lines:
-            workflow_command.error(line)
-        return EXIT_REFUSED
+    check()
     return 0

@@ -71,8 +71,8 @@ permissions:
 # there, saved back under the new key, carried every version ever used
 # forward (#1285, #1330), so the default branch takes an exact hit or
 # builds clean. Off it, nothing restored is ever saved, so nothing
-# carried over is written back. tests/release/test_gate_caches.py holds each
-# cache step in ci.yml to this.
+# carried over is written back. tests/repo/release/test_gate_caches.py
+# holds each cache step in ci.yml to this.
 env:
   ORG_GATE_CACHE_SAVE: >-
     ${{ github.event_name == 'push'
@@ -816,8 +816,8 @@ jobs:
       # toolchains and four Postgres majors it never ran. The caller's
       # config decides the versions, the canon decides which tools
       # (#1333): the first Rust, cargo-pgrx, and the one Postgres entry
-      # at this leg's major. tests/release/test_job_installs.py holds the list
-      # to the calls of belt/pgrx_test.py and belt/pgrx_env.py.
+      # at this leg's major. tests/repo/release/test_job_installs.py holds
+      # the list to the calls of belt/pgrx_test.py and belt/pgrx_env.py.
       - name: Read the caller's pinned build inputs
         id: pins
         env:
@@ -834,8 +834,8 @@ jobs:
       # pin bump names a new cache while the prefix still finds the last
       # one and installs only what moved. ORG_TOOL_INSTALL is the
       # install step's install_args, word for word
-      # (tests/release/test_gate_caches.py). Move `v1` when the cache's
-      # CONTENTS must change and its key would not (#1165).
+      # (tests/repo/release/test_gate_caches.py). Move `v1` when the
+      # cache's CONTENTS must change and its key would not (#1165).
       - name: Name the tool cache
         id: tool-key
         env:
@@ -1146,7 +1146,7 @@ jobs:
   # no tag is minted. The publish-time triage stays the last word.
   #
   # It installs as the `sbom` job does, uncached, the list held to the
-  # tasks' calls by tests/release/test_job_installs.py. It mints
+  # tasks' calls by tests/repo/release/test_job_installs.py. It mints
   # nothing and holds only the job's read token; both tasks skip clean
   # where no Cargo.lock or go.mod is tracked.
   release-triage:
@@ -1231,7 +1231,7 @@ jobs:
         # passes when it succeeded, or was skipped where its third field
         # says a skip is not a failure; the pgrx legs may be skipped only
         # when none were planned.
-        # Every branch is a row in tests/test_gate_verdict.py (#1386).
+        # Every branch is a row in tests/repo/test_gate_verdict.py (#1386).
         run: |
           set -euo pipefail
           status=0
@@ -1259,7 +1259,7 @@ jobs:
   # needs a tool it lacked hung it for its 30 minutes on every push to
   # main. Now it installs nothing and runs no task: the number the
   # badge shows is the number the gate enforced, from one run.
-  # tests/release/test_job_installs.py holds it to that.
+  # tests/repo/release/test_job_installs.py holds it to that.
   #
   # IT READS NO JOB OUTPUT (#1740). The gate is a matrix, and a matrix
   # job has one set of outputs for all its legs, so no output could say

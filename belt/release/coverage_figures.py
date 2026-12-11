@@ -21,7 +21,8 @@ about it is this commit's: an unexpired artifact of that name, kept by
 a run of THIS commit (`head_sha`), on a merge-group or push event (a
 pull request's run judges a commit that never lands), that completed
 successfully, holding one well-formed leg line or more. Anything else
-is refused by name, exit 1, and the caller measures as it always did:
+is refused by name, a `findings.RefusedError`, and the caller
+measures as it always did:
 a slower release, never a floor derived from another commit's figure.
 The ratchet law is not here; `coverage_floor.py` judges the figure
 whichever way it arrived.
@@ -34,7 +35,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 
-from belt import decoded
+from belt import decoded, findings
 
 LABEL = "release:coverage-floor"
 FILE = "coverage-figures.txt"
@@ -42,10 +43,6 @@ FILE = "coverage-figures.txt"
 EVENTS = frozenset({"merge_group", "push"})
 # One leg line as `belt coverage-measure` prints it: a percentage.
 LEG = re.compile(r"[a-z][a-z0-9-]*\s+[0-9]+(\.[0-9]+)?")
-
-
-class RefusedError(Exception):
-    """The figure cannot be used; the message says why."""
 
 
 @dataclass(frozen=True)
@@ -79,14 +76,13 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
         when one is named) kept by a run of that commit.
 
     Raises:
-        RefusedError: no such artifact, only ones for another commit, or
+        findings.RefusedError: no such artifact, only ones for another commit, or
             one whose run, ids or run head do not decode.
 
     """
     entries = listing.get("artifacts") if decoded.is_object(listing) else None
     if not decoded.is_array(entries):
-        msg = "the artifacts listing is not one GitHub writes"
-        raise RefusedError(msg)
+        raise findings.RefusedError("the artifacts listing is not one GitHub writes")
     wanted = name(sha, leg)
     named: list[tuple[int, int, str]] = []
     for entry in entries:
@@ -96,26 +92,21 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
             or entry.get("expired") is not False
         ):
             continue
-        try:
-            kept = decoded.as_object(
-                entry.get("workflow_run"), f"the artifact {wanted}'s run"
-            )
-            artifact = decoded.as_int(entry.get("id"), f"the artifact {wanted}'s id")
-            run = decoded.as_int(kept.get("id"), f"the artifact {wanted}'s run id")
-            head = decoded.as_str(
-                kept.get("head_sha"), f"the artifact {wanted}'s run head"
-            )
-        except decoded.UndecodableError as error:
-            raise RefusedError(str(error)) from error
+        kept = decoded.as_object(
+            entry.get("workflow_run"), f"the artifact {wanted}'s run"
+        )
+        artifact = decoded.as_int(entry.get("id"), f"the artifact {wanted}'s id")
+        run = decoded.as_int(kept.get("id"), f"the artifact {wanted}'s run id")
+        head = decoded.as_str(kept.get("head_sha"), f"the artifact {wanted}'s run head")
         named.append((artifact, run, head))
     if not named:
-        msg = f"no unexpired gate artifact {wanted}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"no unexpired gate artifact {wanted}")
     ours = [(artifact, run) for artifact, run, head in named if head == sha]
     if not ours:
         others = ", ".join(sorted({head for _, _, head in named}))
-        msg = f"the artifact {wanted} was kept by a run of {others}, not {sha}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"the artifact {wanted} was kept by a run of {others}, not {sha}"
+        )
     artifact, run = max(ours)
     return Choice(artifact, run)
 
@@ -127,25 +118,25 @@ def judge(run: object, sha: str) -> str:
         The run's address, for the step's log.
 
     Raises:
-        RefusedError: the run is for another commit or event, or did not
+        findings.RefusedError: the run is for another commit or event, or did not
             complete successfully.
 
     """
     if not decoded.is_object(run):
-        msg = "the run is not one GitHub writes"
-        raise RefusedError(msg)
+        raise findings.RefusedError("the run is not one GitHub writes")
     number = run.get("id")
     head, event = run.get("head_sha"), run.get("event")
     status, conclusion = run.get("status"), run.get("conclusion")
     if head != sha:
-        msg = f"run {number} is for {head}, not {sha}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"run {number} is for {head}, not {sha}")
     if event not in EVENTS:
-        msg = f"run {number} is a {event} run, not merge_group or push"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"run {number} is a {event} run, not merge_group or push"
+        )
     if status != "completed" or conclusion != "success":
-        msg = f"run {number} is {status}/{conclusion}, not completed/success"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"run {number} is {status}/{conclusion}, not completed/success"
+        )
     url = run.get("html_url")
     return url if isinstance(url, str) else f"run {number}"
 
@@ -160,22 +151,21 @@ def figures(text: str, leg: str = "") -> str:
         The lines, newline-terminated.
 
     Raises:
-        RefusedError: an empty file, a line that is not a leg, or not
+        findings.RefusedError: an empty file, a line that is not a leg, or not
             exactly the named leg.
 
     """
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines:
-        msg = f"{FILE} holds no leg"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"{FILE} holds no leg")
     for line in lines:
         if not LEG.fullmatch(line):
-            msg = f"{FILE} holds a line that is not a leg: {line!r}"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"{FILE} holds a line that is not a leg: {line!r}"
+            )
     held = [line.split()[0] for line in lines]
     if leg and held != [leg]:
-        msg = f"{FILE} holds {' '.join(held)}, not exactly {leg}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"{FILE} holds {' '.join(held)}, not exactly {leg}")
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -186,15 +176,16 @@ def unpack(data: bytes) -> str:
         Its text.
 
     Raises:
-        RefusedError: not a zip, or no figures file in it.
+        findings.RefusedError: not a zip, or no figures file in it.
 
     """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return decoded.load_text(archive.read(FILE))
     except (zipfile.BadZipFile, KeyError, decoded.UndecodableError) as error:
-        msg = f"the artifact holds no readable {FILE} ({error})"
-        raise RefusedError(msg) from error
+        raise findings.RefusedError(
+            f"the artifact holds no readable {FILE} ({error})"
+        ) from error
 
 
 def parse(data: bytes) -> object:
@@ -204,12 +195,13 @@ def parse(data: bytes) -> object:
         The document, to be narrowed by the decision that reads it.
 
     Raises:
-        RefusedError: the response is not strict JSON; decoded.py says
+        findings.RefusedError: the response is not strict JSON; decoded.py says
             why.
 
     """
     try:
         return decoded.load_json(data)
     except decoded.UndecodableError as error:
-        msg = f"the forge answered with something that is not JSON ({error})"
-        raise RefusedError(msg) from None
+        raise findings.RefusedError(
+            f"the forge answered with something that is not JSON ({error})"
+        ) from None
