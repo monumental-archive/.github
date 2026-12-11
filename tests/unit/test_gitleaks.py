@@ -3,8 +3,11 @@
 gitleaks reads the history through git, so a tree that is not a
 repository is the task's skip. A row per branch, calling the command's
 `main` in this process as the launcher ends it: no repository skips
-with gitleaks never started; a history with a planted key is the belt's
-real gitleaks' red, its own status; a clean history is its 0.
+with gitleaks never started; gitleaks is started once over the history
+with the task's arguments, and its red is the command's own status (a
+recorded start: a planted key in this file would be a key in the
+canon's own history, which lint:gitleaks reads); the belt's real
+gitleaks on a clean history is its 0.
 
 The rows that run gitleaks use the belt's, so this file runs under the
 belt's tools (`mise run test`, or `mise x --`).
@@ -15,15 +18,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import gitleaks, launcher
+from belt import gitleaks, launcher, tool_run
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-# An AWS access key id, the shape gitleaks' aws-access-token rule reads.
-KEY = "aws_key = AKIAQYLPMN5HHHFPZAM2\n"
+# gitleaks' status for a leak found.
 EXIT_LEAK = 1
 
 
@@ -62,21 +64,31 @@ def test_no_repository_is_the_task_s_skip(
     )
 
 
-@pytest.mark.parametrize(
-    ("text", "status"), [(KEY, EXIT_LEAK), ("hello\n", 0)], ids=["leak", "clean"]
-)
-def test_gitleaks_status_is_the_command_s(
-    text: str,
-    status: int,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    track: support.Track,
+def test_gitleaks_red_is_the_command_s_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
-    """A committed key is gitleaks' red; a clean history its 0."""
-    support.tool("gitleaks")
-    committed(tmp_path, text, track)
+    """Started once over the history, redacted; its red is the command's."""
+    started: list[list[str]] = []
+
+    def run(command: list[str]) -> int:
+        started.append(command)
+        return EXIT_LEAK
+
+    monkeypatch.setattr(tool_run, "run", run)
+    committed(tmp_path, "hello\n", track)
     monkeypatch.chdir(tmp_path)
-    assert launcher.ended(lambda: gitleaks.main([])) == status
+    assert launcher.ended(lambda: gitleaks.main([])) == EXIT_LEAK
+    assert started == [["gitleaks", "git", "--redact", "--no-banner", "."]]
+
+
+def test_a_clean_history_is_the_real_gitleaks_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+) -> None:
+    """The belt's gitleaks over a history with no secret: 0."""
+    support.tool("gitleaks")
+    committed(tmp_path, "hello\n", track)
+    monkeypatch.chdir(tmp_path)
+    assert launcher.ended(lambda: gitleaks.main([])) == 0
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
