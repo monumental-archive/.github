@@ -95,7 +95,7 @@ def test_a_finding_exactly_when_nobody_takes_it(drawn: Drawn) -> None:
     keys = {f.key for f in found}
     untaken = set(table) - taken
     assert keys == untaken
-    assert report == list[str]()
+    assert report == []
 
 
 @given(st.data(), workspace())

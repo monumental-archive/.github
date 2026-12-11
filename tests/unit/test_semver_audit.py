@@ -380,7 +380,7 @@ def test_no_baseline_is_named_not_judged(planted: Planted) -> None:
     planted.plant(package("lab-core", str(planted.tree)), index={"lab-core": "404"})
     done, log = planted.run_helper()
     assert done.returncode == 0, done.stderr
-    assert semver_calls(log) == list[str]()
+    assert semver_calls(log) == []
     assert curled("la/b-/lab-core") in log
     want = [f"{LABEL}: lab-core: no published baseline on crates.io, not judged"]
     assert verdicts(done) == want
@@ -391,7 +391,7 @@ def test_index_error_is_red_by_name(planted: Planted) -> None:
     planted.plant(package("alpha", str(planted.tree)), index={"alpha": "500"})
     done, log = planted.run_helper()
     assert done.returncode == 1
-    assert semver_calls(log) == list[str]()
+    assert semver_calls(log) == []
     want = [f"{LABEL}: alpha: could not read the crates.io index (HTTP 500)"]
     assert verdicts(done) == want
     assert done.stderr == (
@@ -471,7 +471,7 @@ def test_missing_icu_headers_red_the_majors_and_go_on(planted: Planted) -> None:
     planted.plant(package("ext", str(planted.tree), pgrx=True))
     done, log = planted.run_helper(PLANT_ICU_CHECK="1")
     assert done.returncode == 1, done.stderr
-    assert semver_calls(log) == list[str]()
+    assert semver_calls(log) == []
     judged = [
         f"{LABEL}: ext at pg{m}: no ICU headers pinned for every major (above), red"
         for m in MAJORS
@@ -672,7 +672,7 @@ def test_no_cargo_toml_is_the_task_s_skip(planted: Planted) -> None:
         f"{LABEL}: no Cargo.toml tracked, skipped\n",
         "",
     )
-    assert log == list[str]()
+    assert log == []
 
 
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
@@ -691,7 +691,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     )
     done, log = planted.run_helper()
     assert done.returncode == 1
-    assert log == list[str]()
+    assert log == []
     assert done.stderr == (
         f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
     )
@@ -727,7 +727,7 @@ def test_default_major_without_icu_reds_ordinary_crates(planted: Planted) -> Non
     planted.plant(package("ext", root, pgrx=True), package("zeta", root))
     done, log = planted.run_helper(PLANT_DEFAULT="18", PLANT_ICU_CHECK="1")
     assert done.returncode == 1
-    assert semver_calls(log) == list[str]()
+    assert semver_calls(log) == []
     want = [
         *[
             f"{LABEL}: ext at pg{m}: no ICU headers pinned for every major (above), red"
@@ -760,7 +760,7 @@ def test_an_ordinary_crate_alone_red_for_icu_reds_the_run(planted: Planted) -> N
     planted.plant(package("ext", root, publish=[], pgrx=True), package("zeta", root))
     done, log = planted.run_helper(PLANT_DEFAULT="18", PLANT_ICU_CHECK="1")
     assert done.returncode == 1
-    assert semver_calls(log) == list[str]()
+    assert semver_calls(log) == []
     want = [
         f"{LABEL}: ext: publish = false, skipped",
         (

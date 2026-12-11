@@ -148,16 +148,6 @@ TWO_ROOTS = ("Cargo.toml", "fuzz/Cargo.toml")
 NONE: list[str] = []
 
 
-def lines(*text: str) -> list[str]:
-    """Name the lines a row expects, typed for the comparison.
-
-    Returns:
-        The lines, as a list.
-
-    """
-    return list(text)
-
-
 class Planted:
     """The planted belt, stubs and log every in-process row runs in."""
 
@@ -348,7 +338,7 @@ def test_one_group_compiles_at_its_toolchain_and_is_counted(
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, err) == (0, NONE)
     check = f"cargo check --locked {ROOT} --all-features -p plain@0.1.0 -p other@0.1.0"
-    assert lines(*planned(), f"{check} {{1.85.0}}") == planted.logged()
+    assert [*planned(), f"{check} {{1.85.0}}"] == planted.logged()
     want = [
         "lint:msrv: compiling at 1.85.0: plain@0.1.0 other@0.1.0",
         "lint:msrv: 1 declared minimum(s) compiled at the toolchain they name",
@@ -416,11 +406,11 @@ def test_an_extension_is_registered_and_compiled_at_its_major(
         f"{own} [-Iicu-pg17-sdk] {{1.85.0}}",
     ]
     assert want == planted.logged()
-    said_want = lines(
+    said_want = [
         "lint:msrv: compiling at 1.85.0: plain@0.1.0 other@0.1.0",
         "lint:msrv: compiling at 1.85.0: ext@0.2.0",
         "lint:msrv: 2 declared minimum(s) compiled at the toolchain they name",
-    )
+    ]
     assert said_want == said
 
 
@@ -458,12 +448,12 @@ def test_a_red_compile_says_the_rule_and_keeps_cargos_status(
         "failed 1.90.0 other@0.1.0 --root Cargo.toml",
     ]
     assert len(planted.logged()) == REMEDY_CALLS + 2
-    compiling = lines(
+    compiling = [
         "lint:msrv: compiling at 1.85.0: plain@0.1.0 other@0.1.0",
         "lint:msrv: compiling at 1.90.0: other@0.1.0",
-    )
+    ]
     assert compiling == said
-    remedies = lines("lint:msrv: remedy for 1.85.0", "lint:msrv: remedy for 1.90.0")
+    remedies = ["lint:msrv: remedy for 1.85.0", "lint:msrv: remedy for 1.90.0"]
     assert remedies == err
 
 
@@ -479,7 +469,7 @@ def test_no_cargo_is_red(
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, said) == (1, NONE)
     missing = "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.toml"
-    assert lines(missing) == err
+    assert [missing] == err
     assert planted.logged() == NONE
 
 
@@ -495,7 +485,7 @@ def test_no_mise_is_red(
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, said) == (1, NONE)
     missing = "lint:msrv: mise missing — the toolchain pins this reads are mise's"
-    assert lines(missing) == err
+    assert [missing] == err
     assert planted.logged() == NONE
 
 
@@ -522,7 +512,7 @@ def test_no_cargo_and_no_mise_are_both_said(
     assert (status, said) == (1, NONE)
     no_cargo = "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.toml"
     no_mise = "lint:msrv: mise missing — the toolchain pins this reads are mise's"
-    assert lines(no_cargo, no_mise) == err
+    assert [no_cargo, no_mise] == err
     assert planted.logged() == NONE
 
 
@@ -536,7 +526,7 @@ def test_a_graph_that_names_no_workspace_is_red_and_the_next_root_runs(
     captured = capfd.readouterr()
     assert (status, captured.out) == (1, "")
     refused = "lint:msrv: cargo metadata is not a JSON object"
-    assert lines(refused, refused) == captured.err.splitlines()
+    assert [refused, refused] == captured.err.splitlines()
     fetched = [line for line in planted.logged() if line.startswith("cargo fetch")]
     assert fetched == [FETCH, "cargo fetch --locked --manifest-path fuzz/Cargo.toml"]
 

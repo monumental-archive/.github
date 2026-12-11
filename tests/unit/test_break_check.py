@@ -273,11 +273,6 @@ def planted(
     return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
-def assert_lines(actual: list[str], expected: list[str]) -> None:
-    """Assert two lists of lines are equal, typed for the checker."""
-    assert actual == expected
-
-
 def measurements(log: list[str]) -> list[str]:
     """Keep only the cargo-semver-checks calls from a call log.
 
@@ -297,7 +292,7 @@ class TheDeclaration(Planted):
         self.red("core", 100)
         done, log = self.run_check(title, body)
         assert (done.returncode, done.stdout) == (0, DECLARED), done.stderr
-        assert_lines(log, [])
+        assert log == []
 
 
 @pytest.fixture
@@ -322,14 +317,11 @@ def test_an_undeclared_break_is_red(the_declaration: TheDeclaration) -> None:
     the_declaration.red("core", 100)
     done, log = the_declaration.run_check("feat: x")
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            f"{LABEL}: core: cargo-semver-checks measured a break (above)",
-            REMEDY,
-        ],
-    )
-    assert_lines(measurements(log), [measured("core")])
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: core: cargo-semver-checks measured a break (above)",
+        REMEDY,
+    ]
+    assert measurements(log) == [measured("core")]
 
 
 def test_bang_in_the_title(the_declaration: TheDeclaration) -> None:
@@ -363,7 +355,7 @@ def test_unset_title_is_red_by_name(the_declaration: TheDeclaration) -> None:
         f"{LABEL}: PR_TITLE is unset — the gate step sets it from the pull"
         " request, and without it there is no declaration to hold\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_no_break_is_green(planted: Planted) -> None:
@@ -375,7 +367,7 @@ def test_no_break_is_green(planted: Planted) -> None:
         done.stdout
         == f"{LABEL}: measuring core against HEAD^1\n{LABEL}: core: no break\n"
     )
-    assert_lines(measurements(log), [measured("core")])
+    assert measurements(log) == [measured("core")]
 
 
 def test_any_other_exit_could_not_be_measured(planted: Planted) -> None:
@@ -384,13 +376,10 @@ def test_any_other_exit_could_not_be_measured(planted: Planted) -> None:
     planted.red("core", 1)
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            f"{LABEL}: core: could not be measured (cargo-semver-checks exited 1)",
-            UNMEASURED,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: core: could not be measured (cargo-semver-checks exited 1)",
+        UNMEASURED,
+    ]
 
 
 def test_the_call_and_its_target_directory(planted: Planted) -> None:
@@ -410,7 +399,7 @@ def test_every_crate_is_measured_before_the_verdict(planted: Planted) -> None:
     planted.red("a", 100)
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(measurements(log), [measured("a"), measured("b")])
+    assert measurements(log) == [measured("a"), measured("b")]
     assert f"{LABEL}: b: no break" in done.stdout
 
 
@@ -419,16 +408,13 @@ def test_a_removed_crate_is_a_break(planted: Planted) -> None:
     planted.crates([package("core"), package("gone")], [package("core")])
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            (
-                f"{LABEL}: gone: judged in the base and not in the head —"
-                " crate removed or renamed"
-            ),
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: gone: judged in the base and not in the head —"
+            " crate removed or renamed"
+        ),
+        REMEDY,
+    ]
 
 
 def test_a_new_crate_is_named(planted: Planted) -> None:
@@ -437,7 +423,7 @@ def test_a_new_crate_is_named(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"{LABEL}: fresh: new, nothing to break" in done.stdout
-    assert_lines(measurements(log), [measured("core")])
+    assert measurements(log) == [measured("core")]
 
 
 def test_unjudged_crates_are_not_measured(planted: Planted) -> None:
@@ -450,16 +436,13 @@ def test_unjudged_crates_are_not_measured(planted: Planted) -> None:
     planted.crates(both, both)
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert_lines(
-        done.stdout.splitlines(),
-        [
-            f"{LABEL}: measuring core against HEAD^1",
-            f"{LABEL}: core: no break",
-            f"{LABEL}: private: publish = false, not judged",
-            f"{LABEL}: cli: no library target, not judged",
-        ],
-    )
-    assert_lines(measurements(log), [measured("core")])
+    assert done.stdout.splitlines() == [
+        f"{LABEL}: measuring core against HEAD^1",
+        f"{LABEL}: core: no break",
+        f"{LABEL}: private: publish = false, not judged",
+        f"{LABEL}: cli: no library target, not judged",
+    ]
+    assert measurements(log) == [measured("core")]
 
 
 def test_a_base_without_rust(planted: Planted) -> None:
@@ -474,7 +457,7 @@ def test_a_base_without_rust(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"{LABEL}: core: new, nothing to break\n"
-    assert_lines(measurements(log), [])
+    assert measurements(log) == []
 
 
 def test_a_removed_major_is_a_break(planted: Planted) -> None:
@@ -485,11 +468,8 @@ def test_a_removed_major_is_a_break(planted: Planted) -> None:
     )
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [f"{LABEL}: ext: feature pg14 removed", REMEDY],
-    )
-    assert_lines(measurements(log), [measured("core")])
+    assert done.stderr.splitlines() == [f"{LABEL}: ext: feature pg14 removed", REMEDY]
+    assert measurements(log) == [measured("core")]
 
 
 def test_kept_features_are_green(planted: Planted) -> None:
@@ -498,7 +478,7 @@ def test_kept_features_are_green(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"{LABEL}: ext: every feature of the base kept\n"
-    assert_lines(measurements(log), [])
+    assert measurements(log) == []
 
 
 def test_a_snapshot_that_loses_a_line(planted: Planted) -> None:
@@ -511,10 +491,10 @@ def test_a_snapshot_that_loses_a_line(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [f"{LABEL}: ext/schema.snapshot.sql: lost CREATE FUNCTION b();", REMEDY],
-    )
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: ext/schema.snapshot.sql: lost CREATE FUNCTION b();",
+        REMEDY,
+    ]
 
 
 def test_a_snapshot_that_gains_a_line(planted: Planted) -> None:
@@ -540,16 +520,10 @@ def test_a_snapshot_no_longer_tracked(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            (
-                f"{LABEL}: ext/schema.snapshot.sql: tracked in the base and"
-                " not in the head"
-            ),
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        (f"{LABEL}: ext/schema.snapshot.sql: tracked in the base and not in the head"),
+        REMEDY,
+    ]
 
 
 def test_one_parent_is_red_by_name(planted: Planted) -> None:
@@ -563,7 +537,7 @@ def test_one_parent_is_red_by_name(planted: Planted) -> None:
         " request's merge commit, whose first parent is the base it is"
         " measured against\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_no_cargo_toml_is_the_task_s_skip(planted: Planted) -> None:
@@ -579,7 +553,7 @@ def test_no_cargo_toml_is_the_task_s_skip(planted: Planted) -> None:
         f"{LABEL}: no Cargo.toml tracked, skipped\n",
         "",
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_nothing_to_hold_is_said(planted: Planted) -> None:
@@ -588,7 +562,7 @@ def test_nothing_to_hold_is_said(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"{LABEL}: no crate or schema snapshot to hold\n"
-    assert_lines(measurements(log), [])
+    assert measurements(log) == []
 
 
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
@@ -603,7 +577,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     assert done.stderr == (
         f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
@@ -630,7 +604,7 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
         " measured against\n"
         f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
@@ -646,7 +620,7 @@ def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
         1,
     )
     assert not planted.capfd.readouterr().out
-    assert_lines(measurements(planted.log.read_text().splitlines()), [])
+    assert measurements(planted.log.read_text().splitlines()) == []
 
 
 def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
@@ -662,7 +636,7 @@ def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
         1,
     )
     assert not planted.capfd.readouterr().out
-    assert_lines(measurements(planted.log.read_text().splitlines()), [])
+    assert measurements(planted.log.read_text().splitlines()) == []
 
 
 def test_an_unset_body_declares_nothing(planted: Planted) -> None:
@@ -683,7 +657,7 @@ def test_a_removed_unpublished_crate_is_no_break(planted: Planted) -> None:
     assert done.stdout == (
         f"{LABEL}: measuring core against HEAD^1\n{LABEL}: core: no break\n"
     )
-    assert_lines(measurements(log), [measured("core")])
+    assert measurements(log) == [measured("core")]
 
 
 def test_every_break_is_kept(planted: Planted) -> None:
@@ -696,18 +670,15 @@ def test_every_break_is_kept(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            (
-                f"{LABEL}: gone: judged in the base and not in the head —"
-                " crate removed or renamed"
-            ),
-            f"{LABEL}: ext: feature pg14 removed",
-            f"{LABEL}: schema.snapshot.sql: lost CREATE FUNCTION b();",
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: gone: judged in the base and not in the head —"
+            " crate removed or renamed"
+        ),
+        f"{LABEL}: ext: feature pg14 removed",
+        f"{LABEL}: schema.snapshot.sql: lost CREATE FUNCTION b();",
+        REMEDY,
+    ]
 
 
 def test_every_snapshot_is_held(planted: Planted) -> None:
@@ -723,14 +694,11 @@ def test_every_snapshot_is_held(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            f"{LABEL}: a/schema.snapshot.sql: tracked in the base and not in the head",
-            f"{LABEL}: b/schema.snapshot.sql: lost CREATE FUNCTION b();",
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: a/schema.snapshot.sql: tracked in the base and not in the head",
+        f"{LABEL}: b/schema.snapshot.sql: lost CREATE FUNCTION b();",
+        REMEDY,
+    ]
 
 
 def test_a_git_that_fails_ends_the_run(
@@ -760,17 +728,14 @@ def test_help_says_what_it_holds(
         break_check.main(["--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    assert_lines(
-        out.splitlines(),
-        [
-            "usage: belt break-check [-h]",
-            "",
-            "Hold a pull request's title to what the change breaks",
-            "",
-            "options:",
-            "  -h, --help  show this help message and exit",
-        ],
-    )
+    assert out.splitlines() == [
+        "usage: belt break-check [-h]",
+        "",
+        "Hold a pull request's title to what the change breaks",
+        "",
+        "options:",
+        "  -h, --help  show this help message and exit",
+    ]
 
 
 @pytest.mark.parametrize(

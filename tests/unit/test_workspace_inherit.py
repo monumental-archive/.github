@@ -136,9 +136,10 @@ def test_a_list_valued_key_reports_empty_not_null() -> None:
     would call this key taken and never fire.
     """
     rows = [member("bare", keywords=[]), member("taker", keywords=["k"])]
-    got: list[bool | None] = [wi.inherits("keywords", ["k"], row, ROOT) for row in rows]
-    want: list[bool | None] = [False, True]
-    assert got == want
+    assert [wi.inherits("keywords", ["k"], row, ROOT) for row in rows] == [
+        False,
+        True,
+    ]
 
 
 def test_a_path_key_is_rebased_by_cargo_and_still_counts() -> None:
@@ -165,11 +166,10 @@ def test_a_bool_readme_resolves_to_whatever_cargo_found() -> None:
     whether the member reports a readme at all.
     """
     rows = [member("taker", readme="../../README.md"), member("bare", readme=None)]
-    got: list[bool | None] = [
-        wi.inherits("readme", DISCOVER, row, ROOT) for row in rows
+    assert [wi.inherits("readme", DISCOVER, row, ROOT) for row in rows] == [
+        True,
+        False,
     ]
-    want: list[bool | None] = [True, False]
-    assert got == want
 
 
 def test_a_false_readme_is_undecidable() -> None:
@@ -206,8 +206,7 @@ def test_a_key_no_member_takes_is_reported_with_every_member() -> None:
     findings = wi.judge({"rust-version": "1.97"}, members, ROOT, [])
     assert len(findings) == 1
     assert findings[0].key == "rust-version"
-    takers: list[str] = ["a", "b"]
-    assert findings[0].takers == takers
+    assert findings[0].takers == ["a", "b"]
 
 
 def test_publish_is_reported_unjudged_rather_than_guessed() -> None:
@@ -312,8 +311,7 @@ def test_reads_the_declared_table() -> None:
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "Cargo.toml").write_text('[workspace.package]\nrust-version = "1.82"\n')
-        want: dict[str, object] = {"rust-version": "1.82"}
-        assert wi.workspace_package(root) == want
+        assert wi.workspace_package(root) == {"rust-version": "1.82"}
 
 
 def test_a_workspace_without_the_table_reads_empty() -> None:
@@ -321,15 +319,13 @@ def test_a_workspace_without_the_table_reads_empty() -> None:
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
-        none: dict[str, object] = {}
-        assert wi.workspace_package(root) == none
+        assert wi.workspace_package(root) == {}
 
 
 def test_a_manifest_with_no_workspace_reads_empty(tmp_path: Path) -> None:
     """A package manifest declares nothing for members to take."""
     (tmp_path / "Cargo.toml").write_text("[package]\nname = 'a'\n")
-    none: dict[str, object] = {}
-    assert wi.workspace_package(tmp_path) == none
+    assert wi.workspace_package(tmp_path) == {}
 
 
 def test_a_package_table_of_the_wrong_shape_is_a_finding(

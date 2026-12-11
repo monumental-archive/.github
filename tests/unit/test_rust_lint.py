@@ -1840,9 +1840,9 @@ def test_fix_rust_fixes_a_marked_root_with_cfg_fuzzing(
     err = capfd.readouterr().err
     assert status == 0, err
     seen = every_workspace.flags()
-    fixed: list[str] = [line for line in seen if line.startswith("fuzz/")]
-    want: list[str] = ["fuzz/Cargo.toml --cfg fuzzing"]
-    assert want == fixed
+    assert [line for line in seen if line.startswith("fuzz/")] == [
+        "fuzz/Cargo.toml --cfg fuzzing"
+    ]
     assert "Cargo.toml unset" in every_workspace.flags()
 
 

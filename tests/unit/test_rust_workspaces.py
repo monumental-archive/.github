@@ -134,17 +134,17 @@ def test_two_roots_top_first_vendor_never_asked(
     out, err = capfd.readouterr()
     assert (out, err) == ("", "")
     assert listed == ["Cargo.toml", "fuzz/Cargo.toml"]
-    asked: list[str] = sorted(planted.asked())
-    want = ["Cargo.toml", "crates/a/Cargo.toml", "fuzz/Cargo.toml"]
-    assert want == asked
+    assert sorted(planted.asked()) == [
+        "Cargo.toml",
+        "crates/a/Cargo.toml",
+        "fuzz/Cargo.toml",
+    ]
 
 
 def test_a_tree_with_no_top_manifest_lists_the_rest_sorted() -> None:
     """No Cargo.toml at the top: nothing is put first."""
-    bare: list[str] = ["a", "b"]
-    topped: list[str] = ["Cargo.toml", "a", "z"]
-    assert bare == rust_workspaces.ordered({"b", "a"})
-    assert topped == rust_workspaces.ordered({"z", "Cargo.toml", "a"})
+    assert rust_workspaces.ordered({"b", "a"}) == ["a", "b"]
+    assert rust_workspaces.ordered({"z", "Cargo.toml", "a"}) == ["Cargo.toml", "a", "z"]
 
 
 def refusal() -> findings.RefusedError:
@@ -233,9 +233,8 @@ def test_resolved_is_the_roots_or_raises_having_said_nothing(
 ) -> None:
     """The roots; a group on an unresolved manifest, nothing written before it."""
     planted = Planted(tmp_path, env=env)
-    roots: list[str] = ["Cargo.toml", "fuzz/Cargo.toml"]
     planted.enter(monkeypatch)
-    assert rust_workspaces.resolved() == roots
+    assert rust_workspaces.resolved() == ["Cargo.toml", "fuzz/Cargo.toml"]
     assert not capfd.readouterr().err
     refused = Planted(tmp_path / "outside", "outside", env=env)
     refused.enter(monkeypatch)
@@ -309,9 +308,7 @@ def test_the_cfg_is_appended_to_the_variable_cargo_reads(
 def test_an_unmarked_root_adds_nothing(manifest: Callable[[str], str]) -> None:
     """No marker: no variable is named, whatever is already set."""
     plain = manifest("[workspace]\n")
-    nothing: dict[str, str] = {}
-    added = rust_workspaces.rustflags(plain, {"RUSTFLAGS": "-Cx"})
-    assert nothing == added
+    assert rust_workspaces.rustflags(plain, {"RUSTFLAGS": "-Cx"}) == {}
 
 
 @pytest.mark.parametrize(
@@ -339,11 +336,8 @@ def test_built_as_restores_after_a_raise(
 ) -> None:
     """An exception inside still puts the environment back."""
     marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
-    empty: dict[str, str] = {}
     for name in list(os.environ):
         monkeypatch.delenv(name)
-    for name, value in empty.items():
-        monkeypatch.setenv(name, value)
     with pytest.raises(KeyError), rust_workspaces.built_as(marked):
         _ = os.environ["PLANTED_ABSENT"]
     assert "RUSTFLAGS" not in os.environ
