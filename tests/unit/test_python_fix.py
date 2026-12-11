@@ -1,0 +1,50 @@
+"""fix:python holds the fixer contract with the real ruff (#2496).
+
+A fixer writes what the machine can and exits 0; it exits non-zero only
+when it could not run, and what remains is its lint's to report. The
+row calls belt/python_fix.py's `main` in this process with the belt's
+real ruff at the delivered config, in a tree tracking a finding ruff
+cannot fix beside a line its formatter rewraps. The table of every
+branch is tests/unit/test_tool_commands.py's; this file runs under the
+belt's tools (`mise run test`, or `mise x --`).
+"""
+
+from typing import TYPE_CHECKING
+
+from belt import launcher, python_fix
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    import pytest
+
+    from tests import support
+
+# S307, which ruff reports and never rewrites, beside a line past the
+# length that ruff format rewraps.
+PYTHON = (
+    '"""A module."""\n'
+    "\n"
+    'value = eval("1")\n'
+    'names = {"alpha": 1111111111, "beta": 2222222222, "gamma": 3333333333,'
+    ' "delta": 4444444444}\n'
+)
+
+
+def test_python_formats_past_a_finding_ruff_cannot_fix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    as_task: Callable[[str], None],
+) -> None:
+    """The finding is left at 0, and the long line is still rewrapped."""
+    as_task("fix:python")
+    (tmp_path / "a.py").write_text(PYTHON)
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert launcher.ended(lambda: python_fix.main([])) == 0
+    after = (tmp_path / "a.py").read_text()
+    assert 'value = eval("1")\n' in after
+    assert PYTHON.splitlines()[3] not in after
+    assert '    "alpha": 1111111111,\n' in after

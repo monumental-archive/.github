@@ -1,8 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_tracked_read files ":!vendor/**" "*.toml"
-[[ -n ${files[0]+set} ]] || {
-  echo "fix:toml: no TOML tracked, nothing to fix"
-  exit 0
-}
-printf '%s\0' "${files[@]}" | xargs -0 taplo fmt --config "${ORG_BELT_DIR:?}/taplo-org.toml"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" toml-fix

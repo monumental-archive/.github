@@ -598,7 +598,7 @@ python = "3.15.2"
 # closest-to-policy path without aqua. Like biome and golangci-lint,
 # unprovable here: the canon tracks no Rust, so it is exercised first
 # in a consumer (docs/tooling-verdicts.md); the task's file list is held
-# by planted rows (tests/test_machete.py, #2008).
+# by planted rows (tests/unit/test_machete.py, #2008).
 "github:bnjbvr/cargo-machete" = "v0.10.1"
 # The Rust test runner (#2666): a process per test, one pool across
 # every binary, exact filtersets and a JUnit report, so a Rust test
@@ -832,7 +832,7 @@ dir = "{{cwd}}"
 # Tracked files only (#1986), on the standing rule: given no paths,
 # typos walks the directory and reads every file git does not ignore,
 # so a local `cargo mutants` run's mutants.out/ logs reddened the gate.
-# The list comes from org_tracked; --force-exclude keeps the config's
+# The list is git's (belt/typos.py); --force-exclude keeps the config's
 # extend-exclude applying to the paths named. typos still checks each
 # named file's NAME.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/typos"
@@ -1045,8 +1045,9 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/editorconfig"
 [tasks."lint:yaml"]
 description = "YAML lint (yamllint, full rule inventory at error + --strict)"
 dir = "{{cwd}}"
-# The org's yamllint config is DELIVERED, never copied: the task file
-# passes -c "${ORG_BELT_DIR}/yamllint.yaml" explicitly, so delivery
+# The org's yamllint config is DELIVERED, never copied: the command
+# (belt/yaml_lint.py) passes -c with the belt's own mise/yamllint.yaml
+# explicitly, so delivery
 # never depends on yamllint's upward discovery and a repo tracks no
 # copy of its own (it joined the delivered set in dd5eea7, #455). The
 # rule set matters because yamllint's fallback is its own `default`
