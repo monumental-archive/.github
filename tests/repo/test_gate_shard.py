@@ -32,9 +32,9 @@ def test_the_applies_table_is_each_tasks_guard() -> None:
     PROPERTY_FILES, which APPLIES names rather than restates.
     """
     guarded = ["test:python-properties"]
-    names: list[str] = sorted([*guarded, "test:typescript-properties"])
-    applied: list[str] = sorted(gate_shard.APPLIES)
-    assert names == applied
+    assert sorted([*guarded, "test:typescript-properties"]) == sorted(
+        gate_shard.APPLIES
+    )
     tasks = reading.belt_tasks(reading.REAL)
     for task in guarded:
         shell = reading.body(reading.REAL, tasks[task])
@@ -49,6 +49,6 @@ def test_the_canon_shards_its_tests() -> None:
     rows = legs(
         gate_shard.plan(gate_shard.load(), tracked(root=HERE.parent), HERE.parent)
     )
-    want: list[tuple[object, ...]] = [("test", "test", k, 8) for k in range(1, 9)]
-    got: list[tuple[object, ...]] = [r for r in rows if r[0] == "test"]
-    assert want == got
+    assert [("test", "test", k, 8) for k in range(1, 9)] == [
+        r for r in rows if r[0] == "test"
+    ]

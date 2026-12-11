@@ -122,7 +122,6 @@ ADOPTION = ".cargo/mutants.toml"
 # 0 (all caught), 2 (survivors), 3 (timeouts). Anything else judged
 # nothing; a red baseline is 4.
 JUDGED = frozenset({0, 2, 3})
-EXIT_RED = 1
 # The Rust files the leg reads for records and skips.
 SOURCES = ("*.rs", ":!vendor/**")
 
@@ -245,42 +244,39 @@ def pinned(text: str) -> list[tuple[int, str]]:
     ]
 
 
-def reasons() -> int:
+def reasons() -> None:
     """Hold every exclusion to its reason line, and to naming no position.
 
-    Returns:
-        0 when every entry has its reason and none pins a position, 1
-        otherwise.
+    Raises:
+        ExceptionGroup: a refusal for each entry with no reason, then
+            each that pins a position.
 
     """
     text = Path(ADOPTION).read_text(errors="replace")
-    found = unexplained(text)
-    for number, key, entry in found:
-        findings.finding(
-            LANGUAGE,
+    refused = [
+        findings.RefusedError(
             f"{ADOPTION}:{number}: {key} entry {entry} has no # reason line above it",
             [
-                (
-                    "an exclusion records a mutant the suite cannot kill;"
-                    " say why, one # line above each entry"
-                )
+                ("an exclusion records a mutant the suite cannot kill;"
+                " say why, one # line above each entry")
             ],
+            subject=LANGUAGE,
         )
-    positions = pinned(text)
-    for number, entry in positions:
-        findings.finding(
-            LANGUAGE,
+        for number, key, entry in unexplained(text)
+    ]
+    refused += [
+        findings.RefusedError(
             f"{ADOPTION}:{number}: exclude_re entry {entry} pins a line and column",
             [
-                (
-                    "record the mutant at its site instead, on its line or"
-                    f" the line above: {SPELLING}"
-                )
+                ("record the mutant at its site instead, on its line or"
+                f" the line above: {SPELLING}")
             ],
+            subject=LANGUAGE,
         )
-    if found or positions:
-        return EXIT_RED
-    return 0
+        for number, entry in pinned(text)
+    ]
+    if refused:
+        raise ExceptionGroup("an exclusion is unexplained", refused)
 
 
 def escape(text: str) -> str:
@@ -394,26 +390,29 @@ def malformed(records: Sequence[Record]) -> list[str]:
     return found
 
 
-def sound(found: Sequence[Record]) -> bool:
+def sound(found: Sequence[Record]) -> None:
     """Hold the site records to their form, each fault named.
 
-    Returns:
-        True when every record is well formed.
+    Raises:
+        ExceptionGroup: a refusal for each record that is not well formed.
 
     """
     wrong = malformed(found)
-    for message in wrong:
-        findings.finding(
-            LANGUAGE,
-            message,
+    if wrong:
+        raise ExceptionGroup(
+            "a site record is malformed",
             [
-                (
-                    f"{SPELLING} — the mutation is cargo-mutants' own text"
-                    " for the mutant, without its ' in <function>'"
+                findings.RefusedError(
+                    message,
+                    [
+                        (f"{SPELLING} — the mutation is cargo-mutants' own text"
+                        " for the mutant, without its ' in <function>'")
+                    ],
+                    subject=LANGUAGE,
                 )
+                for message in wrong
             ],
         )
-    return not wrong
 
 
 def unmatched(found: Sequence[Record], names: Sequence[str]) -> list[str]:
@@ -628,23 +627,21 @@ def summary(row: str) -> None:
     (Path(folder) / "rust.tsv").write_text(f"{row}\n")
 
 
-def report(verdict: Verdict, named: tuple[int, int]) -> int:
+def report(verdict: Verdict, named: tuple[int, int]) -> None:
     """Print the survivors, the runs that judged nothing and the summary.
 
     Only a shard that judged everything it was given writes `rust.tsv`:
     a red run (as opposed to red survivors or records) writes nothing,
     and the totals step names the shard that is missing.
 
-    Returns:
-        0 when green, 1 when red.
+    Raises:
+        ExceptionGroup: the leg is red: a refusal for each run that
+            judged nothing and each record that explains nothing, then
+            the verdict's own.
 
     """
     for survivor in verdict.survivors:
         print(f"{LABEL}: survived: {survivor}")
-    for run in verdict.runs:
-        findings.finding(LANGUAGE, run)
-    for record in verdict.records:
-        findings.finding(LANGUAGE, record)
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
     print(
@@ -657,14 +654,22 @@ def report(verdict: Verdict, named: tuple[int, int]) -> int:
             f"\t{verdict.survived}\t{verdict.excluded}\twhole"
         )
     if red(verdict):
-        findings.finding(
-            LANGUAGE,
-            "red — delete code a survivor proves redundant, kill each survivor"
-            " with an assertion, or record an equivalent mutant at its site",
-            [f"on its line or the line above: {SPELLING}"],
+        raise ExceptionGroup(
+            "the leg is red",
+            [
+                *(
+                    findings.RefusedError(line, subject=LANGUAGE)
+                    for line in [*verdict.runs, *verdict.records]
+                ),
+                findings.RefusedError(
+                    "red — delete code a survivor proves redundant, kill each"
+                    " survivor with an assertion, or record an equivalent"
+                    " mutant at its site",
+                    [f"on its line or the line above: {SPELLING}"],
+                    subject=LANGUAGE,
+                ),
+            ],
         )
-        return EXIT_RED
-    return 0
 
 
 def listing(flags: list[str], env: Mapping[str, str]) -> list[str]:
@@ -901,9 +906,12 @@ def run(named: tuple[int, int]) -> int:
 
     The reasons, the skips and the records are held first: cheap, and
     a malformed exclusion is red whatever the run would have found.
-
     Returns:
-        0 when nothing is unexplained or the leg skips, 1 otherwise.
+        0 when nothing is unexplained or the leg skips.
+
+    Raises:
+        findings.RefusedError: a `#[mutants::skip]` in the tree; each
+            other refusal is raised where it is found.
 
     """
     k, n = named
@@ -911,38 +919,34 @@ def run(named: tuple[int, int]) -> int:
         print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(f"{k}/{n}\tskipped")
         return 0
-    if reasons():
-        return EXIT_RED
+    reasons()
     skipped = skips()
     if skipped:
-        findings.finding(
-            LANGUAGE,
+        raise findings.RefusedError(
             "#[mutants::skip] in the tree:",
             [
                 *skipped,
                 f"record an equivalent mutant at its site instead: {SPELLING}",
             ],
+            subject=LANGUAGE,
         )
-        return EXIT_RED
     found = read_records()
-    if not sound(found):
-        return EXIT_RED
-    return report(mutate_all(named, found), named)
+    sound(found)
+    report(mutate_all(named, found), named)
+    return 0
 
 
 def main(argv: list[str]) -> int:
     """Run the leg on the shard MUTANTS_SHARD names.
 
+    A red leg is refused where it is found, status 1.
+
     Returns:
-        The leg's status: 0 green or skipped, 1 red.
+        0 when green or skipped.
 
     """
     argparse.ArgumentParser(
         prog="belt mutants-rust", description="Run this shard's Rust mutants"
     ).parse_args(argv)
-    try:
-        named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    except findings.RefusedError as bad:
-        findings.finding("", str(bad))
-        return EXIT_RED
+    named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     return run(named or (1, 1))

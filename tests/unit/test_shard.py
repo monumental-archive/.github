@@ -125,9 +125,8 @@ def test_name_refuses_a_malformed_shard(
 # The union check, planted: each defect red by name.
 def test_whole() -> None:
     """Two shards that split the population exactly: green."""
-    none: list[str] = []
     got = shard.union([doc(1, 2, ["a", "c"]), doc(2, 2, ["b", "d"])], {"t": 2})
-    assert none == got
+    assert got == []
 
 
 def test_a_shard_drops_an_item() -> None:
@@ -450,23 +449,20 @@ def test_nothing_is_recorded_without_a_directory_and_a_shard(
     """No file named, and no directory made."""
     reported.set(**values)
     assert shard.recording("pytest", ".pytest.xml") is None
-    none: list[str] = []
-    assert none == reported.written()
+    assert reported.written() == []
 
 
 # The deal (#2664): longest first, to the least-loaded shard.
 def test_the_longest_go_to_the_least_loaded() -> None:
     """Each unit to the shard with the least dealt, the longest first."""
     measured = {"a": 9.0, "b": 5.0, "c": 4.0, "d": 3.0, "e": 1.0}
-    want: list[list[str]] = [["a"], ["b", "e"], ["c", "d"]]
-    assert want == shard.deal(sorted(measured), 3, measured)
+    assert shard.deal(sorted(measured), 3, measured) == [["a"], ["b", "e"], ["c", "d"]]
 
 
 def test_ties_go_by_name_then_shard_number() -> None:
     """Equal times in name order; equal loads to the lower shard."""
     measured = dict.fromkeys(["d", "b", "c", "a"], 2.0)
-    want: list[list[str]] = [["a", "c"], ["b", "d"]]
-    assert want == shard.deal(["d", "b", "c", "a"], 2, measured)
+    assert shard.deal(["d", "b", "c", "a"], 2, measured) == [["a", "c"], ["b", "d"]]
 
 
 def test_a_unit_with_no_time_costs_the_mean() -> None:
@@ -476,21 +472,22 @@ def test_a_unit_with_no_time_costs_the_mean() -> None:
     there, does not move it.
     """
     measured = {"a": 6.0, "b": 2.0, "gone": 100.0}
-    want: list[list[str]] = [["a"], ["b", "new"]]
-    assert want == shard.deal(["a", "b", "new"], 2, measured)
+    assert shard.deal(["a", "b", "new"], 2, measured) == [["a"], ["b", "new"]]
     assert shard.deal(["a", "new", "b"], 2, measured) == [["a"], ["b", "new"]]
 
 
 def test_no_times_is_a_count_deal() -> None:
     """Every unit costs 1: dealt in name order, round the shards."""
-    want: list[list[str]] = [["a", "d"], ["b", "e"], ["c"]]
-    assert want == shard.deal(["e", "d", "c", "b", "a"], 3, {})
+    assert shard.deal(["e", "d", "c", "b", "a"], 3, {}) == [
+        ["a", "d"],
+        ["b", "e"],
+        ["c"],
+    ]
 
 
 def test_more_shards_than_units() -> None:
     """A shard dealt nothing is empty, never an error."""
-    want: list[list[str]] = [["a"], []]
-    assert want == shard.deal(["a"], 2, {})
+    assert shard.deal(["a"], 2, {}) == [["a"], []]
 
 
 @pytest.mark.parametrize("n", [1, 2, 3, 5, 8])
@@ -566,8 +563,7 @@ def test_no_report_without_a_directory_and_a_shard(
     """A laptop's run, or one not sharded, writes nothing anywhere."""
     reported.set(**values)
     shard.report("pytest", "", ["a"], ["a"])
-    none: list[str] = []
-    assert none == reported.written()
+    assert reported.written() == []
 
 
 def test_usage_names_both_modes(
@@ -725,8 +721,7 @@ def test_two_shards_run_the_whole_suite_once(
     )
     want = [f"suite/test_{n}.py" for n in "abcde"]
     assert want == ran
-    none: list[str] = []
-    assert none == shard.union(reports, {"test:py": 2})
+    assert shard.union(reports, {"test:py": 2}) == []
 
 
 def test_one_shard_alone_is_red(

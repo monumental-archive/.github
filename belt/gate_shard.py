@@ -981,6 +981,9 @@ def main(argv: list[str]) -> int:
     Returns:
         The exit status: mise's for `run`, 2 for a malformed command line.
 
+    Raises:
+        findings.RefusedError: `run` or `deal` with no mise on PATH.
+
     """
     parser = argparse.ArgumentParser(
         prog="belt gate-shard", description="Plan the gate's runners, and run one"
@@ -1017,8 +1020,7 @@ def main(argv: list[str]) -> int:
     if args.mode == "run" and args.at > args.of:
         parser.error(f"shard {args.at} is past {args.of}")
     if shutil.which("mise") is None:
-        print("gate_shard: mise is not on PATH", file=sys.stderr)
-        return 1
+        raise findings.RefusedError("mise is not on PATH")
     if args.mode == "run":
         return run(args.leg, args.task, args.at, args.of)
     dealt = hands(args.of)

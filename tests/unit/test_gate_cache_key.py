@@ -741,8 +741,7 @@ def test_main_writes_the_digest_of_the_rustc_on_path(
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert gate_cache_key.rustc_digest(RUSTC) == got["digest"]
-    want: set[str] = {"digest", "inputs"}
-    assert want == set(got)
+    assert {"digest", "inputs"} == set(got)
     assert out == (
         f"gate-cache-key: {got['digest']} for rustc 1.97.1 (6b00bc388 2026-08-05),"
         f" inputs {got['inputs']}\n"

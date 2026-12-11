@@ -545,14 +545,17 @@ def test_trailing_blank_lines(
 @pytest.mark.usefixtures("breaking_footer_state")
 def test_breaking_reads_the_footer() -> None:
     """#1924: the footer's lines, to the next footer or the end."""
-    spaced: list[str] = ["BREAKING CHANGE: a", "b", ""]
-    none: list[str] = []
-    hyphened: list[str] = ["BREAKING-CHANGE: a", "", "c"]
-    assert (
-        squash_message.breaking("Refs #1\nBREAKING CHANGE: a\nb\n\nCloses #2") == spaced
-    )
-    assert squash_message.breaking("Refs #1\n\nprose") == none
-    assert squash_message.breaking("BREAKING-CHANGE: a\n\nc") == hyphened
+    assert squash_message.breaking("Refs #1\nBREAKING CHANGE: a\nb\n\nCloses #2") == [
+        "BREAKING CHANGE: a",
+        "b",
+        "",
+    ]
+    assert squash_message.breaking("Refs #1\n\nprose") == []
+    assert squash_message.breaking("BREAKING-CHANGE: a\n\nc") == [
+        "BREAKING-CHANGE: a",
+        "",
+        "c",
+    ]
 
 
 def entry_after_blank(body: str, entry: list[str]) -> bool:

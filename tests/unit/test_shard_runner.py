@@ -267,18 +267,15 @@ class Runner:
     def whole(self, n: int, shares: list[list[str]], population: list[str]) -> None:
         """Hold the shards to the population and the reports to the shares."""
         ran = sorted(item for share in shares for item in share)
-        want: list[str] = sorted(population)
-        assert want == ran
-        none: list[str] = []
-        assert none == shard.union(shard.load(self.reports), {"test:suite": n})
+        assert sorted(population) == ran
+        assert shard.union(shard.load(self.reports), {"test:suite": n}) == []
         reported: dict[int, list[str]] = {}
         for doc in shard.load(self.reports):
             k = decoded.as_int(doc.get("shard"), "shard")
             items = decoded.as_array(doc.get("ran"), "ran")
             reported[k] = sorted(decoded.as_str(i, "ran") for i in items)
         mine = {k: sorted(share) for k, share in enumerate(shares, 1) if share}
-        kept: dict[int, list[str]] = {k: v for k, v in reported.items() if v}
-        assert mine == kept
+        assert mine == {k: v for k, v in reported.items() if v}
 
 
 @pytest.fixture
@@ -332,9 +329,7 @@ def test_the_contract_the_stand_in_keeps(
         out, err = capfd.readouterr()
         assert status == 0, err
         shares.append(runner.share(words(out), {"STUB_FILES": " ".join(FILES)}))
-    want: list[list[str]] = [sorted(order[:3]), sorted(order[3:])]
-    got: list[list[str]] = [sorted(s) for s in shares]
-    assert want == got
+    assert [sorted(order[:3]), sorted(order[3:])] == [sorted(s) for s in shares]
 
 
 def test_the_command_gains_the_flag(
@@ -347,8 +342,7 @@ def test_the_command_gains_the_flag(
     )
     out, err = capfd.readouterr()
     assert status == 0, err
-    want: list[str] = ["vitest", "run", "--project", "unit", "--shard=2/2"]
-    assert want == words(out)
+    assert words(out) == ["vitest", "run", "--project", "unit", "--shard=2/2"]
 
 
 def test_a_vitest_with_projects_is_handed_root_relative_paths(
@@ -548,8 +542,7 @@ def test_nextest_two_and_three_shards_run_the_suite_once(
     ran = sorted(test for share in shares for test in share)
     assert ran == TESTS
     reports = shard.load(nextest.reports)
-    none: list[str] = []
-    assert none == shard.union(reports, {"test:suite": n})
+    assert shard.union(reports, {"test:suite": n}) == []
     for doc in reports:
         assert doc["population"] == TESTS
         assert doc["ran"] == shares[decoded.as_int(doc["shard"], "shard") - 1]
@@ -684,7 +677,7 @@ def test_options_stay_and_paths_become_files(
     out, err = capfd.readouterr()
     assert status == 0, err
     report = shard.recording("pytest", ".pytest.xml")
-    want: list[str] = [
+    assert [
         "python3",
         "-m",
         "pytest",
@@ -694,8 +687,7 @@ def test_options_stay_and_paths_become_files(
         *("--junitxml", str(report), "-o", "junit_family=xunit1"),
         "tests/sub/test_c.py",
         "tests/test_b.py",
-    ]
-    assert want == words(out)
+    ] == words(out)
 
 
 def test_the_pytest_listing_carries_every_belt_runs_arguments(
@@ -917,7 +909,7 @@ def test_flags_stay_and_patterns_become_packages(
     )
     out, err = capfd.readouterr()
     assert status == 0, err
-    want: list[str] = [
+    assert words(out) == [
         "go",
         "test",
         "-run",
@@ -928,7 +920,6 @@ def test_flags_stay_and_patterns_become_packages(
         "-args",
         "-x",
     ]
-    assert want == words(out)
 
 
 def test_go_test_a_shard_dealt_nothing_runs_true(
