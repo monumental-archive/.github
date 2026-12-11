@@ -18,7 +18,7 @@ In order, for both:
   refused for the plainer reason: one shape, one name.
 - The generated config is tracked: refused, the belt writes it.
 - `lint` only: a file-wide suppression (belt/biome_suppressions.py).
-- Every refusal above is said, then the run ends red once (#2500).
+- Every refusal above is raised together, one group (#2500, #2706).
 - The config is generated; a finding there ends the run.
 
 Then `fix` runs `biome check --write` (safe fixes only, never
@@ -46,6 +46,7 @@ from pathlib import Path
 
 from belt import biome_config, biome_suppressions, findings, tracked
 from belt.decoded import UndecodableError, is_object, load_json
+from belt.skipped import skipped
 
 FILES = (
     ":!vendor/**",
@@ -63,44 +64,55 @@ class Args(argparse.Namespace):
     mode: str
 
 
-def refused(task: str, paths: list[str]) -> bool:
+def held(task: str, paths: list[str]) -> None:
     """Refuse a tree whose biome configs are not the belt's to read.
 
-    Returns:
-        True after any finding; every check runs.
+    Every check runs, and every refusal is raised together after the
+    last (#2500).
+
+    Raises:
+        ExceptionGroup: each refusal, a `findings.RefusedError`.
 
     """
-    red = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = []
     nested = tracked.tracked(*NESTED)
     if nested:
-        findings.finding(
-            "",
-            "a repo declares its biome domains in a root biome.json and nowhere else",
-            [
-                *(f"tracked: {path}" for path in nested),
+        refused.append(
+            findings.RefusedError(
                 (
-                    "a nested config takes root:false + extends and may then switch a "
-                    "rule off in one"
+                    "a repo declares its biome domains in a root biome.json and"
+                    " nowhere else"
                 ),
-                (
-                    "subtree — biome's own monorepo guide demonstrates exactly that; "
-                    "the org has no"
-                ),
-                (
-                    "such surface. A .jsonc root is refused for the plainer reason: "
-                    "one shape, one name."
-                ),
-            ],
+                [
+                    *(f"tracked: {path}" for path in nested),
+                    (
+                        "a nested config takes root:false + extends and may then switch"
+                        " a rule off in one"
+                    ),
+                    (
+                        "subtree — biome's own monorepo guide demonstrates exactly"
+                        " that; the org has no"
+                    ),
+                    (
+                        "such surface. A .jsonc root is refused for the plainer"
+                        " reason: one shape, one name."
+                    ),
+                ],
+            )
         )
-        red = True
     if tracked.has(GENERATED):
-        findings.finding(
-            "", f"{GENERATED} is tracked; the belt writes it for the length of one run"
+        refused.append(
+            findings.RefusedError(
+                f"{GENERATED} is tracked; the belt writes it for the length of one run"
+            )
         )
-        red = True
-    if task == "lint:biome" and biome_suppressions.check(paths) != 0:
-        red = True
-    return red
+    if task == "lint:biome":
+        try:
+            biome_suppressions.check(paths)
+        except* findings.RefusedError as group:
+            refused.append(group)
+    if refused:
+        raise ExceptionGroup(task, refused)
 
 
 def counts(report: Path) -> list[int] | None:
@@ -130,8 +142,11 @@ def lint(paths: list[str]) -> int:
     """Run biome's check against the generated config.
 
     Returns:
-        0 clean; 1 on any finding of any severity, or a summary not of
-        the shape read here.
+        0 clean.
+
+    Raises:
+        findings.RefusedError: any finding of any severity, a report the
+            loader refuses, or a summary not of the shape read here.
 
     """
     config = ["--config-path", GENERATED]
@@ -151,11 +166,11 @@ def lint(paths: list[str]) -> int:
         try:
             found = counts(report)
         except UndecodableError as err:
-            findings.finding("", f"biome's JSON report could not be read: {err}")
-            return 1
+            raise findings.RefusedError(
+                f"biome's JSON report could not be read: {err}"
+            ) from err
     if found is None:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "biome's JSON summary is not the shape this task reads — the reporter is",
             [
                 (
@@ -168,17 +183,14 @@ def lint(paths: list[str]) -> int:
                 ),
             ],
         )
-        return 1
     errors, warnings, infos = found
     if errors + warnings + infos:
         subprocess.run(["biome", "ci", *config, *paths])
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "
             "severity fails",
             ["run fix:biome for what biome can write; the rest is by hand"],
         )
-        return 1
     print(f"lint:biome: clean across {len(paths)} files")
     return 0
 
@@ -216,8 +228,12 @@ def main(argv: list[str]) -> int:
     """Run `lint:biome` or `fix:biome`.
 
     Returns:
-        0 clean, fixed or skipped, or fixed with findings left; 1 on a
-        finding or a refusal; biome's status when a fix cannot run.
+        0 clean, fixed or skipped, or fixed with findings left; the
+        generator's status when it ends the run; biome's status when a
+        fix cannot run.
+
+    The tree's refusals are raised before the config is generated, and
+    a lint finding is `lint`'s refusal.
 
     """
     parser = argparse.ArgumentParser(
@@ -232,10 +248,8 @@ def main(argv: list[str]) -> int:
 
     paths = tracked.tracked(*FILES)
     if not paths:
-        print(f"{task}: nothing biome parses is tracked, skipped")
-        return 0
-    if refused(task, paths):
-        return 1
+        return skipped("nothing biome parses is tracked")
+    held(task, paths)
     generator = biome_config.Args()
     generator.out = Path(GENERATED)
     try:

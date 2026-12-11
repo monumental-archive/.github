@@ -19,9 +19,10 @@ what biome ships, so this reads it: network, an audit, never the gate.
   otherwise the count of nursery rules, all named.
 
 Past the version and the schema's definitions, nothing stops at a
-finding: the config's half and the table's half each run, and every
-finding is said before the one red (#2500). A table row of the wrong
-shape stops only the check of domains against the table.
+refusal: the config's half and the table's half each run, and every
+refusal is raised together, one group, after the last (#2500, #2706).
+A table row of the wrong shape stops only the check of domains against
+the table.
 
 Both files are the belt's own, read from belt/tree.py's MISE.
 
@@ -43,12 +44,12 @@ import urllib.error
 from typing import TYPE_CHECKING
 
 from belt import biome_domains, decoded, findings, typed_std
+from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-EXIT_RED = 1
 # Where biome publishes each version's configuration schema.
 SCHEMAS = "https://biomejs.dev/schemas/{version}/schema.json"
 FETCH_SECONDS = 60
@@ -181,116 +182,120 @@ def named_rules(config: bytes) -> set[str]:
     return set(biome_domains.nursery_block(doc))
 
 
-def nursery_named(version: str, defs: dict[str, object], config: Path) -> bool:
+def nursery_named(version: str, defs: dict[str, object], config: Path) -> None:
     """Hold the schema's nursery rules against the org config.
 
-    Returns:
-        True when a nursery rule is unnamed, or the schema's nursery or
-        the config is not one this reads, its finding written.
+    Raises:
+        findings.RefusedError: the schema's nursery or the config is not
+            one this reads, or a nursery rule is unnamed.
 
     """
     try:
         upstream = shipped_rules(defs)
         named = named_rules(config.read_bytes())
     except decoded.UndecodableError as err:
-        findings.finding("", f"biome {version}: {err}")
-        return True
+        raise findings.RefusedError(f"biome {version}: {err}") from err
     missing = [rule for rule in upstream if rule not in named]
     if missing:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"biome {version} has nursery rules the org config does not name:",
             [*missing, *RULES_ADVICE],
         )
-    return bool(missing)
 
 
-def domains_named(version: str, defs: dict[str, object], table: Path) -> bool:
+def domains_named(version: str, defs: dict[str, object], table: Path) -> None:
     """Hold the domains the schema's rules carry against the table.
 
-    A rule biome cannot explain carries no domain, so it is said before
-    the table is read, and the table is still held against the rest.
+    A rule biome cannot explain carries no domain, so it is refused
+    before the table is read, and the table is still held against the
+    rest.
 
-    Returns:
-        True when the schema's groups are not ones this reads, a rule
-        is unexplained, a table row is malformed or a domain unnamed,
-        each finding written.
+    Raises:
+        findings.RefusedError: the schema's groups are not ones this
+            reads.
+        ExceptionGroup: a rule unexplained, then a table that does not
+            read or a domain unnamed, each a `findings.RefusedError`.
 
     """
     try:
         carried, unknown = carried_domains(shipped_rules_everywhere(defs))
     except decoded.UndecodableError as err:
-        findings.finding("", f"biome {version}: {err}")
-        return True
+        raise findings.RefusedError(f"biome {version}: {err}") from err
+    refused: list[findings.RefusedError] = []
     if unknown:
-        findings.finding(
-            "",
-            f"biome {version} cannot explain rules its own schema names:",
-            unknown,
+        refused.append(
+            findings.RefusedError(
+                f"biome {version} cannot explain rules its own schema names:", unknown
+            )
         )
     try:
         recorded = {row.name for row in biome_domains.domains(table)}
-    except biome_domains.TableError as err:
-        findings.finding("", str(err))
-        return True
-    unnamed = [d for d in carried if d not in recorded]
-    if unnamed:
-        findings.finding(
-            "",
-            f"biome {version} has rule domains the org table does not name:",
-            [*unnamed, *DOMAINS_ADVICE],
-        )
-    return bool(unknown or unnamed)
+    except findings.RefusedError as refusal:
+        refused.append(refusal)
+    else:
+        unnamed = [d for d in carried if d not in recorded]
+        if unnamed:
+            refused.append(
+                findings.RefusedError(
+                    f"biome {version} has rule domains the org table does not name:",
+                    [*unnamed, *DOMAINS_ADVICE],
+                )
+            )
+    if refused:
+        raise ExceptionGroup(str(table), refused)
 
 
-def judge(version: str, schema: bytes) -> int:
+def judge(version: str, schema: bytes) -> None:
     """Hold the schema against the config and the table.
 
     The two halves need only the schema's definitions, so both run and
-    every finding is said before the one red (#2500).
+    every refusal is raised together after the last (#2500).
 
-    Returns:
-        0 when every rule and domain is named, EXIT_RED otherwise.
+    Raises:
+        findings.RefusedError: the schema's definitions are not ones this
+            reads.
+        ExceptionGroup: every refusal of both halves, in order.
 
     """
     task = findings.task_name()
     try:
         defs = definitions(schema)
     except decoded.UndecodableError as err:
-        findings.finding("", f"biome {version}: {err}")
-        return EXIT_RED
-    red = nursery_named(version, defs, MISE / "biome-org.json")
-    red = domains_named(version, defs, MISE / "biome-domains.tsv") or red
-    if red:
-        return EXIT_RED
+        raise findings.RefusedError(f"biome {version}: {err}") from err
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = []
+    try:
+        nursery_named(version, defs, MISE / "biome-org.json")
+    except findings.RefusedError as refusal:
+        refused.append(refusal)
+    try:
+        domains_named(version, defs, MISE / "biome-domains.tsv")
+    except* findings.RefusedError as group:
+        refused.append(group)
+    if refused:
+        raise ExceptionGroup(task, refused)
     print(
         f"{task}: all {len(shipped_rules(defs))} nursery rules of {version} are named",
         flush=True,
     )
-    return 0
 
 
 def main(argv: list[str]) -> int:
     """Hold the org's biome config and domain table against the schema.
 
+    No biome, or no version from it, is the version reader's refusal.
+
     Returns:
-        0 on a skip or when all is named, EXIT_RED on a finding;
-        argparse's 2 on a usage error.
+        0 on a skip or when all is named; argparse's 2 on a usage error.
 
     """
-    task = findings.task_name()
     parser = argparse.ArgumentParser(
         prog="belt biome-rules",
         description="Hold the org's biome config against biome's published schema",
     )
     parser.parse_args(argv)
-    try:
-        version = biome_domains.version()
-    except biome_domains.VersionError as err:
-        findings.finding("", str(err))
-        return EXIT_RED
+    version = biome_domains.version()
     schema = fetch(SCHEMAS.format(version=version))
     if schema is None:
-        print(f"{task}: schema for {version} unreachable, skipped", flush=True)
-        return 0
-    return judge(version, schema)
+        return skipped(f"schema for {version} unreachable")
+    judge(version, schema)
+    return 0

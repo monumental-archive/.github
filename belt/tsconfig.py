@@ -52,8 +52,11 @@ So the config is asked twice:
 
 The verdict is that run's exit status, never a reading of its text.
 The text is only shown: its `error TS` lines, without the file list
-the flag prints beside them. A refused config is one finding,
-`<tsconfig> does not resolve`, reported under the caller's task.
+the flag prints beside them. A refused config is one
+`findings.RefusedError`, `<tsconfig> does not resolve`, written under
+the caller's task (#2706).
+
+`require()` refuses a tree with no tsc on PATH, the same way.
 
 `lint:types` does not resolve: `tsc -p` itself refuses each of those
 configs with the same diagnostic (measured, tsc 7.0.2), so the program
@@ -68,6 +71,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import NoReturn
 
 from belt import findings, tracked
 
@@ -88,17 +92,15 @@ def projects() -> list[str]:
     return tracked.tracked(*PATHSPECS)
 
 
-def installed() -> bool:
-    """Say whether the belt's tsc is on PATH, with a finding when it is not.
+def require() -> None:
+    """Refuse a run with no tsc on PATH.
 
-    Returns:
-        True when it is; False after the finding.
+    Raises:
+        findings.RefusedError: the belt's tsc is not on PATH.
 
     """
     if shutil.which("tsc") is None:
-        findings.finding("", "tsc missing from the belt")
-        return False
-    return True
+        raise findings.RefusedError("tsc missing from the belt")
 
 
 def said(text: str) -> list[str]:
@@ -114,24 +116,30 @@ def said(text: str) -> list[str]:
     return [line for line in errors or lines if line]
 
 
-def refuse(cfg: str, output: bytes) -> None:
-    """Report a tsconfig tsc refuses, with the compiler's own message.
+def refuse(cfg: str, output: bytes) -> NoReturn:
+    """Refuse a tsconfig tsc refuses, with the compiler's own message.
 
     The output is shown, never parsed, so a byte that is not UTF-8 is
     shown replaced.
+
+    Raises:
+        findings.RefusedError: `<tsconfig> does not resolve`, tsc's
+            words its detail.
+
     """
-    findings.finding(
-        "", f"{cfg} does not resolve", said(output.decode(errors="replace"))
+    raise findings.RefusedError(
+        f"{cfg} does not resolve", said(output.decode(errors="replace"))
     )
 
 
-def resolve(cfg: str) -> bytes | None:
+def resolve(cfg: str) -> bytes:
     """Resolve one tsconfig with tsc, or refuse it.
+
+    A config tsc cannot read or cannot parse is `refuse`d.
 
     Returns:
         `--showConfig`'s document, the bytes tsc printed, for the
-        caller's loader; None after the finding, when tsc cannot read
-        the config or cannot parse it.
+        caller's loader.
 
     """
     shown = subprocess.run(
@@ -145,7 +153,6 @@ def resolve(cfg: str) -> bytes | None:
     )
     if shown.returncode != 0:
         refuse(cfg, shown.stdout + shown.stderr)
-        return None
     with tempfile.TemporaryDirectory() as work:
         scratch = Path(work)
         (scratch / "stub.d.ts").touch()
@@ -171,5 +178,4 @@ def resolve(cfg: str) -> bytes | None:
         )
     if parsed.returncode != 0:
         refuse(cfg, parsed.stdout)
-        return None
     return shown.stdout

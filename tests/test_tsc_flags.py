@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import tsc_flags
+from belt import launcher, tsc_flags
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -106,7 +106,7 @@ def test_tsc_missing_is_a_finding(
     """Named before the rulings are read."""
     as_task(TASK)
     monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
-    status = tsc_flags.main([])
+    status = launcher.ended(lambda: tsc_flags.main([]))
     assert (status, *capfd.readouterr()) == (
         1,
         "",

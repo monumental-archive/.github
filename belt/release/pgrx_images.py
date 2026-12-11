@@ -96,10 +96,6 @@ from belt import archives, decoded, findings
 ARCHES = ("amd64", "arm64")
 
 
-class RefusalError(Exception):
-    """An input this helper will not build or prove an image from."""
-
-
 def tarball_name(crate_dir: str, version: str, pg: str, arch: str) -> str:
     """Name the release tarball for one cell.
 
@@ -116,19 +112,20 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     """Extract one tarball and copy its two directories into the image tree.
 
     Raises:
-        RefusalError: the tarball is missing, or lacks `lib` or `extension`.
+        findings.RefusedError: the tarball is missing, or lacks `lib` or `extension`.
 
     """
     if not tarball.is_file():
-        msg = f"missing {shown} — the extension build did not produce this cell"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"missing {shown} — the extension build did not produce this cell",
+            annotate=True,
+        )
     archives.extract(tarball, arch_dir)
     lib = Path("pkgroot/usr/lib/postgresql") / pg / "lib"
     share = Path("pkgroot/usr/share/postgresql") / pg / "extension"
     for rel in (lib, share):
         if not (arch_dir / rel).is_dir():
-            msg = f"{shown} has no {rel}"
-            raise RefusalError(msg)
+            raise findings.RefusedError(f"{shown} has no {rel}", annotate=True)
     image = arch_dir / "image"
     shutil.copytree(arch_dir / lib, image / "lib", symlinks=True)
     shutil.copytree(arch_dir / share, image / "share" / "extension", symlinks=True)
@@ -170,16 +167,16 @@ def consumer_dockerfile(recipe: str, image: str, base: str, pg: str) -> str:
         `FROM <image> AS ext`, `FROM <base>`, then the recipe's COPY lines.
 
     Raises:
-        RefusalError: a reference that is not pinned by digest.
+        findings.RefusedError: a reference that is not pinned by digest.
 
     """
     for role, ref in (("extension image", image), ("base image", base)):
         if "@sha256:" not in ref:
-            msg = (
+            raise findings.RefusedError(
                 f"the {role} {ref} is not pinned by digest (@sha256:); the"
-                " consumer proof builds only from pinned references"
+                " consumer proof builds only from pinned references",
+                annotate=True,
             )
-            raise RefusalError(msg)
     return f"FROM {image} AS ext\nFROM {base}\n" + RECIPES[recipe].format(pg=pg)
 
 
@@ -190,23 +187,23 @@ def extension_name(tree: Path) -> str:
         The stem of its one `*.control` file.
 
     Raises:
-        RefusalError: no control file, or more than one.
+        findings.RefusedError: no control file, or more than one.
 
     """
     controls = sorted(p.stem for p in tree.glob("*.control"))
     if not controls:
-        msg = (
+        raise findings.RefusedError(
             f"{tree} holds no extension control file; the artifact image"
-            " ships no extension for the consumer proof to create"
+            " ships no extension for the consumer proof to create",
+            annotate=True,
         )
-        raise RefusalError(msg)
     if len(controls) > 1:
-        msg = (
+        raise findings.RefusedError(
             f"{tree} holds {len(controls)} extension control files"
             f" ({', '.join(controls)}); the consumer proof creates the one"
-            " extension the artifact image ships and cannot tell which"
+            " extension the artifact image ships and cannot tell which",
+            annotate=True,
         )
-        raise RefusalError(msg)
     return controls[0]
 
 
@@ -217,7 +214,7 @@ def base_image(table: Path, pg: str) -> str:
         The `[build]` row's digest-pinned reference.
 
     Raises:
-        RefusalError: `[build]` is not a table, it has no row for the
+        findings.RefusedError: `[build]` is not a table, it has no row for the
             major, or the row is not a reference.
 
     """
@@ -226,15 +223,18 @@ def base_image(table: Path, pg: str) -> str:
     # and a row of `[]` died here as a TypeError, and `build = "x16"`
     # matched pg 16 as a substring (#1556).
     if not decoded.is_object(rows):
-        msg = f"[build] in {table} is not a table of majors"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"[build] in {table} is not a table of majors", annotate=True
+        )
     if pg not in rows:
-        msg = f"pg{pg} has no build image in {table}"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"pg{pg} has no build image in {table}", annotate=True
+        )
     ref = rows[pg]
     if not isinstance(ref, str) or not ref:
-        msg = f"pg{pg}'s build image in {table} is not a reference"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"pg{pg}'s build image in {table} is not a reference", annotate=True
+        )
     return ref
 
 
@@ -264,7 +264,7 @@ def record_digest(record: Path) -> str:
         reference built from it is refused as unpinned.
 
     Raises:
-        RefusalError: the record is not a JSON object.
+        findings.RefusedError: the record is not a JSON object.
 
     """
     try:
@@ -272,7 +272,7 @@ def record_digest(record: Path) -> str:
             decoded.load_json(record.read_bytes()), f"the digest record {record}"
         )
     except decoded.UndecodableError as undecodable:
-        raise RefusalError(str(undecodable)) from undecodable
+        raise findings.RefusedError(str(undecodable), annotate=True) from undecodable
     digest = fields.get("digest")
     return digest if isinstance(digest, str) else ""
 
@@ -374,8 +374,10 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Run one verb, or refuse with the workflow's error line.
 
+    A refused input is the launcher's to write, as an error line.
+
     Returns:
-        0 on success, 1 on a refusal.
+        0 on success, else a failing docker call's status.
 
     """
     parser = argparse.ArgumentParser(prog="belt pgrx-images")
@@ -396,18 +398,12 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    try:
-        if args.verb == "prove":
-            return prove(
-                Proof(args.image, args.record, args.pg, args.canon, args.staged)
-            )
-        stage(
-            Cell(args.crate_dir, args.version, args.pg),
-            Path(args.tarballs),
-            Path(args.out),
-            args.tarballs.rstrip("/"),
-        )
-    except RefusalError as refusal:
-        findings.finding("", str(refusal), annotate=True)
-        return 1
+    if args.verb == "prove":
+        return prove(Proof(args.image, args.record, args.pg, args.canon, args.staged))
+    stage(
+        Cell(args.crate_dir, args.version, args.pg),
+        Path(args.tarballs),
+        Path(args.out),
+        args.tarballs.rstrip("/"),
+    )
     return 0
