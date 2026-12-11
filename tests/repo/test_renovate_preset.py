@@ -45,7 +45,7 @@ import re
 
 import pytest
 
-from belt import decoded, typed_std
+from belt import decoded
 from tests import support
 from tests.unit.test_renovate_preset import compiled
 
@@ -209,7 +209,7 @@ def test_icu_tag_to_version() -> None:
     )
     found = template.search("release-79.1")
     assert found is not None
-    assert typed_std.group(found, "version") == "79.1"
+    assert found.group("version") == "79.1"
     assert template.search("icu4x/2026-08-31/79.x") is None
 
 
@@ -313,8 +313,8 @@ def hours(age: str, where: str) -> int:
     m = AGE.fullmatch(age)
     if m is None:
         raise AssertionError(f"{where}: {age!r} is not an age in hours or days")
-    count = typed_std.group(m, 1) or "0"
-    return int(count) * (24 if typed_std.group(m, 2) == "days" else 1)
+    count = m.group(1) or "0"
+    return int(count) * (24 if m.group(2) == "days" else 1)
 
 
 def age_findings(doc: dict[str, object], belt: dict[str, object]) -> list[str]:

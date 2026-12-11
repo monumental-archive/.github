@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import typed_std, types_lint
+from belt import types_lint
 from tests import support
 from tests.unit.test_types_lint import (
     BARE_REMEDY,
@@ -337,7 +337,7 @@ def test_a_project_declaring_references_is_tsc_s_red(
     out, err = capfd.readouterr()
     assert (status, err) == (1, "")
     found = [
-        typed_std.group(m, 1)
+        m.group(1)
         for m in re.finditer(r"app/tsconfig\.json\(2,18\): error (TS[0-9]+):", out)
     ]
     assert found == codes, out

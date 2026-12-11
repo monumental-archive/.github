@@ -477,8 +477,7 @@ def test_a_shard_is_dealt_by_the_stored_times(
     """The first file by name took longest: shard 1 of 2 holds it alone."""
     times = tmp_path / "times.json"
     stored = {"a/prop_x.py": 10.0, "b/prop_y.py": 1.0, "c/prop_z.py": 1.0}
-    kept: dict[str, dict[str, float]] = {GATE_LABEL: stored}
-    times.write_text(json.dumps(kept))
+    times.write_text(json.dumps({GATE_LABEL: stored}))
     monkeypatch.setenv(shard.VARIABLE, "1/2")
     monkeypatch.setenv(shard.TASK, GATE_LABEL)
     monkeypatch.setenv(shard.TIMES, str(times))

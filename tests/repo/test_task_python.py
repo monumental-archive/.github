@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded, typed_std
+from belt import decoded
 from tests import support
 
 # A lower bound that keeps the law from passing vacuously.
@@ -99,7 +99,7 @@ def resolve(word: str, assigned: dict[str, str]) -> str:
     """
 
     def value(m: re.Match[str]) -> str:
-        return assigned.get(typed_std.group(m, 1) or "", typed_std.group(m) or "")
+        return assigned.get(m.group(1), m.group())
 
     return VARIABLE.sub(value, word.strip("\"'")).rsplit("/", 1)[-1]
 
@@ -126,7 +126,7 @@ def helper_starts(rel: str, task: str, body: str, tracked: set[str]) -> list[str
     for ln in lines:
         m = ASSIGNMENT.match(ln)
         if m:
-            key, value = typed_std.group(m, 1) or "", typed_std.group(m, 2) or ""
+            key, value = m.group(1), m.group(2)
             assigned.setdefault(key, value.strip("\"'"))
     out: list[str] = []
     for line in lines:
