@@ -1,13 +1,12 @@
 """lint:go-tidy and fix:go-tidy: every Go module's go.mod matches its source.
 
 The task's comment in mise/config.toml has the reasons (#374, #445);
-this is the two bodies' logic (#2191). The task files skip when no
-go.mod is tracked; the modules and the missing-go red are
-belt/go_modules.py's. Each module runs `go mod tidy -diff` in its
-own directory, which prints the diff tidy would apply and exits
-non-zero when there is one, writing nothing; every module is judged,
-each untidy one named under its diff and the run red once, and green
-counts the modules.
+this is the two bodies' logic (#2191). No go.mod tracked is the
+skip; the modules and the missing-go red are belt/go_modules.py's.
+Each module runs `go mod tidy -diff` in its own directory, which
+prints the diff tidy would apply and exits non-zero when there is one,
+writing nothing; every module is judged, each untidy one named under
+its diff and the run red once, and green counts the modules.
 
 `--fix` runs `go mod tidy` in each module instead. tidy has no
 finding to leave, so any non-zero is a failure, and a failure ends the
@@ -26,6 +25,7 @@ import subprocess
 from pathlib import Path
 
 from belt import findings, go_modules
+from belt.skipped import skipped
 
 
 class Args(argparse.Namespace):
@@ -59,9 +59,9 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    status, directories = go_modules.found()
-    if status:
-        return status
+    directories = go_modules.found()
+    if not directories:
+        return skipped("no go.mod tracked")
     red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     for directory in directories:
         if args.fix:

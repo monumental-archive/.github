@@ -227,7 +227,13 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
-    compiler = tsconfig.installed()
+    try:
+        tsconfig.require()
+    except findings.RefusedError as missing_tsc:
+        missing_tsc.write()
+        compiler = False
+    else:
+        compiler = True
     red = suppressions(sources)
     missing = uninstalled()
     # tsc reads a project, and resolves each dependency's types.
