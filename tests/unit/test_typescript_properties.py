@@ -10,8 +10,10 @@ the wrapper config it was given, prints a seed line per file and
 appends it to the seeded list as the belt's setup file would, and
 writes the JSON report the leg verifies. What fast-check does with the
 seed was measured on a real repository and is recorded in
-docs/tooling-verdicts.md. The task files' own guard, a tracked
-lockfile, is run by bash in its own rows.
+docs/tooling-verdicts.md. No fast-check in a tracked lockfile, none
+tracked at all among those, is the command's skip, before anything else
+is read (#2706); a refusal is raised, and the rows end the call as the
+launcher does.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
@@ -29,18 +31,13 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, shard, shard_runner, typed_std
+from belt import decoded, findings, launcher, shard, shard_runner, typed_std
 from belt import typescript_properties as tp
-from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
-
-# The restated settings the rows plant: every kind, then one file's.
-RESTATED_IN_ALL = 7
-RESTATED_IN_ONE = 3
 # A shell's status for a child killed by SIGTERM.
 TERMINATED = 143
 
@@ -215,8 +212,7 @@ class Ran:
 
         """
         if self.argv is None:
-            msg = "the runner never ran"
-            raise AssertionError(msg)
+            raise AssertionError("the runner never ran")
         return self.argv
 
     def written(self) -> str:
@@ -230,8 +226,7 @@ class Ran:
 
         """
         if self.wrapper is None:
-            msg = "the runner never ran"
-            raise AssertionError(msg)
+            raise AssertionError("the runner never ran")
         return self.wrapper
 
 
@@ -257,7 +252,7 @@ class Leg(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def leg(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -292,7 +287,7 @@ def leg(
         monkeypatch.setenv("STUB_OUT", str(out))
         for name, value in (env or {}).items():
             monkeypatch.setenv(name, value)
-        status = tp.main([profile])
+        status = launcher.ended(lambda: tp.main([profile]))
         stdout, stderr = capfd.readouterr()
         for name in env or {}:
             monkeypatch.delenv(name)
@@ -325,30 +320,6 @@ def args_after_config(argv: list[str]) -> list[str]:
 
     """
     return argv[argv.index("-c") + 2 :]
-
-
-# The task files' own guard: no lockfile tracked, no belt started.
-@pytest.mark.parametrize("profile", [GATE, AUDIT, LINT])
-def test_no_lockfile_skips_clean_by_name_in_the_task_file(
-    profile: str,
-    tmp_path: Path,
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> None:
-    """No lockfile tracked: the task file skips before the belt starts."""
-    task = TASKS[profile]
-    root = tmp_path / "repo"
-    plant(root, {"a.prop.test.ts": PROPERTY}, runner=False, env=env)
-    as_mise = task_run(task)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=root,
-        env=env(ORG_PYTHON_UNSET="unset", ORG_PYTHON="/nonexistent") | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stderr) == (0, "")
-    assert done.stdout == f"{task}: no fast-check in a tracked lockfile, skipped\n"
 
 
 # Nothing to run: exit 0, skipped, named.
@@ -421,9 +392,68 @@ def test_a_bad_audit_seed_is_a_usage_error(leg: Leg) -> None:
         {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
         env={"ORG_PROPERTY_SEED": "seven"},
     )
-    assert done.returncode == tp.EXIT_USAGE
+    assert done.returncode == 2
     assert (
         "ORG_PROPERTY_SEED must be a non-negative integer, got 'seven'" in done.stderr
+    )
+
+
+def test_a_bad_seed_with_no_fast_check_is_the_skip(leg: Leg) -> None:
+    """Nothing to run reads no seed: the skip, as the task's guard was first."""
+    done = leg(AUDIT, {"a.prop.test.ts": PROPERTY}, env={"ORG_PROPERTY_SEED": "seven"})
+    assert (done.returncode, done.stdout, done.stderr) == (
+        0,
+        "audit:typescript-properties: no fast-check in a tracked lockfile, skipped\n",
+        "",
+    )
+
+
+def test_a_bad_seed_raises_the_usage_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+) -> None:
+    """The command raises it, for the launcher to write: status 2, no subject."""
+    plant(tmp_path, {"pnpm-lock.yaml": LOCK_BOTH}, runner=False, env=env)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    monkeypatch.setenv("ORG_PROPERTY_SEED", "seven")
+    with pytest.raises(findings.RefusedError) as refused:
+        tp.main([AUDIT])
+    got = refused.value
+    assert (str(got), got.subject, got.status, got.task) == (
+        "ORG_PROPERTY_SEED must be a non-negative integer, got 'seven'",
+        "",
+        2,
+        "audit:typescript-properties",
+    )
+
+
+def test_no_vitest_pinned_raises_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner's reader raises it, the remedy its detail, status 1."""
+    monkeypatch.setenv("MISE_TASK_NAME", "test:typescript-properties")
+    with pytest.raises(findings.RefusedError) as refused:
+        tp.runner({"fast-check"})
+    got = refused.value
+    assert (str(got), got.detail, got.subject, got.status) == (
+        "*.prop.test.* tracked but the lockfile pins no vitest —",
+        ("the leg runs properties with the repository's own vitest (#1549)",),
+        "",
+        1,
+    )
+
+
+def test_a_malformed_shard_raises_the_usage_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deal raises it, in the shard reader's words, status 2."""
+    monkeypatch.setenv("MISE_TASK_NAME", "test:typescript-properties")
+    monkeypatch.setenv(shard.VARIABLE, "0/2")
+    with pytest.raises(findings.RefusedError) as refused:
+        tp.share("test:typescript-properties", ["a.prop.test.ts"])
+    got = refused.value
+    assert (str(got), got.subject, got.status) == (
+        "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)",
+        "",
+        2,
     )
 
 
@@ -744,7 +774,7 @@ class Judge(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Judge:
     """Give a row the lint's judgment over files it plants, by relative name.
 
@@ -845,7 +875,7 @@ def test_a_property_setting_its_own_time_is_red_by_name(judge: Judge) -> None:
         ("f.prop.test.ts:4", "skipAllAfterTimeLimit"),
     ):
         assert f"{site}: restates {what}{tail}" in out
-    assert out.count(": restates ") == RESTATED_IN_ALL, out
+    assert out.count(": restates ") == 7, out
 
 
 def test_a_quote_in_a_regex_hides_no_bound(judge: Judge) -> None:
@@ -863,7 +893,7 @@ def test_a_quote_in_a_regex_hides_no_bound(judge: Judge) -> None:
         ("a.prop.test.ts:3", "numRuns"),
     ):
         assert f"{site}: restates {what}{tail}" in out
-    assert out.count(": restates ") == RESTATED_IN_ONE, out
+    assert out.count(": restates ") == 3, out
 
 
 @pytest.mark.parametrize(
@@ -1070,7 +1100,7 @@ def test_a_listing_the_leg_cannot_read_is_red(
 FILES = ("c.prop.test.ts", "a.prop.test.ts", "b.prop.test.mts")
 
 
-@fixture
+@pytest.fixture
 def sharded(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None]:
     """Hand the runner one shard of the property files (#2160).
 
@@ -1246,7 +1276,7 @@ def test_an_unsharded_run_names_no_durations(leg: Leg) -> None:
 def test_a_malformed_shard_is_the_usage_exit(leg: Leg) -> None:
     """ORG_SHARD=0/2 is refused by name, exit 2, nothing run."""
     done = leg(GATE, GATE_FILES, env={"ORG_SHARD": "0/2"})
-    assert done.returncode == tp.EXIT_USAGE
+    assert done.returncode == 2
     assert done.stderr == (
         "test:typescript-properties: ORG_SHARD='0/2' is not a shard"
         " (k/n, 1 <= k <= n)\n"
@@ -1537,5 +1567,5 @@ def test_an_unknown_profile_is_a_usage_error(
     """Anything but gate, audit or lint: argparse's 2, the choices named."""
     with pytest.raises(SystemExit) as exited:
         tp.main(["deep"])
-    assert exited.value.code == tp.EXIT_USAGE
+    assert exited.value.code == support.USAGE
     assert "argument profile: invalid choice: 'deep'" in capfd.readouterr().err

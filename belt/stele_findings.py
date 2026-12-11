@@ -40,7 +40,7 @@ SOUND = frozenset({"PASS"})
 EXIT_REFUSED = 1
 
 
-class NotAReportError(ValueError):
+class NotAReportError(findings.RefusedError):
     """stele's output is not a report this reader implements."""
 
 
@@ -106,8 +106,9 @@ def decode(output: bytes) -> Report:
     doc = decoded.as_object(decoded.load_json(output), "the report")
     schema = decoded.as_int(doc.get("schema"), "schema")
     if schema != SCHEMA:
-        msg = f"the report is schema {schema}; this adapter reads schema {SCHEMA}"
-        raise NotAReportError(msg)
+        raise NotAReportError(
+            f"the report is schema {schema}; this adapter reads schema {SCHEMA}"
+        )
     listed = doc.get("findings")
     entries = [] if listed is None else decoded.as_array(listed, "findings")
     return Report(
@@ -130,8 +131,7 @@ def read_report(output: bytes) -> Report:
     try:
         return decode(output)
     except decoded.UndecodableError as err:
-        msg = f"the output is not stele's report: {err}"
-        raise NotAReportError(msg) from err
+        raise NotAReportError(f"the output is not stele's report: {err}") from err
 
 
 class Args(argparse.Namespace):

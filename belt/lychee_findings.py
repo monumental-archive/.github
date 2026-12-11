@@ -6,10 +6,13 @@ holds each failure as data: its `--format json` report. This is the one
 reader of it; belt/stele_findings.py is the shape it follows.
 
 Usage:
-  belt lychee-findings [<lychee's arguments>...]
+  belt lychee-findings
 
-runs `lychee --format json <arguments>` once, lychee's stderr passed
-through, and decodes the one document lychee writes to stdout. Each
+reads the tracked markdown (belt/selections.py), skips clean, by name,
+where there is none, and runs `lychee --format json --no-progress
+--include-fragments --config <the delivered lychee.toml> <files>` once,
+lychee's stderr passed through, and decodes the one document lychee
+writes to stdout. Each
 entry of its `error_map` goes through belt/findings.py: the subject is
 the file the entry is about (the map's key), the message
 `<url>: <status.text>`, the detail `line <span.line>`. The line is
@@ -30,12 +33,21 @@ import argparse
 import subprocess
 from dataclasses import dataclass
 
-from belt import decoded, findings
+from belt import decoded, findings, selections
+from belt.skipped import skipped
+from belt.tree import MISE
 
-EXIT_REFUSED = 1
+# lychee's arguments before the files: quiet, fragments checked, the
+# delivered config.
+OPTIONS = (
+    "--no-progress",
+    "--include-fragments",
+    "--config",
+    str(MISE / "lychee.toml"),
+)
 
 
-class NotAReportError(ValueError):
+class NotAReportError(findings.RefusedError):
     """lychee's output is not a report this reader implements."""
 
 
@@ -97,46 +109,39 @@ def read_report(output: bytes) -> tuple[Broken, ...]:
     try:
         return decode(output)
     except decoded.UndecodableError as err:
-        msg = f"the output is not lychee's report: {err}"
-        raise NotAReportError(msg) from err
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    args: list[str]
+        raise NotAReportError(f"the output is not lychee's report: {err}") from err
 
 
 def main(argv: list[str]) -> int:
-    """Run lychee and record each link it found broken.
+    """Run lychee over the tracked markdown and record each link it found broken.
 
     Returns:
-        lychee's exit status; EXIT_REFUSED when its output is not a
-        report of the shape read here, or lychee is not on PATH.
+        0 on a skip; else lychee's exit status.
+
+    Raises:
+        findings.RefusedError: lychee is not on PATH, or its output is
+            not a report of the shape read here.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt lychee-findings",
         description="Run lychee and record each link it found broken",
     )
-    parser.add_argument("args", nargs="*", metavar="ARGUMENT")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
+    parser.parse_args(argv)
     task = findings.task_name()
+    names = selections.selected("markdown")
+    if not names:
+        return skipped("no markdown tracked")
     try:
         ran = subprocess.run(
-            ["lychee", "--format", "json", *args.args], stdout=subprocess.PIPE
+            ["lychee", "--format", "json", *OPTIONS, *names], stdout=subprocess.PIPE
         )
-    except FileNotFoundError:
-        findings.finding("", "lychee is not on PATH")
-        return EXIT_REFUSED
+    except FileNotFoundError as err:
+        raise findings.RefusedError("lychee is not on PATH") from err
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:
-        findings.finding("", f"lychee exited {ran.returncode}: {err}")
-        return EXIT_REFUSED
+        raise findings.RefusedError(f"lychee exited {ran.returncode}: {err}") from err
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
     print(f"{task}: lychee: {len(report)} broken link(s)")
