@@ -6,8 +6,9 @@ number bought, not earned. This is the rule's enforcement, for the
 languages the belt measures. There is no allow-list and no per-site
 escape, because the standard has none.
 
-Reads NUL-separated paths on stdin (`org_tracked`, #1986) and reports, per finding, the
-file, the line and the rule. Exits 1 on any finding.
+Reads the tracked files of those languages, outside `vendor/` (#1986),
+and reports, per finding, the file, the line and the rule. A tree that
+tracks none skips clean (#2706). Exits 1 on any finding.
 
 Where a marker counts, by language:
 
@@ -27,13 +28,29 @@ import tokenize
 from pathlib import Path
 from typing import NamedTuple, override
 
-from belt import findings
-from belt.tracked import stdin_paths
+from belt import findings, tracked
+from belt.skipped import skipped
 
 PYTHON = frozenset({".py", ".pyi"})
 RUST = frozenset({".rs"})
 SCRIPT = frozenset({".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"})
 GO = frozenset({".go"})
+# The files the lint reads: every language above, vendored code aside.
+PATHSPECS = (
+    ":!vendor/**",
+    "*.py",
+    "*.pyi",
+    "*.rs",
+    "*.go",
+    "*.ts",
+    "*.tsx",
+    "*.mts",
+    "*.cts",
+    "*.js",
+    "*.jsx",
+    "*.mjs",
+    "*.cjs",
+)
 
 
 class Rule(NamedTuple):
@@ -169,20 +186,19 @@ def scan(path: str) -> list[Finding]:
 
 
 def main(argv: list[str]) -> int:
-    """Scan the paths on stdin and report.
-
-    The paths come on stdin, NUL-separated (`org_tracked`, #1986);
-    `argv` carries nothing the lint reads, as its task passes none.
+    """Scan the tracked source and report.
 
     Returns:
-        0 when no path holds an exclusion, 1 otherwise.
+        0 when no file holds an exclusion or none is tracked, 1 otherwise.
 
     """
     argparse.ArgumentParser(
         prog="belt coverage-exclusions",
-        description="Scan the paths on stdin and report",
+        description="Scan the tracked source and report",
     ).parse_args(argv)
-    paths = stdin_paths()
+    paths = tracked.tracked(*PATHSPECS)
+    if not paths:
+        return skipped("no Python, Rust, Go, TypeScript or JavaScript tracked")
     found = [f for p in paths for f in scan(p)]
     for each in found:
         findings.finding(f"{each.path}:{each.line}", each.rule)

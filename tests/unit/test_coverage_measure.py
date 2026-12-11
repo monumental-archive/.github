@@ -1,4 +1,4 @@
-"""Table tests for `belt coverage-measure` and `belt coverage-branches` (#2191).
+"""Table tests for `belt coverage-measure` (#2191).
 
 The rows that measure a whole planted tree live with the tasks they
 serve (test_coverage_tasks.py, test_coverage_go_rust.py,
@@ -13,15 +13,11 @@ from __future__ import annotations
 
 import os
 import subprocess
-from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import (
-    coverage_branches,
-    coverage_floor,
-    coverage_js_runner,
     coverage_measure,
     coverage_run,
     decoded,
@@ -34,7 +30,6 @@ from belt import (
     rust_task,
     tracked,
 )
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -124,7 +119,7 @@ class Row:
         return status, out, err
 
 
-@fixture
+@pytest.fixture
 def row(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -889,58 +884,6 @@ def test_the_task_name_is_put_back(row: Row) -> None:
     assert "MISE_TASK_NAME" not in os.environ
 
 
-# coverage-branches: the audit's own refusal.
-
-
-class Refusing:
-    """Stand in for a function that raises one error, whatever was asked."""
-
-    def __init__(self, error: Exception) -> None:
-        """Hold the error."""
-        self.error = error
-
-    def __call__(self, *_args: object, **_kwargs: object) -> object:
-        """Raise the error held."""
-        raise self.error
-
-
-def test_a_measurement_with_no_figure_is_refused(
-    row: Row, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The leg printed nothing: a check that reads nothing must not pass."""
-    monkeypatch.setattr(coverage_floor, "floor_of", Answer(Decimal("70.0")))
-    monkeypatch.setattr(coverage_measure, "lines", Answer([]))
-    monkeypatch.setenv("MISE_TASK_NAME", "audit:coverage-branches")
-    row.capfd.readouterr()
-    assert launcher.ended(lambda: coverage_branches.main([])) == 1
-    assert row.capfd.readouterr().err == (
-        "audit:coverage-branches: the measurement printed no rust-branches"
-        " figure — a check that reads nothing must not pass\n"
-    )
-
-
-def test_a_failed_measurement_is_its_status(
-    row: Row, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The measurement's own refusal is the audit's: its words and status."""
-    failed = 4
-    monkeypatch.setattr(coverage_floor, "floor_of", Answer(Decimal("70.0")))
-    refusal = findings.RefusedError(PLANTED, status=failed)
-    monkeypatch.setattr(coverage_measure, "lines", Refusing(refusal))
-    row.capfd.readouterr()
-    assert launcher.ended(lambda: coverage_branches.main([])) == failed
-    assert row.capfd.readouterr() == ("", f"{refusal.task}: {PLANTED}\n")
-
-
-def test_a_floor_that_cannot_be_read_is_red(row: Row) -> None:
-    """The floor's own refusal ends the audit before measuring."""
-    refusal = findings.RefusedError(PLANTED)
-    row.monkeypatch.setattr(coverage_floor, "floor_of", Refusing(refusal))
-    with pytest.raises(findings.RefusedError) as refused:
-        coverage_branches.main([])
-    assert refused.value is refusal
-
-
 # The tools' runners: what each reads, what each keeps off stdout.
 
 
@@ -1687,8 +1630,9 @@ def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) 
     (row.tree / "package.json").write_text("{")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
-    with pytest.raises(coverage_js_runner.UnreadError):
+    with pytest.raises(findings.RefusedError) as refused:
         coverage_measure.tree_facts()
+    assert refused.value.subject == "package.json"
 
 
 # The command line: its defaults and its help.

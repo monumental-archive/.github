@@ -1,17 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-org_tracked_has go.mod || {
-  echo "audit:coverage-go-branches: no go.mod, skipped"
-  exit 0
-}
-floor=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-floor read --leg go-branches) || exit 1
-[[ -n ${floor} ]] || {
-  echo "audit:coverage-go-branches: no go-branches line in .coverage-floor, skipped"
-  exit 0
-}
-pct=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-go-branches) || exit 1
-if [[ ${pct} != "go-branches "* ]] || awk -v p="${pct#go-branches }" -v f="${floor}" 'BEGIN { exit !(p < f) }'; then
-  org_finding "go-branches" "${pct#go-branches }% is below its derived floor ${floor}%"
-  exit 1
-fi
-echo "audit:coverage-go-branches: go-branches holds its floor ${floor} (${pct#go-branches }%)"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-go-branches

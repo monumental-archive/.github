@@ -517,12 +517,9 @@ def measure_typescript(
     if line not in JS_RUNS:
         return command
     directory = run / "typescript" / task_directory(task)
-    try:
-        measured = coverage_js_runner.measured_run(
-            line.removeprefix("vitest "), str(directory), command
-        )
-    except coverage_js_runner.RefusedError as err:
-        raise findings.RefusedError(str(err)) from err
+    measured = coverage_js_runner.measured_run(
+        line.removeprefix("vitest "), str(directory), command
+    )
     if measured is None:
         return command
     if not task:

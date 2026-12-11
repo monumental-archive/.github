@@ -1,4 +1,4 @@
-"""Table tests for the Rust branch-coverage floor (#1359).
+"""Rust branch-coverage tasks run as mise runs them (#1359).
 
 `audit:coverage-branches` holds the `rust-branches` line of
 `.coverage-floor` on the Monday cron, measured by
@@ -10,11 +10,8 @@ coverage-measure` and `coverage_floor.py`. Only `cargo` and `rustup`
 are stubs: cargo answers `metadata` with a workspace holding no
 extension and `llvm-cov` with the numbers the row planted, and logs
 every `llvm-cov` call with the toolchain it ran under, so a row can
-assert which flags reached it.
-
-The in-process rows call `belt coverage-branches`'s `main` itself,
-the floor read for real and the measurement a stand-in, so mutation
-sees what they judge (#1872).
+assert which flags reached it. The command's own decisions, its skips
+among them, are tests/unit/test_coverage_branches.py's rows.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
@@ -22,26 +19,16 @@ scored on exit alone can pass for the wrong reason.
 
 import os
 import subprocess
-import tempfile
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, Unpack
+from typing import Protocol, TypedDict, Unpack
 
 import pytest
 
-from belt import (
-    coverage_branches,
-    coverage_measure,
-    findings,
-    gate_cache_key,
-    launcher,
-)
 from belt import coverage_floor as cf
-from belt.testing.typed_pytest import fixture
+from belt import gate_cache_key
 from tests import support
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from tests.unit.test_coverage_branches import BRANCH, MAIN, SKIP, TASK
 
 CANON = support.CANON
 BELT = CANON / "mise"
@@ -54,22 +41,6 @@ STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 NIGHTLY_DIR = gate_cache_key.directory_digest(support.rustc_verbose(NIGHTLY))
 
 BRANCH_RUN = f"{NIGHTLY} llvm-cov --workspace --locked --branch --json --summary-only"
-SKIP = "audit:coverage-branches: no rust-branches line in .coverage-floor, skipped\n"
-
-# The rust leg's floor, measured 82.0 minus the band; the branch line
-# beside it, measured 72.0 minus the band. Both hold to the derived-state
-# law, each a floor of its own (#2143).
-MAIN = """\
-# band: 2
-# derived: v1.0.0
-# legs: rust
-# rust measured: 82.0
-rust 80.0
-"""
-BRANCH = """\
-# rust-branches measured: 72.0
-rust-branches 70.0
-"""
 
 # cargo: `metadata` is a workspace with no pgrx extension, so the shared
 # provisioning returns after one call; `llvm-cov show-env` answers as
@@ -161,22 +132,23 @@ PLANT_DEFAULTS: Plant = {
 
 
 def run_task(
+    tmp: Path,
     task: str,
     *,
     env: support.Env,
     rustc: support.Rustc,
     task_run: support.TaskRunner,
     **options: Unpack[Plant],
-) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run one task's body in a planted Rust tree with stub tools.
+) -> subprocess.CompletedProcess[str]:
+    """Run one task's body in a Rust tree planted under `tmp`, with stub tools.
+
+    `tmp` holds the tree (`tree/`) and the cargo log (`llvm-cov.log`).
 
     Returns:
-        The finished process, and the temporary directory holding the
-        tree (`tree/`) and the cargo log (`llvm-cov.log`).
+        The finished process.
 
     """
     facts: Plant = {**PLANT_DEFAULTS, **options}
-    tmp = Path(tempfile.mkdtemp())
     tree = tmp / "tree"
     stubs = tmp / "stubs"
     tree.mkdir()
@@ -231,14 +203,13 @@ def run_task(
     if tracked:
         subprocess.run(["git", "add", *tracked], cwd=tree, env=environ, check=True)
     as_mise = task_run(measuring_step(task))
-    done = subprocess.run(
+    return subprocess.run(
         as_mise.argv,
         cwd=tree,
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
     )
-    return done, tmp
 
 
 # The line leg's one call, its report in the row's reports directory:
@@ -267,59 +238,45 @@ class Plant(TypedDict, total=False):
     plant_old: str
 
 
-class BranchCase:
-    """Runs a task and removes the planted tree afterwards."""
+class Planted(Protocol):
+    """The `planted` fixture: one task run in the row's planted tree."""
 
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-
-@fixture
-def branch_case(tmp_path: Path) -> BranchCase:
-    """Give each row its own BranchCase.
-
-    Returns:
-        The row's BranchCase.
-
-    """
-    return BranchCase(tmp_path)
+    def __call__(
+        self, task: str, **plant: Unpack[Plant]
+    ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
+        """Run the task's file in a tree planted with `plant`."""
+        ...
 
 
-def branch_case_run_task(
-    task: str,
-    *,
-    env: support.Env,
-    rustc: support.Rustc,
-    task_run: support.TaskRunner,
-    **plant: Unpack[Plant],
-) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
-    """Run a task and schedule its tree for removal.
+@pytest.fixture
+def planted(
+    tmp_path: Path, env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+) -> Planted:
+    """Give a row its runner: a task's file in a tree under its own tmp_path.
 
     Returns:
-        The finished process, the planted tree, and one line per
-        `cargo llvm-cov` call: the toolchain, then its arguments,
-        the reports directory written as `<reports>`.
+        The runner: the finished process, the planted tree, and one line
+        per `cargo llvm-cov` call, the toolchain then its arguments, the
+        reports directory written as `<reports>`.
 
     """
-    done, tmp = run_task(task, **plant, env=env, rustc=rustc, task_run=task_run)
-    log = (tmp / "llvm-cov.log").read_text()
-    calls = log.replace(str(tmp / "reports"), "<reports>").splitlines()
-    return done, tmp / "tree", calls
+
+    def run(
+        task: str, **plant: Unpack[Plant]
+    ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
+        done = run_task(
+            tmp_path, task, **plant, env=env, rustc=rustc, task_run=task_run
+        )
+        log = (tmp_path / "llvm-cov.log").read_text()
+        calls = log.replace(str(tmp_path / "reports"), "<reports>").splitlines()
+        return done, tmp_path / "tree", calls
+
+    return run
 
 
-TASK = "audit:coverage-branches"
-# The words a planted refusal of the measurement carries.
-PLANTED = "planted refusal"
-
-
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_a_floor_held(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_a_floor_held(planted: Planted) -> None:
     """A measurement at or above the line holds it, by name."""
-    done, _, calls = branch_case_run_task(TASK, env=env, rustc=rustc, task_run=task_run)
+    done, _, calls = planted(TASK)
     assert done.returncode == 0, done.stderr
     assert (
         done.stdout
@@ -328,15 +285,9 @@ def test_a_floor_held(
     assert calls == BRANCH_ONLY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_below_the_floor_reds_by_name(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_below_the_floor_reds_by_name(planted: Planted) -> None:
     """One tenth below the line is red, naming the leg and both numbers."""
-    done, _, _ = branch_case_run_task(
-        TASK, branches="69.9", env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, _ = planted(TASK, branches="69.9")
     assert done.returncode == 1
     assert not done.stdout
     assert (
@@ -345,56 +296,27 @@ def test_below_the_floor_reds_by_name(
     ) in done.stderr
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_no_such_line_skips_clean(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_no_such_line_skips_clean(planted: Planted) -> None:
     """A floor with no rust-branches line measures nothing at all."""
-    done, _, calls = branch_case_run_task(
-        TASK, floor=MAIN, env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, calls = planted(TASK, floor=MAIN)
     assert done.returncode == 0, done.stderr
     assert done.stdout == SKIP
     assert calls == EMPTY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_no_floor_file_skips_clean(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_no_floor_file_skips_clean(planted: Planted) -> None:
     """A repository that adopted no floor owes no branch figure either."""
-    done, _, calls = branch_case_run_task(
-        TASK, floor=None, env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, calls = planted(TASK, floor=None)
     assert done.returncode == 0, done.stderr
     assert done.stdout == SKIP
     assert calls == EMPTY
 
 
-@pytest.mark.usefixtures("branch_case")
-def test_no_cargo_toml_skips_clean(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
-    """A tree with no Cargo.toml has no Rust branch to measure."""
-    done, _, calls = branch_case_run_task(
-        TASK, cargo_toml=False, env=env, rustc=rustc, task_run=task_run
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == "audit:coverage-branches: no Cargo.toml, skipped\n"
-    assert calls == EMPTY
-
-
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
 def test_coverage_exclude_is_refused_as_the_rust_leg_refuses_it(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+    planted: Planted,
 ) -> None:
     """The removed variable reds the branch run by name, before any run (#1653)."""
-    done, _, calls = branch_case_run_task(
-        TASK, exclude="lab-wasm lab-cli", env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, calls = planted(TASK, exclude="lab-wasm lab-cli")
     assert done.returncode == 1, done.stderr
     assert (
         "audit:coverage-branches: COVERAGE_EXCLUDE is set (lab-wasm lab-cli) —"
@@ -404,15 +326,9 @@ def test_coverage_exclude_is_refused_as_the_rust_leg_refuses_it(
     assert calls == EMPTY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_an_undeclared_nightly_reds_by_name(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_an_undeclared_nightly_reds_by_name(planted: Planted) -> None:
     """A committed line with no FUZZ_TOOLCHAIN cannot be held, and says so."""
-    done, _, calls = branch_case_run_task(
-        TASK, toolchain=None, env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, calls = planted(TASK, toolchain=None)
     assert done.returncode == 1
     assert (
         "audit:coverage-branches: FUZZ_TOOLCHAIN is not declared — Rust branch"
@@ -421,15 +337,9 @@ def test_an_undeclared_nightly_reds_by_name(
     assert calls == EMPTY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_a_declared_nightly_not_installed_reds_by_name(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_a_declared_nightly_not_installed_reds_by_name(planted: Planted) -> None:
     """The nightly rides the pin; a missing one is never installed mid-run."""
-    done, _, calls = branch_case_run_task(
-        TASK, installed=None, env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, calls = planted(TASK, installed=None)
     assert done.returncode == 1
     assert (
         f"audit:coverage-branches: FUZZ_TOOLCHAIN='{NIGHTLY}' is declared but"
@@ -438,31 +348,19 @@ def test_a_declared_nightly_not_installed_reds_by_name(
     assert calls == EMPTY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_no_branches_counted_is_refused(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_no_branches_counted_is_refused(planted: Planted) -> None:
     """Count 0 is an uninstrumented run's shape, never a 0% to compare."""
-    done, _, _ = branch_case_run_task(
-        TASK, count="0", branches="0", env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, _ = planted(TASK, count="0", branches="0")
     assert done.returncode == 1
     assert (
         "audit:coverage-branches: the Rust report counted no branches (count '0') — a\n"
     ) in done.stderr
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_a_typed_line_is_refused_as_drift(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_a_typed_line_is_refused_as_drift(planted: Planted) -> None:
     """A rust-branches number typed over its record reds before measuring."""
     typed = MAIN + "# rust-branches measured: 72.0\nrust-branches 60.0\n"
-    done, _, calls = branch_case_run_task(
-        TASK, floor=typed, env=env, rustc=rustc, task_run=task_run
-    )
+    done, _, calls = planted(TASK, floor=typed)
     assert done.returncode == 1
     assert (
         "rust-branches floor 60.0 disagrees with its own record: measured"
@@ -471,15 +369,9 @@ def test_a_typed_line_is_refused_as_drift(
     assert calls == EMPTY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_check_measures_lines_on_stable_beside_a_branch_line(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_check_measures_lines_on_stable_beside_a_branch_line(planted: Planted) -> None:
     """A committed rust-branches line changes nothing the gate runs."""
-    done, tree, calls = branch_case_run_task(
-        "coverage:check", env=env, rustc=rustc, task_run=task_run
-    )
+    done, tree, calls = planted("coverage:check")
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: rust leg holds its floor 80.0 (90%)\n"
@@ -488,19 +380,12 @@ def test_check_measures_lines_on_stable_beside_a_branch_line(
     assert calls == LINE_ONLY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_adopt_with_the_nightly_writes_a_derived_line(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_adopt_with_the_nightly_writes_a_derived_line(planted: Planted) -> None:
     """Both legs measured; the file parses with the branch line derived."""
-    done, tree, calls = branch_case_run_task(
+    done, tree, calls = planted(
         "coverage:adopt",
         floor=None,
         branches="73.48",
-        env=env,
-        rustc=rustc,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -518,19 +403,12 @@ def test_adopt_with_the_nightly_writes_a_derived_line(
     assert calls == LINE_THEN_BRANCH
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_adopt_without_the_nightly_writes_no_line(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_adopt_without_the_nightly_writes_no_line(planted: Planted) -> None:
     """No FUZZ_TOOLCHAIN: the rust leg only, and the reason printed."""
-    done, tree, calls = branch_case_run_task(
+    done, tree, calls = planted(
         "coverage:adopt",
         floor=None,
         toolchain=None,
-        env=env,
-        rustc=rustc,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -542,15 +420,9 @@ def test_adopt_without_the_nightly_writes_no_line(
     assert calls == LINE_ONLY
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_adopt_cannot_lower_the_branch_line(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_adopt_cannot_lower_the_branch_line(planted: Planted) -> None:
     """Below its floor, nothing is written."""
-    done, tree, _ = branch_case_run_task(
-        "coverage:adopt", branches="69.9", env=env, rustc=rustc, task_run=task_run
-    )
+    done, tree, _ = planted("coverage:adopt", branches="69.9")
     assert done.returncode == 1
     assert (
         "coverage:adopt:write: rust-branches: measured 69.9% is below its floor 70.0%."
@@ -570,15 +442,9 @@ def targets(tree: Path) -> list[str]:
     return log.read_text().splitlines()
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_the_nightly_leg_measures_into_the_nightlys_directory(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_the_nightly_leg_measures_into_the_nightlys_directory(planted: Planted) -> None:
     """Never the stable leg's: on main it was unset, so the same one."""
-    done, tree, calls = branch_case_run_task(
-        "audit:coverage-branches", env=env, rustc=rustc, task_run=task_run
-    )
+    done, tree, calls = planted("audit:coverage-branches")
     assert done.returncode == 0, done.stderr
     assert calls == BRANCH_ONLY
     target = tree.resolve() / "target"
@@ -587,168 +453,20 @@ def test_the_nightly_leg_measures_into_the_nightlys_directory(
     assert str(target / f"llvm-cov-target-{STABLE}") != nightly
 
 
-@pytest.mark.belt_child
-@pytest.mark.usefixtures("branch_case")
-def test_a_pre_filled_directory_is_never_measured_into(
-    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
-) -> None:
+def test_a_pre_filled_directory_is_never_measured_into(planted: Planted) -> None:
     """Another compiler's directories, planted full: neither is this run's.
 
     On main the nightly leg measured into `target/llvm-cov-target`,
     the directory planted full here.
     """
     other = gate_cache_key.directory_digest(support.rustc_verbose("1.97.1"))
-    done, tree, _ = branch_case_run_task(
+    done, tree, _ = planted(
         "audit:coverage-branches",
         plant_old=other,
-        env=env,
-        rustc=rustc,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     target = tree.resolve() / "target"
-    planted = {target / "llvm-cov-target", target / f"llvm-cov-target-{other}"}
+    full = {target / "llvm-cov-target", target / f"llvm-cov-target-{other}"}
     (used,) = targets(tree)
-    assert Path(used) not in planted
+    assert Path(used) not in full
     assert not (Path(used) / "old-compiler-test").exists()
-
-
-# `main` in this process (#1872): the floor is read for real from the
-# working directory, and `coverage_measure.lines` is a stand-in that
-# records its arguments and answers the row's measurement (#2444).
-class Measured:
-    """A planted floor and a stand-in measurement, from the working directory."""
-
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Run from `tmp_path`, with nothing measured yet."""
-        self.calls: list[list[str]] = []
-        self.out = ""
-        self.status = 0
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(coverage_measure, "lines", self.measure)
-
-    def measure(self, label: str, selector: str) -> list[str]:
-        """Stand in for `coverage_measure.lines`.
-
-        Returns:
-            The row's measurement, as lines.
-
-        Raises:
-            findings.RefusedError: the row's status, when it is not 0.
-
-        """
-        self.calls.append([label, selector])
-        if self.status:
-            raise findings.RefusedError(PLANTED, status=self.status)
-        return self.out.splitlines()
-
-    def run(self, floor: str, out: str) -> tuple[int, list[list[str]]]:
-        """Plant `floor`, measure `out`, and call `main`.
-
-        Returns:
-            The status, and each measurement's argv.
-
-        """
-        Path(".coverage-floor").write_text(floor)
-        self.out = out
-        return launcher.ended(lambda: coverage_branches.main([])), self.calls
-
-
-@fixture
-def measured(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    as_task: Callable[[str], None],
-) -> Measured:
-    """Give each row its own Measured, running as the audit.
-
-    Returns:
-        The row's Measured.
-
-    """
-    as_task(TASK)
-    return Measured(tmp_path, monkeypatch)
-
-
-ASKED = [[TASK, "rust-branches"]]
-NO_FIGURE = (
-    f"{TASK}: the measurement printed no rust-branches figure — a check that"
-    " reads nothing must not pass\n"
-)
-
-
-@pytest.mark.parametrize(
-    ("out", "figure"),
-    [("rust-branches 75.5\n", "75.5"), ("rust-branches 70.0\n", "70.0")],
-)
-def test_in_process_a_figure_at_or_above_holds(
-    out: str, figure: str, measured: Measured, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """At the floor holds, as above it does: the floor is the least it may be."""
-    assert measured.run(MAIN + BRANCH, out) == (0, ASKED)
-    assert capfd.readouterr() == (
-        f"{TASK}: rust-branches holds its floor 70.0 ({figure}%)\n",
-        "",
-    )
-
-
-def test_in_process_below_the_floor_is_red_by_name(
-    measured: Measured, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """One tenth below: red, naming the leg, the figure and the floor."""
-    assert measured.run(MAIN + BRANCH, "rust-branches 69.9\n") == (1, ASKED)
-    assert capfd.readouterr() == (
-        "",
-        f"{TASK}: rust-branches: 69.9% is below its derived floor 70.0%\n",
-    )
-
-
-@pytest.mark.parametrize(
-    "out", ["", "rust-branches\n", "rust 75.5\n", "rust-branches lots\n"]
-)
-def test_in_process_no_figure_is_red(
-    out: str, measured: Measured, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Nothing, the leg alone, another leg's line, or a word: no figure read."""
-    assert measured.run(MAIN + BRANCH, out) == (1, ASKED)
-    assert capfd.readouterr() == ("", NO_FIGURE)
-
-
-def test_in_process_no_line_skips_and_measures_nothing(
-    measured: Measured, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A floor with no rust-branches line: skipped by name, nothing run."""
-    assert measured.run(MAIN, "rust-branches 75.5\n") == (0, [])
-    assert capfd.readouterr() == (SKIP, "")
-
-
-def test_in_process_a_floor_off_its_record_measures_nothing(
-    measured: Measured, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A typed line is refused by the floor's reader, before any measurement."""
-    typed = MAIN + "# rust-branches measured: 72.0\nrust-branches 60.0\n"
-    assert measured.run(typed, "rust-branches 75.5\n") == (1, [])
-    out, err = capfd.readouterr()
-    assert not out
-    assert "rust-branches floor 60.0 disagrees with its own record" in err, err
-
-
-def test_in_process_a_failed_measurement_is_red(
-    measured: Measured, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The measurement's status and words are the audit's; nothing is judged."""
-    measured.status = 3
-    assert measured.run(MAIN + BRANCH, "rust-branches 75.5\n") == (3, ASKED)
-    assert capfd.readouterr() == ("", f"{TASK}: {PLANTED}\n")
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description, the docstring's first line (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        coverage_branches.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt coverage-branches [-h]"
-        " Hold the Rust branch-coverage floor on the Monday cron (#1359). "
-    ), said
