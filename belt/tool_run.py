@@ -12,7 +12,9 @@ inherits and POSIX's 2048 bytes of headroom, each string counted with
 its terminator and its pointer, as the kernel counts them. The tool's
 own output passes through, and its own exit statuses decide: the worst
 of them is returned, a signal counted as the shell counts it, 128 and
-its number. `xargs` ended 123 when a tool was red; mise and the gate
+its number. A tool that needs a variable of its own is handed the
+environment whole (`env`), and the limit counts that environment.
+`xargs` ended 123 when a tool was red; mise and the gate
 read only zero or not (#2706, the one change of behaviour B names).
 
 No file is no invocation and 0: a tool started with no file argument
@@ -23,6 +25,10 @@ walks the directory, and a belt linter lints tracked files only
 import os
 import subprocess
 import sys
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # POSIX's headroom below ARG_MAX, which `xargs` keeps too.
 HEADROOM = 2048
@@ -40,14 +46,14 @@ def cost(word: str) -> int:
     return len(os.fsencode(word)) + 1 + POINTER
 
 
-def capacity() -> int:
-    """Count what an invocation's arguments may cost, in this environment.
+def capacity(env: Mapping[str, str] = os.environ) -> int:
+    """Count what an invocation's arguments may cost, in an environment.
 
     Returns:
-        `ARG_MAX`, less every environment string and the headroom.
+        `ARG_MAX`, less every string of `env` and the headroom.
 
     """
-    environment = sum(cost(f"{name}={value}") for name, value in os.environ.items())
+    environment = sum(cost(f"{name}={value}") for name, value in env.items())
     return os.sysconf("SC_ARG_MAX") - environment - HEADROOM
 
 
@@ -83,15 +89,20 @@ def status(code: int) -> int:
     return code if code >= 0 else 128 - code
 
 
-def over(command: list[str], files: list[str]) -> int:
+def over(
+    command: list[str], files: list[str], env: Mapping[str, str] = os.environ
+) -> int:
     """Start the tool on the files, in as many invocations as the limit needs.
+
+    Each invocation is given `env`, this process's own unless named.
 
     Returns:
         The worst status of its invocations; 0 for no file.
 
     """
     worst = 0
-    for batch in batches(command, files, capacity()):
+    for batch in batches(command, files, capacity(env)):
         sys.stdout.flush()
-        worst = max(worst, status(subprocess.run([*command, *batch]).returncode))
+        done = subprocess.run([*command, *batch], env=env)
+        worst = max(worst, status(done.returncode))
     return worst

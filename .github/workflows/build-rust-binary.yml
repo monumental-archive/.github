@@ -191,7 +191,7 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.2
+          version: 2026.12.3
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
@@ -351,7 +351,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.

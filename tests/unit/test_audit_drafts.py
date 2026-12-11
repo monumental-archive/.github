@@ -5,8 +5,10 @@ GitHub: the org's repository listing, each repository's release
 listing, and the visibility probe the walk creates and deletes. The
 stub can be blind (it never lists the probe), refuse the probe, refuse
 its delete, or refuse a listing, so every branch where the walk must
-not believe what it reads is a row, each asserting its message. Nothing
-here touches a real release.
+not believe what it reads is a row, each asserting its message. Each
+row stands in a tree it makes that tracks security/identity.toml, the
+canon-only guard's question (#2706), and one row a tree that does not.
+Nothing here touches a real release.
 """
 
 from __future__ import annotations
@@ -23,13 +25,11 @@ import pytest
 
 from belt import audit_drafts, findings, launcher
 from belt.release import forge
-from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from tests import support
 
 TASK = "audit:drafts"
 OWNER = "example"
@@ -119,9 +119,16 @@ class Walk:
         capfd: pytest.CaptureFixture[str],
         env: support.Env,
     ) -> None:
-        """Install the stub over an org of one clean repository: the canon."""
+        """Install the stub over an org of one clean repository: the canon.
+
+        The walk runs in a tree tracking the canon's identity declaration.
+        """
         self.monkeypatch = monkeypatch
         self.capfd = capfd
+        self.tmp = tmp_path
+        self.tree = tmp_path / "tree"
+        (self.tree / "security").mkdir(parents=True)
+        (self.tree / "security" / "identity.toml").write_text("")
         self.state = tmp_path / "state"
         (self.state / "releases" / OWNER).mkdir(parents=True)
         self.stubs = tmp_path / "stubs"
@@ -143,8 +150,19 @@ class Walk:
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.setattr(sys, "argv", ["audit-drafts"])
         monkeypatch.setattr(audit_drafts, "PAUSE", 0.0)
+        self.git("init", "-q")
+        self.git("add", "security/identity.toml")
+        monkeypatch.chdir(self.tree)
         self.org([{"name": "canon"}])
         self.releases("canon", [])
+
+    def git(self, *args: str) -> None:
+        """Run git in the row's tree."""
+        subprocess.run(["git", *args], cwd=self.tree, check=True)
+
+    def no_gh(self) -> None:
+        """Take gh off PATH, leaving git."""
+        self.monkeypatch.setenv("PATH", support.git_only(self.tmp / "no-gh"))
 
     def org(self, repos: list[dict[str, object]] | None) -> None:
         """Set the org listing; None refuses it."""
@@ -187,7 +205,7 @@ class Walk:
         return (self.state / "probe").exists()
 
 
-@fixture
+@pytest.fixture
 def walk(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -432,7 +450,7 @@ def test_every_missing_input_is_named_in_one_run(
     walk: Walk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No gh, no org and no probe repository: three refusals, one red."""
-    monkeypatch.setenv("PATH", str(walk.state))
+    walk.no_gh()
     monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
     monkeypatch.delenv("GITHUB_REPOSITORY")
     status, out, err = walk.run()
@@ -448,9 +466,9 @@ def test_every_missing_input_is_named_in_one_run(
     )
 
 
-def test_no_gh_is_a_refusal(walk: Walk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_gh_is_a_refusal(walk: Walk) -> None:
     """Without the forge's client there is nothing to walk with."""
-    monkeypatch.setenv("PATH", str(walk.state))
+    walk.no_gh()
     status, _, err = walk.run()
     assert status == 1
     assert err == f"{TASK}: gh missing\n"
@@ -556,6 +574,24 @@ def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
     assert str(blind.value) == f"{ENDPOINT} is not a string"
 
 
+def test_a_creation_time_that_is_no_time_is_refused_in_its_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A string that ISO 8601 cannot read is the refusal, in the parser's words."""
+
+    def listed(_endpoint: str) -> list[dict[str, object]]:
+        return [{"tag_name": "v1", "draft": True, "created_at": "yesterday"}]
+
+    monkeypatch.setattr(audit_drafts, "listed", listed)
+    with pytest.raises(findings.RefusedError) as blind:
+        audit_drafts.releases("example/canon")
+    assert (str(blind.value), blind.value.subject, blind.value.status) == (
+        "Invalid isoformat string: 'yesterday'",
+        "",
+        1,
+    )
+
+
 def test_the_probe_asks_for_a_marked_draft_by_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -604,12 +640,6 @@ def test_the_probe_asks_for_a_marked_draft_by_name(
 @pytest.mark.parametrize(
     ("fault", "said"),
     [
-        pytest.param(
-            "probe-refused",
-            "draft visibility is unproven, so no listing is believed and no count"
-            " is reported. A number from a blind token is worse than no number.",
-            id="not made",
-        ),
         pytest.param("blind", "this token cannot see draft releases.", id="not seen"),
         pytest.param(
             "delete-refused", "could not delete the visibility probe", id="not deleted"
@@ -624,6 +654,34 @@ def test_a_failed_probe_is_refused_in_its_words(
     with pytest.raises(findings.RefusedError) as blind:
         audit_drafts.probe(PROBE_REPO, "s")
     assert (str(blind.value), blind.value.status) == (said, 1)
+
+
+def test_a_probe_that_cannot_be_made_is_two_refusals_in_order(walk: Walk) -> None:
+    """The forge's refusal, then that visibility is unproven: one group."""
+    walk.switch("probe-refused")
+    with pytest.RaisesGroup(forge.RefusedError, findings.RefusedError) as refused:
+        audit_drafts.probe(PROBE_REPO, "s")
+    said = [
+        (type(each), str(each), each.status)
+        for each in refused.value.exceptions
+        if isinstance(each, findings.RefusedError)
+    ]
+    assert said == [
+        (
+            forge.RefusedError,
+            f"could not create the visibility probe in {PROBE_REPO}",
+            1,
+        ),
+        (
+            findings.RefusedError,
+            (
+                "draft visibility is unproven, so no listing is believed and no"
+                " count is reported. A number from a blind token is worse than no"
+                " number."
+            ),
+            1,
+        ),
+    ]
 
 
 def test_a_blind_token_says_all_of_it(walk: Walk) -> None:
@@ -839,3 +897,15 @@ def test_the_walk_is_timed_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(audit_drafts, "walk", record)
     assert audit_drafts.main([]) == 0
     assert [m.tzinfo for m in moments] == [dt.UTC]
+
+
+def test_a_tree_that_is_not_the_canon_skips(walk: Walk) -> None:
+    """No tracked identity declaration: the task's skip line, and 0."""
+    walk.git("rm", "-q", "--cached", "security/identity.toml")
+    status, out, err = walk.run()
+    assert (status, out, err) == (
+        0,
+        "audit:drafts: no tracked security/identity.toml, not the canon, skipped\n",
+        "",
+    )
+    assert not walk.probe_left()

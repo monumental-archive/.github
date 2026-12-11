@@ -1,9 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections workflows
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:actions: no workflows, skipped"
-  exit 0
-}
-# The two -ignore flags and the `.org-canon` link: belt/actions_lint.py.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" actions-lint "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" actions-lint

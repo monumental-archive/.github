@@ -7,8 +7,9 @@ from a local HTTP server standing in for the API (#1925): the job-log
 path answers 302 to a blob path, which serves the file named for the
 job's id, or 410 when there is none; it records each request's
 Authorization header. Each row calls `main` in this process with the
-report job's arguments and asserts the exact calls gh received and the
-message.
+report job's arguments, ended as the launcher ends a command, and
+asserts the exact calls gh received and the message: a read or write
+that fails is the one refusal (#2706), written by `launcher.ended`.
 """
 
 from __future__ import annotations
@@ -24,9 +25,8 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, launcher, typed_std
 from belt import standing_issue as standing
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     import urllib.request
@@ -40,7 +40,7 @@ RUN_ID = "200"
 RUN = f"https://github.com/{REPO}/actions/runs/{RUN_ID}"
 FIRST = f"https://github.com/{REPO}/actions/runs/100"
 JOBS_API = f"repos/{REPO}/actions/runs/{RUN_ID}/jobs?filter=latest&per_page=100"
-TESTDATA = Path(__file__).resolve().parent / "testdata" / "job-log"
+TESTDATA = Path(__file__).resolve().parents[1] / "testdata" / "job-log"
 
 STUB = """\
 import json, os, sys
@@ -295,7 +295,7 @@ class Stubbed:
         ]
 
 
-@fixture
+@pytest.fixture
 def stubbed(
     tmp_path: Path, request: pytest.FixtureRequest, env: support.Env
 ) -> Stubbed:
@@ -306,6 +306,16 @@ def stubbed(
 
     """
     return Stubbed(tmp_path, request, env=env)
+
+
+def reported(argv: list[str]) -> int:
+    """Report the run, ended as the launcher ends the command.
+
+    Returns:
+        Its status.
+
+    """
+    return launcher.ended(lambda: standing.main(argv))
 
 
 def body_of(call: list[str]) -> str:
@@ -323,7 +333,7 @@ def test_red_creates_with_title_and_label(
 ) -> None:
     """Red, none open: one issue, the job's title, the label."""
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     calls = stubbed.gh_calls()
@@ -352,7 +362,7 @@ def test_red_with_one_open_replaces_and_keeps_since(
     """Red, one open: its body is replaced, Red since kept, the run counted."""
     stubbed.env["STUB_LIST"] = issues((42, TITLE, previous(FIRST, 3)))
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     calls = stubbed.gh_calls()
@@ -372,7 +382,7 @@ def test_same_run_is_counted_once(
     """A second report in one run does not count the run twice."""
     stubbed.env["STUB_LIST"] = issues((42, TITLE, previous(FIRST, 3, RUN)))
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert "- Red runs: 3\n" in body_of(stubbed.gh_calls()[2])
@@ -386,7 +396,7 @@ def test_green_closes_with_the_run(
     open_one = (42, "red: source-vsa (slsa)", previous(FIRST, 3))
     stubbed.env["STUB_LIST"] = issues(open_one)
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     comment = f"Green: {RUN} ran every leg of this job green or skipped."
@@ -401,7 +411,7 @@ def test_green_with_none_open_writes_nothing(
     """Green, none open: the two reads and nothing else."""
     stubbed.jobs([job(1, "plan", "success")])
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert stubbed.gh_calls() == [JOBS, LIST]
@@ -413,7 +423,7 @@ def test_other_branch_calls_nothing(
 ) -> None:
     """A run on another branch changes nothing, and asks nothing."""
     argv = stubbed.enter(monkeypatch, ref="refs/heads/feature")
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert stubbed.gh_calls() == []
@@ -426,7 +436,7 @@ def test_failed_listing_files_nothing(
     """A listing that fails exits 2 by name and files nothing."""
     stubbed.env["STUB_LIST_FAIL"] = "HTTP 502: Bad Gateway"
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == standing.EXIT_ERROR
     assert stubbed.gh_calls() == [JOBS, LIST]
@@ -444,7 +454,7 @@ def test_two_open_is_a_named_error(
     both = [(n, TITLE, previous(FIRST, 1)) for n in (41, 42)]
     stubbed.env["STUB_LIST"] = issues(*both)
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == standing.EXIT_ERROR
     assert stubbed.gh_calls() == [JOBS, LIST]
@@ -460,7 +470,7 @@ def test_resembling_title_is_not_the_issue(
     """A title that only resembles is never edited."""
     stubbed.env["STUB_LIST"] = issues((7, f"{TITLE} again", ""))
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert stubbed.gh_calls()[-1][:2] == ["issue", "create"]
@@ -476,7 +486,7 @@ def test_unfinished_sibling_changes_nothing(
     ])
     stubbed.env["STUB_LIST"] = issues((42, "red: links (records)", previous(FIRST, 3)))
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert stubbed.gh_calls() == [JOBS]
@@ -500,7 +510,7 @@ def test_every_unfinished_job_is_named(
         ]
     )
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert stubbed.gh_calls() == [JOBS]
@@ -521,7 +531,7 @@ def test_unfinished_sibling_keeps_red_and_closes_nothing(
     ])
     stubbed.env["STUB_LIST"] = issues((41, "red: plan (slsa)", previous(FIRST, 3)))
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     calls = stubbed.gh_calls()
@@ -535,7 +545,7 @@ def test_timed_out_is_red(
     stubbed.jobs([job(4, "watch (leg 1)", "timed_out")])
     stubbed.log(4, logged("reading"))
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     create = stubbed.gh_calls()[-1]
@@ -574,7 +584,7 @@ class PerJob(Stubbed):
         }
 
 
-@fixture
+@pytest.fixture
 def per_job(tmp_path: Path, request: pytest.FixtureRequest, env: support.Env) -> PerJob:
     """Give each row its own PerJob.
 
@@ -596,7 +606,7 @@ def test_two_red_jobs_open_two_issues(
     per_job.log(1, failing("mise run coverage", "below the floor"))
     per_job.log(2, failing("mise run chain", "link 3 does not verify"))
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     calls = per_job.gh_calls()
@@ -625,7 +635,7 @@ def test_a_reusable_workflow_leg_is_named_for_its_job(
     ])
     per_job.log(1, failing("mise run x", "boom"))
     argv = per_job.enter(monkeypatch, workflow="deep-tests")
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     create = per_job.gh_calls()[-1]
@@ -645,7 +655,7 @@ def test_fourteen_legs_with_one_output_are_one_excerpt(
     for n in range(1, LEGS + 1):
         per_job.log(n, failing("mise run fuzz", "llvm-tools is not installed"))
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     creates = [c for c in per_job.gh_calls() if c[:2] == ["issue", "create"]]
@@ -667,7 +677,7 @@ def test_one_red_leg_of_fourteen_is_red(
     per_job.jobs(legs)
     per_job.log(1, failing("mise run shard", "one shard failed"))
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     create = per_job.gh_calls()[-1]
@@ -684,7 +694,7 @@ def test_every_leg_green_or_skipped_closes(
     per_job.jobs([*legs, job(14, "shard (14)", "skipped")])
     per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     comment = f"Green: {RUN} ran every leg of this job green or skipped."
@@ -699,7 +709,7 @@ def test_a_cancelled_leg_with_no_red_leg_changes_nothing(
     per_job.jobs([job(1, "shard (1)", "success"), job(2, "shard (2)", "cancelled")])
     per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert per_job.gh_calls() == [JOBS, LIST]
@@ -717,7 +727,7 @@ def test_green_job_closed_and_red_job_replaced(
         (42, "red: b (slsa)", previous(FIRST, 1)),
     )
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     calls = per_job.gh_calls()
@@ -740,7 +750,7 @@ def test_a_job_not_in_the_run_is_closed_saying_so(
     ]
     per_job.env["STUB_LIST"] = json.dumps(both)
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     comment = (
@@ -759,7 +769,7 @@ def test_red_since_and_runs_carry_per_issue(
     per_job.log(2, failing("mise run b", "b broke"))
     per_job.env["STUB_LIST"] = issues((41, "red: a (slsa)", previous(FIRST, 3)))
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     calls = per_job.gh_calls()
@@ -777,7 +787,7 @@ def test_unreadable_log_is_named(
     """A log the forge will not serve is named in the entry, not fatal."""
     stubbed.jobs([job(5, "drafts", "failure")])
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert (
@@ -792,7 +802,7 @@ def test_no_token_is_named(
     """No GH_TOKEN: named in the entry, not fatal, nothing requested."""
     del stubbed.env["GH_TOKEN"]
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert "GH_TOKEN is not set_" in body_of(stubbed.gh_calls()[-1])
@@ -804,7 +814,7 @@ def test_log_is_read_without_gh(
 ) -> None:
     """The log comes from the endpoint; gh never reads one."""
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     reads = [
@@ -822,7 +832,7 @@ def test_token_never_reaches_the_blob_host(
 ) -> None:
     """The API read carries the token; the redirected read does not."""
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert stubbed.seen == [
@@ -1099,7 +1109,7 @@ class FindingsBody:
         )
 
 
-@fixture
+@pytest.fixture
 def findings_body(tmp_path: Path) -> FindingsBody:
     """Give each row its own FindingsBody.
 
@@ -1321,7 +1331,7 @@ def test_records_reach_the_issue(
     found = stubbed.dir / "findings"
     records(found, "job.jsonl", standing.Finding("lint:caller", "edtf", "caller-grant"))
     argv = stubbed.enter(monkeypatch, findings_dir=found)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     text = body_of(stubbed.gh_calls()[2])
@@ -1354,7 +1364,7 @@ def test_each_record_reaches_the_job_whose_step_ran_it(
         standing.Finding("audit:loose", "", "finding of no failing step"),
     )
     argv = stubbed.enter(monkeypatch, findings_dir=found)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     made = {
@@ -1380,7 +1390,7 @@ def test_without_the_flag_no_findings_are_read(
 ) -> None:
     """No `--findings`: the body has no findings section."""
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert "## Findings" not in body_of(stubbed.gh_calls()[2])
@@ -1429,7 +1439,7 @@ def test_no_repository_is_named(
     """GITHUB_REPOSITORY unset: a finding, exit 2, gh never called."""
     argv = stubbed.enter(monkeypatch)
     monkeypatch.delenv("GITHUB_REPOSITORY")
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert (status, out) == (2, "")
     assert err == f"{TASK}: GITHUB_REPOSITORY is not set\n"
@@ -1442,7 +1452,7 @@ def test_the_default_branch_is_asked_when_the_event_names_none(
     """A scheduled run's event names no branch: the repository answers."""
     stubbed.env["STUB_DEFAULT"] = "main"
     argv = stubbed.enter(monkeypatch, default="")
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     calls = stubbed.gh_calls()
@@ -1474,7 +1484,7 @@ def test_the_run_is_named_on_its_server(
         monkeypatch.delenv("GITHUB_SERVER_URL")
     else:
         monkeypatch.setenv("GITHUB_SERVER_URL", server)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert f"- Latest red run: {run}\n" in body_of(stubbed.gh_calls()[-1])
@@ -1486,7 +1496,7 @@ def test_a_failed_read_with_nothing_on_stderr_says_so(
     """A read that fails and says nothing is named as saying nothing."""
     stubbed.env["STUB_LIST_FAIL"] = " "
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == standing.EXIT_ERROR
     assert (
@@ -1526,7 +1536,7 @@ def test_a_listing_that_is_not_issues_is_named(
     """Each field the listing gets wrong is named, and nothing is filed."""
     stubbed.env["STUB_LIST"] = json.dumps(answer)
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == standing.EXIT_ERROR
     assert stubbed.gh_calls() == [JOBS, LIST]
@@ -1560,7 +1570,7 @@ def test_a_job_list_that_is_not_jobs_is_named(
     """Each field a listed job gets wrong is named, and nothing is read."""
     stubbed.env["STUB_JOBS"] = json.dumps(line)
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == standing.EXIT_ERROR
     assert stubbed.gh_calls() == [JOBS]
@@ -1607,7 +1617,7 @@ def test_the_report_says_what_it_did(
         (42, "red: b (slsa)", previous(FIRST, 1)),
     )
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == (
@@ -1627,7 +1637,7 @@ def test_a_person_s_issue_does_not_stop_the_closing(
     ]
     per_job.env["STUB_LIST"] = json.dumps(both)
     argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     comment = f"Green: {RUN} ran every leg of this job green or skipped."
@@ -1645,7 +1655,7 @@ def test_a_finding_the_last_body_showed_is_still_red(
     before = f"{previous(FIRST, 1)}<!-- findings: {finding.digest} -->"
     stubbed.env["STUB_LIST"] = issues((42, TITLE, before))
     argv = stubbed.enter(monkeypatch, findings_dir=found)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     text = body_of(stubbed.gh_calls()[2])
@@ -1806,7 +1816,7 @@ def test_a_log_that_is_not_utf8_is_shown_replaced(
     """Bytes that are not UTF-8 are shown as U+FFFD, never fatal."""
     (stubbed.logs / "2.log").write_bytes(b"\xff boom\n")
     argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
+    status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     assert "```text\n� boom\n```" in body_of(stubbed.gh_calls()[-1])
@@ -1829,8 +1839,7 @@ def test_the_log_is_asked_of_the_api(
     def refused(request: urllib.request.Request, timeout: int) -> None:
         asked.append(request)
         assert timeout == standing.LOG_TIMEOUT
-        msg = "down"
-        raise OSError(msg)
+        raise OSError("down")
 
     if given is None:
         monkeypatch.delenv("GITHUB_API_URL", raising=False)
@@ -2144,3 +2153,32 @@ def test_five_thousand_bad_lines_stay_under_the_limit(
     assert len(standing.compose(red_of(1), entries, found, more)) >= (
         standing.BODY_LIMIT
     )
+
+
+def test_two_open_is_the_one_refusal() -> None:
+    """Two open issues with the title: a kind of the refusal, its exact words."""
+    found = [standing.Issue(n, "", TITLE, frozenset()) for n in (41, 42)]
+    with pytest.raises(findings.RefusedError) as refused:
+        standing.one(found, TITLE)
+    assert type(refused.value) is standing.StandingIssueError
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        f"2 open issues are titled exactly '{TITLE}' (#41, #42): close all but one",
+        "",
+        1,
+    )
+
+
+def test_no_repository_is_refused_before_any_call(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No GITHUB_REPOSITORY: the refusal ends EXIT_ERROR and nothing is asked."""
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    monkeypatch.setattr(sys, "argv", [TASK])
+    argv = ["--workflow", WORKFLOW, "--run-id", RUN_ID, "--ref", "refs/heads/main"]
+    with pytest.raises(findings.RefusedError) as refused:
+        standing.main(argv)
+    assert (str(refused.value), refused.value.status) == (
+        "GITHUB_REPOSITORY is not set",
+        standing.EXIT_ERROR,
+    )
+    assert capfd.readouterr() == ("", "")

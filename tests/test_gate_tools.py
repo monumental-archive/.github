@@ -23,8 +23,12 @@ A GUARD is what a task tests before its first "skipped" exit: the
 pathspecs it hands `org_tracked` (mise/tracked.sh, #1986) or a `git
 ls-files --error-unmatch` presence check (none at all is every file), `compgen
 -G`, and `[[ -f | -d | -e ]]`. A tool called before that exit, or by a
-task with no such exit, must be unconditional. Reading a guard can only
-widen a condition, never narrow it: an unreadable guard is "always".
+task with no such exit, must be unconditional. A task whose file is
+one command skips in the command (#2706): its guard is what the
+command's `main` tests before it returns `skipped(...)`, read from its
+syntax tree by `support.python_guard`, and every tool the command calls
+runs past it. Reading a guard can only widen a condition, never narrow
+it: an unreadable guard is "always".
 
 The helper's rows are trees the gate meets: Go only, Rust, pgrx, a
 Dockerfile, the canon's own tree, an empty tree.
@@ -41,7 +45,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
@@ -436,6 +440,59 @@ def first_skip(lines: list[tuple[str, str]]) -> int | None:
     return None
 
 
+class Guarded(NamedTuple):
+    """A body's guard: its pathspecs, and the first line it holds."""
+
+    paths: set[str]
+    # The first index into the expanded lines whose calls run only past
+    # the guard; None for a body that never skips.
+    after: int | None
+
+
+def guard(tree: Tree, text: str, lines: list[tuple[str, str]]) -> Guarded:
+    """Find a body's guard: its shell's first skip, else its command's (#2706).
+
+    A task whose file is one command skips in the command: its `main`
+    tests the tracked files and returns `skipped(...)`, read by
+    `support.python_guard`. Every line from that command's on is the
+    command's own, so each runs past its guard. A body of more than one
+    command is read by its shell alone: a command's skip ends the
+    command, never the lines after it.
+
+    Returns:
+        The guard; no pathspecs and no line where the body never skips.
+
+    """
+    skip = first_skip(lines)
+    if skip is not None:
+        return Guarded(guard_paths(lines[: skip + 1]), skip + 1)
+    if len(commands(text)) == 1:
+        for at, (kind, _) in enumerate(lines):
+            if kind.startswith("py:"):
+                paths = support.python_guard(_source(tree, kind[3:]))
+                if paths is not None:
+                    return Guarded(set(paths), at)
+                break
+    return Guarded(set(), None)
+
+
+def commands(text: str) -> list[str]:
+    """List a task file's commands: its lines past the shebang and `set`.
+
+    Returns:
+        Each line that is not blank, a comment, the shebang or `set -euo
+        pipefail`, in order.
+
+    """
+    return [
+        line
+        for line in text.splitlines()
+        if line.strip()
+        and not line.lstrip().startswith("#")
+        and line.strip() != "set -euo pipefail"
+    ]
+
+
 FUNCTION = re.compile(r"^(\w+)\(\)\s*\{")
 
 
@@ -559,9 +616,9 @@ def derivation(
     out: dict[str, list[tuple[str, str]]] = {key: [] for key in tools}
     gate = gate_tasks(tree, tasks)
     for name in gate:
-        lines = expand(tree, body(tree, tasks[name]), set())
-        skip = first_skip(lines)
-        guard = guard_paths(lines[: skip + 1]) if skip is not None else set()
+        text = body(tree, tasks[name])
+        lines = expand(tree, text, set())
+        guarded = guard(tree, text, lines)
         inner: list[list[tuple[str, str]]] = []
         if name in DISPATCH:
             prefixes = DISPATCH[name]
@@ -576,10 +633,10 @@ def derivation(
                 at = len(lines)
             if at is None:
                 continue
-            if skip is None or at <= skip or not guard:
+            if guarded.after is None or at < guarded.after or not guarded.paths:
                 out[key].append((name, "always"))
             else:
-                out[key].append((name, " ".join(sorted(guard))))
+                out[key].append((name, " ".join(sorted(guarded.paths))))
     return out
 
 
@@ -701,6 +758,158 @@ def test_a_call_before_the_guard_is_named() -> None:
         "lint:hadolint calls aqua:hadolint/hadolint before any guard;"
         " its row must carry no `when`"
     ) in drift(gate_tools.load_table(), derivation(REAL, tasks))
+
+
+# A task file of one command (#2706), and planted commands for it.
+LAUNCH = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
+GUARDED = """import subprocess
+from belt import selections
+from belt.skipped import skipped
+
+
+def main(argv: list[str]) -> int:
+    files = selections.selected("dockerfiles")
+    if not files:
+        return skipped("no Dockerfile tracked")
+    return subprocess.run(["hadolint", *files]).returncode
+"""
+UNGUARDED = GUARDED.replace(
+    "    files =", '    subprocess.run(["hadolint", "--version"])\n    files =', 1
+)
+DISPATCHING = """import subprocess
+from belt import tracked
+from belt.skipped import skipped
+
+SCAFFOLD = "scaffold/"
+
+
+def main(argv: list[str]) -> int:
+    if not tracked.tracked(SCAFFOLD):
+        return skipped("no tracked scaffold/, not the canon")
+    for task in argv:
+        subprocess.run(["mise", "run", task])
+    return 0
+"""
+
+
+def planted(tmp_path: Path, command: str, module: str) -> tuple[Tree, Task]:
+    """Plant a command's module beside the canon's belt, and its task file.
+
+    Returns:
+        The tree, its package the planted one, and the task.
+
+    """
+    package = tmp_path / "belt"
+    package.mkdir()
+    (package / f"{command.replace('-', '_')}.py").write_text(module)
+    text = f"#!/usr/bin/env bash\nset -euo pipefail\n{LAUNCH} {command}\n"
+    return Tree(CANON / "mise", package), {"run": text}
+
+
+def test_a_commands_guard_is_read_from_its_python(tmp_path: Path) -> None:
+    """A task of one command skips in it: its pathspecs and its line (#2706)."""
+    tree, task = planted(tmp_path, "lint-planted", GUARDED)
+    text = body(tree, task)
+    lines = expand(tree, text, set())
+    dockerfiles = set(selections.SELECTIONS["dockerfiles"])
+    assert guard(tree, text, lines) == Guarded(dockerfiles, 2)
+
+
+def test_a_tool_behind_a_commands_guard_is_held_to_it(tmp_path: Path) -> None:
+    """A tool started past the command's guard: no drift (#2706)."""
+    tree, task = planted(tmp_path, "lint-planted", GUARDED)
+    tasks = belt_tasks(REAL)
+    tasks["lint:hadolint"] = task
+    found = drift(gate_tools.load_table(), derivation(tree, tasks))
+    assert [line for line in found if line.startswith("lint:hadolint ")] == []
+
+
+def test_a_tool_before_a_commands_guard_is_named(tmp_path: Path) -> None:
+    """A tool started before the command can skip: always (#2706)."""
+    tree, task = planted(tmp_path, "lint-planted", UNGUARDED)
+    tasks = belt_tasks(REAL)
+    tasks["lint:hadolint"] = task
+    assert (
+        "lint:hadolint calls aqua:hadolint/hadolint before any guard;"
+        " its row must carry no `when`"
+    ) in drift(gate_tools.load_table(), derivation(tree, tasks))
+
+
+def test_a_dispatch_behind_a_commands_guard_is_held_to_it(tmp_path: Path) -> None:
+    """The tasks lint:scaffold-assembly runs are past its guard (#2706)."""
+    tree, task = planted(tmp_path, "scaffold-planted", DISPATCHING)
+    tasks = belt_tasks(REAL)
+    tasks["lint:scaffold-assembly"] = task
+    found = drift(gate_tools.load_table(), derivation(tree, tasks))
+    held = [line for line in found if line.startswith("lint:scaffold-assembly ")]
+    assert held == []
+
+
+def test_a_body_of_two_commands_is_read_by_its_shell(tmp_path: Path) -> None:
+    """A command's skip ends the command, never the line after it."""
+    tree, task = planted(tmp_path, "lint-planted", GUARDED)
+    text = f"{body(tree, task)}hadolint --version\n"
+    assert guard(tree, text, expand(tree, text, set())) == Guarded(set(), None)
+
+
+@pytest.mark.parametrize(
+    ("main", "want"),
+    [
+        pytest.param(
+            'X = ("a.yml", "*.yaml")\ndef main(argv):\n'
+            "    if not tracked.tracked(selections.VENDOR, *X):\n"
+            '        return skipped("none")\n',
+            {"a.yml", "*.yaml"},
+            id="a constant, starred, its exclusion left out",
+        ),
+        pytest.param(
+            "def main(argv):\n"
+            "    argparse.ArgumentParser(prog='x').parse_args(argv)\n"
+            '    if not tracked.has("security/identity.toml"):\n'
+            '        return skipped("not the canon")\n',
+            {"security/identity.toml"},
+            id="argument parsing first, then has",
+        ),
+        pytest.param(
+            "def main(argv):\n    if not tracked.tracked():\n"
+            '        return skipped("none")\n',
+            {"*"},
+            id="every file",
+        ),
+        pytest.param(
+            "def main(argv):\n    if not tracked.has(argv[0]):\n"
+            '        return skipped("none")\n',
+            {"*"},
+            id="a pathspec computed at run time",
+        ),
+        pytest.param(
+            "def main(argv):\n    if not selections.selected(argv[0]):\n"
+            '        return skipped("none")\n',
+            {"*"},
+            id="a selection computed at run time",
+        ),
+        pytest.param(
+            "def main(argv):\n    if not is_repository():\n"
+            '        return skipped("none")\n',
+            None,
+            id="a guard that reads no tracked file",
+        ),
+        pytest.param(
+            'def main(argv):\n    if argv:\n        print("x")\n'
+            '        return skipped("none")\n',
+            None,
+            id="a skip that is not the whole branch",
+        ),
+        pytest.param("def main(argv):\n    return 0\n", None, id="no skip"),
+        pytest.param("X = 1\n", None, id="no main"),
+    ],
+)
+def test_a_commands_guard_is_read_by_its_shape(
+    main: str, want: set[str] | None
+) -> None:
+    """Each shape `support.python_guard` reads, or refuses to read (#2706)."""
+    got = support.python_guard(main)
+    assert (None if got is None else set(got)) == want
 
 
 def test_a_planted_task_call_is_named() -> None:

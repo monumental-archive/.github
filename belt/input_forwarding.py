@@ -24,10 +24,11 @@ its file name, as the `uses: ./.github/workflows/<name>` that calls it
 names it.
 
 Usage:
-  belt input-forwarding WORKFLOW...
+  belt input-forwarding
 
-Exit 0 with one line (a skip names why), 1 with the findings, 2 on a
-usage error. Stdlib only.
+The workflows are the tracked ones (belt/selections.py's `workflows`).
+Exit 0 with one line (a skip names why), 1 with the findings, each its
+own refusal, 2 on a usage error. Stdlib only.
 """
 
 from __future__ import annotations
@@ -37,9 +38,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import findings
+from belt import findings, selections
+from belt.skipped import skipped
 
-EXIT_RED = 1
 TASK = "lint:input-forwarding"
 LOCAL = "./.github/workflows/"
 KEY = r"[A-Za-z0-9_-]+"
@@ -200,52 +201,49 @@ def judge(walk: Walk) -> list[tuple[str, str]]:
     return unmarked + unforwarded
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    workflows: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Walk every workflow named and judge its local call sites.
+    """Walk every tracked workflow and judge its local call sites.
 
-    A workflow that cannot be read is red by name and stops only its
-    own walk: the readable ones are still judged before the one red
-    (#2500).
+    A workflow that cannot be read is refused by name and stops only
+    its own walk: the readable ones are still judged, and every refusal
+    is raised together (#2500).
 
     Returns:
-        0 when every universal key is forwarded, else EXIT_RED.
+        0 when every universal key is forwarded, or there is nothing to
+        judge; argparse's 2 on a usage error.
+
+    Raises:
+        ExceptionGroup: one `findings.RefusedError` per unreadable
+            workflow, then one per finding of the walk, in that order.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt input-forwarding",
         description="Judge every local reusable-workflow call site's forwarding",
     )
-    parser.add_argument("workflows", nargs="*", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
-    if not args.workflows:
-        print(f"{TASK}: no workflows, skipped")
-        return 0
+    parser.parse_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
+    refused: list[findings.RefusedError] = []
     texts: dict[str, str] = {}
-    for name in args.workflows:
+    for name in workflows:
         try:
             texts[name] = Path(name).read_bytes().decode(errors="surrogateescape")
         except OSError as err:
-            findings.finding("", f"{name}: cannot be read: {err.strerror}")
-    called = any(f"uses: {LOCAL}" in text for text in texts.values())
+            refused.append(
+                findings.RefusedError(f"cannot be read: {err.strerror}", subject=name)
+            )
     walk = Walk()
     for name, text in texts.items():
         read(walk, name, text)
-    found = judge(walk)
-    for subject, message in found:
-        findings.finding(subject, message)
-    if found or set(args.workflows) - texts.keys():
-        return EXIT_RED
-    if not called:
-        print(f"{TASK}: no local reusable-workflow callers, skipped")
-        return 0
+    refused += [
+        findings.RefusedError(message, subject=subject)
+        for subject, message in judge(walk)
+    ]
+    if refused:
+        raise ExceptionGroup(TASK, refused)
+    if not any(f"uses: {LOCAL}" in text for text in texts.values()):
+        return skipped("no local reusable-workflow callers")
     print(f"{TASK}: every universal input is forwarded at every local call site")
     return 0
