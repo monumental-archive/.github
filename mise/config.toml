@@ -3117,9 +3117,8 @@ env = { SHELLCHECK_OPTS = "--enable=all --exclude=SC2310 --external-sources --ex
 # canon tree and goes on exit; nothing is written in the working tree.
 #
 # actionlint is given the tracked workflows (#2007), never the directory
-# it would walk, untracked files and all; the call, its flags and the
-# link are belt/actions_lint.py, moved out when the selection took the
-# body past the 15-line ceiling.
+# it would walk, untracked files and all; the selection, the skip, the
+# call, its flags and the link are belt/actions_lint.py (#2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/actions"
 
 [tasks."release:preview"]
@@ -4756,8 +4755,8 @@ dir = "{{cwd}}"
 # sit beside their callers declares no shared tree and gets the join
 # over its own calls (stele#148). The guard is that this tree runs
 # workflows at all: a workflow-free tree seals CANNOT_JUDGE rather
-# than passing vacuously, so the task skips before invoking, the way
-# audit:action-pins does.
+# than passing vacuously, so the command skips before invoking stele,
+# the way audit:action-pins does.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/caller-permissions"
 
 [tasks."lint:template-pins"]

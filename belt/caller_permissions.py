@@ -8,20 +8,22 @@ startup_failure with no jobs and no log. stele computes that join
 task's comment in mise/config.toml has the history; this is its logic
 (#1911).
 
+  no tracked workflow: skipped, by name, before anything runs;
   no stele on PATH: red, by name, before anything runs;
   stele's assertion passes: its report, and exit 0;
   otherwise red: stele's findings (belt/stele_findings.py), then one
   more naming the fix.
 
-The workflows are the task's guard: the selection that says this tree
-runs workflows at all. A workflow-free tree seals CANNOT_JUDGE rather
-than passing vacuously, so the task skips before calling this.
+The workflows (belt/selections.py's `workflows`) are the command's
+guard: the selection that says this tree runs workflows at all. A
+workflow-free tree seals CANNOT_JUDGE rather than passing vacuously,
+so the command skips before calling stele.
 
 Usage:
   belt caller-permissions
 
-Exit 0 when the grants hold, 1 on a finding, 2 on a usage error. Stdlib
-only, and stele on PATH.
+Exit 0 when the grants hold or there is no workflow, 1 on a finding, 2
+on a usage error. Stdlib only, and stele on PATH.
 """
 
 from __future__ import annotations
@@ -29,10 +31,9 @@ from __future__ import annotations
 import argparse
 import shutil
 
-from belt import findings, stele_findings
+from belt import findings, selections, stele_findings
+from belt.skipped import skipped
 from belt.tree import ROOT
-
-EXIT_RED = 1
 
 
 def assertion() -> list[str]:
@@ -59,8 +60,12 @@ def main(argv: list[str]) -> int:
     """Judge every caller's grant against its callee's requirement.
 
     Returns:
-        0 when every grant suffices, EXIT_RED when one does not or stele
-        is missing; argparse's 2 on a usage error.
+        0 when every grant suffices, or there is no workflow; argparse's
+        2 on a usage error.
+
+    Raises:
+        findings.RefusedError: stele is missing, or a grant falls short
+            (after stele's findings).
 
     """
     parser = argparse.ArgumentParser(
@@ -68,14 +73,13 @@ def main(argv: list[str]) -> int:
         description="Judge every caller's grant against its callee's requirement",
     )
     parser.parse_args(argv)
+    if not selections.selected("workflows"):
+        return skipped("no workflows")
     if shutil.which("stele") is None:
-        findings.finding("", "stele missing from the belt")
-        return EXIT_RED
+        raise findings.RefusedError("stele missing from the belt")
     if stele_findings.main(assertion()):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "see above — grant what the pinned canon's",
             ["callee jobs ask for, at the caller's uses: job (#358 seam 2)."],
         )
-        return EXIT_RED
     return 0

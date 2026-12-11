@@ -42,5 +42,5 @@ def test_the_gate_stays_inside_the_capability_boundary(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """lint:capability-boundary is green on the gate that carries it."""
-    status = capability_boundary.main([str(WORKFLOW)])
+    status = capability_boundary.main([])
     assert (status, capfd.readouterr()) == (0, ("lint:capability-boundary: ok\n", ""))
