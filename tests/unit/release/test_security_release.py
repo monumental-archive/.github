@@ -13,15 +13,15 @@ a network (`gh`, `stele assert blast-radius`, `mise run audit:*` and
 it can vary and the forge does not take requests.
 
 The stand-in for `stele` replays REAL reports, not invented ones:
-`testdata/security-release/report-affected.json` is the single-repository
-blast-radius report for monumental-archive/stele on 2026-11-14 (supported
-release v0.20.0, twenty undecided findings), and `report-clean.json` is
-iiif-server's on the day v0.2.3 answered for v0.2.2. Both are the
-engine's own output with the excused list dropped and, for the first,
-the findings narrowed to the supported release. The facts the command
-reads (`supportedReleases`, `supportedReleasesAffected`) and the finding
-shape it parses are therefore the ones stele emits, not the ones this
-file hoped it would.
+`tests/release/testdata/security-release/report-affected.json` is the
+single-repository blast-radius report for monumental-archive/stele on
+2026-11-14 (supported release v0.20.0, twenty undecided findings), and
+`report-clean.json` is iiif-server's on the day v0.2.3 answered for
+v0.2.2. Both are the engine's own output with the excused list dropped
+and, for the first, the findings narrowed to the supported release.
+The facts the command reads (`supportedReleases`,
+`supportedReleasesAffected`) and the finding shape it parses are
+therefore the ones stele emits, not the ones this file hoped it would.
 
 The whole path was also run once against the live forge (stele's main,
 its real Release PR, the real audits) before these rows were written;
@@ -42,16 +42,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt.release import security_release
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 COMMAND = "security-release"
-DATA = Path(__file__).resolve().parent / "testdata" / "security-release"
+DATA = Path(__file__).resolve().parents[2] / "release" / "testdata" / "security-release"
 
 AFFECTED = (DATA / "report-affected.json").read_bytes()
 CLEAN = (DATA / "report-clean.json").read_bytes()
@@ -340,7 +339,7 @@ class Repo:
         assert self.outputs() == {}
 
 
-@fixture
+@pytest.fixture
 def repo(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -359,12 +358,11 @@ def test_an_affected_release_that_main_remedies_releases(repo: Repo) -> None:
     """The real report against the real main: twenty remedied, a yes."""
     status, out, err = repo.run()
     assert status == 0, err
-    want: dict[str, str] = {
+    assert repo.outputs() == {
         "merge": "true",
         "pr": "274",
         "reason": "stele@v0.20.0 is affected and main remedies it",
     }
-    assert repo.outputs() == want
     # All twenty findings of the real report are remedied by the real
     # main, and the report says which.
     assert out.startswith("security-release: releasing would remedy:\n")
@@ -804,6 +802,20 @@ def test_each_input_is_required(repo: Repo, name: str, message: str) -> None:
     """A missing input is named, and nothing is asked."""
     repo.fails(message, **{name: None})
     assert not repo.calls()
+
+
+def test_an_unset_input_is_raised_as_the_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command raises the one refusal: its words, no subject, and 1."""
+    monkeypatch.delenv("PLAN", raising=False)
+    with pytest.raises(findings.RefusedError) as refused:
+        security_release.main([])
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "PLAN is unset — belt prepare-release writes it",
+        "",
+        1,
+    )
 
 
 @pytest.mark.parametrize("tool", ["gh", "stele"])

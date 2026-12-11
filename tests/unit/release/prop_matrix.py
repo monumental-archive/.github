@@ -24,12 +24,11 @@ import io
 import sys
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import matrix
-from belt.testing.typed_hypothesis import given
 from belt.workflow_command import escape_data
 
 
@@ -130,7 +129,7 @@ def test_targets(cls: str, data: st.DataObject) -> None:
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(["targets", cls, "--", request])
+        code = launcher.ended(lambda: matrix.main(["targets", cls, "--", request]))
     out, err = stdout.getvalue(), stderr.getvalue()
     assert code == 0, err
     assert expected(out) == fields
@@ -148,7 +147,9 @@ def test_majors(majors: list[str], data: st.DataObject) -> None:
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(["pgrx-images", "--", spaced(data, majors)])
+        code = launcher.ended(
+            lambda: matrix.main(["pgrx-images", "--", spaced(data, majors)])
+        )
     out, err = stdout.getvalue(), stderr.getvalue()
     assert code == 0, err
     assert expected(out) == majors
@@ -175,7 +176,7 @@ def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> 
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(["targets", cls, "--", request])
+        code = launcher.ended(lambda: matrix.main(["targets", cls, "--", request]))
     out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, out, err) == (
         1,
@@ -198,7 +199,7 @@ def test_a_major_that_is_not_a_number(stranger: str, data: st.DataObject) -> Non
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(["pgrx-images", "--", request])
+        code = launcher.ended(lambda: matrix.main(["pgrx-images", "--", request]))
     out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, out, err) == (
         1,
@@ -222,7 +223,7 @@ def test_plans_or_refuses(cls: str | None, request: str) -> None:
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(argv)
+        code = launcher.ended(lambda: matrix.main(argv))
     out, err = stdout.getvalue(), stderr.getvalue()
     if code == 0:
         assert out.startswith("matrix="), out

@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import findings, launcher
 from belt.release import repro_resolve
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from tests import support
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -160,7 +160,7 @@ class ReadTheLatestRelease:
         return (self.tmp / "gh-calls").read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def read_the_latest_release(tmp_path: Path, env: support.Env) -> ReadTheLatestRelease:
     """Give each row its own ReadTheLatestRelease.
 
@@ -183,7 +183,7 @@ def test_typed_release_hands_its_manifest_on(
     """
     manifest = json.dumps(TYPED, indent=2) + " \n\n"
     read_the_latest_release.enter(monkeypatch, manifest=manifest)
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
@@ -206,7 +206,7 @@ def test_schema_one_manifest_is_not_handed_on(
 ) -> None:
     """An untyped manifest would seal CANNOT_JUDGE (exit 4): withheld."""
     read_the_latest_release.enter(monkeypatch, manifest=dumps({"schema": 1}))
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
@@ -244,7 +244,7 @@ def test_the_first_entry_s_name_is_the_typing(
     """A name jq printed as nothing types nothing; any other does."""
     manifest = dumps({"entries": entries})
     read_the_latest_release.enter(monkeypatch, manifest=manifest)
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
@@ -262,7 +262,7 @@ def test_no_manifest_judges_the_whole_release(
     The manifest's download is best-effort: gh's complaint is dropped.
     """
     read_the_latest_release.enter(monkeypatch)
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
@@ -279,7 +279,7 @@ def test_latest_release_that_is_not_a_v_release(
 ) -> None:
     """Refused by name, nothing written."""
     read_the_latest_release.enter(monkeypatch, "nightly")
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 1, out + err
@@ -296,7 +296,7 @@ def test_empty_checksums(
 ) -> None:
     """Nothing to prove against is refused."""
     read_the_latest_release.enter(monkeypatch, checksums="")
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 1, out + err
@@ -314,7 +314,7 @@ def test_absent_checksums_fails_with_gh(
 ) -> None:
     """A release with no checksums asset fails the download, as gh does."""
     read_the_latest_release.enter(monkeypatch, checksums=None)
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     assert status == 1
     assert capfd.readouterr().err == "release asset not found\n"
     assert read_the_latest_release.calls() == CALLS[:2]
@@ -331,7 +331,7 @@ def test_a_failed_view_ends_with_gh_s_status(
     (read_the_latest_release.bindir / "gh").write_text(
         STUB_GH.replace("case", f'echo "HTTP 404" >&2; exit {GH_FAILED}\ncase', 1)
     )
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     assert status == GH_FAILED
     assert capfd.readouterr() == ("", "HTTP 404\n")
     assert read_the_latest_release.calls() == CALLS[:1]
@@ -345,7 +345,7 @@ def test_manifest_that_is_not_json(
 ) -> None:
     """A manifest that cannot be read refuses rather than guessing."""
     read_the_latest_release.enter(monkeypatch, manifest="{")
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 1, out + err
@@ -362,7 +362,7 @@ def test_manifest_that_is_not_an_object(
 ) -> None:
     """A manifest that is JSON but not an object is refused by name."""
     read_the_latest_release.enter(monkeypatch, manifest=dumps([TYPED]))
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == (
@@ -384,7 +384,7 @@ def test_manifest_whose_entries_are_not_a_list(
     `true` died with a TypeError and `{"": null}` with a KeyError.
     """
     read_the_latest_release.enter(monkeypatch, manifest=dumps({"entries": entries}))
-    status = repro_resolve.main([])
+    status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 1, out + err
@@ -415,3 +415,15 @@ def test_the_help_is_argparses(
         ),
         "",
     )
+
+
+def test_a_manifest_that_is_not_an_object_raises_the_refusal() -> None:
+    """The reader raises the one refusal: its words, annotated, and 1."""
+    with pytest.raises(findings.RefusedError) as refused:
+        repro_resolve.types_its_entries(b"[]")
+    assert (
+        str(refused.value),
+        refused.value.subject,
+        refused.value.status,
+        refused.value.annotate,
+    ) == ("evidence-manifest.json is not a JSON object", "", 1, True)

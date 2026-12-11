@@ -8,8 +8,9 @@ The properties of `test_pgrx_images.py`'s fixed rows (#1556):
   dashes and dots.
 - R: on any base-image table — any TOML document, whatever its
   `[build]` holds — `base_image` answers one reference or refuses by
-  name (RefusalError); `extension_name` names the one control file of
-  a tree holding any set of control files and other files, or refuses.
+  name (`findings.RefusedError`); `extension_name` names the one control
+  file of a tree holding any set of control files and other files, or
+  refuses.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -22,12 +23,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt.release import pgrx_images as images
-from belt.testing.typed_hypothesis import given
 
 SEGMENT = st.from_regex(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,10}", fullmatch=True)
 VERSION = st.from_regex(
@@ -104,14 +104,12 @@ def test_parses_back(segments: list[str], version: str, pg: str, arch: str) -> N
     if found is None:
         pytest.fail(name)
     # Every group is required, so the default is never used.
-    groups: dict[str, str] = found.groupdict("")
-    want: dict[str, str] = {
+    assert found.groupdict("") == {
         "name": segments[-1].replace("-", "_"),
         "version": version,
         "pg": pg,
         "arch": arch,
     }
-    assert groups == want
 
 
 # R: any base-image table is read or refused by name.
@@ -130,7 +128,7 @@ def test_base_image(build: object, pg: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "pgrx-base-images.toml"
         table.write_text(f"build = {toml_value(build)}\n")
-        with contextlib.suppress(images.RefusalError):
+        with contextlib.suppress(findings.RefusedError):
             assert images.base_image(table, pg)
 
 
@@ -155,5 +153,5 @@ def test_extension_name(files: list[str]) -> None:
         if len(controls) == 1:
             assert images.extension_name(Path(tmp)) == controls[0]
         else:
-            with pytest.raises(images.RefusalError):
+            with pytest.raises(findings.RefusedError):
                 images.extension_name(Path(tmp))

@@ -72,15 +72,6 @@ PARTIAL = ("failure", "cancelled")
 NOT_RUN = ("skipped", "")
 
 
-class RefusalError(ValueError):
-    """An input the recorder will not act on: the text is the finding."""
-
-    def __init__(self, message: str, subject: str = "") -> None:
-        """Keep the finding's subject beside its message."""
-        super().__init__(message)
-        self.subject = subject
-
-
 @dataclass(frozen=True)
 class Draft:
     """What the record is about, and the evidence it cites."""
@@ -97,18 +88,18 @@ def checked(draft: Draft) -> None:
     """Refuse a draft the inputs do not name, or a kind of record not kept.
 
     Raises:
-        RefusalError: REPO or TAG is unset, or KIND is neither kind.
+        findings.RefusedError: REPO or TAG is unset, or KIND is neither
+            kind.
 
     """
     if not draft.repo:
-        msg = "REPO is unset"
-        raise RefusalError(msg)
+        raise findings.RefusedError("REPO is unset")
     if not draft.tag:
-        msg = "TAG is unset"
-        raise RefusalError(msg)
+        raise findings.RefusedError("TAG is unset")
     if draft.kind not in KINDS:
-        msg = f"KIND must be burn or rehearsal, got '{draft.kind}'"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"KIND must be burn or rehearsal, got '{draft.kind}'"
+        )
 
 
 def became_public(draft: Draft) -> tuple[list[str], list[str]]:
@@ -126,7 +117,7 @@ def became_public(draft: Draft) -> tuple[list[str], list[str]]:
         published, each in the list's order.
 
     Raises:
-        RefusalError: the list is not evidence of a publish run, or a
+        findings.RefusedError: the list is not evidence of a publish run, or a
             line is not `<registry>=<job result>` with a result GitHub
             reports.
 
@@ -136,25 +127,27 @@ def became_public(draft: Draft) -> tuple[list[str], list[str]]:
     if not draft.registries:
         return public, partial
     if draft.kind != "burn" or not draft.run_url:
-        msg = "REGISTRIES is evidence of a publish run: it needs KIND=burn and RUN_URL"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            "REGISTRIES is evidence of a publish run: it needs KIND=burn and RUN_URL"
+        )
     for line in draft.registries.splitlines():
         if not line:
             continue
         name, equals, result = line.rpartition("=")
         if not equals or not name:
-            msg = f"REGISTRIES line '{line}' is not <registry>=<job result>"
-            raise RefusalError(msg)
+            raise findings.RefusedError(
+                f"REGISTRIES line '{line}' is not <registry>=<job result>"
+            )
         if result == PUBLIC:
             public.append(name)
         elif result in PARTIAL:
             partial.append(name)
         elif result not in NOT_RUN:
-            msg = (
+            raise findings.RefusedError(
                 f"{name} has job result '{result}',"
-                " not success, failure, cancelled, skipped or empty"
+                " not success, failure, cancelled, skipped or empty",
+                subject="REGISTRIES",
             )
-            raise RefusalError(msg, "REGISTRIES")
     return public, partial
 
 
@@ -245,7 +238,7 @@ def release_state(draft: Draft) -> tuple[bool, str]:
         Whether it is a draft, and its notes without trailing newlines.
 
     Raises:
-        RefusalError: no release answered, or the answer is not one,
+        findings.RefusedError: no release answered, or the answer is not one,
             saying what the reader refused.
 
     """
@@ -254,50 +247,46 @@ def release_state(draft: Draft) -> tuple[bool, str]:
     )
     unread = f"no release at {draft.repo}@{draft.tag}, or it could not be read"
     if read.returncode != 0:
-        raise RefusalError(unread)
+        raise findings.RefusedError(unread)
     try:
         release = decoded.as_object(decoded.load_json(read.stdout), "gh's answer")
         body = forge.output(decoded.as_str(release.get("body", ""), "its body"))
     except decoded.UndecodableError as err:
-        msg = f"{unread}: {err}"
-        raise RefusalError(msg) from err
+        raise findings.RefusedError(f"{unread}: {err}") from err
     is_draft = release.get("isDraft")
     if not isinstance(is_draft, bool):
-        msg = f"{unread}: its isDraft is not true or false"
-        raise RefusalError(msg)
+        raise findings.RefusedError(f"{unread}: its isDraft is not true or false")
     return is_draft, body
 
 
-def record(draft: Draft) -> int:
+def record(draft: Draft) -> None:
     """Write the record onto the draft, unless it needs none.
 
     A read that fails is never read as "no record yet": that would
     write a second record onto an annotated draft, or annotate a
     release that has already published. Same degraded-forge discipline
-    as the audits.
+    as the audits. The draft carries its record (written now or
+    already), or the release is published, when it returns.
 
-    Returns:
-        The exit status: 0 when the draft carries its record (written
-        now or already), or the release is published.
+    Raises:
+        findings.RefusedError: the inputs are refused, the release
+            cannot be read, or the record cannot be written, with the
+            failing edit's status.
 
     """
-    try:
-        checked(draft)
-        public, partial = became_public(draft)
-        is_draft, body = release_state(draft)
-    except RefusalError as err:
-        findings.finding(err.subject, str(err))
-        return 1
+    checked(draft)
+    public, partial = became_public(draft)
+    is_draft, body = release_state(draft)
     where = f"{draft.repo}@{draft.tag}"
     if not is_draft:
         print(
             f"record-draft: {where} is published — a published release is its"
             " own record, nothing to annotate"
         )
-        return 0
+        return
     if MARKER in body:
         print(f"record-draft: {where} already carries a record, leaving it")
-        return 0
+        return
     now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     notes = written(draft, public, partial, now) + body
     edit = forge.gh(
@@ -311,17 +300,17 @@ def record(draft: Draft) -> int:
         stdin=notes.encode(),
     )
     if edit.returncode != 0:
-        findings.finding("", f"could not write the record onto {where}")
-        return edit.returncode
+        raise findings.RefusedError(
+            f"could not write the record onto {where}", status=edit.returncode
+        )
     print(f"record-draft: recorded {draft.kind} on {where}")
-    return 0
 
 
 def main(argv: list[str]) -> int:
     """Record the draft the environment names.
 
     Returns:
-        The exit status.
+        The exit status, 0: a refusal is the launcher's to end.
 
     """
     argparse.ArgumentParser(
@@ -329,7 +318,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     # An unset input reads as empty, as a step's unset variable does.
     env = collections.defaultdict(str, os.environ)
-    return record(
+    record(
         Draft(
             repo=env["REPO"] or env["GITHUB_REPOSITORY"],
             tag=env["TAG"],
@@ -339,3 +328,4 @@ def main(argv: list[str]) -> int:
             registries=env["REGISTRIES"],
         )
     )
+    return 0
