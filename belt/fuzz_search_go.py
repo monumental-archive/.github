@@ -4,8 +4,9 @@ The task's comment in mise/config.toml says what the run is and is not.
 What a run keeps is belt/fuzz_search.py's rule, measured by
 belt/fuzz_measure.py.
 
-Run from the repository root, by the task, which skips a tree with no
-go.mod tracked unless FUZZ_TARGET is set. FUZZ_SECONDS is each target's whole
+Run from the repository root. A tree with no go.mod tracked is skipped,
+`audit:go-fuzz: no go.mod tracked, skipped`, unless FUZZ_TARGET names a
+target, which is red, naming it (#2706). FUZZ_SECONDS is each target's whole
 budget, the belt's and no repository's (#1899): 1800 by default, and Go
 gives half to its plain pass and half to its race pass. FUZZ_TARGET,
 where set, names the one target to search, as repo-deep-tests.yml's
@@ -40,9 +41,11 @@ from belt import (
     findings,
     fuzz_measure,
     fuzz_search,
+    go_modules,
     selections,
     tracked,
 )
+from belt.skipped import skipped
 
 TASK = "audit:go-fuzz"
 LACKING = "no '--- FAIL: ' line"
@@ -157,8 +160,10 @@ class Search:
         if subprocess.run(["go", "clean", "-fuzzcache"], cwd=target.module).returncode:
             self.failed.append(f"{where}(cache)")
             return None
-        proposal = fuzz_search.proposed(target.seeds, Path(target.seeds))
-        if proposal is None:
+        try:
+            proposal = fuzz_search.proposed(target.seeds, Path(target.seeds))
+        except findings.RefusedError as refused:
+            refused.write()
             self.failed.append(f"{where}(corpus)")
             return None
         return before, [f"{target.seeds}/{name}" for name in proposal]
@@ -213,19 +218,24 @@ class Search:
             return False
         # Every module's targets are measured (#1899), each in the module
         # it was listed under (#2462).
-        kept = fuzz_search.select(
-            target.leg,
-            Path(target.seeds),
-            lambda: fuzz_measure.go(
-                target.leg, target.module, target.rel, target.name, logs["measure"]
-            ),
-            lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
-            candidates,
-        )
-        if kept is None:
+        try:
+            start, end, n = fuzz_search.select(
+                target.leg,
+                Path(target.seeds),
+                lambda: fuzz_measure.go(
+                    target.leg, target.module, target.rel, target.name, logs["measure"]
+                ),
+                lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
+                candidates,
+            )
+        except findings.RefusedError as refused:
+            refused.write()
             self.failed.append(f"{where}(measure)")
             return True
-        start, end, n = kept
+        except subprocess.CalledProcessError:
+            # Go's own words are above; the closing finding names it.
+            self.failed.append(f"{where}(measure)")
+            return True
         plain_says, race_says = (
             fuzz_search.timing(
                 fuzz_search.last_new_go(decoded.load_text(log.read_bytes())),
@@ -263,7 +273,10 @@ class Search:
                 continue
             name = posixpath.basename(file)
             path = f"{target.seeds}/crash-{name}"
-            if not fuzz_search.stage(Path(file), self.stage, path):
+            try:
+                fuzz_search.stage(Path(file), self.stage, path)
+            except findings.RefusedError as refused:
+                refused.write()
                 self.failed.append(f"{target.package}.{target.name}(stage)")
                 continue
             Path(file).unlink()
@@ -285,18 +298,19 @@ class Search:
         """Close a run that searched a target, or failed to place one.
 
         Returns:
-            1 after the closing finding naming the passes that failed
-            with no input staged, or when an input was staged (each its
-            own finding); else 0, saying so.
+            1 when an input was staged (each its own finding); else 0,
+            saying so.
+
+        Raises:
+            findings.RefusedError: the closing finding, naming the
+                passes that failed with no input staged.
 
         """
         if self.failed:
-            findings.finding(
-                "",
+            raise findings.RefusedError(
                 "failing target(s):" + "".join(f" {f}" for f in self.failed),
                 ["each failed with no input staged; the output above says why"],
             )
-            return 1
         if self.crashed:
             return 1
         print(
@@ -372,10 +386,11 @@ def run(stage: Path, work: Path, modules: list[str]) -> int:
 
     Returns:
         0 when there was nothing to search (no target ran and none
-        failed `go list`), or every target ran clean; 1 when
-        FUZZ_TARGET names no target, a step ends the run, or after the
-        closing verdict, which a target `go list` could not place
-        reaches whether or not another ran (#2279).
+        failed `go list`), or every target ran clean; 1 when a step
+        ends the run, or from the closing verdict, which a target `go
+        list` could not place reaches whether or not another ran
+        (#2279). FUZZ_TARGET naming no target, and the closing
+        finding, are refusals.
 
     """
     one = os.environ.get("FUZZ_TARGET")
@@ -385,7 +400,6 @@ def run(stage: Path, work: Path, modules: list[str]) -> int:
         return 1
     if not search.ran and one:
         fuzz_search.unknown(one, "of this tree's Go packages")
-        return 1
     if not (search.ran or search.failed):
         print(f"{TASK}: no Go fuzz targets, skipped")
         return 0
@@ -397,24 +411,28 @@ def main(argv: list[str]) -> int:
     """Search every Go fuzz target of the tree, or FUZZ_TARGET's.
 
     Returns:
-        0 when every target ran clean, or the tree's packages hold none;
-        1 after a finding.
+        0 when every target ran clean, the tree's packages hold none, or
+        the tree tracks no go.mod and no target is named; 1 when a step
+        ends the run or an input was staged.
+
+    Raises:
+        findings.RefusedError: go missing; a target named on a tree with
+            no go.mod and the closing finding are refusals too.
 
     """
     argparse.ArgumentParser(
         prog="belt fuzz-search-go", description="Run the scheduled Go fuzz search"
     ).parse_args(argv)
-    # The task skips a tree with no go.mod unless FUZZ_TARGET names a
-    # target there, which is red.
+    # A tree with no go.mod is skipped, unless FUZZ_TARGET names a target
+    # there, which is red.
     modules = selections.selected("go-modules")
     if not modules:
-        fuzz_search.unknown(
-            os.environ.get("FUZZ_TARGET", ""), "of this tree (no go.mod tracked)"
-        )
-        return 1
+        named = os.environ.get("FUZZ_TARGET")
+        if not named:
+            return skipped("no go.mod tracked")
+        fuzz_search.unknown(named, "of this tree (no go.mod tracked)")
     if shutil.which("go") is None:
-        findings.finding("", "go.mod present but go missing — pin go in mise.toml")
-        return 1
+        raise findings.RefusedError(go_modules.NO_GO)
     stage = fuzz_search.stage_dir()
     with tempfile.TemporaryDirectory() as work:
         return run(stage, Path(work), modules)

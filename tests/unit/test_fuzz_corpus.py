@@ -28,27 +28,19 @@ exit as libFuzzer does on a crashing input. A crashing seed's artifact
 goes to the scratch directory too (`-artifact_prefix=`, after
 cargo-fuzz's own, so it wins), never into fuzz/artifacts/. A failing
 build or target listing ends the lint with cargo's status and nothing
-after it runs.
+after it runs. A tree that tracks no fuzz/Cargo.toml is the skip
+(#2706). Each row ends the command as the launcher does, so a refusal
+is its one finding.
 """
 
 import os
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import fuzz_corpus
-from belt.testing.typed_pytest import fixture
-
-if TYPE_CHECKING:
-    from tests import support
-
-# The words of one replay line, RUN_HEAD's, two of its own and
-# RUN_TAIL's, then the seed; and the seeds a row plants, each replayed.
-RUN_WORDS = 9
-SEEDS = 2
-
+from belt import findings, fuzz_corpus, launcher
+from tests import support
 
 # Stands in for cargo. `metadata` succeeds when no refusal is planted and
 # otherwise prints the planted text on stderr and exits 101, as cargo
@@ -196,9 +188,6 @@ CRASHED_REMEDY = (
 )
 
 
-# What a row expects of the cargo log, named with its element type.
-NO_CALLS: list[str] = []
-ONE_PROBE: list[str] = [PROBE]
 # What a replay is given, before and after its target and directory.
 RUN_HEAD: list[str] = ["fuzz", "run", "-s", "none"]
 RUN_TAIL: list[str] = ["--", "-runs=0"]
@@ -289,13 +278,13 @@ class FuzzBuild:
         if self.log.exists():
             self.log.unlink()
         self.capfd.readouterr()
-        status = fuzz_corpus.main([])
+        status = launcher.ended(lambda: fuzz_corpus.main([]))
         out, err = self.capfd.readouterr()
         calls = self.log.read_text().splitlines() if self.log.exists() else []
         return status, out, err, calls
 
 
-@fixture
+@pytest.fixture
 def fuzz_build(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -329,7 +318,7 @@ def replays(calls: list[str]) -> list[tuple[str, Path, str]]:
         words = run.split(" ")
         assert words[:4] == RUN_HEAD, run
         assert words[6:8] == RUN_TAIL, run
-        assert len(words) == RUN_WORDS, run
+        assert len(words) == 9, run
         assert words[8].startswith(ARTIFACT_FLAG), run
         assert seeds.startswith("seeds:"), seeds
         out.append((words[4], Path(words[5]), seeds.removeprefix("seeds:")))
@@ -423,7 +412,7 @@ def test_the_replay_reads_a_directory_outside_the_tree(fuzz_build: FuzzBuild) ->
     status, _, err, calls = fuzz_build.run_lint()
     assert (status, err) == (0, "")
     replayed = replays(calls)
-    assert len(replayed) == SEEDS
+    assert len(replayed) == 2
     for line in calls:
         assert "fuzz/corpus" not in line
     for _, directory, _ in replayed:
@@ -442,7 +431,7 @@ def test_a_stale_lock_is_called_stale(fuzz_build: FuzzBuild, dialect: str) -> No
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out) == (1, "")
     assert err == STALE_HEAD + STALE_REMEDY + text
-    assert calls == ONE_PROBE
+    assert calls == [PROBE]
 
 
 def test_no_workspace_table_reds_before_the_probe(fuzz_build: FuzzBuild) -> None:
@@ -450,7 +439,7 @@ def test_no_workspace_table_reds_before_the_probe(fuzz_build: FuzzBuild) -> None
     fuzz_build.manifest(MANIFEST)
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (1, "", NO_WORKSPACE)
-    assert calls == NO_CALLS
+    assert calls == []
 
 
 def test_another_probe_failure_passes_cargo_through(fuzz_build: FuzzBuild) -> None:
@@ -463,7 +452,7 @@ def test_another_probe_failure_passes_cargo_through(fuzz_build: FuzzBuild) -> No
     assert err == UNRESOLVED_HEAD + text
     assert "stale" not in err
     assert "cargo update" not in err
-    assert calls == ONE_PROBE
+    assert calls == [PROBE]
 
 
 def test_an_unparsable_manifest_is_left_to_cargo(fuzz_build: FuzzBuild) -> None:
@@ -474,7 +463,7 @@ def test_an_unparsable_manifest_is_left_to_cargo(fuzz_build: FuzzBuild) -> None:
     status, _, err, calls = fuzz_build.run_lint()
     assert status == 1
     assert err == UNRESOLVED_HEAD + text
-    assert calls == ONE_PROBE
+    assert calls == [PROBE]
 
 
 def test_a_crash_artifact_lands_in_the_scratch_directory(fuzz_build: FuzzBuild) -> None:
@@ -485,7 +474,7 @@ def test_a_crash_artifact_lands_in_the_scratch_directory(fuzz_build: FuzzBuild) 
     status, _, _, calls = fuzz_build.run_lint()
     assert status == 1
     replayed = replays(calls)
-    assert len(replayed) == SEEDS
+    assert len(replayed) == 2
     for line, (_, directory, _) in zip(
         [c for c in calls if c.startswith("fuzz run ")], replayed, strict=True
     ):
@@ -502,10 +491,11 @@ def test_cargo_fuzz_missing_is_red(
     """No cargo-fuzz on PATH reds with the pin remedy, before any cargo call."""
     fuzz_build.manifest(MANIFEST + WORKSPACE)
     (fuzz_build.stubs / "cargo-fuzz").unlink()
-    monkeypatch.setenv("PATH", str(fuzz_build.stubs))
+    # git stays: the command asks it whether fuzz/ is tracked first.
+    monkeypatch.setenv("PATH", support.git_only(fuzz_build.stubs))
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (1, "", NO_CARGO_FUZZ)
-    assert calls == NO_CALLS
+    assert calls == []
 
 
 def test_an_untracked_lock_is_red(fuzz_build: FuzzBuild) -> None:
@@ -514,7 +504,7 @@ def test_an_untracked_lock_is_red(fuzz_build: FuzzBuild) -> None:
     fuzz_build.git("rm", "-q", "--cached", "--", "fuzz/Cargo.lock")
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (1, "", NO_LOCK)
-    assert calls == NO_CALLS
+    assert calls == []
 
 
 STEPS = {"build": "fuzz build -s none", "list": "fuzz list"}
@@ -567,16 +557,30 @@ def test_two_seeds_of_one_target_are_both_replayed(fuzz_build: FuzzBuild) -> Non
     assert seeded(calls) == want
 
 
-def test_a_corpus_git_cannot_list_is_named(
+def test_a_corpus_git_cannot_list_is_refused(
     fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No git to start: the copy names the corpus it could not list."""
+    """No git to start: the copy refuses, naming the corpus, and writes nothing."""
     monkeypatch.setenv("PATH", str(fuzz_build.stubs))
-    assert fuzz_corpus.copy("parse", fuzz_build.root / "base") is None
-    assert fuzz_build.capfd.readouterr() == (
+    fuzz_build.capfd.readouterr()
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_corpus.copy("parse", fuzz_build.root / "base")
+    said = refused.value
+    assert (str(said), said.subject, said.detail, said.status) == (
+        "git could not list the tracked fuzz/corpus/parse/",
         "",
-        "lint:fuzz-build: git could not list the tracked fuzz/corpus/parse/\n",
+        (),
+        1,
     )
+    assert fuzz_build.capfd.readouterr() == ("", "")
+
+
+def test_a_tree_with_no_fuzz_crate_is_skipped(fuzz_build: FuzzBuild) -> None:
+    """No fuzz/Cargo.toml tracked: the task's skip line, and no cargo call."""
+    (fuzz_build.root / "fuzz" / "Cargo.toml").write_text(MANIFEST + WORKSPACE)
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err) == (0, "lint:fuzz-build: no fuzz/, skipped\n", "")
+    assert calls == []
 
 
 @pytest.mark.parametrize(

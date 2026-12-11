@@ -18,6 +18,10 @@ Each line of a run's summary is printed, and appended to
 ORG_FUZZ_SUMMARY when it is set (the pull request's body): each runner
 writes a file of its own in one directory (#1899), so the propose job's
 merged download keeps every one.
+
+A step that fails raises `findings.RefusedError` holding its finding
+(#2706); a search that goes on past a failed target catches it, writes
+it and names the target's step in its closing finding.
 """
 
 import os
@@ -28,7 +32,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Never
 
 from belt import findings, tracked
 
@@ -67,12 +71,16 @@ def budget() -> int:
     return int(os.environ.get("FUZZ_SECONDS") or BUDGET)
 
 
-def unknown(target: str, what: str) -> None:
-    """Say that FUZZ_TARGET names no target the task can find."""
+def unknown(target: str, what: str) -> Never:
+    """Refuse a FUZZ_TARGET that names no target the task can find.
+
+    Raises:
+        findings.RefusedError: always, naming the target and the remedy.
+
+    """
     package = os.environ.get("FUZZ_PACKAGE")
     where = f" in '{package}'" if package else ""
-    findings.finding(
-        "",
+    raise findings.RefusedError(
         f"FUZZ_TARGET '{target}'{where} is no fuzz target {what}",
         [
             (
@@ -108,21 +116,19 @@ def staged_under(task: str, stage: Path) -> None:
         print(f"{task}: staged under {stage}")
 
 
-def stage(file: Path, stage_root: Path, path: str) -> bool:
+def stage(file: Path, stage_root: Path, path: str) -> None:
     """Copy `file` under the stage at its repository path.
 
-    Returns:
-        True; False after a finding when it cannot be copied.
+    Raises:
+        findings.RefusedError: it cannot be copied.
 
     """
     to = stage_root / path
     try:
         to.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file, to)
-    except OSError:
-        findings.finding("", f"could not stage {file} at {path}")
-        return False
-    return True
+    except OSError as err:
+        raise findings.RefusedError(f"could not stage {file} at {path}") from err
 
 
 def teed(
@@ -302,7 +308,7 @@ def summary(line: str) -> None:
         findings.finding("", f"could not write the summary to {named}")
 
 
-def proposed(directory: str, dest: Path) -> list[str] | None:
+def proposed(directory: str, dest: Path) -> list[str]:
     """Copy what an unmerged proposal holds under `directory` into `dest`.
 
     The files origin/fuzz-corpus holds directly under `directory`, as
@@ -314,7 +320,11 @@ def proposed(directory: str, dest: Path) -> list[str] | None:
 
     Returns:
         Each name written, in git's order; none when there is no
-        proposal; None after a finding when git cannot read it.
+        proposal.
+
+    Raises:
+        findings.RefusedError: git cannot list the proposal, or a file
+            of it cannot be read or written.
 
     """
     there = subprocess.run(
@@ -328,10 +338,9 @@ def proposed(directory: str, dest: Path) -> list[str] | None:
         capture_output=True,
     )
     if listing.returncode != 0:
-        findings.finding(
-            "", f"git ls-tree failed listing {directory}/ on origin/fuzz-corpus"
+        raise findings.RefusedError(
+            f"git ls-tree failed listing {directory}/ on origin/fuzz-corpus"
         )
-        return None
     written: list[str] = []
     for entry in tracked.split(listing.stdout):
         head, _, path = entry.partition("\t")
@@ -344,8 +353,9 @@ def proposed(directory: str, dest: Path) -> list[str] | None:
         if name.startswith(CRASHES) or (dest / name).exists():
             continue
         if not _blob(oid, dest / name):
-            findings.finding("", f"could not read {path} from origin/fuzz-corpus")
-            return None
+            raise findings.RefusedError(
+                f"could not read {path} from origin/fuzz-corpus"
+            )
         written.append(name)
     return written
 
@@ -371,10 +381,10 @@ def _blob(oid: str, to: Path) -> bool:
 def select(
     leg: str,
     corpus: Path,
-    measure: Callable[[], str | None],
-    keep: Callable[[Path], bool],
+    measure: Callable[[], str],
+    keep: Callable[[Path], None],
     candidates: list[Path],
-) -> tuple[str, str, int] | None:
+) -> tuple[str, str, int]:
     """Keep the candidates that raise the figure (#1897 item 2).
 
     `measure` takes the figure of `corpus` as it is. The candidates
@@ -391,14 +401,15 @@ def select(
     information only, which nothing holds.
 
     Returns:
-        The first figure, the last, and how many were kept; None after
-        a finding.
+        The first figure, the last, and how many were kept.
+
+    Raises:
+        findings.RefusedError: a candidate cannot be added; and what
+            `measure` or `keep` raises, the corpus left as found.
 
     """
     corpus.mkdir(parents=True, exist_ok=True)
     before = measure()
-    if before is None:
-        return None
     print(f"{leg}: corpus reaches {before}% of the lines it links", file=sys.stderr)
     current = before
     kept = 0
@@ -410,18 +421,16 @@ def select(
                 continue
             try:
                 shutil.copyfile(file, into)
-            except OSError:
-                findings.finding("", f"could not add {file} to {corpus}")
-                return None
+            except OSError as err:
+                raise findings.RefusedError(
+                    f"could not add {file} to {corpus}"
+                ) from err
             added.append(into)
             figure = measure()
-            if figure is None:
-                return None
             if float(figure) <= float(current):
                 into.unlink()
                 continue
-            if not keep(file):
-                return None
+            keep(file)
             current = figure
             kept += 1
     finally:

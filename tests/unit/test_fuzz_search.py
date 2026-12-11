@@ -23,8 +23,12 @@ Every stub also fails, or answers nothing, on a STUB_ variable a row
 sets, so each branch of the commands has a row asserting its message.
 
 The run's length is read from planted logs through the library's own
-reader, and the workflow is read through belt/workflow_yaml.py for the
-steps and jobs the rows hold to.
+reader. The workflow the search runs in is tests/repo/test_fuzz_search.py's.
+
+A command is ended as the launcher ends it, so a refusal is its one
+finding; a reader called alone is caught as the search catches it, its
+refusal written and the run going on (#2706). A tree with nothing to
+fuzz is the command's skip, unless FUZZ_TARGET names a target there.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
@@ -35,7 +39,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,38 +47,21 @@ import pytest
 
 from belt import (
     decoded,
+    findings,
     fuzz_corpus,
     fuzz_measure,
     fuzz_search,
     fuzz_search_go,
     fuzz_search_rust,
     gate_cache_key,
+    launcher,
     tracked,
-    workflow_yaml,
 )
-from belt.release import propose_fuzz_corpus
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The lines a failure is cut at with no SUMMARY in reach; the -fuzz
-# passes the planted go tree's two targets make; and the job's ceiling.
-QUOTED_LINES = 40
-GO_PASSES = 2
-TIMEOUT_MINUTES = 60
-# argparse's status for a usage error, and a stand-in search's failure.
-USAGE = 2
-FAILED = 3
-
-BELT = support.MISE
-CANON = BELT.parent
-WORKFLOW = CANON / ".github" / "workflows" / "repo-deep-tests.yml"
-STUBS = (
-    CANON / "workflow-templates" / "deep-tests.yml",
-    CANON / ".github" / "workflows" / "self-deep-tests.yml",
-)
 HOST = "x86_64-unknown-linux-gnu"
 NIGHTLY = "nightly-2026-11-01"
 
@@ -297,7 +283,7 @@ SEEDS = "internal/policy/testdata/fuzz/FuzzLoad"
 READS_NOTHING = "  measurement that reads nothing must not decide what the search keeps"
 
 
-@fixture
+@pytest.fixture
 def piped(monkeypatch: pytest.MonkeyPatch) -> Callable[[], io.BytesIO]:
     """Stand a block-buffered pipe in for stdout, as a CI log has it.
 
@@ -338,9 +324,6 @@ def detail(record: dict[str, object]) -> list[str]:
     return [decoded.as_str(line, "a detail line") for line in lines]
 
 
-# What a row expects when a stand-in was never called.
-NO_CALLS: list[str] = []
-
 # Each command by the task that runs it.
 COMMANDS: dict[str, Callable[[list[str]], int]] = {
     "audit:fuzz": fuzz_search_rust.main,
@@ -367,10 +350,8 @@ class SearchCase:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
-        task_run: support.TaskRunner | None = None,
     ) -> None:
         """Plant an empty repository and the stubs beside it."""
-        self.task_run = task_run
         self.monkeypatch = monkeypatch
         self.capfd = capfd
         self.tmp = tmp_path
@@ -502,35 +483,41 @@ class SearchCase:
         out, err = self.capfd.readouterr()
         return got, out, err
 
+    def caught(self, task: str, run: Callable[[], object]) -> tuple[object, str, str]:
+        """Call a reader alone as `task`, as the search calls it.
+
+        A refusal is written and a tool's failure left to its own words,
+        as the search's catch does before it goes on.
+
+        Returns:
+            What it returned, None when it raised; and what it printed
+            on stdout and stderr.
+
+        """
+
+        def going_on() -> object:
+            try:
+                return run()
+            except findings.RefusedError as refused:
+                refused.write()
+            except subprocess.CalledProcessError:
+                pass
+            return None
+
+        return self.call(task, going_on)
+
     def run_task(self, task: str) -> Ran:
-        """Run a task's command in process in the planted tree.
+        """Run a task's command in process in the planted tree, as the launcher ends it.
 
         Returns:
             Its status and output.
 
         """
-        status, out, err = self.call(task, lambda: COMMANDS[task]([]))
+        status, out, err = self.call(
+            task, lambda: launcher.ended(lambda: COMMANDS[task]([]))
+        )
         assert isinstance(status, int)
         return Ran(status, out, err)
-
-    def run_file(self, task: str) -> Ran:
-        """Run a task's own file in the planted tree, as mise runs it.
-
-        Returns:
-            Its status and output.
-
-        """
-        assert self.task_run is not None
-        as_mise = self.task_run(task)
-        belt = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": sys.executable}
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=self.tree,
-            env=self.env | belt | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
-        return Ran(done.returncode, done.stdout, done.stderr)
 
     def staged(self) -> list[str]:
         """List the stage's files by repository path.
@@ -591,19 +578,18 @@ class SearchCase:
 
         """
         log = self.tmp / "measure.log"
-        got, out, err = self.call(task, lambda: run(log))
+        got, out, err = self.caught(task, lambda: run(log))
         assert not out
         assert got is None or isinstance(got, str)
         return got, err
 
 
-@fixture
+@pytest.fixture
 def search_case(
     tmp_path: Path,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    task_run: support.TaskRunner,
 ) -> SearchCase:
     """Give each row its own SearchCase.
 
@@ -611,9 +597,7 @@ def search_case(
         The row's SearchCase.
 
     """
-    return SearchCase(
-        tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, task_run=task_run
-    )
+    return SearchCase(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def test_only_the_find_that_raises_the_figure_is_staged(
@@ -715,7 +699,6 @@ def test_a_local_run_says_where_it_staged(
     assert not (search_case.tmp / "summary.md").exists()
 
 
-@pytest.mark.belt_child
 @pytest.mark.parametrize("task", ["audit:fuzz", "audit:go-fuzz"])
 def test_a_summary_that_cannot_be_written_is_red(
     task: str, search_case: SearchCase
@@ -733,7 +716,7 @@ def test_a_summary_that_cannot_be_written_is_red(
     blocker.write_text("")
     named = blocker / "summary.md"
     search_case.env["ORG_FUZZ_SUMMARY"] = str(named)
-    ran = search_case.run_file(task)
+    ran = search_case.run_task(task)
     assert ran.returncode == 1, ran.stderr
     assert f"{task}: could not write the summary to {named}\n" in ran.stderr
 
@@ -1188,22 +1171,6 @@ def test_the_seeds_git_cannot_list_before_the_passes_are_named(
 
 
 @pytest.mark.parametrize(
-    ("task", "where"),
-    [("audit:fuzz", "no fuzz/"), ("audit:go-fuzz", "no go.mod tracked")],
-)
-def test_a_tree_with_nothing_to_fuzz_and_no_target_named_is_red(
-    search_case: SearchCase, task: str, where: str
-) -> None:
-    """Called with no target to search, the command says it found none."""
-    search_case.write("README.md", "x\n")
-    result = search_case.run_task(task)
-    assert (result.returncode, result.stderr.splitlines()[0]) == (
-        1,
-        f"{task}: FUZZ_TARGET '' is no fuzz target of this tree ({where})",
-    )
-
-
-@pytest.mark.parametrize(
     ("task", "says"),
     [
         (
@@ -1282,7 +1249,7 @@ class QuietSteps(SearchCase):
         return result.stderr
 
 
-@fixture
+@pytest.fixture
 def quiet_steps(
     tmp_path: Path,
     env: support.Env,
@@ -1372,12 +1339,12 @@ def test_at_most_40_lines_are_quoted() -> None:
     log = "1 #2 NEW\n2 thread 'x' panicked at a.rs:1:1:\n"
     log += "".join(f"3 frame {i}\n" for i in range(100))
     quoted = fuzz_search.failure_lines_rust(log)
-    assert len(quoted) == QUOTED_LINES
+    assert len(quoted) == 40
     assert quoted[0] == "thread 'x' panicked at a.rs:1:1:"
     assert quoted[-1] == "frame 38"
     go = "--- FAIL: FuzzX\n" + "".join(f"    frame {i}\n" for i in range(100))
     quoted = fuzz_search.failure_lines_go(go)
-    assert len(quoted) == QUOTED_LINES
+    assert len(quoted) == 40
     assert quoted[-1] == "    frame 38"
 
 
@@ -1529,7 +1496,6 @@ def test_an_unknown_rust_target_is_red_naming_it(search_case: SearchCase) -> Non
     assert search_case.searched() == []
 
 
-@pytest.mark.belt_child
 def test_a_rust_target_with_no_fuzz_crate_is_red_naming_it(
     search_case: SearchCase,
 ) -> None:
@@ -1543,24 +1509,23 @@ def test_a_rust_target_with_no_fuzz_crate_is_red_naming_it(
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
     assert said in result.stderr
-    # The task's guard hands a named target on to the search.
-    ran = search_case.run_file("audit:fuzz")
-    assert ran.returncode == 1, ran.stdout
-    assert said in ran.stderr
 
 
-@pytest.mark.belt_child
-def test_a_tree_with_nothing_to_fuzz_is_skipped(search_case: SearchCase) -> None:
-    """No fuzz/, no go.mod: each task says it skipped, green, before the belt."""
+@pytest.mark.parametrize(
+    ("task", "says"),
+    [
+        ("audit:fuzz", "audit:fuzz: no fuzz/, skipped\n"),
+        ("audit:go-fuzz", "audit:go-fuzz: no go.mod tracked, skipped\n"),
+    ],
+)
+def test_a_tree_with_nothing_to_fuzz_is_skipped(
+    search_case: SearchCase, task: str, says: str
+) -> None:
+    """No fuzz/, no go.mod, no FUZZ_TARGET: the task's skip line, green, no tool run."""
     search_case.write("README.md", "x\n")
-    rust = search_case.run_file("audit:fuzz")
-    assert (rust.returncode, rust.stdout) == (0, "audit:fuzz: no fuzz/, skipped\n")
-    go = search_case.run_file("audit:go-fuzz")
-    assert (go.returncode, go.stdout) == (
-        0,
-        "audit:go-fuzz: no go.mod tracked, skipped\n",
-    )
-    assert search_case.log("cargo") + search_case.log("go") == NO_CALLS
+    ran = search_case.run_task(task)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, says, "")
+    assert search_case.log("cargo") + search_case.log("go") == []
 
 
 def test_a_go_tree_with_no_fuzz_target_is_skipped(search_case: SearchCase) -> None:
@@ -1578,7 +1543,6 @@ def test_a_go_tree_with_no_fuzz_target_is_skipped(search_case: SearchCase) -> No
     )
 
 
-@pytest.mark.belt_child
 def test_a_go_target_with_no_go_mod_is_red_naming_it(search_case: SearchCase) -> None:
     """A named Go target on a tree with no go.mod is red, not skipped."""
     search_case.env["FUZZ_TARGET"] = "FuzzLoad"
@@ -1589,10 +1553,6 @@ def test_a_go_target_with_no_go_mod_is_red_naming_it(search_case: SearchCase) ->
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
     assert said in result.stderr
-    # The task's guard hands a named target on to the search.
-    ran = search_case.run_file("audit:go-fuzz")
-    assert ran.returncode == 1, ran.stdout
-    assert said in ran.stderr
 
 
 def test_a_go_target_is_picked_by_name_and_package(search_case: SearchCase) -> None:
@@ -1802,7 +1762,7 @@ def test_the_go_task_passes_half_the_budget_to_each_pass(
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 0, result.stderr
     passes = [c for c in search_case.log("go") if " -fuzz " in f" {c} "]
-    assert len(passes) == GO_PASSES, passes
+    assert len(passes) == 2, passes
     for call in passes:
         assert "-fuzztime 150s" in call
     assert passes[1].startswith("test -race"), passes
@@ -1877,7 +1837,7 @@ class Measure(SearchCase):
         )
 
 
-@fixture
+@pytest.fixture
 def measure(
     tmp_path: Path,
     env: support.Env,
@@ -2276,19 +2236,27 @@ class Select(SearchCase):
     ) -> tuple[tuple[str, str, int] | None, str]:
         """Select over `candidates`, each measurement the next of `figures`.
 
-        `corpus` is under the row's directory.
+        `corpus` is under the row's directory. A None among `figures` is
+        a measurement whose tool failed, its words its own.
 
         Returns:
             What it returned, and its stderr.
 
         """
         answers = iter(figures)
-        got, _out, err = self.call(
+
+        def measured() -> str:
+            figure = next(answers)
+            if figure is None:
+                raise subprocess.CalledProcessError(1, "measure")
+            return figure
+
+        got, _out, err = self.caught(
             "audit:fuzz",
             lambda: fuzz_search.select(
                 "fuzz-x",
                 self.tmp / corpus,
-                lambda: next(answers),
+                measured,
                 lambda f: fuzz_search.stage(f, self.stage, f"fuzz/corpus/x/{f.name}"),
                 candidates,
             ),
@@ -2308,7 +2276,7 @@ class Select(SearchCase):
         return path
 
 
-@fixture
+@pytest.fixture
 def rule(
     tmp_path: Path,
     env: support.Env,
@@ -2434,7 +2402,7 @@ class Proposal(SearchCase):
             What it returned, and its stderr.
 
         """
-        got, out, err = self.call(
+        got, out, err = self.caught(
             "audit:fuzz", lambda: fuzz_search.proposed(directory, dest)
         )
         assert not out
@@ -2481,7 +2449,7 @@ class Proposal(SearchCase):
         ).stdout.strip()
 
 
-@fixture
+@pytest.fixture
 def proposal(
     tmp_path: Path,
     env: support.Env,
@@ -2680,9 +2648,9 @@ def test_the_rust_search_is_read_through_the_stamping_reader(
     """Each line is prefixed with whole seconds since the run began."""
     log = tmp_path / "log"
     status = fuzz_search.teed(
-        ["bash", "-c", f"printf 'a\\nb'; exit {FAILED}"], log, stamped=True
+        ["bash", "-c", "printf 'a\\nb'; exit 3"], log, stamped=True
     )
-    assert status == FAILED
+    assert status == 3
     assert log.read_text() == "0 a\n0 b\n"
     assert capfd.readouterr().out == "0 a\n0 b\n"
     assert fuzz_search.teed(["bash", "-c", "echo c"], log) == 0
@@ -2721,7 +2689,7 @@ def test_the_commands_take_no_arguments(capfd: pytest.CaptureFixture[str]) -> No
     for main in COMMANDS.values():
         with pytest.raises(SystemExit) as exit_info:
             main(["--x"])
-        assert exit_info.value.code == USAGE
+        assert exit_info.value.code == support.USAGE
     assert "unrecognized arguments: --x" in capfd.readouterr().err
 
 
@@ -2773,289 +2741,135 @@ def test_each_command_says_what_it_does(
     assert capfd.readouterr().out.startswith(says)
 
 
-def fuzz_steps() -> list[dict[str, object]]:
-    """Read the fuzz job's steps out of the workflow.
+def test_an_empty_rust_corpus_raises_its_refusal(measure: Measure) -> None:
+    """The measurement raises its finding; it writes nothing itself (#2706)."""
+    measure.rust()
+    corpus = measure.tree / "fuzz/corpus/parse_marker"
+    (corpus / "seed").unlink()
+    measure.enter("audit:fuzz")
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_measure.rust("fuzz-x", "parse_marker", corpus, measure.tmp / "m.log")
+    said = refused.value
+    assert (str(said), said.subject, said.detail, said.status) == (
+        "fuzz-x: fuzz target 'parse_marker' has no committed corpus — a",
+        "",
+        (
+            (
+                "measurement that reads nothing must not decide what the search"
+                " keeps (lint:fuzz-build names the remedy)"
+            ),
+        ),
+        1,
+    )
+    assert measure.capfd.readouterr() == ("", "")
 
-    Returns:
-        The steps.
 
-    """
-    return workflow_yaml.steps(
-        workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))["fuzz"]
+def test_a_sysroot_rustc_cannot_name_raises_rustc_s_failure(measure: Measure) -> None:
+    """A tool asked for its output fails: its own error, no finding of the belt's."""
+    measure.rust()
+    measure.env["STUB_SYSROOT_FAIL"] = "1"
+    measure.enter("audit:fuzz")
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        fuzz_measure.toolchain()
+    assert failed.value.cmd == ["rustc", "--print", "sysroot"]
+    assert measure.capfd.readouterr() == ("", "")
+
+
+def test_a_file_that_cannot_be_staged_raises_its_refusal(tmp_path: Path) -> None:
+    """A stage that is a file: the refusal names the file and its path."""
+    blocked = tmp_path / "stage"
+    blocked.write_text("")
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search.stage(tmp_path / "a", blocked, "fuzz/corpus/x/a")
+    said = refused.value
+    assert (str(said), said.subject, said.detail, said.status) == (
+        f"could not stage {tmp_path / 'a'} at fuzz/corpus/x/a",
+        "",
+        (),
+        1,
     )
 
 
-def step(name: str) -> dict[str, object]:
-    """Find one of the fuzz job's steps by its name.
-
-    Returns:
-        The step.
-
-    """
-    return next(s for s in fuzz_steps() if s.get("name") == name)
-
-
-KEPT = "Hand what the search kept to the propose job"
-UPLOAD = "Upload what the search kept"
-UPLOAD_SUMMARY = "Upload what the search says it kept"
-
-
-class Handover:
-    """What a fuzz runner hands the propose job, and when (items 3, 4; #1899)."""
-
-    def __init__(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capfd: pytest.CaptureFixture[str],
-    ) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-        self.monkeypatch = monkeypatch
-        self.capfd = capfd
-
-    def handover(self, files: dict[str, str]) -> tuple[str, str, str]:
-        """Run the hand-over step's own command over a planted stage.
-
-        Returns:
-            What it wrote to GITHUB_OUTPUT, to the step summary, and to
-            its standard output.
-
-        """
-        tmp = Path(tempfile.mkdtemp(dir=self.tmp))
-        stage = tmp / "stage"
-        stage.mkdir()
-        for name, text in files.items():
-            (stage / name).parent.mkdir(parents=True, exist_ok=True)
-            (stage / name).write_text(text)
-        (tmp / "summary.md").write_text("- `t`: kept 1\n")
-        output = tmp / "output"
-        page = tmp / "step-summary"
-        command = decoded.as_str(step(KEPT)["run"], "run")
-        assert command.strip() == (
-            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus handover'
+def test_a_candidate_that_cannot_be_added_raises_its_refusal(rule: Select) -> None:
+    """A candidate that is gone: the selection raises, naming it and the corpus."""
+    gone = rule.finds / "a"
+    rule.enter("audit:fuzz")
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search.select(
+            "fuzz-x", rule.tmp / "corpus", lambda: "10", lambda _: None, [gone]
         )
-        for name, value in {
-            "CANDIDATES": str(stage),
-            "SUMMARY": str(tmp / "summary.md"),
-            "GITHUB_OUTPUT": str(output),
-            "GITHUB_STEP_SUMMARY": str(page),
-        }.items():
-            self.monkeypatch.setenv(name, value)
-        self.capfd.readouterr()
-        assert propose_fuzz_corpus.main(["handover"]) == 0
-        return (
-            output.read_text(),
-            page.read_text(),
-            self.capfd.readouterr().out,
-        )
+    said = refused.value
+    assert (str(said), said.subject, said.status) == (
+        f"could not add {gone} to {rule.tmp / 'corpus'}",
+        "",
+        1,
+    )
+    assert not any((rule.tmp / "corpus").iterdir())
 
 
-@fixture
-def handover_state(
-    tmp_path: Path,
+def test_a_proposal_git_cannot_list_raises_its_refusal(proposal: Proposal) -> None:
+    """A proposal ref whose tree is gone: the reader raises, naming the listing."""
+    proposal.propose({"fuzz/corpus/t/a": "a"})
+    tree = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus^{tree}").strip()
+    (proposal.tree / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    proposal.enter("audit:fuzz")
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search.proposed("fuzz/corpus/t", proposal.tmp / "dest")
+    said = refused.value
+    assert (str(said), said.subject, said.detail, said.status) == (
+        "git ls-tree failed listing fuzz/corpus/t/ on origin/fuzz-corpus",
+        "",
+        (),
+        1,
+    )
+
+
+def test_an_unknown_target_raises_its_refusal(
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> Handover:
-    """Give each row its own Handover.
-
-    Returns:
-        The row's Handover.
-
-    """
-    return Handover(tmp_path, monkeypatch, capfd)
-
-
-@pytest.mark.usefixtures("handover_state")
-def test_the_uploads_run_when_the_search_failed() -> None:
-    """The hand-over and both uploads run whether or not the search passed."""
-    assert step(KEPT)["if"] == "${{ !cancelled() }}"
-    # The findings hand-over (#1933) is held by test_findings_handoff.
-    uploads = [
-        s
-        for s in fuzz_steps()
-        if "upload-artifact" in str(s.get("uses", ""))
-        and s.get("name") != "Hand the findings to the report job"
-    ]
-    assert [decoded.as_str(s.get("name"), "name") for s in uploads] == [
-        UPLOAD,
-        UPLOAD_SUMMARY,
-    ]
-    for upload in uploads:
-        assert (
-            upload["if"] == "${{ !cancelled() && steps.kept.outputs.staged == 'true' }}"
-        )
-
-
-@pytest.mark.usefixtures("handover_state")
-def test_the_fuzz_job_hands_nothing_on_through_job_outputs() -> None:
-    """A matrix's job outputs are last-writer-wins, so the job has none."""
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    assert "outputs" not in jobs["fuzz"]
-    assert "needs.fuzz.outputs" not in WORKFLOW.read_text()
-
-
-def test_a_run_that_finds_nothing_uploads_nothing(handover_state: Handover) -> None:
-    """An empty stage writes staged=false, which skips both uploads."""
-    output, page, said = handover_state.handover({})
-    assert output == "staged=false\n"
-    assert page == "- `t`: kept 1\n"
-    assert said == "the search staged nothing; nothing to propose\n"
-
-
-def test_a_staged_file_says_so_and_keeps_its_summary_on_the_page(
-    handover_state: Handover,
 ) -> None:
-    """staged=true is the one output; the summary goes to the page, not it."""
-    output, page, said = handover_state.handover({"fuzz/corpus/t/abc": "x"})
-    assert output == "staged=true\n"
-    assert page == "- `t`: kept 1\n"
-    assert "the propose job opens them as a pull request" in said
+    """FUZZ_TARGET naming nothing: the refusal names it, the package and the remedy."""
+    monkeypatch.setenv("FUZZ_PACKAGE", "cmd/x")
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search.unknown("FuzzLoad", "of this tree's Go packages")
+    said = refused.value
+    assert (str(said), said.subject, said.status) == (
+        (
+            "FUZZ_TARGET 'FuzzLoad' in 'cmd/x' is no fuzz target of this"
+            " tree's Go packages"
+        ),
+        "",
+        1,
+    )
+    assert len(said.detail) == 2
 
 
-# The fuzz job is a matrix over the applies job's list, run nightly (#1899).
-def test_the_fuzz_matrix_is_the_applies_output() -> None:
-    """One leg per listed target, none cancelled by another, 60 minutes each."""
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    fuzz = jobs["fuzz"]
-    strategy = decoded.as_object(fuzz["strategy"], "strategy")
-    assert isinstance(strategy["fail-fast"], bool)
-    assert not strategy["fail-fast"]
-    matrix = decoded.as_object(strategy["matrix"], "matrix")
-    keys: list[str] = list(matrix)
-    assert keys == ["include"]
-    assert matrix["include"] == "${{ fromJSON(needs.applies.outputs.fuzz-targets) }}"
-    assert fuzz["timeout-minutes"] == TIMEOUT_MINUTES
-    outputs = decoded.as_object(jobs["applies"]["outputs"], "outputs")
-    assert outputs["fuzz-targets"] == "${{ steps.applies.outputs.fuzz-targets }}"
-    env = decoded.as_object(fuzz["env"], "env")
-    assert env["FUZZ_TARGET"] == "${{ matrix.target }}"
-    assert env["FUZZ_PACKAGE"] == "${{ matrix.package }}"
-    # Each leg runs its own language's task alone.
-    tasks: list[tuple[str, str]] = [
-        (decoded.as_str(s["run"], "run"), decoded.as_str(s.get("if"), "if"))
-        for s in workflow_yaml.steps(fuzz)
-        if "mise run audit:" in str(s.get("run", ""))
-    ]
-    want: list[tuple[str, str]] = [
-        ("mise run audit:fuzz", "${{ matrix.kind == 'rust' }}"),
-        ("mise run audit:go-fuzz", "${{ matrix.kind == 'go' }}"),
-    ]
-    assert want == tasks
-
-
-def test_the_stubs_run_every_night() -> None:
-    """The template and the canon's own stub carry a daily cron, no other."""
-    for path in STUBS:
-        on = decoded.as_object(workflow_yaml.document(path)["on"], "on")
-        crons = [
-            decoded.as_str(decoded.as_object(e, "schedule")["cron"], "cron")
-            for e in decoded.as_array(on["schedule"], "schedule")
-        ]
-        assert len(crons) == 1, crons
-        assert re.search(r"^[0-9]+ [0-9]+ \* \* \*$", crons[0])
-
-
-def test_each_target_uploads_its_own_artifact_and_propose_takes_all() -> None:
-    """Upload by kind and target; propose downloads every one into one tree."""
-    names: list[str] = [
-        decoded.as_str(decoded.as_object(step(n)["with"], "with")["name"], "name")
-        for n in (UPLOAD, UPLOAD_SUMMARY)
-    ]
-    assert names == [
-        "fuzz-corpus-candidates-${{ matrix.leg }}",
-        "fuzz-corpus-summary-${{ matrix.leg }}",
-    ]
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    downloads = [
-        decoded.as_object(s["with"], "with")
-        for s in workflow_yaml.steps(jobs["propose"])
-        if "download-artifact" in str(s.get("uses", ""))
-    ]
-    got: list[str] = [
-        f"{d.get('pattern')} {d.get('path')} {d.get('merge-multiple')}"
-        for d in downloads
-    ]
-    temp = "${{ runner.temp }}"
-    assert [
-        f"fuzz-corpus-candidates-* {temp}/fuzz-corpus-candidates True",
-        f"fuzz-corpus-summary-* {temp}/fuzz-corpus-summaries True",
-    ] == got
-    for download in downloads:
-        assert "name" not in download
-    # propose is one job, never a matrix.
-    assert "strategy" not in jobs["propose"]
-
-
-# The propose job is the token's only holder and runs nothing of the repo.
-ALLOWED_USES = (
-    "$/.github/actions/canon",
-    "actions/download-artifact@",
-    "actions/create-github-app-token@",
-    # The job's findings records, handed to the report job (#1934).
-    "actions/upload-artifact@",
-)
-
-
-def test_propose_runs_only_the_canon_and_never_repository_code() -> None:
-    """No checkout, no mise, cargo or go, no file of the repository."""
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    steps = workflow_yaml.steps(jobs["propose"])
-    assert steps
-    for s in steps:
-        uses = str(s.get("uses", ""))
-        if uses:
-            assert uses.startswith(ALLOWED_USES), uses
-            continue
-        run = decoded.as_str(s["run"], "run")
-        assert re.search(r"\b(mise|cargo|go)\b", run) is None, run
-        assert run.startswith(
-            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus '
-        ), "a propose step runs the canon's belt command, nothing else"
-    # The token is minted only after the paths are checked.
-    names = [s.get("name") for s in steps]
-    assert names.index("Refuse any path outside the two corpus shapes") < names.index(
-        "Mint the proposal token"
+def test_a_missing_cargo_fuzz_raises_its_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No cargo-fuzz on PATH: the toolchain check raises with the pin remedy."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search_rust.toolchain()
+    said = refused.value
+    assert (str(said), said.subject, said.detail, said.status) == (
+        "cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)",
+        "",
+        (),
+        1,
     )
 
 
-def test_with_nothing_staged_there_is_no_mint_and_no_proposal() -> None:
-    """Propose runs whenever fuzz ran; check, mint and propose wait on staged."""
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    assert (
-        jobs["propose"]["if"] == "${{ !cancelled() && needs.fuzz.result != 'skipped' }}"
+def test_a_failing_target_listing_raises_its_refusal(search_case: SearchCase) -> None:
+    """`cargo fuzz list` failing: the listing raises, cargo's words above it."""
+    search_case.rust()
+    search_case.env["STUB_LIST_FAIL"] = "1"
+    search_case.enter("audit:fuzz")
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search_rust.targets()
+    said = refused.value
+    assert (str(said), said.subject, said.detail, said.status) == (
+        "cargo fuzz list failed (above)",
+        "",
+        (),
+        1,
     )
-    steps = workflow_yaml.steps(jobs["propose"])
-    names = [decoded.as_str(s.get("name"), "name") for s in steps]
-    reader = names.index("Read whether any runner staged anything")
-    assert (
-        decoded.as_str(steps[reader]["run"], "run").strip()
-        == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus staged'
-    )
-    assert steps[reader]["id"] == "staged"
-    gated: list[str] = [
-        n
-        for n, s in zip(names, steps, strict=True)
-        if s.get("if") == "${{ steps.staged.outputs.staged == 'true' }}"
-    ]
-    assert gated == [
-        "Refuse any path outside the two corpus shapes",
-        "Mint the proposal token",
-        "Commit the inputs to fuzz-corpus and open its pull request",
-    ]
-    assert all(names.index(g) > reader for g in gated)
-
-
-def test_only_propose_mints_a_token() -> None:
-    """No other job of the workflow mints a token or writes with one."""
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    minting = sorted(
-        name
-        for name, job in jobs.items()
-        for s in workflow_yaml.steps(job)
-        if "create-github-app-token" in str(s.get("uses", ""))
-    )
-    assert minting == ["propose"]
-    text = WORKFLOW.read_text()
-    assert text.count("secrets.app-private-key") == 1
-    assert "id-token" not in text

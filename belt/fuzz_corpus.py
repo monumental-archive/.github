@@ -14,9 +14,10 @@ lint:fuzz-build's replay is made from it, so the corpus the gate
 replays and the corpus the search starts from cannot differ.
 
 `main` is lint:fuzz-build's logic (#2191); the task's comment in
-mise/config.toml has the reasons (#316, #374, #1290, #1889). In order,
-after the task file's skip (no fuzz/Cargo.toml tracked):
+mise/config.toml has the reasons (#316, #374, #1290, #1889). In order:
 
+  no fuzz/Cargo.toml tracked is the skip, `lint:fuzz-build: no fuzz/,
+  skipped` (#2706);
   cargo-fuzz missing is red: the repository pins it, never installed
   mid-run;
   fuzz/Cargo.lock untracked is red: an unlocked build is not
@@ -32,7 +33,8 @@ after the task file's skip (no fuzz/Cargo.toml tracked):
   `cargo fuzz build -s none`, then `cargo fuzz list`, the targets: a
   failure of either ends the lint with cargo's status, cargo's output
   on the terminal as it ran;
-  every target needs at least one tracked seed, each one missing named;
+  every target needs at least one tracked seed, each one missing named,
+  one refusal each;
   each target's copy is replayed once with no mutation (`-runs=0`) from
   a scratch directory, which `-artifact_prefix=` also names, after
   cargo-fuzz's own fuzz/artifacts/<target>/, so libFuzzer neither reads
@@ -43,7 +45,7 @@ after the task file's skip (no fuzz/Cargo.toml tracked):
 Usage:
   belt fuzz-corpus                    (in the repository, from its root)
 
-Exit 0 green, 1 with a finding, else cargo's status.
+Exit 0 green or skipped, 1 with a finding, else cargo's status.
 """
 
 import argparse
@@ -54,6 +56,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, tracked
+from belt.skipped import skipped
 
 MANIFEST = "fuzz/Cargo.toml"
 LOCK = "fuzz/Cargo.lock"
@@ -94,29 +97,32 @@ FIX = (
 )
 
 
-def copy(target: str, dest: Path) -> int | None:
+def copy(target: str, dest: Path) -> int:
     """Copy a target's tracked corpus into `dest`.
 
     Returns:
-        The number of files copied; None, after a finding naming the
-        step, when git cannot be started to list the corpus or a file
-        cannot be copied. A git that refuses raises the one error.
+        The number of files copied.
+
+    Raises:
+        findings.RefusedError: git cannot be started to list the corpus,
+            or a file cannot be copied, naming the step. A git that
+            refuses raises the one error.
 
     """
     prefix = f"fuzz/corpus/{target}/"
     try:
         files = tracked.tracked(prefix)
-    except OSError:
-        findings.finding("", f"git could not list the tracked {prefix}")
-        return None
+    except OSError as err:
+        raise findings.RefusedError(f"git could not list the tracked {prefix}") from err
     for file in files:
         to = dest / file.removeprefix(prefix)
         try:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, to)
-        except OSError:
-            findings.finding("", f"could not copy {file} out of the tree")
-            return None
+        except OSError as err:
+            raise findings.RefusedError(
+                f"could not copy {file} out of the tree"
+            ) from err
     return len(files)
 
 
@@ -140,35 +146,29 @@ def rootless() -> bool:
     return "workspace" not in table
 
 
-def guarded() -> bool:
-    """Hold the tool, the lockfile and the workspace table.
+def guard() -> None:
+    """Hold the tool, the lockfile and the workspace table, before the probe.
 
-    Returns:
-        True when the build may be probed; False after a finding.
+    Raises:
+        findings.RefusedError: cargo-fuzz is missing, the lockfile is
+            not tracked, or the manifest declares no workspace root.
 
     """
     if shutil.which("cargo-fuzz") is None:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "fuzz/ exists but cargo-fuzz is missing — pin it as a build input:",
             PIN,
         )
-        return False
     if not tracked.has(LOCK):
-        findings.finding(
-            "",
-            f"{LOCK} is not committed — an unlocked fuzz build is not deterministic",
+        raise findings.RefusedError(
+            f"{LOCK} is not committed — an unlocked fuzz build is not deterministic"
         )
-        return False
     if rootless():
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"{MANIFEST} declares no [workspace] table — its resolution depends"
             " on where the checkout sits",
             ROOT,
         )
-        return False
-    return True
 
 
 def locked() -> bool:
@@ -198,31 +198,36 @@ def locked() -> bool:
     return False
 
 
-def seeded(targets: list[str], scratch: Path) -> int | None:
+def seeded(targets: list[str], scratch: Path) -> int:
     """Copy each target's corpus to the scratch directory.
 
+    A copy that fails is its refusal, raised before any target is
+    judged.
+
     Returns:
-        The seeds copied; None after a finding, when a copy fails or a
-        target has no tracked seed.
+        The seeds copied.
+
+    Raises:
+        ExceptionGroup: one refusal per target with no tracked seed, in
+            the listing's order.
 
     """
     seeds = 0
-    missing: list[str] = []
+    missing: list[findings.RefusedError] = []
     for target in targets:
         count = copy(target, scratch / target)
-        if count is None:
-            return None
         if count == 0:
-            missing.append(target)
+            missing.append(
+                findings.RefusedError(
+                    f"fuzz target '{target}' has no committed corpus"
+                    f" (no tracked file under fuzz/corpus/{target}/)",
+                    SEED,
+                )
+            )
         seeds += count
-    for target in missing:
-        findings.finding(
-            "",
-            f"fuzz target '{target}' has no committed corpus"
-            f" (no tracked file under fuzz/corpus/{target}/)",
-            SEED,
-        )
-    return None if missing else seeds
+    if missing:
+        raise ExceptionGroup("fuzz targets with no committed corpus", missing)
+    return seeds
 
 
 def replay(scratch: Path) -> tuple[str, ...]:
@@ -273,7 +278,10 @@ def main(argv: list[str]) -> int:
         prog="belt fuzz-corpus", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    if not guarded() or not locked():
+    if not tracked.has(MANIFEST):
+        return skipped("no fuzz/")
+    guard()
+    if not locked():
         return 1
     build = subprocess.run(["cargo", "fuzz", "build", "-s", "none"])
     if build.returncode:
@@ -287,7 +295,7 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         seeds = seeded(targets, scratch)
-        if seeds is None or not replayed(targets, scratch):
+        if not replayed(targets, scratch):
             return 1
     print(
         f"lint:fuzz-build: {len(targets)} target(s) build, lockfile current,"

@@ -1,9 +1,10 @@
 """lint:go-fuzz-seeds: every Go fuzz target's seed corpus passes, race on.
 
 The task's comment in mise/config.toml has the reasons (#445, #1413);
-this is its body's logic (#2191). The task file skips when no go.mod
-is tracked; the modules and the missing-go red are belt/go_modules.py's.
-In each module, in order:
+this is its body's logic (#2191). No go.mod tracked is the skip,
+`lint:go-fuzz-seeds: no go.mod tracked, skipped` (#2706); the modules
+and the missing-go red are belt/go_modules.py's. In each module, in
+order:
 
   `go test -list '^Fuzz' ./...` names the targets; a listing that
   fails is red, printed above the finding, never a shorter list;
@@ -25,7 +26,8 @@ import argparse
 import subprocess
 import sys
 
-from belt import findings, go_modules
+from belt import findings, go_modules, selections
+from belt.skipped import skipped
 
 NAME = "lint:go-fuzz-seeds"
 TARGETS = "^Fuzz"
@@ -51,11 +53,15 @@ def owners(listed: str) -> list[str]:
     return packages
 
 
-def module(directory: str) -> int | None:
+def module(directory: str) -> int:
     """List one module's targets and replay their packages' seeds.
 
     Returns:
-        How many targets it holds; None after a finding.
+        How many targets it holds.
+
+    Raises:
+        findings.RefusedError: the listing fails, no package line owns
+            the targets, or a seed corpus fails.
 
     """
     done = subprocess.run(
@@ -67,29 +73,24 @@ def module(directory: str) -> int | None:
     listed = done.stdout
     if done.returncode != 0:
         sys.stderr.write(listed)
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"go test -list failed in {directory} — the fuzz targets cannot be"
-            " enumerated",
+            " enumerated"
         )
-        return None
     count = sum(1 for line in listed.splitlines() if line.startswith("Fuzz"))
     if count == 0:
         return 0
     packages = owners(listed)
     if not packages:
         sys.stderr.write(listed)
-        findings.finding(
-            "", f"{count} target(s) listed in {directory} but no package line owns them"
+        raise findings.RefusedError(
+            f"{count} target(s) listed in {directory} but no package line owns them"
         )
-        return None
     run = ["go", "test", "-race", "-run", TARGETS, *packages]
     if subprocess.run(run, cwd=directory).returncode != 0:
-        findings.finding(
-            "",
-            f"a seed corpus failed in {directory} — packages run: {' '.join(packages)}",
+        raise findings.RefusedError(
+            f"a seed corpus failed in {directory} — packages run: {' '.join(packages)}"
         )
-        return None
     return count
 
 
@@ -103,15 +104,12 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt go-fuzz-seeds", description=__doc__.splitlines()[0]
     ).parse_args(argv)
+    if not selections.selected("go-modules"):
+        return skipped("no go.mod tracked")
     status, directories = go_modules.found()
     if status:
         return status
-    total = 0
-    for directory in directories:
-        count = module(directory)
-        if count is None:
-            return 1
-        total += count
+    total = sum(module(directory) for directory in directories)
     if total == 0:
         print(f"{NAME}: no Go fuzz targets, skipped")
         return 0
