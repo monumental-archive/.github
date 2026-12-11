@@ -7,7 +7,9 @@ its task's own words:
     return skipped("no SQL tracked")      # lint:sql: no SQL tracked, skipped
 
 The task's name is `findings.task_name()`, the one the finding writer
-names, so a skip and a finding of one task begin alike.
+names, so a skip and a finding of one task begin alike. The line is
+flushed as it is printed, as every line a command prints is (#1872):
+a command can say more after a skip (fix:badges' halves).
 """
 
 from belt import findings
@@ -20,5 +22,5 @@ def skipped(why: str) -> int:
         0: a skip is clean.
 
     """
-    print(f"{findings.task_name()}: {why}, skipped")
+    print(f"{findings.task_name()}: {why}, skipped", flush=True)
     return 0

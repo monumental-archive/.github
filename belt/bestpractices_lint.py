@@ -141,7 +141,6 @@ def main(argv: list[str]) -> int:
         0, after the skip line or the clean line.
 
     Raises:
-        findings.RefusedError: the canon's identity cannot be read.
         ExceptionGroup: of a findings.RefusedError per problem.
 
     """
@@ -151,12 +150,9 @@ def main(argv: list[str]) -> int:
     files = tracked.tracked(*FILES, root=Path.cwd())
     if not files:
         return skipped("no .bestpractices.json")
-    try:
-        canon_url = (
-            f"https://github.com/{identity.field('owner')}/{identity.field('repo')}/"
-        )
-    except identity.IdentityError as err:
-        raise findings.RefusedError(str(err)) from err
+    canon_url = (
+        f"https://github.com/{identity.field('owner')}/{identity.field('repo')}/"
+    )
     refused = [refusal for path in files for refusal in judged(path, canon_url)]
     if refused:
         raise ExceptionGroup("lint:bestpractices is red", refused)

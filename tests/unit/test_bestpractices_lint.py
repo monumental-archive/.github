@@ -130,22 +130,18 @@ def test_an_untracked_file_is_not_judged(
     assert status == 0
 
 
-def test_an_identity_that_cannot_be_read_is_refused(
+def test_an_identity_that_cannot_be_read_is_raised_in_its_words(
     tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
     tmp_path: Path,
 ) -> None:
-    """No owner declared: the identity's words, red (#579)."""
+    """No owner declared: the identity reader's own error, its words (#579)."""
     declared = tmp_path / "canon" / "security" / "identity.toml"
     declared.write_text('repo = ".github"\n')
-    assert tree({".bestpractices.json": CLEAN}) == (
-        1,
-        [],
-        [
-            (
-                f"lint:bestpractices: field 'owner' missing from {declared} — declare"
-                " it; a task never defaults an identity (#579)"
-            )
-        ],
+    with pytest.raises(identity.IdentityError) as raised:
+        tree({".bestpractices.json": CLEAN})
+    assert str(raised.value) == (
+        f"field 'owner' missing from {declared} — declare it; a task never"
+        " defaults an identity (#579)"
     )
 
 

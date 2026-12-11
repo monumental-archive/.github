@@ -47,8 +47,6 @@ from pathlib import Path
 from belt import decoded, project_licence, tracked
 from belt.project_licence import UnderivedError
 
-# The status a refusal of REUSE.toml ends with, the launcher's.
-EXIT_RED = 1
 CALLER = "fix:citation"
 OUT = "CITATION.cff"
 PLACEHOLDER = "<SPDX expression>"
@@ -239,7 +237,7 @@ def main(argv: list[str]) -> int:
     """Render CITATION.cff in place from REUSE.toml.
 
     A REUSE.toml that cannot be read is its reader's refusal, which
-    the launcher ends EXIT_RED.
+    the launcher writes, red.
 
     Returns:
         0 when it is rendered, refused and said, or there is no source.

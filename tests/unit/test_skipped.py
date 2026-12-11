@@ -9,6 +9,8 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from tests import support
+
 
 def test_the_skip_is_the_task_s_line_and_clean(
     as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
@@ -32,3 +34,13 @@ def test_unnamed_the_skip_names_the_running_program(
         0,
         ("sql-lint: no SQL tracked, skipped\n", ""),
     )
+
+
+def test_the_skip_is_flushed_as_it_is_printed(
+    as_task: Callable[[str], None], flushed: Callable[[], support.Flushed]
+) -> None:
+    """The line reaches the log at once, before anything after it (#1872)."""
+    as_task("lint:sql")
+    out = flushed()
+    skipped.skipped("no SQL tracked")
+    assert out.at == ["lint:sql: no SQL tracked, skipped\n"]
