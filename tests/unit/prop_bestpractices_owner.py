@@ -17,11 +17,10 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import bestpractices_owner as bo
-from belt.testing.typed_hypothesis import given
 
 # An owner or repository name as GitHub spells them: no dot at the end,
 # so a generated name never ends in `.git` itself.
@@ -29,9 +28,7 @@ PART = st.from_regex(r"[A-Za-z0-9][A-Za-z0-9_-]{0,12}", fullmatch=True)
 FOLD = st.sampled_from(["", "/", ".git", ".git/"])
 SPACE = st.sampled_from(["", " ", "\t", "\n"])
 
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=20)
-)
+SCALAR = st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=20)
 
 
 def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
@@ -41,14 +38,12 @@ def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
         The strategy one level deeper.
 
     """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=4)
-    objects: st.SearchStrategy[object] = st.dictionaries(
+    return st.lists(inner, max_size=4) | st.dictionaries(
         st.text(max_size=10), inner, max_size=4
     )
-    return arrays | objects
 
 
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
+JSON = st.recursive(SCALAR, nested, max_leaves=12)
 
 
 def dumped(value: object) -> bytes:

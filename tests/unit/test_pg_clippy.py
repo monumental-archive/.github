@@ -1,10 +1,11 @@
-"""lint:pg-clippy's body, one row per branch with its message (#1911).
+"""lint:pg-clippy's command, one row per branch with its message (#1911).
 
-The task's body after its guard is belt/pg_clippy.py. Each row calls
-its `main` in this process, in a planted git tree, against a planted
-belt whose pgrx provisioning is the stand-in test_rust_lint.py plants
-for rust_lint.py, under its ladder of one flag; this helper shares
-that plumbing through belt/rust_task.py and belt/clippy_ladder.py.
+The task is belt/pg_clippy.py's one command (#2706). Each row calls
+its `main` in this process, ended as the launcher ends it where it
+refuses, in a planted git tree, with a directory of its own as the
+belt's clippy config and the pgrx provisioning test_rust_lint.py
+stands in for rust_lint.py, under its ladder of one flag; this helper
+shares that plumbing through belt/rust_task.py and belt/clippy_ladder.py.
 cargo, rustup and mise are stubs on PATH that log what they were
 asked; the workspace's cargo metadata is read by the belt's real
 gate_surface.py, and its extension's major derived by the real
@@ -14,20 +15,17 @@ row cannot pass by stopping early.
 
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, pg_clippy, pgrx_env, pgrx_postgres
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, pg_clippy, pgrx_env, pgrx_postgres
 from tests import support
 from tests.unit import test_rust_lint as planted
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-BELT = support.MISE
 TASK = "lint:pg-clippy"
 # The stub cargo answers the workspace derivation as test_rust_lint.py's
 # stubs do (#2004), then logs each call with the marks the prepare and
@@ -59,7 +57,6 @@ AT = "--manifest-path Cargo.toml"
 # test_rust_lint.py's stub's.
 FETCH_FAILED = 7
 METADATA_FAILED = 4
-PIN_MISSING = 1
 FETCH = f"cargo fetch --locked {AT} [  ]"
 METADATA = f"cargo metadata --no-deps --format-version 1 --locked {AT} [  ]"
 REGISTER = ["prepare 17", "mise ls aqua:theseus-rs/postgresql-binaries --json"]
@@ -82,18 +79,12 @@ def clippy(spec: str, belt: Path, root: str = "Cargo.toml") -> str:
 
 
 class Planted:
-    """A planted tree, a planted belt and the stubs."""
+    """A planted tree, the belt's config directory and the stubs."""
 
     def __init__(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        *,
-        belt: support.Belt,
-        env: support.Env,
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
     ) -> None:
-        """Plant the tree, the belt and the stubs."""
-        self.plant_belt = belt
+        """Plant the tree, the config directory and the stubs."""
         self.make_env = env
         # pgrx_postgres.py's `resolved`, which the registration calls in process.
         monkeypatch.setattr(pgrx_postgres, "resolved", planted.stub_pin)
@@ -112,7 +103,8 @@ class Planted:
             (self.bins / name).write_text(text)
             (self.bins / name).chmod(0o755)
         (self.bins / "bash").symlink_to(planted.BASH)
-        self.belt = self.plant_belt(tmp / "belt")
+        self.belt = tmp / "belt"
+        self.belt.mkdir()
         self.log = tmp / "log"
         self.metadata = tmp / "metadata.json"
         self.metadata.write_text(TWO)
@@ -123,11 +115,9 @@ class Planted:
             PATH=os.pathsep.join((str(self.bins), "/usr/bin", "/bin")),
             MISE_TASK_NAME=TASK,
             ORG_FINDINGS="",
-            ORG_PYTHON=sys.executable,
             STUB_LOG=str(self.log),
             STUB_METADATA=str(self.metadata),
             STUB_FUZZ_METADATA=str(self.fuzz_metadata),
-            STUB_REAL_BELT=str(BELT),
         )
         (self.tree / "src").mkdir(parents=True)
         (self.tree / "Cargo.toml").write_text("[workspace]\n")
@@ -139,7 +129,7 @@ class Planted:
         subprocess.run(["git", "add", "."], cwd=self.tree, env=self.env, check=True)
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, **stub: str) -> None:
-        """Stand in the tree from the planted belt, the row's stubs set.
+        """Stand in the tree, the row's stubs set and its config directory the belt's.
 
         The stub on the row's PATH is the cargo the derivation starts.
         """
@@ -165,12 +155,9 @@ class Planted:
         assert want == self.logged()
 
 
-@fixture
+@pytest.fixture
 def planted_state(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    belt: support.Belt,
-    env: support.Env,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -178,7 +165,7 @@ def planted_state(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, belt=belt, env=env)
+    return Planted(tmp_path, monkeypatch, env=env)
 
 
 def finding(*lines: str) -> str:
@@ -217,6 +204,45 @@ def test_an_argument_is_a_usage_error(
     assert err.splitlines()[-1] == error
 
 
+def test_no_cargo_manifest_tracked_skips(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No Cargo.toml tracked: the task's own skip, before cargo is looked for."""
+    (planted_state.bins / "cargo").unlink()
+    subprocess.run(
+        ["git", "rm", "-q", "--cached", "Cargo.toml"],
+        cwd=planted_state.tree,
+        env=planted_state.env,
+        check=True,
+    )
+    planted_state.enter(monkeypatch)
+    status = pg_clippy.main([])
+    assert (status, *capfd.readouterr()) == (
+        0,
+        "lint:pg-clippy: no Cargo.toml tracked, skipped\n",
+        "",
+    )
+    planted_state.assert_logged()
+
+
+def test_no_cargo_raises_the_refusal(
+    planted_state: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cargo.toml tracked and no cargo: the one refusal, its words, status 1."""
+    (planted_state.bins / "cargo").unlink()
+    planted_state.enter(monkeypatch)
+    with pytest.raises(findings.RefusedError) as raised:
+        pg_clippy.main([])
+    refused = raised.value
+    assert (str(refused), refused.subject, refused.status) == (
+        "Cargo.toml present but cargo missing — pin rust in mise.toml",
+        "",
+        1,
+    )
+
+
 def test_cargo_missing_is_red(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -225,7 +251,7 @@ def test_cargo_missing_is_red(
     """No cargo on PATH: the toolchain is broken, never a skip."""
     (planted_state.bins / "cargo").unlink()
     planted_state.enter(monkeypatch)
-    status = pg_clippy.main([])
+    status = launcher.ended(lambda: pg_clippy.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert (
@@ -343,7 +369,7 @@ def test_a_missing_postgres_pin_keeps_its_status(
     """pgrx_postgres.py reds a declared major with no pin (#1940)."""
     planted_state.enter(monkeypatch, STUB_PIN_MISSING="1")
     status = pg_clippy.main([])
-    assert status == PIN_MISSING
+    assert status == 1
     planted_state.assert_logged(FETCH, METADATA, *REGISTER)
 
 

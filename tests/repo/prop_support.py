@@ -15,10 +15,9 @@ the ordinary suite (`mise run test`) never imports this file.
 import os
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt.testing.typed_hypothesis import given
 from tests import support
 
 IDENTITY = {
@@ -41,9 +40,6 @@ ENVIRON = st.dictionaries(NAME, VALUE, max_size=10)
 OVERRIDES = st.dictionaries(
     st.from_regex(r"[A-Z][A-Z0-9_]{0,10}", fullmatch=True), VALUE, max_size=3
 )
-# A repository's git variables in the caller's environment, no override.
-LEAKING: dict[str, str] = {"GIT_DIR": "/real/.git", "VERSION": "1.0"}
-NO_OVERRIDE: dict[str, str] = {}
 
 
 def assert_each_from_its_source(
@@ -60,9 +56,10 @@ def assert_each_from_its_source(
             assert got.get(name) == environ.get(name)
 
 
-# Nothing reaches a fixture that the allow-list does not name.
+# Nothing reaches a fixture that the allow-list does not name: not a
+# repository's git variables in the caller's environment, with no override.
 @given(ENVIRON, OVERRIDES, st.one_of(st.none(), st.just("/fixture/home")))
-@example(LEAKING, NO_OVERRIDE, None)
+@example({"GIT_DIR": "/real/.git", "VERSION": "1.0"}, {}, None)
 def test_only_the_allow_list_reaches_it(
     environ: dict[str, str], overrides: dict[str, str], home: str | None
 ) -> None:

@@ -1,8 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-manifests=() && org_nul_read manifests "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections cargo-manifests
-[[ -n ${manifests[0]+set} ]] || {
-  echo "test:pgrx: no Cargo.toml tracked, skipped"
-  exit 0
-}
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" pgrx-test

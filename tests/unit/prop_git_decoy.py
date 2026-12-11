@@ -17,10 +17,10 @@ import os
 from pathlib import Path
 
 import pytest
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import git_decoy as gd
-from belt.testing.typed_hypothesis import given
 
 ENV_NAME = st.one_of(
     st.from_regex(r"GIT_[A-Z_]{1,12}", fullmatch=True),
@@ -73,7 +73,7 @@ def test_a_state_against_itself_is_nothing(
 ) -> None:
     """Equal states, empty list."""
     one = state(refs, config)
-    assert list(gd.changes(Path("/nonexistent"), one, one)) == list[str]()
+    assert list(gd.changes(Path("/nonexistent"), one, one)) == []
 
 
 @given(REFS, REFS, CONFIG, CONFIG)

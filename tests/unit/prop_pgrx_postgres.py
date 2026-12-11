@@ -21,11 +21,10 @@ import tempfile
 from pathlib import Path
 from typing import TypedDict
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import pgrx_postgres as pp
-from belt.testing.typed_hypothesis import given
 
 
 class EntryDoc(TypedDict):
@@ -105,10 +104,10 @@ def test_all_or_nothing(declared: set[int], served: set[int]) -> None:
         configs, findings = pp.plan(sorted(declared), pp.entries(listing))
     missing = declared - served
     if missing:
-        assert configs == list[Path]()
+        assert configs == []
         for major in missing:
             assert any(f.startswith(f"pg{major} ") for f in findings)
     else:
-        assert findings == list[str]()
+        assert findings == []
         planned = [int(config.parent.parent.name) for config in configs]
         assert planned == sorted(declared)

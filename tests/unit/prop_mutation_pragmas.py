@@ -18,11 +18,10 @@ import io
 import tempfile
 from pathlib import Path
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import mutation_pragmas as mp
-from belt.testing.typed_hypothesis import given
 
 PRAGMA = "# pragma: no mutate"
 # One logical statement each, as (source lines, the offsets of the lines
@@ -52,15 +51,11 @@ def written(path: Path, data: bytes) -> Path:
     return path
 
 
-# Two picks the shrinker once found, kept as examples.
-PICK_SIX: list[int] = [6]
-PICK_SEVEN_ONE: list[int] = [7, 1]
-
-
-# A comment is a pragma; a string never is.
+# A comment is a pragma; a string never is. The examples are two picks
+# the shrinker once found.
 @given(st.lists(st.sampled_from(range(len(PIECES))), max_size=8))
-@example(PICK_SIX)
-@example(PICK_SEVEN_ONE)
+@example([6])
+@example([7, 1])
 def test_exactly_the_comment_lines(picks: list[int]) -> None:
     """Every pragma comment, at its line, and nothing else."""
     lines: list[str] = []

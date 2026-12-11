@@ -18,11 +18,10 @@ import io
 import re
 from contextlib import redirect_stdout
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import workflow_command
-from belt.testing.typed_hypothesis import given
 
 DATA = {"%25": "%", "%0D": "\r", "%0A": "\n"}
 PROPERTY = {**DATA, "%3A": ":", "%2C": ","}

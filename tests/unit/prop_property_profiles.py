@@ -9,11 +9,10 @@ these are the properties.
 
 from __future__ import annotations
 
-from hypothesis import settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from belt.testing import property_profiles
-from belt.testing.typed_hypothesis import given
 
 
 # The three tests a property file can hold, as the plugin is handed them.

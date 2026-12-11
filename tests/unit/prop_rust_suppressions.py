@@ -16,12 +16,11 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded
 from belt import rust_suppressions as rsup
-from belt.testing.typed_hypothesis import given
 
 LINT = st.sampled_from(["dead_code", "clippy::unwrap_used", "unused", "x"])
 LEVEL = st.sampled_from(["allow", "warn", "deny", "forbid"])
@@ -85,14 +84,13 @@ def draw_manifest(draw: st.DrawFn) -> Manifest:
     return "\n".join(text) + "\n", expected
 
 
-DECOY_THEN_REAL: list[Line] = [("// #![allow(x)]", False), ("#![allow(x)]", True)]
 source = st.lists(st.composite(draw_line)(), max_size=12)
 manifest = st.composite(draw_manifest)
 
 
 # Exactly the suppressions clippy cannot see, nothing else.
 @given(source)
-@example(DECOY_THEN_REAL)
+@example([("// #![allow(x)]", False), ("#![allow(x)]", True)])
 def test_every_inner_allow_and_no_decoy(lines: list[Line]) -> None:
     """Each real allow at its line; every decoy passed over."""
     text = "".join(f"{line}\n" for line, _ in lines)
