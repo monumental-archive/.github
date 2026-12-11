@@ -46,16 +46,14 @@ def cost(word: str) -> int:
     return len(os.fsencode(word)) + 1 + POINTER
 
 
-def capacity(env: Mapping[str, str] | None = None) -> int:
+def capacity(env: Mapping[str, str] = os.environ) -> int:
     """Count what an invocation's arguments may cost, in an environment.
 
     Returns:
-        `ARG_MAX`, less every string of `env` (this process's, for None)
-        and the headroom.
+        `ARG_MAX`, less every string of `env` and the headroom.
 
     """
-    named = os.environ if env is None else env
-    environment = sum(cost(f"{name}={value}") for name, value in named.items())
+    environment = sum(cost(f"{name}={value}") for name, value in env.items())
     return os.sysconf("SC_ARG_MAX") - environment - HEADROOM
 
 
@@ -92,12 +90,11 @@ def status(code: int) -> int:
 
 
 def over(
-    command: list[str], files: list[str], env: Mapping[str, str] | None = None
+    command: list[str], files: list[str], env: Mapping[str, str] = os.environ
 ) -> int:
     """Start the tool on the files, in as many invocations as the limit needs.
 
-    Each invocation is given `env` as `subprocess.run` takes it: None
-    inherits this process's environment.
+    Each invocation is given `env`, this process's own unless named.
 
     Returns:
         The worst status of its invocations; 0 for no file.
