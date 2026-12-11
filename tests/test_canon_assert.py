@@ -7,8 +7,8 @@ printed: the skip off the canon, an untracked identity (still a skip),
 each missing-input message, the owner unset or empty, both said in
 one run, stele's pass and its red, the advice a red adds, and a call
 with no target. Two rows each run the files of audit:attestations,
-audit:blast-radius, audit:caller-permissions and audit:release-tags;
-the rest call the command's `main` in this process.
+audit:blast-radius, audit:caller-permissions, audit:release-tags and
+audit:source-vsa; the rest call the command's `main` in this process.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -305,6 +305,33 @@ def test_the_tags_red_on_no_policy(planted: Planted) -> None:
     done = planted.task(TAGS)
     assert done.returncode == canon_assert.EXIT_RED
     assert done.stderr.splitlines() == [f"{TAGS}: {ONE} {ASSERT}", NEVER_SKIPS]
+    assert planted.logged() == []
+
+
+CHAINS = "audit:source-vsa"
+
+
+@pytest.mark.belt_child
+def test_the_task_asserts_the_chains(planted: Planted) -> None:
+    """audit:source-vsa's file: both policies, PASS."""
+    planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
+    done = planted.task(CHAINS)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [f"{CHAINS}: stele: PASS"]
+    call = ["assert", "chains", "--json", "--org", OWNER, "--policy", ASSERT]
+    assert planted.logged() == ["\t".join([*call, "--verify-policy", VERIFY])]
+
+
+@pytest.mark.belt_child
+def test_the_chains_red_on_no_policy(planted: Planted) -> None:
+    """audit:source-vsa's file with neither policy tracked: red, stele never runs."""
+    planted.plant(canon_assert.IDENTITY)
+    done = planted.task(CHAINS)
+    assert done.returncode == canon_assert.EXIT_RED
+    assert done.stderr.splitlines() == [
+        f"{CHAINS}: {SEVERAL} {ASSERT} {VERIFY}",
+        NEVER_SKIPS,
+    ]
     assert planted.logged() == []
 
 
