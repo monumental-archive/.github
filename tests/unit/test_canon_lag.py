@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import canon_lag, decoded
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -41,10 +40,7 @@ def commit_at(date: str) -> bytes:
         Its JSON.
 
     """
-    committer: dict[str, object] = {"date": date}
-    inner: dict[str, object] = {"committer": committer}
-    body: dict[str, object] = {"commit": inner}
-    return json.dumps(body).encode()
+    return json.dumps({"commit": {"committer": {"date": date}}}).encode()
 
 
 def commit(seconds_ago: int) -> bytes:
@@ -90,7 +86,7 @@ class Forge:
         self.commits[tag] = commit(seconds_ago)
 
 
-@fixture
+@pytest.fixture
 def forge(monkeypatch: pytest.MonkeyPatch) -> Forge:
     """Put the stand-in for GitHub in place of `run`.
 
@@ -280,7 +276,7 @@ class Clock:
         return self.now
 
 
-@fixture
+@pytest.fixture
 def east(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Run the row five hours east of UTC, the C library told of it."""
     monkeypatch.setenv("TZ", "Etc/GMT-5")

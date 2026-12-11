@@ -11,7 +11,7 @@ lint, the summary shape refused, a report the loader refuses named by
 its reason, the fix written, a finding the fix
 leaves at 0, and the fix's status when biome writes no summary (#2496).
 
-The generator's own rows are tests/test_biome_config.py's; the task end
+The generator's own rows are tests/unit/test_biome_config.py's; the task end
 to end, through mise, is tests/repo/test_biome_suppressions.py's and
 tests/repo/test_import_extensions.py's.
 

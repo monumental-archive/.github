@@ -23,7 +23,6 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import coverage_measure
-from belt.testing.typed_pytest import fixture
 from tests import support
 from tests.unit.test_coverage_tasks import Measured, measure_in
 
@@ -163,9 +162,6 @@ FLOOR = """\
 # go measured: 82.0
 go 80.0
 """
-
-# What a row expects when a stand-in was never called.
-NO_LINES: list[str] = []
 
 # coverage_floor.py's refusal of a fuzz line left in the floor (#2090).
 LEFT = (
@@ -320,7 +316,7 @@ class FuzzCase:
         self.write("fuzz/corpus/parse_marker/seed", "parse_marker-seed")
 
 
-@fixture
+@pytest.fixture
 def fuzz_case(
     tmp_path: Path,
     env: support.Env,
@@ -339,7 +335,6 @@ def fuzz_case(
     )
 
 
-@pytest.mark.belt_child
 def test_a_floor_with_no_fuzz_line_passes_and_no_target_is_measured(
     fuzz_case: FuzzCase,
 ) -> None:
@@ -356,10 +351,9 @@ def test_a_floor_with_no_fuzz_line_passes_and_no_target_is_measured(
     # The row's own scratch path carries its name, which says "fuzz".
     said = (done.stdout + done.stderr).replace(str(fuzz_case.tmp), "<tmp>")
     assert "fuzz" not in said
-    assert fuzz_case.fuzz_calls() == NO_LINES
+    assert fuzz_case.fuzz_calls() == []
 
 
-@pytest.mark.belt_child
 def test_a_fuzz_line_and_its_record_are_refused_by_name(fuzz_case: FuzzCase) -> None:
     """`fuzz-x 50` and its record: red before anything is measured."""
     fuzz_case.both()
@@ -367,7 +361,7 @@ def test_a_fuzz_line_and_its_record_are_refused_by_name(fuzz_case: FuzzCase) -> 
     done = fuzz_case.check()
     assert done.returncode == 1, done.stdout
     assert f"coverage:check: .coverage-floor states fuzz-x: {LEFT}\n" == done.stderr
-    assert fuzz_case.log("go") == NO_LINES
+    assert fuzz_case.log("go") == []
 
 
 def test_adopt_writes_no_fuzz_line(
@@ -392,9 +386,9 @@ def test_adopt_writes_no_fuzz_line(
     text = (fuzz_case.tree / ".coverage-floor").read_text()
     assert "fuzz-" not in text
     parsed, problems = cf.parse(text)
-    assert problems == NO_LINES
+    assert problems == []
     assert parsed is not None
-    assert fuzz_case.fuzz_calls() == NO_LINES
+    assert fuzz_case.fuzz_calls() == []
 
 
 def test_the_fuzz_selector_is_gone(
@@ -408,4 +402,4 @@ def test_the_fuzz_selector_is_gone(
         coverage_measure.main(["coverage:check", "fuzz"])
     assert stopped.value.code == usage
     assert "argument selector: invalid choice: 'fuzz'" in capfd.readouterr().err
-    assert fuzz_case.fuzz_calls() == NO_LINES
+    assert fuzz_case.fuzz_calls() == []

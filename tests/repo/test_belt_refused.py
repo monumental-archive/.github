@@ -25,8 +25,9 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -244,7 +245,7 @@ class Planted:
         assert done.stdout == "ran\n"
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> Planted:
@@ -391,7 +392,7 @@ class OnlyTasksRefuse(Planted):
         self.link(self.repo, A)
 
 
-@fixture
+@pytest.fixture
 def only_tasks_refuse(
     tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> OnlyTasksRefuse:

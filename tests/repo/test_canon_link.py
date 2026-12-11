@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt.testing.typed_pytest import fixture
+import pytest
 
 if TYPE_CHECKING:
     import pathlib
@@ -126,7 +126,7 @@ class LinkTheCanonTree:
         assert not self.git("status", "--porcelain", cwd=root)
 
 
-@fixture
+@pytest.fixture
 def link_the_canon_tree(tmp_path: Path, env: support.Env) -> LinkTheCanonTree:
     """Give each row its own LinkTheCanonTree.
 

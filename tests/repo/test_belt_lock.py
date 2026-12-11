@@ -24,8 +24,9 @@ import re
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -106,8 +107,7 @@ class LockedFromTheLinkedLock:
         )
         uv = block(UV_KEY).search(lock)
         if uv is None:
-            msg = "the belt's lock holds no uv"
-            raise AssertionError(msg)
+            raise AssertionError("the belt's lock holds no uv")
         self.uv_entry = uv.group(0)
         self.belt_lock = block(UV_KEY).sub("", lock)
         self.tree = tree
@@ -171,7 +171,7 @@ class LockedFromTheLinkedLock:
         assert f"{name}@{pin(key)} is not in the lockfile" in done.stderr
 
 
-@fixture
+@pytest.fixture
 def locked_from_the_linked_lock(
     tmp_path: Path, belt: support.Belt, env: support.Env
 ) -> LockedFromTheLinkedLock:

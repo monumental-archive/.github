@@ -849,7 +849,7 @@ def belt_statement(tree: Path | str, sha: str) -> str:
 
     `.config/mise/conf.d/belt-dir.toml`, beside the clone's links: the
     belt's path in `tree`, unless MISE_GLOBAL_CONFIG_FILE names one, and
-    the pin's sha. tests/test_belt_link_hook.py asserts the job writes
+    the pin's sha. tests/repo/test_belt_link_hook.py asserts the job writes
     exactly this; the rows that read a statement plant it.
 
     Returns:

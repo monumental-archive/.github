@@ -29,10 +29,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.testing.typed_pytest import fixture
 from tests import support
-
-pytestmark = pytest.mark.belt_child
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -101,7 +98,7 @@ class Scheduled:
         )
 
 
-@fixture
+@pytest.fixture
 def scheduled(
     tmp_path: Path,
     env: support.Env,
@@ -221,7 +218,7 @@ class OwnTasks:
         )
 
 
-@fixture
+@pytest.fixture
 def own_tasks(
     tmp_path: Path,
     canon: support.Canon,

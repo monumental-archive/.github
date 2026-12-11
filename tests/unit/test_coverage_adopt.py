@@ -12,9 +12,9 @@ each leg it adds by what the tree tracks, a measurement's failure, a
 git that cannot answer, and the step a caller must name.
 
 The whole measurement, through the real scripts, is held by the
-coverage:adopt rows of tests/test_coverage_tasks.py,
-tests/test_coverage_branches.py and tests/test_coverage_go_branches.py,
-which run the task's file.
+coverage:adopt rows of tests/repo/test_coverage_tasks.py,
+tests/repo/test_coverage_branches.py and
+tests/repo/test_coverage_go_branches.py, which run the task's file.
 """
 
 import os
@@ -31,7 +31,6 @@ from belt import (
     go_toolchain,
     launcher,
 )
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The lines each selector `coverage_measure.lines` is asked for answers,
@@ -63,8 +62,9 @@ def measure(label: str, selector: str = "all") -> list[str]:
             f" task={os.environ.get('MISE_TASK_NAME', '')}\n"
         )
     if os.environ.get("STUB_FAIL") == selector:
-        msg = f"planted: {selector} refused"
-        raise findings.RefusedError(msg, status=MEASURE_FAILED)
+        raise findings.RefusedError(
+            f"planted: {selector} refused", status=MEASURE_FAILED
+        )
     if selector == "rust-branches":
         return ["rust-branches 77.0"]
     return os.environ.get(PLANTED_OUTPUT[selector], "").splitlines()
@@ -84,8 +84,9 @@ def go_branches() -> str:
     with Path(os.environ["STUB_LOG"]).open("a") as log:
         log.write(f"measured task={os.environ.get('MISE_TASK_NAME', '')}\n")
     if os.environ.get("STUB_FAIL") == "go-branches":
-        msg = "planted: go-branches refused"
-        raise go_toolchain.GoRefusedError(msg, ["its detail"])
+        raise go_toolchain.GoRefusedError(
+            "planted: go-branches refused", ["its detail"]
+        )
     return "go-branches 80.0"
 
 
@@ -106,31 +107,26 @@ sys.exit(1)
 
 
 class Planted:
-    """A git tree, a belt with a stub measuring script, and a stub mise."""
+    """A git tree, the two measurements stood in for, and a stub mise."""
 
     def __init__(
         self,
         tmp_path: Path,
-        belt: support.Belt,
         track: support.Track,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Plant the tree and the belt, and run from the tree under no task."""
+        """Plant the tree and the stand-ins, and run from the tree under no task."""
         self.tree = tmp_path / "tree"
         self.tree.mkdir()
         self.log = tmp_path / "calls.log"
         self.monkeypatch = monkeypatch
         self.track = track
-        belt_dir = belt(
-            tmp_path / "canon",
-        )
         monkeypatch.setattr(coverage_go_branches, "measure", go_branches)
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         (bin_dir / "mise").write_text(MISE)
         (bin_dir / "mise").chmod(0o755)
         monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("ORG_BELT_DIR", str(belt_dir))
         monkeypatch.setenv("STUB_LOG", str(self.log))
         monkeypatch.setenv("ORG_FINDINGS", "")
         # Recorded first, so the name `main` defaults is undone.
@@ -167,10 +163,9 @@ class Planted:
         return path.read_text() if path.exists() else None
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
-    belt: support.Belt,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Planted:
@@ -180,7 +175,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt, track, monkeypatch)
+    return Planted(tmp_path, track, monkeypatch)
 
 
 def said(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
@@ -206,8 +201,7 @@ def logged(script: str, *args: str, discover: bool = False) -> str:
     return f"{script} {named} discover={'1' if discover else ''} task=coverage:adopt"
 
 
-USAGE = 2  # argparse's status for a command line it refuses
-WRONG: list[list[str]] = [[], ["adopt"]]
+WRONG = [[], ["adopt"]]
 PROBED = logged("coverage-measure", "probe", discover=True)
 ALL = logged("coverage-measure", discover=True)
 PGRX = logged("coverage-measure", "pgrx")
@@ -463,7 +457,7 @@ def test_a_step_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:
     for argv in WRONG:
         with pytest.raises(SystemExit) as stopped:
             coverage_adopt.main(argv)
-        assert stopped.value.code == USAGE
+        assert stopped.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert err.count("usage: belt coverage-adopt [-h] {start,write}") == len(WRONG)
 

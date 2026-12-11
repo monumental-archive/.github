@@ -58,8 +58,7 @@ def gate_version() -> str:
         seen = seen or STEP.search(line) is not None
         if seen and PIN.search(line):
             return line.split()[1]
-    msg = f"no mise-action version pin in {CI}"
-    raise AssertionError(msg)
+    raise AssertionError(f"no mise-action version pin in {CI}")
 
 
 def running() -> str:

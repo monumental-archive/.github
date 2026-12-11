@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import dco
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -65,7 +64,7 @@ class Tree:
         return self.git("rev-parse", "HEAD").strip()
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     env: support.Env,
