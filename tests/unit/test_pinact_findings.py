@@ -1,9 +1,11 @@
 """pinact's SARIF report, read into finding records (#1955).
 
 Rows for `belt pinact-findings`, its `main` called in this process as
-a task runs it, ORG_FINDINGS and MISE_TASK_NAME set, over a stub `pinact`
-on PATH that logs its arguments, writes the diff line pinact writes to
-stderr, prints the row's document and exits with the row's status.
+`audit:action-pins` runs it, ended as the launcher ends it,
+ORG_FINDINGS and MISE_TASK_NAME set, in a tree that tracks the
+workflow, over a stub `pinact` on PATH that logs its arguments, writes
+the diff line pinact writes to stderr, prints the row's document and
+exits with the row's status (#2706).
 
 `audit:action-pins` asks the GitHub API (`--verify-comment`,
 `--verify-min-age`), so its fixture is pinact 5.0.2's own SARIF from one
@@ -20,31 +22,24 @@ ruling on #1955). One row runs the belt's pinned pinact itself with
 `--no-api`, which needs no network, on two unpinned lines in one file:
 one rule, one text, two records with two messages. Another moves the
 resolved SHA in the text and the message stays; a missing file and a
-line past the end are refused by name.
-
-The `Task` rows run `audit:action-pins`' own body, read from the belt's
-config, over the stub in a planted, tracked tree: the quoted report is
-its two records and pinact's 3, an empty one no record and 0. Run
-against `origin/main`'s config, the record row fails: that body ran
-pinact in its human mode and recorded nothing.
+line past the end are refused by name. With no action file tracked,
+the command skips.
 """
 
 import json
 import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, pinact_findings
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, launcher, pinact_findings
 from tests import support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-HERE = support.MISE
 TASK = "audit:action-pins"
 PINACT_RED = 3  # pinact's status when it finds an unpinned action
 PASSED_THROUGH = 2  # any other status of pinact's, the task's own
@@ -208,9 +203,12 @@ def refused(file: Path, stderr: str) -> None:
 class Stubbed:
     """A stub pinact on PATH, its log, the findings file."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Lay out the stub, its log, and the findings file."""
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, track: support.Track
+    ) -> None:
+        """Lay out the stub, its log, the findings file and the tracked workflow."""
         self.make_env = env
+        self.track = track
         self.dir = tmp_path
         self.bin = self.dir / "bin"
         self.bin.mkdir()
@@ -222,6 +220,7 @@ class Stubbed:
         self.file = self.dir / "findings" / "job.jsonl"
         (self.dir / ".github" / "workflows").mkdir(parents=True)
         (self.dir / WORKFLOW).write_text(SOURCE)
+        track(self.dir)
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
         """Stand in the row's directory as a task runs the adapter, under `env`."""
@@ -247,15 +246,15 @@ class Stubbed:
         )
 
 
-@fixture
-def stubbed(tmp_path: Path, env: support.Env) -> Stubbed:
+@pytest.fixture
+def stubbed(tmp_path: Path, env: support.Env, track: support.Track) -> Stubbed:
     """Give each row its own Stubbed.
 
     Returns:
         The row's Stubbed.
 
     """
-    return Stubbed(tmp_path, env=env)
+    return Stubbed(tmp_path, env=env, track=track)
 
 
 class Adapter(Stubbed):
@@ -272,15 +271,25 @@ class Adapter(Stubbed):
         self.enter(monkeypatch, self.stub_env(document, status, path))
 
 
-@fixture
-def adapter(tmp_path: Path, env: support.Env) -> Adapter:
+@pytest.fixture
+def adapter(tmp_path: Path, env: support.Env, track: support.Track) -> Adapter:
     """Give each row its own Adapter.
 
     Returns:
         The row's Adapter.
 
     """
-    return Adapter(tmp_path, env=env)
+    return Adapter(tmp_path, env=env, track=track)
+
+
+def run() -> int:
+    """Run the command as the task does, ended as the launcher ends it.
+
+    Returns:
+        Its status.
+
+    """
+    return launcher.ended(lambda: pinact_findings.main([]))
 
 
 def test_the_quoted_report_is_two_records(
@@ -288,7 +297,7 @@ def test_the_quoted_report_is_two_records(
 ) -> None:
     """The real run's log: two records, the lines in the detail, its 3."""
     adapter.answer(monkeypatch, QUOTED, PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     out, err = capfd.readouterr()
     assert status == PINACT_RED, err
     assert records(adapter.file) == QUOTED_RECORDS
@@ -309,7 +318,7 @@ def test_a_clean_report_records_nothing(
 ) -> None:
     """No results: no record, pinact's 0."""
     adapter.answer(monkeypatch, sarif(), 0)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
     assert records(adapter.file) == []
@@ -321,7 +330,7 @@ def test_another_sarif_version_is_refused_by_name(
 ) -> None:
     """SARIF 2.2: refused, both versions named, exit 1, its one record."""
     adapter.answer(monkeypatch, sarif(version="2.2.0"), 0)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     out, err = capfd.readouterr()
     assert status == 1, err
     assert "the report is SARIF 2.2.0; this adapter reads SARIF 2.1.0" in err
@@ -334,7 +343,7 @@ def test_an_unknown_shape_is_refused_by_name(
 ) -> None:
     """A log with no `runs`: refused by name, exit 1, its one record."""
     adapter.answer(monkeypatch, '{"version": "2.1.0"}', PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     out, err = capfd.readouterr()
     assert status == 1, err
     assert (
@@ -350,7 +359,7 @@ def test_output_that_is_not_json_is_refused_by_name(
 ) -> None:
     """A human report: refused with pinact's status, exit 1."""
     adapter.answer(monkeypatch, "ERROR failed to handle a line\n", PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert f"{TASK}: pinact exited 3: the output is not pinact's report" in err
@@ -363,7 +372,7 @@ def test_a_malformed_result_records_none(
     """One result with no location: refused, none of the report's recorded."""
     bad = result("parse-error", MISMATCH, 6) | {"locations": []}
     adapter.answer(monkeypatch, sarif(result("parse-error", "x", 1), bad), PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert "runs[0].results[1]: locations is empty" in err
@@ -435,21 +444,18 @@ def test_each_wrong_log_is_refused_by_its_path(doc: object, message: str) -> Non
     assert str(refused.value) == f"the output is not pinact's report: {message}"
 
 
-def test_help_names_the_command_and_its_arguments(
+def test_help_names_the_command(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`--help` says what the command runs and what it passes on."""
+    """`--help` says what the command runs."""
     monkeypatch.setenv("COLUMNS", "80")
     with pytest.raises(SystemExit) as done:
         pinact_findings.main(["--help"])
     assert done.value.code == 0
     assert capsys.readouterr().out == (
-        "usage: belt pinact-findings [-h] [ARGUMENT ...]\n"
+        "usage: belt pinact-findings [-h]\n"
         "\n"
-        "Run pinact and record each result of its log\n"
-        "\n"
-        "positional arguments:\n"
-        "  ARGUMENT\n"
+        "Run pinact over the action files and record each result\n"
         "\n"
         "options:\n"
         "  -h, --help  show this help message and exit\n"
@@ -462,7 +468,7 @@ def test_another_resolved_sha_leaves_the_message(
     """A release moves the SHA in the text: the message is unchanged."""
     later = UNPINNED.replace(FIXED, "f" * 40)
     adapter.answer(monkeypatch, sarif(result("unpinned-action", later, 7)), PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == PINACT_RED, err
     got = [(r["message"], r["detail"]) for r in records(adapter.file)]
@@ -476,7 +482,7 @@ def test_a_missing_file_is_refused_by_name(
     """A result naming a file that is not there: refused, 1, its one record."""
     (adapter.dir / WORKFLOW).unlink()
     adapter.answer(monkeypatch, QUOTED, PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert (
@@ -493,7 +499,7 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
     """A result naming a file that is not UTF-8: decoded's refusal, by name."""
     (adapter.dir / WORKFLOW).write_bytes(b"jobs: \xff\n")
     adapter.answer(monkeypatch, QUOTED, PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert (
@@ -509,7 +515,7 @@ def test_a_line_past_the_end_is_refused_by_name(
 ) -> None:
     """A result past the file's last line: refused, 1, its one record."""
     adapter.answer(monkeypatch, sarif(result("parse-error", MISMATCH, 8)), PINACT_RED)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert f"runs[0].results[0]: locations[0]: {WORKFLOW} has no line 8" in err
@@ -521,36 +527,92 @@ def test_pinact_s_status_is_the_exit(
 ) -> None:
     """A 2 from pinact with a clean log exits 2."""
     adapter.answer(monkeypatch, sarif(), PASSED_THROUGH)
-    status = pinact_findings.main([WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == PASSED_THROUGH, err
     assert records(adapter.file) == []
 
 
-def test_arguments_pass_unchanged_after_the_format(
+def test_one_run_over_every_action_file_on_the_belt_s_config(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The adapter calls `pinact run --format sarif` and the arguments."""
-    args = ["--config", "a b.yaml", "--fix=false", WORKFLOW, "x/action.yml"]
+    """`pinact run --format sarif`, the belt's config, nothing fixed, both verified."""
+    (adapter.dir / "x").mkdir()
+    (adapter.dir / "x" / "action.yml").write_text("runs: {}\n")
+    adapter.track(adapter.dir)
     adapter.answer(monkeypatch, sarif(), 0)
-    status = pinact_findings.main(["--", *args])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert adapter.log.read_text().splitlines() == [
-        "\t".join(["run", "--format", "sarif", *args])
+        "\t".join([
+            "run",
+            "--format",
+            "sarif",
+            "--config",
+            str(support.MISE / "pinact.yaml"),
+            "--fix=false",
+            "--verify-comment",
+            "--verify-min-age",
+            WORKFLOW,
+            "x/action.yml",
+        ])
     ]
+
+
+def test_no_action_file_is_skipped_by_name(
+    tmp_path: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No workflow or action tracked: the task's own skip line, and 0."""
+    (tmp_path / "a.yml").write_text("on: push\n")
+    track(tmp_path)
+    as_task(TASK)
+    monkeypatch.chdir(tmp_path)
+    assert (run(), capfd.readouterr()) == (
+        0,
+        ("audit:action-pins: no workflows or actions, skipped\n", ""),
+    )
 
 
 def test_no_pinact_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No pinact on PATH: refused by name, exit 1, its one record."""
-    adapter.answer(monkeypatch, sarif(), 0, path=str(adapter.dir / "empty"))
-    status = pinact_findings.main([WORKFLOW])
+    adapter.answer(
+        monkeypatch, sarif(), 0, path=support.git_only(adapter.dir / "empty")
+    )
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert f"{TASK}: pinact is not on PATH" in err
     refused(adapter.file, err)
+
+
+def test_no_pinact_is_refused_where_it_is_found(tmp_path: Path) -> None:
+    """The refusal carries its words and the status 1."""
+    with pytest.raises(findings.RefusedError) as refused_by:
+        pinact_findings.recorded([str(tmp_path / "pinact"), "run"])
+    assert (str(refused_by.value), refused_by.value.status) == (
+        "pinact is not on PATH",
+        1,
+    )
+
+
+def test_a_report_not_read_here_is_refused_with_pinact_s_status(
+    adapter: Adapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal carries pinact's status in its words, and the status 1."""
+    adapter.answer(monkeypatch, '{"version": "2.1.0"}', PINACT_RED)
+    with pytest.raises(findings.RefusedError) as refused_by:
+        pinact_findings.recorded(["pinact", "run"])
+    assert (str(refused_by.value), refused_by.value.status) == (
+        "pinact exited 3: the output is not pinact's report: runs is not a list",
+        1,
+    )
 
 
 def test_the_pinned_pinact_offline_gives_two_messages(
@@ -574,7 +636,15 @@ def test_the_pinned_pinact_offline_gives_two_messages(
         monkeypatch,
         env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK),
     )
-    status = pinact_findings.main(["--", "--fix=false", "--no-api", WORKFLOW])
+    status = pinact_findings.recorded([
+        "pinact",
+        "run",
+        "--format",
+        "sarif",
+        "--fix=false",
+        "--no-api",
+        WORKFLOW,
+    ])
     _out, err = capfd.readouterr()
     assert status != 0, err
     cannot = "failed to handle a line: action can't be pinned"
@@ -595,66 +665,3 @@ def test_the_pinned_pinact_offline_gives_two_messages(
         },
     ]
     assert records(adapter.file) == want
-
-
-class Task(Stubbed):
-    """audit:action-pins' body over the stub, in a planted tracked tree."""
-
-    def run_task(
-        self, document: str, status: int, *, task_run: support.TaskRunner
-    ) -> subprocess.CompletedProcess[str]:
-        """Plant and track a workflow, then run audit:action-pins.
-
-        Returns:
-            The finished process.
-
-        """
-        root = self.dir / "tree"
-        (root / ".github" / "workflows").mkdir(parents=True)
-        (root / WORKFLOW).write_text(SOURCE)
-        git = ["git", "-C", str(root)]
-        subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
-        subprocess.run([*git, "add", "-A"], env=self.make_env(), check=True)
-        run = task_run(TASK)
-        return subprocess.run(
-            run.argv,
-            capture_output=True,
-            text=True,
-            env=self.stub_env(document, status, None)
-            | run.env
-            | {"ORG_BELT_DIR": str(HERE), "ORG_PYTHON": sys.executable},
-            cwd=root,
-        )
-
-
-@fixture
-def task(tmp_path: Path, env: support.Env) -> Task:
-    """Give each row its own Task.
-
-    Returns:
-        The row's Task.
-
-    """
-    return Task(tmp_path, env=env)
-
-
-@pytest.mark.belt_child
-def test_the_quoted_report_is_the_records_and_pinact_s_red(
-    task: Task, task_run: support.TaskRunner
-) -> None:
-    """The real run's log: its two records, pinact's 3, one call."""
-    done = task.run_task(QUOTED, PINACT_RED, task_run=task_run)
-    assert done.returncode == PINACT_RED, done.stderr
-    assert records(task.file) == QUOTED_RECORDS
-    assert len(task.log.read_text().splitlines()) == 1
-
-
-@pytest.mark.belt_child
-def test_a_clean_report_is_no_record_and_pinact_s_green(
-    task: Task, task_run: support.TaskRunner
-) -> None:
-    """No results: no record, pinact's 0, the adapter's line."""
-    done = task.run_task(sarif(), 0, task_run=task_run)
-    assert done.returncode == 0, done.stderr
-    assert records(task.file) == []
-    assert done.stdout == f"{TASK}: pinact: 0 finding(s)\n"

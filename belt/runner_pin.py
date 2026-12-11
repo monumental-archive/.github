@@ -18,10 +18,12 @@ by its line number. A CRLF or a lone CR ends a line, as
 Path.read_text() reads it.
 
 Usage:
-  belt runner-pin --workflows WORKFLOW... --templates TEMPLATE...
+  belt runner-pin
 
-Each file is read as UTF-8, strictly. Exit 0 with one summary line, 1
-with every offender named, 2 on a usage or read error. Stdlib only.
+checks the tracked workflows and templates (belt/selections.py), and
+with neither says it skipped. Each file is read as UTF-8, strictly.
+Exit 0 with one summary line, 1 with every offender named, 2 on a
+usage or read error. Stdlib only.
 """
 
 from __future__ import annotations
@@ -30,7 +32,8 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, selections
+from belt.skipped import skipped
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -86,43 +89,33 @@ def offences(name: str, text: str) -> list[str]:
     return found
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    workflows: list[str]
-    templates: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Check every runs-on in the workflows and the templates.
+    """Check every runs-on in the tracked workflows and templates.
 
     Returns:
-        0 when every label is pinned, EXIT_RED with every offender
-        named, EXIT_ERROR on a usage or read error.
+        0 when every label is pinned, or there is no workflow or
+        template; EXIT_RED with every offender named.
+
+    Raises:
+        findings.RefusedError: a file cannot be read, or is not UTF-8.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt runner-pin",
-        description="Check every runs-on in the workflows and the templates",
+        description="Check every runs-on in the tracked workflows and templates",
     )
-    parser.add_argument(
-        "--workflows", nargs="*", default=list[str](), metavar="WORKFLOW"
-    )
-    parser.add_argument(
-        "--templates", nargs="*", default=list[str](), metavar="TEMPLATE"
-    )
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
-    )
-    names = [*args.workflows, *args.templates]
+    parser.parse_args(argv)
+    names = [*selections.selected("workflows"), *selections.selected("templates")]
+    if not names:
+        return skipped("no workflows")
     bad: list[str] = []
     for name in names:
         try:
             text = decoded.load_text(Path(name).read_bytes())
         except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"{name}: {err}")
-            return EXIT_ERROR
+            raise findings.RefusedError(
+                str(err), subject=name, status=EXIT_ERROR
+            ) from err
         bad.extend(offences(name, text))
     if bad:
         listed = "".join(f" {each}" for each in bad)

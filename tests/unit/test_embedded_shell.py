@@ -6,15 +6,15 @@ outcome: a red that fires for the wrong reason looks exactly like a red
 that fires for the right one. The fix rows read the debt file back from
 disk after `--write`, never the verdict's own bookkeeping.
 
-The last rows run the task bodies themselves, decoded from the belt's
-config, in a scratch repository: the skip on a tree with no workflows
-is a branch of the TASK, not the helper, and a guard that skips when it
-should run looks like success.
+The rows that run a task run the command in process as the task's file
+starts it, its words read from that file (#2706), in a tree the row
+tracks: the skip on a tree with no workflows is a branch a task takes,
+and a guard that skips when it should run looks like success.
 """
 
 import os
 import re
-import subprocess
+import shlex
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,13 +22,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, workflow_yaml
+from belt import decoded, launcher, workflow_yaml
 from belt import embedded_shell as es
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests import support
 
 # The weights rows read: the folded block's three lines, and the five
 # lines of a block with a heredoc and comments, which weight counts as
@@ -43,7 +44,7 @@ TASK = "lint:shell-embedded"
 UNFORMATTED = "run: block is not shfmt-formatted — run fix:shell-embedded"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -52,18 +53,10 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-_HERE = support.MISE
 # An empty result, named so the expected list carries its type.
 NOTHING: list[object] = []
 
 ISSUE = "\t# canon helper: #1386"
-# A scratch repository must not inherit the caller's git: under a hook,
-# GIT_DIR and GIT_INDEX_FILE point every `git` at the repository being
-# pushed, and `git ls-files` would list the canon's own workflows.
-GIT_ISOLATED = {
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-}
 
 
 def workflow(*steps: str) -> str:
@@ -131,7 +124,7 @@ class Ceiling:
         return Tree(Path(tmp), text, debt)
 
 
-@fixture
+@pytest.fixture
 def ceiling_state(tmp_path: Path) -> Ceiling:
     """Give each row its own Ceiling.
 
@@ -363,7 +356,7 @@ class Headers:
         return Tree(Path(tmp), text, None)
 
 
-@fixture
+@pytest.fixture
 def headers(tmp_path: Path) -> Headers:
     """Give each row its own Headers.
 
@@ -425,18 +418,6 @@ def test_what_shellcheck_reads_and_how(
     assert es.weight(next(es.runs(p)).source) == FOLDED_LINES
 
 
-@pytest.mark.usefixtures("headers")
-def test_mint_doi_folded_block_is_seen() -> None:
-    """The canon's one `>-` block is read and counted (3 lines)."""
-    path = _HERE.parent / ".github" / "workflows" / "mint-doi.yml"
-    found = [r for r in es.runs(path) if r.style == es.FOLDED]
-    weighed = [(r.name, es.weight(r.source)) for r in found]
-    want: list[tuple[str | None, int]] = [
-        ("Deposit, then publish — the DOI names the released bytes", 3)
-    ]
-    assert weighed == want
-
-
 def action(header: str, body: str) -> str:
     """Build a composite action with one bash step under `header`.
 
@@ -479,7 +460,7 @@ class Folded:
         return path, es.check(path, fmt=fmt, lint=True, source_path=self.tmp)
 
 
-@fixture
+@pytest.fixture
 def folded_state(tmp_path: Path) -> Folded:
     """Give each row its own Folded.
 
@@ -628,7 +609,7 @@ class Parser:
         return path, es.check(path, fmt=True, lint=True, source_path=self.tmp)
 
 
-@fixture
+@pytest.fixture
 def parser(tmp_path: Path) -> Parser:
     """Give each row its own Parser.
 
@@ -716,44 +697,37 @@ def test_a_single_line_format_finding_carries_shfmt_text(parser: Parser) -> None
     assert path.read_text() == text
 
 
-@pytest.mark.usefixtures("parser")
 def test_a_file_yq_cannot_parse_is_refused_by_name(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Not YAML: exit 1 naming the file, never an empty clean run."""
-    path = tmp_path / "w.yml"
-    path.write_text("on: [push\n")
-    plain = es.main([str(path)])
+    planted.write(W, "on: [push\n")
+    plain = planted.task("lint:shell-embedded")
     _out, said = capfd.readouterr()
-    debt = tmp_path / "debt.txt"
-    monkeypatch.setenv("MISE_TASK_NAME", "lint:workflow-shell")
-    ceiling = es.main(["--ceiling", str(debt), str(path)])
+    ceiling = planted.task("lint:workflow-shell")
     _out, err = capfd.readouterr()
     assert plain == 1
-    assert said.startswith(f"{TASK}: {path}: ")
+    assert said.startswith(f"lint:shell-embedded: {W}: ")
     assert ceiling == 1
-    assert err.startswith(f"lint:workflow-shell: {path}: ")
-    rewritten = es.main(["--write", str(path)])
+    assert err.startswith(f"lint:workflow-shell: {W}: ")
+    rewritten = planted.task("fix:shell-embedded")
     out, err = capfd.readouterr()
     assert (rewritten, out) == (1, "")
-    assert err.startswith(f"lint:workflow-shell: {path}: ")
+    assert err.startswith(f"fix:shell-embedded: {W}: ")
     assert len(err.splitlines()) == 1
 
 
 def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_lint(
-    parser: Parser, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """#2500: a file yq refuses stops only its own shfmt and shellcheck."""
-    tmp = Path(tempfile.mkdtemp(dir=parser.tmp))
-    gone = tmp / "gone.yml"
-    gone.write_text("on: [push\n")
-    act = tmp / "action.yml"
-    act.write_text(action("|", "rm -rf ${GONE}"))
-    rc = es.main([str(gone), str(act)])
+    planted.write(".github/workflows/gone.yml", "on: [push\n")
+    planted.write("x/action.yml", action("|", "rm -rf ${GONE}"))
+    rc = planted.main()
     refusal, finding, tally = capfd.readouterr().err.splitlines()
     assert rc == 1
-    assert refusal.startswith(f"{TASK}: {gone}: ")
-    assert finding.startswith(f"{TASK}: {act}:8:")
+    assert refusal.startswith(f"{TASK}: .github/workflows/gone.yml: ")
+    assert finding.startswith(f"{TASK}: x/action.yml:8:")
     assert "SC2086" in finding
     assert tally.startswith(f"{TASK}: 2 finding(s) in `run:` values")
 
@@ -846,7 +820,7 @@ class OrgConfig:
         self.tmp = tmp_path
 
 
-@fixture
+@pytest.fixture
 def org_config(tmp_path: Path) -> OrgConfig:
     """Give each row its own OrgConfig.
 
@@ -986,7 +960,7 @@ class TrailingBlank:
         return path
 
 
-@fixture
+@pytest.fixture
 def trailing_blank(tmp_path: Path) -> TrailingBlank:
     """Give each row its own TrailingBlank.
 
@@ -1185,66 +1159,96 @@ def test_every_interpreter_is_held_but_shellcheck_reads_bash(tmp_path: Path) -> 
     assert read == NOTHING
 
 
-def run_task(
-    root: Path, name: str, *, env: support.Env, task_run: support.TaskRunner
-) -> subprocess.CompletedProcess[str]:
-    """Run one task body under the interpreter mise uses.
+# A workflow the rows plant at a path the action selection reads.
+W = ".github/workflows/w.yml"
+UNSPACED = workflow("- run: |\n    if true;then echo x;fi\n")
+
+
+def task_argv(name: str) -> list[str]:
+    """Read the words a task's file hands the command, after its name (#2706).
 
     Returns:
-        The finished process.
+        The words, as the shell splits them.
 
     """
-    environ = {**env(**GIT_ISOLATED), "ORG_BELT_DIR": str(_HERE)}
-    as_mise = task_run(name)
-    return subprocess.run(
-        as_mise.argv,
-        cwd=root,
-        env=environ | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
+    line = (MISE / "tasks" / name.replace(":", "/")).read_text().splitlines()[-1]
+    words = shlex.split(line)
+    return words[words.index("embedded-shell") + 1 :]
 
 
-class Task:
-    """The task bodies, run as mise runs them, in a scratch repository."""
+class Planted:
+    """A tree the row tracks, the command run in it as a task runs it (#2706)."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.make_env = env
-        self.tmp = tmp_path
+    def __init__(
+        self, root: Path, track: support.Track, as_task: Callable[[str], None]
+    ) -> None:
+        """Make the row's tree a repository, with nothing tracked yet."""
+        self.root = root
+        self.track = track
+        self.as_task = as_task
+        track(root)
 
-    def repo(self) -> Path:
-        """Initialise an empty git repository.
+    def write(self, rel: str, text: str | bytes, *, tracked: bool = True) -> Path:
+        """Write one file, tracked unless asked otherwise.
 
         Returns:
-            Its root.
+            Its path.
 
         """
-        tmp = tempfile.mkdtemp(dir=self.tmp)
-        root = Path(tmp)
-        subprocess.run(
-            ["git", "init", "-q", str(root)],
-            check=True,
-            env=self.make_env(**GIT_ISOLATED),
-        )
-        return root
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text)
+        if tracked:
+            self.track(self.root)
+        return path
+
+    @staticmethod
+    def main(*argv: str) -> int:
+        """Run the command, ended as the launcher ends it.
+
+        Returns:
+            Its status.
+
+        """
+        return launcher.ended(lambda: es.main(list(argv)))
+
+    def task(self, name: str) -> int:
+        """Run the command as a task's file starts it, under the task's name.
+
+        Returns:
+            Its status.
+
+        """
+        self.as_task(name)
+        return self.main(*task_argv(name))
 
 
-@fixture
-def task_state(tmp_path: Path, env: support.Env) -> Task:
-    """Give each row its own Task.
+@pytest.fixture
+def planted(
+    tmp_path: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Planted:
+    """Give each row its own tree, entered.
 
     Returns:
-        The row's Task.
+        The row's Planted.
 
     """
-    return Task(tmp_path, env=env)
+    root = tmp_path / "tree"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    return Planted(root, track, as_task)
 
 
-@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("name", "message"),
     [
+        ("lint:shell-embedded", "no workflows or actions, skipped"),
         ("lint:workflow-shell", "no workflows, actions or templates, skipped"),
         (
             "fix:workflow-shell",
@@ -1254,77 +1258,66 @@ def task_state(tmp_path: Path, env: support.Env) -> Task:
     ],
 )
 def test_no_workflows_skips_clean(
-    task_state: Task,
-    name: str,
-    message: str,
-    env: support.Env,
-    task_run: support.TaskRunner,
+    planted: Planted, name: str, message: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A tree tracking no workflow skips each task by name."""
-    root = task_state.repo()
-    r = run_task(root, name, env=env, task_run=task_run)
-    assert r.returncode == 0, r.stderr
-    assert f"{name}: {message}" in r.stdout
+    planted.write("README.md", "hi\n")
+    assert (planted.task(name), capfd.readouterr()) == (0, (f"{name}: {message}\n", ""))
 
 
-@pytest.mark.belt_child
 def test_tracked_workflow_is_held(
-    task_state: Task, env: support.Env, task_run: support.TaskRunner
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The task reaches the helper: an oversized tracked block is red."""
-    root = task_state.repo()
-    wf = root / ".github" / "workflows" / "w.yml"
-    wf.parent.mkdir(parents=True)
-    wf.write_text(workflow(step("Big", 16)))
-    subprocess.run(
-        ["git", "-C", str(root), "add", "."], check=True, env=env(**GIT_ISOLATED)
-    )
-    r = run_task(root, "lint:workflow-shell", env=env, task_run=task_run)
-    assert r.returncode == 1
+    planted.write(W, workflow(step("Big", 16)))
+    assert planted.task("lint:workflow-shell") == 1
     assert (
         ".github/workflows/w.yml:8: step 'Big' holds a run: block of 16 lines, "
         "over the 15-line ceiling, and security/workflow-shell-debt.txt does "
         "not list it"
-    ) in r.stderr
+    ) in capfd.readouterr().err
 
 
-@pytest.mark.belt_child
+def test_a_template_is_held_by_the_ceiling(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The ceiling reads the workflow templates beside the action files."""
+    planted.write("workflow-templates/t.yml", workflow(step("Big", 16)))
+    assert planted.task("lint:workflow-shell") == 1
+    assert (
+        "workflow-templates/t.yml:8: step 'Big' holds a run: block of 16 lines"
+    ) in capfd.readouterr().err
+
+
 def test_fix_formats_a_tracked_literal_block_and_nothing_else(
-    task_state: Task, env: support.Env, task_run: support.TaskRunner
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """fix:shell-embedded rewrites the block; every other byte is kept."""
-    root = task_state.repo()
-    wf = root / ".github" / "workflows" / "w.yml"
-    wf.parent.mkdir(parents=True)
-    wf.write_text(
+    path = planted.write(
+        W,
         workflow(
             "- run: |\n    if true;then echo x;fi\n",
             "- run: echo  next\n",
-        )
+        ),
     )
-    subprocess.run(
-        ["git", "-C", str(root), "add", "."], check=True, env=env(**GIT_ISOLATED)
-    )
-    r = run_task(root, "fix:shell-embedded", env=env, task_run=task_run)
-    assert r.returncode == 0, r.stderr
-    assert wf.read_text() == workflow(
+    status = planted.task("fix:shell-embedded")
+    _out, err = capfd.readouterr()
+    assert status == 0, err
+    assert path.read_text() == workflow(
         "- run: |\n    if true; then echo x; fi\n",
         "- run: echo  next\n",
     )
 
 
-@pytest.mark.belt_child
 def test_untracked_workflow_is_not_read(
-    task_state: Task, env: support.Env, task_run: support.TaskRunner
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Tracked files only: an untracked workflow leaves the tree skipped."""
-    root = task_state.repo()
-    wf = root / ".github" / "workflows" / "w.yml"
-    wf.parent.mkdir(parents=True)
-    wf.write_text(workflow(step("Big", 16)))
-    r = run_task(root, "lint:workflow-shell", env=env, task_run=task_run)
-    assert r.returncode == 0, r.stderr
-    assert "skipped" in r.stdout
+    planted.write(W, workflow(step("Big", 16)), tracked=False)
+    assert (planted.task("lint:workflow-shell"), capfd.readouterr()) == (
+        0,
+        ("lint:workflow-shell: no workflows, actions or templates, skipped\n", ""),
+    )
 
 
 def config(root: Path, **tasks: int) -> str:
@@ -1380,7 +1373,7 @@ class Tasks:
         return f"{self.cfg}\t{name}\t{lines}\t{note}\n"
 
 
-@fixture
+@pytest.fixture
 def tasks_state(tmp_path: Path) -> Tasks:
     """Give each row its own Tasks.
 
@@ -1903,73 +1896,21 @@ def test_non_tasks_carry_nothing(tasks_state: Tasks) -> None:
     assert (bodies, findings, refused) == ([], [], {})
 
 
-class TaskShellTask:
-    """lint:task-shell and fix:task-shell, run as mise runs them.
-
-    The first row fails before #1544: on main the belt defines neither
-    task, so decoding the body raises KeyError.
-    """
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.make_env = env
-        self.tmp = tmp_path
-
-    def repo(self) -> Path:
-        """Initialise an empty git repository.
-
-        Returns:
-            Its root.
-
-        """
-        tmp = tempfile.mkdtemp(dir=self.tmp)
-        root = Path(tmp)
-        subprocess.run(
-            ["git", "init", "-q", str(root)],
-            check=True,
-            env=self.make_env(**GIT_ISOLATED),
-        )
-        return root
-
-
-@fixture
-def task_shell_task(tmp_path: Path, env: support.Env) -> TaskShellTask:
-    """Give each row its own TaskShellTask.
-
-    Returns:
-        The row's TaskShellTask.
-
-    """
-    return TaskShellTask(tmp_path, env=env)
-
-
-def track(root: Path, text: str, *, env: support.Env) -> None:
-    """Write and stage a root mise.toml."""
-    (root / "mise.toml").write_text(text)
-    subprocess.run(
-        ["git", "-C", str(root), "add", "."], check=True, env=env(**GIT_ISOLATED)
-    )
-
-
-@pytest.mark.belt_child
 def test_tracked_long_body_is_red_then_generated(
-    task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The lint reaches the helper; fix generates; the lint goes green."""
-    root = task_shell_task.repo()
-    track(root, config(root, lint_a=16), env=env)
-    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
-    assert r.returncode == 1
+    planted.write("mise.toml", config(planted.root, lint_a=16))
+    assert planted.task("lint:task-shell") == 1
     assert (
         "mise.toml: task 'lint:a' holds a body of 16 lines, over the 15-line "
         "ceiling, and security/task-shell-debt.txt does not list it"
-    ) in r.stderr
-    r = run_task(root, "fix:task-shell", env=env, task_run=task_run)
-    assert r.returncode == 0, r.stderr
-    assert "generated security/task-shell-debt.txt with 1 entry(ies)" in r.stdout
-    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
-    assert r.returncode == 0, r.stderr
-    assert "(1 over the ceiling, all listed)" in r.stdout
+    ) in capfd.readouterr().err
+    assert planted.task("fix:task-shell") == 0
+    out = capfd.readouterr().out
+    assert "generated security/task-shell-debt.txt with 1 entry(ies)" in out
+    assert planted.task("lint:task-shell") == 0
+    assert "(1 over the ceiling, all listed)" in capfd.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -1980,42 +1921,32 @@ def test_tracked_long_body_is_red_then_generated(
     ],
 )
 def test_no_mise_config_skips_clean(
-    task_shell_task: TaskShellTask,
-    name: str,
-    message: str,
-    env: support.Env,
-    task_run: support.TaskRunner,
+    planted: Planted, name: str, message: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A tree tracking no mise config skips both tasks by name."""
-    root = task_shell_task.repo()
-    r = run_task(root, name, env=env, task_run=task_run)
-    assert r.returncode == 0, r.stderr
-    assert f"{name}: {message}" in r.stdout
+    assert (planted.task(name), capfd.readouterr()) == (0, (f"{name}: {message}\n", ""))
 
 
 def test_untracked_config_is_not_read(
-    task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Tracked files only: an untracked long body leaves the tree skipped."""
-    root = task_shell_task.repo()
-    (root / "mise.toml").write_text(config(root, lint_a=16))
-    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
-    assert r.returncode == 0, r.stderr
-    assert "skipped" in r.stdout
+    planted.write("mise.toml", config(planted.root, lint_a=16), tracked=False)
+    assert (planted.task("lint:task-shell"), capfd.readouterr()) == (
+        0,
+        ("lint:task-shell: no mise config or task file tracked, skipped\n", ""),
+    )
 
 
-# `--ceiling` and `--task-ceiling` on the command line exit by the verdict.
-#
-# `main(argv)` is called in the test process (#1697); one row starts
-# the helper as a process.
-def test_exit_status(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+# `--ceiling` and `--task-ceiling` exit by the verdict, `main(argv)` called
+# in the test process (#1697), as each task's file starts it.
+def test_exit_status(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """Red is exit 1 with the finding on stderr; green is exit 0."""
-    t = Tree(tmp_path, workflow(step("Big", 16)), None)
-    argv = ["--ceiling", str(t.debt), str(t.wf)]
-    red = es.main(argv)
+    planted.write(W, workflow(step("Big", 16)))
+    red = planted.task("lint:workflow-shell")
     _out, said = capfd.readouterr()
-    t.debt.write_text(t.entry("Big", 16))
-    green = es.main(argv)
+    planted.write("security/workflow-shell-debt.txt", f"{W}\tBig\t16{ISSUE}\n")
+    green = planted.task("lint:workflow-shell")
     _out, err = capfd.readouterr()
     assert red == 1
     assert "step 'Big' holds a run: block of 16 lines" in said
@@ -2023,16 +1954,16 @@ def test_exit_status(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
 
 
 def test_task_ceiling_exit_status(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`--task-ceiling` red, then green when listed."""
-    cfg, debt = tmp_path / "mise.toml", tmp_path / "debt.txt"
-    cfg.write_text(config(tmp_path, lint_a=16))
-    argv = ["--task-ceiling", str(debt), str(cfg)]
-    red = es.main(argv)
+    planted.write("mise.toml", config(planted.root, lint_a=16))
+    red = planted.task("lint:task-shell")
     _out, said = capfd.readouterr()
-    debt.write_text(f"{cfg}\tlint:a\t16\t# #1544 unassigned\n")
-    green = es.main(argv)
+    planted.write(
+        "security/task-shell-debt.txt", "mise.toml\tlint:a\t16\t# #1544 unassigned\n"
+    )
+    green = planted.task("lint:task-shell")
     _out, err = capfd.readouterr()
     assert red == 1
     assert "task 'lint:a' holds a body of 16 lines" in said
@@ -2196,61 +2127,21 @@ def test_a_run_after_a_continuation_is_named_on_its_own_line() -> None:
     assert found[0].startswith(":5:")
 
 
-# lint:badges never runs fix:badges through a nested mise (#394): the
-# derivation is `belt badges` (belt/badges.py), which both tasks start.
-# These rows run the check over the REAL task file, as it is and with
-# #394's old line put back.
-BADGES = support.task_file("lint:badges")
-BADGES_NOW = (
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" badges lint\n'
-)
-BADGES_OLD = "mise run fix:badges > /dev/null\n"
-
-
-def badges_findings(source: str) -> list[str]:
-    """Run the check over lint:badges' file holding `source`.
-
-    Returns:
-        The findings.
-
-    """
-    body = es.TaskBody("mise/config.toml", "lint:badges", BADGES, source)
-    return es.nested([body])
-
-
-def test_the_belt_as_it_is_runs_the_derivation_directly() -> None:
-    """The real file starts the belt's derivation, and the check is silent."""
-    source = BADGES.read_text()
-    assert badges_findings(source) == list[str]()
-    assert source.count(BADGES_NOW) == 1
-
-
-def test_the_old_nested_call_is_named() -> None:
-    """#394's line, back in the real file, is refused by task name."""
-    source = BADGES.read_text().replace(BADGES_NOW, BADGES_OLD)
-    found = badges_findings(source)
-    assert len(found) == 1, found
-    assert ": lint:badges: the task executes `mise run` — a nested mise" in found[0]
-
-
-# The Done-when rows of #2189, through the task itself in a planted
+# The Done-when rows of #2189, through the task's own words in a planted
 # repository: a `run` string, and `mise run test` in a task file with
 # and without its marker.
-@pytest.mark.belt_child
 def test_the_task_reds_a_run_string(
-    task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`run = "echo x"` is red, naming the file and the task."""
-    root = task_shell_task.repo()
-    track(root, '[tasks."lint:x"]\nrun = "echo x"\n', env=env)
-    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
-    assert r.returncode == 1
+    planted.write("mise.toml", '[tasks."lint:x"]\nrun = "echo x"\n')
+    assert planted.task("lint:task-shell") == 1
     assert (
-        "lint:task-shell: mise.toml: task 'lint:x' carries shell in `run`" in r.stderr
+        "lint:task-shell: mise.toml: task 'lint:x' carries shell in `run`"
+        in capfd.readouterr().err
     )
 
 
-@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("marker", "red"),
     [
@@ -2261,28 +2152,25 @@ def test_the_task_reds_a_run_string(
     ],
 )
 def test_the_task_holds_a_nested_mise_run(
-    task_shell_task: TaskShellTask,
-    env: support.Env,
-    task_run: support.TaskRunner,
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
     *,
     marker: str,
     red: bool,
 ) -> None:
     """`mise run test` in a task file is refused unless a marker answers."""
-    root = task_shell_task.repo()
-    path = root / "mise-tasks" / "lint" / "probe"
-    path.parent.mkdir(parents=True)
-    path.write_text(OPENING + marker + "mise run test\n")
-    track(root, '[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n', env=env)
-    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
+    planted.write("mise-tasks/lint/probe", OPENING + marker + "mise run test\n")
+    planted.write("mise.toml", '[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n')
+    status = planted.task("lint:task-shell")
+    _out, err = capfd.readouterr()
     if red:
-        assert r.returncode == 1
+        assert status == 1
         assert (
             "lint:task-shell: mise-tasks/lint/probe:3: lint:probe: the task executes"
             " `mise run`"
-        ) in r.stderr
+        ) in err
     else:
-        assert r.returncode == 0, r.stderr
+        assert status == 0, err
 
 
 def test_a_gcc_line_number_int_refuses_is_skipped() -> None:
@@ -2740,13 +2628,12 @@ def test_an_excused_run_does_not_excuse_the_next() -> None:
 
 
 @pytest.mark.parametrize(("flag"), ["--no-format", "--no-lint", "--write"])
-def test_a_switch_takes_no_value(
-    flag: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+def test_a_switch_alone_runs_on_the_tracked_files(
+    flag: str, planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Last on the line, a switch still leaves the files to the files."""
-    path = tmp_path / "w.yml"
-    path.write_text(workflow("- run: echo ok\n"))
-    assert es.main([str(path), flag]) == 0
+    """A switch takes no value: the files are the selection's."""
+    planted.write(W, workflow("- run: echo ok\n"))
+    assert planted.main(flag) == 0
     assert not capfd.readouterr().err
 
 
@@ -2776,46 +2663,47 @@ def test_the_help_says_what_the_command_does(
 
 
 def test_the_lint_reds_every_file_with_a_finding(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Each file's findings, then their count; exit 1."""
-    one, two = tmp_path / "one.yml", tmp_path / "two.yml"
-    one.write_text(workflow("- run: rm -rf ${A}\n"))
-    two.write_text(workflow("- run: if true;then echo x;fi\n"))
-    assert es.main(["--no-lint", str(one), str(two)]) == 1
+    one = planted.write(".github/workflows/one.yml", workflow("- run: rm -rf ${A}\n"))
+    two = planted.write(
+        ".github/workflows/two.yml", workflow("- run: if true;then echo x;fi\n")
+    )
+    one_at, two_at = (str(p.relative_to(planted.root)) for p in (one, two))
+    assert planted.main("--no-lint") == 1
     out, err = capfd.readouterr()
     assert not out
     assert err.splitlines() == [
         (
-            f"{TASK}: {two}:6: run: value is not shfmt-formatted, and only a literal"
-            " block is rewritten — shfmt writes it as: if true; then echo x; fi"
+            f"{TASK}: {two_at}:6: run: value is not shfmt-formatted, and only a"
+            " literal block is rewritten — shfmt writes it as: if true; then echo x; fi"
         ),
         (
             f"{TASK}: 1 finding(s) in `run:` values — the same bar the belt applies"
             " to standalone scripts"
         ),
     ]
-    assert es.main(["--no-format", str(one), str(two)]) == 1
+    assert planted.main("--no-format") == 1
     found = capfd.readouterr().err.splitlines()[:-1]
-    assert [line.startswith(f"{TASK}: {one}:6:") for line in found] == [True]
+    assert [line.startswith(f"{TASK}: {one_at}:6:") for line in found] == [True]
 
 
 def test_the_lint_follows_the_canon_and_says_when_clean(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A source of the canon is followed: SC2119 is a finding made inside it."""
-    sourced = tmp_path / "w.yml"
-    sourced.write_text(
+    planted.write(
+        W,
         workflow(
             "- run: |\n    . .org-canon/mise/workflow-command.sh\n"
             "    [[ -n ${X:-} ]] || { org_error; exit 1; }\n"
         ),
     )
-    assert es.main([str(sourced)]) == 1
+    assert planted.main() == 1
     assert "[SC2119]" in capfd.readouterr().err
-    clean = tmp_path / "clean.yml"
-    clean.write_text(workflow("- run: echo ok\n"))
-    assert es.main([str(clean)]) == 0
+    planted.write(W, workflow("- run: echo ok\n"))
+    assert planted.main() == 0
     assert capfd.readouterr() == (
         "embedded-shell: every run: value is shfmt-clean and shellcheck-clean\n",
         "",
@@ -2823,31 +2711,35 @@ def test_the_lint_follows_the_canon_and_says_when_clean(
 
 
 def test_write_reformats_and_counts(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`--write` rewrites each file's literal blocks and says how many."""
-    files = [tmp_path / "one.yml", tmp_path / "two.yml"]
-    for path in files:
-        path.write_text(workflow("- run: |\n    if true;then echo x;fi\n"))
-    assert es.main(["--write", *map(str, files)]) == 0
+    files = [
+        planted.write(f".github/workflows/{name}.yml", UNSPACED)
+        for name in ("one", "two")
+    ]
+    assert planted.main("--write") == 0
     assert capfd.readouterr().out == "embedded-shell: reformatted 2 run: block(s)\n"
     want = workflow("- run: |\n    if true; then echo x; fi\n")
     assert [p.read_text() for p in files] == [want, want]
 
 
 def test_write_settles_both_debt_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`--ceiling` and `--task-ceiling` with `--write` settle, never lint."""
-    t = Tree(tmp_path, workflow(step("Big", 16)), None)
-    t.debt.write_text(t.entry("Big", 20))
-    assert es.main(["--ceiling", str(t.debt), "--write", str(t.wf)]) == 0
-    assert t.debt.read_text() == t.entry("Big", 16)
-    cfg, debt = tmp_path / "mise.toml", tmp_path / "task-debt.txt"
-    cfg.write_text(config(tmp_path, lint_a=16))
+    planted.write(W, workflow(step("Big", 16)))
+    debt = planted.write("debt.txt", f"{W}\tBig\t20{ISSUE}\n")
+    assert planted.main("--ceiling", "debt.txt", "--write") == 0
+    assert debt.read_text() == f"{W}\tBig\t16{ISSUE}\n"
+    planted.write("mise.toml", config(planted.root, lint_a=16))
     monkeypatch.setenv("MISE_TASK_NAME", "fix:task-shell")
-    assert es.main(["--task-ceiling", str(debt), "--write", str(cfg)]) == 0
-    assert debt.read_text().endswith(f"{cfg}\tlint:a\t16\t# #1544 unassigned\n")
+    assert planted.main("--task-ceiling", "task-debt.txt", "--write") == 0
+    assert (
+        (planted.root / "task-debt.txt")
+        .read_text()
+        .endswith("mise.toml\tlint:a\t16\t# #1544 unassigned\n")
+    )
     assert "fix:task-shell: no debt file; generated" in capfd.readouterr().out
 
 
@@ -2951,15 +2843,14 @@ NOT_UTF8 = workflow("- run: echo a\n").encode() + b"      - run: echo \xff\n"
 
 
 def test_the_lint_names_a_workflow_that_is_not_utf8(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The file, then the loaders' refusal, and the count."""
-    path = tmp_path / "w.yml"
-    path.write_bytes(NOT_UTF8)
-    assert es.main(["--no-format", "--no-lint", str(path)]) == 1
+    planted.write(W, NOT_UTF8)
+    assert planted.main("--no-format", "--no-lint") == 1
     at = len(NOT_UTF8) - 2
     assert capfd.readouterr().err.splitlines()[0] == (
-        f"{TASK}: {path}: not UTF-8: byte {at} cannot be decoded"
+        f"{TASK}: {W}: not UTF-8: byte {at} cannot be decoded"
     )
 
 
@@ -2980,15 +2871,14 @@ def test_the_ceiling_names_a_workflow_that_is_not_utf8(
 
 
 def test_the_rewrite_names_a_workflow_that_is_not_utf8(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`--write` refuses it by name and leaves it as it was."""
-    path = tmp_path / "w.yml"
-    path.write_bytes(NOT_UTF8)
-    assert es.main(["--write", str(path)]) == 1
+    path = planted.write(W, NOT_UTF8)
+    assert planted.main("--write") == 1
     at = len(NOT_UTF8) - 2
     assert capfd.readouterr() == (
         "",
-        f"{TASK}: {path}: not UTF-8: byte {at} cannot be decoded\n",
+        f"{TASK}: {W}: not UTF-8: byte {at} cannot be decoded\n",
     )
     assert path.read_bytes() == NOT_UTF8

@@ -4,8 +4,9 @@ The rows: no file is no invocation; a list that fits is one, the
 files in order; a list longer than the argument limit is two, every
 file handed once and in order; the worst status of the invocations is
 returned, a signal as the shell counts it; the tool's own output passes
-through; and the split itself at a limit the row names. A tool given
-an environment of its own sees it, and the limit counts that one.
+through; a tool not found, or not executable, ends as xargs ends it;
+and the split itself at a limit the row names. A tool given an
+environment of its own sees it, and the limit counts that one.
 """
 
 import os
@@ -140,3 +141,23 @@ def test_the_tool_is_given_the_environment_named(
     env = os.environ | {"OWN": "mine"}
     assert tool_run.over(command, ["a.yml"], env) == 0
     assert capfd.readouterr() == ("mine a.yml\n", "")
+
+
+def test_a_tool_not_on_path_is_xargs_127(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """As `xargs -0` ends it: its line on standard error, and 127."""
+    tool = str(tmp_path / "no-such-tool")
+    assert tool_run.over([tool], ["a.sql"]) == 127
+    assert capfd.readouterr() == ("", f"xargs: {tool}: No such file or directory\n")
+
+
+def test_a_tool_that_cannot_run_is_xargs_126(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A file that is not executable: xargs' line, and 126."""
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o644)
+    assert tool_run.over([str(tool)], ["a.sql"]) == 126
+    assert capfd.readouterr() == ("", f"xargs: {tool}: Permission denied\n")

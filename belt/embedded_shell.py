@@ -23,6 +23,16 @@ spells it, and this file holds no YAML grammar.
 
 Deterministic and offline: shfmt and shellcheck both read only the bytes
 handed to them.
+
+One command for six tasks, each its file's one line (#2706), the files
+read in process, tracked only: `lint:shell-embedded` (no option) and
+`fix:shell-embedded` (`--write`) read the action files
+(belt/selections.py); `lint:workflow-shell` and `fix:workflow-shell`
+(`--ceiling DEBT`) the action files and the workflow templates;
+`lint:task-shell` and `fix:task-shell` (`--task-ceiling DEBT`) every
+mise config by name and every file in a task directory, none under
+vendor/. With none, the task says so: it skipped, or, for a fixer of a
+debt file, it has nothing to fix.
 """
 
 from __future__ import annotations
@@ -37,8 +47,10 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, workflow_yaml
+from belt import decoded, findings, selections, workflow_yaml
 from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
+from belt.skipped import skipped
+from belt.tracked import tracked
 from belt.tree import ROOT
 from belt.typed_std import required
 
@@ -213,8 +225,7 @@ def runs(path: Path) -> Iterator[Run]:
     except ValueError as err:
         if str(err).startswith(f"{path}:"):
             raise
-        msg = f"{path}: {err}"
-        raise ValueError(msg) from None
+        raise ValueError(f"{path}: {err}") from None
     yield from runs_from(lines, values)
 
 
@@ -1009,12 +1020,10 @@ def config_tasks(f: str) -> tuple[list[TaskFile], list[str]]:
     try:
         data = decoded.load_toml(path.read_bytes())
     except decoded.UndecodableError as err:
-        msg = f"{path}: not TOML: {err}"
-        raise decoded.UndecodableError(msg) from None
+        raise decoded.UndecodableError(f"{path}: not TOML: {err}") from None
     tasks = data.get("tasks") or {}
     if not decoded.is_object(tasks):
-        msg = f"{path}: tasks is not a table"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"{path}: tasks is not a table")
     declared: list[TaskFile] = []
     red: list[str] = []
     given = own_belt(data, path)
@@ -1401,10 +1410,22 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
     return 0
 
 
+# The task-shell selection: every mise config by name, and every file in
+# a task directory, none under vendor/.
+TASK_SHELL = (
+    ":!vendor/**",
+    "*mise.toml",
+    "*mise.*.toml",
+    "*mise/config.toml",
+    "*mise/config.*.toml",
+    "*mise-tasks/*",
+    "*mise/tasks/*",
+)
+
+
 class Args(argparse.Namespace):
     """The arguments, typed as the parser declares them."""
 
-    files: list[str]
     no_format: bool
     no_lint: bool
     write: bool
@@ -1412,15 +1433,29 @@ class Args(argparse.Namespace):
     task_ceiling: str | None
 
 
+def selected(args: Args) -> tuple[list[str], str]:
+    """Read the files a mode holds, tracked only.
+
+    Returns:
+        The files, and what the task says when there are none.
+
+    """
+    if args.task_ceiling:
+        return tracked(*TASK_SHELL), "no mise config or task file tracked"
+    if args.ceiling:
+        held = [*selections.selected("actions"), *selections.selected("templates")]
+        return held, "no workflows, actions or templates"
+    return selections.selected("actions"), "no workflows or actions"
+
+
 def main(argv: list[str]) -> int:
-    """Entry point: check every file named on the command line.
+    """Entry point: check the files the mode holds.
 
     Returns:
         The process exit status.
 
     """
     ap = argparse.ArgumentParser(prog="belt embedded-shell", description=__doc__)
-    ap.add_argument("files", nargs="*")
     ap.add_argument("--no-format", action="store_true")
     ap.add_argument("--no-lint", action="store_true")
     ap.add_argument("--write", action="store_true", help="format blocks in place")
@@ -1439,34 +1474,40 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
 
+    files, none = selected(args)
+    if not files:
+        if args.write and (args.ceiling or args.task_ceiling):
+            print(f"{findings.task_name()}: {none}, nothing to fix")
+            return 0
+        return skipped(none)
     if args.ceiling:
-        return ceiling(args.files, Path(args.ceiling), write=args.write)
+        return ceiling(files, Path(args.ceiling), write=args.write)
     if args.task_ceiling:
-        return task_ceiling(args.files, Path(args.task_ceiling), write=args.write)
+        return task_ceiling(files, Path(args.task_ceiling), write=args.write)
 
     if not args.write:
-        return lint_all(args)
-    try:
-        return rewrite_all(args.files)
-    except ValueError as err:
-        # A file yq cannot parse is refused by name, never read as empty.
-        findings.finding("", str(err))
-        return 1
+        return lint_all(files, fmt=not args.no_format, lint=not args.no_lint)
+    return rewrite_all(files)
 
 
 def rewrite_all(files: list[str]) -> int:
     """Format every literal `run:` block in files, in place.
 
     Returns:
-        The process exit status.
+        The process exit status: 1 after a file yq cannot parse is
+        refused by name, never read as empty.
 
     """
-    total = sum(rewrite(Path(f)) for f in files)
+    try:
+        total = sum(rewrite(Path(f)) for f in files)
+    except ValueError as err:
+        findings.finding("", str(err))
+        return 1
     print(f"embedded-shell: reformatted {total} run: block(s)")
     return 0
 
 
-def lint_all(args: Args) -> int:
+def lint_all(files: list[str], *, fmt: bool, lint: bool) -> int:
     """Run shfmt and shellcheck over every `run:` value in the files.
 
     A file yq cannot parse is refused by name, never read as empty, and
@@ -1478,14 +1519,9 @@ def lint_all(args: Args) -> int:
     """
     red: list[str] = []
     with canon_source_path() as source_path:
-        for f in args.files:
+        for f in files:
             try:
-                red += check(
-                    Path(f),
-                    fmt=not args.no_format,
-                    lint=not args.no_lint,
-                    source_path=source_path,
-                )
+                red += check(Path(f), fmt=fmt, lint=lint, source_path=source_path)
             except ValueError as err:
                 red.append(str(err))
     for line in red:

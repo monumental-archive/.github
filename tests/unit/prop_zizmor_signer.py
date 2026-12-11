@@ -8,11 +8,12 @@ generated zizmor findings:
   audit uses, is in the signer's repository, however the owner and
   repository are cased; the order of the findings never changes how
   many are dropped or kept.
-- Refusal (R): whatever zizmor writes to stdout, `main` answers 0,
-  zizmor's status, or its own refusal 1, and never raises (#1555: a
-  finding whose ident, locations or location fields were the wrong
-  type raised). A finding drawn whole is recorded when it is kept, so
-  the run is zizmor's 14; one of any other shape is refused: 1.
+- Refusal (R): whatever zizmor writes to stdout, the audit, ended as
+  the launcher ends it, answers 0, zizmor's status, or its own refusal
+  1, and never a traceback (#1555: a finding whose ident, locations or
+  location fields were the wrong type raised). A finding drawn whole
+  is recorded when it is kept, so the run is zizmor's 14; one of any
+  other shape is refused: 1.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -23,12 +24,12 @@ import io
 import json
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import launcher
 from belt import zizmor_signer as zs
-from belt.testing.typed_hypothesis import given
-from tests.test_zizmor_signer import answers
+from tests.unit.test_zizmor_signer import answers
 
 SIGNER = "Org/Signer"
 WORKFLOW = f"{SIGNER}/.github/workflows/sign.yml"
@@ -125,7 +126,7 @@ def test_order_does_not_matter(data: st.DataObject, drawn: list[Drawn]) -> None:
             patched.setattr(zs, "run_zizmor", answers(ran))
             for name, value in ENV.items():
                 patched.setenv(name, value)
-            status = zs.main(["--signer-workflow", WORKFLOW])
+            status = zs.audited(zs.signer_repository(WORKFLOW), [])
         results.append((status, out.getvalue()))
     assert results[0] == results[1]
     assert results[0][0] == (0 if all(on for _, on in drawn) else 14)
@@ -199,5 +200,5 @@ def test_main_answers_any_output(stdout: str) -> None:
         patched.setattr(zs, "run_zizmor", answers(ran))
         for name, value in ENV.items():
             patched.setenv(name, value)
-        status = zs.main(["--signer-workflow", WORKFLOW])
+        status = launcher.ended(lambda: zs.audited(zs.signer_repository(WORKFLOW), []))
     assert status in {0, 1, 14}

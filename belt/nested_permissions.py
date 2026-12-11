@@ -15,10 +15,12 @@ indentation, as the canon's two-space style writes every workflow;
 actionlint, earlier in the same gate, holds the YAML well-formed.
 
 Usage:
-  belt nested-permissions WORKFLOW...
+  belt nested-permissions
 
-Each workflow is read as UTF-8, strictly. Exit 0 with one summary line,
-1 with every offender named, 2 on a usage or read error. Stdlib only.
+checks the tracked workflows (belt/selections.py), and with none says
+it skipped. Each workflow is read as UTF-8, strictly. Exit 0 with one
+summary line, 1 with every offender named, 2 on a usage or read error.
+Stdlib only.
 """
 
 from __future__ import annotations
@@ -28,7 +30,8 @@ import itertools
 import re
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, selections
+from belt.skipped import skipped
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -71,36 +74,41 @@ def offenders(lines: list[str]) -> list[str]:
     ]
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
+def read(name: str) -> list[str]:
+    """Read one workflow's lines.
 
-    workflows: list[str]
+    Returns:
+        Its lines, a CRLF or a lone CR read as a line's end.
+
+    Raises:
+        findings.RefusedError: the file cannot be read, or is not UTF-8.
+
+    """
+    try:
+        return decoded.load_text(Path(name).read_bytes()).split("\n")
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(str(err), subject=name, status=EXIT_ERROR) from err
 
 
 def main(argv: list[str]) -> int:
-    """Check every workflow named.
+    """Check every tracked workflow.
 
     Returns:
-        0 when every nested `uses:` job states its permissions,
-        EXIT_RED when one does not, EXIT_ERROR on a usage or read error.
+        0 when every nested `uses:` job states its permissions, or there
+        is no workflow; EXIT_RED when one does not.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt nested-permissions", description="Check every workflow named"
+        prog="belt nested-permissions", description="Check every tracked workflow"
     )
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
     bad: list[str] = []
     checked = 0
-    for name in args.workflows:
-        try:
-            lines = decoded.load_text(Path(name).read_bytes()).split("\n")
-        except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"{name}: {err}")
-            return EXIT_ERROR
+    for name in workflows:
+        lines = read(name)
         if not any(line.startswith(USES) for line in lines):
             continue
         checked += 1

@@ -16,6 +16,9 @@ its number. A tool that needs a variable of its own is handed the
 environment whole (`env`), and the limit counts that environment.
 `xargs` ended 123 when a tool was red; mise and the gate
 read only zero or not (#2706, the one change of behaviour B names).
+A tool that cannot be started ends it as `xargs` ends it: a tool not
+found is xargs' line on standard error and 127, one found but not
+executable its line and 126, and no later invocation is made.
 
 No file is no invocation and 0: a tool started with no file argument
 walks the directory, and a belt linter lints tracked files only
@@ -34,6 +37,9 @@ if TYPE_CHECKING:
 HEADROOM = 2048
 # What a string costs the argument area: its terminator and its pointer.
 POINTER = 8
+# xargs' statuses for a tool it could not start: not found, not executable.
+NOT_FOUND = 127
+NOT_EXECUTABLE = 126
 
 
 def cost(word: str) -> int:
@@ -97,12 +103,20 @@ def over(
     Each invocation is given `env`, this process's own unless named.
 
     Returns:
-        The worst status of its invocations; 0 for no file.
+        The worst status of its invocations; 0 for no file; xargs' 127
+        or 126, after its line, for a tool that could not be started.
 
     """
     worst = 0
     for batch in batches(command, files, capacity(env)):
         sys.stdout.flush()
-        done = subprocess.run([*command, *batch], env=env)
+        try:
+            done = subprocess.run([*command, *batch], env=env)
+        except FileNotFoundError:
+            print(f"xargs: {command[0]}: No such file or directory", file=sys.stderr)
+            return NOT_FOUND
+        except PermissionError:
+            print(f"xargs: {command[0]}: Permission denied", file=sys.stderr)
+            return NOT_EXECUTABLE
         worst = max(worst, status(done.returncode))
     return worst

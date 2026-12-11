@@ -23,25 +23,24 @@ owner's ruling on #1955; Hidden and Related are context), detail
 offline-degradation findings; zizmor's status as the exit.
 `PinnedZizmor` runs the belt's zizmor `--offline` on a planted
 workflow, and two unpinned `uses:` in one file are two records with
-two messages. `Task` runs `audit:actions`' own body over a stub zizmor:
-one run, the record, zizmor's 11; a clean run, 0. Against
-`origin/main` the `Records` and `Task` record rows fail.
+two messages.
+
+Every row runs `main` as `audit:actions` runs it (#2706), ended as the
+launcher ends it, in a tree it tracks: the workflows are the tree's,
+and the signer's declaration is the canon's identity unless a row
+stands another in. With no workflow tracked, it skips.
 """
 
 import copy
 import json
-import os
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings, identity, launcher
 from belt import zizmor_signer as signer
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -56,10 +55,6 @@ SIGNER_FINDINGS = 10
 HIGH = 14
 PLANTED_SEVERITY = 11
 NOT_A_SEVERITY = 2
-# argparse's status for a command line it cannot parse.
-USAGE = 2
-
-HERE = support.MISE
 
 
 def recorded(name: str) -> list[dict[str, object]]:
@@ -69,7 +64,7 @@ def recorded(name: str) -> list[dict[str, object]]:
         The findings, as zizmor wrote them.
 
     """
-    data = (Path(__file__).resolve().parent / "testdata" / name).read_bytes()
+    data = (Path(__file__).resolve().parents[1] / "testdata" / name).read_bytes()
     found = decoded.as_array(decoded.load_json(data), name)
     return [decoded.as_object(f, f"{name}[{i}]") for i, f in enumerate(found)]
 
@@ -111,12 +106,55 @@ SIGNER_WORKFLOW = "monumental-archive/signer/.github/workflows/sign.yml"
 SIGNER_REF = SIGNER_WORKFLOW + "@cffec9441210d46f237099d8785098aacf5b8273"
 MISMATCH_REF = SIGNER_WORKFLOW + "@0d6c6e297684c8ba401fb9c212532628fe552148"
 TASK = "audit:actions"
-ARGS = ["--persona=auditor", ".github/workflows/a.yml"]
+# The task's fixed words, zizmor's; the tree's one workflow follows them.
+ARGS = ["--persona=auditor"]
+WORKFLOW_PATH = ".github/workflows/a.yml"
 # A GH_TOKEN value: the rows never reach the API.
 STANDIN = "a token"
 
 
-SIGNED = ["--signer-workflow", SIGNER_WORKFLOW, *ARGS]
+def run(*argv: str) -> int:
+    """Run the command as the task does, ended as the launcher ends it.
+
+    Returns:
+        Its status.
+
+    """
+    return launcher.ended(lambda: signer.main([*ARGS, *argv]))
+
+
+@pytest.fixture
+def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stand in a tree that tracks one workflow.
+
+    Returns:
+        The tree.
+
+    """
+    root = tmp_path / "tree"
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / WORKFLOW_PATH).write_text("on: push\n")
+    track(root)
+    monkeypatch.chdir(root)
+    return root
+
+
+def declaring(monkeypatch: pytest.MonkeyPatch, value: str) -> list[str]:
+    """Stand a signer declaration in for the canon's identity.
+
+    Returns:
+        Each field the command asks the identity for.
+
+    """
+    asked: list[str] = []
+
+    def field(name: str, canon: Path | None = None) -> str:
+        del canon
+        asked.append(name)
+        return value
+
+    monkeypatch.setattr(identity, "field", field)
+    return asked
 
 
 class Answer(Protocol):
@@ -142,17 +180,18 @@ def answers(ran: signer.Ran) -> Callable[[list[str]], signer.Ran]:
     return run_zizmor
 
 
-@fixture
-def answer(monkeypatch: pytest.MonkeyPatch) -> Answer:
+@pytest.fixture
+def answer(tree: Path, monkeypatch: pytest.MonkeyPatch) -> Answer:
     """Have zizmor answer a finding array, as the task runs the CLI.
 
     zizmor's status is 14 for any answer but an empty array, unless the
-    row names one.
+    row names one. The row stands in the `tree`.
 
     Returns:
         A function taking the findings and, optionally, the status.
 
     """
+    del tree
 
     def answering(findings: object, *, status: int | None = None) -> None:
         code = status if status is not None else (14 if findings != [] else 0)
@@ -232,7 +271,7 @@ def test_all_ten_are_dropped_and_counted(
 ) -> None:
     """The canon goes green, and says what it dropped."""
     answer(REAL)
-    status = signer.main(SIGNED)
+    status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
     assert "10 stale-action-refs finding(s) on the signer dropped" in out
@@ -260,7 +299,7 @@ def test_the_signer_mismatch_is_dropped_and_counted(
 ) -> None:
     """The signer's `# main` behind its branch head goes green, said aloud."""
     answer(MISMATCH)
-    status = signer.main(SIGNED)
+    status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
     assert (
@@ -275,7 +314,7 @@ def test_both_audits_together_are_dropped(
 ) -> None:
     """The scheduled run carries both; each is counted on its own line."""
     answer([*REAL, *MISMATCH])
-    status = signer.main(SIGNED)
+    status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
     assert "10 stale-action-refs finding(s) on the signer dropped" in out
@@ -293,7 +332,7 @@ def test_another_owner_mismatch_is_kept(
         "someone-else/signer/",
     )
     answer([other])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "0 ref-version-mismatch finding(s) on the signer dropped" in out
@@ -308,7 +347,7 @@ def test_a_mismatch_with_no_readable_reference_is_kept(
     none: list[str] = []
     assert none == whole(blind).references()
     answer([blind])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "1 finding(s) remain: ref-version-mismatch" in out
@@ -323,7 +362,7 @@ def test_the_comment_alone_is_not_read_as_a_reference(
         loc for loc in locations(blind) if symbolic(loc)["kind"] == "Primary"
     ]
     answer([blind])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "1 finding(s) remain: ref-version-mismatch" in out
@@ -340,7 +379,7 @@ def test_a_uses_in_prose_is_not_a_reference(answer: Answer) -> None:
     want: list[str] = [MISMATCH_REF]
     assert want == whole(prose).references()
     answer([prose])
-    assert signer.main(SIGNED) == 0
+    assert run() == 0
 
 
 def test_a_second_reference_elsewhere_keeps_it(
@@ -354,7 +393,7 @@ def test_a_second_reference_elsewhere_keeps_it(
         "    with:\n      - uses: actions/checkout@v4\n",
     )
     answer([two])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "1 finding(s) remain: ref-version-mismatch" in out
@@ -367,7 +406,7 @@ def test_another_audit_on_the_signer_is_kept(
     other_rule = copy.deepcopy(MISMATCH[0])
     other_rule["ident"] = "unpinned-uses"
     answer([other_rule])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "1 finding(s) remain: unpinned-uses" in out
@@ -383,7 +422,7 @@ def test_another_repository_reusable_workflow_is_kept(
         "monumental-archive/other/.github/workflows/sign.yml@" + "a" * 40,
     )
     answer([other])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "0 stale-action-refs finding(s) on the signer dropped" in out
@@ -396,7 +435,7 @@ def test_a_third_party_action_is_kept(
     """A stale third-party action pin is exactly what the audit is for."""
     third = repointed(REAL[0], "actions/checkout@" + "b" * 40)
     answer([*REAL, third])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "1 finding(s) remain" in out
@@ -411,7 +450,7 @@ def test_a_repository_that_only_shares_the_prefix_is_kept(
         "monumental-archive/signer-fork/.github/workflows/sign.yml@" + "c" * 40,
     )
     answer([near])
-    assert signer.main(SIGNED) == HIGH
+    assert run() == HIGH
 
 
 def test_kept_another_audit_on_the_signer_is_kept(
@@ -421,7 +460,7 @@ def test_kept_another_audit_on_the_signer_is_kept(
     other_rule = copy.deepcopy(REAL[0])
     other_rule["ident"] = "impostor-commit"
     answer([other_rule])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == HIGH
     assert "remain: impostor-commit" in out
@@ -435,7 +474,7 @@ def test_a_finding_with_no_readable_reference_is_kept(
     for location in locations(blind):
         symbolic(location)["kind"] = "Related"
     answer([blind])
-    status = signer.main(SIGNED)
+    status = run()
     out, err = capfd.readouterr()
     assert status == 1
     assert "findings[0]: no location is Primary" in err
@@ -445,7 +484,7 @@ def test_a_finding_with_no_readable_reference_is_kept(
 def test_a_reference_without_a_ref_is_kept(answer: Answer) -> None:
     """A Primary feature with no `@` is not a reference."""
     answer([repointed(REAL[0], "monumental-archive/signer")])
-    assert signer.main(SIGNED) == HIGH
+    assert run() == HIGH
 
 
 # How the signer's repository is read and compared.
@@ -453,7 +492,7 @@ def test_case_differences_do_not_matter(answer: Answer) -> None:
     """GitHub owner and repository names are case-insensitive."""
     upper = repointed(REAL[0], SIGNER_REF.replace("signer", "Signer", 1))
     answer([upper])
-    assert signer.main(SIGNED) == 0
+    assert run() == 0
 
 
 def test_an_ignored_finding_is_not_reported(answer: Answer) -> None:
@@ -461,7 +500,7 @@ def test_an_ignored_finding_is_not_reported(answer: Answer) -> None:
     ignored = repointed(REAL[0], "actions/checkout@" + "d" * 40)
     ignored["ignored"] = True
     answer([*REAL, ignored])
-    assert signer.main(SIGNED) == 0
+    assert run() == 0
 
 
 def test_no_findings_is_green_and_counts_zero(
@@ -469,7 +508,7 @@ def test_no_findings_is_green_and_counts_zero(
 ) -> None:
     """An empty run drops nothing and passes."""
     answer([])
-    status = signer.main(SIGNED)
+    status = run()
     out = capfd.readouterr().out
     assert status == 0
     assert "0 stale-action-refs finding(s) on the signer dropped" in out
@@ -484,7 +523,8 @@ def test_a_signer_declaration_with_no_repository_is_refused(
 ) -> None:
     """A declaration that names no owner/repo cannot exempt anything."""
     asked = records_state.enter(monkeypatch, signer.Ran(0, b"[]", b""))
-    status = signer.main(["--signer-workflow", declared, *ARGS])
+    declaring(monkeypatch, declared)
+    status = run()
     assert status == 1
     assert asked == []
     want: list[object] = [
@@ -503,11 +543,12 @@ def test_a_signer_declaration_with_no_repository_is_refused(
     "declared", ["Monumental-Archive/Signer", SIGNER_WORKFLOW, SIGNER_REF]
 )
 def test_a_declaration_names_its_repository_however_written(
-    answer: Answer, declared: str
+    answer: Answer, monkeypatch: pytest.MonkeyPatch, declared: str
 ) -> None:
     """The repository alone, the workflow path, or the path at a ref."""
     answer(REAL)
-    assert signer.main(["--signer-workflow", declared, *ARGS]) == 0
+    declaring(monkeypatch, declared)
+    assert run() == 0
 
 
 # A field zizmor writes, set to null in a third-party finding, and the
@@ -592,7 +633,7 @@ def test_a_field_of_the_wrong_type_is_refused_by_name(
     """Each field the record reads, refused by its name, never a traceback (#1555)."""
     third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
     answer([nulled(third, path)])
-    status = signer.main(SIGNED)
+    status = run()
     out, err = capfd.readouterr()
     assert status == 1
     assert err == (
@@ -618,7 +659,7 @@ def test_a_signer_finding_of_the_wrong_shape_is_refused_not_dropped(
         (junk, "findings[0]: locations[2] is not an object"),
     ):
         answer([broken, *REAL[1:]])
-        status = signer.main(SIGNED)
+        status = run()
         out, err = capfd.readouterr()
         assert status == 1
         assert err == (
@@ -633,7 +674,7 @@ def test_a_refusal_names_the_finding_by_its_place_in_zizmor_s_array(
     """Ten dropped findings before it: the broken one is `findings[10]`."""
     third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
     answer([*REAL, nulled(third, ("desc",))])
-    status = signer.main(SIGNED)
+    status = run()
     err = capfd.readouterr().err
     assert status == 1
     assert err == (
@@ -649,7 +690,7 @@ def test_a_finding_with_no_locations_is_refused(
     third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
     third["locations"] = []
     answer([third])
-    status = signer.main(SIGNED)
+    status = run()
     err = capfd.readouterr().err
     assert status == 1
     assert err == (
@@ -666,7 +707,7 @@ def test_a_finding_with_no_primary_location_is_refused(
     for location in locations(third):
         symbolic(location)["kind"] = "Hidden"
     answer([third])
-    status = signer.main(SIGNED)
+    status = run()
     err = capfd.readouterr().err
     assert status == 1
     assert (
@@ -687,7 +728,7 @@ def test_input_that_is_not_the_finding_array_is_refused(
 ) -> None:
     """A SARIF document or an error object is not silently empty."""
     answer(output)
-    status = signer.main(SIGNED)
+    status = run()
     out, err = capfd.readouterr()
     assert status == 1
     assert err == (
@@ -741,14 +782,15 @@ class Records:
         return [decoded.load_json(line) for line in lines]
 
 
-@fixture
-def records_state(tmp_path: Path) -> Records:
-    """Give each row its own Records.
+@pytest.fixture
+def records_state(tmp_path: Path, tree: Path) -> Records:
+    """Give each row its own Records, standing in the `tree`.
 
     Returns:
         The row's Records.
 
     """
+    del tree
     return Records(tmp_path)
 
 
@@ -768,10 +810,10 @@ def test_a_remaining_finding_is_one_record(
     asked = records_state.enter(
         monkeypatch, signer.Ran(PLANTED_SEVERITY, doc, b" INFO zizmor\n")
     )
-    status = signer.main(SIGNED)
+    status = run()
     out, err = capfd.readouterr()
     assert status == PLANTED_SEVERITY, err
-    assert asked == [list(ARGS)]
+    assert asked == [[*ARGS, WORKFLOW_PATH]]
     path = ".github/workflows/continuous.yml"
     want: list[object] = [
         {
@@ -802,7 +844,7 @@ def test_all_dropped_is_no_record_and_green(
     records_state.enter(
         monkeypatch, signer.Ran(PLANTED_SEVERITY, json.dumps(REAL).encode(), b"")
     )
-    status = signer.main(SIGNED)
+    status = run()
     err = capfd.readouterr().err
     assert status == 0, err
     assert not records_state.records()
@@ -815,7 +857,7 @@ def test_a_clean_run_is_green(
 ) -> None:
     """No findings: no record, zizmor's 0."""
     records_state.enter(monkeypatch, signer.Ran(0, b"[]", b""))
-    status = signer.main(SIGNED)
+    status = run()
     err = capfd.readouterr().err
     assert status == 0, err
     assert not records_state.records()
@@ -830,7 +872,7 @@ def test_zizmor_failing_is_its_status_and_its_stderr(
     records_state.enter(
         monkeypatch, signer.Ran(NOT_A_SEVERITY, b"", b"error: bad input\n")
     )
-    status = signer.main(SIGNED)
+    status = run()
     err = capfd.readouterr().err
     assert status == NOT_A_SEVERITY
     assert err == "error: bad input\n"
@@ -843,7 +885,7 @@ def test_no_token_is_a_finding_before_zizmor_runs(
     """GH_TOKEN unset: the blindness finding, 1, zizmor never run."""
     records_state.env["GH_TOKEN"] = ""
     asked = records_state.enter(monkeypatch, signer.Ran(0, b"[]", b""))
-    status = signer.main(SIGNED)
+    status = run()
     assert status == 1
     assert asked == []
     want: list[object] = [
@@ -866,7 +908,7 @@ def test_an_offline_degradation_is_a_finding(
     """Zizmor dropped to offline: its stderr, the finding, 1."""
     said = b" WARN zizmor: running in offline mode\n"
     records_state.enter(monkeypatch, signer.Ran(0, b"[]", said))
-    status = signer.main(SIGNED)
+    status = run()
     err = capfd.readouterr().err
     assert status == 1
     assert err.startswith(said.decode()), err
@@ -889,10 +931,10 @@ def test_no_zizmor_is_refused_by_name(
     tmp_path: Path,
 ) -> None:
     """No zizmor on PATH: refused by name, 1, its one record (#1934)."""
-    records_state.env["PATH"] = str(tmp_path)
+    records_state.env["PATH"] = support.git_only(tmp_path / "bin")
     for name, value in records_state.env.items():
         monkeypatch.setenv(name, value)
-    status = signer.main(["--signer-workflow", SIGNER_WORKFLOW])
+    status = run()
     _out, err = capfd.readouterr()
     assert status == 1
     assert f"{TASK}: zizmor is not on PATH" in err
@@ -911,7 +953,7 @@ def test_no_zizmor_is_refused_by_name(
 def test_an_action_at_the_signer_s_root_is_the_signer_s(answer: Answer) -> None:
     """`owner/repo@ref`, no path: the signer's repository all the same."""
     answer([repointed(REAL[0], "monumental-archive/signer@" + "e" * 40)])
-    assert signer.main(SIGNED) == 0
+    assert run() == 0
 
 
 def test_the_dropped_counts_are_flushed_as_said(
@@ -920,7 +962,7 @@ def test_the_dropped_counts_are_flushed_as_said(
     """Each count reaches the log before the records written after it."""
     answer([*REAL, *MISMATCH])
     out = flushed()
-    assert signer.main(SIGNED) == 0
+    assert run() == 0
     first = (
         f"{TASK}: 10 stale-action-refs finding(s) on the signer dropped"
         " (monumental-archive/signer is never tagged by design,"
@@ -942,7 +984,7 @@ def test_the_remaining_audits_are_listed_once_each_in_order(
     other = copy.deepcopy(third)
     other["ident"] = "unpinned-uses"
     answer([other, third, third])
-    assert signer.main(SIGNED) == HIGH
+    assert run() == HIGH
     out = capfd.readouterr().out
     assert out.splitlines()[-1] == (
         f"{TASK}: 3 finding(s) remain: stale-action-refs, unpinned-uses"
@@ -955,7 +997,7 @@ def test_findings_left_under_zizmor_s_0_are_refused(
     """A clean status from zizmor with a finding left: recorded, and 1, never 0."""
     third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
     answer([third], status=0)
-    assert signer.main(SIGNED) == 1
+    assert run() == 1
     out = capfd.readouterr().out
     assert f"{TASK}: 1 finding(s) remain: stale-action-refs" in out
 
@@ -968,7 +1010,7 @@ def test_an_empty_primary_feature_is_the_audit_alone(
     records_state.enter(
         monkeypatch, signer.Ran(PLANTED_SEVERITY, json.dumps(third).encode(), b"")
     )
-    assert signer.main(SIGNED) == PLANTED_SEVERITY
+    assert run() == PLANTED_SEVERITY
     messages = [
         decoded.as_object(r, "a record")["message"] for r in records_state.records()
     ]
@@ -983,14 +1025,14 @@ def test_zizmor_s_stderr_that_is_not_utf8_is_passed_through_replaced(
 ) -> None:
     """A byte that is not UTF-8 is replaced, never a traceback."""
     records_state.enter(monkeypatch, signer.Ran(0, b"[]", b"bad \xff byte\n"))
-    assert signer.main(SIGNED) == 0
+    assert run() == 0
     assert capfd.readouterr().err == "bad \ufffd byte\n"
 
 
 def test_help_says_what_it_does(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`--help` at 80 columns: the usage, what it does, its one option; exit 0."""
+    """`--help` at 80 columns: the usage and what it does; exit 0."""
     monkeypatch.setenv("COLUMNS", "80")
     monkeypatch.setenv("PYTHON_COLORS", "0")
     with pytest.raises(SystemExit) as ended:
@@ -998,32 +1040,62 @@ def test_help_says_what_it_does(
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
     assert out.splitlines() == [
-        "usage: belt zizmor-signer [-h] --signer-workflow SIGNER_WORKFLOW",
+        "usage: belt zizmor-signer [-h]",
         "",
         "Drop zizmor's findings on the org signer's pins, record the rest",
         "",
         "options:",
-        "  -h, --help            show this help message and exit",
-        "  --signer-workflow SIGNER_WORKFLOW",
-        (
-            "                        the signer's workflow ref, from"
-            " security/identity.toml"
-        ),
+        "  -h, --help  show this help message and exit",
     ]
 
 
-def test_no_signer_declaration_is_a_usage_error(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+def test_no_workflow_is_skipped_by_name(
+    tmp_path: Path,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`--signer-workflow` is required: argparse's usage error, 2."""
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        signer.main(ARGS)
-    err = capfd.readouterr().err
-    assert ended.value.code == USAGE
-    assert err.splitlines()[-1] == (
-        "belt zizmor-signer: error: the following arguments are required:"
-        " --signer-workflow"
+    """No workflow tracked: the task's own skip line, 0, zizmor never run."""
+    asked: list[list[str]] = []
+    monkeypatch.setattr(signer, "run_zizmor", asked.append)
+    monkeypatch.setenv("MISE_TASK_NAME", TASK)
+    (tmp_path / "action.yml").write_text("runs: {}\n")
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert (run(), capfd.readouterr(), asked) == (
+        0,
+        ("audit:actions: no workflows, skipped\n", ""),
+        [],
+    )
+
+
+def test_the_signer_is_the_canon_s_declaration(
+    answer: Answer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command asks the identity for `signer-workflow`, and judges by it."""
+    answer(REAL)
+    asked = declaring(monkeypatch, "else/where")
+    assert run() == HIGH
+    assert asked == ["signer-workflow"]
+
+
+def test_a_declaration_with_no_repository_is_refused_where_it_is_read() -> None:
+    """The refusal carries its words and the status 1."""
+    with pytest.raises(findings.RefusedError) as refused:
+        signer.signer_repository("./sign.yml")
+    assert (str(refused.value), refused.value.status) == (
+        "signer-workflow './sign.yml' names no owner/repository",
+        1,
+    )
+
+
+def test_a_report_not_read_here_is_refused_with_zizmor_s_status() -> None:
+    """The judge's refusal: zizmor's status in its words, the status 1."""
+    with pytest.raises(findings.RefusedError) as refused:
+        signer.judge(TASK, signer.Ran(14, b"{}", b""), "org/signer")
+    assert (str(refused.value), refused.value.status) == (
+        "zizmor exited 14: the output is not zizmor's report: findings is not a list",
+        1,
     )
 
 
@@ -1046,9 +1118,9 @@ jobs:
 class PinnedZizmor:
     """The belt's pinned zizmor, `--offline`, on a planted workflow."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(self, tmp_path: Path, *, track: support.Track) -> None:
         """Give the row's scratch directories one home, removed after it."""
-        self.make_env = env
+        self.track = track
         self.tmp = tmp_path
 
     def plant(self, monkeypatch: pytest.MonkeyPatch, workflow: str) -> Path:
@@ -1063,12 +1135,13 @@ class PinnedZizmor:
         tmp = Path(tempfile.mkdtemp(dir=self.tmp)).resolve()
         (tmp / ".github" / "workflows").mkdir(parents=True)
         (tmp / ".github" / "workflows" / "a.yml").write_text(workflow)
+        self.track(tmp)
         file = tmp / "findings.jsonl"
-        for name, value in self.make_env(
-            GH_TOKEN=STANDIN,
-            MISE_TASK_NAME=TASK,
-            ORG_FINDINGS=str(file),
-        ).items():
+        for name, value in {
+            "GH_TOKEN": STANDIN,
+            "MISE_TASK_NAME": TASK,
+            "ORG_FINDINGS": str(file),
+        }.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(tmp)
         return file
@@ -1085,15 +1158,15 @@ def records(file: Path) -> list[object]:
     return [decoded.load_json(line) for line in lines]
 
 
-@fixture
-def pinned_zizmor(tmp_path: Path, env: support.Env) -> PinnedZizmor:
+@pytest.fixture
+def pinned_zizmor(tmp_path: Path, track: support.Track) -> PinnedZizmor:
     """Give each row its own PinnedZizmor.
 
     Returns:
         The row's PinnedZizmor.
 
     """
-    return PinnedZizmor(tmp_path, env=env)
+    return PinnedZizmor(tmp_path, track=track)
 
 
 def test_an_unpinned_action_is_the_record(
@@ -1103,7 +1176,7 @@ def test_an_unpinned_action_is_the_record(
 ) -> None:
     """One unpinned `uses:`: the record read back, zizmor's 14."""
     file = pinned_zizmor.plant(monkeypatch, WORKFLOW)
-    status = signer.main(["--signer-workflow", SIGNER_WORKFLOW, "--offline", *ARGS])
+    status = run("--offline")
     err = capfd.readouterr().err
     got = records(file)
     assert status == HIGH, err
@@ -1136,7 +1209,7 @@ def test_two_of_one_audit_in_one_file_are_two_messages(
     """Two unpinned `uses:` in one file: two records, two messages."""
     two = WORKFLOW + "      - uses: actions/setup-node@v4\n"
     file = pinned_zizmor.plant(monkeypatch, two)
-    status = signer.main(["--signer-workflow", SIGNER_WORKFLOW, "--offline", *ARGS])
+    status = run("--offline")
     err = capfd.readouterr().err
     got = records(file)
     assert status == HIGH, err
@@ -1146,122 +1219,3 @@ def test_two_of_one_audit_in_one_file_are_two_messages(
         "unpinned-uses: actions/setup-node@v4",
     ]
     assert want == messages
-
-
-STUB = """\
-import os, sys
-with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("\\t".join(sys.argv[1:]) + "\\n")
-with open(os.environ["STUB_DOC"]) as doc:
-    sys.stdout.write(doc.read())
-sys.exit(int(os.environ["STUB_RC"]))
-"""
-
-
-class Task:
-    """audit:actions' own body over a stub zizmor, in a planted tree."""
-
-    def __init__(
-        self,
-        tmp_path: Path,
-        *,
-        canon: support.Canon,
-        env: support.Env,
-        track: support.Track,
-        task_run: support.TaskRunner,
-    ) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.task_run = task_run
-        self.plant_canon = canon
-        self.make_env = env
-        self.track_tree = track
-        self.tmp = tmp_path
-
-    def run_task(
-        self, document: object, status: int
-    ) -> subprocess.CompletedProcess[str]:
-        """Plant a workflow and the canon's identity, then run the body.
-
-        Returns:
-            The finished process.
-
-        """
-        tmp = Path(tempfile.mkdtemp(dir=self.tmp)).resolve()
-        root = tmp / "tree"
-        (root / ".github" / "workflows").mkdir(parents=True)
-        (root / ".github" / "workflows" / "a.yml").write_text("on: push\n")
-        # The task runs the command from the tree it names the canon.
-        self.plant_canon(root)
-        (root / "security").mkdir()
-        (root / "security" / "identity.toml").write_text(
-            f'signer-workflow = "{SIGNER_WORKFLOW}"\n'
-        )
-        bin_dir = tmp / "bin"
-        bin_dir.mkdir()
-        stub = bin_dir / "zizmor"
-        stub.write_text(f"#!{sys.executable}\n{STUB}")
-        stub.chmod(0o755)
-        doc = tmp / "doc.json"
-        doc.write_text(json.dumps(document))
-        self.log = tmp / "zizmor.log"
-        self.file = tmp / "findings.jsonl"
-        self.track_tree(root)
-        run = self.task_run(TASK)
-        return subprocess.run(
-            run.argv,
-            capture_output=True,
-            text=True,
-            env=self.make_env(
-                **run.env,
-                PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                ORG_BELT_DIR=str(HERE),
-                ORG_CANON_DIR=str(root),
-                ORG_PYTHON=sys.executable,
-                ORG_FINDINGS=str(self.file),
-                GH_TOKEN=STANDIN,
-                STUB_LOG=str(self.log),
-                STUB_DOC=str(doc),
-                STUB_RC=str(status),
-            ),
-            cwd=root,
-        )
-
-
-@fixture
-def task(
-    tmp_path: Path,
-    canon: support.Canon,
-    env: support.Env,
-    track: support.Track,
-    task_run: support.TaskRunner,
-) -> Task:
-    """Give each row its own Task.
-
-    Returns:
-        The row's Task.
-
-    """
-    return Task(tmp_path, canon=canon, env=env, track=track, task_run=task_run)
-
-
-@pytest.mark.belt_child
-def test_a_remaining_finding_is_recorded_and_zizmor_s_red(task: Task) -> None:
-    """A third-party stale ref: one record, zizmor's 11, one run."""
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
-    done = task.run_task([third], PLANTED_SEVERITY)
-    assert done.returncode == PLANTED_SEVERITY, done.stderr
-    logged: list[str] = task.log.read_text().splitlines()
-    once: list[str] = ["--format=json\t--persona=auditor\t.github/workflows/a.yml"]
-    assert logged == once
-    lines = task.file.read_bytes().splitlines()
-    assert len(lines) == 1
-    record = decoded.as_object(decoded.load_json(lines[0]), "the record")
-    assert record["subject"] == ".github/workflows/continuous.yml"
-
-
-@pytest.mark.belt_child
-def test_a_clean_run_is_no_record_and_green(task: Task) -> None:
-    """No findings: no record, 0."""
-    done = task.run_task([], 0)
-    assert done.returncode == 0, done.stderr
-    assert not task.file.exists()
