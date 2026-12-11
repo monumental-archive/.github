@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, identity, org_pins
+from belt import canon_lag, identity, launcher, org_pins
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -185,7 +185,7 @@ class Org:
         policy.parent.mkdir(exist_ok=True)
         policy.write_text(json.dumps(body))
         self.track(self.tree)
-        status = org_pins.main([])
+        status = launcher.ended(lambda: org_pins.main([]))
         out, err = self.capfd.readouterr()
         return status, out, err
 

@@ -3,9 +3,10 @@
     belt audit-adoption
 
 The walk of `audit:adoption` (S7 of #349; a package command since
-#2191). The task keeps the canon-only guard and calls this; it runs in
-the canon's checkout with GITHUB_REPOSITORY_OWNER, GH_TOKEN and the
-belt's env.
+#2191), and its canon-only guard (#738, #2706): a tree that tracks no
+security/identity.toml is not the canon and skips. It runs in the
+canon's checkout with GITHUB_REPOSITORY_OWNER, GH_TOKEN and the belt's
+env.
 
 The POPULATION is stele's (`stele derive population`, #1379,
 stele#388): the roster in slsa/assert-policy.json, reconciled against
@@ -31,8 +32,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from belt import adoption_population, decoded, findings, identity, tracked
+from belt.skipped import skipped
 
 TASK = "audit:adoption"
+IDENTITY = "security/identity.toml"
 ROSTER = "slsa/assert-policy.json"
 OPTOUT = "security/adoption-optout.txt"
 # `stele derive population`'s statuses: 0 the roster and the listing
@@ -115,33 +118,33 @@ class Walk:
                 )
 
 
-def preconditions() -> str | None:
+def preconditions() -> str:
     """Check what the walk needs before it asks anybody anything.
 
     Returns:
-        The org to walk, or None after a finding says what is missing.
-        A git that cannot say what is tracked propagates.
+        The org to walk.
+
+    Raises:
+        findings.RefusedError: what is missing. A git that cannot say
+            what is tracked propagates.
 
     """
     if not tracked.has(ROSTER):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"{ROSTER} missing — the roster IS the population,",
             [
                 "so without it there is nothing to walk (#693); a canon-only audit",
                 "reds on a missing input, never skips (#738)",
             ],
         )
-        return None
     if shutil.which("gh") is None:
-        findings.finding("", "gh missing")
-        return None
+        raise findings.RefusedError("gh missing")
     if shutil.which("stele") is None:
-        findings.finding("", "stele missing from the belt — it holds the population")
-        return None
+        raise findings.RefusedError(
+            "stele missing from the belt — it holds the population"
+        )
     if not os.environ.get("GH_TOKEN"):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "GH_TOKEN is unset — CANNOT_JUDGE. The population",
             [
                 "contains a private member, and a credential that cannot see it",
@@ -149,23 +152,25 @@ def preconditions() -> str | None:
                 "gaps (#692).",
             ],
         )
-        return None
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     if not owner:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "GITHUB_REPOSITORY_OWNER: audit:adoption walks an org the environment"
             " names (#579) — Actions sets it; a local run exports it",
         )
-        return None
     return owner
 
 
-def derive(owner: str) -> adoption_population.Population | None:
+def derive(owner: str) -> adoption_population.Population:
     """Ask stele for the population and read it.
 
     Returns:
-        The population, or None after a finding says why there is none.
+        The population.
+
+    Raises:
+        findings.RefusedError: stele printed none.
+        ExceptionGroup: the document was refused, then that no
+            obligations were derived, two refusals in that order.
 
     """
     done = subprocess.run(
@@ -173,20 +178,23 @@ def derive(owner: str) -> adoption_population.Population | None:
         stdout=subprocess.PIPE,
     )
     if done.returncode not in {AGREED, DISAGREED}:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"stele derive population exited {done.returncode} — CANNOT_JUDGE",
             ["(no population, no reconciliation: the roster would go unchecked)"],
         )
-        return None
     try:
         return adoption_population.load(done.stdout)
-    except adoption_population.RefusalError as exc:
-        findings.finding("", str(exc))
-        findings.finding(
-            "", "the population document was refused, so no obligations were derived"
-        )
-        return None
+    except findings.RefusedError as refused:
+        raise ExceptionGroup(
+            "the population document was refused",
+            [
+                refused,
+                findings.RefusedError(
+                    "the population document was refused, so no obligations"
+                    " were derived"
+                ),
+            ],
+        ) from None
 
 
 def report(pop: adoption_population.Population, walk: Walk) -> int:
@@ -260,24 +268,30 @@ def main(argv: list[str]) -> int:
     """Walk the population in the canon's checkout.
 
     Returns:
-        0 when every member carries what it owes, else 1.
+        0 when every member carries what it owes, else 1; 0 with the
+        skip line outside the canon.
+
+    Raises:
+        findings.RefusedError: the canon's repository cannot be named.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt audit-adoption", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
+    if not tracked.has(IDENTITY):
+        return skipped(f"no tracked {IDENTITY}, not the canon")
+    owner = preconditions()
+    pop = derive(owner)
     try:
-        owner = preconditions()
-        pop = None if owner is None else derive(owner)
-        if owner is None or pop is None:
-            return 1
         canon = identity.field("repo")
-        optout = tracked.has(OPTOUT)
     except identity.IdentityError as err:
-        findings.finding("", str(err))
-        return 1
-    rows = decoded.load_text(Path(OPTOUT).read_bytes()).splitlines() if optout else []
+        raise findings.RefusedError(str(err)) from err
+    rows = (
+        decoded.load_text(Path(OPTOUT).read_bytes()).splitlines()
+        if tracked.has(OPTOUT)
+        else []
+    )
     walk = Walk()
     seen: dict[str, set[str]] = {}
     for member in pop.members:

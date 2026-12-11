@@ -2,8 +2,9 @@
 
     belt audit-drafts
 
-The walk of `audit:drafts` (#597, #604; a package command since #2191).
-The task keeps the canon-only guard and calls this; the identity guard
+The walk of `audit:drafts` (#597, #604; a package command since #2191),
+and its canon-only guard (#2706): a tree that tracks no
+security/identity.toml is not the canon and skips. The identity guard
 is the whole guard (#738): the probe, the org listing and each repo's
 releases are the inputs, nothing in the tree, so this leg has no
 required input to red on. It needs GITHUB_REPOSITORY_OWNER (the org it
@@ -61,11 +62,13 @@ import shutil
 import time
 from dataclasses import dataclass
 
-from belt import decoded, findings
+from belt import decoded, findings, tracked
 from belt.release import forge
 from belt.release.record_draft import MARKER
+from belt.skipped import skipped
 
 TASK = "audit:drafts"
+IDENTITY = "security/identity.toml"
 # The org's staleness grace (#310 finding 1), in seconds.
 GRACE = 86400
 DAY = 86400
@@ -115,17 +118,15 @@ def listed(endpoint: str) -> list[dict[str, object]]:
     argv = ("api", endpoint, "--paginate", "--slurp")
     done = forge.gh(*argv)
     if done.returncode != 0:
-        msg = f"gh {' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg, status=done.returncode)
-    try:
-        pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
-        return [
-            decoded.as_object(item, endpoint)
-            for page in pages
-            for item in decoded.as_array(page, endpoint)
-        ]
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(str(err)) from None
+        raise findings.RefusedError(
+            f"gh {' '.join(argv)} exited {done.returncode}", status=done.returncode
+        )
+    pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
+    return [
+        decoded.as_object(item, endpoint)
+        for page in pages
+        for item in decoded.as_array(page, endpoint)
+    ]
 
 
 def releases(repo: str) -> list[Release]:
@@ -137,28 +138,27 @@ def releases(repo: str) -> list[Release]:
         a record.
 
     Raises:
-        findings.RefusedError: the listing could not be read.
+        findings.RefusedError: the listing could not be read, or a
+            creation time is no ISO 8601 time, in the reader's words.
 
     """
     endpoint = f"repos/{repo}/releases"
     found: list[Release] = []
     for item in listed(endpoint):
+        stamp = decoded.as_str(item.get("created_at"), endpoint)
         try:
-            created = dt.datetime.fromisoformat(
-                decoded.as_str(item.get("created_at"), endpoint)
-            )
-            body = item.get("body")
-            found.append(
-                Release(
-                    tag=decoded.as_str(item.get("tag_name"), endpoint),
-                    draft=item.get("draft") is True,
-                    created=int(created.timestamp()),
-                    recorded=body is not None
-                    and MARKER in decoded.as_str(body, endpoint),
-                )
-            )
-        except (decoded.UndecodableError, ValueError) as err:
+            created = dt.datetime.fromisoformat(stamp)
+        except ValueError as err:
             raise findings.RefusedError(str(err)) from None
+        body = item.get("body")
+        found.append(
+            Release(
+                tag=decoded.as_str(item.get("tag_name"), endpoint),
+                draft=item.get("draft") is True,
+                created=int(created.timestamp()),
+                recorded=body is not None and MARKER in decoded.as_str(body, endpoint),
+            )
+        )
     return found
 
 
@@ -188,8 +188,10 @@ def probe(repo: str, stamp: str) -> None:
     important of the two findings, so it is the one reported first.
 
     Raises:
-        findings.RefusedError: the probe could not be made, was not
-            seen, or could not be deleted.
+        ExceptionGroup: the probe could not be made, the forge's refusal
+            then that visibility is unproven.
+        findings.RefusedError: the probe was not seen, or could not be
+            deleted.
 
     """
     # Not v-prefixed, deliberately: nothing here creates a tag (a
@@ -214,19 +216,16 @@ def probe(repo: str, stamp: str) -> None:
             ".id",
         )
     except forge.RefusedError as refused:
-        refused.write()
-        msg = (
+        unproven = findings.RefusedError(
             "draft visibility is unproven, so no listing is believed and no count"
-            " is reported. A number from a blind token is worse than no number."
-        )
-        raise findings.RefusedError(
-            msg,
+            " is reported. A number from a blind token is worse than no number.",
             [
                 "The token needs Contents: read and write on the audited repositories",
                 "— read to see drafts at all, write to make the one that proves it.",
                 "slsa.yml carries the environment-scoped AUDIT_TOKEN for this.",
             ],
-        ) from None
+        )
+        raise ExceptionGroup("the visibility probe", [refused, unproven]) from None
     seen = sighted(repo, tag)
     delete = f"repos/{repo}/releases/{made}"
     deleted = forge.quietly("-X", "DELETE", delete)
@@ -240,9 +239,8 @@ def probe(repo: str, stamp: str) -> None:
                 by_hand,
             ]
         )
-        msg = "this token cannot see draft releases."
         raise findings.RefusedError(
-            msg,
+            "this token cannot see draft releases.",
             [
                 f"The probe draft {repo}@{tag} was created and GitHub's own",
                 (
@@ -261,9 +259,8 @@ def probe(repo: str, stamp: str) -> None:
             ],
         )
     if not deleted:
-        msg = "could not delete the visibility probe"
         raise findings.RefusedError(
-            msg,
+            "could not delete the visibility probe",
             [
                 f"{repo}@{tag} (release id {made}).",
                 "It carries a draft-record marker, so it will not be reported as",
@@ -276,22 +273,17 @@ def probe(repo: str, stamp: str) -> None:
 def walked(repos: list[dict[str, object]], owner: str) -> list[str]:
     """Name the repositories of an org listing the walk covers.
 
+    An entry with no name is the reader's refusal.
+
     Returns:
         The names, not archived and not forks, in the listing's order.
 
-    Raises:
-        findings.RefusedError: an entry has no name, in the reader's
-            words.
-
     """
-    try:
-        return [
-            decoded.as_str(r.get("name"), owner)
-            for r in repos
-            if r.get("archived") is not True and r.get("fork") is not True
-        ]
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(str(err)) from None
+    return [
+        decoded.as_str(r.get("name"), owner)
+        for r in repos
+        if r.get("archived") is not True and r.get("fork") is not True
+    ]
 
 
 def population(owner: str) -> list[str]:
@@ -308,43 +300,42 @@ def population(owner: str) -> list[str]:
     try:
         names = walked(listed(f"orgs/{owner}/repos"), owner)
     except findings.RefusedError as err:
-        msg = "could not enumerate the org's repositories — no population, no audit"
         raise findings.RefusedError(
-            msg,
+            "could not enumerate the org's repositories — no population, no audit",
             [str(err)],
         ) from None
     if not names:
-        msg = (
+        raise findings.RefusedError(
             "the org listing named zero repositories — the walk is broken, not the org"
         )
-        raise findings.RefusedError(msg)
     return names
 
 
-def listing(owner: str, name: str) -> list[Release] | None:
+def listing(owner: str, name: str) -> list[Release]:
     """Read one repository's releases for the walk.
 
     Returns:
-        Its releases, or None when the listing could not be read, after
-        the finding naming it.
+        Its releases.
+
+    Raises:
+        findings.RefusedError: the listing could not be read, naming
+            the repository.
 
     """
     try:
         return releases(f"{owner}/{name}")
     except findings.RefusedError as err:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"could not list {name}'s releases — unreadable is never clean",
             [str(err)],
-        )
-        return None
+        ) from err
 
 
 def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
     """Prove visibility, then judge every draft in the org.
 
-    Every repository is judged, so one unreadable listing names
-    itself and the drafts of the others are still reported.
+    Every repository is judged, so one unreadable listing is written
+    as its finding and the drafts of the others are still reported.
 
     Returns:
         The exit status: 1 on any draft past the grace with no record,
@@ -356,12 +347,17 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
     probe(probe_repo, now.strftime("%Y%m%d%H%M%S"))
     names = population(owner)
     epoch = int(now.timestamp())
-    listings = {name: listing(owner, name) for name in names}
+    listings: dict[str, list[Release]] = {}
+    unreadable = False
+    for name in names:
+        try:
+            listings[name] = listing(owner, name)
+        except findings.RefusedError as refused:
+            refused.write()
+            unreadable = True
     unexplained: list[str] = []
     drafts = recorded = young = 0
     for name, found in listings.items():
-        if found is None:
-            continue
         for release in found:
             if not release.draft:
                 continue
@@ -395,7 +391,7 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
                 '    "${ORG_PYTHON}" -I "${ORG_CANON_DIR}" record-draft',
             ],
         )
-    if None in listings.values() or unexplained:
+    if unreadable or unexplained:
         return 1
     print(
         f"{TASK}: visibility proven in {probe_repo}, {walked} repo(s) walked,"
@@ -411,30 +407,37 @@ def main(argv: list[str]) -> int:
     Each missing input is named, all of them in one run.
 
     Returns:
-        The exit status.
+        The exit status; 0 with the skip line outside the canon.
+
+    Raises:
+        ExceptionGroup: an input is missing, one refusal for each.
 
     """
     argparse.ArgumentParser(
         prog="belt audit-drafts", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    gh = shutil.which("gh")
-    if gh is None:
-        findings.finding("", "gh missing")
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    if not tracked.has(IDENTITY):
+        return skipped(f"no tracked {IDENTITY}, not the canon")
+    missing: list[findings.RefusedError] = []
+    if shutil.which("gh") is None:
+        missing.append(findings.RefusedError("gh missing"))
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
-        findings.finding(
-            "",
-            "GITHUB_REPOSITORY_OWNER: audit:drafts walks an org the environment"
-            " names (#579) — Actions sets it; a local run exports it",
+        missing.append(
+            findings.RefusedError(
+                "GITHUB_REPOSITORY_OWNER: audit:drafts walks an org the environment"
+                " names (#579) — Actions sets it; a local run exports it"
+            )
         )
-    probe_repo = os.environ.get("GITHUB_REPOSITORY")
+    probe_repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not probe_repo:
-        findings.finding(
-            "",
-            "cannot name the repository this audit runs from, so there is"
-            " nowhere to prove draft visibility. Refusing to judge unproven.",
-            ["GITHUB_REPOSITORY: Actions sets it; a local run exports it"],
+        missing.append(
+            findings.RefusedError(
+                "cannot name the repository this audit runs from, so there is"
+                " nowhere to prove draft visibility. Refusing to judge unproven.",
+                ["GITHUB_REPOSITORY: Actions sets it; a local run exports it"],
+            )
         )
-    if gh is None or not owner or not probe_repo:
-        return 1
+    if missing:
+        raise ExceptionGroup("the walk's inputs", missing)
     return walk(owner, probe_repo, dt.datetime.now(dt.UTC))
