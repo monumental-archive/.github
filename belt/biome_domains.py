@@ -9,6 +9,7 @@ pinned binary, so a renamed rule, a moved domain or a changed trigger
 reddens instead of rotting into a domain that silently stops being
 claimable.
 
+  no tracked domain table (the table is the canon's own): a skip;
   no biome on PATH, or a `biome --version` that is not `Version: X.Y.Z`:
   red, by name;
   a table row of the wrong shape: red, its file, line and text named;
@@ -22,9 +23,10 @@ claimable.
   differently: red, each row named;
   otherwise both counts.
 
-Every check that can run does, and the run is red once after the last
-(#2500): only no biome, or no version from it, stops the run, and a
-table that does not read stops only its own table's checks.
+Every check that can run does, and every refusal is raised together
+after the last, one group (#2500, #2706): only no biome, or no version
+from it, stops the run, and a table that does not read stops only its
+own table's checks.
 
 The trigger names are compared without their versions: a dependency
 spec bumping its floor is biome tightening a rule, not the table going
@@ -33,9 +35,9 @@ wrong.
 This module owns the readers of what the belt holds biome to, and
 every belt module reads them here (#2448): `domains` and `nursery`
 are the two tables' one reader each, typed rows that refuse a
-malformed row by name (`TableError`), and `version` is the one reader
-of `biome --version` (`VersionError`), and `nursery_block` is the
-one reader of the org config's nursery block. belt/biome_config.py's
+malformed row by name, and `version` is the one reader of `biome
+--version`, and `nursery_block` is the one reader of the org config's
+nursery block. Each refusal is `findings.RefusedError`. belt/biome_config.py's
 generator and belt/biome_rules.py's audit read them too.
 
 Usage:
@@ -56,8 +58,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from belt import decoded, findings, tracked
+from belt.skipped import skipped
 
-EXIT_RED = 1
 # The kind of domain row whose trigger packages are compared.
 IDENTITY = "identity"
 # The kind of domain row the org fixes for every repository.
@@ -88,18 +90,6 @@ NURSERY_ADVICE = (
 DESCRIPTION = "Description"
 # `Name:` is the second word of a domain's `- Name: <domain>` line.
 NAME_AT = 2
-
-
-class TableError(ValueError):
-    """A table row of the wrong shape: `<path>:<line>: <what>: <the row>`."""
-
-    def __init__(self, path: Path, line: int, what: str, row: str) -> None:
-        """Name the row, where it stands and what is wrong with it."""
-        super().__init__(f"{path}:{line}: {what}: {row}")
-
-
-class VersionError(ValueError):
-    """`biome --version` did not say which biome this is."""
 
 
 class Domain(NamedTuple):
@@ -141,12 +131,13 @@ def _fields(path: Path, number: int, line: str) -> list[str]:
         The fields.
 
     Raises:
-        TableError: a field is empty.
+        findings.RefusedError: a field is empty, `<path>:<line>: <what>:
+            <the row>`.
 
     """
     fields = line.split("\t")
     if "" in fields:
-        raise TableError(path, number, "a column is empty", line)
+        raise findings.RefusedError(f"{path}:{number}: a column is empty: {line}")
     return fields
 
 
@@ -157,7 +148,8 @@ def domains(path: Path) -> list[Domain]:
         Its rows, in file order.
 
     Raises:
-        TableError: a row of another shape or kind, the first named.
+        findings.RefusedError: a row of another shape or kind, the first
+            named.
 
     """
     read: list[Domain] = []
@@ -168,12 +160,16 @@ def domains(path: Path) -> list[Domain]:
             case [name, "org", rule]:
                 read.append(Domain(name, ORG, rule, ()))
             case [_, "identity", *_]:
-                raise TableError(path, number, "an identity row has four columns", line)
+                raise findings.RefusedError(
+                    f"{path}:{number}: an identity row has four columns: {line}"
+                )
             case [_, "org", *_]:
-                raise TableError(path, number, "an org row has three columns", line)
+                raise findings.RefusedError(
+                    f"{path}:{number}: an org row has three columns: {line}"
+                )
             case _:
-                raise TableError(
-                    path, number, "the second column is identity or org", line
+                raise findings.RefusedError(
+                    f"{path}:{number}: the second column is identity or org: {line}"
                 )
     return read
 
@@ -185,7 +181,7 @@ def nursery(path: Path) -> list[Nursery]:
         Its rows, in file order.
 
     Raises:
-        TableError: a row not of two columns, the first named.
+        findings.RefusedError: a row not of two columns, the first named.
 
     """
     read: list[Nursery] = []
@@ -194,7 +190,9 @@ def nursery(path: Path) -> list[Nursery]:
             case [rule, domain]:
                 read.append(Nursery(rule, domain))
             case _:
-                raise TableError(path, number, "a nursery row has two columns", line)
+                raise findings.RefusedError(
+                    f"{path}:{number}: a nursery row has two columns: {line}"
+                )
     return read
 
 
@@ -205,26 +203,25 @@ def version() -> str:
         The version.
 
     Raises:
-        VersionError: biome cannot be started, exits non-zero, or
-        prints anything else.
+        findings.RefusedError: biome cannot be started, exits non-zero,
+            or prints anything else.
 
     """
     try:
         ran = subprocess.run(["biome", "--version"], capture_output=True, text=True)
     except OSError as err:
-        msg = f"biome --version cannot start: {err.strerror}"
-        raise VersionError(msg) from err
+        raise findings.RefusedError(
+            f"biome --version cannot start: {err.strerror}"
+        ) from err
     if ran.returncode:
-        msg = f"biome --version exited {ran.returncode}"
-        raise VersionError(msg)
+        raise findings.RefusedError(f"biome --version exited {ran.returncode}")
     match ran.stdout.split():
         case [_, said] if VERSION.fullmatch(said):
             return said
         case _:
-            msg = (
+            raise findings.RefusedError(
                 f'biome --version printed "{ran.stdout.strip()}", not "Version: X.Y.Z"'
             )
-            raise VersionError(msg)
 
 
 class Args(argparse.Namespace):
@@ -386,80 +383,79 @@ def nursery_problems(table: list[Nursery]) -> list[str]:
     return problems
 
 
-def judge_domains(path: Path) -> int | None:
+def judge_domains(path: Path) -> int:
     """Hold the domain table against biome.
 
     Returns:
-        How many rows it has when it agrees, None when a finding was
-        recorded: a row of the wrong shape, or rows biome disagrees with.
+        How many rows it has, when it agrees.
+
+    Raises:
+        findings.RefusedError: a row of the wrong shape, or rows biome
+            disagrees with.
 
     """
-    try:
-        table = domains(path)
-    except TableError as err:
-        findings.finding("", str(err))
-        return None
+    table = domains(path)
     problems = domain_problems(table)
     if problems:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the table no longer matches the pinned biome",
             [*problems, DOMAINS_ADVICE],
         )
-        return None
     return len(table)
 
 
-def judge_drift(config: Path, table: list[Nursery]) -> bool:
+def judge_drift(config: Path, table: list[Nursery]) -> None:
     """Hold the nursery table's rules against the org config's.
 
-    Returns:
-        True when both name the same rules, False when a finding was
-        recorded: a config that does not decode, or rules only one names.
+    Raises:
+        findings.RefusedError: a config that does not decode, the config
+            named; or rules only one of the two names.
 
     """
     try:
         differ = drift(config, table)
     except decoded.UndecodableError as err:
-        findings.finding(str(config), str(err))
-        return False
+        raise findings.RefusedError(str(err), subject=str(config)) from err
     if differ:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the nursery table and the org config name different rules",
             [*differ, DRIFT_ADVICE],
         )
-        return False
-    return True
 
 
-def judge_nursery(path: Path, config: Path) -> int | None:
+def judge_nursery(path: Path, config: Path) -> int:
     """Hold the nursery table against the org config and against biome.
 
     Each is judged whatever the other finds: neither reads the other's
     result.
 
     Returns:
-        How many rows it has when it agrees, None when a finding was
-        recorded: a row of the wrong shape, drift from the config, or
-        rows biome disagrees with.
+        How many rows it has, when it agrees.
+
+    A row of the wrong shape is the table reader's refusal.
+
+    Raises:
+        ExceptionGroup: drift from the config, then rows biome disagrees
+            with, each a `findings.RefusedError`.
 
     """
+    table = nursery(path)
+    refused: list[findings.RefusedError] = []
     try:
-        table = nursery(path)
-    except TableError as err:
-        findings.finding("", str(err))
-        return None
-    agrees = judge_drift(config, table)
+        judge_drift(config, table)
+    except findings.RefusedError as refusal:
+        refused.append(refusal)
     problems = nursery_problems(table)
     if problems:
-        findings.finding(
-            "",
-            "the nursery table no longer matches the pinned biome",
-            [*problems, NURSERY_ADVICE],
+        refused.append(
+            findings.RefusedError(
+                "the nursery table no longer matches the pinned biome",
+                [*problems, NURSERY_ADVICE],
+            )
         )
-        return None
-    return len(table) if agrees else None
+    if refused:
+        raise ExceptionGroup(str(path), refused)
+    return len(table)
 
 
 def main(argv: list[str]) -> int:
@@ -469,8 +465,12 @@ def main(argv: list[str]) -> int:
     is missing or will not say its version stops the run.
 
     Returns:
-        0 when they agree, EXIT_RED on a finding; argparse's 2 on a
-        usage error.
+        0 when they agree, or when the domain table is not tracked here;
+        argparse's 2 on a usage error.
+
+    Raises:
+        findings.RefusedError: no biome, or no version from it.
+        ExceptionGroup: every refusal of both tables, in order.
 
     """
     parser = argparse.ArgumentParser(
@@ -484,29 +484,31 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- Args() only types the namespace
     )
+    if not tracked.has(str(args.domains)):
+        return skipped("the domain table is delivered, not tracked here")
     if shutil.which("biome") is None:
-        findings.finding("", "biome missing from the belt")
-        return EXIT_RED
-    try:
-        said = version()
-    except VersionError as err:
-        findings.finding("", str(err))
-        return EXIT_RED
+        raise findings.RefusedError("biome missing from the belt")
+    said = version()
     task = findings.task_name()
-    counted = judge_domains(args.domains)
-    if not tracked.has(str(args.nursery_table)):
-        if counted is None:
-            return EXIT_RED
-        print(
-            f"{task}: {counted} domains agree with biome {said}; no nursery table",
-            flush=True,
-        )
-        return 0
-    rules = judge_nursery(args.nursery_table, args.config)
-    if counted is None or rules is None:
-        return EXIT_RED
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = []
+    agree: list[str] = []
+    try:
+        agree.append(f"{judge_domains(args.domains)} domains")
+    except findings.RefusedError as refusal:
+        refused.append(refusal)
+    table = tracked.has(str(args.nursery_table))
+    if table:
+        try:
+            agree.append(
+                f"{judge_nursery(args.nursery_table, args.config)} nursery rules"
+            )
+        except* findings.RefusedError as group:
+            refused.append(group)
+    if refused:
+        raise ExceptionGroup(task, refused)
     print(
-        f"{task}: {counted} domains and {rules} nursery rules agree with biome {said}",
+        f"{task}: {' and '.join(agree)} agree with biome {said}"
+        f"{'' if table else '; no nursery table'}",
         flush=True,
     )
     return 0

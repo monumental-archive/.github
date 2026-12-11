@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import workflow_command
+from belt import launcher, workflow_command
 from belt.release import pgrx_images
 
 if TYPE_CHECKING:
@@ -155,17 +155,19 @@ def test_the_refusal_is_one_line(
     monkeypatch.setenv("MISE_TASK_NAME", "")
     monkeypatch.setenv("ORG_FINDINGS", "")
     monkeypatch.setattr(sys, "argv", ["pgrx_images.py"])
-    code = pgrx_images.main([
-        "stage",
-        "--version",
-        "1",
-        "--crate-dir",
-        "c",
-        "--pg",
-        "a\n::error::b",
-        "--tarballs",
-        str(tmp_path),
-    ])
+    code = launcher.ended(
+        lambda: pgrx_images.main([
+            "stage",
+            "--version",
+            "1",
+            "--crate-dir",
+            "c",
+            "--pg",
+            "a\n::error::b",
+            "--tarballs",
+            str(tmp_path),
+        ])
+    )
     assert code == 1
     assert capfd.readouterr().err == (
         f"::error::pgrx_images.py: missing {tmp_path}/c-1-pga%0A::error::b"
