@@ -7,13 +7,15 @@ a table is that a task's guard widens and the row does not, so the job
 is skipped where its task would have run. These rows move that into the
 canon's own gate: for every job of every subject workflow they read the
 `mise run audit:*` tasks its steps run, and every belt script those run,
-with `tests/test_gate_tools.py`'s readers (#1410), find the guard each
+with `tests/repo/test_gate_tools.py`'s readers (#1410), find the guard each
 skips on, and fail when the row is narrower than the guard or the job
 carries no `if:` on it.
 
-A GUARD is what a task tests before its first "skipped" exit (the
-reading is test_gate_tools.py's). A task with no such exit, or one whose
-guard names no pathspec, runs everywhere, and its job must be
+A GUARD is what a task tests before its first "skipped" exit, or, for
+a task whose file is one command, what the command's `main` tests
+before it returns `skipped(...)` (#2706; the reading is
+test_gate_tools.py's `guard`). A task with neither, or one whose guard
+names no pathspec, runs everywhere, and its job must be
 unconditional. A job that runs no task (the seed draw) exists for the
 jobs that need it and takes their guards. A belt command a task starts
 is named by the launch line's one reader, `launcher.launched` (#2706).
