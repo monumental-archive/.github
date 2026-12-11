@@ -1,6 +1,6 @@
 """Rows for belt/python_roots.py, the import roots mypy reads (#1634).
 
-`tests/test_python_types.py` runs the roots through `belt
+`tests/repo/test_python_types.py` runs the roots through `belt
 python-types`; these call the derivation in process for each rule the
 module docstring states.
 """
