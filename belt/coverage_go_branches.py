@@ -34,8 +34,9 @@ import re
 import sys
 from pathlib import Path
 
-from belt import coverage_floor, findings, go_toolchain
+from belt import coverage_floor, findings, go_toolchain, tracked
 from belt.go_toolchain import run_tool
+from belt.skipped import skipped
 
 GOBCO = "go:github.com/rillig/gobco"
 # The third word of gobco's `Condition coverage:` line.
@@ -172,4 +173,6 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt coverage-go-branches", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    return coverage_floor.audited(LEG, "go.mod", figure)
+    if not tracked.has("go.mod"):
+        return skipped("no go.mod")
+    return coverage_floor.audited(LEG, figure)

@@ -3670,9 +3670,9 @@ depends = [{ task = "test", optional = true }]
 # (#2143), and red by name below it. Which legs apply is the
 # measurement's own business, and every floor records its legs, so a
 # tree with a valid floor always has one to hold. The task's file is
-# one command, `belt coverage-measure coverage:check check` (#2706): a
-# tree with no floor skips before anything is measured, and a floor
-# off its record is refused before anything is measured.
+# one command, `belt coverage-check` (#2706): a tree with no floor
+# skips before anything is measured, and a floor off its record is
+# refused before anything is measured.
 #
 # The badge is fed from this run (#1528). Every leg writes the report
 # Codecov parses beside its number, and the last line names the files

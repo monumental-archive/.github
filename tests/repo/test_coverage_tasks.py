@@ -429,7 +429,6 @@ def measure_task(
             laid.environ,
             monkeypatch=monkeypatch,
             capfd=capfd,
-            label=task,
         )
     return joined(laid.tested, done), tree
 

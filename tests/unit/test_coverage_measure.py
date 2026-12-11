@@ -13,13 +13,11 @@ from __future__ import annotations
 
 import os
 import subprocess
-from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import (
-    coverage_floor,
     coverage_measure,
     coverage_run,
     decoded,
@@ -1657,7 +1655,7 @@ def test_the_help_names_the_command_and_its_label(
     """`--help`: the command, the module's first line, the label's meaning."""
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.setenv("PYTHON_COLORS", "0")
-    selectors = "{all,reports,probe,pgrx,pgrx-majors,rust-branches,rust-export,check}"
+    selectors = "{all,reports,probe,pgrx,pgrx-majors,rust-branches,rust-export}"
     with pytest.raises(SystemExit) as ended:
         coverage_measure.main(["--help"])
     assert ended.value.code == 0
@@ -1718,81 +1716,3 @@ def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
     status, out, err = row.main()
     assert (status, out) == (0, "")
     assert err.startswith(f"{LABEL}: typescript: the test run measured no TypeScript")
-
-
-# `check`: coverage:check's one command (#2706). The measurement is a
-# stand-in for `upload`, so each row asserts what the check decides of
-# the floor and of the lines it was handed.
-GO_FLOOR = coverage_floor.render({"go": coverage_floor.fresh(Decimal("92.0"))}, "v1")
-UPLOAD = f"{LABEL}: upload /reports/coverage.txt"
-
-
-class Uploads:
-    """Stand in for `upload`: count the calls, answer the row's lines."""
-
-    def __init__(self, *lines: str) -> None:
-        """Hold the lines."""
-        self.lines = list(lines)
-        self.calls = 0
-
-    def __call__(self, _leg: coverage_measure.Leg) -> list[str]:
-        """Answer the lines.
-
-        Returns:
-            The row's lines.
-
-        """
-        self.calls += 1
-        return self.lines
-
-
-def checked(row: Row, floor: str | None, *lines: str) -> tuple[int, str, str, int]:
-    """Plant `floor` (none for None), measure `lines`, and run `check`.
-
-    Returns:
-        The status, the two streams, and how many measurements ran.
-
-    """
-    if floor is not None:
-        (row.tree / ".coverage-floor").write_text(floor)
-    uploads = Uploads(*lines)
-    row.monkeypatch.setattr(coverage_measure, "upload", uploads)
-    status, out, err = row.main("check")
-    return status, out, err, uploads.calls
-
-
-def test_check_with_no_floor_skips_unmeasured(row: Row) -> None:
-    """No .coverage-floor: coverage:check's skip line, nothing measured."""
-    assert checked(row, None, "go 95.0", UPLOAD) == (
-        0,
-        f"{LABEL}: no .coverage-floor, skipped\n",
-        "",
-        0,
-    )
-
-
-def test_check_refuses_a_floor_off_its_record_unmeasured(row: Row) -> None:
-    """A floor that does not hold to its law is red before anything runs."""
-    status, out, err, calls = checked(row, "go 90.0\n", "go 95.0", UPLOAD)
-    assert (status, out, calls) == (1, "", 0)
-    assert err.startswith(f"{LABEL}: .coverage-floor states no band."), err
-
-
-def test_check_holds_each_leg_and_prints_the_upload_last(row: Row) -> None:
-    """Each leg's line is the floor's to say; the leg lines are not printed."""
-    assert checked(row, GO_FLOOR, "go 95.0", UPLOAD) == (
-        0,
-        f"{LABEL}: go leg holds its floor 90 (95.0%)\n{UPLOAD}\n",
-        "",
-        1,
-    )
-
-
-def test_check_below_the_floor_is_red_and_uploads_nothing(row: Row) -> None:
-    """A leg under its floor is red by name, and no upload line is printed."""
-    assert checked(row, GO_FLOOR, "go 89.9", UPLOAD) == (
-        1,
-        "",
-        f"{LABEL}: go: 89.9% is below its derived floor 90%\n",
-        1,
-    )

@@ -27,7 +27,7 @@ read as "every leg at that floor".
 
 Two directions, one definition, each called in its caller's process:
 
-  load   `coverage:check` (`hold`), the Monday audits (`audited`) and
+  load   `coverage:check` (`load`, `hold`), the Monday audits (`audited`) and
          `test:pgrx` read the floors to enforce. The file's own record
          is checked first: a floor that disagrees with the derivation it
          claims is refused as DRIFT, never repaired, on the reasoning
@@ -70,7 +70,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -753,15 +753,14 @@ def floor_of(path: Path, leg: str) -> Decimal | None:
     return held.floor if held else None
 
 
-def audited(leg: str, manifest: str, measure: Callable[[], list[str]]) -> int:
+def audited(leg: str, measure: Callable[[], list[str]]) -> int:
     """Hold a leg read off the gate to its floor: the Monday audit's one form.
 
     `audit:coverage-branches` (#1359) and `audit:coverage-go-branches`
-    (#1546) are this, each with its leg, the manifest its language needs
-    and its measurement. A tree that does not track the manifest, or
-    whose floor has no line for the leg, skips before anything is
-    measured; a floor that does not hold to its law refuses through
-    `load`.
+    (#1546) are this, each with its leg and its measurement, behind the
+    command's own guard on its language's manifest. A floor with no line
+    for the leg skips before anything is measured; a floor that does
+    not hold to its law refuses through `load`.
 
     Returns:
         0 when the leg holds its floor, or the audit does not apply.
@@ -771,8 +770,6 @@ def audited(leg: str, manifest: str, measure: Callable[[], list[str]]) -> int:
             leg, or one below its floor.
 
     """
-    if not tracked.has(manifest):
-        return skipped(f"no {manifest}")
     floor = floor_of(DEFAULT_PATH, leg)
     if floor is None:
         return skipped(f"no {leg} line in {DEFAULT_PATH}")

@@ -2,7 +2,8 @@
 
 The coverage legs' rows plant a tree, its stub tools and the run its
 suite left, then call the belt in this process: `measure_in` for
-`belt coverage-measure`, `check_in` for coverage:check's one command.
+`belt coverage-measure`, `check_in` for coverage:check's one command,
+`belt coverage-check`.
 These are the helpers those rows share, unit and repository rows alike;
 the rows that run the coverage tasks' files are
 tests/repo/test_coverage_tasks.py's, and the measurement's own branches
@@ -14,7 +15,7 @@ import subprocess
 from decimal import Decimal
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import coverage_floor, coverage_measure, launcher, pytest_env
+from belt import coverage_check, coverage_floor, coverage_measure, launcher, pytest_env
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -75,24 +76,21 @@ def check_in(
     *,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    label: str = "coverage:check",
 ) -> Measured:
     """Run coverage:check's one command in this process, in a planted tree.
 
-    As mise/tasks/coverage/check does (#2706): `belt coverage-measure
-    <label> check`, MISE_TASK_NAME the task's, as mise names it.
+    As mise/tasks/coverage/check does (#2706): `belt coverage-check`,
+    MISE_TASK_NAME the task's, as mise names it.
 
     Returns:
         The status and the two streams.
 
     """
-    return measure_in(
-        tree,
-        environ | {"MISE_TASK_NAME": label},
-        [label, "check"],
-        monkeypatch=monkeypatch,
-        capfd=capfd,
-    )
+    in_tree(tree, environ | {"MISE_TASK_NAME": "coverage:check"}, monkeypatch)
+    capfd.readouterr()
+    status = launcher.ended(lambda: coverage_check.main([]))
+    out, err = capfd.readouterr()
+    return Measured(status, out, err)
 
 
 def floor_of(*legs: str) -> str:

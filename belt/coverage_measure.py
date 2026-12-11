@@ -27,13 +27,6 @@ finding's task where mise named none (#1934). `<selector>`:
 - `probe`: the leg names that apply, one per line, measuring nothing:
   how `coverage:adopt` and the release path decide applicability, so
   "which languages does this tree measure" has one answer here.
-- `check`: `coverage:check`, whose task's file is this one command
-  (#2706). A tree with no `.coverage-floor` skips clean before anything
-  is measured, and a floor that does not hold to its law is refused.
-  Otherwise a `reports` measurement, each leg held to its floor by
-  coverage_floor.py's `hold` in this process, and the upload line
-  printed last: the leg lines themselves are the floor's to judge, not
-  printed.
 - `pgrx`, `pgrx-majors`, `rust-branches`, `rust-export`: below.
 
 Every leg that runs writes the report Codecov parses beside its number:
@@ -123,7 +116,6 @@ from belt import (
     rust_task,
     tracked,
 )
-from belt.skipped import skipped
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -137,9 +129,6 @@ SELECTORS = (
     "rust-branches",
     "rust-export",
 )
-# `coverage:check`: a measurement held to the floor, not a selector of
-# lines (`check`).
-CHECK = "check"
 DEFAULT_LABEL = "coverage:measure"
 # The upload reports, one per leg, in the order the badge job lists them
 # (#1528).
@@ -1285,30 +1274,6 @@ def lines(label: str, selector: str) -> list[str]:
         return selected(label, selector)
 
 
-def check(label: str) -> int:
-    """Hold this run's measurement to the committed floor: coverage:check (#652).
-
-    Returns:
-        0 when every leg holds, or the tree has adopted no floor.
-
-    A floor that does not hold to its law, a measurement refused, or a
-    leg that does not hold its floor ends the command at the launcher.
-
-    """
-    with task_named(label):
-        if coverage_floor.load(coverage_floor.DEFAULT_PATH) is None:
-            return skipped(f"no {coverage_floor.DEFAULT_PATH}")
-        *measured, sent = selected(label, "reports")
-        coverage_floor.hold(
-            coverage_floor.DEFAULT_PATH,
-            label,
-            "\n".join(measured),
-            frozenset({coverage_floor.GATE_JOB}),
-        )
-    print(sent)
-    return 0
-
-
 class Args(argparse.Namespace):
     """The arguments, typed as parsed."""
 
@@ -1330,15 +1295,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "label", nargs="?", default=DEFAULT_LABEL, help="the caller's name"
     )
-    parser.add_argument(
-        "selector", nargs="?", default="all", choices=(*SELECTORS, CHECK)
-    )
+    parser.add_argument("selector", nargs="?", default="all", choices=SELECTORS)
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    if args.selector == CHECK:
-        return check(args.label)
     for line in lines(args.label, args.selector):
         print(line)
     return 0

@@ -183,14 +183,21 @@ tasks = [
 run = ["tsc"]
 
 [tools."aqua:taiki-e/cargo-llvm-cov"]
-# coverage:check's guard is a committed floor AND a root Cargo.toml,
-# go.mod, tracked *.py (#1331) or a root package.json (#1357); the row
-# takes the wider half, and the guard cannot say which leg a tree's
-# language needs. test:pgrx measures a pgrx extension with it where a
+# coverage:check's guard is a committed floor (#2706); the languages
+# it measures are a root Cargo.toml, go.mod, tracked *.py (#1331) or a
+# root package.json (#1357), and the guard cannot say which leg a
+# tree's language needs, so the row names both. test:pgrx measures a pgrx extension with it where a
 # floor is committed (#1656); an extension can sit in a member, so the
 # row also installs it for a tracked member manifest.
 tasks = ["coverage:check", "test:pgrx"]
-when = ["*.py", "*/Cargo.toml", "Cargo.toml", "go.mod", "package.json"]
+when = [
+  "*.py",
+  "*/Cargo.toml",
+  ".coverage-floor",
+  "Cargo.toml",
+  "go.mod",
+  "package.json",
+]
 
 [tools."aqua:EmbarkStudios/cargo-deny"]
 tasks = ["lint:deny", "lint:scaffold-assembly"]
@@ -230,6 +237,7 @@ when = [
   "*.py",
   "*.pyi",
   "*prop_*.py",
+  ".coverage-floor",
   "Cargo.toml",
   "go.mod",
   "package.json",
