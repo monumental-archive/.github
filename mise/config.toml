@@ -691,7 +691,7 @@ dir = "{{cwd}}"
 # The sum of the three legs and nothing else (#1740). The gate job in
 # ci.yml runs one leg per runner, side by side; a laptop runs `ci` and
 # gets all three, exactly what one gate run checks. Every line the gate
-# runs belongs to one leg, and tests/test_task_contract.py holds the
+# runs belongs to one leg, and tests/repo/test_task_contract.py holds the
 # legs' depends together to the gate's list: nothing dropped, nothing
 # twice.
 depends = ["ci:lint", "ci:test", "ci:properties"]
@@ -4256,7 +4256,7 @@ dir = "{{cwd}}"
 # suite once per mutant. repo-mutants.yml runs it weekly: per language a
 # shard matrix (`mutants-<language>`, MUTANTS_SHARD=k/n) and a totals job
 # stating the one answer across shards (`belt mutation-totals`).
-# tests/test_task_contract.py holds `ci` to reaching no audit task at all.
+# tests/repo/test_task_contract.py holds `ci` to reaching no audit task at all.
 #
 # The measure is "no unexplained survivor", never a score; adoption is
 # the tool's own config file in the repository, and a leg skips clean by

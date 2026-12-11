@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, shell
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,7 +39,7 @@ FORMATTED = '#!/usr/bin/env bash\nif true; then\n  echo "${1:-}"\nfi\n'
 UNBRACED = '#!/usr/bin/env bash\nx=1\necho "$x"\n'
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

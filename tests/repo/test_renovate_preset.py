@@ -13,10 +13,11 @@ combine into the dependency.
 Renovate compiles matchStrings with RE2; Python's `re` is not RE2. Two
 consequences, both handled here rather than assumed. A named group is
 `(?<name>…)` in the preset and `(?P<name>…)` to Python, so the
-patterns are translated by JS_GROUP below and by nothing else. And a
+patterns are translated by `compiled` and by nothing else. And a
 construct RE2 lacks — lookaround, atomic groups, backreferences — would
 pass here and match nothing for Renovate, so every pattern is refused
-by name if it carries one.
+by name if it carries one: `compiled` and its own row are
+tests/unit/test_renovate_preset.py's.
 
 The fixtures are the shapes as tracked: edtf's Postgres array and ICU
 table on its main (2026-11-20), and #1774's two-table ICU array.
@@ -46,21 +47,19 @@ import pytest
 
 from belt import decoded, typed_std
 from tests import support
+from tests.unit.test_renovate_preset import compiled
 
 PRESET = support.CANON / "default.json"
+
 MISE_FILES = "/(^|/)mise\\.toml$/"
+
 POSTGRES = "theseus-rs/postgresql-binaries"
+
 ICU = "unicode-org/icu"
+
 # Renovate trims a GitHub sourceUrl to owner/repo, so this is the form
 # it compares, whatever crates.io carries (#1867).
 PGRX = "https://github.com/pgcentralfoundation/pgrx"
-
-# What RE2 refuses that Python accepts: lookahead and lookbehind, atomic
-# groups, numbered and named backreferences.
-NOT_RE2 = re.compile(r"\(\?<?[=!]|\(\?>|\\[1-9]|\\k<|\(\?P=")
-# A named group's opening as the preset writes it, `(?<name>`: rewritten
-# to Python's `(?P<name>`, the whole of the difference for these patterns.
-JS_GROUP = re.compile(r"\(\?<(?=[A-Za-z_])")
 
 POSTGRES_FIVE = """\
 [tools]
@@ -74,14 +73,17 @@ rust = ["1.95.0", "1.94.1"]
 ]
 node = "26.13.1"
 """
+
 POSTGRES_ONE = """\
 [tools]
 rust = ["1.95.0", "1.94.1"]
 "aqua:theseus-rs/postgresql-binaries" = "18.7.0"
 """
+
 # The keys after `version`, as tracked; joined below so each fixture
 # line is the tracked line, byte for byte, within the line limit here.
 ICU_KEYS = 'version_prefix = "release-", asset_pattern = "icu4c-*-sources.tgz"'
+
 ICU_TWO = (
     "[tools]\n"
     '"github:unicode-org/icu" = [\n'
@@ -90,6 +92,7 @@ ICU_TWO = (
     "]\n"
     '"github:rust-secure-code/cargo-auditable" = "0.7.7"\n'
 )
+
 ICU_ONE = (
     "[tools]\n"
     f'"github:unicode-org/icu" = {{ version = "78.3", {ICU_KEYS}, os = [\n'
@@ -125,25 +128,7 @@ def manager(dep: str) -> dict[str, object]:
         files = decoded.as_array(m.get("managerFilePatterns", []), "patterns")
         if MISE_FILES in files and m.get("depNameTemplate") == dep:
             return m
-    msg = f"default.json: no regex manager over mise.toml names {dep}"
-    raise AssertionError(msg)
-
-
-def compiled(pattern: str) -> re.Pattern[str]:
-    """Translate one matchString's named groups and compile it.
-
-    Returns:
-        The pattern, as Python's `re` reads it.
-
-    Raises:
-        AssertionError: when the pattern uses what RE2 lacks.
-
-    """
-    found = NOT_RE2.search(pattern)
-    if found:
-        msg = f"not RE2, Renovate cannot run it: {found.group(0)!r} in {pattern!r}"
-        raise AssertionError(msg)
-    return re.compile(JS_GROUP.sub("(?P<", pattern))
+    raise AssertionError(f"default.json: no regex manager over mise.toml names {dep}")
 
 
 def recursive(
@@ -165,10 +150,6 @@ def recursive(
     return out
 
 
-# A manager that takes nothing, as a typed list.
-NONE: list[str] = []
-
-
 def versions(dep: str, content: str) -> list[str]:
     """Extract what the manager naming `dep` would look up in `content`.
 
@@ -185,24 +166,27 @@ def versions(dep: str, content: str) -> list[str]:
 # Each manager takes every entry after the first, and only those.
 def test_postgres_five_entries_yield_the_last_four() -> None:
     """The native manager has 18.7.0; the regex one the other four."""
-    last_four: list[str] = ["17.11.1", "16.15.1", "15.19.1", "14.24.1"]
-    assert versions(POSTGRES, POSTGRES_FIVE) == last_four
+    assert versions(POSTGRES, POSTGRES_FIVE) == [
+        "17.11.1",
+        "16.15.1",
+        "15.19.1",
+        "14.24.1",
+    ]
 
 
 def test_postgres_one_string_yields_none() -> None:
     """A one-version pin is the native manager's alone (rust's array too)."""
-    assert versions(POSTGRES, POSTGRES_ONE) == NONE
+    assert versions(POSTGRES, POSTGRES_ONE) == []
 
 
 def test_icu_two_tables_yield_the_second() -> None:
     """The native manager has 78.3; the regex one 79.1."""
-    regex_only: list[str] = ["79.1"]
-    assert versions(ICU, ICU_TWO) == regex_only
+    assert versions(ICU, ICU_TWO) == ["79.1"]
 
 
 def test_icu_one_table_yields_none() -> None:
     """A one-table pin, as edtf tracks it, is the native manager's alone."""
-    assert versions(ICU, ICU_ONE) == NONE
+    assert versions(ICU, ICU_ONE) == []
 
 
 @pytest.mark.parametrize("dep", [POSTGRES, ICU])
@@ -229,12 +213,6 @@ def test_icu_tag_to_version() -> None:
     assert template.search("icu4x/2026-08-31/79.x") is None
 
 
-def test_not_re2_is_refused() -> None:
-    """The RE2 guard itself reds on a lookbehind, by name."""
-    with pytest.raises(AssertionError, match=r"not RE2.*\(\?<="):
-        compiled('(?<=,)\\s*"(?<currentValue>[0-9.]+)"')
-
-
 # Postgres moves as one set, each entry inside its own major.
 def rules(name: str) -> list[dict[str, object]]:
     """Every packageRule that names `name` in matchPackageNames.
@@ -256,8 +234,7 @@ def rules(name: str) -> list[dict[str, object]]:
 def test_postgres_grouped(name: str) -> None:
     """Every entry's update lands in one pull request."""
     groups = [r["groupName"] for r in rules(name) if "groupName" in r]
-    group: list[str] = ["postgresql-binaries"]
-    assert groups == group
+    assert groups == ["postgresql-binaries"]
 
 
 @pytest.mark.parametrize("name", [POSTGRES, f"aqua:{POSTGRES}"])
@@ -288,8 +265,7 @@ def pgrx_groups(rules: list[object]) -> list[str]:
         if PGRX in urls:
             groups.append(decoded.as_str(r.get("groupName", ""), "groupName"))
     if not groups:
-        msg = f"default.json: no packageRule matches the source {PGRX}"
-        raise AssertionError(msg)
+        raise AssertionError(f"default.json: no packageRule matches the source {PGRX}")
     return groups
 
 
@@ -297,8 +273,7 @@ def pgrx_groups(rules: list[object]) -> list[str]:
 def test_pgrx_grouped_by_source() -> None:
     """Exactly one rule matches pgrx's source, and it groups as pgrx."""
     raw = decoded.as_array(preset()["packageRules"], "packageRules")
-    group: list[str] = ["pgrx"]
-    assert pgrx_groups(raw) == group
+    assert pgrx_groups(raw) == ["pgrx"]
 
 
 def test_pgrx_rule_removed_is_refused() -> None:
@@ -321,6 +296,7 @@ def test_pgrx_rule_removed_is_refused() -> None:
 
 
 BELT = support.MISE / "config.toml"
+
 AGE = re.compile(r"^([0-9]+) ?(h|days)$")
 
 
@@ -336,8 +312,7 @@ def hours(age: str, where: str) -> int:
     """
     m = AGE.fullmatch(age)
     if m is None:
-        msg = f"{where}: {age!r} is not an age in hours or days"
-        raise AssertionError(msg)
+        raise AssertionError(f"{where}: {age!r} is not an age in hours or days")
     count = typed_std.group(m, 1) or "0"
     return int(count) * (24 if typed_std.group(m, 2) == "days" else 1)
 
@@ -416,8 +391,7 @@ def belt() -> dict[str, object]:
 # The age floor outranks every inherited rule (#2097).
 def test_preset_holds() -> None:
     """The tracked preset and belt agree, floor first."""
-    none: list[str] = []
-    assert age_findings(preset(), belt()) == none
+    assert age_findings(preset(), belt()) == []
 
 
 def test_top_level_age_is_refused() -> None:
@@ -445,8 +419,7 @@ def test_floor_off_the_belt_is_refused() -> None:
     doc = {**doc, "packageRules": [first, *raw[1:]]}
     found = age_findings(doc, belt())
     floor = "default.json: the floor says 3 days"
-    want: list[str] = [f"{floor}, the belt's minimum_release_age 168h"]
-    assert found == want
+    assert found == [f"{floor}, the belt's minimum_release_age 168h"]
 
 
 def test_npm_off_pnpm_is_refused() -> None:
@@ -456,8 +429,7 @@ def test_npm_off_pnpm_is_refused() -> None:
     npm = {**decoded.as_object(raw[1], "npm"), "minimumReleaseAge": "2 days"}
     doc = {**doc, "packageRules": [raw[0], npm, *raw[2:]]}
     found = age_findings(doc, belt())
-    want: list[str] = ["default.json: npm waits 2 days, the belt's pnpm 4320 minutes"]
-    assert found == want
+    assert found == ["default.json: npm waits 2 days, the belt's pnpm 4320 minutes"]
 
 
 def test_npm_rule_missing_is_refused() -> None:
@@ -467,8 +439,7 @@ def test_npm_rule_missing_is_refused() -> None:
     doc = {**doc, "packageRules": [raw[0], *raw[2:]]}
     found = age_findings(doc, belt())
     where = "default.json: the npm age rule sits at []"
-    want: list[str] = [f"{where}, not right after the floor"]
-    assert found == want
+    assert found == [f"{where}, not right after the floor"]
 
 
 def test_a_missing_deb_rule_is_refused() -> None:
@@ -482,9 +453,7 @@ def test_a_missing_deb_rule_is_refused() -> None:
     ]
     assert len(kept) == len(raw) - 1
     found = age_findings({**doc, "packageRules": kept}, belt())
-    want: list[str] = [
-        "default.json: no rule takes the deb datasource out of the floor"
-    ]
+    want = ["default.json: no rule takes the deb datasource out of the floor"]
     assert found == want
 
 
@@ -499,16 +468,16 @@ def test_a_deb_rule_with_an_age_is_refused() -> None:
         for r in raw
     ]
     found = age_findings({**doc, "packageRules": planted}, belt())
-    want: list[str] = [
-        "default.json: no rule takes the deb datasource out of the floor"
-    ]
+    want = ["default.json: no rule takes the deb datasource out of the floor"]
     assert found == want
 
 
 FIRST_PARTY = ["monumental-archive/**"]
+
 # Renovate names an image with its registry, and a glob anchors at the
 # start of the name, so the repos' pattern never reaches one.
 FIRST_PARTY_IMAGES = ["ghcr.io/monumental-archive/**"]
+
 UNLIMITED = ("prConcurrentLimit", "prHourlyLimit")
 
 
@@ -577,8 +546,7 @@ def first_party_age_findings(doc: dict[str, object]) -> list[str]:
 # No limit skips lock file maintenance or the canon bump (#2162).
 def test_limits_preset_holds() -> None:
     """Both deliveries carry both zeros."""
-    none: list[str] = []
-    assert limit_findings(preset()) == none
+    assert limit_findings(preset()) == []
 
 
 def test_maintenance_limited_is_refused() -> None:
@@ -588,7 +556,7 @@ def test_maintenance_limited_is_refused() -> None:
     kept = {k: v for k, v in block.items() if k not in UNLIMITED}
     found = limit_findings({**doc, "lockFileMaintenance": kept})
     where = "default.json: lockFileMaintenance has"
-    want: list[str] = [
+    want = [
         f"{where} prConcurrentLimit None, not 0; a limit can skip it",
         f"{where} prHourlyLimit None, not 0; a limit can skip it",
     ]
@@ -608,8 +576,7 @@ def test_first_party_limited_is_refused() -> None:
     ]
     found = limit_findings({**doc, "packageRules": planted})
     where = "default.json: the first-party rule has"
-    want: list[str] = [f"{where} prHourlyLimit 2, not 0; a limit can skip it"]
-    assert found == want
+    assert found == [f"{where} prHourlyLimit 2, not 0; a limit can skip it"]
 
 
 def test_image_limited_is_refused() -> None:
@@ -629,7 +596,7 @@ def test_image_limited_is_refused() -> None:
     ]
     found = limit_findings({**doc, "packageRules": planted})
     where = "default.json: the first-party image rule has"
-    want: list[str] = [
+    want = [
         f"{where} prConcurrentLimit None, not 0; a limit can skip it",
         f"{where} prHourlyLimit None, not 0; a limit can skip it",
     ]
@@ -639,8 +606,7 @@ def test_image_limited_is_refused() -> None:
 # No first-party package waits out the age floor, images included.
 def test_first_party_age_preset_holds() -> None:
     """Both first-party selectors carry the zero age."""
-    none: list[str] = []
-    assert first_party_age_findings(preset()) == none
+    assert first_party_age_findings(preset()) == []
 
 
 def test_image_rule_missing_is_refused() -> None:
@@ -656,5 +622,4 @@ def test_image_rule_missing_is_refused() -> None:
     found = first_party_age_findings({**doc, "packageRules": kept})
     where = "default.json: ghcr.io/monumental-archive/**"
     why = "the floor holds first-party"
-    want: list[str] = [f"{where} waits None, not 0 days; {why}"]
-    assert found == want
+    assert found == [f"{where} waits None, not 0 days; {why}"]

@@ -1,40 +1,34 @@
-"""Tests for support.py and the law it holds the suite to (#1514).
+"""Tests for support.py's helpers and the law's readers (#1514).
 
 The helper: a variable the suite's process carries reaches a fixture
 only if INHERITED or a named tool extension names it; a row's override
-always does. Its reader names the files a checkout tracks (#1618).
-Its CANON is the repository git names for the directory support.py
-sits in, a decoy's GIT_DIR in force or not (#2199, #2696).
-The law: no
-test file in the four discovery roots builds a fixture's environment by
-copying the caller's, or asks git for a plain listing of what a tree
-tracks instead of calling support.tracked (#1618).
+always does, and the home is the row's or the suite's. A tool is found
+on the search path as an absolute path, its link kept, and a missing
+one is red by name; a git-only path starts git and nothing else; the
+`rustc` stand-in answers for its toolchain. The law's readers, each on
+planted source: every way to build an environment, start a process,
+copy the caller's environment, plant a tree or ask git for a plain
+listing is found, and what the law allows is not. The rows that need
+the canon's tree (the environment's whole allow list, task files,
+`config_lines`, `tracked`, CANON, `source`, the planters, and the law
+over the tracked test files) are tests/repo/test_support.py's.
 """
 
 import ast
 import contextlib
 import os
-import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from belt import call_names, decoded
-from belt.testing.typed_pytest import fixture
+from belt import call_names
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-
-HERE = support.MISE
-
-CANON = HERE.parent
-# The suite's one discovery root (#2177).
-ROOTS = ("tests",)
 
 # The release job's step inputs, the runner's ambient, and the
 # provisioning the gate exports: each has reached, or could reach, a
@@ -147,8 +141,7 @@ def line_of(node: ast.AST) -> int:
         return node.iter.lineno
     if isinstance(node, (ast.expr, ast.stmt)):
         return node.lineno
-    msg = f"{type(node).__name__} carries no line"
-    raise TypeError(msg)
+    raise TypeError(f"{type(node).__name__} carries no line")
 
 
 def reads_whole(node: ast.AST, env: Callable[[ast.AST | None], bool]) -> bool:
@@ -192,13 +185,10 @@ STARTS = frozenset({
     "asyncio.create_subprocess_exec",
     "asyncio.create_subprocess_shell",
 })
-STARTS_BY_PREFIX = ("os.exec", "os.spawn", "os.posix_spawn")
-FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
-# What a row expects, named so each carries its element type.
-NOTHING: list[object] = []
-LINE_TWO: list[int] = [2]
-NO_NAMES: set[str] = set()
+STARTS_BY_PREFIX = ("os.exec", "os.spawn", "os.posix_spawn")
+
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def dotted(node: ast.AST) -> str | None:
@@ -496,30 +486,6 @@ class Environments:
         return out
 
 
-def source_text(path: str) -> str:
-    """Read a tracked file of the canon.
-
-    Returns:
-        The file's text.
-
-    """
-    return (CANON / path).read_text()
-
-
-def listed_test_files() -> list[str]:
-    """Name every test file in the four discovery roots.
-
-    Returns:
-        Their paths, relative to the canon.
-
-    """
-    return support.tracked(
-        CANON,
-        *(f"{r}/test_*.py" for r in ROOTS),
-        *(f"{r}/prop_*.py" for r in ROOTS),
-    )
-
-
 # What `ls-files` may carry and still be a plain listing of what a tree
 # tracks (#1618): `support.tracked`'s own question. Any other option
 # asks git something else (`--others`, `--modified`, `--stage`, ...).
@@ -565,11 +531,12 @@ PLANTERS = frozenset({
     "os.symlink",
     "os.link",
 })
+
 # The Path methods that plant: `link.symlink_to(target)`.
 PATH_PLANTERS = frozenset({"symlink_to", "hardlink_to"})
+
 # A fixture directory: what a test keeps under it is the test's own.
 FIXTURES = "testdata"
-
 
 # What names the canon's own tree in a test: `__file__`, and support's
 # paths into it.
@@ -711,11 +678,6 @@ def plants_from_tree(source: str) -> list[int]:
     return sorted(lines)
 
 
-# Excepted by name: the helper itself, and this file, which plants and
-# names the spellings it looks for.
-EXCEPTED = frozenset({"tests/support.py", "tests/test_support.py"})
-
-
 # What support.environment lets through.
 def test_planted_variables_do_not_reach_a_fixture(
     monkeypatch: pytest.MonkeyPatch, env: support.Env
@@ -725,27 +687,7 @@ def test_planted_variables_do_not_reach_a_fixture(
         monkeypatch.setenv(name, value)
     environ = env("/fixture-home")
     reached = sorted(set(PLANTED) & set(environ))
-    assert reached == NOTHING
-
-
-def test_only_the_allow_list_is_inherited(
-    monkeypatch: pytest.MonkeyPatch, env: support.Env
-) -> None:
-    """Every inherited name is INHERITED's, or one the helper sets."""
-    set_here = {
-        "HOME",
-        "ORG_CANON_DIR",
-        "GIT_EDITOR",
-        "GIT_AUTHOR_NAME",
-        "GIT_AUTHOR_EMAIL",
-        "GIT_COMMITTER_NAME",
-        "GIT_COMMITTER_EMAIL",
-    }
-    for name, value in PLANTED.items():
-        monkeypatch.setenv(name, value)
-    environ = env()
-    extra = set(environ) - set(support.INHERITED) - set_here
-    assert extra == NO_NAMES
+    assert reached == []
 
 
 def test_a_rows_override_reaches_the_fixture(
@@ -786,204 +728,6 @@ def test_an_unknown_tool_is_refused(env: support.Env) -> None:
         env(tools=("no-such-tool",))
 
 
-def test_a_task_file_runs_under_bash_and_the_writer(
-    task_run: support.TaskRunner,
-) -> None:
-    """task_run: bash and the task's file, the task's name, the writer."""
-    writer = support.CANON / "mise" / "findings.sh"
-    run = task_run("lint:dco")
-    want: dict[str, str] = {"MISE_TASK_NAME": "lint:dco", "BASH_ENV": str(writer)}
-    assert want == run.env
-    bash: str = support.tool("bash")
-    file = support.MISE / "tasks" / "lint" / "dco"
-    assert [bash, str(file)] == run.argv
-    assert writer.is_file()
-    assert file.is_file()
-
-
-def test_a_group_task_runs_its_default_file(task_run: support.TaskRunner) -> None:
-    """`ci` is also a group: its file is `ci/_default` (#2189)."""
-    assert task_run("ci").argv[-1] == str(support.MISE / "tasks" / "ci" / "_default")
-
-
-def test_edited_source_runs_from_a_file_of_its_own(
-    task_run: support.TaskRunner,
-) -> None:
-    """A row's own text is written to an executable file, never the belt's."""
-    run = task_run("lint:dco", "#!/usr/bin/env bash\ntrue\n")
-    path = Path(run.argv[-1])
-    assert path != support.MISE / "tasks" / "lint" / "dco"
-    assert path.read_text() == "#!/usr/bin/env bash\ntrue\n"
-    assert path.stat().st_mode & 0o111
-
-
-def test_config_lines_are_each_keys_whole_line(tmp_path: Path) -> None:
-    """Each key to its one line, as the file holds it."""
-    config = tmp_path / "config.toml"
-    config.write_text('[env]\nA = "é"\nB = 1\n[other]\nC = 2\n')
-    lines = support.config_lines(config, "env", "A", "B")
-    assert lines == {"A": 'A = "é"', "B": "B = 1"}
-
-
-def test_a_key_on_no_line_is_red_by_name(tmp_path: Path) -> None:
-    """A key the table does not hold on a line of its own is never planted."""
-    config = tmp_path / "config.toml"
-    config.write_text("[env]\nA = 1\n")
-    with pytest.raises(AssertionError) as raised:
-        support.config_lines(config, "env", "A", "B")
-    assert str(raised.value) == "config.toml holds 0 `B = ` lines, not one"
-
-
-def test_a_value_split_over_lines_is_the_loaders_refusal(tmp_path: Path) -> None:
-    """The first line of a split value is no document: never planted half."""
-    config = tmp_path / "config.toml"
-    config.write_text('[env]\nA = [\n  "x",\n]\n')
-    with pytest.raises(decoded.UndecodableError) as raised:
-        support.config_lines(config, "env", "A")
-    with pytest.raises(decoded.UndecodableError) as loader:
-        decoded.load_toml(b"A = [")
-    assert str(raised.value) == str(loader.value)
-
-
-def test_a_line_that_is_not_the_tables_value_is_red_by_name(tmp_path: Path) -> None:
-    """The one `A = ` line is another table's: not the value the table holds."""
-    config = tmp_path / "config.toml"
-    config.write_text('[env]\n"A" = 2\n[other]\nA = 1\n')
-    with pytest.raises(AssertionError) as raised:
-        support.config_lines(config, "env", "A")
-    assert str(raised.value) == "the `A = ` line of config.toml is not the whole value"
-
-
-class Tracked:
-    """support.tracked, in a checkout (#1618)."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Plant a repository with tracked files in and out of `vendor/`."""
-        self.make_env = env
-        self.root = tmp_path
-        for name in ("a.py", "pkg/b.py", "pkg/c.sh", "vendor/v.py", "d.py"):
-            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text("x\n")
-        self.git("init", "-q")
-        self.git("add", ".")
-
-    def git(self, *args: str) -> None:
-        """Run git in the planted repository."""
-        subprocess.run(["git", *args], cwd=self.root, env=self.make_env(), check=True)
-
-
-@fixture
-def tracked_state(tmp_path: Path, env: support.Env) -> Tracked:
-    """Give each row its own Tracked.
-
-    Returns:
-        The row's Tracked.
-
-    """
-    return Tracked(tmp_path, env=env)
-
-
-def test_a_checkout_lists_what_git_tracks(tracked_state: Tracked) -> None:
-    """The pathspecs select from the tracked files, excludes kept."""
-    specs = (":!vendor/**", "*.py", "*.sh")
-    selected: list[str] = ["a.py", "d.py", "pkg/b.py", "pkg/c.sh"]
-    assert support.tracked(tracked_state.root, *specs) == selected
-
-
-def test_an_empty_listing_is_red_by_name(tracked_state: Tracked) -> None:
-    """Files asked for and none listed is never a pass."""
-    with pytest.raises(RuntimeError) as raised:
-        support.tracked(tracked_state.root, "*.rs")
-    assert str(raised.value) == (
-        f"support.tracked: git lists no tracked file under {tracked_state.root} "
-        "for ['*.rs']"
-    )
-
-
-# Import the planted copy ahead of the suite's own tests package, the
-# belt beside it, and print what it named.
-IMPORT_COPY = (
-    "import sys; sys.path[:0] = sys.argv[1:]; from tests import support;"
-    " print(support.CANON); print(support.MISE)"
-)
-
-
-def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
-    """Import a copy of support.py planted in `tests`, wherever that sits.
-
-    The copy is imported in a process of its own, ahead of the suite's
-    own `tests` package, under the row's overrides.
-
-    Returns:
-        What the import printed: its CANON and MISE, or its error.
-
-    """
-    tests.mkdir(parents=True)
-    (tests / "__init__.py").write_text("")
-    shutil.copyfile(support.CANON / "tests" / "support.py", tests / "support.py")
-    ran = subprocess.run(
-        [sys.executable, "-I", "-c", IMPORT_COPY, str(tests.parent), str(CANON)],
-        env=env(**overrides),
-        capture_output=True,
-        text=True,
-    )
-    return ran.stdout + ran.stderr
-
-
-@pytest.mark.belt_child
-def test_canon_is_the_repository_around_it_whatever_git_dir_names(
-    tmp_path: Path, track: support.Track, env: support.Env
-) -> None:
-    """Untracked in a repository, with GIT_DIR at another: CANON is the first."""
-    repo, other = tmp_path / "repo", tmp_path / "other"
-    for tree in (repo, other):
-        tree.mkdir()
-        (tree / "README.md").write_text("A tree.\n")
-        track(tree)
-    said = imported_copy(repo / "nested" / "tests", env, GIT_DIR=str(other / ".git"))
-    top = repo.resolve()
-    assert said == f"{top}\n{top / 'mise'}\n"
-
-
-@pytest.mark.belt_child
-def test_canon_in_no_repository_is_red_by_name(
-    tmp_path: Path, env: support.Env
-) -> None:
-    """A copy in no repository names support.CANON and the directory."""
-    tests = tmp_path / "tests"
-    said = imported_copy(tests, env)
-    assert (
-        f"RuntimeError: support.CANON: {tests.resolve()} is in no git repository: "
-        in said
-    )
-
-
-def test_a_canon_file_is_read_from_the_index(
-    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On disk the file is rewritten; the index holds it as written (#2696)."""
-    canon = tmp_path / "canon"
-    canon.mkdir()
-    (canon / "a.py").write_text("written\n")
-    track(canon)
-    (canon / "a.py").write_text("rewritten\n")
-    monkeypatch.setattr(support, "CANON", canon.resolve())
-    linked = tmp_path / "plant" / "a.py"
-    linked.parent.mkdir()
-    linked.symlink_to(canon / "a.py")
-    assert [support.source(canon / "a.py"), support.source(linked)] == [
-        "written\n",
-        "written\n",
-    ]
-
-
-def test_a_file_a_row_wrote_is_read_as_written(tmp_path: Path) -> None:
-    """Outside the canon there is no index to ask: the file is the text."""
-    planted = tmp_path / "stub.py"
-    planted.write_text("planted\n")
-    assert support.source(planted) == "planted\n"
-
-
 @contextlib.contextmanager
 def on_path(path: str) -> Generator[None]:
     """Replace the suite's PATH for one block, through pytest's monkeypatch.
@@ -1016,7 +760,7 @@ class Tool:
         (self.bin / "planted-tool").chmod(0o755)
 
 
-@fixture
+@pytest.fixture
 def tool_state(tmp_path: Path) -> Tool:
     """Give each row its own Tool.
 
@@ -1105,7 +849,7 @@ class Rustc:
         self.tmp = tmp_path
 
 
-@fixture
+@pytest.fixture
 def rustc_state(tmp_path: Path) -> Rustc:
     """Give each row its own Rustc.
 
@@ -1134,145 +878,9 @@ def test_the_stand_in_prints_the_text_for_its_toolchain(
         assert support.rustc_verbose(toolchain) == done.stdout
 
 
-class Belt:
-    """support.belt and support.canon (#1714)."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Give each row a scratch directory."""
-        self.tmp = tmp_path
-
-
-@fixture
-def belt_state(tmp_path: Path) -> Belt:
-    """Give each row its own Belt.
-
-    Returns:
-        The row's Belt.
-
-    """
-    return Belt(tmp_path)
-
-
-def test_every_tracked_belt_file_is_a_link_to_it(
-    belt_state: Belt, belt: support.Belt
-) -> None:
-    """The whole belt, nothing more, each file the real one by link."""
-    belt_dir = belt(belt_state.tmp / "belt")
-    names = {n.removeprefix("mise/") for n in support.tracked(CANON, "mise/")}
-    planted = {
-        str(p.relative_to(belt_dir)) for p in belt_dir.rglob("*") if not p.is_dir()
-    }
-    assert names == planted
-    unlinked = [
-        n
-        for n in sorted(names)
-        if not (belt_dir / n).is_symlink()
-        or (belt_dir / n).resolve() != (CANON / "mise" / n).resolve()
-    ]
-    assert list[str]() == unlinked
-
-
-def test_a_stub_replaces_its_link_and_keeps_the_mode(
-    belt_state: Belt, belt: support.Belt
-) -> None:
-    """A stub is a file of its own, executable where the real one is."""
-    name = "tasks/lint/zizmor"
-    real = CANON / "mise" / name
-    mode = real.stat().st_mode & 0o7777
-    assert mode & 0o100, f"{name} is not executable in the belt"
-    belt_dir = belt(belt_state.tmp / "belt", stubs={name: "stub\n", "new.txt": "new\n"})
-    assert not (belt_dir / name).is_symlink()
-    assert (belt_dir / name).read_text() == "stub\n"
-    assert mode == (belt_dir / name).stat().st_mode & 0o7777
-    assert real.read_text() != "stub\n"
-    assert (belt_dir / "new.txt").read_text() == "new\n"
-
-
-def test_a_stub_never_writes_the_canon(belt_state: Belt, plant: support.Plant) -> None:
-    """The stub is in the planted file; the canon's file is untouched (#1869)."""
-    real = CANON / "mise" / "config.toml"
-    before = real.read_bytes()
-    dest = plant(
-        belt_state.tmp / "belt", ["mise/config.toml"], {"mise/config.toml": "stub\n"}
-    )
-    assert dest != CANON
-    assert not (dest / "mise" / "config.toml").is_symlink()
-    assert (dest / "mise" / "config.toml").read_text() == "stub\n"
-    assert before == real.read_bytes()
-
-
-def test_a_file_added_to_the_belt_appears_unasked(
-    belt_state: Belt,
-    belt: support.Belt,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A new helper, or a new sibling a script starts, needs no row change."""
-    scratch = belt_state.tmp / "canon"
-    (scratch / "mise").mkdir(parents=True)
-    (scratch / "mise" / "a.py").write_text("x\n")
-    git(scratch, "init", "-q", env=env)
-    git(scratch, "add", ".", env=env)
-    monkeypatch.setattr(support, "CANON", scratch)
-    before = belt(belt_state.tmp / "before")
-    (scratch / "mise" / "sub").mkdir()
-    (scratch / "mise" / "sub" / "b.sh").write_text("x\n")
-    git(scratch, "add", ".", env=env)
-    after = belt(belt_state.tmp / "after")
-    found: list[str] = sorted(str(p.relative_to(before)) for p in before.rglob("*.*"))
-    grown: list[str] = sorted(str(p.relative_to(after)) for p in after.rglob("*.*"))
-    once: list[str] = ["a.py"]
-    both: list[str] = ["a.py", "sub/b.sh"]
-    assert once == found
-    assert both == grown
-    assert scratch / "mise" / "sub" / "b.sh" == (after / "sub" / "b.sh").readlink()
-
-
-def test_a_canon_holds_mise_release_and_what_the_row_names(
-    belt_state: Belt, canon: support.Canon
-) -> None:
-    """`mise/` and `release/` always; anything else only when named."""
-    tree = canon(
-        belt_state.tmp / "canon",
-        "security/identity.toml",
-        stubs={"release/planted.py": "x\n"},
-    )
-    for name in (
-        "belt/findings.py",
-        "release/pgrx/build-root.sh",
-        "security/identity.toml",
-    ):
-        assert CANON / name == (tree / name).readlink()
-    assert not (tree / "slsa").exists()
-    assert not (tree / "release" / "planted.py").is_symlink()
-
-
 def git(cwd: Path, *args: str, env: support.Env) -> None:
     """Run git in a scratch canon."""
     subprocess.run(["git", *args], cwd=cwd, env=env(), check=True)
-
-
-# No test file copies the caller's environment (#1514 item 3).
-def test_no_test_file_copies_the_callers_environment() -> None:
-    """Every fixture environment is built through support.environment."""
-    offenders = [
-        f"{path}:{line}"
-        for path in listed_test_files()
-        if path not in EXCEPTED
-        for line in copies(source_text(path))
-    ]
-    assert offenders == NOTHING
-
-
-def test_no_test_builds_a_child_environment_by_hand() -> None:
-    """Every child environment starts from support.environment (#1542)."""
-    offenders = [
-        f"{path}:{line}"
-        for path in listed_test_files()
-        if path not in EXCEPTED
-        for line in Environments(source_text(path)).built_by_hand()
-    ]
-    assert offenders == NOTHING
 
 
 def test_each_way_to_build_an_environment_is_judged() -> None:
@@ -1335,7 +943,7 @@ def test_each_way_to_build_an_environment_is_judged() -> None:
         + "run(support.environment())\n",
     }
     for source in allowed.values():
-        assert Environments(source).built_by_hand() == NOTHING
+        assert Environments(source).built_by_hand() == []
 
 
 def test_every_spelling_of_a_process_start_is_judged() -> None:
@@ -1363,14 +971,14 @@ def test_every_spelling_of_a_process_start_is_judged() -> None:
         ),
     }
     for source in refused.values():
-        assert Environments(source).built_by_hand() == LINE_TWO
+        assert Environments(source).built_by_hand() == [2]
     allowed = {
         "import as": "import subprocess as sp\nsp.run(a, env=support.environment())\n",
         "posix_spawn": "import os\nos.posix_spawn(p, a, support.environment())\n",
         "a local run": "def run(a, env):\n    pass\nrun(a, env={'A': '1'})\n",
     }
     for source in allowed.values():
-        assert Environments(source).built_by_hand() == NOTHING
+        assert Environments(source).built_by_hand() == []
 
 
 def test_every_spelling_of_a_copy_is_found() -> None:
@@ -1446,18 +1054,7 @@ def test_a_single_read_is_not_a_copy() -> None:
         "set one": "import os\nos.environ['A'] = '1'\n",
     }
     for source in allowed.values():
-        assert copies(source) == NOTHING
-
-
-def test_no_test_file_plants_the_belt_or_canon_itself() -> None:
-    """Every planted belt or canon is support.belt or support.canon (#1714)."""
-    offenders = [
-        f"{path}:{line}"
-        for path in listed_test_files()
-        if path not in EXCEPTED
-        for line in plants_from_tree(source_text(path))
-    ]
-    assert list[str]() == offenders
+        assert copies(source) == []
 
 
 def test_every_spelling_of_a_plant_is_found() -> None:
@@ -1516,16 +1113,6 @@ def test_the_fixture_and_the_tests_own_files_are_allowed() -> None:
     }
     for source in allowed.values():
         assert list[int]() == plants_from_tree(source)
-
-
-def test_no_test_file_asks_git_for_a_plain_listing() -> None:
-    """Every listing of what a tree tracks goes through tracked (#1618)."""
-    offenders = [
-        f"{path}:{line}"
-        for path in listed_test_files()
-        for line in plain_listings(source_text(path))
-    ]
-    assert offenders == NOTHING
 
 
 def test_each_plain_listing_is_refused_whatever_the_root() -> None:

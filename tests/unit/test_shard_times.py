@@ -4,28 +4,24 @@ belt/shard_times.py reads every format a sharded row records: one row
 per format, each on a report its runner wrote in a real run
 (tests/testdata/SOURCE.md says how each was made). Then the merge (a
 unit measured this run replaces its stored time; an unmeasured one keeps
-it), the reports a run leaves under one directory, and the go reader,
-which copies go's output as it reads it.
+it), and the reports a run leaves under one directory. The go reader,
+which copies go's output as it reads it, is started as `measured` starts
+it, a process on a pipe: its rows are tests/repo/test_shard_times.py's.
 """
 
 import json
-import os
-import signal
-import subprocess
-import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, shard, shard_times
-from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
-RECORDED = support.CANON / "tests" / "testdata" / "shard-times"
+RECORDED = Path(__file__).resolve().parents[1] / "testdata" / "shard-times"
 
 
 def recorded(name: str) -> bytes:
@@ -290,71 +286,6 @@ def test_a_lint_report_is_named_for_its_shard(tmp_path: Path) -> None:
     got = shard_times.lint_report(str(tmp_path / "deep"), 3, 4)
     assert got == tmp_path / "deep" / "lint-3-of-4.json"
     assert got.parent.is_dir()
-
-
-# The go reader, run as `measured` starts it: a process on a pipe.
-def reader(out: Path) -> subprocess.Popen[bytes]:
-    """Start `belt shard-times go`, its input a pipe.
-
-    Returns:
-        The reader.
-
-    """
-    return subprocess.Popen(
-        [sys.executable, "-I", str(ROOT), "shard-times", "go", str(out)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        env=support.environment(),
-    )
-
-
-@pytest.mark.belt_child
-def test_the_reader_copies_gos_output_and_times_each_package(tmp_path: Path) -> None:
-    """Its output is go's, byte for byte; its file names every summary line."""
-    output = recorded("go-1.27.4-test.txt") + b"--- FAIL: TestC\nFAIL\tex/c\t1.250s\n"
-    out = tmp_path / "times.json"
-    with reader(out) as proc:
-        copied, _ = proc.communicate(output)
-    assert copied == output
-    assert decoded.load_json(out.read_bytes()) == {
-        "ex/a": None,
-        "ex/b": 0.552,
-        "ex/c": 1.25,
-    }
-
-
-@pytest.mark.belt_child
-def test_the_reader_passes_a_partial_line_on_at_once(tmp_path: Path) -> None:
-    """A chunk is written on as it arrives, not held for its newline."""
-    with reader(tmp_path / "times.json") as proc:
-        assert proc.stdin is not None
-        assert proc.stdout is not None
-        proc.stdin.write(b"=== RUN   TestA")
-        proc.stdin.flush()
-        assert os.read(proc.stdout.fileno(), 64) == b"=== RUN   TestA"
-        proc.stdin.close()
-        assert proc.wait() == 0
-
-
-@pytest.mark.belt_child
-@pytest.mark.parametrize(
-    "number", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT]
-)
-def test_the_reader_leaves_a_signal_to_go(number: int, tmp_path: Path) -> None:
-    """Signalled, it reads on to the end of go's output."""
-    out = tmp_path / "times.json"
-    with reader(out) as proc:
-        assert proc.stdin is not None
-        assert proc.stdout is not None
-        proc.stdin.write(b"ok  \tex/a\t0.100s\n")
-        proc.stdin.flush()
-        assert proc.stdout.readline() == b"ok  \tex/a\t0.100s\n"
-        proc.send_signal(number)
-        proc.stdin.write(b"ok  \tex/b\t0.200s\n")
-        proc.stdin.close()
-        assert proc.stdout.read() == b"ok  \tex/b\t0.200s\n"
-        assert proc.wait() == 0
-    assert decoded.load_json(out.read_bytes()) == {"ex/a": 0.1, "ex/b": 0.2}
 
 
 def test_usage(capfd: pytest.CaptureFixture[str]) -> None:

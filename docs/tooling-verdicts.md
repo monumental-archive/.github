@@ -1245,7 +1245,7 @@ sites are a form a reviewer could choose; the twelve
 `suspicious-*-import` rules are audit prompts like `S404`, with no
 site in the tree that meets one; `compare-to-empty-string` keeps the
 scope of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10).
-`tests/test_ruff_config.py` plants an autouse fixture, red by name.
+`tests/unit/test_ruff_config.py` plants an autouse fixture, red by name.
 Ruff is pre-1.0 and its **minor versions may change lint results
 deliberately** (rules promoted to stable, behaviour changed).
 
@@ -1297,7 +1297,7 @@ The settings below are not preferences:
   a comment left behind is itself red (`unused-noqa`), so there is
   no state between "rules on" and "comments gone". The shell rules
   stay on — `shell=True` (`S602`, `S604`, `S605`) is a finding code
-  can pass — and `tests/test_ruff_config.py` plants a red row for
+  can pass — and `tests/unit/test_ruff_config.py` plants a red row for
   `S602` by rule name, and a clean row for each rule the config
   turns off: a helper passing a constant and a given path, an
   `os.execve`, and a tool started by its bare name (`S607`, below).
@@ -1356,7 +1356,7 @@ The settings below are not preferences:
   `== None`, long lines) were fixed in the code. The ignore joins
   `S101` in `[lint.per-file-ignores]` for `test_*.py` and
   `prop_*.py`, and the rule stays on for every other file;
-  `tests/test_ruff_config.py` plants a clean row in a test file and
+  `tests/unit/test_ruff_config.py` plants a clean row in a test file and
   a red row, by rule name, in any other. It is a preview rule, named.
 
 - **`PLR2004` is off for test and property files** (#2706, the
@@ -1421,7 +1421,7 @@ The settings below are not preferences:
   `DOC201`. The setting covers every `DOC` rule and has no per-rule
   form; a docstring of more than one line still owes `Returns:` and
   `Raises:`. `DOC201` stays on: most of its sections are
-  documentation. `tests/test_ruff_config.py` plants a clean row for
+  documentation. `tests/unit/test_ruff_config.py` plants a clean row for
   a one-line docstring and a red row, by rule name, for each of
   `docstring-missing-returns` and `docstring-missing-exception`.
 
@@ -1442,7 +1442,7 @@ The settings below are not preferences:
   gave 826 `TRY003`, 567 `EM102`, 284 `EM101` and 13 `EM103`. The
   code is not rewritten here: every `msg =` still passes, and
   #2706's slices take up the freed form in the files they hold. No
-  rule keeps `msg =` out. `tests/test_ruff_config.py` plants a raise
+  rule keeps `msg =` out. `tests/unit/test_ruff_config.py` plants a raise
   with a literal and one with an f-string, clean. With these four the
   enabled set fell from 931 coded rules to 927, the difference these
   four and nothing else.
@@ -2641,7 +2641,7 @@ branch figure either (gobco's condition figure, below, answers that
 half since #1546). The leg
 (`belt mutants-go`, `belt/mutants_go.py`) runs on the
 Monday cron, never in `ci` and never on a pull request, because the run
-repeats the suite once per mutant; `tests/test_task_contract.py` holds
+repeats the suite once per mutant; `tests/repo/test_task_contract.py` holds
 `ci` to reaching no audit task.
 
 *Three candidates, measured on stele* (`9a4923d`, Go 1.27.4, the real

@@ -12,12 +12,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CONFIG = support.MISE / "pytest.toml"
+CONFIG = MISE / "pytest.toml"
 # pytest's exit statuses (pytest.ExitCode).
 FAILED, INTERRUPTED, USAGE, NO_TESTS = 1, 2, 4, 5
 

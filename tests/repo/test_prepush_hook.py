@@ -32,7 +32,6 @@ from pathlib import Path
 
 import pytest
 
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 LEFTHOOK = support.optional_tool("lefthook")
@@ -217,7 +216,7 @@ class PrePushGate:
         assert self.marker.read_text() == GATE_RAN, output
 
 
-@fixture
+@pytest.fixture
 def pre_push_gate(
     tmp_path: Path, canon: support.Canon, env: support.Env
 ) -> PrePushGate:

@@ -25,8 +25,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from belt import decoded, typed_std
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 # A lower bound that keeps the law from passing vacuously.
@@ -176,8 +177,7 @@ def findings(configs: dict[str, bytes], tracked: set[str]) -> list[str]:
 # The law: every belt task body starts belt Python the launcher's way.
 def test_every_belt_task_starts_its_helpers_under_org_python() -> None:
     """The tree: no belt task starts a tracked helper any other way."""
-    none: list[str] = []
-    assert none == findings({"mise/config.toml": BELT.read_bytes()}, tracked_helpers())
+    assert findings({"mise/config.toml": BELT.read_bytes()}, tracked_helpers()) == []
 
 
 def test_the_scan_reaches_the_helper_starts() -> None:
@@ -199,7 +199,7 @@ def test_a_python3_start_is_named() -> None:
         'plan=$(python3 -I "${ORG_CANON_DIR:?}" msrv-plan \\\n  --x y)\n'
         "'''\n"
     )
-    want: list[str] = [
+    want = [
         (
             "mise/config.toml lint:x: starts belt gate-surface with the"
             f" repository's python3; run it as {LAUNCHER} gate-surface (#1582)"
@@ -222,7 +222,7 @@ def test_a_start_through_a_variable_is_named() -> None:
         'variants=$(python3 "${helper}" deny.toml)\n'
         "'''\n"
     )
-    want: list[str] = [
+    want = [
         (
             "mise/config.toml lint:deny: starts belt deny-skips with the"
             f" repository's python3; run it as {LAUNCHER} deny-skips (#1582)"
@@ -237,7 +237,7 @@ def test_a_start_by_first_line_is_named() -> None:
         '[tasks."lint:y"]\n'
         "run = ['git ls-files | \"${ORG_BELT_DIR}/testing_adoption.py\"']\n"
     )
-    want: list[str] = [
+    want = [
         (
             "mise/config.toml lint:y: starts belt testing-adoption by its own"
             f" first line; run it as {LAUNCHER} testing-adoption (#1582)"
@@ -256,7 +256,7 @@ def test_a_file_or_a_launcher_without_isolation_is_named() -> None:
         f'{GUARDED} "${{ORG_CANON_DIR:?}}" msrv-plan\n'
         "'''\n"
     )
-    want: list[str] = [
+    want = [
         (
             "mise/config.toml lint:w: starts belt gate-surface as a file;"
             f" run it as {LAUNCHER} gate-surface (#1582)"
@@ -279,9 +279,11 @@ def test_the_launcher_inline_code_and_arguments_pass() -> None:
         '# python3 -I "${ORG_CANON_DIR:?}" registry\n'
         "'''\n"
     )
-    none: list[str] = []
-    assert none == findings(
-        {"mise/config.toml": text.encode()}, {"gate_surface.py", "registry.py"}
+    assert (
+        findings(
+            {"mise/config.toml": text.encode()}, {"gate_surface.py", "registry.py"}
+        )
+        == []
     )
 
 
@@ -360,7 +362,7 @@ class AScratchRepositoryPinningItsOwnPython:
         )
 
 
-@fixture
+@pytest.fixture
 def a_scratch_repository_pinning_its_own_python(
     tmp_path: Path, env: support.Env
 ) -> AScratchRepositoryPinningItsOwnPython:

@@ -6,7 +6,7 @@ order the selections are named; an empty tree prints nothing and
 passes; a tree git cannot read is a finding naming the selection; an
 unknown selection is a usage error (#1448, #2007). Which files the
 action selection takes (by file name, at any depth, outside vendor/,
-tracked only) is tests/test_action_lints.py's
+tracked only) is tests/unit/test_action_lints.py's
 `test_action_definitions_at_any_depth_and_nothing_else`; which files
 each other kind takes, and leaves, is `test_each_kind_selects_its_own`
 here (#2295).
@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import selections, tracked
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -39,7 +38,7 @@ FILES = {
 }
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> None:
     """Run every row as a task does, with no `GIT_*` variable."""
     as_task(TASK)
@@ -60,7 +59,7 @@ def plant(tree: Path, files: dict[str, str], track: support.Track) -> None:
     track(tree)
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> Path:

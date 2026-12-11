@@ -26,6 +26,8 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import (
     clippy_ladder,
     gate_surface,
@@ -36,13 +38,11 @@ from belt import (
     pgrx_postgres,
     rust_lint,
 )
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    import pytest
 
 BELT = support.MISE
 
@@ -254,7 +254,7 @@ HELPERS: dict[str, Callable[[], int]] = {
 }
 
 
-@fixture
+@pytest.fixture
 def two_extensions(
     tmp_path: Path, belt: support.Belt, env: support.Env
 ) -> TwoExtensions:

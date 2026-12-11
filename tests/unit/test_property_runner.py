@@ -21,7 +21,6 @@ import pytest
 
 from belt import decoded, pytest_run, shard
 from belt.testing import property_runner
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -70,7 +69,7 @@ class Pytest:
         return status
 
 
-@fixture
+@pytest.fixture
 def labelled(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     """Ready `run` with a stand-in pytest, restoring what a run sets.
 
@@ -360,7 +359,7 @@ class Ran:
         return 0
 
 
-@fixture
+@pytest.fixture
 def ran(monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]) -> Ran:
     """Put a stand-in run under `main`, naming the gate's task.
 

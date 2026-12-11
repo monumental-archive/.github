@@ -24,7 +24,6 @@ from belt import (
     pgrx_postgres,
     rust_task,
 )
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The words a planted refusal carries (#2675).
@@ -35,9 +34,6 @@ PLANTED = "planted refusal"
 FAILED = 3
 FAILED_AT_MAJOR = 7
 
-ALL: list[str] = ["--all-features"]
-PREPARED: list[str] = ["prepare 17"]
-NOTHING: list[str] = []
 
 MISE_STUB = r"""#!/usr/bin/env bash
 printf 'mise %s\n' "$*" >> "${PLANT_DIR}/log"
@@ -169,7 +165,7 @@ class Planted:
         return (self.tmp / "log").read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> Planted:
@@ -185,12 +181,11 @@ def planted(
 @pytest.mark.usefixtures("planted")
 def test_features_are_clippy_features_else_all() -> None:
     """CLIPPY_FEATURES split into words; --all-features unset or empty."""
-    assert rust_task.features() == ALL
+    assert rust_task.features() == ["--all-features"]
     os.environ["CLIPPY_FEATURES"] = ""
-    assert rust_task.features() == ALL
+    assert rust_task.features() == ["--all-features"]
     os.environ["CLIPPY_FEATURES"] = "--features  a,b\t--locked"
-    words: list[str] = ["--features", "a,b", "--locked"]
-    assert words == rust_task.features()
+    assert rust_task.features() == ["--features", "a,b", "--locked"]
 
 
 @pytest.mark.usefixtures("planted")
@@ -212,16 +207,14 @@ def test_installed_components_are_rustups_listing(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One per line, rustup's stderr dropped; none when it fails or is absent."""
-    want: list[str] = ["clippy-host", "rustfmt-host"]
-    assert want == rust_task.installed_components()
-    nightly: list[str] = ["miri-host"]
-    assert nightly == rust_task.installed_components("nightly")
+    assert rust_task.installed_components() == ["clippy-host", "rustfmt-host"]
+    assert rust_task.installed_components("nightly") == ["miri-host"]
     assert capfd.readouterr() == ("", "")
     os.environ["PLANT_RUSTUP_STATUS"] = "1"
-    assert rust_task.installed_components() == NOTHING
+    assert rust_task.installed_components() == []
     (planted.tmp / "bin" / "rustup").unlink()
     os.environ["PATH"] = str(planted.tmp / "bin")
-    assert rust_task.installed_components() == NOTHING
+    assert rust_task.installed_components() == []
 
 
 @pytest.mark.usefixtures("planted")
@@ -338,7 +331,7 @@ def test_a_failed_prepare_registers_nothing(planted: Planted) -> None:
     """A refused check is 1, no correction, and no Postgres looked at."""
     os.environ["PLANT_PREPARE_STATUS"] = "4"
     assert rust_task.register([17]) == (1, {})
-    assert planted.logged() == PREPARED
+    assert planted.logged() == ["prepare 17"]
 
 
 @pytest.mark.usefixtures("planted")

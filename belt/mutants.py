@@ -2,7 +2,7 @@
 
 One leg per language, named in LEGS by its command module,
 `belt mutants-<language>`, whose `main` is called in process. A
-language is one added entry; tests/test_task_contract.py holds LEGS to
+language is one added entry; tests/repo/test_task_contract.py holds LEGS to
 the legs the belt delivers.
 
 EVERY LEG RUNS, THEN THE RED ONES ARE NAMED: one language's survivors
