@@ -50,13 +50,13 @@ def test_a_file_under_a_testing_package_is_the_venvs() -> None:
         "belt/__init__.py",
         "belt/launcher.py",
         "belt/testing/__init__.py",
-        "belt/testing/typed_pytest.py",
+        "belt/testing/property_runner.py",
         "belt/testing/deeper/runner.py",
     ]
     assert split(files) == (
         [
             "belt/testing/__init__.py",
-            "belt/testing/typed_pytest.py",
+            "belt/testing/property_runner.py",
             "belt/testing/deeper/runner.py",
         ],
         ["belt/__init__.py", "belt/launcher.py"],
