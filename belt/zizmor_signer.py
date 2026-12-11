@@ -28,10 +28,13 @@ reference is kept, so a change in zizmor's output reds rather than
 hides.
 
 Usage:
-  belt zizmor-signer --signer-workflow <ref> [<zizmor's arguments>...]
+  belt zizmor-signer [<zizmor's arguments>...]
 
-runs `zizmor --format=json <arguments>` once (#1955), its stderr passed
-through unchanged, and decodes the finding array it writes to stdout.
+reads the tracked workflows (belt/selections.py), and with none says
+it skipped; reads the signer's workflow from the canon's identity
+(`signer-workflow`, belt/identity.py); and runs `zizmor --format=json
+<arguments> <workflows>` once (#1955), its stderr passed through
+unchanged, and decodes the finding array it writes to stdout.
 Every finding zizmor did not ignore is read whole, the signer's too,
 before any is judged: a finding not of zizmor's shape is refused, so
 it can neither be dropped nor recorded. Each finding that remains
@@ -74,8 +77,9 @@ import sys
 from collections import Counter
 from dataclasses import dataclass
 
-from belt import decoded, findings
+from belt import decoded, findings, identity, selections
 from belt.decoded import UndecodableError
+from belt.skipped import skipped
 from belt.typed_std import required
 
 EXIT_REFUSED = 1
@@ -138,13 +142,14 @@ def signer_repository(workflow: str) -> str:
         The repository the path begins with, lowercased.
 
     Raises:
-        ValueError: the declaration names no owner and repository.
+        findings.RefusedError: the declaration names no owner and repository.
 
     """
     repo = repository(workflow)
     if repo is None:
-        msg = f"signer-workflow {workflow!r} names no owner/repository"
-        raise ValueError(msg)
+        raise findings.RefusedError(
+            f"signer-workflow {workflow!r} names no owner/repository"
+        )
     return repo
 
 
@@ -263,13 +268,11 @@ def finding(item: object, where: str) -> Finding | None:
     severity = decoded.as_str(judged.get("severity"), f"{where}: severity")
     listed = decoded.as_array(found.get("locations"), f"{where}: locations")
     if not listed:
-        msg = f"{where}: locations is empty"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where}: locations is empty")
     places = tuple(place(p, f"{where}: locations[{at}]") for at, p in enumerate(listed))
     primary = next((p for p in places if p.kind == "Primary"), None)
     if primary is None:
-        msg = f"{where}: no location is Primary"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where}: no location is Primary")
     return Finding(ident, desc, severity, places, primary)
 
 
@@ -308,29 +311,25 @@ def run_zizmor(args: list[str]) -> Ran:
     return Ran(ran.returncode, ran.stdout, ran.stderr)
 
 
-class Args(argparse.Namespace):
-    """The arguments, typed as the parser declares them."""
-
-    signer_workflow: str
-
-
 def judge(task: str, ran: Ran, signer: str) -> int:
     """Drop the signer's findings, record the rest.
 
     Returns:
         0 when nothing remains, zizmor's status when findings do, and
-        EXIT_REFUSED when the report is not one read here, or findings
-        remain under a status that names none.
+        EXIT_REFUSED when findings remain under a status that names none.
+
+    Raises:
+        findings.RefusedError: the report is not one read here, with
+            zizmor's status in its words.
 
     """
     try:
         found = read(ran.stdout)
     except UndecodableError as err:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"zizmor exited {ran.status}: the output is not zizmor's report: {err}",
-        )
-        return EXIT_REFUSED
+            status=EXIT_REFUSED,
+        ) from err
     dropped: Counter[str] = Counter()
     remain: list[Finding] = []
     for each in found:
@@ -356,55 +355,55 @@ def judge(task: str, ran: Ran, signer: str) -> int:
     return ran.status if ran.status in FINDINGS else EXIT_REFUSED
 
 
-def main(argv: list[str]) -> int:
+def audited(signer: str, args: list[str]) -> int:
     """Run zizmor online, drop the signer's findings, record the rest.
 
     Returns:
-        zizmor's status; 0 when nothing remains; EXIT_REFUSED on a blind
-        run or a refusal.
+        zizmor's status; 0 when nothing remains; EXIT_REFUSED when
+        findings remain under a status that names none.
+
+    Raises:
+        findings.RefusedError: a blind run (no GH_TOKEN, or zizmor
+            degraded to offline), no zizmor, or a report not read here.
+
+    """
+    if not os.environ.get("GH_TOKEN"):
+        raise findings.RefusedError(
+            "GH_TOKEN is unset — the offline run skips every",
+            ["API-backed audit this task exists for; refusing to pass blind"],
+        )
+    try:
+        ran = run_zizmor(args)
+    except FileNotFoundError as err:
+        raise findings.RefusedError("zizmor is not on PATH") from err
+    sys.stderr.write(ran.stderr.decode(errors="replace"))
+    sys.stderr.flush()
+    if OFFLINE in ran.stderr:
+        raise findings.RefusedError(
+            "zizmor degraded to offline despite GH_TOKEN —",
+            ["the online audits did not run; a green result would be blind"],
+        )
+    if ran.status != 0 and ran.status not in FINDINGS:
+        return ran.status
+    return judge(findings.task_name(), ran, signer)
+
+
+def main(argv: list[str]) -> int:
+    """Audit the tracked workflows online, the signer's pins exempt.
+
+    Returns:
+        What `audited` returns; 0 when there is no workflow. A signer
+        declaration naming no repository is refused where it is read.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt zizmor-signer",
         description="Drop zizmor's findings on the org signer's pins, record the rest",
     )
-    parser.add_argument(
-        "--signer-workflow",
-        required=True,
-        help="the signer's workflow ref, from security/identity.toml",
-    )
     # Every argument the parser does not name is zizmor's, in order.
-    args, rest = parser.parse_known_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
-    task = findings.task_name()
-    try:
-        signer = signer_repository(args.signer_workflow)
-    except ValueError as err:
-        findings.finding("", str(err))
-        return EXIT_REFUSED
-    if not os.environ.get("GH_TOKEN"):
-        findings.finding(
-            "",
-            "GH_TOKEN is unset — the offline run skips every",
-            ["API-backed audit this task exists for; refusing to pass blind"],
-        )
-        return EXIT_REFUSED
-    try:
-        ran = run_zizmor(rest)
-    except FileNotFoundError:
-        findings.finding("", "zizmor is not on PATH")
-        return EXIT_REFUSED
-    sys.stderr.write(ran.stderr.decode(errors="replace"))
-    sys.stderr.flush()
-    if OFFLINE in ran.stderr:
-        findings.finding(
-            "",
-            "zizmor degraded to offline despite GH_TOKEN —",
-            ["the online audits did not run; a green result would be blind"],
-        )
-        return EXIT_REFUSED
-    if ran.status != 0 and ran.status not in FINDINGS:
-        return ran.status
-    return judge(task, ran, signer)
+    _, rest = parser.parse_known_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
+    signer = signer_repository(identity.field("signer-workflow"))
+    return audited(signer, [*rest, *workflows])

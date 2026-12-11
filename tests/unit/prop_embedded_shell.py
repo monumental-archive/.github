@@ -35,12 +35,11 @@ the ordinary suite (`mise run test`) never imports this file.
 
 from typing import TYPE_CHECKING
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import embedded_shell as es
 from belt import workflow_yaml
-from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     from collections.abc import Callable

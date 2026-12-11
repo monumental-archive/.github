@@ -907,8 +907,9 @@ and differ only by the audits that need the API.
 honours `# zizmor: ignore[<audit>]` without checking that it ignores
 anything: measured on 1.33.1, a step writing no environment file
 passed with `# zizmor: ignore[github-env]` and no word about it. So
-`lint:zizmor` runs `belt zizmor-ignores` after zizmor, over the same
-files: zizmor again with `--no-ignores --format=json`, and each audit a
+`lint:zizmor` is `belt zizmor-ignores` (#2706): after zizmor's own run
+it runs zizmor again over the same files, with `--no-ignores
+--format=json`, and each audit a
 comment names with no finding of that audit spanning the comment's line
 is a finding (`belt/zizmor_ignores.py`). A zizmor configuration file is
 refused by name, since an ignore there has no line to be checked

@@ -8,11 +8,16 @@ carries `# zizmor: ignore[github-env]` passes with no word about it. So
 when an ignore's reason goes, the comment stays and hides the next real
 finding of that audit on that line.
 
-`lint:zizmor` runs this after zizmor itself, over the same files:
+`lint:zizmor` is this command:
 
-    belt zizmor-ignores FILE...
+    belt zizmor-ignores
 
-It reads each file for `# zizmor: ignore[a,b]` comments, matched as
+It reads the action files (belt/selections.py), and with none says it
+skipped. It runs zizmor itself over them first, `--offline
+--persona=auditor`, its output passed through, in as many invocations
+as the argument limit needs (belt/tool_run.py); a status zizmor ends
+with that is not 0 is the command's, and the ignores are not judged.
+Then it reads each file for `# zizmor: ignore[a,b]` comments, matched as
 zizmor matches them (its pattern, its comma list), runs zizmor once
 more over the same files with every ignore switched off and JSON out,
 and reports each audit a comment names that has no finding of that
@@ -27,7 +32,8 @@ against, and the canon delivers none, so a tracked one is refused by
 name: every name zizmor discovers one by (`zizmor.yml`, `zizmor.yaml`,
 and both under `.github/`, measured from the 1.33.1 binary).
 
-Exit 0 clean; 1 on any finding; 2 when zizmor is not on PATH.
+Exit 0 clean; 1 on any finding; zizmor's own status when its run is
+red; 2 when zizmor is not on PATH, before either run.
 """
 
 from __future__ import annotations
@@ -38,7 +44,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, selections, tool_run, typed_std
+from belt.skipped import skipped
 from belt.tracked import has
 
 EXIT_RED = 1
@@ -47,6 +54,9 @@ EXIT_ERROR = 2
 # on each line: the comment may close a line of YAML.
 IGNORE = re.compile(r"# zizmor: ignore\[(.+)\](?:\s+.*)?$")
 CONFIGS = (".github/zizmor.yml", ".github/zizmor.yaml", "zizmor.yml", "zizmor.yaml")
+# The lint's own run: the tool's maximum that reads only the files.
+LINT = ("zizmor", "--offline", "--persona=auditor")
+# The run that reads the findings, every ignore off.
 COMMAND = (
     "--offline",
     "--persona=auditor",
@@ -57,12 +67,6 @@ COMMAND = (
 
 # (path, 0-based row) -> the audits with a finding spanning that row.
 Spans = dict[tuple[str, int], set[str]]
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    files: list[str]
 
 
 def ignores(text: str) -> list[tuple[int, str]]:
@@ -140,42 +144,53 @@ def configs() -> list[str]:
     return [name for name in CONFIGS if has(name)]
 
 
-def report(files: list[str]) -> Spans | None:
+def report(files: list[str]) -> Spans:
     """Run zizmor over the files with every ignore switched off.
 
     Returns:
-        Its findings indexed by the rows they span, or None after a
-        finding saying why what it printed is no report.
+        Its findings indexed by the rows they span.
+
+    Raises:
+        findings.RefusedError: what it printed is no report; the
+            refusal carries zizmor's status and its stderr.
 
     """
     done = subprocess.run(["zizmor", *COMMAND, *files], capture_output=True)
     try:
         return spans(decoded.load_json(done.stdout))
     except decoded.UndecodableError as refused:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"zizmor printed no report (exit {done.returncode}): {refused}",
             done.stderr.decode().splitlines(),
-        )
-        return None
+            status=EXIT_RED,
+        ) from refused
 
 
 def main(argv: list[str]) -> int:
-    """Report every zizmor ignore that suppresses nothing.
+    """Run zizmor, then report every ignore that suppresses nothing.
 
     Returns:
-        0 clean, EXIT_RED on any finding, EXIT_ERROR with no zizmor.
+        0 clean, or no action file; EXIT_RED on any finding; zizmor's
+        status when its run is red.
+
+    Raises:
+        findings.RefusedError: zizmor is not on PATH (EXIT_ERROR), or
+            printed no report.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt zizmor-ignores",
-        description="Report every zizmor ignore that suppresses nothing",
+        description="Run zizmor, then report every ignore that suppresses nothing",
     )
-    parser.add_argument("files", nargs="+", metavar="FILE")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
+    files = selections.selected("actions")
+    if not files:
+        return skipped("no workflows or actions")
+    if shutil.which("zizmor") is None:
+        raise findings.RefusedError("zizmor is not on PATH", status=EXIT_ERROR)
+    linted = tool_run.over(list(LINT), files)
+    if linted:
+        return linted
     refused = configs()
     for name in refused:
         findings.finding(
@@ -183,13 +198,7 @@ def main(argv: list[str]) -> int:
             "a zizmor configuration file — an ignore there has no line to be"
             " checked against; write `# zizmor: ignore[<audit>]` on the line",
         )
-    if shutil.which("zizmor") is None:
-        findings.finding("", "zizmor is not on PATH")
-        return EXIT_ERROR
-    covered = report(args.files)
-    if covered is None:
-        return EXIT_RED
-    unused = dead(args.files, covered)
+    unused = dead(files, report(files))
     for name, line, audit in unused:
         findings.finding(
             f"{name}:{line}",

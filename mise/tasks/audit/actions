@@ -1,9 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" selections workflows
-[[ -n ${files[0]+set} ]] || {
-  echo "audit:actions: no workflows, skipped"
-  exit 0
-}
-signer_wf=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" identity signer-workflow)
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" zizmor-signer --signer-workflow "${signer_wf}" --persona=auditor "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" zizmor-signer --persona=auditor
