@@ -1,8 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_tracked_read files ':!vendor/**' "*.yml" "*.yaml"
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:yaml: no hand-written YAML tracked, skipped"
-  exit 0
-}
-printf '%s\0' "${files[@]}" | xargs -0 yamllint -c "${ORG_BELT_DIR:?}/yamllint.yaml" --strict
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" yaml-lint

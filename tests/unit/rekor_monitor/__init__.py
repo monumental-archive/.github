@@ -1,1 +1,1 @@
-"""The Rekor monitor helpers' tests (#1250)."""
+"""Unit rows of the Rekor monitor helpers (#1250, #2706)."""

@@ -10,7 +10,7 @@ with the file name as a string literal:
 belt/python_runs.py reads that literal as the run, and nothing else:
 a script named in a message, a table or the helper's own usage line
 runs nothing. So the gate's tool table (tests/repo/test_gate_tools.py) and
-the release job installs (tests/release/test_job_installs.py) see exactly
+the release job installs (tests/repo/release/test_job_installs.py) see exactly
 the scripts a helper runs, and charge their calls.
 
 Stdlib only; every belt module, the release helpers included, reaches

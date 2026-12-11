@@ -161,3 +161,54 @@ def test_a_tool_that_cannot_run_is_xargs_126(
     tool.chmod(0o644)
     assert tool_run.over([str(tool)], ["a.sql"]) == 126
     assert capfd.readouterr() == ("", f"xargs: {tool}: Permission denied\n")
+
+
+def test_a_single_start_is_the_tool_s_own_status_and_output(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`run` starts it once: its words through, its status returned."""
+    command = [support.tool("sh"), "-c", "echo said; exit 3"]
+    assert tool_run.run(command) == 3
+    assert capfd.readouterr() == ("said\n", "")
+
+
+def test_a_single_start_a_signal_ends_is_128_and_its_number() -> None:
+    """As the shell reads it: SIGTERM's 15 is 143."""
+    assert tool_run.run([support.tool("sh"), "-c", "kill -TERM $$"]) == 143
+
+
+def test_a_single_start_not_on_path_is_the_task_s_127(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One line, named by the task that started it, and 127; no traceback."""
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:trivy")
+    tool = str(tmp_path / "no-such-tool")
+    assert tool_run.run([tool, "fs"]) == 127
+    assert capfd.readouterr() == (
+        "",
+        f"lint:trivy: {tool}: No such file or directory\n",
+    )
+
+
+def test_a_single_start_that_cannot_run_is_126_named_by_its_starter(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Not executable: the starter named, its line, and 126."""
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o644)
+    assert tool_run.run([str(tool)], starter="belt") == 126
+    assert capfd.readouterr() == ("", f"belt: {tool}: Permission denied\n")
+
+
+def test_a_tool_s_own_127_does_not_stop_the_invocations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a tool that cannot start ends the run; its own 127 is a status."""
+    monkeypatch.setattr(tool_run, "capacity", lambda _env: 0)
+    record = tmp_path / "record"
+    command = [support.tool("sh"), "-c", f'echo "$1" >> {record}; exit 127', "t"]
+    assert tool_run.over(command, ["a", "b", "c"]) == 127
+    assert record.read_text() == "a\nb\nc\n"
