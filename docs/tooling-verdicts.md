@@ -1753,7 +1753,7 @@ biome lint --write src    # the rule at its default, on the .js form
 ```
 
 with the 2026-11-26 flags file, which did not yet name the flag.
-`tests/test_import_extensions.py` keeps the fixture in the suite: the
+`tests/repo/test_import_extensions.py` keeps the fixture in the suite: the
 `.ts` form clean in `lint:biome` and `lint:types`, the `.js` form red
 in `lint:biome` naming the rule.
 
@@ -2553,7 +2553,7 @@ Proven by running 2.4.1:
   is imported by it. A file reaching a sibling root names
   it from its own `__file__` with a `sys.path` entry, which holds under
   every runner and inside mutmut's copy; a law row in
-  `tests/test_helper_imports.py` refuses a load by path. mypy follows
+  `tests/repo/test_helper_imports.py` refuses a load by path. mypy follows
   neither a script's own directory nor that entry, so
   `belt/python_types.py` passes the roots as `MYPYPATH`, derived from
   the tracked files by `belt/python_roots.py` and never listed in the
@@ -2679,7 +2679,7 @@ rewrites the working tree in place, one mutant at a time — a job killed
 mid-run leaves a mutated file behind.
 
 *What the leg does for gomu, each measured from its v0.3.0 source and
-held by a stub row* (`tests/test_mutants_go.py`; no row runs gomu):
+held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
 
 - **Adoption is a tracked root `.gomuignore` with no pattern.** gomu
   has no config file; `.gomuignore` is the one file it reads. A pattern

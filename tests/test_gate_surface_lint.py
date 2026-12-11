@@ -1,7 +1,7 @@
 """Table tests for `lint:gate-surface`'s body: belt/gate_surface_lint.py (#2191).
 
 The check itself is belt/gate_surface.py's, tabled in
-tests/test_gate_surface.py; these rows hold the body that feeds it
+tests/unit/test_gate_surface.py; these rows hold the body that feeds it
 after the task file's two skips: its missing-cargo red, the hand-off of cargo's account
 and the stub, and the count. Each row plants a git
 tree and a `cargo` on PATH that prints a planted metadata document,

@@ -7,7 +7,7 @@ decides is here, so a test calls it in process.
 `<command>` is a module's name with dashes for underscores
 (`testing-adoption` is `belt.testing_adoption`), looked up in the belt's
 packages in the order PACKAGES names them; a name is one module's in
-the whole package (tests/test_launcher.py holds them to that). The
+the whole package (tests/unit/test_launcher.py holds them to that). The
 module's `main(argv)` is called with the arguments after the command,
 and its status is the process's, but for one rule: a `main` that
 returns 0 after a finding was written during the call ends 1, so a
