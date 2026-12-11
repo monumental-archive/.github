@@ -64,14 +64,6 @@ PGRX_ARCHES = (("amd64", "ubuntu-24.04"), ("arm64", "ubuntu-24.04-arm"))
 MAPPING_NAME = "docker/pgrx-base-images.toml"
 
 
-class RefusalError(Exception):
-    """A request this derivation will not plan; the message is the remedy."""
-
-
-class BareRefusalError(RefusalError):
-    """A refusal printed bare, as base-attest's heredoc printed it."""
-
-
 def split(request: str) -> list[str]:
     """Split a request the way `IFS=',' read -ra` split it, spaces removed.
 
@@ -109,24 +101,26 @@ def targets(cls: str, request: str) -> tuple[list[str], list[str]]:
         The output lines and the notice lines.
 
     Raises:
-        RefusalError: nothing requested, an unknown target, a duplicate.
+        findings.RefusedError: nothing requested, an unknown target, a duplicate.
 
     """
     runners, hint = TARGETS[cls]
     requested = split(request)
     if not requested:
-        msg = "no targets requested — a release that builds nothing is not a release"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            "no targets requested — a release that builds nothing is not a release",
+            annotate=True,
+        )
     include: list[dict[str, str]] = []
     for target in requested:
         if target not in runners:
-            msg = f"unknown target {target}; {hint}"
-            raise RefusalError(msg)
+            raise findings.RefusedError(
+                f"unknown target {target}; {hint}", annotate=True
+            )
         include.append({"target": target, "runner": runners[target]})
     planned = [cell["target"] for cell in include]
     if len(planned) != len(set(planned)):
-        msg = "duplicate target requested"
-        raise RefusalError(msg)
+        raise findings.RefusedError("duplicate target requested", annotate=True)
     outputs = [
         f"matrix={compact({'include': include})}",
         f"expected={compact(planned)}",
@@ -152,18 +146,20 @@ def role_table(doc: dict[str, object], role: str) -> dict[str, str]:
         Each major's reference; none where the file has no such table.
 
     Raises:
-        RefusalError: the role is not a table, or a reference is not a string.
+        findings.RefusedError: the role is not a table, or a reference is not a string.
 
     """
     table = doc.get(role, {})
     if not decoded.is_object(table):
-        msg = f"[{role}] in {MAPPING_NAME} is not a table of majors"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"[{role}] in {MAPPING_NAME} is not a table of majors", annotate=True
+        )
     refs: dict[str, str] = {}
     for pg, ref in table.items():
         if not isinstance(ref, str):
-            msg = f"{role}.{pg} in {MAPPING_NAME} is not a reference"
-            raise RefusalError(msg)
+            raise findings.RefusedError(
+                f"{role}.{pg} in {MAPPING_NAME} is not a reference", annotate=True
+            )
         refs[pg] = ref
     return refs
 
@@ -175,18 +171,20 @@ def load(mapping: Path) -> BaseImages:
         Its roles and floor.
 
     Raises:
-        RefusalError: the file is not TOML, or not the mapping's shape.
+        findings.RefusedError: the file is not TOML, or not the mapping's shape.
 
     """
     try:
         doc = decoded.load_toml(mapping.read_bytes())
     except decoded.UndecodableError as err:
-        msg = f"{MAPPING_NAME} is not TOML: {err}"
-        raise RefusalError(msg) from err
+        raise findings.RefusedError(
+            f"{MAPPING_NAME} is not TOML: {err}", annotate=True
+        ) from err
     floor = doc.get("floor", {})
     if not decoded.is_object(floor):
-        msg = f"[floor] in {MAPPING_NAME} is not a table"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"[floor] in {MAPPING_NAME} is not a table", annotate=True
+        )
     glibc = floor.get("glibc")
     return BaseImages(
         roles={role: role_table(doc, role) for role in ("build", "smoke")},
@@ -215,21 +213,21 @@ def requested_majors(request: str) -> list[str]:
         The requested majors, in order.
 
     Raises:
-        RefusalError: nothing requested, a major that is not a number, a
+        findings.RefusedError: nothing requested, a major that is not a number, a
             duplicate.
 
     """
     majors = split(request)
     if not majors:
-        msg = "no PG majors requested — a release that builds nothing is not a release"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            "no PG majors requested — a release that builds nothing is not a release",
+            annotate=True,
+        )
     for pg in majors:
         if not (pg.isascii() and pg.isdecimal()):
-            msg = f"{pg} is not a PG major"
-            raise RefusalError(msg)
+            raise findings.RefusedError(f"{pg} is not a PG major", annotate=True)
     if len(majors) != len(set(majors)):
-        msg = "duplicate PG major requested"
-        raise RefusalError(msg)
+        raise findings.RefusedError("duplicate PG major requested", annotate=True)
     return majors
 
 
@@ -240,7 +238,7 @@ def pgrx_extension(mapping: Path, request: str) -> tuple[list[str], list[str]]:
         The output lines and the notice lines.
 
     Raises:
-        RefusalError: a major the mapping does not pin a build and a smoke
+        findings.RefusedError: a major the mapping does not pin a build and a smoke
             image for, checked after `requested_majors`'s own rules.
 
     """
@@ -250,8 +248,10 @@ def pgrx_extension(mapping: Path, request: str) -> tuple[list[str], list[str]]:
     for pg in majors:
         build, smoke = pinned(t.roles["build"], pg), pinned(t.roles["smoke"], pg)
         if build is None or smoke is None:
-            msg = f"pg{pg} has no digest-pinned base image in {MAPPING_NAME}"
-            raise RefusalError(msg)
+            raise findings.RefusedError(
+                f"pg{pg} has no digest-pinned base image in {MAPPING_NAME}",
+                annotate=True,
+            )
         include += [
             {"pg": pg, "arch": arch, "runner": runner, "build": build, "smoke": smoke}
             for arch, runner in PGRX_ARCHES
@@ -292,9 +292,9 @@ def base_images(mapping: Path) -> tuple[list[str], list[str]]:
         The output lines and the notice lines.
 
     Raises:
-        BareRefusalError: a reference with no digest, in the wording
-            base-attest has always printed, bare.
-        RefusalError: a mapping that pins nothing.
+        findings.RefusedError: a reference with no digest, in the
+            wording base-attest has always printed, bare; a mapping that
+            pins nothing.
 
     """
     t = load(mapping)
@@ -303,8 +303,7 @@ def base_images(mapping: Path) -> tuple[list[str], list[str]]:
         for pg, ref in sorted(t.roles[role].items()):
             name, _, digest = ref.partition("@")
             if not digest.startswith("sha256:"):
-                msg = f"{role}.{pg}: no digest in {ref!r}"
-                raise BareRefusalError(msg)
+                raise findings.RefusedError(f"{role}.{pg}: no digest in {ref!r}")
             repo = name.partition(":")[0]
             if "/" not in repo:
                 repo = f"docker.io/library/{repo}"
@@ -316,8 +315,10 @@ def base_images(mapping: Path) -> tuple[list[str], list[str]]:
                 "digest": digest,
             })
     if not cells:
-        msg = "no pinned base images found — an empty approval set approves nothing"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            "no pinned base images found — an empty approval set approves nothing",
+            annotate=True,
+        )
     notices = [f"will attest {c['role']} pg{c['pg']}: {c['ref']}" for c in cells]
     return [f"matrix={compact({'include': cells})}"], notices
 
@@ -377,22 +378,17 @@ def plan(args: Args) -> tuple[list[str], list[str]]:
 def main(argv: list[str]) -> int:
     """Print a mode's outputs to stdout and its notices to stderr.
 
+    A refused request is the launcher's to write.
+
     Returns:
-        0 when planned, 1 on a refusal, 2 on a malformed command line.
+        0 when planned; 2 on a malformed command line.
 
     """
     args = parser().parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    try:
-        outputs, notices = plan(args)
-    except BareRefusalError as refusal:
-        findings.finding("", str(refusal))
-        return 1
-    except RefusalError as refusal:
-        findings.finding("", str(refusal), annotate=True)
-        return 1
+    outputs, notices = plan(args)
     for line in notices:
         workflow_command.notice(line, stream=sys.stderr)
     for line in outputs:

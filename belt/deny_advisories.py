@@ -9,14 +9,14 @@ advisory alone: it excuses the advisory at every version, and it is
 the only exit cargo-deny offers, so it is the copy that drifts.
 
 So `lint:deny` refuses every entry of `[advisories] ignore` that names
-an advisory, a bare string or a table with `id`, one finding each,
-through belt/findings.py. An entry keyed by `crate` is a yanked
-version: it names no advisory, so no decision could stand for it, and
-it is not refused.
+an advisory, a bare string or a table with `id`, one refusal each. An
+entry keyed by `crate` is a yanked version: it names no advisory, so
+no decision could stand for it, and it is not refused.
 
-`refused(config)` is 0 when the file keeps no advisory ignore; 1 with
-each one named, or with the reason the file could not be read.
-belt/deny_lint.py calls it once per workspace.
+`refusals(config)` is none when the file keeps no advisory ignore; a
+`findings.RefusedError` naming each one, or the one saying why the
+file could not be read. belt/deny_lint.py calls it once per workspace
+and writes each, then goes on to check the workspace's policy.
 """
 
 from pathlib import Path
@@ -52,20 +52,21 @@ def advisories(config: dict[str, object]) -> list[str]:
     return named
 
 
-def refused(config: str) -> int:
-    """Name every advisory ignore in the file.
+def refusals(config: str) -> list[findings.RefusedError]:
+    """Refuse every advisory ignore in the file.
 
     Returns:
-        0 when it keeps none; 1 with each named, or with the reason the
-        file could not be read.
+        One refusal per advisory ignore, the advisory its subject, in
+        order; the one naming the file when it could not be read; none
+        when it keeps none.
 
     """
     source = Path(config)
     try:
         named = advisories(load_toml(source.read_bytes()))
     except UndecodableError as error:
-        findings.finding(str(source), str(error))
-        return 1
-    for advisory in named:
-        findings.finding(advisory, MESSAGE.format(config=source), REMEDY)
-    return 1 if named else 0
+        return [findings.RefusedError(str(error), subject=str(source))]
+    return [
+        findings.RefusedError(MESSAGE.format(config=source), REMEDY, subject=advisory)
+        for advisory in named
+    ]

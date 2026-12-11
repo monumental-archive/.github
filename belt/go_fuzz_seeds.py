@@ -106,9 +106,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not selections.selected("go-modules"):
         return skipped("no go.mod tracked")
-    status, directories = go_modules.found()
-    if status:
-        return status
+    directories = go_modules.found()
     total = sum(module(directory) for directory in directories)
     if total == 0:
         print(f"{NAME}: no Go fuzz targets, skipped")
