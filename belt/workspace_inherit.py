@@ -22,6 +22,13 @@ The rule is minimal and fail-closed: a key NO member takes is red. Not
 only some members want, and release-lab keeps `description` per crate on
 purpose. A key nobody takes is dead in a way a partly-taken key is not.
 
+Usage:
+  belt workspace-inherit
+
+The command is lint:workspace-inherit's whole body (#2706): no tracked
+Cargo.toml is its skip, and cargo missing is red by name, before any
+root is derived.
+
 Runs once per workspace in the tree (#2004): the roots are
 belt/rust_workspaces.py's `resolved()`, and for each root `R` this runs
 `cargo fetch --locked --manifest-path R`, then reads cargo's account of
@@ -34,13 +41,14 @@ its `[workspace.package]` unread.
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, findings, rust_workspaces
+from belt import cargo_workspace, findings, rust_workspaces, selections
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -49,6 +57,10 @@ from belt.decoded import (
     is_strings,
     load_toml,
 )
+from belt.skipped import skipped
+
+TASK = "lint:workspace-inherit"
+NO_CARGO = "Cargo.toml tracked but cargo missing — pin rust in mise.toml"
 
 # The [workspace.package] keys cargo reports per package, and the field
 # each is reported under.
@@ -157,12 +169,14 @@ class Finding(NamedTuple):
     takers: list[str]
 
 
-def workspace_package(root: Path) -> dict[str, object] | None:
+def workspace_package(root: Path) -> dict[str, object]:
     """Read the [workspace.package] table of a workspace root manifest.
 
     Returns:
-        The declared table, empty when the manifest declares none; None
-        when the manifest is unreadable, after the finding.
+        The declared table, empty when the manifest declares none.
+
+    Raises:
+        findings.RefusedError: the manifest is unreadable.
 
     """
     manifest = root / "Cargo.toml"
@@ -171,8 +185,7 @@ def workspace_package(root: Path) -> dict[str, object] | None:
         workspace = as_object(doc.get("workspace", {}), "workspace")
         return as_object(workspace.get("package", {}), "workspace.package")
     except (OSError, UndecodableError) as exc:
-        findings.finding("", f"{manifest} is unreadable ({exc})")
-        return None
+        raise findings.RefusedError(f"{manifest} is unreadable ({exc})") from exc
 
 
 def same_file(declared: str, reported: str, root: Path, manifest: Path) -> bool:
@@ -283,8 +296,7 @@ def metadata(document: object) -> tuple[Path, list[Member]]:
     root = Path(as_str(data.get("workspace_root"), "workspace_root"))
     listed = data.get("workspace_members", [])
     if not is_strings(listed):
-        msg = "workspace_members is not a list of strings"
-        raise UndecodableError(msg)
+        raise UndecodableError("workspace_members is not a list of strings")
     ids = set(listed)
     members: list[Member] = []
     packages = as_array(data.get("packages", []), "packages")
@@ -297,69 +309,68 @@ def metadata(document: object) -> tuple[Path, list[Member]]:
     return root, members
 
 
-def check(document: object, where: str) -> int:
+def check(document: object, where: str) -> None:
     """Run the check over one workspace's cargo metadata document.
 
     `where` is the root manifest the document is cargo's account of,
     as the task named it; every line this prints names it.
 
-    Returns:
-        0 when every declared key reaches a member, 1 when one does not.
+    Raises:
+        findings.RefusedError: the document or the root manifest does not
+            read, a declared table has no member to inherit it, or a key
+            reaches no member.
 
     """
     try:
         root, members = metadata(document)
     except UndecodableError as exc:
-        findings.finding(where, f"cargo metadata is unreadable ({exc})")
-        return 1
+        raise findings.RefusedError(
+            f"cargo metadata is unreadable ({exc})", subject=where
+        ) from exc
 
     table = workspace_package(root)
-    if table is None:
-        return 1
     if not table:
-        print(f"lint:workspace-inherit: {where}: no [workspace.package] table, skipped")
-        return 0
+        print(f"{TASK}: {where}: no [workspace.package] table, skipped")
+        return
 
     if not members:
-        findings.finding(
-            where,
+        raise findings.RefusedError(
             "[workspace.package] is declared and cargo "
             "metadata names no workspace member to inherit it",
+            subject=where,
         )
-        return 1
 
     report: list[str] = []
     found = judge(table, members, root, report)
     for line in report:
-        print(f"lint:workspace-inherit: {where}: unjudged — {line}", file=sys.stderr)
+        print(f"{TASK}: {where}: unjudged — {line}", file=sys.stderr)
 
     counted = len(table)
     noun = "key" if counted == 1 else "keys"
-    if not found:
-        print(
-            f"lint:workspace-inherit: {where}: {counted} [workspace.package] {noun}, "
-            f"every one inherited by a member of {len(members)}",
+    if found:
+        raise findings.RefusedError(
+            f"{len(found)} of {counted} [workspace.package] {noun} reach no member",
+            explain(found, root),
+            subject=where,
         )
-        return 0
-
-    findings.finding(
-        where,
-        f"{len(found)} of {counted} [workspace.package] {noun} reach no member",
-        explain(found, root),
+    print(
+        f"{TASK}: {where}: {counted} [workspace.package] {noun}, "
+        f"every one inherited by a member of {len(members)}",
     )
-    return 1
 
 
-def account(manifest: str) -> tuple[int, object]:
+def account(manifest: str) -> object:
     """Fetch one workspace's dependencies and read cargo's account of it.
 
-    A refused fetch is the finding that carries cargo's text. A refused
-    read is cargo's own stderr, as cargo wrote it, then the refusal's
-    finding (#2455, #2690): the read is belt/cargo_workspace.py's.
+    A refused read is cargo's own stderr, as cargo wrote it, then the
+    refusal (#2455, #2690): the read is belt/cargo_workspace.py's.
 
     Returns:
-        0 and the decoded document; 1 and nothing when cargo refused,
-        after the finding.
+        The decoded document.
+
+    Raises:
+        findings.RefusedError: the fetch failed, carrying cargo's text,
+            or cargo_workspace's read refused.
 
     """
     path = ["--manifest-path", manifest]
@@ -367,34 +378,40 @@ def account(manifest: str) -> tuple[int, object]:
         ["cargo", "fetch", "--locked", *path], capture_output=True, text=True
     )
     if done.returncode != 0:
-        said = done.stderr.strip().splitlines()
-        findings.finding(manifest, "cargo fetch failed", said)
-        return 1, None
-    try:
-        return 0, cargo_workspace.workspace(path)
-    except findings.RefusedError as refused:
-        refused.write()
-        return 1, None
+        raise findings.RefusedError(
+            "cargo fetch failed", done.stderr.strip().splitlines(), subject=manifest
+        )
+    return cargo_workspace.workspace(path)
 
 
 def main(argv: list[str]) -> int:
     """Run the check once per workspace root, past a red one.
 
+    A red root's refusal is written here and the next root still runs.
+    Roots that cannot be derived end the command at the launcher, with
+    belt/rust_workspaces.py's refusals.
+
     Returns:
-        0 when every root is green, 1 when any is red or the roots could
-        not be derived.
+        0 when every root is green or nothing is tracked, 1 when any
+        root is red.
+
+    Raises:
+        findings.RefusedError: cargo is missing.
 
     """
     argparse.ArgumentParser(
         prog="belt workspace-inherit",
         description="Run the check once per workspace root, past a red one",
     ).parse_args(argv)
-    roots = rust_workspaces.resolved()
-    if roots is None:
-        return 1
+    if not selections.selected("cargo-manifests"):
+        return skipped("no Cargo.toml tracked")
+    if shutil.which("cargo") is None:
+        raise findings.RefusedError(NO_CARGO)
     status = 0
-    for manifest in roots:
-        failed, document = account(manifest)
-        verdict = failed or check(document, manifest)
-        status = max(status, verdict)
+    for manifest in rust_workspaces.resolved():
+        try:
+            check(account(manifest), manifest)
+        except findings.RefusedError as refused:
+            refused.write()
+            status = 1
     return status

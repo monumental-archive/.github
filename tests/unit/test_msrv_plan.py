@@ -23,23 +23,16 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import decoded, findings, gate_surface, msrv_plan
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-# What the planner returns, named so an expected value states its type.
-Version = tuple[int, int, int]
-Groups = dict[Version, list[str]]
-Pinned = dict[Version, str]
-
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:msrv"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -265,15 +258,12 @@ def test_a_dependency_is_not_a_member() -> None:
             "rust_version": "1.31",
         },
     )
-    want: list[str] = ["edtf-core"]
-    got = [pkg.name for pkg in msrv_plan.members(doc)]
-    assert got == want
+    assert [pkg.name for pkg in msrv_plan.members(doc)] == ["edtf-core"]
 
 
 def test_an_empty_workspace_has_no_members() -> None:
     """A manifest cargo reports nothing for is not a silent pass."""
-    want: list[msrv_plan.Package] = []
-    assert msrv_plan.members({}) == want
+    assert msrv_plan.members({}) == []
 
 
 # Grouping the compile surface.
@@ -282,10 +272,8 @@ def test_members_sharing_a_minimum_are_one_group() -> None:
     groups, unreadable = msrv_plan.promises(
         typed([member("edtf-core", "1.82"), member("edtf-cli", "1.82")]),
     )
-    none: list[str] = []
-    want: Groups = {(1, 82, 0): ["edtf-core@1.3.1", "edtf-cli@1.3.1"]}
-    assert unreadable == none
-    assert groups == want
+    assert unreadable == []
+    assert groups == {(1, 82, 0): ["edtf-core@1.3.1", "edtf-cli@1.3.1"]}
 
 
 def test_the_two_written_forms_land_in_one_group() -> None:
@@ -293,9 +281,7 @@ def test_the_two_written_forms_land_in_one_group() -> None:
     groups, _unreadable = msrv_plan.promises(
         typed([member("a", "1.82"), member("b", "1.82.0")]),
     )
-    want: list[Version] = [(1, 82, 0)]
-    got = list(groups)
-    assert got == want
+    assert list(groups) == [(1, 82, 0)]
 
 
 def test_differing_minimums_are_separate_groups() -> None:
@@ -303,9 +289,7 @@ def test_differing_minimums_are_separate_groups() -> None:
     groups, _unreadable = msrv_plan.promises(
         typed([member("a", "1.82"), member("b", "1.90")]),
     )
-    want: list[Version] = [(1, 82, 0), (1, 90, 0)]
-    got = sorted(groups)
-    assert got == want
+    assert sorted(groups) == [(1, 82, 0), (1, 90, 0)]
 
 
 def test_a_member_declaring_nothing_is_not_checked() -> None:
@@ -313,8 +297,7 @@ def test_a_member_declaring_nothing_is_not_checked() -> None:
     groups, _unreadable = msrv_plan.promises(
         typed([member("a"), member("b", None)]),
     )
-    nothing: Groups = {}
-    assert groups == nothing
+    assert groups == {}
 
 
 def test_a_declaration_this_cannot_compare_is_refused() -> None:
@@ -330,19 +313,15 @@ def test_a_declaration_this_cannot_compare_is_refused() -> None:
 def test_an_active_installed_pin_counts() -> None:
     """The ordinary state after `mise install`."""
     pinned, absent = msrv_plan.pins(msrv_plan.toolchains([pin("1.82.0")]))
-    want: Pinned = {(1, 82, 0): "1.82.0"}
-    none: list[str] = []
-    assert pinned == want
-    assert absent == none
+    assert pinned == {(1, 82, 0): "1.82.0"}
+    assert absent == []
 
 
 def test_a_toolchain_installed_by_hand_is_not_a_pin() -> None:
     """It would pass on this laptop and be absent in CI."""
     pinned, absent = msrv_plan.pins(msrv_plan.toolchains([pin("1.82.0", active=False)]))
-    nothing: Pinned = {}
-    none: list[str] = []
-    assert pinned == nothing
-    assert absent == none
+    assert pinned == {}
+    assert absent == []
 
 
 def test_a_declared_pin_that_is_not_installed_is_held_apart() -> None:
@@ -350,17 +329,14 @@ def test_a_declared_pin_that_is_not_installed_is_held_apart() -> None:
     pinned, absent = msrv_plan.pins(
         msrv_plan.toolchains([pin("1.82.0", installed=False)])
     )
-    nothing: Pinned = {}
-    want: list[str] = ["1.82.0"]
-    assert pinned == nothing
-    assert absent == want
+    assert pinned == {}
+    assert absent == ["1.82.0"]
 
 
 def test_a_nightly_pin_is_not_an_msrv_candidate() -> None:
     """Every org Rust repo pins one; none of them verifies a minimum."""
     pinned, _absent = msrv_plan.pins(msrv_plan.toolchains([pin("nightly-2026-07-20")]))
-    nothing: Pinned = {}
-    assert pinned == nothing
+    assert pinned == {}
 
 
 def test_the_stable_pin_can_be_the_msrv_pin() -> None:
@@ -368,8 +344,7 @@ def test_the_stable_pin_can_be_the_msrv_pin() -> None:
     pinned, _absent = msrv_plan.pins(
         msrv_plan.toolchains([pin("1.97.1"), pin("nightly-2026-07-20")])
     )
-    want: Pinned = {(1, 97, 1): "1.97.1"}
-    assert pinned == want
+    assert pinned == {(1, 97, 1): "1.97.1"}
 
 
 # The whole check. Mutation: emit the plan even when nothing matched.
@@ -388,7 +363,7 @@ class Planner(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def plan() -> Planner:
     """Plan one workspace against one toolchain listing (#2444).
 
@@ -871,7 +846,7 @@ def test_what_is_not_a_rustc_package_version_is_refused(text: str, said: str) ->
 
 def test_the_canon_floor_file_reads() -> None:
     """The tracked file itself, so a Renovate bump cannot break it."""
-    text = (support.MISE / "rust-floor.toml").read_bytes()
+    text = (MISE / "rust-floor.toml").read_bytes()
     assert msrv_plan.read_floor(text).version >= (1, 85, 0)
 
 
@@ -1036,12 +1011,11 @@ def test_a_workspace_declaring_nothing_is_red_per_member(
     out, err = capfd.readouterr()
     assert not out
     said = [line for line in err.splitlines() if "declares no" in line]
-    want: list[str] = [
+    assert said == [
         f"  {name}@1.3.1 declares no rust-version; the rule derives 1.85: "
         f"the floor: Debian stable's rustc is {TRIXIE}"
         for name in ("stele-core", "stele-cli")
     ]
-    assert said == want
 
 
 def test_a_member_reached_through_another_lends_no_number(

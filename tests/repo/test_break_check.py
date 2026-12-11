@@ -1,0 +1,33 @@
+"""The gate step that runs break:check, read from ci.yml (#1906).
+
+The command's own rows are in tests/unit/test_break_check.py; this
+holds the workflow that starts it, a law read from a tracked file's
+text, so it is a repository row (#2706).
+"""
+
+from belt import workflow_yaml
+from tests import support
+
+CI = support.CANON / ".github" / "workflows" / "ci.yml"
+
+
+# ci.yml runs the task on every pull request, in the test leg.
+def test_the_step() -> None:
+    """In the gate job, before "Run the gate", with no author condition."""
+    gate = workflow_yaml.steps(workflow_yaml.jobs(workflow_yaml.document(CI))["gate"])
+    names = [step.get("name") for step in gate]
+    at = names.index("The title declares what the change breaks")
+    step = gate[at]
+    assert at < names.index("Run the gate")
+    restore = names.index("Restore the cargo caches (unsigned gate only)")
+    assert restore < at
+    assert step.get("if") == (
+        "${{ matrix.leg == 'test' && matrix.shard == 1"
+        " && github.event_name == 'pull_request' }}"
+    )
+    assert step.get("run") == "mise run break:check"
+    env: dict[str, object] = {
+        "PR_TITLE": "${{ github.event.pull_request.title }}",
+        "PR_BODY": "${{ github.event.pull_request.body }}",
+    }
+    assert step.get("env") == env

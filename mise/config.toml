@@ -2127,8 +2127,8 @@ dir = "{{cwd}}"
 # precedent — fetching pinned inputs is the same category as fetching the
 # toolchain.
 #
-# The body after its guard is belt/rust_lint.py's `lint`, which says
-# why each step is there (#1911).
+# The body is belt/rust_lint.py's `lint`, its skip included, which
+# says why each step is there (#1911, #2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/rust"
 
 [tasks."fix:rust"]
@@ -2167,7 +2167,8 @@ lock = "worktree"
 # clippy writes its edits unformatted. belt/rust_lint.py's `fix_root`
 # has the measurement.
 #
-# The body after its guard is belt/rust_lint.py's `fix` (#1911).
+# The body is belt/rust_lint.py's `fix`, its skip included (#1911,
+# #2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/rust"
 
 [tasks."lint:msrv"]
@@ -2243,8 +2244,8 @@ dir = "{{cwd}}"
 # of the tree, the lock, the canon's floor file and two pinned
 # toolchains. `cargo fetch --locked` first, same precedent.
 #
-# The body after its guard is belt/msrv_lint.py, which says why each
-# step is there (#1911).
+# The body is belt/msrv_lint.py, its skip included, which says why
+# each step is there (#1911, #2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/msrv"
 
 [tasks."lint:pg-clippy"]
