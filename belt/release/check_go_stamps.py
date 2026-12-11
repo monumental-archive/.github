@@ -27,15 +27,11 @@ from pathlib import Path
 from belt import findings, go_toolchain
 
 
-class RefusedError(Exception):
-    """A binary is refused; the message says why."""
-
-
 def check(binary: Path, head: str) -> None:
     """Hold one binary's stamp to the released commit.
 
     Raises:
-        RefusedError: no build information, another revision or none, a
+        findings.RefusedError: no build information, another revision or none, a
             modified tree, or no module stamp. A go that could not read
             the binary is go_toolchain's refusal, with go's status.
 
@@ -43,28 +39,35 @@ def check(binary: Path, head: str) -> None:
     name = binary.name
     info = go_toolchain.build_info(str(binary))
     if info is None:
-        msg = f"{name}: carries no Go build information"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"{name}: carries no Go build information", annotate=True
+        )
     rev = info.settings.get("vcs.revision")
     modified = info.settings.get("vcs.modified")
     if rev != head:
         stamped = rev or "<none>"
-        msg = f"{name}: stamped revision {stamped} is not the released commit {head}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"{name}: stamped revision {stamped} is not the released commit {head}",
+            annotate=True,
+        )
     if modified != "false":
         state = modified or "<none>"
-        msg = f"{name}: vcs.modified={state} — a release builds a clean tree"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"{name}: vcs.modified={state} — a release builds a clean tree",
+            annotate=True,
+        )
     if not info.main:
-        msg = f"{name}: no module stamp — the shipped bytes must carry their inventory"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"{name}: no module stamp — the shipped bytes must carry their inventory",
+            annotate=True,
+        )
 
 
 def check_staged() -> None:
     """Hold every staged binary, in name order, to the released commit.
 
     Raises:
-        RefusedError: nothing staged, or a binary refused.
+        findings.RefusedError: nothing staged, or a binary refused.
 
     """
     head = subprocess.run(
@@ -72,8 +75,9 @@ def check_staged() -> None:
     ).stdout.strip()
     binaries = sorted(p for p in Path("staged").glob("*") if p.is_file())
     if not binaries:
-        msg = "staged/ holds no binary — nothing was built to check"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            "staged/ holds no binary — nothing was built to check", annotate=True
+        )
     for b in binaries:
         check(b, head)
 
@@ -90,9 +94,6 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     try:
         check_staged()
-    except RefusedError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
     except subprocess.CalledProcessError as e:
         return e.returncode
     return 0

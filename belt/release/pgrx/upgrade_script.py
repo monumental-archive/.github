@@ -98,10 +98,6 @@ GUARD = "\\echo Use ALTER EXTENSION {ext} UPDATE to load this file. \\quit"
 GUARD_COLUMNS = 80
 
 
-class RefusedError(Exception):
-    """The derivation stops; the message says why."""
-
-
 @dataclass(frozen=True)
 class Release:
     """The extension and the two versions between which it upgrades."""
@@ -164,13 +160,12 @@ def strip_leading_comments(stmt: str) -> str:
         The statement from its first word.
 
     Raises:
-        RefusedError: a block comment never ends.
+        findings.RefusedError: a block comment never ends.
 
     """
     rest = LEADING.sub("", stmt.strip())
     if rest.startswith("/*"):
-        msg = f"unterminated block comment: {rest[:200]!r}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"unterminated block comment: {rest[:200]!r}")
     return rest
 
 
@@ -181,7 +176,7 @@ def split_statements(text: str) -> list[str]:
         The statements, leading comments stripped.
 
     Raises:
-        RefusedError: the schema ends inside a statement.
+        findings.RefusedError: the schema ends inside a statement.
 
     """
     stmts: list[str] = []
@@ -200,8 +195,9 @@ def split_statements(text: str) -> list[str]:
             if stmt:
                 stmts.append(stmt)
     if strip_leading_comments("\n".join(buf)):
-        msg = f"unterminated statement in generated schema: {buf[0][:200]!r}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"unterminated statement in generated schema: {buf[0][:200]!r}"
+        )
     return stmts
 
 
@@ -226,7 +222,7 @@ def paren_span(text: str, start: int) -> int:
         Its index.
 
     Raises:
-        RefusedError: it is never closed.
+        findings.RefusedError: it is never closed.
 
     """
     depth = 0
@@ -237,8 +233,7 @@ def paren_span(text: str, start: int) -> int:
             depth -= 1
             if depth == 0:
                 return i
-    msg = f"unbalanced parentheses in: {text[:200]!r}"
-    raise RefusedError(msg)
+    raise findings.RefusedError(f"unbalanced parentheses in: {text[:200]!r}")
 
 
 def func_parts(n: str) -> tuple[str, str, str]:
@@ -308,7 +303,7 @@ def classify(stmt: str) -> Statement:
         The statement, classed and keyed.
 
     Raises:
-        RefusedError: a named object's name cannot be read.
+        findings.RefusedError: a named object's name cannot be read.
 
     """
     n = norm(stmt)
@@ -327,8 +322,7 @@ def classify(stmt: str) -> Statement:
         if u.startswith(prefix):
             m = re.match(r"[^\s(;]+", n[len(prefix) :])
             if not m:
-                msg = f"cannot name {kind} in: {n[:200]!r}"
-                raise RefusedError(msg)
+                raise findings.RefusedError(f"cannot name {kind} in: {n[:200]!r}")
             return Statement("named", f"{kind} {m.group(0)}", n, stmt)
     kind = "replay" if u.startswith(REPLAY) else "opaque"
     return Statement(kind, n, n, stmt)
@@ -423,7 +417,7 @@ def schemas(prev_text: str, new_text: str, release: Release) -> tuple[Schema, Sc
         The previous schema and the candidate's.
 
     Raises:
-        RefusedError: either schema carries the reserved floor tag where
+        findings.RefusedError: either schema carries the reserved floor tag where
             no floor block may be.
 
     """
@@ -431,17 +425,15 @@ def schemas(prev_text: str, new_text: str, release: Release) -> tuple[Schema, Sc
     if floor:
         prev_text = prev_text[floor.end() :]
     if FLOOR_TAG in prev_text:
-        msg = (
+        raise findings.RefusedError(
             f"previous schema {release.ext}--{release.prev_v}.sql uses the reserved"
             f" ${FLOOR_TAG}$ tag other than as its one leading floor block"
         )
-        raise RefusedError(msg)
     if FLOOR_TAG in new_text:
-        msg = (
+        raise findings.RefusedError(
             f"candidate schema {release.ext}--{release.new_v}.sql carries the"
             f" reserved ${FLOOR_TAG}$ tag; the floor block is packaging, never schema"
         )
-        raise RefusedError(msg)
     return index(split_statements(prev_text)), index(split_statements(new_text))
 
 
@@ -452,19 +444,18 @@ def guard(ext: str) -> str:
         The guard line.
 
     Raises:
-        RefusedError: the extension's name makes it longer than the rule.
+        findings.RefusedError: the extension's name makes it longer than the rule.
 
     """
     fixed = len(GUARD.format(ext=""))
     if fixed + len(ext) > GUARD_COLUMNS:
-        msg = (
+        raise findings.RefusedError(
             f"the psql guard would exceed {GUARD_COLUMNS} columns: "
             f"{fixed} + len('{ext}') = {fixed + len(ext)} > {GUARD_COLUMNS}. "
             "The guard must stay one line (only \\echo lines are ignored by the "
             "extension loader), so shorten the extension name or re-shape the "
             "guard in this script."
         )
-        raise RefusedError(msg)
     return GUARD.format(ext=ext)
 
 
@@ -570,7 +561,7 @@ def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None)
         if not accepted(diff, release, declared=data is not None):
             return EXIT_REFUSED
         text = render(release, diff, fragment)
-    except RefusedError as refused:
+    except findings.RefusedError as refused:
         findings.finding("", str(refused))
         return EXIT_REFUSED
     out.write_text(text)

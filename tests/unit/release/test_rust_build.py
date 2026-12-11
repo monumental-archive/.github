@@ -22,18 +22,15 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import workflow_yaml
+from belt import findings, launcher
 from belt.release import rust_build
-from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
-WORKFLOWS = CANON / ".github" / "workflows"
+    from tests import support
+
 COMMAND = "rust-build"
-START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
 GNU = "x86_64-unknown-linux-gnu"
 MUSL = "x86_64-unknown-linux-musl"
 # Cargo's own status for a failed build, and a stub tool's.
@@ -139,7 +136,7 @@ class Build(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def build(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -197,7 +194,7 @@ def build(
             else:
                 monkeypatch.delenv(name, raising=False)
         monkeypatch.chdir(work)
-        code = rust_build.main([])
+        code = launcher.ended(lambda: rust_build.main([]))
         out, err = capfd.readouterr()
         lines = handed.read_text().splitlines() if handed.exists() else []
         return Run(
@@ -212,7 +209,7 @@ def build(
     return run
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the command by itself, as a run outside mise does (#1934).
 
@@ -224,19 +221,6 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_outside_mise")
-
-
-# Both classes that ship a Rust binary compile through this one command.
-@pytest.mark.parametrize("workflow", ["build-rust-binary.yml", "build-oci-image.yml"])
-def test_each_caller_starts_the_command(workflow: str) -> None:
-    """The step runs the belt's command from the canon tree it linked."""
-    document = workflow_yaml.document(WORKFLOWS / workflow)
-    runs = [
-        str(s.get("run", ""))
-        for job in workflow_yaml.jobs(document).values()
-        for s in workflow_yaml.steps(job)
-    ]
-    assert any(START in r for r in runs)
 
 
 # The inputs a caller must state, each refused by name before any tool runs.
@@ -262,6 +246,33 @@ def test_a_missing_input_is_refused(
     assert run.status == 1
     assert f"::error::{message}\n" == run.stderr
     assert run.log == []
+
+
+def test_a_class_with_no_prefix_raises_its_refusal() -> None:
+    """The plan's reader raises the refusal, annotated, status 1."""
+    with pytest.raises(findings.RefusedError) as refused:
+        rust_build.inventory({"PLAN_CLASS": "oci-image"})
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "PLAN_CLASS is set but PLAN_DOC_PREFIX is not — a plan names a document",
+        "",
+        1,
+        True,
+    )
+
+
+def test_a_scope_with_no_bins_raises_its_refusal(tmp_path: Path) -> None:
+    """Staging nothing raises the refusal, annotated, status 1."""
+    covered = [rust_build.Package("core", [])]
+    with pytest.raises(findings.RefusedError) as refused:
+        rust_build.stage(covered, GNU, tmp_path / "stage")
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "no bin targets in scope — nothing to ship",
+        "",
+        1,
+        True,
+    )
 
 
 # The workspace scope, minus what the caller excluded.

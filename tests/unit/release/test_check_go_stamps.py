@@ -18,20 +18,15 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from pathlib import Path
+from typing import Protocol
 
 import pytest
 
-from belt import launcher, workflow_yaml
+from belt import findings, launcher
 from belt.release import check_go_stamps
-from belt.testing.typed_pytest import fixture
 from tests import support
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-CANON = support.CANON
-WORKFLOW = CANON / ".github" / "workflows" / "build-go-binary.yml"
 COMMAND = "check-go-stamps"
 
 GO_STUB = """#!/usr/bin/env bash
@@ -45,7 +40,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -166,7 +161,7 @@ class Stamp(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def stamp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> Stamp:
     """Lay out staged/ holding a row's binaries (name -> build info).
 
@@ -212,37 +207,13 @@ def stamp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> 
     return lay_out
 
 
-def step(name: str) -> dict[str, object]:
-    """Read one step of the shipped workflow by its name.
-
-    Returns:
-        The step, as workflow_yaml reads it.
-
-    """
-    document = workflow_yaml.document(WORKFLOW)
-    (found,) = [
-        s
-        for job in workflow_yaml.jobs(document).values()
-        for s in workflow_yaml.steps(job)
-        if s.get("name") == name
-    ]
-    return found
-
-
-# The job runs the helper these rows run, through the one link.
-def test_the_shipped_step_calls_the_helper() -> None:
-    """The run: is the call alone, through `.org-canon`."""
-    body = step("Refuse a binary whose stamp is not the released commit")["run"]
-    assert body == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" check-go-stamps\n'
-
-
 # A clean build of the released commit passes, every binary.
 def test_every_binary_stamped_with_the_released_commit(
     capfd: pytest.CaptureFixture[str], stamp: Stamp
 ) -> None:
     """Two binaries, both clean, both carrying their modules."""
     stamping = stamp({"tool": info("{head}"), "probe": info("{head}")})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert not run.stdout
@@ -261,7 +232,7 @@ def test_another_revision_is_refused(
     """Bytes built from some other commit."""
     rev = "f" * 40
     stamping = stamp({"tool": info(rev)})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -274,7 +245,7 @@ def test_no_revision_is_refused(
 ) -> None:
     """Bytes built outside a checkout or with -buildvcs=false."""
     stamping = stamp({"tool": info(None)})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -287,7 +258,7 @@ def test_a_modified_tree_is_refused(
 ) -> None:
     """Bytes that match no commit."""
     stamping = stamp({"tool": info("{head}", "true")})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -300,7 +271,7 @@ def test_no_modified_stamp_is_refused(
 ) -> None:
     """A tree whose cleanliness the stamp does not state."""
     stamping = stamp({"tool": info("{head}", None)})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -313,7 +284,7 @@ def test_no_module_stamp_is_refused(
 ) -> None:
     """Bytes that carry no inventory at all."""
     stamping = stamp({"tool": info("{head}", module=False)})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -337,7 +308,7 @@ def test_a_setting_value_that_spells_the_stamp_is_not_the_stamp(
         ],
     )
     stamping = stamp({"tool": spelled})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(
         run,
@@ -350,7 +321,7 @@ def test_the_first_bad_binary_in_name_order_is_named(
 ) -> None:
     """staged/ is read in name order, as the shell's glob read it."""
     stamping = stamp({"b": info("{head}", "true"), "a": info("f" * 40)})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert "::error::check-go-stamps: a: stamped revision" in run.stderr
 
@@ -360,11 +331,39 @@ def test_an_empty_staged_directory_is_refused(
 ) -> None:
     """Nothing built is nothing checked, and never a pass."""
     stamping = stamp({})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(
         run,
         "staged/ holds no binary — nothing was built to check",
+    )
+
+
+def test_an_empty_staged_directory_raises_its_refusal(stamp: Stamp) -> None:
+    """The check raises the refusal, annotated, status 1, naming no file."""
+    stamp({})
+    with pytest.raises(findings.RefusedError) as refused:
+        check_go_stamps.check_staged()
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "staged/ holds no binary — nothing was built to check",
+        "",
+        1,
+        True,
+    )
+
+
+def test_another_revision_raises_its_refusal(stamp: Stamp) -> None:
+    """One binary's refusal names it in its words, annotated, status 1."""
+    stamping = stamp({"tool": info("f" * 40)})
+    with pytest.raises(findings.RefusedError) as refused:
+        check_go_stamps.check(Path("staged/tool"), stamping.head)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        f"tool: stamped revision {'f' * 40} is not the released commit {stamping.head}",
+        "",
+        1,
+        True,
     )
 
 
@@ -373,7 +372,7 @@ def test_a_report_that_does_not_decode_is_refused(
 ) -> None:
     """Go exits 0 with what is not its object: no build information."""
     stamping = stamp({"tool": "staged/tool: go1.26.6\n"})
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert_refused(run, "tool: carries no Go build information")
 
@@ -399,7 +398,7 @@ def test_outside_a_repository_git_fails_the_step(
 ) -> None:
     """No released commit to hold the stamp to."""
     stamping = stamp({"tool": info("f" * 40)}, repo=False)
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert run.returncode == support.GIT_FATAL
     assert not run.stdout

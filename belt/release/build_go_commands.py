@@ -24,15 +24,11 @@ from belt import findings
 MAINS = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 
 
-class RefusedError(Exception):
-    """The build is refused; the message says why."""
-
-
 def build() -> None:
     """List the main packages and build each.
 
     Raises:
-        RefusedError: no main package, or two building one name.
+        findings.RefusedError: no main package, or two building one name.
 
     """
     staged = Path("staged")
@@ -45,13 +41,16 @@ def build() -> None:
     ).stdout
     pkgs = [p for p in listed.splitlines() if p]
     if not pkgs:
-        msg = "no main packages in this module — go-binary is the wrong class"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            "no main packages in this module — go-binary is the wrong class",
+            annotate=True,
+        )
     for p in pkgs:
         b = p.rpartition("/")[2]
         if (staged / b).exists():
-            msg = f"two main packages both build a binary named {b}"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"two main packages both build a binary named {b}", annotate=True
+            )
         subprocess.run(["go", "build", "-o", str(staged / b), p], check=True)
 
 
@@ -67,9 +66,6 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     try:
         build()
-    except RefusedError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
     except subprocess.CalledProcessError as e:
         return e.returncode
     return 0

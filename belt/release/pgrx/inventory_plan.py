@@ -32,10 +32,6 @@ from belt import decoded, findings, workflow_command
 MAJOR = re.compile(r"^[0-9]+$")
 
 
-class RefusedError(Exception):
-    """The plan is refused; the message says why."""
-
-
 def package_name(crate_dir: Path) -> str:
     """Read the crate's own package name from its manifest.
 
@@ -43,21 +39,22 @@ def package_name(crate_dir: Path) -> str:
         `package.name`.
 
     Raises:
-        RefusedError: the manifest is unreadable or names no package.
+        findings.RefusedError: the manifest is unreadable or names no package.
 
     """
     manifest = crate_dir / "Cargo.toml"
     try:
         parsed = decoded.load_toml(manifest.read_bytes())
     except (OSError, decoded.UndecodableError) as e:
-        msg = f"{manifest}: {e}"
-        raise RefusedError(msg) from e
+        raise findings.RefusedError(f"{manifest}: {e}", annotate=True) from e
     package = parsed.get("package")
     # `package = false` died here as an AttributeError (#1556).
     name = package.get("name") if decoded.is_object(package) else None
     if not isinstance(name, str) or not name:
-        msg = f"{manifest} names no package — a cell plans the crate it built"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"{manifest} names no package — a cell plans the crate it built",
+            annotate=True,
+        )
     return name
 
 
@@ -95,15 +92,18 @@ def cell(crate_dir: Path, major: str, prefix: str | None) -> Cell:
         The cell.
 
     Raises:
-        RefusedError: no prefix, or a major that is not a number.
+        findings.RefusedError: no prefix, or a major that is not a number.
 
     """
     if not prefix:
-        msg = "PLAN_DOC_PREFIX is unset — the class's planned prefix names the document"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            "PLAN_DOC_PREFIX is unset — the class's planned prefix names the document",
+            annotate=True,
+        )
     if not MAJOR.match(major):
-        msg = f"major {major!r} is not a Postgres major"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"major {major!r} is not a Postgres major", annotate=True
+        )
     pkg = package_name(crate_dir)
     return Cell(package=pkg, major=major, doc=f"{prefix}{pkg}-pg{major}")
 
@@ -131,11 +131,7 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
-    try:
-        one = cell(Path(args.crate_dir), args.major, os.environ.get("PLAN_DOC_PREFIX"))
-    except RefusedError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
+    one = cell(Path(args.crate_dir), args.major, os.environ.get("PLAN_DOC_PREFIX"))
     out = Path("plan")
     out.mkdir(exist_ok=True)
     entries: list[dict[str, object]] = [one.entry()]

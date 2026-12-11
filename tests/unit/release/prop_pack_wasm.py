@@ -25,11 +25,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings, launcher
 from belt.release import pack_wasm as pack
-from belt.testing.typed_hypothesis import given
 
 # A GitHub owner and repository name (GitHub drops a `.git` ending
 # from a repository's name, so none is drawn).
@@ -119,7 +119,7 @@ def verdict(manifest: dict[str, object], caller: str) -> str | None:
             name="pkg", version=VERSION, repository=pack.repository(manifest)
         )
         pack.check(read, VERSION, caller)
-    except pack.RefusedError as refused:
+    except findings.RefusedError as refused:
         return str(refused)
     return None
 
@@ -185,7 +185,7 @@ PACKAGE_JSON: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
 @example("{")
 @example('{"repository": "\\n"}')
 def test_packs_or_refuses(package_json: str) -> None:
-    """Exit 0, or 1 with one error line; never a raise."""
+    """Exit 0, or 1 with one error line; never a traceback."""
     out = io.StringIO()
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -206,7 +206,7 @@ def test_packs_or_refuses(package_json: str) -> None:
         patched.setattr(sys, "argv", ["pack_wasm.py"])
         patched.setattr(pack, "npm", npm)
         patched.chdir(tmp)
-        code = pack.main([])
+        code = launcher.ended(lambda: pack.main([]))
     said = out.getvalue()
     if code != 0:
         assert code == 1

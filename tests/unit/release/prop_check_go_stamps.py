@@ -22,11 +22,11 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt.release import check_go_stamps as stamps
-from belt.testing.typed_hypothesis import given
 
 BINARY = Path("staged/tool")
 HEAD = "<HEAD>"
@@ -138,7 +138,7 @@ def verdict(info: str, head: str) -> str | None:
     with mock.patch.object(subprocess, "run", answered):
         try:
             stamps.check(BINARY, head)
-        except stamps.RefusedError as refused:
+        except findings.RefusedError as refused:
             return str(refused)
     return None
 

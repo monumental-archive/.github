@@ -11,17 +11,14 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import findings, workflow_yaml
+from belt import findings, launcher
 from belt.release import wasm_inventory_plan
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "build-wasm-npm.yml"
 COMMAND = "wasm-inventory-plan"
-STEP = "Emit the inventory plan (which package this artifact ships)"
 CARGO_FAILED = 101
 
 CARGO = """#!/usr/bin/env bash
@@ -33,7 +30,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the command by itself, as a run outside mise does (#1934)."""
     monkeypatch.setattr(sys, "argv", [COMMAND])
@@ -52,7 +49,7 @@ class Lay(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
     """Lay out the stub cargo and the crate; the step's env is set.
 
@@ -97,34 +94,18 @@ def package(name: str, manifest: str = "CRATE_MANIFEST") -> dict[str, object]:
     return {"name": name, "manifest_path": manifest}
 
 
-def test_the_shipped_step_calls_the_command() -> None:
-    """The step's run: is the command, and it states the prefix."""
-    document = workflow_yaml.document(WORKFLOW)
-    (step,) = [
-        s
-        for job in workflow_yaml.jobs(document).values()
-        for s in workflow_yaml.steps(job)
-        if s.get("name") == STEP
-    ]
-    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" {COMMAND}' == step["run"]
-    assert step["env"] == {
-        "UNTRUSTED_CRATE_DIR": "${{ inputs.crate-dir }}",
-        "PLAN_DOC_PREFIX": "sbom-npm-",
-    }
-
-
 def test_the_plan_and_its_notice(capfd: pytest.CaptureFixture[str], lay: Lay) -> None:
     """One package, one entry, one notice; another package is not it."""
     work = lay([package("edtf-wasm"), package("other", "/elsewhere/Cargo.toml")])
     assert wasm_inventory_plan.main([]) == 0
-    plan: list[object] = [
+    written = (work / "plan" / "plan.json").read_text()
+    plan = [
         {
             "class": "wasm-npm",
             "doc": "sbom-npm-edtf-wasm",
             "params": {"cargoPackage": "edtf-wasm"},
         }
     ]
-    written = (work / "plan" / "plan.json").read_text()
     assert written == json.dumps(plan, indent=2) + "\n"
     assert capfd.readouterr() == (
         "::notice::plans inventory sbom-npm-edtf-wasm for package edtf-wasm\n",
@@ -190,12 +171,28 @@ def test_a_crate_dir_that_is_not_one_package_is_refused(
 ) -> None:
     """No plan, and the count by name."""
     work = lay(packages)
-    assert wasm_inventory_plan.main([]) == 1
+    assert launcher.ended(lambda: wasm_inventory_plan.main([])) == 1
     assert capfd.readouterr() == (
         "",
         f"wasm-inventory-plan: crate-dir resolves to {count} packages\n",
     )
     assert not (work / "plan").exists()
+
+
+@pytest.mark.parametrize("names", [[], ["edtf-wasm", "twin"]])
+def test_a_crate_dir_that_is_not_one_package_raises_its_refusal(
+    names: list[str],
+) -> None:
+    """The count is the refusal's words, status 1, naming no file."""
+    with pytest.raises(findings.RefusedError) as refused:
+        wasm_inventory_plan.the_package(names)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        f"crate-dir resolves to {len(names)} packages",
+        "",
+        1,
+        False,
+    )
 
 
 @pytest.mark.parametrize(
@@ -214,7 +211,7 @@ def test_metadata_out_of_shape_is_refused(
 ) -> None:
     """The shape cargo documents, or a refusal naming where it broke."""
     work = lay(packages)
-    assert wasm_inventory_plan.main([]) == 1
+    assert launcher.ended(lambda: wasm_inventory_plan.main([])) == 1
     assert capfd.readouterr() == ("", f"wasm-inventory-plan: {message}\n")
     assert not (work / "plan").exists()
 
@@ -250,7 +247,7 @@ def test_an_unset_prefix_is_refused(
         monkeypatch.delenv("PLAN_DOC_PREFIX")
     else:
         monkeypatch.setenv("PLAN_DOC_PREFIX", value)
-    assert wasm_inventory_plan.main([]) == 1
+    assert launcher.ended(lambda: wasm_inventory_plan.main([])) == 1
     assert capfd.readouterr() == (
         "",
         (

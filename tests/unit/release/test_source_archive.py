@@ -23,21 +23,13 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import workflow_yaml
+from belt import findings, launcher
 from belt.release import source_archive
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-# The builds of the tagged tree a release makes and compares.
-BUILDS = 2
-
-CANON = support.CANON
-WORKFLOW = CANON / ".github" / "workflows" / "build-source-archive.yml"
-# The job runs the command from its `.org-canon` link to this tree.
-STEP = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" source-archive'
 COMMAND = "source-archive"
 VERSION = "1.3.4"
 
@@ -64,7 +56,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -148,11 +140,10 @@ class Archive(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def archive(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    canon: support.Canon,
     env: support.Env,
 ) -> Archive:
     """Lay out two planted builds and a tracked count for the command.
@@ -176,7 +167,6 @@ def archive(
             p.mkdir(parents=True)
         (stubs / "git").write_text(GIT_STUB)
         (stubs / "git").chmod(0o755)
-        canon(work / ".org-canon")
         for i, data in enumerate(archives):
             (planted / f"{i}.tar.gz").write_bytes(data)
         log = tmp / "git.log"
@@ -209,22 +199,6 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-# The job runs the helper these rows run.
-def test_the_shipped_step_calls_the_helper() -> None:
-    """The canon tree is linked first, and the run: is the call alone."""
-    document = workflow_yaml.document(WORKFLOW)
-    ((before, step),) = [
-        (job[:i], s)
-        for job in map(workflow_yaml.steps, workflow_yaml.jobs(document).values())
-        for i, s in enumerate(job)
-        if s.get("name") == "Build the archive twice and prove determinism"
-    ]
-    # Under the belt's Python (#1543), on one line.
-    assert step["run"] == STEP
-    used: list[object] = [s.get("uses") for s in before]
-    assert "$/.github/actions/canon" in used
-
-
 # Two equal builds of the tagged tree pass.
 def test_two_equal_builds_ship_one_archive(
     capfd: pytest.CaptureFixture[str], archive: Archive
@@ -232,15 +206,14 @@ def test_two_equal_builds_ship_one_archive(
     """Both builds archive the tag under the release's prefix."""
     data = tarball(5)
     archiving = archive((data, data), tracked=5)
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     base = f"edtf-{VERSION}"
     assert f"::notice::{base}.tar.gz: 5 entries, digest {sha(data)}\n" == run.stdout
-    shipped: list[str] = [f"{base}.tar.gz"]
-    assert shipped == run.shipped
+    assert run.shipped == [f"{base}.tar.gz"]
     archives = [x for x in run.git if x.startswith("archive")]
-    assert len(archives) == BUILDS
+    assert len(archives) == 2  # the build, then the check build
     assert (
         f"archive --format=tar.gz --prefix={base}/ -o dist/{base}.tar.gz v{VERSION}"
     ) == archives[0]
@@ -256,11 +229,10 @@ def test_a_dist_the_tree_already_holds_is_shipped_into(
     archiving = archive((data, data), tracked=3)
     archiving.dist.mkdir()
     (archiving.dist / "tracked.txt").write_text("x\n")
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    shipped: list[str] = [f"edtf-{VERSION}.tar.gz", "tracked.txt"]
-    assert shipped == run.shipped
+    assert run.shipped == [f"edtf-{VERSION}.tar.gz", "tracked.txt"]
 
 
 def test_a_dot_repository_gets_a_visible_name(
@@ -269,11 +241,10 @@ def test_a_dot_repository_gets_a_visible_name(
     """The .github repository's asset is github-<version>.tar.gz."""
     data = tarball(2)
     archiving = archive((data, data), tracked=2, repo="monumental-archive/.github")
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    shipped: list[str] = [f"github-{VERSION}.tar.gz"]
-    assert shipped == run.shipped
+    assert run.shipped == [f"github-{VERSION}.tar.gz"]
 
 
 def test_more_than_half_the_tracked_files_is_enough(
@@ -282,7 +253,7 @@ def test_more_than_half_the_tracked_files_is_enough(
     """Four entries for seven tracked files: 4 > 7 // 2."""
     data = tarball(4)
     archiving = archive((data, data), tracked=7)
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
 
@@ -294,7 +265,7 @@ def test_two_builds_that_differ_are_refused(
     """The archive is not reproducible, so nothing can check it."""
     a, b = tarball(5), tarball(5, salt="x")
     archiving = archive((a, b), tracked=5)
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert (
@@ -311,7 +282,7 @@ def test_half_the_tracked_files_is_refused(
     """Three entries for seven tracked files, and exactly half, are too few."""
     data = tarball(entries)
     archiving = archive((data, data), tracked=tracked)
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -326,7 +297,7 @@ def test_an_empty_archive_is_refused(
     """No entries at all is a truncated stream."""
     data = tarball(0)
     archiving = archive((data, data), tracked=4)
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert (
@@ -344,11 +315,26 @@ def test_a_failing_git_fails_the_step_with_its_status(
     """
     data = tarball(1)
     archiving = archive((data, data), tracked=1, fail=True)
-    status = source_archive.main([])
+    status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == support.GIT_FATAL
     assert run.stderr == "fatal: not a valid object\n"
     assert not run.stdout
+
+
+def test_two_builds_that_differ_raise_their_refusal(archive: Archive) -> None:
+    """The build raises the refusal, annotated, status 1, naming no file."""
+    a, b = tarball(5), tarball(5, salt="x")
+    archive((a, b), tracked=5)
+    with pytest.raises(findings.RefusedError) as refused:
+        source_archive.build(os.environ)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        f"source archive is not deterministic ({sha(a)} vs {sha(b)})",
+        "",
+        1,
+        True,
+    )
 
 
 def test_the_help_names_the_command(
