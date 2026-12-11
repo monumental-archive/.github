@@ -9,9 +9,9 @@ this tree", and every task that runs cargo loops over it.
 - `resolved()`: each tracked manifest outside `vendor/`
   (belt/selections.py's `cargo-manifests`, #1986, #2295), resolved
   with `cargo locate-project --workspace`, as the distinct workspace
-  roots relative to `git rev-parse --show-toplevel`, or None having
-  said why, for each helper that loops over the roots (lint:msrv,
-  #2011; lint:deny, audit:deny and lint:workspace-inherit). Both sides
+  roots relative to `git rev-parse --show-toplevel`, for each helper
+  that loops over the roots (lint:msrv, #2011; lint:deny, audit:deny
+  and lint:workspace-inherit). Both sides
   are resolved physically, so `/tmp` and `/private/tmp` agree. The
   root `Cargo.toml` comes first when there is one, the rest sorted.
 - `built_as(root)`: the environment one root's cargo calls run in, held
@@ -21,7 +21,8 @@ this tree", and every task that runs cargo loops over it.
   cargo-fuzz builds it, with `--cfg fuzzing`; every other root is
   unchanged.
 
-Two findings, both red, each reported for every manifest that has it:
+Two refusals, both red, one for every manifest that has it, raised
+together as one `ExceptionGroup` once every manifest is asked (#2706):
 
 - `cargo locate-project` fails for a manifest: cargo's own text;
 - a manifest resolves to a root that is not one of the tracked manifests
@@ -80,20 +81,21 @@ def toplevel() -> Path:
         text=True,
     )
     if done.returncode != 0:
-        msg = (
+        raise tracked.GitUnanswerableError(
             f"git could not name the tree (exit {done.returncode}):"
             f" {done.stderr.strip()}"
         )
-        raise tracked.GitUnanswerableError(msg)
     return Path(done.stdout.strip()).resolve()
 
 
-def locate(manifest: str) -> Path | None:
+def locate(manifest: str) -> Path:
     """Ask cargo for the workspace root manifest of one manifest.
 
     Returns:
-        The root manifest, resolved physically; None when cargo refused,
-        after the finding that carries cargo's text.
+        The root manifest, resolved physically.
+
+    Raises:
+        findings.RefusedError: cargo refused, carrying cargo's text.
 
     """
     done = subprocess.run(
@@ -110,9 +112,10 @@ def locate(manifest: str) -> Path | None:
         text=True,
     )
     if done.returncode != 0:
-        text = (done.stderr + done.stdout).strip().splitlines()
-        findings.finding("", f"cargo locate-project failed for {manifest}", text)
-        return None
+        raise findings.RefusedError(
+            f"cargo locate-project failed for {manifest}",
+            (done.stderr + done.stdout).strip().splitlines(),
+        )
     return Path(done.stdout.strip()).resolve()
 
 
@@ -127,46 +130,52 @@ def ordered(found: set[str]) -> list[str]:
     return [TOP_MANIFEST, *rest] if TOP_MANIFEST in found else rest
 
 
-def placed(manifest: str, known: set[Path], top: Path) -> str | None:
-    """Name one manifest's workspace root, if it is one of the tree's.
+def placed(manifest: str, known: set[Path], top: Path) -> str:
+    """Name one manifest's workspace root, one of the tree's.
 
     Returns:
-        The root, relative to `top`; None after the finding that says
-        cargo refused, or that the root is outside the tree.
+        The root, relative to `top`.
+
+    Raises:
+        findings.RefusedError: cargo refused, or the root is outside the
+            tree.
 
     """
     root = locate(manifest)
-    if root is None:
-        return None
     if root not in known:
-        findings.finding(
-            "",
-            f"{manifest} belongs to a workspace outside this tree: {root}",
-            [REMEDY],
+        raise findings.RefusedError(
+            f"{manifest} belongs to a workspace outside this tree: {root}", [REMEDY]
         )
-        return None
     return root.relative_to(top).as_posix()
 
 
-def resolved() -> list[str] | None:
+def resolved() -> list[str]:
     """Derive the distinct workspace roots of the tracked manifests.
 
     Every manifest is asked, so each one that cannot be placed has its
-    finding.
+    refusal.
 
     Returns:
-        The roots, relative to the tree's top, in `ordered`'s order;
-        None when a manifest's workspace is not in the tree (its
-        findings already said).
+        The roots, relative to the tree's top, in `ordered`'s order.
+
+    Raises:
+        ExceptionGroup: a manifest could not be placed; one
+            `findings.RefusedError` per such manifest, in their order.
 
     """
     top = toplevel()
     manifests = selections.selected("cargo-manifests")
     known = {Path(m).resolve() for m in manifests}
-    roots = [placed(manifest, known, top) for manifest in manifests]
-    if None in roots:
-        return None
-    return ordered({root for root in roots if root is not None})
+    roots: set[str] = set()
+    refused: list[findings.RefusedError] = []
+    for manifest in manifests:
+        try:
+            roots.add(placed(manifest, known, top))
+        except findings.RefusedError as refusal:
+            refused.append(refusal)
+    if refused:
+        raise ExceptionGroup("a manifest's workspace is not in the tree", refused)
+    return ordered(roots)
 
 
 def fuzzing(root: str) -> bool:

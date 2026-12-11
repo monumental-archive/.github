@@ -18,11 +18,10 @@ the ordinary suite (`mise run test`) never imports this file.
 
 from typing import TypedDict
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import msrv_plan as mp
-from belt.testing.typed_hypothesis import given
 
 # A version's parts: major, minor and patch.
 VERSION_PARTS = 3

@@ -8,7 +8,9 @@ own workspace, as cargo-fuzz crates are in edtf, iiif-server and
 release-lab), a member of the first, and a vendored crate. cargo is a
 stub that records every manifest it is asked about and answers by path
 through a symlink to the tree, so a root is compared physically. A
-refusing row asserts its message, not only its status (#650).
+refusing row asserts its message, not only its status (#650): every
+manifest that cannot be placed is one `findings.RefusedError`, raised
+together as one `ExceptionGroup` once every manifest is asked (#2706).
 """
 
 import os
@@ -17,17 +19,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import rust_workspaces, tracked
-from belt.testing.typed_pytest import fixture
+from belt import findings, rust_workspaces, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from tests import support
-
-# The manifests the planted tree tracks, each asked for its root.
-ASKED = 3
 
 # The planted tree: a root workspace with one member, a fuzz crate that
 # is its own workspace, and a vendored crate nobody may ask about.
@@ -136,17 +134,32 @@ def test_two_roots_top_first_vendor_never_asked(
     out, err = capfd.readouterr()
     assert (out, err) == ("", "")
     assert listed == ["Cargo.toml", "fuzz/Cargo.toml"]
-    asked: list[str] = sorted(planted.asked())
-    want = ["Cargo.toml", "crates/a/Cargo.toml", "fuzz/Cargo.toml"]
-    assert want == asked
+    assert sorted(planted.asked()) == [
+        "Cargo.toml",
+        "crates/a/Cargo.toml",
+        "fuzz/Cargo.toml",
+    ]
 
 
 def test_a_tree_with_no_top_manifest_lists_the_rest_sorted() -> None:
     """No Cargo.toml at the top: nothing is put first."""
-    bare: list[str] = ["a", "b"]
-    topped: list[str] = ["Cargo.toml", "a", "z"]
-    assert bare == rust_workspaces.ordered({"b", "a"})
-    assert topped == rust_workspaces.ordered({"z", "Cargo.toml", "a"})
+    assert rust_workspaces.ordered({"b", "a"}) == ["a", "b"]
+    assert rust_workspaces.ordered({"z", "Cargo.toml", "a"}) == ["Cargo.toml", "a", "z"]
+
+
+def refusal() -> findings.RefusedError:
+    """Resolve the entered tree, which must refuse one manifest, and write it.
+
+    Returns:
+        The group's one refusal, written once.
+
+    """
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        rust_workspaces.resolved()
+    [refused] = raised.value.exceptions
+    assert isinstance(refused, findings.RefusedError)
+    refused.write()
+    return refused
 
 
 def test_a_root_outside_the_tree_is_red_by_name(
@@ -155,14 +168,19 @@ def test_a_root_outside_the_tree_is_red_by_name(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """fuzz/Cargo.toml resolved outside: the message and remedy, exact."""
+    """fuzz/Cargo.toml resolved outside: the refusal, its message and remedy, exact."""
     planted = Planted(tmp_path / "outside", "outside", env=env)
     planted.enter(monkeypatch)
-    listed = rust_workspaces.resolved()
+    root = planted.outside / "Cargo.toml"
+    refused = refusal()
+    assert (str(refused), refused.detail, refused.subject, refused.status) == (
+        f"fuzz/Cargo.toml belongs to a workspace outside this tree: {root}",
+        (rust_workspaces.REMEDY,),
+        "",
+        1,
+    )
     out, err = capfd.readouterr()
-    assert (listed, out) == (None, "")
-    want = OUTSIDE_MESSAGE.format(root=planted.outside / "Cargo.toml")
-    assert want == err
+    assert (out, err) == ("", OUTSIDE_MESSAGE.format(root=root))
 
 
 def test_a_failing_locate_project_carries_cargos_text(
@@ -174,11 +192,15 @@ def test_a_failing_locate_project_carries_cargos_text(
     """Cargo exits 101: its own words, and every other manifest still asked."""
     planted = Planted(tmp_path, "fail", env=env)
     planted.enter(monkeypatch)
-    listed = rust_workspaces.resolved()
+    refused = refusal()
+    assert (str(refused), refused.subject, refused.status) == (
+        "cargo locate-project failed for fuzz/Cargo.toml",
+        "",
+        1,
+    )
     out, err = capfd.readouterr()
-    assert (listed, out) == (None, "")
-    assert err == FAILED_MESSAGE
-    assert len(planted.asked()) == ASKED
+    assert (out, err) == ("", FAILED_MESSAGE)
+    assert len(planted.asked()) == 3
 
 
 def test_git_failing_is_red_with_gits_words(
@@ -203,23 +225,22 @@ def test_git_failing_is_red_with_gits_words(
     assert capfd.readouterr() == ("", "")
 
 
-def test_resolved_is_the_roots_or_none_having_said_why(
+def test_resolved_is_the_roots_or_raises_having_said_nothing(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The roots; None on an unresolved manifest, having said why."""
+    """The roots; a group on an unresolved manifest, nothing written before it."""
     planted = Planted(tmp_path, env=env)
-    roots: list[str] = ["Cargo.toml", "fuzz/Cargo.toml"]
     planted.enter(monkeypatch)
-    assert rust_workspaces.resolved() == roots
+    assert rust_workspaces.resolved() == ["Cargo.toml", "fuzz/Cargo.toml"]
     assert not capfd.readouterr().err
     refused = Planted(tmp_path / "outside", "outside", env=env)
     refused.enter(monkeypatch)
-    assert rust_workspaces.resolved() is None
-    err = capfd.readouterr().err
-    assert "belongs to a workspace outside this tree" in err
+    with pytest.RaisesGroup(findings.RefusedError):
+        rust_workspaces.resolved()
+    assert capfd.readouterr() == ("", "")
 
 
 BUILT_AS_HOLDS_THE_FLAGS_AND_PUTS_THEM_BACK_ROWS: list[tuple[dict[str, str], str]] = [
@@ -228,7 +249,7 @@ BUILT_AS_HOLDS_THE_FLAGS_AND_PUTS_THEM_BACK_ROWS: list[tuple[dict[str, str], str
 ]
 
 
-@fixture
+@pytest.fixture
 def manifest(tmp_path: Path) -> Callable[[str], str]:
     """Give each row a writer of a root manifest in its own directory.
 
@@ -287,9 +308,7 @@ def test_the_cfg_is_appended_to_the_variable_cargo_reads(
 def test_an_unmarked_root_adds_nothing(manifest: Callable[[str], str]) -> None:
     """No marker: no variable is named, whatever is already set."""
     plain = manifest("[workspace]\n")
-    nothing: dict[str, str] = {}
-    added = rust_workspaces.rustflags(plain, {"RUSTFLAGS": "-Cx"})
-    assert nothing == added
+    assert rust_workspaces.rustflags(plain, {"RUSTFLAGS": "-Cx"}) == {}
 
 
 @pytest.mark.parametrize(
@@ -317,11 +336,8 @@ def test_built_as_restores_after_a_raise(
 ) -> None:
     """An exception inside still puts the environment back."""
     marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
-    empty: dict[str, str] = {}
     for name in list(os.environ):
         monkeypatch.delenv(name)
-    for name, value in empty.items():
-        monkeypatch.setenv(name, value)
     with pytest.raises(KeyError), rust_workspaces.built_as(marked):
         _ = os.environ["PLANTED_ABSENT"]
     assert "RUSTFLAGS" not in os.environ

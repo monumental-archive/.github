@@ -318,8 +318,7 @@ def members(metadata: object) -> list[Package]:
     doc = as_object(metadata, "cargo metadata")
     listed = doc.get("workspace_members") or []
     if not is_strings(listed):
-        msg = "workspace_members is not a list of strings"
-        raise UndecodableError(msg)
+        raise UndecodableError("workspace_members is not a list of strings")
     ids = set(listed)
     return [pkg for pkg in packages_of(doc) if pkg.id in ids]
 
@@ -339,8 +338,9 @@ def read_floor(source: bytes) -> Floor:
     debian = as_str(load_toml(source).get(FLOOR_KEY), FLOOR_KEY)
     match = DEBIAN_RUSTC.fullmatch(debian)
     if match is None:
-        msg = f'{FLOOR_KEY} = "{debian}" is not a Debian rustc package version'
-        raise UndecodableError(msg)
+        raise UndecodableError(
+            f'{FLOOR_KEY} = "{debian}" is not a Debian rustc package version'
+        )
     return Floor((int(match.group(1)), int(match.group(2)), 0), debian)
 
 
@@ -357,16 +357,16 @@ def followed(dep: dict[str, object], where: str) -> bool:
     """
     listed = as_array(dep.get("dep_kinds"), f"{where}.dep_kinds")
     if not listed:
-        msg = f"{where}.dep_kinds is empty"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{where}.dep_kinds is empty")
     kinds = [
         as_object(raw, f"{where}.dep_kinds[{index}]").get("kind")
         for index, raw in enumerate(listed)
     ]
     for index, kind in enumerate(kinds):
         if kind not in KNOWN_KINDS:
-            msg = f"{where}.dep_kinds[{index}].kind {kind!r} is not one this reads"
-            raise UndecodableError(msg)
+            raise UndecodableError(
+                f"{where}.dep_kinds[{index}].kind {kind!r} is not one this reads"
+            )
     return any(kind in FOLLOWED_KINDS for kind in kinds)
 
 
@@ -387,8 +387,9 @@ def graph(metadata: object) -> tuple[dict[str, Package], dict[str, list[str]]]:
     packages = {pkg.id: pkg for pkg in packages_of(doc)}
     resolve = doc.get("resolve")
     if resolve is None:
-        msg = "no resolve graph: the dependencies were not read (--no-deps?)"
-        raise UndecodableError(msg)
+        raise UndecodableError(
+            "no resolve graph: the dependencies were not read (--no-deps?)"
+        )
     edges: dict[str, list[str]] = {}
     nodes = as_array(as_object(resolve, "resolve").get("nodes"), "resolve.nodes")
     for index, raw in enumerate(nodes):
@@ -452,11 +453,10 @@ def derive(
             continue
         version = parse_version(pkg.rust_version)
         if version is None:
-            msg = (
+            raise UndecodableError(
                 f"{pkg.name} {pkg.version} declares rust-version "
                 f'"{pkg.rust_version}", which is not a bare version'
             )
-            raise UndecodableError(msg)
         # Strictly above: where a dependency ties the floor, the floor
         # holds the number regardless of it.
         if version > best_version:
@@ -648,8 +648,9 @@ def read_inputs(inputs: Inputs) -> tuple[list[Package], list[Toolchain]]:
     try:
         listing = load_json(inputs.listing)
     except UndecodableError as bad:
-        msg = "`mise ls rust` did not give JSON"
-        raise findings.RefusedError(msg, [str(bad)]) from bad
+        raise findings.RefusedError(
+            "`mise ls rust` did not give JSON", [str(bad)]
+        ) from bad
     try:
         workspace = members(inputs.metadata)
     except UndecodableError as bad:
@@ -685,8 +686,11 @@ def rule(
     except UndecodableError as bad:
         raise findings.RefusedError(str(bad), subject="cargo metadata") from bad
     if found:
-        msg = "a minimum is undeclared or differs from the one the rule derives"
-        raise findings.RefusedError(msg, [*found, *rule_remedy()], subject=root)
+        raise findings.RefusedError(
+            "a minimum is undeclared or differs from the one the rule derives",
+            [*found, *rule_remedy()],
+            subject=root,
+        )
 
 
 def checks(inputs: Inputs, extensions: Sequence[tuple[Crate, int]]) -> Plan:
@@ -707,8 +711,11 @@ def checks(inputs: Inputs, extensions: Sequence[tuple[Crate, int]]) -> Plan:
     workspace, pinned_toolchains = read_inputs(inputs)
     groups, unreadable = promises(workspace)
     if unreadable:
-        msg = "a declared minimum this check cannot compare"
-        raise findings.RefusedError(msg, unreadable, subject=inputs.root)
+        raise findings.RefusedError(
+            "a declared minimum this check cannot compare",
+            unreadable,
+            subject=inputs.root,
+        )
     rule(inputs.metadata, workspace, inputs.floor, inputs.root)
     majors = {crate.spec: major for crate, major in extensions}
     return plan(groups, pinned_toolchains, majors, inputs.root)
@@ -751,6 +758,9 @@ def plan(
     if found:
         if absent:
             found.append(f"({', '.join(absent)} is pinned but not installed)")
-        msg = "the declared minimum and the pinned toolchain disagree"
-        raise findings.RefusedError(msg, found, subject=root)
+        raise findings.RefusedError(
+            "the declared minimum and the pinned toolchain disagree",
+            found,
+            subject=root,
+        )
     return Plan(tuple(planned))

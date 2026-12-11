@@ -26,11 +26,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, pg_schema, pg_snapshots, pgrx_env, pgrx_postgres
-from tests import support
-from tests import test_rust_lint as planted
+from tests.unit import test_rust_lint as planted
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests import support
+
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"

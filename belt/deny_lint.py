@@ -199,8 +199,6 @@ def main(argv: list[str]) -> int:
     if shutil.which("cargo") is None:
         raise findings.RefusedError(NO_CARGO)
     roots = rust_workspaces.resolved()
-    if roots is None:
-        return 1
     if not roots:
         raise findings.RefusedError(NO_MANIFEST)
     return walked(roots, lint_root)
