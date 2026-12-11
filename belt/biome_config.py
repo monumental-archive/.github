@@ -147,7 +147,7 @@ def read_domains(path: Path) -> Domains:
     Returns:
         Identity domains mapped to their trigger packages, and the
         org-fixed domains in file order. A row of the wrong shape
-        raises biome_domains' TableError, naming it.
+        raises findings.RefusedError, naming it.
 
     """
     identity: dict[str, list[str]] = {}
@@ -165,7 +165,7 @@ def read_nursery(path: Path) -> dict[str, str]:
 
     Returns:
         Rule name mapped to its domain, or to NO_DOMAIN when it has none.
-        A row of the wrong shape raises biome_domains' TableError,
+        A row of the wrong shape raises findings.RefusedError,
         naming it.
 
     """
@@ -487,7 +487,7 @@ def run(
     try:
         domains = read_domains(MISE / "biome-domains.tsv")
         nursery = read_nursery(MISE / "biome-nursery-domains.tsv")
-    except biome_domains.TableError as bad:
+    except findings.RefusedError as bad:
         findings.finding("", str(bad))
         return 1
     claimed = read_claims(args.declaration, domains.identity)
@@ -549,11 +549,7 @@ def write_config(args: Args) -> int:
     shown: dict[str, bytes] = {}
     projects = tsconfig.projects()
     if projects:
-        if not tsconfig.installed():
-            return 1
+        tsconfig.require()
         for cfg in projects:
-            document = tsconfig.resolve(cfg)
-            if document is None:
-                return 1
-            shown[cfg] = document
+            shown[cfg] = tsconfig.resolve(cfg)
     return run(args, manifests, shown)

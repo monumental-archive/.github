@@ -113,7 +113,8 @@ def measure() -> str:
         findings.RefusedError: `go list` failed, a package's suite fails
             under gobco, or nothing was counted.
 
-    A refused toolchain raises go_toolchain.py's own refusal.
+    A refused toolchain raises go_toolchain.py's GoRefusedError, a kind
+    of it.
 
     """
     tools = toolchain()
@@ -144,22 +145,15 @@ def measure() -> str:
 
 
 def figure() -> list[str]:
-    """Measure, a refused toolchain as the finding it carries.
+    """Measure, as coverage_floor.audited reads a figure.
 
-    go_toolchain.py's refusal is not yet `findings.RefusedError`, so it
-    is raised as one here with its words (#2706).
+    A refused measurement ends the command at the launcher.
 
     Returns:
         The `go-branches <percent>` line.
 
-    Raises:
-        findings.RefusedError: the measurement was refused.
-
     """
-    try:
-        return [measure()]
-    except go_toolchain.RefusedError as refused:
-        raise findings.RefusedError(refused.message, refused.detail) from refused
+    return [measure()]
 
 
 def main(argv: list[str]) -> int:

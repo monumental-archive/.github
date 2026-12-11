@@ -152,8 +152,7 @@ def read_json(source: bytes, where: str) -> object:
     try:
         return decoded.load_json(source)
     except decoded.UndecodableError as exc:
-        msg = f"{where} is not readable: {exc}"
-        raise findings.RefusedError(msg) from None
+        raise findings.RefusedError(f"{where} is not readable: {exc}") from None
 
 
 def releasable(plan: dict[str, object]) -> tuple[str, str]:
@@ -167,19 +166,19 @@ def releasable(plan: dict[str, object]) -> tuple[str, str]:
 
     """
     if plan.get("release") is not True:
-        msg = "nothing to release: main carries no releasable change since the last tag"
-        raise DeclinedError(msg)
+        raise DeclinedError(
+            "nothing to release: main carries no releasable change since the last tag"
+        )
     commit = decoded.as_object(plan.get("commit"), "the plan's commit")
     subject = decoded.as_str(commit.get("subject"), "the plan's commit subject")
     branch = decoded.as_object(plan.get("branch"), "the plan's branch")
     name = decoded.as_str(branch.get("name"), "the plan's branch name")
     bump = decoded.as_object(plan.get("bump") or {}, "the plan's bump")
     if bump.get("requested") == "major":
-        msg = (
+        raise DeclinedError(
             "the pending release carries a breaking change,"
             " which waits for a maintainer"
         )
-        raise DeclinedError(msg)
     return subject, name
 
 
@@ -209,28 +208,25 @@ def release_pr(repo: str, branch: str, subject: str) -> int:
         "number,title,labels,mergeStateStatus",
     )
     if done.returncode != 0:
-        msg = "could not read this repository's pull requests"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError("could not read this repository's pull requests")
     listed = decoded.as_array(read_json(done.stdout, "gh pr list"), "gh pr list")
     if not listed:
-        msg = f"no open Release PR on {branch}"
-        raise DeclinedError(msg)
+        raise DeclinedError(f"no open Release PR on {branch}")
     pr = decoded.as_object(listed[0], "the Release PR")
     number = decoded.as_int(pr.get("number"), "the Release PR's number")
     if pr.get("title") != subject:
-        msg = (
+        raise DeclinedError(
             f"Release PR #{number} is not the release main now describes"
             f" ({subject}) — it has not been refreshed yet"
         )
-        raise DeclinedError(msg)
     labels = decoded.as_array(pr.get("labels"), "the Release PR's labels")
     if any(decoded.as_object(x, "a label").get("name") == "hold" for x in labels):
-        msg = f"Release PR #{number} carries the hold label"
-        raise DeclinedError(msg)
+        raise DeclinedError(f"Release PR #{number} carries the hold label")
     state = pr.get("mergeStateStatus")
     if state != "CLEAN":
-        msg = f"Release PR #{number} is not mergeable as it stands ({state})"
-        raise DeclinedError(msg)
+        raise DeclinedError(
+            f"Release PR #{number} is not mergeable as it stands ({state})"
+        )
     return number
 
 
@@ -279,11 +275,13 @@ def blast_radius(repo: str) -> dict[str, object]:
             stdout=subprocess.PIPE,
         )
     if done.returncode == CANNOT_JUDGE:
-        msg = "the published SBOMs could not be judged (stele: CANNOT_JUDGE)"
-        raise DeclinedError(msg)
+        raise DeclinedError(
+            "the published SBOMs could not be judged (stele: CANNOT_JUDGE)"
+        )
     if done.returncode not in VERDICTS:
-        msg = f"stele assert blast-radius exited {done.returncode}"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            f"stele assert blast-radius exited {done.returncode}"
+        )
     return decoded.as_object(read_json(done.stdout, "stele's report"), "the report")
 
 
@@ -326,11 +324,11 @@ def affected(report: dict[str, object], name: str) -> str:
     if supported is None:
         withheld = fact(report, "supersessionWithheld")
         why = withheld or "the policy declares no support window"
-        msg = f"no supported release could be named for {name}: {why}"
-        raise DeclinedError(msg)
+        raise DeclinedError(f"no supported release could be named for {name}: {why}")
     if of_this_repo(fact(report, "supportedReleasesAffected"), name) is None:
-        msg = f"the supported release {supported} carries no undecided advisory"
-        raise DeclinedError(msg)
+        raise DeclinedError(
+            f"the supported release {supported} carries no undecided advisory"
+        )
     return supported
 
 
@@ -347,8 +345,7 @@ def go(*args: str) -> str:
     sys.stdout.flush()
     done = subprocess.run(["go", *args], stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
-        msg = f"go {args[0]} exited {done.returncode}"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(f"go {args[0]} exited {done.returncode}")
     return done.stdout
 
 
@@ -370,8 +367,9 @@ def resolved_go() -> Resolved:
 
     """
     if shutil.which("go") is None:
-        msg = "go.mod present but go missing — pin go in mise.toml"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            "go.mod present but go missing — pin go in mise.toml"
+        )
     modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
     stdlib = Package("Go", f"stdlib@v{toolchain}")
@@ -391,8 +389,7 @@ def resolved_crates() -> Resolved:
     try:
         lock = decoded.load_toml(Path("Cargo.lock").read_bytes())
     except decoded.UndecodableError as exc:
-        msg = f"Cargo.lock is not readable: {exc}"
-        raise findings.RefusedError(msg) from None
+        raise findings.RefusedError(f"Cargo.lock is not readable: {exc}") from None
     out = set()
     for listed in decoded.as_array(lock.get("package") or [], "Cargo.lock's packages"):
         package = decoded.as_object(listed, "a Cargo.lock package")
@@ -517,8 +514,7 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
             "number",
         )
         if done.returncode != 0:
-            msg = "could not read this repository's issues"
-            raise findings.RefusedError(msg)
+            raise findings.RefusedError("could not read this repository's issues")
         listed = decoded.as_array(read_json(done.stdout, "gh issue list"), "issues")
         if not listed:
             body = ISSUE_BODY.format(supported=supported, why=why, detail=detail)
@@ -533,8 +529,9 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
                 body,
             )
             if created.returncode != 0:
-                msg = "could not open the needs-a-maintainer issue"
-                raise findings.RefusedError(msg)
+                raise findings.RefusedError(
+                    "could not open the needs-a-maintainer issue"
+                )
             print("security-release: opened an issue — this one needs a maintainer")
     raise DeclinedError(why)
 
@@ -619,8 +616,11 @@ def main(argv: list[str]) -> int:
     """Decide whether this repository releases itself.
 
     Returns:
-        0 on a decision, yes or no; 1 when none could be made, a
-        refusal ending the command at the launcher.
+        0 on a decision, yes or no.
+
+    Raises:
+        findings.RefusedError: no decision could be made; the launcher
+            writes it and ends 1.
 
     """
     argparse.ArgumentParser(
@@ -632,12 +632,10 @@ def main(argv: list[str]) -> int:
         ("GITHUB_REPOSITORY", "GITHUB_REPOSITORY is unset"),
     ):
         if not os.environ.get(name):
-            findings.finding("", unset)
-            return 1
+            raise findings.RefusedError(unset)
     for tool in ("gh", "stele"):
         if shutil.which(tool) is None:
-            findings.finding("", f"{tool} missing from the belt")
-            return 1
+            raise findings.RefusedError(f"{tool} missing from the belt")
     try:
         number, reason = decide(
             Path(os.environ["PLAN"]), os.environ["GITHUB_REPOSITORY"]
@@ -647,7 +645,6 @@ def main(argv: list[str]) -> int:
         emit("merge=false", f"reason={no}")
         return 0
     except decoded.UndecodableError as shape:
-        findings.finding("", f"cannot decide: {shape}")
-        return 1
+        raise findings.RefusedError(f"cannot decide: {shape}") from shape
     emit("merge=true", f"pr={number}", f"reason={reason}")
     return 0

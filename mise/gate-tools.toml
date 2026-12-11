@@ -93,7 +93,6 @@ when = []
 # through them (#2391).
 tasks = [
   "lint:belt-link",
-  "lint:biome-domains",
   "lint:codecov-yml",
   "lint:editorconfig",
   "lint:markdown",

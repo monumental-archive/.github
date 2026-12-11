@@ -78,10 +78,6 @@ from belt import decoded, findings
 CANDIDATES = ("mise.toml", ".mise.toml", "mise/config.toml")
 
 
-class RefusalError(Exception):
-    """A pin this reader will not answer for; the message is the remedy."""
-
-
 def tool_name(key: str) -> str:
     """Name the tool a `[tools]` key pins.
 
@@ -259,25 +255,25 @@ def caller_tools(
         The config's file name and each key's pin.
 
     Raises:
-        RefusalError: no config, naming `names`, or a `tools` that is
-            not a table.
+        findings.RefusedError: no config, naming `names`, or a `tools`
+            that is not a table.
 
     """
     config = find_config(root)
     if config is None:
-        msg = (
+        raise findings.RefusedError(
             f"no mise config in this repository ({', '.join(CANDIDATES)}),"
             f" so {', '.join(names)} cannot be read; pin them in this"
-            f" repository's mise config: they are build inputs of {input_of}"
+            f" repository's mise config: they are build inputs of {input_of}",
+            annotate=True,
         )
-        raise RefusalError(msg)
     tools = tools_of(config)
     if tools is None:
-        msg = (
+        raise findings.RefusedError(
             f"tools in {config.name} is not a table, so no tool is pinned"
-            f" there; pin the build inputs of {input_of} under [tools]"
+            f" there; pin the build inputs of {input_of} under [tools]",
+            annotate=True,
         )
-        raise RefusalError(msg)
     return config.name, tools
 
 
@@ -301,14 +297,21 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
         Key to its own version, for every key named.
 
     Raises:
-        RefusalError: no config, a `tools` that is not a table, or a key
-            the config does not pin; every such key is named.
+        ExceptionGroup: one `findings.RefusedError` per key the config
+            does not pin. A config that cannot be read is
+            `caller_tools`'s one refusal.
 
     """
     _, tools = caller_tools(root, keys, input_of)
     unpinned = [key for key in keys if key not in tools or not tools[key].first]
     if unpinned:
-        raise RefusalError("\n".join(missing(key, input_of) for key in unpinned))
+        raise ExceptionGroup(
+            "keys the caller does not pin",
+            [
+                findings.RefusedError(missing(key, input_of), annotate=True)
+                for key in unpinned
+            ],
+        )
     return {key: tools[key].first for key in keys}
 
 
@@ -328,9 +331,10 @@ def read_pins(
         has one per major, in the order the majors were named.
 
     Raises:
-        RefusalError: no config, a `tools` that is not a table, a needed
-            tool unpinned, a tool pinned under two keys, or a major with
-            no entry or two; every such tool is named.
+        ExceptionGroup: one `findings.RefusedError` per needed tool
+            unpinned, tool pinned under two keys, or major with no entry
+            or two. A config that cannot be read is `caller_tools`'s one
+            refusal.
 
     """
     majors = {name: wanted for name, wanted in (majors or {}).items() if wanted}
@@ -362,7 +366,10 @@ def read_pins(
         elif name in needed or name in majors:
             errors.append(missing(name, input_of))
     if errors:
-        raise RefusalError("\n".join(errors))
+        raise ExceptionGroup(
+            "tools the caller does not pin as needed",
+            [findings.RefusedError(error, annotate=True) for error in errors],
+        )
     return pins
 
 
@@ -414,8 +421,10 @@ def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:
 def main(argv: list[str]) -> int:
     """Print the requested pins, or refuse with one error line per tool.
 
+    Each refusal, one per pin, is the launcher's to write.
+
     Returns:
-        0 when every needed pin was read, 1 on a refusal, 2 on bad usage.
+        0 when every needed pin was read, 2 on bad usage.
 
     """
     parser = argparse.ArgumentParser(prog="belt caller-pins")
@@ -432,11 +441,6 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    try:
-        lines = (env if args.mode == "env" else install)(parser, args)
-    except RefusalError as refusal:
-        for line in str(refusal).splitlines():
-            findings.finding("", line, annotate=True)
-        return 1
+    lines = (env if args.mode == "env" else install)(parser, args)
     print(*lines, sep="\n")
     return 0

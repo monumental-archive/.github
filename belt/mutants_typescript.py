@@ -117,7 +117,8 @@ recorded` (#2638). Then one summary line; given MUTANTS_SUMMARY_DIR,
 writes `typescript.tsv` there for the job that states the totals, when
 everything was judged:
 `k/n`, the counts, and `shard`, since the excluded count is this
-shard's own files'. Exit 1 on any red.
+shard's own files'. Every red is a `findings.RefusedError`, raised
+together after the last check that can run (#2500, #2706); exit 1.
 
     belt mutants-typescript          run the leg
 """
@@ -127,7 +128,6 @@ import os
 import posixpath
 import re
 import subprocess
-import sys
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -261,34 +261,43 @@ def refused_settings(config: StrykerConfig | None) -> list[str]:
     return found
 
 
-def check_config(path: str) -> int:
+def check_config(path: str) -> None:
     """Refuse a config that excludes without a reason at the site.
 
-    Returns:
-        0 when sound, 1 otherwise.
+    Raises:
+        findings.RefusedError: the config is not readable JSON.
+        ExceptionGroup: each refused or missing setting, then the
+            remedy, then `incremental`, each a `findings.RefusedError`.
 
     """
     try:
         config = read_config(decoded.load_json(Path(path).read_bytes()))
     except (OSError, decoded.UndecodableError) as err:
-        findings.finding(LANGUAGE, f"{path} is not readable JSON: {err}")
-        return 1
+        raise findings.RefusedError(
+            f"{path} is not readable JSON: {err}", subject=LANGUAGE
+        ) from err
     found = refused_settings(config)
-    for line in found:
-        findings.finding(LANGUAGE, f"{path} {line}")
+    refused = [
+        findings.RefusedError(f"{path} {line}", subject=LANGUAGE) for line in found
+    ]
     if found:
-        findings.finding(
-            LANGUAGE, f"record each equivalent mutant at its site instead: {MARK}"
+        refused.append(
+            findings.RefusedError(
+                f"record each equivalent mutant at its site instead: {MARK}",
+                subject=LANGUAGE,
+            )
         )
-    incremental = config is not None and config.incremental
-    if incremental:
-        findings.finding(
-            LANGUAGE,
-            f"{path} sets `incremental` — a runner has no earlier"
-            " results, so it would read as on and do nothing; the leg runs every"
-            " mutant every week (deferred, #1358)",
+    if config is not None and config.incremental:
+        refused.append(
+            findings.RefusedError(
+                f"{path} sets `incremental` — a runner has no earlier"
+                " results, so it would read as on and do nothing; the leg runs every"
+                " mutant every week (deferred, #1358)",
+                subject=LANGUAGE,
+            )
         )
-    return 1 if found or incremental else 0
+    if refused:
+        raise ExceptionGroup(path, refused)
 
 
 # StrykerJS's own spelling of a mutation range (`mutate-pattern-constants`,
@@ -301,10 +310,6 @@ SYNTAX = re.compile(r"[\\*?\[\]{}()!]")
 TOKEN = re.compile(r"\\.|.", re.DOTALL)
 # What `full_match` spells another way: an escape, and a class's `[^`.
 RESPELLED = re.compile(r"\\(.)|\[\^", re.DOTALL)
-
-
-class ShareError(ValueError):
-    """The config's `mutate` list cannot be shared out by file."""
 
 
 def groups(pattern: str) -> list[tuple[int, int]]:
@@ -438,8 +443,8 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
         The files to mutate, sorted.
 
     Raises:
-        ShareError: an entry has a range or an extglob, or the list
-            matches no file.
+        findings.RefusedError: an entry has a range or an extglob, or
+            the list matches no file.
 
     """
     chosen: set[str] = set()
@@ -447,20 +452,23 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
         negate = entry.startswith("!")
         glob = entry.removeprefix("!")
         if RANGE.match(glob):
-            msg = (
+            raise findings.RefusedError(
                 f"`mutate` entry '{entry}' carries a mutation range; a range"
-                " cannot be shared out by file"
+                " cannot be shared out by file",
+                subject=LANGUAGE,
             )
-            raise ShareError(msg)
         if EXTGLOB.search(glob):
-            msg = f"`mutate` entry '{entry}' is an extglob, which the leg cannot expand"
-            raise ShareError(msg)
+            raise findings.RefusedError(
+                f"`mutate` entry '{entry}' is an extglob, which the leg cannot expand",
+                subject=LANGUAGE,
+            )
         globs = [relative(x, root) for x in braces(glob)]
         hit = {f for f in files if any(matches(f, g) for g in globs)}
         chosen = chosen - hit if negate else chosen | hit
     if not chosen:
-        msg = "`mutate` matches no tracked file"
-        raise ShareError(msg)
+        raise findings.RefusedError(
+            "`mutate` matches no tracked file", subject=LANGUAGE
+        )
     return sorted(chosen)
 
 
@@ -471,16 +479,16 @@ def argument(files: list[str]) -> str:
         The files, escaped, joined by commas.
 
     Raises:
-        ShareError: a file's name cannot be carried.
+        findings.RefusedError: a file's name cannot be carried.
 
     """
     for path in files:
         if "," in path or RANGE.match(path):
-            msg = (
+            raise findings.RefusedError(
                 f"{path}: StrykerJS's --mutate cannot name this file (a comma,"
-                " or a trailing range)"
+                " or a trailing range)",
+                subject=LANGUAGE,
             )
-            raise ShareError(msg)
     return ",".join(SYNTAX.sub(r"\\\g<0>", path) for path in files)
 
 
@@ -491,7 +499,7 @@ def shares(path: str, shard: str) -> tuple[list[str], int]:
         The shard's files and how many the whole list holds.
 
     Raises:
-        ShareError: the list or a file cannot be shared out.
+        findings.RefusedError: the list or a file cannot be shared out.
 
     """
     k, n = shard_.parse(shard, SHARD) or (1, 1)
@@ -499,8 +507,7 @@ def shares(path: str, shard: str) -> tuple[list[str], int]:
         "mutate"
     )
     if not decoded.is_strings(mutate):
-        msg = f"{path} names no `mutate` list"
-        raise ShareError(msg)
+        raise findings.RefusedError(f"{path} names no `mutate` list", subject=LANGUAGE)
     every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
     return every[k - 1 :: n], len(every)
 
@@ -513,25 +520,22 @@ def summary(summary_dir: str | None, row: str) -> None:
     Path(summary_dir, "typescript.tsv").write_text(f"{row}\n")
 
 
-def share(path: str, shard: str, summary_dir: str | None) -> str | None:
+def share(path: str, shard: str, summary_dir: str | None) -> str:
     """Cut this shard's share of the files to mutate.
 
     Returns:
-        The share as one `--mutate` argument, "" when it is empty; None
-        on any red.
+        The share as one `--mutate` argument, "" when it is empty.
+
+    Raises:
+        findings.RefusedError: the config cannot be read, or the shard
+            or the list cannot be shared out, the leg its subject.
 
     """
     try:
         mine, every = shares(path, shard)
-        text = argument(mine)
-    except (
-        OSError,
-        decoded.UndecodableError,
-        ShareError,
-        findings.RefusedError,
-    ) as err:
-        findings.finding(LANGUAGE, str(err))
-        return None
+    except (OSError, findings.RefusedError) as err:
+        raise findings.RefusedError(str(err), subject=LANGUAGE) from err
+    text = argument(mine)
     print(f"{LABEL}: shard {shard}: {len(mine)} of {every} files")
     if not mine:
         summary(summary_dir, f"{shard}\t0\t0\t0\t0\tshard")
@@ -735,18 +739,22 @@ def classify(report: Report | None, *, whole: bool) -> Verdict:
     return verdict
 
 
-def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
+def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> None:
     """Read the report, print the verdict, write the counts.
 
-    Returns:
-        0 when nothing is unexplained, 1 otherwise.
+    Raises:
+        findings.RefusedError: the report cannot be read.
+        ExceptionGroup: each mutant not judged, each red, then the
+            remedy, each a `findings.RefusedError`; whenever anything is
+            unexplained.
 
     """
     try:
         report = read_report(decoded.load_json(Path(path).read_bytes()))
     except (OSError, decoded.UndecodableError) as err:
-        findings.finding(LANGUAGE, f"no readable report at {path}: {err}")
-        return 1
+        raise findings.RefusedError(
+            f"no readable report at {path}: {err}", subject=LANGUAGE
+        ) from err
     verdict = classify(report, whole=shard.endswith("/1"))
     for survivor in verdict.survived:
         print(f"{LABEL}: survived: {survivor.where}")
@@ -754,10 +762,13 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
             print(f"    tests ran: {test}")
     for where in verdict.not_covered:
         print(f"{LABEL}: not covered: {where}")
-    for line in verdict.unjudged:
-        findings.finding(LANGUAGE, f"not judged: {line}")
-    for line in verdict.red:
-        findings.finding(LANGUAGE, line)
+    refused = [
+        *(
+            findings.RefusedError(f"not judged: {line}", subject=LANGUAGE)
+            for line in verdict.unjudged
+        ),
+        *(findings.RefusedError(line, subject=LANGUAGE) for line in verdict.red),
+    ]
     print(
         f"{LABEL}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
@@ -771,14 +782,16 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
             f"\t{verdict.excluded}\tshard",
         )
     if not verdict.green:
-        findings.finding(
-            LANGUAGE,
-            "red — delete code a survivor proves redundant, kill each survivor"
-            " with an assertion, add a test for each mutant no test reaches, or"
-            " record an equivalent mutant at its"
-            f" site: {MARK}",
+        refused.append(
+            findings.RefusedError(
+                "red — delete code a survivor proves redundant, kill each survivor"
+                " with an assertion, add a test for each mutant no test reaches, or"
+                " record an equivalent mutant at its"
+                f" site: {MARK}",
+                subject=LANGUAGE,
+            )
         )
-    return 0 if verdict.green else 1
+        raise ExceptionGroup(path, refused)
 
 
 def changed() -> list[str]:
@@ -821,70 +834,82 @@ def stryker(mutate: str) -> tuple[int, list[str]]:
     return running.returncode, list(tail)
 
 
-def refused() -> bool:
+def held() -> None:
     """Hold the tree to what the leg needs before StrykerJS runs.
 
-    Returns:
-        True when a finding refuses the run.
+    Every check runs, and every refusal is raised together (#2500).
+
+    Raises:
+        ExceptionGroup: each refusal, a `findings.RefusedError`.
 
     """
-    red = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = []
     if not os.environ.get("CI"):
-        findings.finding(
-            LANGUAGE,
-            "CI is unset — mutants run in place with the tree's own environment,",
-            [
-                (
-                    "so this leg runs on a runner only (repo-mutants.yml),"
-                    " never a workstation"
-                )
-            ],
+        refused.append(
+            findings.RefusedError(
+                "CI is unset — mutants run in place with the tree's own environment,",
+                [
+                    (
+                        "so this leg runs on a runner only (repo-mutants.yml),"
+                        " never a workstation"
+                    )
+                ],
+                subject=LANGUAGE,
+            )
         )
-        red = True
-    if check_config(ADOPTION) != 0:
-        red = True
+    try:
+        check_config(ADOPTION)
+    except* findings.RefusedError as group:
+        refused.append(group)
     if not os.access(STRYKER, os.X_OK):
-        findings.finding(
-            LANGUAGE,
-            f"{ADOPTION} is tracked but {STRYKER} is missing — add",
-            [
-                (
-                    "@stryker-mutator/core and its runner plugin to devDependencies,"
-                    " and install"
-                )
-            ],
+        refused.append(
+            findings.RefusedError(
+                f"{ADOPTION} is tracked but {STRYKER} is missing — add",
+                [
+                    (
+                        "@stryker-mutator/core and its runner plugin to"
+                        " devDependencies, and install"
+                    )
+                ],
+                subject=LANGUAGE,
+            )
         )
-        red = True
     if tracked.has(REPORT):
-        findings.finding(
-            LANGUAGE,
-            f"{REPORT} is tracked; it is StrykerJS's output, and the leg replaces it",
+        refused.append(
+            findings.RefusedError(
+                (
+                    f"{REPORT} is tracked; it is StrykerJS's output, and the leg"
+                    " replaces it"
+                ),
+                subject=LANGUAGE,
+            )
         )
-        red = True
-    dirty = changed()
-    for item in dirty:
-        findings.finding(
-            LANGUAGE,
+    refused.extend(
+        findings.RefusedError(
             f"uncommitted: {item}",
             ["the leg mutates tracked files in place; it runs on a clean tree only"],
+            subject=LANGUAGE,
         )
-    return red or bool(dirty)
+        for item in changed()
+    )
+    if refused:
+        raise ExceptionGroup(ADOPTION, refused)
 
 
-def mutated(mutate: str, shard: str, summary_dir: str | None) -> int:
+def mutated(mutate: str, shard: str, summary_dir: str | None) -> None:
     """Run StrykerJS on the share and judge its report.
 
-    Returns:
-        0 when nothing is unexplained, 1 otherwise.
+    Raises:
+        ExceptionGroup: each tracked file StrykerJS left changed, then a
+            run that judged nothing, or the verdict's refusals; each a
+            `findings.RefusedError`.
 
     """
     report = Path(REPORT)
     report.unlink(missing_ok=True)
     status, tail = stryker(mutate)
-    left = changed()
-    for item in left:
-        findings.finding(
-            LANGUAGE,
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
+        findings.RefusedError(
             f"left changed after the run: {item}",
             [
                 (
@@ -892,56 +917,73 @@ def mutated(mutate: str, shard: str, summary_dir: str | None) -> int:
                     " restore it with git"
                 )
             ],
+            subject=LANGUAGE,
         )
+        for item in changed()
+    ]
     if status != 0:
-        findings.finding(
-            LANGUAGE, f"StrykerJS exited {status} — nothing judged; its output:"
+        refused.append(
+            findings.RefusedError(
+                f"StrykerJS exited {status} — nothing judged; its output:",
+                [f"  {line}" for line in tail],
+                subject=LANGUAGE,
+            )
         )
-        for line in tail:
-            print(f"    {line}", file=sys.stderr)
-        return 1
-    if not report.is_file() or report.stat().st_size == 0:
-        findings.finding(LANGUAGE, f"StrykerJS wrote no {REPORT}")
-        return 1
-    try:
-        judged = judge(REPORT, summary_dir, shard)
-    finally:
-        report.unlink()
-    return 1 if left else judged
+    elif not report.is_file() or report.stat().st_size == 0:
+        refused.append(
+            findings.RefusedError(f"StrykerJS wrote no {REPORT}", subject=LANGUAGE)
+        )
+    else:
+        try:
+            judge(REPORT, summary_dir, shard)
+        except* findings.RefusedError as group:
+            refused.append(group)
+        finally:
+            report.unlink()
+    if refused:
+        raise ExceptionGroup(LABEL, refused)
 
 
 def run() -> int:
     """Run the leg on this shard.
 
     Returns:
-        0 when every mutant of the shard is explained or the leg skips, 1
-        otherwise.
+        0 when every mutant of the shard is explained or the leg skips.
+
+    Raises:
+        ExceptionGroup: each StrykerJS config the leg cannot read, then
+            the tree's refusals, each a `findings.RefusedError`.
 
     """
     shard = os.environ.get(SHARD) or "1/1"
     summary_dir = os.environ.get(SUMMARY)
-    others = [f for f in tracked.tracked(*OTHER_CONFIGS) if f != ADOPTION]
-    for item in others:
-        findings.finding(
-            LANGUAGE,
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
+        findings.RefusedError(
             f"a StrykerJS config the leg cannot read: {item}",
             [f"the leg reads {ADOPTION} only; move the config there"],
+            subject=LANGUAGE,
         )
+        for item in tracked.tracked(*OTHER_CONFIGS)
+        if item != ADOPTION
+    ]
     if not tracked.has(ADOPTION):
-        if others:
-            return 1
+        if refused:
+            raise ExceptionGroup(LABEL, refused)
         print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(summary_dir, f"{shard}\tskipped")
         return 0
-    if refused() or others:
-        return 1
+    try:
+        held()
+    except* findings.RefusedError as group:
+        refused.append(group)
+    if refused:
+        raise ExceptionGroup(LABEL, refused)
     mutate = share(ADOPTION, shard, summary_dir)
-    if mutate is None:
-        return 1
     if not mutate:
         print(f"{LABEL}: shard {shard}: no file to mutate, nothing run")
         return 0
-    return mutated(mutate, shard, summary_dir)
+    mutated(mutate, shard, summary_dir)
+    return 0
 
 
 def main(argv: list[str]) -> int:
