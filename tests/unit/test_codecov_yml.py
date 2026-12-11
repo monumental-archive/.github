@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 GREEN = "lint:codecov-yml: no Codecov config tracked; the org's Global YAML applies\n"
 NAMES = ("codecov.yml", ".codecov.yml", "codecov.yaml", ".codecov.yaml")

@@ -32,10 +32,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from tests import support
+from tests.repo import support as repo_support
 
-CANON = support.CANON
+if TYPE_CHECKING:
+    from tests.support import shared as support
+
+CANON = repo_support.CANON
 BELT = CANON / "mise"
 
 STUB = (CANON / "workflow-templates" / "ci.yml").read_text()
@@ -71,7 +75,7 @@ def run(
     *,
     env: support.Env,
     track: support.Track,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
     """Run one task in a planted tree.
 
@@ -102,7 +106,7 @@ def lint(
     *,
     env: support.Env,
     track: support.Track,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
     """Run the lint against one planted gate caller.
 
@@ -139,7 +143,7 @@ def assert_ok(
     *,
     env: support.Env,
     track: support.Track,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """Assert a clean pass with the ok line and nothing on stderr."""
     done = lint(workflow, env=env, track=track, task_run=task_run)
@@ -149,14 +153,14 @@ def assert_ok(
 
 
 def test_the_canons_stub_passes(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """The template every repository copies is clean."""
     assert_ok(STUB, env=env, track=track, task_run=task_run)
 
 
 def test_the_canons_own_gate_passes(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """The canon's self-applied gate is clean."""
     assert_ok(GATE, env=env, track=track, task_run=task_run)
@@ -178,7 +182,7 @@ def assert_red(
     *,
     env: support.Env,
     track: support.Track,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """Assert exit 1 and exactly the concurrency message on stderr."""
     done = lint(workflow, env=env, track=track, task_run=task_run)
@@ -188,7 +192,7 @@ def assert_red(
 
 
 def test_the_pre_1195_stub_is_red(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """The stub every repository carried before #1195."""
     assert_red(
@@ -200,14 +204,14 @@ def test_the_pre_1195_stub_is_red(
 
 
 def test_the_pre_1617_group_is_red(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """Every push to the default branch shares the ref's one group."""
     assert_red(planted(GROUP, PRE_1617_GROUP), env=env, track=track, task_run=task_run)
 
 
 def test_cancel_false_is_red(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """Five pushes to a pull request would run five gates."""
     assert_red(
@@ -219,7 +223,7 @@ def test_cancel_false_is_red(
 
 
 def test_a_missing_concurrency_block_is_red(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """No group at all is not the group."""
     assert_red(
@@ -231,7 +235,7 @@ def test_a_missing_concurrency_block_is_red(
 
 
 def test_a_second_cancel_line_that_disagrees_is_red(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """One right line does not excuse a wrong one."""
     assert_red(
@@ -249,7 +253,7 @@ def test_a_second_cancel_line_that_disagrees_is_red(
 
 
 def test_the_task_body_hands_the_helper_the_canon(
-    env: support.Env, track: support.Track, task_run: support.TaskRunner
+    env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """fix:gate-stub's body names the canon from `belt identity` and fixes."""
     with tempfile.TemporaryDirectory() as tmp:

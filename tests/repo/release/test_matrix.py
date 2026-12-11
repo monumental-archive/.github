@@ -8,12 +8,12 @@ the canon tracks it, a file of the tree the package does not carry.
 from typing import TYPE_CHECKING
 
 from belt.release import matrix
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     import pytest
 
-TRACKED = support.CANON / "docker" / "pgrx-base-images.toml"
+TRACKED = repo_support.CANON / "docker" / "pgrx-base-images.toml"
 
 
 def test_pg19_is_planned_from_the_real_mapping(

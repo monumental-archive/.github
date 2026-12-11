@@ -26,7 +26,7 @@ import pytest
 
 from belt import findings, gate_cache_key, launcher
 from belt.tree import ROOT
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

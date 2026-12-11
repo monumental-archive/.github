@@ -16,12 +16,12 @@ import pytest
 
 from belt import decoded, workflow_yaml
 from belt.release import propose_fuzz_corpus
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "repo-deep-tests.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "repo-deep-tests.yml"
 STUBS = (
-    support.CANON / "workflow-templates" / "deep-tests.yml",
-    support.CANON / ".github" / "workflows" / "self-deep-tests.yml",
+    repo_support.CANON / "workflow-templates" / "deep-tests.yml",
+    repo_support.CANON / ".github" / "workflows" / "self-deep-tests.yml",
 )
 
 
@@ -189,11 +189,10 @@ def test_the_fuzz_matrix_is_the_applies_output() -> None:
         for s in workflow_yaml.steps(fuzz)
         if "mise run audit:" in str(s.get("run", ""))
     ]
-    want: list[tuple[str, str]] = [
+    assert tasks == [
         ("mise run audit:fuzz", "${{ matrix.kind == 'rust' }}"),
         ("mise run audit:go-fuzz", "${{ matrix.kind == 'go' }}"),
     ]
-    assert want == tasks
 
 
 def test_the_stubs_run_every_night() -> None:

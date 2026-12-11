@@ -5,7 +5,7 @@ writes for a message carrying a newline, a CR or a `%` (the escape bash
 3.2 gets wrong when the `%` is unquoted), and for several arguments.
 
 The law, read line by line from every tracked script, workflow step and
-task body in the canon (listed through support.tracked, #1618), the
+task body in the canon (listed through repo_support.tracked, #1618), the
 function file excepted:
 
 1. A quoted string that begins a workflow command (`::name::` or
@@ -31,15 +31,15 @@ import subprocess
 from pathlib import Path
 
 from belt import workflow_yaml
-from tests import support
-from tests.unit.test_workflow_command_sh import (
+from tests.repo import support as repo_support
+from tests.support.workflow_command_sh import (
     PRINTS,
     grouped,
     rule_one,
     rule_two,
 )
 
-CANON = support.CANON
+CANON = repo_support.CANON
 WRITER = CANON / "mise" / "workflow-command.sh"
 SKIP = {"vendor", "testdata"}
 
@@ -107,7 +107,7 @@ def held_files(root: Path) -> list[Path]:
         test-data trees and the writer itself.
 
     """
-    names = support.tracked(
+    names = repo_support.tracked(
         root, "*.sh", "mise/config.toml", "mise.toml", ".github/*.yml", ".github/*.yaml"
     )
     return [

@@ -1,7 +1,7 @@
 """The crates.io sparse-index path rule, once (#1383).
 
 Every bucket of cargo's layout, read against paths the index host
-serves: `ed/tf/edtf-core` is release/testdata's captured record, and
+serves: `ed/tf/edtf-core` is testdata/release's captured record, and
 `3/s/syn`, `2/cc`, `1/a` are the host's own short-name buckets.
 """
 

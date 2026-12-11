@@ -7,9 +7,9 @@ rows are tests/unit/release/test_derive_release.py's.
 import pytest
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "publish.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "publish.yml"
 
 
 @pytest.mark.parametrize(

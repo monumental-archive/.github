@@ -49,14 +49,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 from tests.repo.release import test_job_installs as job_installs
 from tests.repo.release.test_job_installs import Job, Step, field, inputs, parsed, table
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
+CANON = repo_support.CANON
 CI = CANON / ".github" / "workflows" / "ci.yml"
 
 

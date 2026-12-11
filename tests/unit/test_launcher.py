@@ -17,18 +17,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, tracked
-from tests import support
+from tests.support import shared as support
+from tests.support.launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-USAGE = "usage: belt [-h] command\n"
-# The status a planted refusal carries: neither 1 nor 0.
-REFUSED_STATUS = 3
-TYPES_REFUSED = (
-    "usage: belt python-types [-h]\n"
-    "belt python-types: error: unrecognized arguments: --no-such-flag\n"
-)
 
 
 def refusals(*statuses: int) -> list[findings.RefusedError]:

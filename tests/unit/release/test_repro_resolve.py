@@ -22,7 +22,7 @@ from belt.release import repro_resolve
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 
 @pytest.fixture

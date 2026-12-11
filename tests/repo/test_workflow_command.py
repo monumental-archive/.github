@@ -6,16 +6,16 @@ command: `::`, a command name, then `::` or a space (a plain literal,
 or the literal head of an f-string). No list of names: the next one is
 refused too. Test and property files are exempt: they hold the commands
 they expect to read. The files are the tree's tracked ones, listed
-through support.tracked (#1618). The law's reader and its rows, and
+through repo_support.tracked (#1618). The law's reader and its rows, and
 the writer's, are tests/unit/test_workflow_command.py's.
 """
 
 from pathlib import Path
 
-from tests import support
-from tests.unit.test_workflow_command import command_strings
+from tests.repo import support as repo_support
+from tests.support.workflow_command import command_strings
 
-CANON = support.CANON
+CANON = repo_support.CANON
 MODULE = Path("belt/workflow_command.py")
 # Directories the walk never enters: tool state, vendored trees, caches.
 SKIP = {"vendor", "testdata"}
@@ -31,7 +31,7 @@ def python_files(root: Path) -> list[Path]:
     """
     return [
         Path(name)
-        for name in support.tracked(root, "*.py")
+        for name in repo_support.tracked(root, "*.py")
         if not Path(name).name.startswith(("test_", "prop_"))
         and not SKIP.intersection(Path(name).parts)
     ]
@@ -48,7 +48,7 @@ def findings(root: Path) -> list[str]:
     for rel in python_files(root):
         if rel == MODULE:
             continue
-        source = support.source(root / rel)
+        source = (root / rel).read_text()
         out += [f"{rel}:{line}" for line in command_strings(source)]
     return out
 

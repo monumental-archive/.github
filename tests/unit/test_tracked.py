@@ -23,7 +23,7 @@ from belt import tracked
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 # A git that fails every call, as git does outside a repository.
 FAILING_GIT = "#!/bin/sh\necho 'git: planted failure' >&2\nexit 128\n"

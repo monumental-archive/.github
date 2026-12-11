@@ -22,7 +22,7 @@ import pytest
 from belt import findings, pg_snapshots
 from belt.pg_snapshots import Snapshot
 from belt.rust_task import NO_CARGO
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

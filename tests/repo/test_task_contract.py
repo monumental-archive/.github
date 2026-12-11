@@ -34,13 +34,17 @@ import sys
 import tempfile
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, mutants
-from tests import support
+from tests.repo import support as repo_support
 
-BELT = support.MISE
+if TYPE_CHECKING:
+    from tests.support import shared as support
+
+BELT = repo_support.MISE
 CONFIG = BELT / "config.toml"
 
 
@@ -53,7 +57,7 @@ def shell(task: dict[str, object]) -> str:
     """
     file = task.get("file")
     if isinstance(file, str):
-        path = file.replace("{{ env.ORG_BELT_DIR }}", str(support.MISE))
+        path = file.replace("{{ env.ORG_BELT_DIR }}", str(repo_support.MISE))
         return Path(path).read_text()
     return str(task.get("run", ""))
 
@@ -150,7 +154,7 @@ def test_ci_runs_no_mutation_leg() -> None:
         name
         for name in closure("ci", defined)
         if leg.search(text := shell(defined[name]))
-        or "mutants" in support.launched(text)
+        or "mutants" in repo_support.launched(text)
     )
     assert hits == []
 
@@ -340,7 +344,7 @@ def leg_files() -> list[str]:
     """
     return sorted(
         path.stem.removeprefix("mutants_")
-        for path in support.PACKAGE.glob("mutants_*.py")
+        for path in repo_support.PACKAGE.glob("mutants_*.py")
     )
 
 
@@ -383,8 +387,8 @@ def test_every_leg_is_one_name_of_the_task() -> None:
 
     A leg file nobody runs cannot exist, nor a name of a missing leg.
     """
-    task = support.task_file("audit:mutants").read_text()
-    assert support.launched(task) == ["mutants"]
+    task = repo_support.task_file("audit:mutants").read_text()
+    assert repo_support.launched(task) == ["mutants"]
     assert sorted(mutants.LEGS) == leg_files()
     assert len(mutants.LEGS) == len(set(mutants.LEGS))
 

@@ -26,7 +26,7 @@ ls-files --error-unmatch` presence check (none at all is every file), `compgen
 task with no such exit, must be unconditional. A task whose file is
 one command skips in the command (#2706): its guard is what the
 command's `main` tests before it returns `skipped(...)`, read from its
-syntax tree by `support.python_guard`, and every tool the command calls
+syntax tree by `repo_support.python_guard`, and every tool the command calls
 runs past it. Reading a guard can only widen a condition, never narrow
 it: an unreadable guard is "always".
 
@@ -53,13 +53,15 @@ import pytest
 from belt import decoded, gate_tools, launcher, python_runs, selections, typed_std
 from belt.release import caller_pins
 from belt.tracked import tracked as git_tracked
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from tests.support import shared as support
 
-CANON = support.CANON
+
+CANON = repo_support.CANON
 # A workflow step runs the command outside mise, so its findings carry
 # the command's own name, which the launcher sets (findings.task_name,
 # #1934).
@@ -86,7 +88,7 @@ class Tree:
 
 
 # The canon's own belt.
-REAL = Tree(CANON / "mise", support.PACKAGE)
+REAL = Tree(CANON / "mise", repo_support.PACKAGE)
 
 
 # What `ci` runs besides the `lint:*` wildcard (its `depends`), and the
@@ -267,8 +269,8 @@ def expand(tree: Tree, text: str, seen: set[str]) -> list[tuple[str, str]]:
             for name in found(SCRIPT, gate_tools.strip_literals(line) + " " + line)
             if name.endswith(".sh") and (tree.belt / name).is_file()
         ]
-        for command in support.launched(line):
-            module = support.command_module(command, tree.package)
+        for command in repo_support.launched(line):
+            module = repo_support.command_module(command, tree.package)
             if module is not None:
                 names.append(module.relative_to(tree.package).as_posix())
         for name in names:
@@ -309,7 +311,7 @@ def delivered(tree: Tree) -> dict[str, str]:
 
     """
     functions: dict[str, str] = {}
-    line = support.config_lines(tree.belt / "config.toml", "env", "BASH_ENV")
+    line = repo_support.config_lines(tree.belt / "config.toml", "env", "BASH_ENV")
     todo = found(r"\{\{ env\.ORG_BELT_DIR \}\}/([\w-]+\.sh)", line["BASH_ENV"])
     read: set[str] = set()
     while todo:
@@ -364,7 +366,7 @@ def ran(tree: Tree, name: str, seen: set[str]) -> list[tuple[str, str]]:
 @cache
 def _source(tree: Tree, name: str) -> str:
     home = tree.package if name.endswith(".py") else tree.belt
-    return support.source(home / name)
+    return (home / name).read_text()
 
 
 @cache
@@ -393,7 +395,7 @@ def belt_imports(tree: Tree, name: str) -> list[str]:
     out = [name]
     todo = [name]
     while todo:
-        for path in support.belt_modules(_source(tree, todo.pop()), tree.package):
+        for path in repo_support.belt_modules(_source(tree, todo.pop()), tree.package):
             imported = path.relative_to(tree.package).as_posix()
             if imported not in out:
                 out.append(imported)
@@ -454,7 +456,7 @@ def guard(tree: Tree, text: str, lines: list[tuple[str, str]]) -> Guarded:
 
     A task whose file is one command skips in the command: its `main`
     tests the tracked files and returns `skipped(...)`, read by
-    `support.python_guard`, following the calls on the way into the
+    `repo_support.python_guard`, following the calls on the way into the
     belt's own modules. Every line from that command's on is the
     command's own, so each runs past its guard, but for the tools the
     command starts before it. A body of more than one command is read
@@ -471,7 +473,7 @@ def guard(tree: Tree, text: str, lines: list[tuple[str, str]]) -> Guarded:
     if len(commands(text)) == 1:
         for at, (kind, _) in enumerate(lines):
             if kind.startswith("py:"):
-                read = support.python_guard(
+                read = repo_support.python_guard(
                     _source(tree, kind[3:]), lambda name: module_text(tree, name)
                 )
                 if read is not None:
@@ -712,8 +714,7 @@ def test_table_names_every_belt_tool() -> None:
 
 def test_table_holds_the_tasks() -> None:
     """The real table against the real task bodies."""
-    none: list[str] = []
-    assert none == drift(gate_tools.load_table(), derivation(REAL))
+    assert drift(gate_tools.load_table(), derivation(REAL)) == []
 
 
 # A computed task name, run by a body's shell (`mise run "$task"`) or by
@@ -1086,8 +1087,8 @@ FUZZ = (
 def test_a_commands_guard_is_read_by_its_shape(
     source: str, paths: set[str] | None, started: set[str] | None
 ) -> None:
-    """Each shape `support.python_guard` reads, or finds no guard in (#2706)."""
-    got = support.python_guard(source, MODULES.get)
+    """Each shape `repo_support.python_guard` reads, or finds no guard in (#2706)."""
+    got = repo_support.python_guard(source, MODULES.get)
     want = None if paths is None else (paths, started)
     assert (None if got is None else (set(got.paths), set(got.started))) == want
 
@@ -1124,8 +1125,7 @@ def test_a_continued_selection_is_read_whole() -> None:
     skip = first_skip(lines)
     if skip is None:
         pytest.fail("the planted body never skips")
-    selected: set[str] = {"*.js", "*.json", "*.css"}
-    assert selected == guard_paths(lines[: skip + 1])
+    assert {"*.js", "*.json", "*.css"} == guard_paths(lines[: skip + 1])
 
 
 @pytest.mark.parametrize(
@@ -1243,7 +1243,7 @@ PLANTED_CONFIG = '[env]\nBASH_ENV = ""\n'
 
 
 def planted_belt(
-    plant: support.Plant, tmp_path: Path, files: Mapping[str, str]
+    plant: repo_support.Plant, tmp_path: Path, files: Mapping[str, str]
 ) -> Tree:
     """Plant a belt of a row's own under its `tmp_path`, by conftest's `plant`.
 
@@ -1258,7 +1258,7 @@ def planted_belt(
 
 
 def test_a_helper_calls_what_a_belt_script_it_runs_calls(
-    plant: support.Plant, tmp_path: Path
+    plant: repo_support.Plant, tmp_path: Path
 ) -> None:
     """Planted: a helper sources a script it hands `script()`; its tool is called.
 
@@ -1283,8 +1283,7 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
             ),
         },
     )
-    planted: list[str] = ["planted.sh"]
-    assert planted == python_code(tree, "runs.py").scripts
+    assert python_code(tree, "runs.py").scripts == ["planted.sh"]
     runs = expand(
         tree,
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" runs',
@@ -1295,7 +1294,7 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
 
 
 def test_a_name_in_a_message_is_charged_nothing(
-    plant: support.Plant, tmp_path: Path
+    plant: repo_support.Plant, tmp_path: Path
 ) -> None:
     """Planted: a tool and a script named only in a message (#1903).
 
@@ -1322,7 +1321,9 @@ def test_a_name_in_a_message_is_charged_nothing(
     assert first_call(tree, says, ["git"]) == 1
 
 
-def test_a_list_a_wrapper_runs_is_a_call(plant: support.Plant, tmp_path: Path) -> None:
+def test_a_list_a_wrapper_runs_is_a_call(
+    plant: repo_support.Plant, tmp_path: Path
+) -> None:
     """Planted: an argv literal handed to the helper's own wrapper (#2037)."""
     tree = planted_belt(
         plant,
@@ -1357,8 +1358,7 @@ def test_the_belt_helpers_that_run_no_belt_script() -> None:
             for name in python_code(REAL, module).scripts
         }
         assert not reached
-    none: list[str] = []
-    assert none == python_code(REAL, "testing_adoption.py").scripts
+    assert python_code(REAL, "testing_adoption.py").scripts == []
     adoption = expand(
         REAL,
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" testing-adoption',
@@ -1606,7 +1606,7 @@ def test_the_disable_mode(
 def test_the_helper_refuses_a_table_out_of_step(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
-    belt: support.Belt,
+    belt: repo_support.Belt,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1730,15 +1730,12 @@ def test_a_well_formed_row_decodes() -> None:
             '[tools.b]\nrun = ["b1"]\n',
         )
         got = gate_tools.load_table(table)
-    rows: dict[str, gate_tools.Row] = {
+    assert {
         "a": gate_tools.Row(tasks=("lint:a",), when=(), needs=("b",)),
         "b": gate_tools.Row(run=("b1",)),
-    }
-    assert rows == got
-    b1: list[str] = ["b1"]
-    assert b1 == gate_tools.commands("b", got["b"])
-    a: list[str] = ["a"]
-    assert a == gate_tools.commands("a", got["a"])
+    } == got
+    assert gate_tools.commands("b", got["b"]) == ["b1"]
+    assert gate_tools.commands("a", got["a"]) == ["a"]
 
 
 def test_quoted_literals_are_blanked_and_a_substitution_kept() -> None:

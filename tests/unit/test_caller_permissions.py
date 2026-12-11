@@ -25,7 +25,7 @@ import pytest
 
 from belt import caller_permissions, findings, launcher
 from belt.tree import ROOT
-from tests import support
+from tests.support import shared as support
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:caller-permissions"

@@ -26,7 +26,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt import zizmor_ignores as zi
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

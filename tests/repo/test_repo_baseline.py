@@ -35,13 +35,14 @@ import pytest
 from belt import decoded, findings, launcher
 from belt import repo_baseline as rb
 from belt.tree import ROOT
-from tests import support
+from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-HERE = support.CANON / "settings"
+HERE = repo_support.CANON / "settings"
 ORG = "monumental-archive"
 TASK = "repo-baseline"
 APPLY = "run: belt repo-baseline apply"
@@ -64,7 +65,7 @@ def roster() -> list[str]:
         Each repository's name, in the policy's order.
 
     """
-    policy = read_object(support.CANON / "slsa" / "assert-policy.json")
+    policy = read_object(repo_support.CANON / "slsa" / "assert-policy.json")
     population = decoded.as_object(policy["population"], "population")
     listed = decoded.as_array(population["repositories"], "repositories")
     return [
@@ -343,7 +344,7 @@ def org(
 
     """
     as_task(TASK)
-    monkeypatch.chdir(support.CANON)
+    monkeypatch.chdir(repo_support.CANON)
     monkeypatch.setenv("GH_TOKEN", "audit-token")
     monkeypatch.setenv("PACKAGES_TOKEN", "packages-token")
     # The launcher names the command in sys.argv; the row gets it back.
@@ -453,7 +454,7 @@ def test_a_launched_check_names_its_findings_by_the_command(
     org-settings.yml's baseline-drift step names no task, so the finding
     writer falls back to the command the launcher was given.
     """
-    monkeypatch.chdir(support.CANON)
+    monkeypatch.chdir(repo_support.CANON)
     forge = Forge()
     forge.settings(REPO, has_wiki=True)
     monkeypatch.setattr(rb, "gh", forge)

@@ -28,12 +28,13 @@ from typing import Protocol
 import pytest
 
 from belt import decoded, launcher, python_properties, shard, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
+from tests.support import shared as support
 
 # The processes the run fans out over when it is handed four files.
 WORKERS = 4
 
-CANON = support.CANON
+CANON = repo_support.CANON
 GIT = support.tool("git")
 PYTHON = support.tool("python3")
 

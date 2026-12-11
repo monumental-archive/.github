@@ -7,13 +7,13 @@ tests/unit/test_embedded_shell.py's.
 """
 
 from belt import embedded_shell as es
-from tests import support
+from tests.repo import support as repo_support
 
 # lint:badges never runs fix:badges through a nested mise (#394): the
 # derivation is `belt badges` (belt/badges.py), which both tasks start.
 # These rows run the check over the REAL task file, as it is and with
 # #394's old line put back.
-BADGES = support.task_file("lint:badges")
+BADGES = repo_support.task_file("lint:badges")
 BADGES_NOW = (
     '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" badges lint\n'
 )
@@ -22,7 +22,7 @@ BADGES_OLD = "mise run fix:badges > /dev/null\n"
 
 def test_mint_doi_folded_block_is_seen() -> None:
     """The canon's one `>-` block is read and counted (3 lines)."""
-    path = support.CANON / ".github" / "workflows" / "mint-doi.yml"
+    path = repo_support.CANON / ".github" / "workflows" / "mint-doi.yml"
     found = [r for r in es.runs(path) if r.style == es.FOLDED]
     weighed = [(r.name, es.weight(r.source)) for r in found]
     assert weighed == [("Deposit, then publish — the DOI names the released bytes", 3)]

@@ -8,7 +8,7 @@ name, with cargo's own exit status.
 
 The rows up to `Planted` call belt.rust_lint's `main` in this process,
 standing in a planted git tree. The workspace is edtf's, from the `cargo metadata`
-captured in release/testdata/edtf-cargo-metadata.json and read by the
+captured in testdata/release/edtf-cargo-metadata.json and read by the
 belt's real belt.gate_surface. cargo and rustup are stubs: clippy
 refuses the first member and passes the rest, and the stub records each
 crate it was asked to lint. clippy's verdict on a crate is clippy's to
@@ -41,13 +41,13 @@ from belt import (
     tracked,
 )
 from belt.tree import MISE
-from tests import support
+from tests.support import shared as support
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
 METADATA = (
-    Path(__file__).parents[1] / "release" / "testdata" / "edtf-cargo-metadata.json"
+    Path(__file__).parents[1] / "testdata" / "release" / "edtf-cargo-metadata.json"
 )
 BASH = support.tool("bash")
 MEMBERS = [

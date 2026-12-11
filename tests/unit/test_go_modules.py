@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from belt import findings, go_modules
-from tests import support
+from tests.support import shared as support
 
 
 @pytest.fixture

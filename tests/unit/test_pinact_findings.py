@@ -34,7 +34,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, launcher, pinact_findings
-from tests import support
+from belt.tree import MISE
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -472,8 +473,7 @@ def test_another_resolved_sha_leaves_the_message(
     _out, err = capfd.readouterr()
     assert status == PINACT_RED, err
     got = [(r["message"], r["detail"]) for r in records(adapter.file)]
-    want: list[tuple[object, object]] = [(UNPINNED_LINE, [later, "line 7"])]
-    assert got == want
+    assert got == [(UNPINNED_LINE, [later, "line 7"])]
 
 
 def test_a_missing_file_is_refused_by_name(
@@ -550,7 +550,7 @@ def test_one_run_over_every_action_file_on_the_belt_s_config(
             "--format",
             "sarif",
             "--config",
-            str(support.MISE / "pinact.yaml"),
+            str(MISE / "pinact.yaml"),
             "--fix=false",
             "--verify-comment",
             "--verify-min-age",
@@ -648,7 +648,7 @@ def test_the_pinned_pinact_offline_gives_two_messages(
     _out, err = capfd.readouterr()
     assert status != 0, err
     cannot = "failed to handle a line: action can't be pinned"
-    want: list[dict[str, object]] = [
+    assert records(adapter.file) == [
         {
             "v": 1,
             "task": TASK,
@@ -664,4 +664,3 @@ def test_the_pinned_pinact_offline_gives_two_messages(
             "detail": [cannot, "line 7"],
         },
     ]
-    assert records(adapter.file) == want

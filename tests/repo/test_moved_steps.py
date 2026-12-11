@@ -20,9 +20,10 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
+from tests.support import shared as support
 
-HERE = support.MISE
+HERE = repo_support.MISE
 CANON = HERE.parent
 
 
@@ -46,7 +47,7 @@ def run(
     )
 
 
-def plant(root: Path, *, policy: bool = True, canon: support.Canon) -> Path:
+def plant(root: Path, *, policy: bool = True, canon: repo_support.Canon) -> Path:
     """Plant a canon tree with the action, the writer and the policy.
 
     Returns:
@@ -104,7 +105,7 @@ def source_attest_resolve(tmp_path: Path, env: support.Env) -> SourceAttestResol
 
 
 def test_an_actions_path_names_the_pinned_ref(
-    source_attest_resolve: SourceAttestResolve, canon: support.Canon
+    source_attest_resolve: SourceAttestResolve, canon: repo_support.Canon
 ) -> None:
     """The ref is the path segment the caller pinned; the env is written."""
     root = (
@@ -125,7 +126,7 @@ def test_an_actions_path_names_the_pinned_ref(
 
 
 def test_another_stage_is_refused_by_name(
-    source_attest_resolve: SourceAttestResolve, canon: support.Canon
+    source_attest_resolve: SourceAttestResolve, canon: repo_support.Canon
 ) -> None:
     """Only claims and attest are stages."""
     root = (
@@ -146,7 +147,7 @@ def test_another_stage_is_refused_by_name(
 
 
 def test_off_an_actions_path_in_another_repository_is_refused(
-    source_attest_resolve: SourceAttestResolve, canon: support.Canon
+    source_attest_resolve: SourceAttestResolve, canon: repo_support.Canon
 ) -> None:
     """Not an _actions path and not the canon calling itself."""
     root = source_attest_resolve.tmp / "elsewhere"
@@ -159,7 +160,7 @@ def test_off_an_actions_path_in_another_repository_is_refused(
 
 
 def test_the_canon_calling_itself_names_the_running_commit(
-    source_attest_resolve: SourceAttestResolve, canon: support.Canon
+    source_attest_resolve: SourceAttestResolve, canon: repo_support.Canon
 ) -> None:
     """Off an _actions path in the canon: the ref is GITHUB_SHA."""
     root = source_attest_resolve.tmp / "checkout"
@@ -171,7 +172,7 @@ def test_the_canon_calling_itself_names_the_running_commit(
 
 
 def test_a_tree_without_the_policy_is_refused(
-    source_attest_resolve: SourceAttestResolve, canon: support.Canon
+    source_attest_resolve: SourceAttestResolve, canon: repo_support.Canon
 ) -> None:
     """No slsa/verify-policy.json: not a canon tree to attest with."""
     root = (

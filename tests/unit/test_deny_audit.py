@@ -22,7 +22,7 @@ import pytest
 
 from belt import deny_audit, findings, launcher
 from belt.deny_lint import NO_CARGO
-from tests import support
+from tests.support import shared as support
 
 BASH = support.tool("bash")
 TASK = "audit:deny"

@@ -29,38 +29,27 @@ from belt import (
     gate_cache_key,
     launcher,
     measured,
-    pytest_env,
     shard_runner,
 )
 from belt.tree import MISE, ROOT
-from tests import support
+from tests.support import shared as support
+from tests.support.measured import TASK, VENV, Measured, Rust, reached
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-# A status the command exits with, for measured to pass back.
-CHILD_STATUS = 7
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
-
-TASK = "test"
-# The environment's interpreter the stand-in answers.
-VENV = "/venv/bin/python"
 
 
 def belt_arguments() -> list[str]:
     """Name the arguments every belt pytest run carries, here.
 
     Returns:
-        `-c` the belt's config, `--rootdir` the working directory and
-        `-o pythonpath=` the canon's tree.
+        `-c` the belt's config and `--rootdir` the working directory.
 
     """
-    return [
-        *("-c", str(MISE / "pytest.toml")),
-        *("--rootdir", str(Path.cwd())),
-        *("-o", f"pythonpath={ROOT}"),
-    ]
+    return [*("-c", str(MISE / "pytest.toml")), *("--rootdir", str(Path.cwd()))]
 
 
 @pytest.fixture
@@ -70,90 +59,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_task")
-
-
-class ExecdError(Exception):
-    """The command `measured` would have become, and its environment."""
-
-    def __init__(self, path: str, args: list[str], env: Mapping[str, str]) -> None:
-        """Hold what exec was handed."""
-        super().__init__(args)
-        self.path = path
-        self.argv = list(args)
-        self.env = dict(env)
-
-
-def recorded(path: str, args: list[str], env: Mapping[str, str]) -> NoReturn:
-    """Stand in for `os.execvpe`: raise what it was handed.
-
-    Raises:
-        ExecdError: always.
-
-    """
-    raise ExecdError(path, args, env)
-
-
-class Measured:
-    """One planted tree per row, `measured` called in it."""
-
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Hold the row's scratch; exec is recorded, not done."""
-        self.tmp = tmp_path
-        self.monkeypatch = monkeypatch
-        self.tree = tmp_path / "tree"
-        self.run_dir = tmp_path / "run"
-        self.checked: list[str] = []
-        monkeypatch.setattr(os, "execvpe", recorded)
-
-    def plant(
-        self, tracked: Mapping[str, str] | None = None, *, floor: bool = True
-    ) -> Path:
-        """Make the git tree, with or without a `.coverage-floor`, and go in.
-
-        `tracked` names the files git tracks, and their text: `measured`
-        asks git (#2013).
-
-        Returns:
-            The tree, resolved as git names it.
-
-        """
-        self.tree.mkdir()
-        subprocess.run(["git", "init", "-q", str(self.tree)], check=True)
-        if floor:
-            (self.tree / ".coverage-floor").write_text("python 50.0\n")
-        for name, text in (tracked or {}).items():
-            (self.tree / name).write_text(text)
-        if tracked:
-            subprocess.run(["git", "add", *tracked], cwd=self.tree, check=True)
-        self.monkeypatch.chdir(self.tree)
-        return self.tree.resolve()
-
-    def in_run(self, run: Path | None = None) -> None:
-        """Name the run's directory, as the belt's `[env]` does."""
-        self.monkeypatch.setenv("ORG_COVERAGE_RUN", str(run or self.run_dir))
-
-    def venv(self, refusal: str | None = None) -> None:
-        """Stand in for the environment: its interpreter, or its refusal."""
-
-        def python(label: str) -> str:
-            self.checked.append(label)
-            if refusal is None:
-                return VENV
-            raise findings.RefusedError(refusal)
-
-        self.monkeypatch.setattr(pytest_env, "python", python)
-
-
-def reached(argv: list[str]) -> ExecdError:
-    """Call `measured`, which must reach exec.
-
-    Returns:
-        What exec was handed.
-
-    """
-    with pytest.raises(ExecdError) as caught:
-        measured.main(argv)
-    return caught.value
 
 
 @pytest.fixture
@@ -723,104 +628,12 @@ def test_a_quote_in_the_program_is_refused(
     )
 
 
-# A stand-in cargo, enough to follow the Rust mechanism (#1653): it logs
-# each call with the CARGO_TARGET_DIR it was started with, answers `cargo
-# metadata` with the planted tree's target directory, and `llvm-cov
-# show-env` as cargo-llvm-cov 0.9.1 does: the profile path is under the
-# CARGO_TARGET_DIR it is given, or under `target/` without one (probed on
-# release-lab). STUB_NO_TARGET answers a metadata with an empty target
-# directory; STUB_CLEAN_SECONDS makes `llvm-cov clean` take that long and
-# log its end.
-CARGO = """#!/usr/bin/env bash
-echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-}" >> "${STUB_LOG}"
-case "$1 ${2:-}" in
-  "metadata --no-deps")
-    if [[ -n ${STUB_NO_TARGET:-} ]]; then
-      echo '{"packages": [], "target_directory": ""}'
-    else
-      printf '{"target_directory": "%s/target"}\\n' "${PWD}"
-    fi
-    ;;
-  "llvm-cov show-env")
-    dir=${CARGO_TARGET_DIR:-${PWD}/target}
-    echo "export LLVM_PROFILE_FILE='${dir}/tree-%p-%8m.profraw'"
-    echo "export RUSTC_WRAPPER=/stub/cargo-llvm-cov"
-    echo "export CARGO_LLVM_COV_TARGET_DIR=${dir}"
-    ;;
-  "llvm-cov clean")
-    # cargo refuses an untagged directory; cargo-llvm-cov says so as a
-    # warning and exits 0 (#2070).
-    if [[ -n ${STUB_REFUSE_UNTAGGED:-} && ! -f ${CARGO_TARGET_DIR}/CACHEDIR.TAG ]]; then
-      echo "warning: process didn't exit successfully:" \\
-        "\\`cargo clean\\` (exit status: 101)" >&2
-    fi
-    if [[ -n ${STUB_CLEAN_SECONDS:-} ]]; then
-      sleep "${STUB_CLEAN_SECONDS}"
-      echo "clean ended" >> "${STUB_LOG}"
-    fi
-    ;;
-  *) ;;
-esac
-"""
-# The directory digest of the stand-in `rustc` the rows run beside
-# (#1877), under the `stable` toolchain they set.
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
-
 RUST_REFUSAL = (
     "which would measure Rust a second way or replace the measurement's own"
     " (#1653)\n"
     "  drop it: the rust leg measures every cargo the test command starts,"
     " instrumented into a target directory of its own\n"
 )
-
-
-class Rust:
-    """A floored Rust tree beside a stand-in cargo and rustc (#1653)."""
-
-    def __init__(self, row: Measured, rustc: support.Rustc) -> None:
-        """Plant the tree and the stubs, the stubs first on PATH."""
-        self.row = row
-        self.tree = row.plant({"Cargo.toml": "[workspace]\n"})
-        stubs = row.tmp / "stubs"
-        stubs.mkdir()
-        (stubs / "cargo").write_text(CARGO)
-        (stubs / "cargo").chmod(0o755)
-        rustc(stubs)
-        self.stubs = stubs
-        self.log = row.tmp / "cargo.log"
-        self.target = self.tree / "target" / f"llvm-cov-target-{STABLE}"
-        row.monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
-        row.monkeypatch.setenv("STUB_LOG", str(self.log))
-        row.monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")
-
-    def calls(self) -> list[str]:
-        """Read cargo's log of calls.
-
-        Returns:
-            One line per call, empty when cargo was never called.
-
-        """
-        return self.log.read_text().splitlines() if self.log.exists() else []
-
-    def call(self, argv: list[str], run: str = "run") -> ExecdError:
-        """Call `measured` in the run named `run`.
-
-        Returns:
-            What exec was handed.
-
-        """
-        self.row.in_run(self.row.tmp / run)
-        return reached(argv)
-
-    def refused(self, argv: list[str], run: str = "run") -> int:
-        """Call `measured` in the run named `run`, expecting no exec.
-
-        Returns:
-            Its status.
-
-        """
-        self.row.in_run(self.row.tmp / run)
-        return launcher.ended(lambda: measured.main(argv))
 
 
 @pytest.fixture

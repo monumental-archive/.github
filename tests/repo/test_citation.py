@@ -10,12 +10,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
-from tests.unit.test_citation import Repo, run
+from tests.repo import support as repo_support
+from tests.support.citation import Repo, run
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from tests.support import shared as support
 
 
 @pytest.fixture
@@ -47,7 +49,7 @@ def test_the_canons_stamped_citation_renders_unchanged(
     line beside it.
     """
     names = ("REUSE.toml", ".badge-states", "CITATION.cff")
-    files = {name: (support.CANON / name).read_text() for name in names}
+    files = {name: (repo_support.CANON / name).read_text() for name in names}
     repo.plant(files)
     status, out, err = run(capfd)
     assert (status, err) == (0, []), err

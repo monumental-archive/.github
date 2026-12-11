@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import canon_lag, decoded
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence

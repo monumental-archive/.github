@@ -6,9 +6,9 @@ tests/unit/release/test_pack_wasm.py's rows.
 """
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "build-wasm-npm.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "build-wasm-npm.yml"
 COMMAND = "pack-wasm"
 
 

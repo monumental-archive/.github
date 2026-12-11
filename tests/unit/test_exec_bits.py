@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 TASK = "lint:exec-bits"
 MISSING = "lint:exec-bits: tracked scripts missing the executable bit:"

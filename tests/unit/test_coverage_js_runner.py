@@ -225,8 +225,7 @@ def test_no_subcommand_is_run() -> None:
     got = cj.measured_run(
         "v8", "/run/typescript", ["node_modules/.bin/vitest", "--silent"]
     )
-    want: list[str] = ["node_modules/.bin/vitest", "run", "--silent", *FLAGS]
-    assert want == got
+    assert ["node_modules/.bin/vitest", "run", "--silent", *FLAGS] == got
 
 
 @pytest.mark.parametrize(

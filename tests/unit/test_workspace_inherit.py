@@ -41,7 +41,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt import workspace_inherit as wi
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

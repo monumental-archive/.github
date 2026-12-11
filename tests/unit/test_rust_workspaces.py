@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 # The planted tree: a root workspace with one member, a fuzz crate that
 # is its own workspace, and a vendored crate nobody may ask about.

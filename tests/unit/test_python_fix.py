@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from tests import support
+    from tests.support import shared as support
 
 # S307, which ruff reports and never rewrites, beside a line past the
 # length that ruff format rewraps.

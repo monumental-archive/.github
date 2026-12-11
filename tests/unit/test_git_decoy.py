@@ -9,62 +9,23 @@ Every git call in this file passes a scrubbed `env=`: the rows run under
 the very hook they are about.
 """
 
-import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from belt import git_decoy as gd
-from tests import support
+from tests.support import shared as support
+from tests.support.git_decoy import snapshot, throwaway
 
 # A status the child exits with, for the run to pass back.
 CHILD_STATUS = 3
 
-IDENTITY = {
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "t",
-    "GIT_AUTHOR_EMAIL": "t@example.invalid",
-    "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.invalid",
-}
 # The helper removes every GIT_*, identity included, so a planted commit
 # brings its own; HOME is the scratch directory, so no machine config.
 COMMIT = (
     "git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit"
 )
-
-
-def throwaway(root: Path, *, env: support.Env) -> Path:
-    """Make a repository standing in for the real one.
-
-    Returns:
-        Its path.
-
-    """
-    root.mkdir()
-    environ = {**env(), **IDENTITY}
-    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "real"]):
-        subprocess.run(["git", "-C", str(root), *args], env=environ, check=True)
-    return root
-
-
-def snapshot(repo: Path, *, env: support.Env) -> tuple[bytes, str]:
-    """Read what a leak would change in a repository.
-
-    Returns:
-        The index file's bytes and the refs.
-
-    """
-    refs = subprocess.run(
-        ["git", "-C", str(repo), "for-each-ref"],
-        env={**env(), **IDENTITY},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return (repo / ".git" / "index").read_bytes(), refs
 
 
 class Helper:

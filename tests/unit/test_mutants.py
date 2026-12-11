@@ -24,7 +24,7 @@ from belt import (
     mutants_typescript,
     tracked,
 )
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

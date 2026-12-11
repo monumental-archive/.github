@@ -14,13 +14,17 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt.tree import MISE as BELT
-from tests import support
-from tests.unit.test_coverage_go_rust import CARGO, RUSTUP
-from tests.unit.test_coverage_tasks import floor_of
+from tests.repo import support as repo_support
+from tests.support.coverage_go_rust import CARGO, RUSTUP
+from tests.support.coverage_tasks import floor_of
+
+if TYPE_CHECKING:
+    from tests.support import shared as support
 
 GO_EXEC = """\
 #!/usr/bin/env bash
@@ -157,7 +161,7 @@ def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) 
         assert goflags.startswith(
             "-trimpath -cover -coverpkg=./... -covermode=atomic \"-exec='"
         ), goflags
-        assert goflags.endswith(f"' -I '{support.CANON}' go-test-exec\"\n")
+        assert goflags.endswith(f"' -I '{repo_support.CANON}' go-test-exec\"\n")
         counters = list((Path(tmp) / "tmp").glob("org-coverage-*/go/covcounters.*"))
         assert len(counters) == 1, out
 

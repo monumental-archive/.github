@@ -19,12 +19,10 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded, findings, launcher, lychee_findings
+from belt import findings, launcher, lychee_findings
 from belt.tree import MISE
-from tests import support
-
-TASK = "audit:links"
-NOT_FOUND = "File not found. Check if file exists and path is correct"
+from tests.support import shared as support
+from tests.support.lychee_findings import NOT_FOUND, TASK, records
 
 STUB = """\
 import os, sys
@@ -72,21 +70,6 @@ def report(errors: dict[str, list[dict[str, object]]]) -> str:
         "detailed_stats": False,
     }
     return json.dumps(doc, indent=2)
-
-
-def records(file: Path) -> list[dict[str, object]]:
-    """Read every record appended to a findings file.
-
-    Returns:
-        The records, in order; none when the file was not written.
-
-    """
-    if not file.exists():
-        return []
-    return [
-        decoded.as_object(decoded.load_json(line), "a record")
-        for line in file.read_bytes().splitlines()
-    ]
 
 
 def refused(file: Path, stderr: str) -> None:
@@ -176,7 +159,7 @@ def test_one_broken_link_is_one_record(
     status = checked()
     out, err = capfd.readouterr()
     assert status == 2, err
-    want: list[dict[str, object]] = [
+    assert records(adapter.file) == [
         {
             "v": 1,
             "task": TASK,
@@ -185,7 +168,6 @@ def test_one_broken_link_is_one_record(
             "detail": ["line 3"],
         }
     ]
-    assert records(adapter.file) == want
     assert err.splitlines() == [
         "stub lychee: checking",
         f"{TASK}: a.md: file:///t/missing.md: {NOT_FOUND}",
@@ -222,12 +204,11 @@ def test_every_entry_is_a_record_in_order(
     _out, err = capfd.readouterr()
     assert status == 2, err
     got = [(r["subject"], r["message"], r["detail"]) for r in records(adapter.file)]
-    want: list[tuple[object, object, object]] = [
+    assert got == [
         ("b.md", "https://x.invalid/: Network error", ["line 9"]),
         ("b.md", "file:///t/b.md#gone: Cannot find fragment", ["line 2"]),
         ("a.md", f"file:///t/c.md: {NOT_FOUND}", ["line 1"]),
     ]
-    assert got == want
 
 
 def test_an_unknown_shape_is_refused_by_name(

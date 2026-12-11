@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 CONFIG = MISE / "ruff.toml"
 
@@ -192,7 +192,13 @@ def check(
     with tempfile.TemporaryDirectory() as tmp:
         # A package, or the clean row is red on implicit-namespace-package.
         (Path(tmp) / "__init__.py").write_text("")
-        planted = Path(tmp) / name
+        # Resolved: ruff matches a directory's glob on the real path, and
+        # the Mac's temporary directory is reached through a link.
+        root = Path(tmp).resolve()
+        planted = root / name
+        if planted.parent != root:
+            planted.parent.mkdir()
+            (planted.parent / "__init__.py").write_text("")
         planted.write_text(source)
         return subprocess.run(
             ["ruff", "check", "--config", str(CONFIG), "--no-cache", str(planted)],
@@ -261,6 +267,57 @@ def test_an_empty_string_compared_elsewhere_is_red(env: support.Env) -> None:
     done = check(EMPTY, env=env, name="x.py")
     assert done.returncode == 1, done.stdout + done.stderr
     assert "compare-to-empty-string" in done.stdout
+
+
+# A helper a suite shares asserts as its rows do (#2706).
+ASSERTS = '''"""A planted helper."""
+
+
+def checked(status: int) -> None:
+    """Hold a status to zero."""
+    assert status == 0
+'''
+
+
+def test_an_assert_in_a_tests_helper_is_clean(env: support.Env) -> None:
+    """S101 is off under `tests/`: a shared helper asserts as a row does."""
+    done = check(ASSERTS, env=env, name="tests/helper.py")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_an_assert_outside_the_tests_is_red(env: support.Env) -> None:
+    """S101 stays on everywhere else: the same assert is red, by name."""
+    done = check(ASSERTS, env=env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "assert: Use of `assert` detected" in done.stdout
+
+
+# A conftest registers a package's asserts before importing it (#2706).
+REGISTERS = '''"""A planted conftest."""
+
+import pytest
+
+pytest.register_assert_rewrite("pkg")
+
+import pkg
+
+ITEMS = pkg.__name__
+'''
+
+
+def test_an_import_after_registering_in_a_conftest_is_clean(
+    env: support.Env,
+) -> None:
+    """E402 is off in `conftest.py`: the import follows the registration."""
+    done = check(REGISTERS, env=env, name="conftest.py")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_an_import_after_code_elsewhere_is_red(env: support.Env) -> None:
+    """E402 stays on everywhere else: the same import is red, by name."""
+    done = check(REGISTERS, env=env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "module-import-not-at-top-of-file" in done.stdout
 
 
 # A raise carries its words; one-line docstrings owe no sections (#2746).

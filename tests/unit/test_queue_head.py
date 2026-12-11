@@ -11,7 +11,7 @@ the bundle in tests/testdata/queue-head/: the group carries the old head's
 tree, and the pull request's head had already moved. The bundle is
 fetched from the real repository, not written by hand: a hand-made
 fixture would prove only what its author believed. It is kept gzipped,
-as release/testdata keeps its .crate: a bundle opens with a text
+as testdata/release keeps its .crate: a bundle opens with a text
 header, so the text linters would read it as text.
 (#1463).
 """
@@ -38,7 +38,7 @@ import pytest
 from belt import findings, launcher, queue_head
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 # A workflow step runs the command outside mise, so its findings carry
 # the command's own name, which the launcher sets (findings.task_name,

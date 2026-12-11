@@ -11,8 +11,8 @@ it names and asserts the value a real mise renders.
 
 Every belt planted here is a stub holding the belt's REAL ORG_BELT_DIR
 line, and the canon's tree its REAL statement line, read out of the
-canon's files (support.config_lines); a statement is the text the hook
-writes (support.belt_statement). A machine belt, a belt linked from the
+canon's files (repo_support.config_lines); a statement is the text the hook
+writes (repo_support.belt_statement). A machine belt, a belt linked from the
 machine's own mise conf.d, never answers (#1739): it states nothing.
 With no carrier the value is empty and mise exits 0, so every mise
 command, Renovate's `mise lock` included, still runs (#569).
@@ -27,12 +27,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
+from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
+CANON = repo_support.CANON
 SHA = "a" * 40
 STATEMENT = ".config/mise/conf.d/belt-dir.toml"
 # A Python version no machine installs, so the belt's ORG_PYTHON can
@@ -47,7 +48,9 @@ def belt_config() -> str:
         A TOML document.
 
     """
-    line = support.config_lines(CANON / "mise" / "config.toml", "env", "ORG_BELT_DIR")
+    line = repo_support.config_lines(
+        CANON / "mise" / "config.toml", "env", "ORG_BELT_DIR"
+    )
     return f"[env]\n{line['ORG_BELT_DIR']}\n"
 
 
@@ -58,7 +61,7 @@ def canon_statement() -> str:
         A TOML document.
 
     """
-    line = support.config_lines(CANON / STATEMENT, "env", "ORG_BELT_DIR")
+    line = repo_support.config_lines(CANON / STATEMENT, "env", "ORG_BELT_DIR")
     return f"[env]\n{line['ORG_BELT_DIR']}\n"
 
 
@@ -74,7 +77,7 @@ def derived_config() -> str:
 
     """
     keys = ("ORG_BELT_DIR", "ORG_CANON_DIR", "ORG_PYTHON", "BASH_ENV")
-    lines = support.config_lines(CANON / "mise" / "config.toml", "env", *keys)
+    lines = repo_support.config_lines(CANON / "mise" / "config.toml", "env", *keys)
     body = "\n".join(lines[k] for k in keys)
     return f'[env]\n{body}\n[vars]\npython = "{PYTHON}"\n'
 
@@ -197,7 +200,7 @@ class Planted:
         (conf / "belt.toml").symlink_to(target)
         if stated:
             (conf / "belt-dir.toml").write_text(
-                support.belt_statement(self.cache.parent, SHA)
+                repo_support.belt_statement(self.cache.parent, SHA)
             )
         return conf
 

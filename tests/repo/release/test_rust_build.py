@@ -9,9 +9,9 @@ rows.
 import pytest
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOWS = support.CANON / ".github" / "workflows"
+WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
 
 

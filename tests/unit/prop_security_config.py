@@ -75,7 +75,7 @@ def test_the_record_itself_agrees(
     items = data.draw(st.permutations(pairs))
     own: dict[str, object] = {"name": "org default", "description": "x"}
     found = sc.compare_record({**record, **own}, dict(items), 7, "r.json")
-    assert found == list[str]()
+    assert found == []
 
 
 @given(st.data(), RECORD, st.sampled_from(["change", "drop", "extra"]), FIELD)

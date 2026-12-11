@@ -31,7 +31,7 @@ from tests.unit import test_rust_lint as planted
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 
 # The words a planted refusal carries (#2675).

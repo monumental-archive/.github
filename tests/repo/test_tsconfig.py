@@ -8,15 +8,15 @@ are tests/unit/test_tsconfig.py's.
 from typing import TYPE_CHECKING
 
 from belt import tsconfig
-from tests import support
-from tests.unit.test_tsconfig import STRICT, options
+from tests.repo import support as repo_support
+from tests.support.tsconfig import STRICT, options
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
 
-SCAFFOLD = support.CANON / "scaffold" / "tsconfig.json"
+SCAFFOLD = repo_support.CANON / "scaffold" / "tsconfig.json"
 
 
 def test_the_scaffold_stub_resolves_with_no_source_beside_it(

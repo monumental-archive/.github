@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, NoReturn
 import pytest
 
 from belt import go_test_exec
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

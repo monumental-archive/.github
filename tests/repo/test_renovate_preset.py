@@ -46,10 +46,10 @@ import re
 import pytest
 
 from belt import decoded
-from tests import support
-from tests.unit.test_renovate_preset import compiled
+from tests.repo import support as repo_support
+from tests.support.renovate_preset import compiled
 
-PRESET = support.CANON / "default.json"
+PRESET = repo_support.CANON / "default.json"
 
 MISE_FILES = "/(^|/)mise\\.toml$/"
 
@@ -295,7 +295,7 @@ def test_pgrx_rule_removed_is_refused() -> None:
         pgrx_groups(kept)
 
 
-BELT = support.MISE / "config.toml"
+BELT = repo_support.MISE / "config.toml"
 
 AGE = re.compile(r"^([0-9]+) ?(h|days)$")
 

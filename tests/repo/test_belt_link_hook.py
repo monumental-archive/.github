@@ -30,12 +30,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
+from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
+CANON = repo_support.CANON
 HOOKS = CANON / "lefthook" / "org-hooks.yml"
 LEFTHOOK = support.optional_tool("lefthook")
 # What the hook adds to .git/info/exclude, and the names it leaves there.
@@ -244,7 +245,7 @@ class HookFixture:
             The expected `statement()`.
 
         """
-        return support.belt_statement(self.cache / "org-belt" / sha, sha)
+        return repo_support.belt_statement(self.cache / "org-belt" / sha, sha)
 
     def cached(self) -> list[str]:
         """List the published trees: the cache's names, `.trees` aside.
@@ -733,7 +734,7 @@ def belt_env() -> str:
         A TOML table: the belt's REAL ORG_BELT_DIR and ORG_BELT_REFUSED.
 
     """
-    found = support.config_lines(
+    found = repo_support.config_lines(
         CANON / "mise" / "config.toml", "env", "ORG_BELT_DIR", "ORG_BELT_REFUSED"
     )
     return f"[env]\n{found['ORG_BELT_DIR']}\n{found['ORG_BELT_REFUSED']}\n"
@@ -794,7 +795,7 @@ def stopped(tmp_path: Path, env: support.Env) -> StoppedBeforeTheStatement:
 
 def test_a_job_stopped_before_the_statement_is_refused(
     stopped: StoppedBeforeTheStatement,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """New links beside the old statement: a belt task refuses, naming A and B."""
     a, b = stopped.shas

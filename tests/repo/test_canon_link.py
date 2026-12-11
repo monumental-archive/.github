@@ -19,14 +19,15 @@ if TYPE_CHECKING:
     import pathlib
     from pathlib import Path
 
-    from tests import support
+    from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 CANON = "example-org/.github"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def plant(
-    root: pathlib.Path, *, config: bool = True, canon: support.Canon
+    root: pathlib.Path, *, config: bool = True, canon: repo_support.Canon
 ) -> pathlib.Path:
     """Plant a tree with the shipped script where the action keeps it.
 
@@ -138,7 +139,7 @@ def link_the_canon_tree(tmp_path: Path, env: support.Env) -> LinkTheCanonTree:
 
 
 def test_an_actions_path_names_the_pinned_ref(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """A caller's pin: the ref is the path segment under _actions."""
     root = link_the_canon_tree.tmp / "_actions" / "example-org" / ".github" / "v1.69.0"
@@ -150,7 +151,7 @@ def test_an_actions_path_names_the_pinned_ref(
 
 
 def test_the_canon_calling_itself_names_the_running_commit(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """A local `$/` resolution in the canon is the running commit."""
     root = link_the_canon_tree.tmp / "work" / ".github"
@@ -162,7 +163,7 @@ def test_the_canon_calling_itself_names_the_running_commit(
 
 
 def test_a_checkout_does_not_see_the_link_as_a_change(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """The link is in the clone's info/exclude, so the tree is clean.
 
@@ -180,7 +181,7 @@ def test_a_checkout_does_not_see_the_link_as_a_change(
 
 
 def test_a_second_link_writes_no_second_line(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """The action can run twice in a job; the exclude holds one line."""
     link_the_canon_tree.checkout(link_the_canon_tree.workspace)
@@ -194,7 +195,7 @@ def test_a_second_link_writes_no_second_line(
 
 
 def test_a_workspace_inside_a_repository_is_anchored_where_it_sits(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """A checkout one level up: the entry names the workspace's path."""
     clone = link_the_canon_tree.tmp / "clone"
@@ -209,7 +210,7 @@ def test_a_workspace_inside_a_repository_is_anchored_where_it_sits(
 
 
 def test_a_worktree_is_excluded_through_the_common_dir(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """Git reads info/exclude from the common dir, not the worktree's."""
     clone = link_the_canon_tree.tmp / "clone"
@@ -226,7 +227,7 @@ def test_a_worktree_is_excluded_through_the_common_dir(
 
 
 def test_a_workspace_in_no_repository_is_linked_and_nothing_written(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """No clone: the link is made and there is no exclude to write."""
     root = link_the_canon_tree.tmp / "_actions" / "example-org" / ".github" / "v1.69.0"
@@ -237,7 +238,7 @@ def test_a_workspace_in_no_repository_is_linked_and_nothing_written(
 
 
 def test_another_repository_off_an_actions_path_is_refused(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """A shape the action does not understand is refused, not guessed."""
     root = link_the_canon_tree.tmp / "work" / "consumer"
@@ -252,7 +253,7 @@ def test_another_repository_off_an_actions_path_is_refused(
 
 
 def test_an_actions_path_of_another_repository_is_refused(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """Only the canon's own _actions segment names a pinned ref."""
     root = link_the_canon_tree.tmp / "_actions" / "someone" / "fork" / "v1.0.0"
@@ -263,7 +264,7 @@ def test_an_actions_path_of_another_repository_is_refused(
 
 
 def test_a_tree_with_no_belt_config_is_refused(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """A tree with no mise/config.toml is not a canon tree."""
     root = link_the_canon_tree.tmp / "_actions" / "example-org" / ".github" / "v1.69.0"
@@ -281,7 +282,7 @@ def test_a_tree_with_no_belt_config_is_refused(
 
 
 def test_no_canon_repository_is_refused(
-    link_the_canon_tree: LinkTheCanonTree, canon: support.Canon
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
 ) -> None:
     """The canon's name is an input: absent, nothing is guessed."""
     root = link_the_canon_tree.tmp / "_actions" / "example-org" / ".github" / "v1.69.0"

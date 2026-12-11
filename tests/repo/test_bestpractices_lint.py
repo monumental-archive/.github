@@ -18,15 +18,17 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import bestpractices_lint, decoded, launcher
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import shared as support
+
 TASK = "lint:bestpractices"
 STUB_PATH = "scaffold/.bestpractices.json"
-STUB_BYTES = (support.CANON / STUB_PATH).read_bytes()
+STUB_BYTES = (repo_support.CANON / STUB_PATH).read_bytes()
 STUB = STUB_BYTES.decode()
 CANON_URL = "https://github.com/monumental-archive/.github/"
 

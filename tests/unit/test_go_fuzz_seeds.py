@@ -35,7 +35,7 @@ import pytest
 
 from belt import findings, launcher
 from belt import go_fuzz_seeds as command
-from tests import support
+from tests.support import shared as support
 
 BASH = support.tool("bash")
 # A scratch repository must not inherit the caller's git: under a hook,
@@ -219,11 +219,10 @@ def test_runs_only_the_packages_that_declare_a_target(
     go_fuzz_seeds.module(".", FIVE)
     code, out, err, calls = go_fuzz_seeds.run_lint()
     assert code == 0, err
-    want: list[str] = [
+    assert calls == [
         f".|{LIST}",
         f".|{RUN} example.com/probe/a example.com/probe/b",
     ]
-    assert calls == want
     assert out.endswith(
         "lint:go-fuzz-seeds: 2 target(s) built, seed corpora clean\n"
     ), out
@@ -237,12 +236,11 @@ def test_each_module_runs_its_own_packages_in_its_own_directory(
     go_fuzz_seeds.module("tools/gen", FIVE)
     code, out, err, calls = go_fuzz_seeds.run_lint()
     assert code == 0, err
-    want: list[str] = [
+    assert calls == [
         f".|{LIST}",
         f"tools/gen|{LIST}",
         f"tools/gen|{RUN} example.com/probe/a example.com/probe/b",
     ]
-    assert calls == want
     assert out.endswith("2 target(s) built, seed corpora clean\n"), out
 
 
@@ -251,8 +249,7 @@ def test_no_fuzz_target_skips(go_fuzz_seeds: GoFuzzSeeds) -> None:
     go_fuzz_seeds.module(".", NONE)
     code, out, err, calls = go_fuzz_seeds.run_lint()
     assert (code, out, err) == (0, SKIPPED, "")
-    want: list[str] = [f".|{LIST}"]
-    assert calls == want
+    assert calls == [f".|{LIST}"]
 
 
 def test_a_failing_seed_is_red_and_names_the_package(
@@ -282,8 +279,7 @@ def test_a_listing_that_fails_is_red_not_a_shorter_list(
         BROKEN + "lint:go-fuzz-seeds: go test -list failed in . — "
         "the fuzz targets cannot be enumerated\n"
     )
-    want: list[str] = [f".|{LIST}"]
-    assert calls == want
+    assert calls == [f".|{LIST}"]
 
 
 def test_go_missing_with_go_mod_tracked_is_refused(go_fuzz_seeds: GoFuzzSeeds) -> None:
@@ -309,8 +305,7 @@ def test_targets_no_package_line_owns_are_red(go_fuzz_seeds: GoFuzzSeeds) -> Non
         UNOWNED + "lint:go-fuzz-seeds: 2 target(s) listed in . but no package line owns"
         " them\n"
     )
-    want: list[str] = [f".|{LIST}"]
-    assert calls == want
+    assert calls == [f".|{LIST}"]
 
 
 def test_targets_in_every_module_are_counted(go_fuzz_seeds: GoFuzzSeeds) -> None:
@@ -331,8 +326,7 @@ def test_a_package_before_the_first_target_is_not_run(
     go_fuzz_seeds.module(".", LATE)
     code, _out, err, calls = go_fuzz_seeds.run_lint()
     assert code == 0, err
-    want: list[str] = [f".|{LIST}", f".|{RUN} example.com/probe/b"]
-    assert calls == want
+    assert calls == [f".|{LIST}", f".|{RUN} example.com/probe/b"]
 
 
 def test_help_says_what_it_checks(

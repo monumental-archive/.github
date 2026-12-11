@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from tests import support
+    from tests.support import shared as support
 
 # An unused import for `ruff check`, and `x=1` for the formatter.
 PLANTED = '"""A planted module."""\n\nimport os\n\nx=1\n'

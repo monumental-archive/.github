@@ -27,10 +27,11 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import gate_cache_key
-from tests import support
-from tests.unit.test_coverage_branches import BRANCH, MAIN, SKIP, TASK
+from tests.repo import support as repo_support
+from tests.support import shared as support
+from tests.support.coverage_branches import BRANCH, MAIN, SKIP, TASK
 
-CANON = support.CANON
+CANON = repo_support.CANON
 BELT = CANON / "mise"
 
 NIGHTLY = "nightly-2026-07-20"
@@ -137,7 +138,7 @@ def run_task(
     *,
     env: support.Env,
     rustc: support.Rustc,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     **options: Unpack[Plant],
 ) -> subprocess.CompletedProcess[str]:
     """Run one task's body in a Rust tree planted under `tmp`, with stub tools.
@@ -250,7 +251,10 @@ class Planted(Protocol):
 
 @pytest.fixture
 def planted(
-    tmp_path: Path, env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+    tmp_path: Path,
+    env: support.Env,
+    rustc: support.Rustc,
+    task_run: repo_support.TaskRunner,
 ) -> Planted:
     """Give a row its runner: a task's file in a tree under its own tmp_path.
 

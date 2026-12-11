@@ -19,7 +19,7 @@ import pytest
 
 from belt import decoded, launcher
 from belt.release import release_pr
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -504,7 +504,7 @@ def test_each_required_input_is_named_when_it_is_missing(
     why = dict(release_pr.OPEN_INPUTS)[missing]
     said = f"{missing} must be set" + (f" ({why})" if why else "")
     assert (status, out, err) == (1, "", f"{COMMAND}: {said}\n")
-    assert list[Call]() == forge.calls()
+    assert forge.calls() == []
 
 
 @pytest.mark.parametrize("field", ["version", "title", "branch", "staging"])
@@ -529,7 +529,7 @@ def test_a_plan_that_states_no_field_is_refused_by_field(
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert (status, out, err) == (1, "", f"{COMMAND}: the plan states no {field}\n")
-    assert list[Call]() == forge.calls()
+    assert forge.calls() == []
 
 
 @pytest.mark.parametrize(
@@ -551,7 +551,7 @@ def test_a_plan_field_that_does_not_decode_is_refused_by_name(
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert (status, out, err) == (1, "", f"{COMMAND}: {refused}\n")
-    assert list[Call]() == forge.calls()
+    assert forge.calls() == []
 
 
 @pytest.mark.parametrize(
@@ -1204,7 +1204,7 @@ def test_close_each_required_input_is_named_when_it_is_missing(
     why = dict(release_pr.CLOSE_INPUTS)[missing]
     said = f"{missing} must be set" + (f" ({why})" if why else "")
     assert (status, out, err) == (1, "", f"{COMMAND}: {said}\n")
-    assert list[Call]() == forge.calls()
+    assert forge.calls() == []
 
 
 def test_a_leg_must_be_named(

@@ -20,7 +20,7 @@ import pytest
 
 from belt import findings, launcher, pytest_env, python_properties
 from belt.tree import ROOT
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -204,7 +204,6 @@ def test_the_runner_starts_on_the_environment_with_every_property_file(
             "pkg/myprop_c.py": NO_PROPERTY,
             "vendor/prop_v.py": HOLDS,
             "belt/testing/property_profiles.py": HOLDS,
-            "belt/testing/typed_hypothesis.py": HOLDS,
             "test_x.py": f"SOURCE = {HOLDS!r}\n",
         },
     )

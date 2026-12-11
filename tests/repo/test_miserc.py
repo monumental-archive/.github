@@ -13,13 +13,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
-from tests.unit.test_miserc import MISERC, listed, nested
+from tests.repo import support as repo_support
+from tests.support.miserc import MISERC, listed, nested
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
+    from tests.support import shared as support
+
+CANON = repo_support.CANON
 
 
 @pytest.mark.parametrize(

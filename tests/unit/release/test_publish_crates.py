@@ -67,12 +67,12 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import publish_crates
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 INDEX = TESTDATA / "crates-index"
 CRATE = TESTDATA / "edtf-core-1.3.3.crate"
 METADATA = TESTDATA / "edtf-cargo-metadata.json"
@@ -556,7 +556,8 @@ def test_the_token_is_masked_and_handed_to_cargo(
     assert run.returncode == 0, run.stdout
     assert "::add-mask::stub\n" in run.stdout
     assert run.tokens == ["token=stub"]
-    want: list[tuple[str, dict[str, str], bytes | None]] = [
+    others = [r for r in publishing.fetch.sent if not r[0].startswith("https://index.")]
+    assert [
         (
             f"{OIDC_URL}&audience=crates.io",
             {"Authorization": f"bearer {support.FAKE_CREDENTIAL}"},
@@ -567,9 +568,7 @@ def test_the_token_is_masked_and_handed_to_cargo(
             {"content-type": "application/json", "User-Agent": USER_AGENT},
             b'{"jwt": "stub-oidc"}',
         ),
-    ]
-    others = [r for r in publishing.fetch.sent if not r[0].startswith("https://index.")]
-    assert want == others
+    ] == others
 
 
 def test_a_refused_exchange_names_the_status_and_the_header(

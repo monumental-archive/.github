@@ -13,12 +13,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import from_digests
-from tests.unit.test_dockerfile_bases import HINT, PINNED, TASK
+from tests.support.dockerfile_bases import HINT, PINNED, TASK
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 
 @pytest.mark.parametrize(
@@ -40,7 +41,7 @@ def test_the_task_file_runs_the_lint(
     tmp_path: Path,
     track: support.Track,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     row: tuple[str, int, list[str], list[str]],
 ) -> None:
     """lint:from-digests' own file starts the belt and keeps its status."""

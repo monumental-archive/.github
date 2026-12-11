@@ -94,11 +94,9 @@ def test_nesting_past_the_bound_is_refused() -> None:
 def test_a_bracket_inside_a_string_is_not_nesting() -> None:
     """Brackets in a string, past an escaped quote, do not count."""
     inside = "[" * (decoded.MAX_DEPTH + 1)
-    plain: list[object] = [inside]
-    assert plain == decoded.load_json(f'["{inside}"]'.encode())
+    assert [inside] == decoded.load_json(f'["{inside}"]'.encode())
     quoted = '"' + inside
-    escaped: list[object] = [quoted]
-    assert escaped == decoded.load_json(f'["\\{quoted}"]'.encode())
+    assert [quoted] == decoded.load_json(f'["\\{quoted}"]'.encode())
 
 
 def test_a_backslash_that_ends_the_text_is_json_s_refusal() -> None:
@@ -223,8 +221,7 @@ def load_toml_refused(source: bytes) -> str:
 def test_load_toml_a_document_decodes() -> None:
     """A table in, the same table out; inf is TOML's own."""
     table = decoded.load_toml(b'a = 1\n[b]\nc = "x"\nd = inf\n')
-    want: dict[str, object] = {"a": 1, "b": {"c": "x", "d": float("inf")}}
-    assert want == table
+    assert {"a": 1, "b": {"c": "x", "d": float("inf")}} == table
 
 
 def test_a_toml_error_keeps_tomllib_s_message() -> None:
@@ -234,8 +231,7 @@ def test_a_toml_error_keeps_tomllib_s_message() -> None:
 
 def test_toml_judges_its_own_line_breaks() -> None:
     """The TOML parser reads CRLF as LF and refuses a lone CR (#2638)."""
-    want: dict[str, object] = {"a": "x\ny", "b": 1}
-    assert want == decoded.load_toml(b'a = """x\r\ny"""\r\nb = 1\r\n')
+    assert decoded.load_toml(b'a = """x\r\ny"""\r\nb = 1\r\n') == {"a": "x\ny", "b": 1}
     message = "Expected newline or end of document after a statement"
     assert load_toml_refused(b"a = 1\rb = 2\n") == f"{message} (at line 1, column 6)"
 
@@ -260,12 +256,9 @@ def test_the_predicates() -> None:
     arrays: list[bool] = [decoded.is_array(v) for v in values]
     strings: list[bool] = [decoded.is_strings(v) for v in values]
     no, yes = False, True
-    want_objects: list[bool] = [yes, no, no, no, no, no, no]
-    want_arrays: list[bool] = [no, no, yes, yes, no, no, no]
-    want_strings: list[bool] = [no, no, no, yes, no, no, no]
-    assert want_objects == objects
-    assert want_arrays == arrays
-    assert want_strings == strings
+    assert [yes, no, no, no, no, no, no] == objects
+    assert [no, no, yes, yes, no, no, no] == arrays
+    assert [no, no, no, yes, no, no, no] == strings
 
 
 def test_each_raising_reader_names_where() -> None:

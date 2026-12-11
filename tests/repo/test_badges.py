@@ -25,13 +25,15 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import badges, decoded, launcher, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-CANON = support.CANON
+    from tests.support import shared as support
+
+CANON = repo_support.CANON
 FIX = "fix:badges"
 LINT = "lint:badges"
 DB = "monumental-archive-db"

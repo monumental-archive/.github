@@ -26,7 +26,7 @@ from belt import findings, launcher
 from belt.release import pack_wasm
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 # The status the stub npm's `fail` mode exits with.
 NPM_FAILED = 7

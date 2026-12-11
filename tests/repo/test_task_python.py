@@ -24,16 +24,20 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded
-from tests import support
+from tests.repo import support as repo_support
+
+if TYPE_CHECKING:
+    from tests.support import shared as support
 
 # A lower bound that keeps the law from passing vacuously.
 MANY_BODIES = 30
 
-CANON = support.CANON
+CANON = repo_support.CANON
 BELT = CANON / "mise" / "config.toml"
 
 # The one start: the interpreter, refusing an empty one by the belt's
@@ -60,7 +64,7 @@ def tracked_helpers() -> set[str]:
         The names of the canon's tracked `*.py`.
 
     """
-    return {pathlib.Path(p).name for p in support.tracked(CANON, "*.py")}
+    return {pathlib.Path(p).name for p in repo_support.tracked(CANON, "*.py")}
 
 
 def bodies(source: bytes) -> dict[str, str]:

@@ -232,8 +232,7 @@ def test_urllib_s_answer_is_returned_and_read(monkeypatch: pytest.MonkeyPatch) -
         b"body",
         "text/plain",
     )
-    want: list[float] = [7]
-    assert want == timeouts
+    assert timeouts == [7]
 
 
 def test_an_opener_s_answer_is_used() -> None:
@@ -241,8 +240,7 @@ def test_an_opener_s_answer_is_used() -> None:
     opener = Opener(Answer(201, b"made", "application/json"))
     got = typed_std.urlopen(urllib.request.Request(URL), timeout=3, opener=opener)
     assert (got.status, got.read()) == (201, b"made")
-    want: list[tuple[str, float | None]] = [(URL, 3)]
-    assert want == opener.asked
+    assert opener.asked == [(URL, 3)]
 
 
 def test_an_answer_that_is_not_a_response_is_refused() -> None:

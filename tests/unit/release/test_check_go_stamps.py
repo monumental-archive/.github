@@ -25,7 +25,7 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import check_go_stamps
-from tests import support
+from tests.support import shared as support
 
 COMMAND = "check-go-stamps"
 

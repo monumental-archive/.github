@@ -41,7 +41,7 @@ import pytest
 
 from belt import decoded, findings, identity, launcher
 from belt import zizmor_signer as signer
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -259,11 +259,9 @@ def test_the_fixture_is_the_ten_signer_findings() -> None:
     """The fixture is what the issue measured: ten, one rule, one ref."""
     assert len(REAL) == SIGNER_FINDINGS
     idents: set[object] = {f["ident"] for f in REAL}
-    rules: set[object] = {"stale-action-refs"}
-    assert rules == idents
+    assert {"stale-action-refs"} == idents
     refs = {r for f in REAL for r in whole(f).references()}
-    want: set[str] = {SIGNER_REF}
-    assert want == refs
+    assert {SIGNER_REF} == refs
 
 
 def test_all_ten_are_dropped_and_counted(
@@ -288,10 +286,8 @@ def test_the_fixture_is_one_signer_mismatch() -> None:
         for loc in locations(MISMATCH[0])
         if symbolic(loc)["kind"] == "Primary"
     ]
-    feature: list[object] = ["main"]
-    assert feature == primary
-    want: list[str] = [MISMATCH_REF]
-    assert want == whole(MISMATCH[0]).references()
+    assert primary == ["main"]
+    assert whole(MISMATCH[0]).references() == [MISMATCH_REF]
 
 
 def test_the_signer_mismatch_is_dropped_and_counted(
@@ -344,8 +340,7 @@ def test_a_mismatch_with_no_readable_reference_is_kept(
 ) -> None:
     """A Hidden location with no `uses:` line names nothing; it is kept."""
     blind = rewritten(MISMATCH[0], "Hidden", "uses:", "calls:")
-    none: list[str] = []
-    assert none == whole(blind).references()
+    assert whole(blind).references() == []
     answer([blind])
     status = run()
     out = capfd.readouterr().out
@@ -376,8 +371,7 @@ def test_a_uses_in_prose_is_not_a_reference(answer: Answer) -> None:
         "    with:\n",
         "    # relative `uses: actions/checkout@v4` in prose\n    with:\n",
     )
-    want: list[str] = [MISMATCH_REF]
-    assert want == whole(prose).references()
+    assert whole(prose).references() == [MISMATCH_REF]
     answer([prose])
     assert run() == 0
 
@@ -527,7 +521,7 @@ def test_a_signer_declaration_with_no_repository_is_refused(
     status = run()
     assert status == 1
     assert asked == []
-    want: list[object] = [
+    assert [
         {
             "v": 1,
             "task": TASK,
@@ -535,8 +529,7 @@ def test_a_signer_declaration_with_no_repository_is_refused(
             "message": f"signer-workflow {declared!r} names no owner/repository",
             "detail": [],
         }
-    ]
-    assert want == records_state.records()
+    ] == records_state.records()
 
 
 @pytest.mark.parametrize(
@@ -815,7 +808,7 @@ def test_a_remaining_finding_is_one_record(
     assert status == PLANTED_SEVERITY, err
     assert asked == [[*ARGS, WORKFLOW_PATH]]
     path = ".github/workflows/continuous.yml"
-    want: list[object] = [
+    assert [
         {
             "v": 1,
             "task": TASK,
@@ -828,8 +821,7 @@ def test_a_remaining_finding_is_one_record(
                 f"{path}:643: this job",
             ],
         }
-    ]
-    assert want == records_state.records()
+    ] == records_state.records()
     assert err.startswith(" INFO zizmor\n"), err
     assert f"{TASK}: 1 finding(s) remain: stale-action-refs" in out
     assert "10 stale-action-refs finding(s) on the signer dropped" in out
@@ -888,7 +880,7 @@ def test_no_token_is_a_finding_before_zizmor_runs(
     status = run()
     assert status == 1
     assert asked == []
-    want: list[object] = [
+    assert records_state.records() == [
         {
             "v": 1,
             "task": TASK,
@@ -897,7 +889,6 @@ def test_no_token_is_a_finding_before_zizmor_runs(
             "detail": ["API-backed audit this task exists for; refusing to pass blind"],
         }
     ]
-    assert want == records_state.records()
 
 
 def test_an_offline_degradation_is_a_finding(
@@ -912,7 +903,7 @@ def test_an_offline_degradation_is_a_finding(
     err = capfd.readouterr().err
     assert status == 1
     assert err.startswith(said.decode()), err
-    want: list[object] = [
+    assert records_state.records() == [
         {
             "v": 1,
             "task": TASK,
@@ -921,7 +912,6 @@ def test_an_offline_degradation_is_a_finding(
             "detail": ["the online audits did not run; a green result would be blind"],
         }
     ]
-    assert want == records_state.records()
 
 
 def test_no_zizmor_is_refused_by_name(
@@ -938,7 +928,7 @@ def test_no_zizmor_is_refused_by_name(
     _out, err = capfd.readouterr()
     assert status == 1
     assert f"{TASK}: zizmor is not on PATH" in err
-    want: list[object] = [
+    assert records_state.records() == [
         {
             "v": 1,
             "task": TASK,
@@ -947,7 +937,6 @@ def test_no_zizmor_is_refused_by_name(
             "detail": [],
         }
     ]
-    assert want == records_state.records()
 
 
 def test_an_action_at_the_signer_s_root_is_the_signer_s(answer: Answer) -> None:
@@ -1014,8 +1003,7 @@ def test_an_empty_primary_feature_is_the_audit_alone(
     messages = [
         decoded.as_object(r, "a record")["message"] for r in records_state.records()
     ]
-    want: list[object] = ["stale-action-refs: "]
-    assert want == messages
+    assert messages == ["stale-action-refs: "]
 
 
 def test_zizmor_s_stderr_that_is_not_utf8_is_passed_through_replaced(
@@ -1181,7 +1169,7 @@ def test_an_unpinned_action_is_the_record(
     got = records(file)
     assert status == HIGH, err
     path = ".github/workflows/a.yml"
-    want: list[object] = [
+    assert [
         {
             "v": 1,
             "task": TASK,
@@ -1197,8 +1185,7 @@ def test_an_unpinned_action_is_the_record(
                 ),
             ],
         }
-    ]
-    assert want == got
+    ] == got
 
 
 def test_two_of_one_audit_in_one_file_are_two_messages(
@@ -1214,8 +1201,7 @@ def test_two_of_one_audit_in_one_file_are_two_messages(
     got = records(file)
     assert status == HIGH, err
     messages = [decoded.as_object(r, "a record")["message"] for r in got]
-    want: list[object] = [
+    assert messages == [
         "unpinned-uses: actions/setup-go@v5",
         "unpinned-uses: actions/setup-node@v4",
     ]
-    assert want == messages

@@ -29,7 +29,7 @@ from belt.release import publish_npm
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 # The status the stub `npm publish` fails with in the row that reads it.
 NPM_FAILED = 7

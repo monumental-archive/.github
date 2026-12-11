@@ -469,7 +469,7 @@ def render(release: Release, diff: Diff, data: str) -> str:
         guard(release.ext),
         "",
         # The provenance line every shipped script carries, kept as
-        # shipped: tests/release/testdata holds a real one byte for byte.
+        # shipped: tests/testdata/release holds a real one byte for byte.
         (
             f"-- Derived by release/generate-pgrx-upgrade.sh: {release.prev_v}"
             f" -> {release.new_v}."

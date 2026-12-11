@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 FIX = "fix:badges"
 LINT = "lint:badges"

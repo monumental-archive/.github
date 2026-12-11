@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, pg_clippy, pgrx_env, pgrx_postgres
-from tests import support
+from tests.support import shared as support
 from tests.unit import test_rust_lint as planted
 
 if TYPE_CHECKING:

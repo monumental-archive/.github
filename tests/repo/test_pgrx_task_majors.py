@@ -38,13 +38,14 @@ from belt import (
     pgrx_postgres,
     rust_lint,
 )
-from tests import support
+from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 
-BELT = support.MISE
+BELT = repo_support.MISE
 
 # The workspace derivation's question (#2004) is answered and not
 # logged: every manifest's root is the tree's Cargo.toml.
@@ -171,7 +172,9 @@ REGISTER = [
 class TwoExtensions:
     """A workspace of two extensions at different highest majors."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, belt: repo_support.Belt, env: support.Env
+    ) -> None:
         """Plant the stubs, the surface, the plan and the belt."""
         self.plant_belt = belt
         self.make_env = env
@@ -256,7 +259,7 @@ HELPERS: dict[str, Callable[[], int]] = {
 
 @pytest.fixture
 def two_extensions(
-    tmp_path: Path, belt: support.Belt, env: support.Env
+    tmp_path: Path, belt: repo_support.Belt, env: support.Env
 ) -> TwoExtensions:
     """Give each row its own TwoExtensions.
 

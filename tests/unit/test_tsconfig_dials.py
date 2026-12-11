@@ -13,23 +13,20 @@ and observed to fail. A floor check that admits a weaker config looks
 exactly like a floor check that works.
 """
 
-import json
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, tsconfig_dials
-from belt.tree import MISE
+from belt import findings, tsconfig_dials
+from tests.support.tsconfig_dials import REQUIRED, TASK, UNREADABLE, command, judged
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
-FLAGS_FILE = MISE / "tsc-flags.txt"
-TASK = "lint:tsconfig-dials"
 ABSENT = (
     '"strict" is absent — the belt forces it for tsc, but every other'
     " type-aware tool reads this file and would not"
@@ -38,7 +35,6 @@ UNCOMPARABLE = (
     "--target es2025 — a value this check cannot compare; teach it the shape"
     " rather than letting the dial go unenforced"
 )
-REQUIRED, UNREADABLE = tsconfig_dials.dials(FLAGS_FILE)
 
 
 def flags(*lines: str) -> Path:
@@ -104,12 +100,11 @@ def test_the_two_shapes_the_file_uses() -> None:
         flags("--strict", "--allowUnreachableCode false", "--noEmit true"),
     )
     assert unreadable == []
-    want: dict[str, bool] = {
+    assert required == {
         "strict": True,
         "allowUnreachableCode": False,
         "noEmit": True,
     }
-    assert required == want
 
 
 def test_comments_and_blanks_are_not_dials() -> None:
@@ -123,8 +118,7 @@ def test_comments_and_blanks_are_not_dials() -> None:
         ),
     )
     assert unreadable == []
-    want: dict[str, bool] = {"strict": True}
-    assert required == want
+    assert required == {"strict": True}
 
 
 def test_a_value_the_check_cannot_compare_stops_it() -> None:
@@ -136,11 +130,10 @@ def test_a_value_the_check_cannot_compare_stops_it() -> None:
 def test_a_line_that_is_not_a_flag_stops_it() -> None:
     """A stray word must not be silently skipped, nor end the reading."""
     read = tsconfig_dials.dials(flags("strict", "--noEmit"))
-    want: tuple[dict[str, bool], list[str]] = (
+    assert read == (
         {"noEmit": True},
         ["strict — not a flag"],
     )
-    assert read == want
 
 
 # Comparing one resolved config against the level.
@@ -204,20 +197,6 @@ def test_findings_keep_the_flags_file_order() -> None:
     """The report reads in the order the org states its level."""
     findings = tsconfig_dials.judge({}, {"a": True, "b": True, "c": True})
     assert [f.split('"')[1] for f in findings] == ["a", "b", "c"]
-
-
-# One resolved config, as tsc printed it, judged.
-def judged(doc: object, flags_file: Path = FLAGS_FILE) -> int:
-    """Judge one document as `main` judges each config it resolves.
-
-    Returns:
-        The status; None judges a truncated document.
-
-    """
-    document = json.dumps(doc).encode() if doc is not None else b"{"
-    return launcher.ended(
-        lambda: tsconfig_dials.check(flags_file, "tsconfig.json", document)
-    )
 
 
 def test_a_config_at_the_org_level_passes(capfd: pytest.CaptureFixture[str]) -> None:
@@ -364,10 +343,6 @@ def test_a_broken_level_and_a_broken_config_are_both_said(
     assert "tsc did not resolve to JSON" in err
 
 
-# The command: every tracked project, resolved and judged (#2191).
-PASSED = f"tsconfig-dials: tsconfig.json: {len(REQUIRED)} dial(s) at the org's level\n"
-
-
 @pytest.fixture
 def planted(
     tmp_path: Path,
@@ -391,16 +366,6 @@ def planted(
         monkeypatch.chdir(tmp_path)
 
     return plant
-
-
-def command() -> int:
-    """Run the command as the task file does.
-
-    Returns:
-        Its status.
-
-    """
-    return launcher.ended(lambda: tsconfig_dials.main([]))
 
 
 def test_no_tracked_tsconfig_is_a_skip(

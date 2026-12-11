@@ -25,7 +25,7 @@ import pytest
 
 from belt import audit_drafts, findings, launcher
 from belt.release import forge
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -517,10 +517,8 @@ def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> 
     """One paginated, slurped call; every page's objects, in order."""
     stand_in = answer(monkeypatch, 0, b'[[{"a": 1}], [{"b": 2}, {"c": 3}]]')
     got = audit_drafts.listed(ENDPOINT)
-    want: list[dict[str, object]] = [{"a": 1}, {"b": 2}, {"c": 3}]
-    assert got == want
-    calls: list[tuple[str, ...]] = [("api", ENDPOINT, "--paginate", "--slurp")]
-    assert stand_in.calls == calls
+    assert got == [{"a": 1}, {"b": 2}, {"c": 3}]
+    assert stand_in.calls == [("api", ENDPOINT, "--paginate", "--slurp")]
 
 
 @pytest.mark.parametrize(
@@ -616,7 +614,7 @@ def test_the_probe_asks_for_a_marked_draft_by_name(
     monkeypatch.setattr(audit_drafts, "releases", releases)
     audit_drafts.probe(PROBE_REPO, "20260102030405")
     tag = f"audit-visibility-probe-20260102030405-{os.getpid()}"
-    want: list[tuple[str, ...]] = [
+    assert calls == [
         (
             f"create the visibility probe in {PROBE_REPO}",
             f"repos/{PROBE_REPO}/releases",
@@ -634,7 +632,6 @@ def test_the_probe_asks_for_a_marked_draft_by_name(
             ".id",
         )
     ]
-    assert calls == want
 
 
 @pytest.mark.parametrize(

@@ -10,28 +10,17 @@ it, a process on a pipe: its rows are tests/repo/test_shard_times.py's.
 """
 
 import json
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, shard, shard_times
-from tests import support
+from tests.support import shared as support
+from tests.support.shard_times import recorded
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-RECORDED = Path(__file__).resolve().parents[1] / "testdata" / "shard-times"
-
-
-def recorded(name: str) -> bytes:
-    """Read one recorded report.
-
-    Returns:
-        Its bytes.
-
-    """
-    return (RECORDED / name).read_bytes()
+    from pathlib import Path
 
 
 # One row per format, on its recorded report.

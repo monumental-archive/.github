@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import canon_assert
-from tests import support
-from tests.unit.test_canon_assert import (
+from tests.repo import support as repo_support
+from tests.support.canon_assert import (
     ASSERT,
     EVIDENCE,
     FAIL,
@@ -36,6 +36,8 @@ from tests.unit.test_canon_assert import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import shared as support
+
 
 class TaskPlanted(Planted):
     """A Planted tree whose rows run a task's file, as mise does."""
@@ -46,12 +48,15 @@ class TaskPlanted(Planted):
         request: pytest.FixtureRequest,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
+        task_run: repo_support.TaskRunner,
     ) -> None:
         """Plant the tree and the stub, and name the belt the task starts."""
         super().__init__(tmp_path, request, env=env)
         self.task_run = task_run
-        self.env |= {"ORG_CANON_DIR": str(support.CANON), "ORG_PYTHON": sys.executable}
+        self.env |= {
+            "ORG_CANON_DIR": str(repo_support.CANON),
+            "ORG_PYTHON": sys.executable,
+        }
 
     def task(self, name: str = TASK) -> subprocess.CompletedProcess[str]:
         """Run a task's file in the planted tree, audit:attestations' by default.
@@ -75,7 +80,7 @@ def planted(
     tmp_path: Path,
     request: pytest.FixtureRequest,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> TaskPlanted:
     """Give each row its own TaskPlanted.
 

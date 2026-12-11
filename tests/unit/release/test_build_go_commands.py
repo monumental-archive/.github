@@ -27,7 +27,7 @@ from belt.release import build_go_commands
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 TEMPLATE = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 

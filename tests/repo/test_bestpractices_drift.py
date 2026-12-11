@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
-from tests.unit.test_bestpractices_drift import (
+from tests.repo import support as repo_support
+from tests.support.bestpractices_drift import (
     LABEL,
     STEP,
     Site,
@@ -27,8 +27,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import shared as support
+
 ANSWERS = decoded.as_object(
-    decoded.load_json((support.CANON / ".bestpractices.json").read_bytes()),
+    decoded.load_json((repo_support.CANON / ".bestpractices.json").read_bytes()),
     ".bestpractices.json",
 )
 

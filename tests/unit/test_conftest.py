@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from tests import support
+    from tests.support import shared as support
 
 # What a hook in a linked worktree inherits, and any other job variable.
 PLANTED = ("GIT_DIR", "GIT_INDEX_FILE", "ORG_PLANTED_BY_THE_JOB")

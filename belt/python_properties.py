@@ -10,11 +10,10 @@ using `@given` (#2177); a repository's own `test` task never collects
 them, so its ordinary suites run without Hypothesis. The gate half
 also holds that line: a tracked Python file that is not a property
 file and imports Hypothesis (belt/hypothesis_imports.py) is red by
-name. The belt's runner and its typed `given` are the two other files
-that may. A property may take Hypothesis's own `given`: the belt's mypy
-reads the test package without the two flags that refused it (#2706,
-mise/mypy.ini), and the typed `given` (#1604) goes when nothing
-imports it.
+name. The belt's runner's plugin is the one other file that may. A
+property takes Hypothesis's own `given`: the belt's mypy reads the
+test package without the two flags that refused it (#2706,
+mise/mypy.ini).
 
 THE INTERPRETER IS THE BELT'S PYTEST ENVIRONMENT'S, built from its
 lock on the belt's pin, Hypothesis in it (belt/pytest_env.py, #2498).
@@ -46,12 +45,9 @@ LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
 # `*prop_*.py` at any depth; `properties` keeps the ones whose NAME
 # starts prop_.
 PROPERTIES = (":!vendor/**", "*prop_*.py")
-# The belt's own files that import Hypothesis and are no property file:
-# the runner's plugin and the typed `given`.
-EXEMPT = frozenset({
-    "belt/testing/property_profiles.py",
-    "belt/testing/typed_hypothesis.py",
-})
+# The belt's own file that imports Hypothesis and is no property file:
+# the runner's plugin.
+EXEMPT = frozenset({"belt/testing/property_profiles.py"})
 RUNNER = "property-runner"
 REMEDY = (
     "property tests live in prop_*.py, so the ordinary suites run with"

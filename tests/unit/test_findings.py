@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import decoded, findings, tree
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

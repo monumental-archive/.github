@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import gate_surface_lint, launcher
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

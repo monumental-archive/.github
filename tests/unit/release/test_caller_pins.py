@@ -15,7 +15,7 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import caller_pins
-from tests import support
+from tests.support import shared as support
 
 INPUT_OF = "every class that ships a Rust binary"
 

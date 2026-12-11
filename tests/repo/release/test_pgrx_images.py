@@ -20,10 +20,12 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import pgrx_images
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import shared as support
 
 
 # The FROM lines of a two-stage consumer Dockerfile; and the proof's
@@ -32,7 +34,7 @@ STAGES = 2
 COPY_CALLS = 2
 BOTH_CALLS = 4
 
-CANON = support.RELEASE.parent
+CANON = repo_support.RELEASE.parent
 # The writer of workflow commands each proof container is given (#1660).
 WRITER_MOUNT = (
     f"-v {CANON}/mise/findings.sh:/opt/org/findings.sh:ro"

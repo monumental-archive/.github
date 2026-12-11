@@ -33,7 +33,7 @@ import pytest
 
 from belt import decoded, findings, launcher, pgrx_env
 from belt import mutants_rust as helper
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping

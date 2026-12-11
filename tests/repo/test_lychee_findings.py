@@ -14,20 +14,21 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
-from tests.unit.test_lychee_findings import NOT_FOUND, TASK, records
+from tests.repo import support as repo_support
+from tests.support import shared as support
+from tests.support.lychee_findings import NOT_FOUND, TASK, records
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-HERE = support.MISE
+HERE = repo_support.MISE
 
 
 class Task:
     """audit:links' body under the belt's pinned lychee, offline by planting."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+        self, tmp_path: Path, *, env: support.Env, task_run: repo_support.TaskRunner
     ) -> None:
         """Plant a tracked tree with one markdown file linking `other.md`."""
         self.task_run = task_run
@@ -67,7 +68,7 @@ class Task:
 
 
 @pytest.fixture
-def task(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Task:
+def task(tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner) -> Task:
     """Give each row its own Task.
 
     Returns:
@@ -82,7 +83,7 @@ def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:
     done = task.run_task()
     assert done.returncode == 2, done.stderr
     url = (task.root / "other.md").as_uri()
-    want: list[dict[str, object]] = [
+    assert records(task.file) == [
         {
             "v": 1,
             "task": TASK,
@@ -91,7 +92,6 @@ def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:
             "detail": ["line 3"],
         }
     ]
-    assert records(task.file) == want
 
 
 def test_a_sound_link_is_no_record_and_lychee_s_green(task: Task) -> None:

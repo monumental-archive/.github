@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 TASK = "audit:signer-surface"
 VEX = "https://openvex.dev/ns/v0.2.0"
@@ -31,7 +32,7 @@ FILES = {
 def test_the_task_runs_the_command(
     tmp_path: Path,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     track: support.Track,
 ) -> None:
     """On a canon tree the task's file starts the command, which agrees."""

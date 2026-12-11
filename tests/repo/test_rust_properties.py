@@ -6,9 +6,9 @@ rows are tests/unit/test_rust_properties.py's.
 """
 
 from belt import decoded, workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-CANON = support.CANON
+CANON = repo_support.CANON
 CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
 
 

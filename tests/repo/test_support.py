@@ -1,18 +1,18 @@
-"""Tests for support.py's canon side and the law it holds the suite to (#1514).
+"""Tests for tests/repo/support.py and the law it holds the suite to (#1514).
 
 The helper: the environment a fixture is given carries only what
 INHERITED names and what the helper sets, ORG_CANON_DIR among them.
 A task file runs under bash with the finding writer (#1934, #2189);
 `config_lines` reads each key's whole line; its reader names the files
 a checkout tracks (#1618), and an empty listing is red. Its CANON is
-the repository git names for the directory support.py sits in, a
+the repository git names for the directory tests/repo/support.py sits in, a
 decoy's GIT_DIR in force or not (#2199, #2696); `source` reads a canon
 file from git's index. The belt and canon planters link every tracked
 file and stub only what a row names. The law: no test file in the
 suite's discovery root builds a fixture's environment by copying the
 caller's or by hand, plants the belt or the canon itself, or asks git
 for a plain listing of what a tree tracks instead of calling
-support.tracked (#1618). The environment's other rows, the tool
+repo_support.tracked (#1618). The environment's other rows, the tool
 lookups, the stand-ins and the law's own readers, each on planted
 source, are tests/unit/test_support.py's.
 """
@@ -25,8 +25,9 @@ from pathlib import Path
 import pytest
 
 from belt import decoded
-from tests import support
-from tests.unit.test_support import (
+from tests.repo import support as repo_support
+from tests.support import shared as support
+from tests.support.laws import (
     PLANTED,
     Environments,
     copies,
@@ -35,7 +36,7 @@ from tests.unit.test_support import (
     plants_from_tree,
 )
 
-CANON = support.CANON
+CANON = repo_support.CANON
 
 # The suite's one discovery root (#2177).
 ROOTS = ("tests",)
@@ -51,24 +52,39 @@ def source_text(path: str) -> str:
     return (CANON / path).read_text()
 
 
+def support_module(name: str) -> str | None:
+    """Read a tests/support module of the canon by its dotted name.
+
+    Returns:
+        Its text, or None for a name that is no such module.
+
+    """
+    path = CANON / f"{name.replace('.', '/')}.py"
+    return path.read_text() if path.is_file() else None
+
+
 def listed_test_files() -> list[str]:
-    """Name every test file in the four discovery roots.
+    """Name every test file under the discovery root, in both suites.
+
+    git's default pathspec lets `*` cross a slash, so `tests/*/test_*.py`
+    reaches every depth of `tests/unit/` and `tests/repo/`.
 
     Returns:
         Their paths, relative to the canon.
 
     """
-    return support.tracked(
+    return repo_support.tracked(
         CANON,
-        *(f"{r}/test_*.py" for r in ROOTS),
-        *(f"{r}/prop_*.py" for r in ROOTS),
+        *(f"{r}/*/test_*.py" for r in ROOTS),
+        *(f"{r}/*/prop_*.py" for r in ROOTS),
     )
 
 
-# Excepted by name: the helper itself, and this file's two halves, which
-# plant and name the spellings it looks for.
+# Excepted by name: the helpers themselves, and this file's two halves,
+# which plant and name the spellings it looks for.
 EXCEPTED = frozenset({
-    "tests/support.py",
+    "tests/support/shared.py",
+    "tests/repo/support.py",
     "tests/repo/test_support.py",
     "tests/unit/test_support.py",
 })
@@ -95,31 +111,33 @@ def test_only_the_allow_list_is_inherited(
 
 
 def test_a_task_file_runs_under_bash_and_the_writer(
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """task_run: bash and the task's file, the task's name, the writer."""
-    writer = support.CANON / "mise" / "findings.sh"
+    writer = repo_support.CANON / "mise" / "findings.sh"
     run = task_run("lint:dco")
     assert run.env == {"MISE_TASK_NAME": "lint:dco", "BASH_ENV": str(writer)}
     bash: str = support.tool("bash")
-    file = support.MISE / "tasks" / "lint" / "dco"
+    file = repo_support.MISE / "tasks" / "lint" / "dco"
     assert [bash, str(file)] == run.argv
     assert writer.is_file()
     assert file.is_file()
 
 
-def test_a_group_task_runs_its_default_file(task_run: support.TaskRunner) -> None:
+def test_a_group_task_runs_its_default_file(task_run: repo_support.TaskRunner) -> None:
     """`ci` is also a group: its file is `ci/_default` (#2189)."""
-    assert task_run("ci").argv[-1] == str(support.MISE / "tasks" / "ci" / "_default")
+    assert task_run("ci").argv[-1] == str(
+        repo_support.MISE / "tasks" / "ci" / "_default"
+    )
 
 
 def test_edited_source_runs_from_a_file_of_its_own(
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> None:
     """A row's own text is written to an executable file, never the belt's."""
     run = task_run("lint:dco", "#!/usr/bin/env bash\ntrue\n")
     path = Path(run.argv[-1])
-    assert path != support.MISE / "tasks" / "lint" / "dco"
+    assert path != repo_support.MISE / "tasks" / "lint" / "dco"
     assert path.read_text() == "#!/usr/bin/env bash\ntrue\n"
     assert path.stat().st_mode & 0o111
 
@@ -128,7 +146,7 @@ def test_config_lines_are_each_keys_whole_line(tmp_path: Path) -> None:
     """Each key to its one line, as the file holds it."""
     config = tmp_path / "config.toml"
     config.write_text('[env]\nA = "é"\nB = 1\n[other]\nC = 2\n')
-    lines = support.config_lines(config, "env", "A", "B")
+    lines = repo_support.config_lines(config, "env", "A", "B")
     assert lines == {"A": 'A = "é"', "B": "B = 1"}
 
 
@@ -137,7 +155,7 @@ def test_a_key_on_no_line_is_red_by_name(tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text("[env]\nA = 1\n")
     with pytest.raises(AssertionError) as raised:
-        support.config_lines(config, "env", "A", "B")
+        repo_support.config_lines(config, "env", "A", "B")
     assert str(raised.value) == "config.toml holds 0 `B = ` lines, not one"
 
 
@@ -146,7 +164,7 @@ def test_a_value_split_over_lines_is_the_loaders_refusal(tmp_path: Path) -> None
     config = tmp_path / "config.toml"
     config.write_text('[env]\nA = [\n  "x",\n]\n')
     with pytest.raises(decoded.UndecodableError) as raised:
-        support.config_lines(config, "env", "A")
+        repo_support.config_lines(config, "env", "A")
     with pytest.raises(decoded.UndecodableError) as loader:
         decoded.load_toml(b"A = [")
     assert str(raised.value) == str(loader.value)
@@ -157,12 +175,12 @@ def test_a_line_that_is_not_the_tables_value_is_red_by_name(tmp_path: Path) -> N
     config = tmp_path / "config.toml"
     config.write_text('[env]\n"A" = 2\n[other]\nA = 1\n')
     with pytest.raises(AssertionError) as raised:
-        support.config_lines(config, "env", "A")
+        repo_support.config_lines(config, "env", "A")
     assert str(raised.value) == "the `A = ` line of config.toml is not the whole value"
 
 
 class Tracked:
-    """support.tracked, in a checkout (#1618)."""
+    """repo_support.tracked, in a checkout (#1618)."""
 
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Plant a repository with tracked files in and out of `vendor/`."""
@@ -193,7 +211,7 @@ def tracked_state(tmp_path: Path, env: support.Env) -> Tracked:
 def test_a_checkout_lists_what_git_tracks(tracked_state: Tracked) -> None:
     """The pathspecs select from the tracked files, excludes kept."""
     specs = (":!vendor/**", "*.py", "*.sh")
-    assert support.tracked(tracked_state.root, *specs) == [
+    assert repo_support.tracked(tracked_state.root, *specs) == [
         "a.py",
         "d.py",
         "pkg/b.py",
@@ -204,9 +222,9 @@ def test_a_checkout_lists_what_git_tracks(tracked_state: Tracked) -> None:
 def test_an_empty_listing_is_red_by_name(tracked_state: Tracked) -> None:
     """Files asked for and none listed is never a pass."""
     with pytest.raises(RuntimeError) as raised:
-        support.tracked(tracked_state.root, "*.rs")
+        repo_support.tracked(tracked_state.root, "*.rs")
     assert str(raised.value) == (
-        f"support.tracked: git lists no tracked file under {tracked_state.root} "
+        f"repo_support.tracked: git lists no tracked file under {tracked_state.root} "
         "for ['*.rs']"
     )
 
@@ -214,13 +232,14 @@ def test_an_empty_listing_is_red_by_name(tracked_state: Tracked) -> None:
 # Import the planted copy ahead of the suite's own tests package, the
 # belt beside it, and print what it named.
 IMPORT_COPY = (
-    "import sys; sys.path[:0] = sys.argv[1:]; from tests import support;"
-    " print(support.CANON); print(support.MISE)"
+    "import sys; sys.path[:0] = sys.argv[1:];"
+    " from tests.repo import support as repo_support;"
+    " print(repo_support.CANON); print(repo_support.MISE)"
 )
 
 
 def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
-    """Import a copy of support.py planted in `tests`, wherever that sits.
+    """Import a copy of the support modules planted in `tests`, wherever.
 
     The copy is imported in a process of its own, ahead of the suite's
     own `tests` package, under the row's overrides.
@@ -229,9 +248,12 @@ def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
         What the import printed: its CANON and MISE, or its error.
 
     """
-    tests.mkdir(parents=True)
-    (tests / "__init__.py").write_text("")
-    shutil.copyfile(support.CANON / "tests" / "support.py", tests / "support.py")
+    for package in (tests, tests / "repo"):
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+    for name in ("support/__init__.py", "support/shared.py", "repo/support.py"):
+        (tests / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(repo_support.CANON / "tests" / name, tests / name)
     ran = subprocess.run(
         [sys.executable, "-I", "-c", IMPORT_COPY, str(tests.parent), str(CANON)],
         env=env(**overrides),
@@ -258,39 +280,13 @@ def test_canon_is_the_repository_around_it_whatever_git_dir_names(
 def test_canon_in_no_repository_is_red_by_name(
     tmp_path: Path, env: support.Env
 ) -> None:
-    """A copy in no repository names support.CANON and the directory."""
+    """A copy in no repository names repo_support.CANON and the directory."""
     tests = tmp_path / "tests"
     said = imported_copy(tests, env)
     assert (
-        f"RuntimeError: support.CANON: {tests.resolve()} is in no git repository: "
-        in said
+        "RuntimeError: repo_support.CANON:"
+        f" {(tests / 'repo').resolve()} is in no git repository: " in said
     )
-
-
-def test_a_canon_file_is_read_from_the_index(
-    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On disk the file is rewritten; the index holds it as written (#2696)."""
-    canon = tmp_path / "canon"
-    canon.mkdir()
-    (canon / "a.py").write_text("written\n")
-    track(canon)
-    (canon / "a.py").write_text("rewritten\n")
-    monkeypatch.setattr(support, "CANON", canon.resolve())
-    linked = tmp_path / "plant" / "a.py"
-    linked.parent.mkdir()
-    linked.symlink_to(canon / "a.py")
-    assert [support.source(canon / "a.py"), support.source(linked)] == [
-        "written\n",
-        "written\n",
-    ]
-
-
-def test_a_file_a_row_wrote_is_read_as_written(tmp_path: Path) -> None:
-    """Outside the canon there is no index to ask: the file is the text."""
-    planted = tmp_path / "stub.py"
-    planted.write_text("planted\n")
-    assert support.source(planted) == "planted\n"
 
 
 class Belt:
@@ -313,11 +309,11 @@ def belt_state(tmp_path: Path) -> Belt:
 
 
 def test_every_tracked_belt_file_is_a_link_to_it(
-    belt_state: Belt, belt: support.Belt
+    belt_state: Belt, belt: repo_support.Belt
 ) -> None:
     """The whole belt, nothing more, each file the real one by link."""
     belt_dir = belt(belt_state.tmp / "belt")
-    names = {n.removeprefix("mise/") for n in support.tracked(CANON, "mise/")}
+    names = {n.removeprefix("mise/") for n in repo_support.tracked(CANON, "mise/")}
     planted = {
         str(p.relative_to(belt_dir)) for p in belt_dir.rglob("*") if not p.is_dir()
     }
@@ -332,7 +328,7 @@ def test_every_tracked_belt_file_is_a_link_to_it(
 
 
 def test_a_stub_replaces_its_link_and_keeps_the_mode(
-    belt_state: Belt, belt: support.Belt
+    belt_state: Belt, belt: repo_support.Belt
 ) -> None:
     """A stub is a file of its own, executable where the real one is."""
     name = "tasks/lint/zizmor"
@@ -347,7 +343,9 @@ def test_a_stub_replaces_its_link_and_keeps_the_mode(
     assert (belt_dir / "new.txt").read_text() == "new\n"
 
 
-def test_a_stub_never_writes_the_canon(belt_state: Belt, plant: support.Plant) -> None:
+def test_a_stub_never_writes_the_canon(
+    belt_state: Belt, plant: repo_support.Plant
+) -> None:
     """The stub is in the planted file; the canon's file is untouched (#1869)."""
     real = CANON / "mise" / "config.toml"
     before = real.read_bytes()
@@ -362,7 +360,7 @@ def test_a_stub_never_writes_the_canon(belt_state: Belt, plant: support.Plant) -
 
 def test_a_file_added_to_the_belt_appears_unasked(
     belt_state: Belt,
-    belt: support.Belt,
+    belt: repo_support.Belt,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -372,7 +370,7 @@ def test_a_file_added_to_the_belt_appears_unasked(
     (scratch / "mise" / "a.py").write_text("x\n")
     git(scratch, "init", "-q", env=env)
     git(scratch, "add", ".", env=env)
-    monkeypatch.setattr(support, "CANON", scratch)
+    monkeypatch.setattr(repo_support, "CANON", scratch)
     before = belt(belt_state.tmp / "before")
     (scratch / "mise" / "sub").mkdir()
     (scratch / "mise" / "sub" / "b.sh").write_text("x\n")
@@ -387,7 +385,7 @@ def test_a_file_added_to_the_belt_appears_unasked(
 
 
 def test_a_canon_holds_mise_release_and_what_the_row_names(
-    belt_state: Belt, canon: support.Canon
+    belt_state: Belt, canon: repo_support.Canon
 ) -> None:
     """`mise/` and `release/` always; anything else only when named."""
     tree = canon(
@@ -407,7 +405,7 @@ def test_a_canon_holds_mise_release_and_what_the_row_names(
 
 # No test file copies the caller's environment (#1514 item 3).
 def test_no_test_file_copies_the_callers_environment() -> None:
-    """Every fixture environment is built through support.environment."""
+    """Every fixture environment is built through repo_support.environment."""
     offenders = [
         f"{path}:{line}"
         for path in listed_test_files()
@@ -418,12 +416,12 @@ def test_no_test_file_copies_the_callers_environment() -> None:
 
 
 def test_no_test_builds_a_child_environment_by_hand() -> None:
-    """Every child environment starts from support.environment (#1542)."""
+    """Every child environment starts from repo_support.environment (#1542)."""
     offenders = [
         f"{path}:{line}"
         for path in listed_test_files()
         if path not in EXCEPTED
-        for line in Environments(source_text(path)).built_by_hand()
+        for line in Environments(source_text(path), support_module).built_by_hand()
     ]
     assert offenders == []
 

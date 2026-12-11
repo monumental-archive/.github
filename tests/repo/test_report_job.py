@@ -22,10 +22,10 @@ and the checks they share, are tests/unit/test_report_job.py's.
 
 from __future__ import annotations
 
-from tests import support
-from tests.unit.test_report_job import TEMPLATES, population, problems
+from tests.repo import support as repo_support
+from tests.support.report_job import TEMPLATES, population, problems
 
-CANON = support.CANON
+CANON = repo_support.CANON
 
 
 # The canon's own tree.

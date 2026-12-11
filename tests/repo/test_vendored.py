@@ -12,12 +12,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import vendored
-from tests.unit.test_vendored import MANIFEST, TASK, Tree, red, skill_tree
+from tests.support.vendored import MANIFEST, TASK, Tree, red, skill_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests import support
+    from tests.repo import support as repo_support
+    from tests.support import shared as support
 
 TASK_ROWS = [
     pytest.param(
@@ -44,7 +45,7 @@ def test_the_task_file_runs_the_lint(
     tmp_path: Path,
     track: support.Track,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     row: tuple[dict[str, bytes | str], int, list[str], list[str]],
 ) -> None:
     """lint:vendored's own file starts the belt and keeps its status."""

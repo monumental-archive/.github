@@ -29,7 +29,7 @@ from belt.tree import MISE
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 # The weights rows read: the folded block's three lines, and the five
 # lines of a block with a heredoc and comments, which weight counts as
@@ -489,8 +489,7 @@ def test_the_note_is_said_once_per_block(folded_state: Folded) -> None:
     _, found = folded_state.check(action(">", "echo ${A}\n\necho ${B}"))
     assert len(found) == FINDINGS, found
     noted = [es.FOLDED_NOTE in f for f in found]
-    first_only: list[bool] = [True, False]
-    assert noted == first_only
+    assert noted == [True, False]
     assert all(":8:" in f for f in found), found
 
 
@@ -650,8 +649,7 @@ def test_a_flow_mapping_and_a_quoted_key_are_read(parser: Parser) -> None:
         workflow('- {name: F, run: "rm -rf ${FLOW}"}\n- "run": rm -rf ${QUOTED}\n'),
     )
     at = [(f.split(":")[1], "SC2086" in f) for f in found]
-    want: list[tuple[str, bool]] = [("6", True), ("7", True)]
-    assert at == want, found
+    assert at == [("6", True), ("7", True)], found
     assert all(f.startswith(f"{path}:") for f in found), found
 
 
@@ -686,13 +684,12 @@ def test_a_single_line_format_finding_carries_shfmt_text(parser: Parser) -> None
     """Fixed by hand: the file, the line and what shfmt would write."""
     text = workflow("- run: if true;then echo x;fi\n")
     path, found = parser.check("w.yml", text)
-    want: list[str] = [
+    assert found == [
         (
             f"{path}:6: run: value is not shfmt-formatted, and only a literal "
             "block is rewritten — shfmt writes it as: if true; then echo x; fi"
         )
     ]
-    assert found == want
     assert es.rewrite(path) == 0
     assert path.read_text() == text
 
@@ -1002,8 +999,7 @@ def test_unformatted_shell_before_a_blank_line_stays_red(
     """The shell itself still reds, and the fix keeps the blank line."""
     path = trailing_blank.write(blank_after("if true;then echo x;fi"))
     found = es.check(path, fmt=True, lint=True, source_path=trailing_blank.tmp)
-    want: list[str] = [f"{path}:6: {UNFORMATTED}"]
-    assert found == want
+    assert found == [f"{path}:6: {UNFORMATTED}"]
     assert es.rewrite(path) == 1
     assert path.read_text() == blank_after("if true; then echo x; fi")
 
@@ -1051,8 +1047,7 @@ def test_umbrella_with_unassigned_is_an_entry(tmp_path: Path) -> None:
     entries, errors = es.read_debt(debt)
     assert errors == NOTHING
     steps = [e.step for e in entries]
-    both: list[str] = ["A", "B"]
-    assert steps == both
+    assert steps == ["A", "B"]
 
 
 def test_listed_twice(tmp_path: Path) -> None:
@@ -1061,8 +1056,7 @@ def test_listed_twice(tmp_path: Path) -> None:
     debt.write_text("w.yml\tBig\t16\t# #1\n" * 2)
     entries, errors = es.read_debt(debt)
     assert len(entries) == 1
-    want: list[str] = [f"{debt}:2: step 'Big' in w.yml is listed twice"]
-    assert errors == want
+    assert errors == [f"{debt}:2: step 'Big' in w.yml is listed twice"]
 
 
 def test_malformed_line_reds_the_lint(
@@ -1880,10 +1874,9 @@ def test_listed_twice_names_the_task(tasks_state: Tasks) -> None:
     """A duplicate entry is named as a task, not a step."""
     tasks_state.debt.write_text(tasks_state.entry("lint:a", 20) * 2)
     _, errors = es.read_debt(tasks_state.debt, es.TASKS)
-    want: list[str] = [
+    assert errors == [
         f"{tasks_state.debt}:2: task 'lint:a' in {tasks_state.cfg} is listed twice"
     ]
-    assert errors == want
 
 
 def test_non_tasks_carry_nothing(tasks_state: Tasks) -> None:
@@ -2012,33 +2005,33 @@ def test_a_planted_invocation_reds_naming_the_task_and_line() -> None:
 
 def test_an_unplanted_body_is_green() -> None:
     """The other direction, so the row above is not vacuously true."""
-    assert nested('echo "hello"\n') == list[str]()
+    assert nested('echo "hello"\n') == []
 
 
 def test_an_echoed_remedy_stays_green() -> None:
     """A message MAY tell a human to run the task. It may not run it."""
-    assert nested('echo "  run mise run fix:probe" >&2\n') == list[str]()
+    assert nested('echo "  run mise run fix:probe" >&2\n') == []
 
 
 def test_a_grep_pattern_stays_green() -> None:
     """lint:audit-scheduled greps the workflows for this exact string."""
-    assert nested('grep -rEq "mise run audit:${t}" .github/workflows/\n') == list[str]()
+    assert nested('grep -rEq "mise run audit:${t}" .github/workflows/\n') == []
 
 
 def test_a_comment_inside_a_body_stays_green() -> None:
     """The belt states the rule in prose beside the code obeying it."""
-    assert nested("# never obtained via `mise run fix:probe`\ntrue\n") == list[str]()
+    assert nested("# never obtained via `mise run fix:probe`\ntrue\n") == []
 
 
 def test_an_unquoted_argument_is_not_a_command() -> None:
     """Position decides, not the presence of the words."""
-    assert nested("echo mise run fix:probe\n") == list[str]()
+    assert nested("echo mise run fix:probe\n") == []
 
 
 def test_a_quoted_span_across_lines_stays_quoted() -> None:
     """The belt's awk programs run to fifty lines inside one `'…'`."""
     body = "awk '\nBEGIN { print \"x\" }\nmise run not-a-command\n' file\n"
-    assert nested(body) == list[str]()
+    assert nested(body) == []
 
 
 def test_an_assignment_prefix_is_still_a_command() -> None:
@@ -2066,7 +2059,7 @@ def test_scrub_preserves_offsets() -> None:
 def test_a_marker_above_the_line_excuses_it() -> None:
     """Where dispatching by name IS the job, the reason is written down."""
     body = '# nested-mise: dispatching by name is the job\nmise run "${t}"\n'
-    assert nested(body) == list[str]()
+    assert nested(body) == []
 
 
 def test_a_marker_may_end_a_block_of_comment_lines() -> None:
@@ -2077,14 +2070,12 @@ def test_a_marker_may_end_a_block_of_comment_lines() -> None:
         "# race needs never runs it.\n"
         'mise run "${t}"\n'
     )
-    assert nested(body) == list[str]()
+    assert nested(body) == []
 
 
 def test_a_trailing_marker_excuses_its_own_line() -> None:
     """On the line is as close as a marker can sit to what it excuses."""
-    assert (
-        nested('mise run "${t}"  # nested-mise: dispatch is the job\n') == list[str]()
-    )
+    assert nested('mise run "${t}"  # nested-mise: dispatch is the job\n') == []
 
 
 def test_a_marker_with_no_reason_is_not_a_marker() -> None:
@@ -2112,7 +2103,7 @@ CONTINUED = (
 def test_a_marker_above_a_continued_command_excuses_its_run() -> None:
     """The run sits two continuations down; the marker is above line one."""
     marker = "# nested-mise: running the assembled gate is the job\n"
-    assert nested(marker + CONTINUED) == list[str]()
+    assert nested(marker + CONTINUED) == []
     [found] = nested(CONTINUED)
     assert found.startswith(":5: lint:probe: the task executes `mise run`")
 
@@ -2317,8 +2308,7 @@ def test_an_empty_value_is_skipped_and_the_rest_read() -> None:
 
     values = [found(1, "  ", None), found(2, "echo a", None), found(3, "x", " PY ")]
     got = [(r.line, r.shell) for r in es.runs_from(["a", "b", "c"], values)]
-    want: list[tuple[int, str]] = [(2, "bash"), (3, "py")]
-    assert got == want
+    assert got == [(2, "bash"), (3, "py")]
 
 
 # actionlint's test (`runShellcheck`): `bash` or `sh`, or a command line

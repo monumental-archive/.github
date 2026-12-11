@@ -20,10 +20,14 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from tests import support
+from tests.repo import support as repo_support
 
-BELT = support.MISE
+if TYPE_CHECKING:
+    from tests.support import shared as support
+
+BELT = repo_support.MISE
 CANON = BELT.parent
 
 

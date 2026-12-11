@@ -25,7 +25,7 @@ import pytest
 
 from belt import decoded
 from belt import exit_trap as et
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

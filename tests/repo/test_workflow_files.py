@@ -27,12 +27,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from tests import support
+from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-BELT = support.MISE
+BELT = repo_support.MISE
 STRAY = ".github/workflows/stray.yml"
 CLEAN = (
     "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
@@ -105,7 +106,7 @@ class Planted:
     """A planted git repository and the belt's tasks run in it."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+        self, tmp_path: Path, *, env: support.Env, task_run: repo_support.TaskRunner
     ) -> None:
         """Plant an empty repository."""
         self.task_run = task_run
@@ -168,7 +169,9 @@ class Planted:
 
 
 @pytest.fixture
-def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
+def planted(
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
@@ -196,7 +199,7 @@ class Untracked(Planted):
 
 @pytest.fixture
 def untracked(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
 ) -> Untracked:
     """Give each row its own Untracked.
 

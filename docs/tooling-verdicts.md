@@ -1359,6 +1359,35 @@ The settings below are not preferences:
   `tests/unit/test_ruff_config.py` plants a clean row in a test file and
   a red row, by rule name, in any other. It is a preview rule, named.
 
+- **`S101` is off under every `tests/` directory** (#2706, the
+  closing pull request). The helpers a suite's two halves share moved
+  out of the test files into `tests/support/<subject>.py`, and four of
+  them assert as the rows they came from do. S101 is written for
+  production code that `python -O` would strip an assert from; nothing
+  under `tests/` is production code or run that way, the reason it was
+  already off for `test_*.py` and `prop_*.py`. `tests/unit/
+  test_ruff_config.py` holds an assert in a planted `tests/helper.py`
+  clean and the same assert outside `tests/` red. ruff matches a
+  directory's glob on the resolved path (measured on 0.17.6: a file
+  reached through macOS's `/var` link is not matched), so the rows plant
+  under the resolved temporary directory.
+
+- **`E402` is off for `conftest.py`** (#2706, the closing pull
+  request). The helpers in `tests/support/` assert as the rows they
+  came from did, and pytest rewrites a module's asserts, so that a
+  failing one shows its values, only for a test module, a conftest, or
+  a package named to `pytest.register_assert_rewrite` before its first
+  import. pytest's documentation (its plugin-writing how-to,
+  "Assertion Rewriting") places that call in the root conftest; the
+  conftest then imports the package, so `module-import-not-at-top-
+  of-file` reds the import after it, and ruff's allowances for E402
+  (`sys.path`, `os.environ`, `pytest.importorskip`) do not name it.
+  The two `__init__` modules cannot hold the call either
+  (`non-empty-init-module`). `tests/unit/test_ruff_config.py` holds an
+  import after the call clean in a `conftest.py` and red in any other
+  file; `tests/unit/test_conftest.py` holds a failing helper assert
+  showing its values.
+
 - **`PLR2004` is off for test and property files** (#2706, the
   owner's word 2026-12-10). `magic-value-comparison` refuses `== 4`
   in an assertion, and its remedy is a module constant holding one
@@ -3566,7 +3595,7 @@ and mutation, and that command's code is tested in process too
 Removed with the flat shape: the belt's own runner
 (`unittest_guarded.py`), the start-up hook (`startup_hook.py`), the
 cosmic-ray leg and its map, and `hermetic.py`'s subprocess fixtures
-(now `tests/support.py` and the conftest's environment, which every
+(now `tests/support/shared.py` and the conftest's environment, which every
 test runs in).
 
 *Reopen:* a test that needs belt Python in a child to observe what it
@@ -3873,7 +3902,7 @@ passes (#708, #694): for GENERATED files, a reason per entry,
 (`disable_noqa_except`), which uses the one-line escape as a list, the
 same few words excused at every site.
 **Four SQL files in the canon** — `release/pgrx/upgrade-snapshot.sql`
-and the three `tests/release/testdata/lab_pg--*.sql` — are handed to
+and the three `tests/testdata/release/lab_pg--*.sql` — are handed to
 sqlfluff by `lint:sql` here under the delivered config; it lints two,
 and skips the two pgrx transcripts `.sqlfluffignore` names. The rule
 set's breadth is still exercised first in monumental-archive-db.

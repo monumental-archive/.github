@@ -4,10 +4,10 @@ The checker and its planted rows are
 tests/unit/test_findings_handoff.py's; these read the canon's tree.
 """
 
-from tests import support
-from tests.unit.test_findings_handoff import population, problems
+from tests.repo import support as repo_support
+from tests.support.findings_handoff import population, problems
 
-CANON = support.CANON
+CANON = repo_support.CANON
 
 
 def test_every_job_hands_its_findings_on() -> None:

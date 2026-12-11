@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
-from tests.unit.test_pgrx_test import (
+from tests.repo import support as repo_support
+from tests.support.pgrx_test import (
     LABEL,
     MAJORS,
     STABLE,
@@ -25,6 +25,8 @@ from tests.unit.test_pgrx_test import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import shared as support
 
 # The stand-ins for pgrx_env.py and pgrx_postgres.py in the planted
 # belt: `check` logs the majors it was asked for, and `major_env` adds
@@ -59,9 +61,9 @@ class CoverageTasks:
         self,
         planted: Planted,
         *,
-        belt: support.Belt,
+        belt: repo_support.Belt,
         env: support.Env,
-        task_run: support.TaskRunner,
+        task_run: repo_support.TaskRunner,
     ) -> None:
         """Plant the belt and the environment a task is given."""
         self.planted = planted
@@ -147,9 +149,9 @@ def planted(
 @pytest.fixture
 def coverage_tasks(
     planted: Planted,
-    belt: support.Belt,
+    belt: repo_support.Belt,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
 ) -> CoverageTasks:
     """Give each row its own CoverageTasks.
 
@@ -175,7 +177,7 @@ def test_check_runs_no_suite_names_the_legs_and_excludes_the_crate(
     """Zero suite runs, both majors named, lab-pg's files out of the report."""
     coverage_tasks.planted.floor()
     done, log = coverage_tasks.run_bash(
-        [str(support.task_file("coverage:check"))],
+        [str(repo_support.task_file("coverage:check"))],
         PLANT_LF="10",
         PLANT_LH="9",
         **coverage_tasks.as_mise("coverage:check"),
@@ -207,7 +209,7 @@ def test_coverage_exclude_naming_the_extension_is_refused(
     """The removed variable is refused whatever it names (#1653)."""
     coverage_tasks.planted.floor()
     done, _ = coverage_tasks.run_bash(
-        [str(support.task_file("coverage:check"))],
+        [str(repo_support.task_file("coverage:check"))],
         COVERAGE_EXCLUDE="lab-pg",
         **coverage_tasks.as_mise("coverage:check"),
     )

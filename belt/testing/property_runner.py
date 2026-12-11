@@ -36,11 +36,12 @@ measured from its own log (#1631).
 
 Every run takes the arguments every belt pytest run carries
 (belt/pytest_run.py, #2401): the belt's delivered configuration with
-`-c` (`mise/pytest.toml`, #2177), its root the working directory, and
-the tree the belt package sits in on each process's path (pytest's
-`pythonpath`), so `from belt.testing.typed_hypothesis import given`
-(the typed `given` the belt delivers, #1604) resolves in any
-repository.
+`-c` (`mise/pytest.toml`, #2177) and its root the working directory.
+The runner alone adds the tree the belt package sits in to each
+process's path (pytest's `pythonpath`), for its own plugin, which
+pytest imports by name (`-p belt.testing.property_profiles`): a
+property file itself imports Hypothesis's `given`, never the belt's
+(#2706).
 
 ORG_SHARD=k/n (1 <= k <= n, the one variable every belt adapter reads,
 belt/shard.py, #2160) takes one shard of the files (#1631): shard k's
@@ -82,6 +83,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, pytest_run, shard
+from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -154,6 +156,7 @@ def arguments(
     """
     args = [
         *pytest_run.arguments(),
+        *("-o", f"pythonpath={ROOT}"),
         *("-p", PLUGIN),
         f"--hypothesis-profile={profile}",
         "-q",

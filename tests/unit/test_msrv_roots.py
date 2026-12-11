@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import gate_surface, msrv_lint, tree
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path

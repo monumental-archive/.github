@@ -8,11 +8,11 @@ table reads it.
 
 from belt import gate_shard
 from belt.tracked import tracked
-from tests import support
+from tests.repo import support as repo_support
 from tests.repo import test_gate_tools as reading
-from tests.unit.test_gate_shard import legs
+from tests.support.gate_shard import legs
 
-HERE = support.MISE
+HERE = repo_support.MISE
 CI = HERE.parent / ".github" / "workflows" / "ci.yml"
 
 

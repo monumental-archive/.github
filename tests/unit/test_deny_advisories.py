@@ -24,7 +24,7 @@ from belt import deny_advisories as da
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 ADVISORY = "RUSTSEC-2021-0127"
 

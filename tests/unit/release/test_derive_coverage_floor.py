@@ -22,7 +22,7 @@ import pytest
 from belt import coverage_floor, coverage_measure, findings, launcher
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
-from tests import support
+from tests.support import shared as support
 from tests.unit.release.test_coverage_figures import (
     LEGS,
     OTHER,

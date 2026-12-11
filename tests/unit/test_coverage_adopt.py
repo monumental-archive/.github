@@ -31,7 +31,7 @@ from belt import (
     go_toolchain,
     launcher,
 )
-from tests import support
+from tests.support import shared as support
 
 # The lines each selector `coverage_measure.lines` is asked for answers,
 # as the planted variable names them.

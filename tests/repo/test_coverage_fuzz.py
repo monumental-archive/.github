@@ -23,13 +23,14 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import coverage_measure
-from tests import support
-from tests.unit.test_coverage_tasks import Measured, measure_in
+from tests.repo import support as repo_support
+from tests.support import shared as support
+from tests.support.coverage_tasks import Measured, measure_in
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-BELT = support.MISE
+BELT = repo_support.MISE
 
 # The host the stand-in rustc reports (support.rustc_verbose).
 HOST = "x86_64-unknown-linux-gnu"
@@ -178,7 +179,7 @@ class FuzzCase:
         tmp_path: Path,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
+        task_run: repo_support.TaskRunner,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
     ) -> None:
@@ -320,7 +321,7 @@ class FuzzCase:
 def fuzz_case(
     tmp_path: Path,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> FuzzCase:

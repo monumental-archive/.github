@@ -8,9 +8,7 @@ it must find. The law, which keeps it the one writer, reads the
 canon's tree, and is tests/repo/test_workflow_command.py's.
 """
 
-import ast
 import io
-import re
 import sys
 from typing import TYPE_CHECKING, Protocol
 
@@ -18,17 +16,13 @@ import pytest
 
 from belt import launcher, workflow_command
 from belt.release import pgrx_images
+from tests.support.workflow_command import command_strings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
-
-
-# Any workflow command: `::` and a command name, then `::` or the space
-# before properties. A name not yet used is refused without a list.
-COMMAND = re.compile(r"::[A-Za-z][A-Za-z0-9_-]*(::| )")
+    from tests.support import shared as support
 
 
 class Annotation(Protocol):
@@ -46,39 +40,6 @@ class Annotation(Protocol):
     ) -> None:
         """Print the annotation."""
         ...
-
-
-def command_strings(source: str) -> list[int]:
-    """Find the lines holding a string that begins a workflow command.
-
-    Returns:
-        The line of each plain literal, or f-string whose literal head,
-        that begins a workflow command.
-
-    """
-    tree = ast.parse(source)
-    # An f-string's literal pieces are read through the f-string: only
-    # its head begins the printed text.
-    inner = {
-        id(part)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.JoinedStr)
-        for part in node.values
-    }
-    lines: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and id(node) not in inner:
-            if isinstance(node.value, str) and COMMAND.match(node.value):
-                lines.add(node.lineno)
-        elif isinstance(node, ast.JoinedStr) and node.values:
-            first = node.values[0]
-            if (
-                isinstance(first, ast.Constant)
-                and isinstance(first.value, str)
-                and COMMAND.match(first.value)
-            ):
-                lines.add(node.lineno)
-    return sorted(lines)
 
 
 # What the writer prints, one line each time.

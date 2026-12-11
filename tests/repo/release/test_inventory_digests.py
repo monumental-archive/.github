@@ -6,9 +6,9 @@ decisions are tests/unit/release/test_inventory_digests.py's rows.
 """
 
 from belt import workflow_yaml
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github" / "workflows" / "continuous.yml"
+WORKFLOW = repo_support.CANON / ".github" / "workflows" / "continuous.yml"
 COMMAND = "inventory-digests"
 
 

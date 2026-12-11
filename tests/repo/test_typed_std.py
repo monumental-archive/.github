@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import call_names
-from tests import support
+from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -99,16 +99,15 @@ def opens(text: str) -> list[int]:
 # No tracked file but typed_std.py opens a URL itself (#1682).
 def test_the_tree_holds_the_law() -> None:
     """Every tracked Python file opens URLs through typed_std."""
-    root = support.CANON
-    listed = support.tracked(root, "*.py")
+    root = repo_support.CANON
+    listed = repo_support.tracked(root, "*.py")
     breaches = [
         f"{path}:{line}: opens a URL outside {HOME}"
         for path in listed
         if path != HOME
         for line in opens((root / path).read_text())
     ]
-    none: list[str] = []
-    assert none == breaches
+    assert breaches == []
 
 
 @pytest.mark.parametrize(
@@ -142,8 +141,7 @@ def test_the_typed_opener_and_a_file_are_not_opens() -> None:
         "typed_std.urlopen(r, timeout=1, opener=o)\n"
         "Path('x').open()\nopen('x')\n"
     )
-    none: list[int] = []
-    assert none == opens(text)
+    assert opens(text) == []
 
 
 # The one place a request is built, for http and https only (#2177).
@@ -165,22 +163,20 @@ def builds(text: str) -> list[int]:
 
 def test_no_belt_module_builds_a_request_itself() -> None:
     """Every belt module builds its requests through typed_std.request."""
-    listed = support.tracked(support.CANON, "belt/*.py", "belt/**/*.py")
+    listed = repo_support.tracked(repo_support.CANON, "belt/*.py", "belt/**/*.py")
     breaches = [
         f"{path}:{line}: builds a request outside {HOME}"
         for path in listed
         if path != HOME
-        for line in builds((support.CANON / path).read_text())
+        for line in builds((repo_support.CANON / path).read_text())
     ]
-    none: list[str] = []
-    assert none == breaches
+    assert breaches == []
 
 
 def test_each_spelling_is_a_build() -> None:
     """Planted: the attribute and the imported name are both found."""
-    lines: list[int] = [2, 4]
     text = (
         "import urllib.request\nurllib.request.Request(u)\n"
         "from urllib.request import Request as R\nR(u)\n"
     )
-    assert builds(text) == lines
+    assert builds(text) == [2, 4]

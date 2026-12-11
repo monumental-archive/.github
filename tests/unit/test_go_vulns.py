@@ -21,7 +21,7 @@ import pytest
 
 from belt import decoded, findings, go_vulns, launcher
 from belt.tree import ROOT
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable

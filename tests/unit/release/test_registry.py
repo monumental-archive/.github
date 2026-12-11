@@ -54,7 +54,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import registry
-from tests import support
+from tests.support import shared as support
 
 # The docker calls one push makes: the login, then the build.
 BUILD_CALLS = 2
@@ -86,7 +86,7 @@ def dumps(value: object) -> str:
     return json.dumps(value)
 
 
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 VERSION = TESTDATA / "registry-buildx-version.txt"
 DRY_RUN = TESTDATA / "registry-index-dry-run.out"
 INSPECT = TESTDATA / "registry-inspect-manifest.out"
@@ -441,7 +441,8 @@ def test_a_pgrx_push_refuses_below_the_floor(
 @pytest.mark.usefixtures("harness")
 def test_pairs_keep_the_map_order() -> None:
     """Labels and annotations follow the map, one flag per fact."""
-    want: list[str] = [
+    pairs = registry.facts_pairs(FACTS)
+    assert [*registry.label_flags(pairs), *registry.annotation_flags(pairs)] == [
         "--label",
         "org.opencontainers.image.version=1.2.3",
         "--label",
@@ -451,8 +452,6 @@ def test_pairs_keep_the_map_order() -> None:
         "--annotation",
         "index:org.opencontainers.image.revision=0123456789abcdef",
     ]
-    pairs = registry.facts_pairs(FACTS)
-    assert [*registry.label_flags(pairs), *registry.annotation_flags(pairs)] == want
 
 
 @pytest.mark.usefixtures("harness")

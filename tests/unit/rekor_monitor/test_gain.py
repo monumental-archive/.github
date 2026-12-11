@@ -8,7 +8,7 @@ strict reader over `json.loads`; a green one appends nothing.
 
 The checkpoints are stele v0.24.0's own files, captured from
 ctfe.sigstore.dev/2022 on 2026-11-17
-(tests/rekor_monitor/testdata/SOURCE.md): one at the head it verified,
+(tests/testdata/rekor_monitor/SOURCE.md): one at the head it verified,
 one 25,905 entries behind it. A row that needs another position edits
 `next` or `treeHead.treeSize` of a copy in code. The legs'
 reports are the budget run's own, its `stopped` fact edited per row.
@@ -29,11 +29,11 @@ from belt import decoded
 from belt.rekor_monitor import gain
 
 if TYPE_CHECKING:
-    from tests import support
+    from tests.support import shared as support
 
 COMMAND = "gain"
 
-DATA = Path(__file__).resolve().parents[2] / "rekor_monitor" / "testdata"
+DATA = Path(__file__).resolve().parents[2] / "testdata" / "rekor_monitor"
 
 MESSAGE = "the signer-identity watch is behind"
 NEXT = "Checkpoint next index (everything before it is judged): "

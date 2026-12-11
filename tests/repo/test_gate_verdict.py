@@ -16,11 +16,14 @@ planted.
 from __future__ import annotations
 
 import subprocess
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from tests import support
+from tests.repo import support as repo_support
 
-WORKFLOW = support.CANON / ".github/workflows/ci.yml"
+if TYPE_CHECKING:
+    from tests.support import shared as support
+
+WORKFLOW = repo_support.CANON / ".github/workflows/ci.yml"
 STEP = "- name: Every part of the gate passed"
 
 

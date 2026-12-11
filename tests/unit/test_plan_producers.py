@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:plan-producers"
@@ -361,7 +361,7 @@ def test_a_marker_is_not_its_own_evidence() -> None:
 def test_a_policy_with_no_planned_obligations_is_nothing_to_join() -> None:
     """An adopter's policy that plans nothing is not a defect."""
     empty = {"evidence": {"classes": {"source-archive": {"bundles": ["a"]}}}}
-    assert pp.obligations(pp.read_policy(empty)) == set[tuple[str, str]]()
+    assert pp.obligations(pp.read_policy(empty)) == set()
 
 
 class Tree:

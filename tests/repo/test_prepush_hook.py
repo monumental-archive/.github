@@ -29,10 +29,14 @@ already-merged rows go red with no marker.
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
+from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.repo import support as repo_support
 
 LEFTHOOK = support.optional_tool("lefthook")
 GIT = support.optional_tool("git")
@@ -72,7 +76,7 @@ def consumer_config(
     )
 
 
-def plant_canon(tree: Path, *also: str, canon: support.Canon) -> None:
+def plant_canon(tree: Path, *also: str, canon: repo_support.Canon) -> None:
     """Plant the canon in `tree`: its hook config, and what `also` names."""
     canon(tree, "lefthook/org-hooks.yml", *also)
 
@@ -86,7 +90,7 @@ class PrePushGate:
     """Every push runs the gate exactly once; none is skipped."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self, tmp_path: Path, *, canon: repo_support.Canon, env: support.Env
     ) -> None:
         """Build the canon remote, a seeded consumer remote and a clone."""
         self.plant_canon = canon
@@ -218,7 +222,7 @@ class PrePushGate:
 
 @pytest.fixture
 def pre_push_gate(
-    tmp_path: Path, canon: support.Canon, env: support.Env
+    tmp_path: Path, canon: repo_support.Canon, env: support.Env
 ) -> PrePushGate:
     """Give each row its own PrePushGate.
 
@@ -302,7 +306,7 @@ def test_another_source_dir_still_gets_the_gate(pre_push_gate: PrePushGate) -> N
 
 
 def test_the_canon_tree_gates_once(
-    pre_push_gate: PrePushGate, canon: support.Canon
+    pre_push_gate: PrePushGate, canon: repo_support.Canon
 ) -> None:
     """The canon consumes its own hooks and runs the gate once."""
     clone = pre_push_gate.consumer()

@@ -53,7 +53,7 @@ from belt import findings, pg_schema, pg_snapshots
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 normalise = pg_schema.normalise
 

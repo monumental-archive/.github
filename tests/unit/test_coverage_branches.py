@@ -17,31 +17,15 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_branches, coverage_measure, findings, launcher
+from tests.support.coverage_branches import BRANCH, MAIN, SKIP, TASK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
-TASK = "audit:coverage-branches"
-SKIP = "audit:coverage-branches: no rust-branches line in .coverage-floor, skipped\n"
 # The words a planted refusal of the measurement carries.
 PLANTED = "planted refusal"
-
-# The rust leg's floor, measured 82.0 minus the band; the branch line
-# beside it, measured 72.0 minus the band. Both hold to the derived-state
-# law, each a floor of its own (#2143).
-MAIN = """\
-# band: 2
-# derived: v1.0.0
-# legs: rust
-# rust measured: 82.0
-rust 80.0
-"""
-BRANCH = """\
-# rust-branches measured: 72.0
-rust-branches 70.0
-"""
 
 
 class Measured:

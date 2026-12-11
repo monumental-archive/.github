@@ -199,8 +199,7 @@ def test_the_retired_stub_alone_names_the_five() -> None:
 def test_the_five_stubs_pass() -> None:
     """A member carrying the five subject stubs owes nothing more."""
     app = member("app", tracks=[], visibility="private")
-    none: list[str] = []
-    assert unmet(app, {"ci.yml", *STUBS}) == none
+    assert unmet(app, {"ci.yml", *STUBS}) == []
 
 
 def test_a_set_missing_records_names_it() -> None:
@@ -220,8 +219,7 @@ def test_the_canon_passes_on_its_three_self_callers() -> None:
         "self-deep-tests.yml",
         "self-records.yml",
     }
-    none: list[str] = []
-    assert unmet(canon, present) == none
+    assert unmet(canon, present) == []
     assert "public-api" not in names(canon)
     assert "own-audits" not in names(canon)
 

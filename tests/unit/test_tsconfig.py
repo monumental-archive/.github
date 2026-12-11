@@ -25,21 +25,20 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, tracked, tsconfig
+from belt import findings, tracked, tsconfig
+from tests.support.tsconfig import STRICT, options
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
+    from tests.support import shared as support
 
 # The task the rows report under, as a caller's name reaches the module.
 TASK = "lint:tsconfig-dials"
 
 SOURCE = "export const a = 1;\n"
 GOOD = '{"compilerOptions": {"strict": true}, "include": ["src"]}\n'
-# What every accepted row's document states.
-STRICT = True
 # The file list `--listFilesOnly` prints beside a diagnostic.
 LIB = "lib.es5.d.ts"
 
@@ -111,17 +110,6 @@ def plant(tree: Path, config: str, source: str = SOURCE) -> None:
     (tree / "src").mkdir()
     (tree / "src" / "a.ts").write_text(source)
     (tree / "tsconfig.json").write_text(config)
-
-
-def options(shown: bytes) -> dict[str, object]:
-    """Read a resolved document's compiler options.
-
-    Returns:
-        The `compilerOptions` table tsc printed.
-
-    """
-    document = decoded.as_object(decoded.load_json(shown), "resolved")
-    return decoded.as_object(document["compilerOptions"], "compilerOptions")
 
 
 def refusal() -> findings.RefusedError:

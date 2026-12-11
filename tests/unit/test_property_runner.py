@@ -21,16 +21,21 @@ import pytest
 
 from belt import decoded, pytest_run, shard
 from belt.testing import property_runner
+from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 GATE_LABEL = property_runner.LABELS["gate"]
 AUDIT_LABEL = property_runner.LABELS["audit"]
 # What every run's pytest is handed before its own words.
-SHARED = [*pytest_run.arguments(), "-p", property_runner.PLUGIN]
+SHARED = [
+    *pytest_run.arguments(),
+    *("-o", f"pythonpath={ROOT}"),
+    *("-p", property_runner.PLUGIN),
+]
 # The plugin as the runner reads it, after a collection: a stand-in,
 # since importing the real one here is a module pytest could not
 # rewrite when a row's own pytest loads it.

@@ -15,7 +15,7 @@ The three cases below are distinct and were being conflated:
   true first publish   no upgrade graph - decided before any release
                        call is made
 
-FIXTURES ARE REAL. tests/release/testdata's `edtf-releases.json` and
+FIXTURES ARE REAL. tests/testdata/release's `edtf-releases.json` and
 `stele-releases.json` are `gh api repos/<r>/releases` output,
 captured 2026-08-21, reduced to the fields the script reads
 (tag_name, draft, assets[].name) and pretty-printed by the belt's own
@@ -62,7 +62,7 @@ from belt import decoded, launcher, pg_upgrade_path
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -73,7 +73,7 @@ PSQL_STOPPED = 3
 # The status a row's played chown fails with.
 CHOWN_FAILED = 5
 
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 # The real git, which the stub git of the failed-listing row hands every
 # other call to.
 GIT = support.tool("git")
@@ -180,7 +180,7 @@ IDENTITY_EMAIL = "harness@example.invalid"
 
 
 def hermetic_env(home: Path, *, env: support.Env, **overrides: str) -> dict[str, str]:
-    """Build a fixture's environment through tests/support.py (#1508, #1514).
+    """Build a fixture's environment through tests/support/shared.py (#1508, #1514).
 
     Returns:
         support.env for `home`, with this harness's git identity, and

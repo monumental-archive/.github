@@ -38,8 +38,8 @@ from belt import (
     workflow_yaml,
 )
 from belt.tree import MISE as BELT
-from tests import support
-from tests.unit.test_coverage_tasks import (
+from tests.repo import support as repo_support
+from tests.support.coverage_tasks import (
     COVERAGE,
     GO,
     MISE,
@@ -55,7 +55,9 @@ from tests.unit.test_coverage_tasks import (
 if TYPE_CHECKING:
     import pytest
 
-CANON = support.CANON
+    from tests.support import shared as support
+
+CANON = repo_support.CANON
 
 CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
 
@@ -271,7 +273,7 @@ class Laid:
         self,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
+        task_run: repo_support.TaskRunner,
         **options: Unpack[Plant],
     ) -> None:
         """Plant the tree and its stubs, then run the test step.
@@ -363,7 +365,7 @@ def run_task(
     task: str,
     *,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     **options: Unpack[Plant],
 ) -> tuple[Measured, Path]:
     """Run one coverage task's body as a child, in a planted tree.
@@ -394,7 +396,7 @@ def measure_task(
     task: str,
     *,
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     **options: Unpack[Plant],
@@ -484,7 +486,11 @@ class Plant(TypedDict, total=False):
 
 
 def run_in_tree(
-    task: str, *, env: support.Env, task_run: support.TaskRunner, **plant: Unpack[Plant]
+    task: str,
+    *,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
+    **plant: Unpack[Plant],
 ) -> tuple[Measured, Path]:
     """Run a task in a planted tree.
 
@@ -498,7 +504,7 @@ def run_in_tree(
 
 def test_python_only_tree_measures_and_holds(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -521,7 +527,7 @@ def test_python_only_tree_measures_and_holds(
 
 
 def test_python_run_outside_measured_reports_no_figure(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A suite that ran outside `measured`: no python figure, by name."""
     done, _ = run_in_tree(
@@ -546,7 +552,7 @@ def test_python_run_outside_measured_reports_no_figure(
 
 def test_branches_below_the_floor_red_by_name(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -568,7 +574,7 @@ def test_branches_below_the_floor_red_by_name(
 
 def test_statements_below_the_floor_red_by_name(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -589,7 +595,7 @@ def test_statements_below_the_floor_red_by_name(
 
 
 def test_python_without_a_test_task_is_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A floor recording the Python legs and no suite: each leg named.
 
@@ -616,7 +622,7 @@ def test_python_without_a_test_task_is_red_by_name(
 
 def test_mixed_go_and_python_prints_every_leg(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -640,7 +646,7 @@ def test_mixed_go_and_python_prints_every_leg(
 
 def test_mixed_tree_every_leg_must_hold(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -746,7 +752,7 @@ def test_no_report_skips_by_name(env: support.Env) -> None:
 
 def test_adopt_derives_each_python_leg_from_its_own_figure(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -769,7 +775,7 @@ def test_adopt_derives_each_python_leg_from_its_own_figure(
 
 
 def test_adopt_without_a_measurable_language_measures_nothing(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """No suite, nothing to adopt."""
     done, _ = run_in_tree(
@@ -786,7 +792,7 @@ def test_adopt_without_a_measurable_language_measures_nothing(
 
 def test_the_line_lists_the_report_the_run_wrote(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -834,7 +840,7 @@ def named(stdout: str) -> list[Path]:
 
 def test_a_named_directory_holds_every_report_and_the_tree_is_clean(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -859,7 +865,7 @@ def test_a_named_directory_holds_every_report_and_the_tree_is_clean(
 
 def test_the_figures_the_check_judged_are_kept_beside_the_reports(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -882,7 +888,7 @@ def test_the_figures_the_check_judged_are_kept_beside_the_reports(
 
 def test_unset_writes_a_scratch_directory_and_removes_it(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -900,9 +906,8 @@ def test_unset_writes_a_scratch_directory_and_removes_it(
     assert done.returncode == 0, done.stderr
     assert not status(tree, env=env)
     listed = named(done.stdout)
-    files: list[str] = ["coverage.txt", "coverage.xml"]
     names = [p.name for p in listed]
-    assert files == names
+    assert names == ["coverage.txt", "coverage.xml"]
     scratch = listed[0].parent
     assert tree != scratch
     assert tree not in scratch.parents
@@ -910,7 +915,7 @@ def test_unset_writes_a_scratch_directory_and_removes_it(
 
 
 def test_a_run_that_wrote_no_report_is_refused(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A leg that ran and left no report is refused by the task."""
     # The Go stub measures but writes no profile, so the Go leg ran
@@ -967,7 +972,7 @@ def reports(
 
 def test_a_stale_report_in_a_named_directory_is_not_listed(
     env: support.Env,
-    task_run: support.TaskRunner,
+    task_run: repo_support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -1083,7 +1088,7 @@ def run_python_leg(
             [
                 environ["ORG_PYTHON"],
                 "-I",
-                str(support.CANON),
+                str(repo_support.CANON),
                 "measured",
                 *test_run.split(),
             ],
@@ -1138,7 +1143,7 @@ def test_the_same_child_from_the_root_renders_the_report(
 
 
 def test_no_test_task_measures_go_test_itself_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """go.mod and no test task: today's command, named."""
     done, _ = run_in_tree(
@@ -1155,7 +1160,7 @@ def test_no_test_task_measures_go_test_itself_by_name(
 
 
 def test_a_run_with_no_counters_is_refused_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A test task whose run measured no Go: refused, no figure."""
     done, _ = run_in_tree(

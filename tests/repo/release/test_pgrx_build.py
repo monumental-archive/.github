@@ -10,8 +10,12 @@ themselves are tests/unit/release/test_pgrx_build.py's.
 
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from tests import support
+from tests.repo import support as repo_support
+
+if TYPE_CHECKING:
+    from tests.support import shared as support
 
 RELEASE = ("release", "belt/release")
 NOT_A_PREDECESSOR = ("belt/release/repro_resolve.py",)
@@ -27,7 +31,7 @@ def untagged(root: Path) -> list[str]:
 
     """
     found: list[str] = []
-    for path in support.tracked(root, *RELEASE):
+    for path in repo_support.tracked(root, *RELEASE):
         name = Path(path).name
         if "/testdata/" in path or name.startswith(("test_", "prop_")):
             continue
@@ -43,7 +47,7 @@ def untagged(root: Path) -> list[str]:
 
 def test_no_untagged_release_view() -> None:
     """Every `gh release view` the canon's release code runs names its release."""
-    assert untagged(support.CANON) == []
+    assert untagged(repo_support.CANON) == []
 
 
 def test_an_untagged_view_in_a_release_helper_is_named(

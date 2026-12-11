@@ -22,11 +22,15 @@ writer where a plain `bash -c` loses it.
 import socket
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, tree
-from tests import support
+from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.repo import support as repo_support
 
 WRITER = tree.MISE / "findings.sh"
 SYSTEM_BASH = Path("/bin/bash")
@@ -78,7 +82,7 @@ class BashEnvRows:
     """A task file under BASH_ENV has the writer."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+        self, tmp_path: Path, *, env: support.Env, task_run: repo_support.TaskRunner
     ) -> None:
         """Set up the rows' state."""
         self.task_run = task_run
@@ -114,7 +118,7 @@ class BashEnvRows:
 
 @pytest.fixture
 def bash_env_rows(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
 ) -> BashEnvRows:
     """Give each row its own BashEnvRows.
 
@@ -157,7 +161,7 @@ def probe(argv: list[str], *, ssh: bool, env: support.Env) -> str:
 
 @pytest.mark.usefixtures("bash_env_rows")
 def test_socket_stdin_or_ssh_skips_bash_env_unless_a_file(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """A plain `bash -c` loses the writer there; a task file keeps it."""
     shell = task_run(TASK, f"#!/usr/bin/env bash\n{PROBE}\n").argv

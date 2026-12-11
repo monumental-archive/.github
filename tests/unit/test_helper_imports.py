@@ -12,34 +12,7 @@ over every tracked `.py`, which excepts nothing, is
 tests/repo/test_helper_imports.py's.
 """
 
-import ast
-
-LOADERS = frozenset({
-    "spec_from_file_location",
-    "run_path",
-    "run_module",
-    "SourceFileLoader",
-})
-
-
-def loads(text: str) -> list[int]:
-    """Find the lines that load a file by path.
-
-    Returns:
-        The line of each such call, in order.
-
-    """
-    found: list[int] = []
-    for node in ast.walk(ast.parse(text)):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        name = func.attr if isinstance(func, ast.Attribute) else None
-        if isinstance(func, ast.Name):
-            name = func.id
-        if name in LOADERS:
-            found.append(node.lineno)
-    return sorted(found)
+from tests.support.helper_imports import loads
 
 
 def test_each_loader_is_found() -> None:

@@ -24,7 +24,7 @@ from belt import (
     pgrx_postgres,
     rust_task,
 )
-from tests import support
+from tests.support import shared as support
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"

@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING
 
 from belt import launcher
 from belt.testing import property_runner
-from tests import support
-from tests.unit.test_launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE
+from tests.repo import support as repo_support
+from tests.support import shared as support
+from tests.support.launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,7 +40,7 @@ def run(
 
     """
     return subprocess.run(
-        [PYTHON, "-I", str(support.CANON), *argv],
+        [PYTHON, "-I", str(repo_support.CANON), *argv],
         env=make_env(**env),
         capture_output=True,
         text=True,
@@ -47,7 +48,7 @@ def run(
 
 
 def test_the_tree_is_the_application(
-    tmp_path: Path, belt: support.Belt, env: support.Env
+    tmp_path: Path, belt: repo_support.Belt, env: support.Env
 ) -> None:
     """`-I <tree> <command>`: the tree's own package answers (#2743).
 
@@ -68,7 +69,7 @@ def test_the_tree_is_the_application(
 
 
 def test_the_package_is_no_application(
-    tmp_path: Path, belt: support.Belt, env: support.Env
+    tmp_path: Path, belt: repo_support.Belt, env: support.Env
 ) -> None:
     """`-I <tree>/belt`: Python's own refusal, one way to start the belt."""
     package = belt(tmp_path / "tree").parent / "belt"
@@ -119,7 +120,7 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
             "bash",
             "-c",
             (
-                f'"{PYTHON}" -I "{support.CANON}" python-types --no-such-flag;'
+                f'"{PYTHON}" -I "{repo_support.CANON}" python-types --no-such-flag;'
                 ' echo "status $?"'
             ),
         ],
@@ -134,6 +135,6 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
 def test_a_venv_command_is_found_in_belt_testing() -> None:
     """`property-runner` is one command name from its testing package (#2229)."""
     assert launcher.found("property-runner") is property_runner
-    assert support.command_module("property-runner") == (
-        support.PACKAGE / "testing" / "property_runner.py"
+    assert repo_support.command_module("property-runner") == (
+        repo_support.PACKAGE / "testing" / "property_runner.py"
     )

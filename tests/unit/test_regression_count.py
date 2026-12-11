@@ -22,7 +22,7 @@ from belt import regression_count as rc
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests import support
+    from tests.support import shared as support
 
 # A git with no user or system config: no signing hook, no template,
 # no default branch preference leaks in from the machine running this.
@@ -324,7 +324,7 @@ def test_non_fix_types_are_not_counted(repo_case: RepoCase) -> None:
     repo_case.repo.commit("test: f", {"test_a.py": "1\n"})
     repo_case.repo.commit('Revert "fix: f"', {"a.py": "2\n"})
     repo_case.repo.commit("fixup: f", {"a.py": "3\n"})
-    assert repo_case.repo.verdicts() == dict[str, tuple[str, str]]()
+    assert repo_case.repo.verdicts() == {}
 
 
 def test_merge_of_mixed_paths(repo_case: RepoCase) -> None:

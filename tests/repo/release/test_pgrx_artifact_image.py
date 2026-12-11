@@ -15,9 +15,9 @@ fixtures, one per refusal branch, each asserting the exact message.
 
 import shlex
 
-from tests import support
+from tests.repo import support as repo_support
 
-ROOT = support.CANON
+ROOT = repo_support.CANON
 DOCKERFILE = ROOT / "docker" / "pgrx-artifact.Dockerfile"
 TREE = ("staged/${TARGETARCH}/image/", "/")
 PLACERS = {"COPY", "ADD"}

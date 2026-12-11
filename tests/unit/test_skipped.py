@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from tests import support
+    from tests.support import shared as support
 
 
 def test_the_skip_is_the_task_s_line_and_clean(

@@ -13,7 +13,7 @@ a network (`gh`, `stele assert blast-radius`, `mise run audit:*` and
 it can vary and the forge does not take requests.
 
 The stand-in for `stele` replays REAL reports, not invented ones:
-`tests/release/testdata/security-release/report-affected.json` is the
+`tests/testdata/release/security-release/report-affected.json` is the
 single-repository blast-radius report for monumental-archive/stele on
 2026-11-14 (supported release v0.20.0, twenty undecided findings), and
 `report-clean.json` is iiif-server's on the day v0.2.3 answered for
@@ -44,13 +44,13 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import security_release
-from tests import support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 COMMAND = "security-release"
-DATA = Path(__file__).resolve().parents[2] / "release" / "testdata" / "security-release"
+DATA = Path(__file__).resolve().parents[2] / "testdata" / "release" / "security-release"
 
 AFFECTED = (DATA / "report-affected.json").read_bytes()
 CLEAN = (DATA / "report-clean.json").read_bytes()
