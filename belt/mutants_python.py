@@ -447,7 +447,7 @@ def main(argv: list[str]) -> int:
         return adopted()
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    except shard.ShardError as bad:
+    except findings.RefusedError as bad:
         findings.finding(LEG, str(bad))
         return EXIT_USAGE
     k, n = named or (1, 1)

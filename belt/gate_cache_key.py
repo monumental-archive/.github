@@ -176,16 +176,16 @@ def mise_version(workflow: str) -> str:
         The one version every `version:` pin in the workflow names.
 
     Raises:
-        ValueError: no pin, or pins that disagree — a key built from either
+        findings.RefusedError: no pin, or pins that disagree — a key built from either
             would name a cache the install does not make.
 
     """
     found = sorted({typed_std.required(m, 1) for m in VERSION.finditer(workflow)})
     if len(found) != 1:
-        msg = (
-            f"expected one mise version pinned in the workflow, found {found or 'none'}"
+        raise findings.RefusedError(
+            "expected one mise version pinned in the workflow,"
+            f" found {found or 'none'}",
         )
-        raise ValueError(msg)
     return found[0]
 
 
@@ -196,13 +196,14 @@ def target(system: str, machine: str) -> str:
         `<os>-<arch>`, as the action names it.
 
     Raises:
-        ValueError: a platform the gate does not run on.
+        findings.RefusedError: a platform the gate does not run on.
 
     """
     oses = {"Linux": "linux", "Darwin": "macos"}
     if system not in oses or machine not in ARCH:
-        msg = f"no mise-action target for {system}/{machine}"
-        raise ValueError(msg)
+        raise findings.RefusedError(
+            f"no mise-action target for {system}/{machine}",
+        )
     return f"{oses[system]}-{ARCH[machine]}"
 
 
@@ -297,13 +298,14 @@ def rustc_digest(verbose: str) -> str:
         Its sha256, in hex.
 
     Raises:
-        ValueError: the text has no `release:` line, so it does not name
+        findings.RefusedError: the text has no `release:` line, so it does not name
             a compiler and a key built from it would name nothing.
 
     """
     if not RELEASE.search(verbose):
-        msg = f"`rustc -vV` printed no release line: {verbose.strip()!r}"
-        raise ValueError(msg)
+        raise findings.RefusedError(
+            f"`rustc -vV` printed no release line: {verbose.strip()!r}",
+        )
     return hashlib.sha256(verbose.encode()).hexdigest()
 
 
@@ -332,20 +334,20 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
         What `rustc -vV` printed.
 
     Raises:
-        ValueError: no `rustc` on PATH, or one that fails — a rustup
+        findings.RefusedError: no `rustc` on PATH, or one that fails — a rustup
             proxy whose toolchain is not installed, say.
 
     """
     if shutil.which(RUSTC) is None:
-        msg = (
+        raise findings.RefusedError(
             "no rustc on PATH: a cargo cache or a measurement directory"
-            " must name the compiler that fills it"
+            " must name the compiler that fills it",
         )
-        raise ValueError(msg)
     done = subprocess.run([RUSTC, "-vV"], capture_output=True, text=True, env=env)
     if done.returncode != 0:
-        msg = f"{RUSTC} -vV exited {done.returncode}: {done.stderr.strip()}"
-        raise ValueError(msg)
+        raise findings.RefusedError(
+            f"{RUSTC} -vV exited {done.returncode}: {done.stderr.strip()}",
+        )
     return done.stdout
 
 
@@ -370,15 +372,16 @@ def mise_globs(env: dict[str, str]) -> list[str]:
         ORG_MISE_CONFIG_GLOBS, one glob a line.
 
     Raises:
-        ValueError: the workflow set none, so the key would leave the
+        findings.RefusedError: the workflow set none, so the key would leave the
             repository's tool pins out.
 
     """
     globs = [g.strip() for g in env.get("ORG_MISE_CONFIG_GLOBS", "").splitlines()]
     globs = [g for g in globs if g]
     if not globs:
-        msg = "ORG_MISE_CONFIG_GLOBS is unset: the cargo key would omit the tool pins"
-        raise ValueError(msg)
+        raise findings.RefusedError(
+            "ORG_MISE_CONFIG_GLOBS is unset: the cargo key would omit the tool pins",
+        )
     return globs
 
 
@@ -394,7 +397,7 @@ def compiler_identity(command: str) -> str:
         not found.
 
     Raises:
-        ValueError: the compiler is found but cannot report its version:
+        findings.RefusedError: the compiler is found but cannot report its version:
             the key never names a compiler it could not identify.
 
     """
@@ -404,8 +407,9 @@ def compiler_identity(command: str) -> str:
     real = os.path.realpath(found)
     done = subprocess.run([real, "--version"], capture_output=True, text=True)
     if done.returncode != 0:
-        msg = f"{command} --version exited {done.returncode}: {done.stderr.strip()}"
-        raise ValueError(msg)
+        raise findings.RefusedError(
+            f"{command} --version exited {done.returncode}: {done.stderr.strip()}",
+        )
     return f"{real}\n{done.stdout}"
 
 
@@ -471,13 +475,14 @@ def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str | None) -> str:
         paths sorted.
 
     Raises:
-        ValueError: no canon ref, no mise config globs, or a compiler
+        findings.RefusedError: no canon ref, no mise config globs, or a compiler
             that cannot report its version.
 
     """
     if not canon_ref:
-        msg = "no --canon-ref: the cargo key would omit the belt that drives cargo"
-        raise ValueError(msg)
+        raise findings.RefusedError(
+            "no --canon-ref: the cargo key would omit the belt that drives cargo",
+        )
     tools = toolchain(env)
     h = hashlib.sha256(f"{image(env)}\0{tools}{canon_ref}\n".encode())
     for path in sorted(set(tracked.tracked(*CARGO_FILES, *mise_globs(env), root=root))):
@@ -544,16 +549,18 @@ def cargo(env: dict[str, str], canon_ref: str | None) -> int:
     """Write the cargo caches' compiler digest and inputs (#1864, #2045).
 
     Returns:
-        0, or 1 with the reason on stderr.
+        0.
+
+    Raises:
+        findings.RefusedError: the compiler or an input cannot be named.
 
     """
     try:
         verbose = rustc_verbose()
         digest = rustc_digest(verbose)
         inputs = cargo_inputs(Path.cwd(), env, canon_ref)
-    except (OSError, ValueError) as err:
-        findings.finding("", str(err))
-        return 1
+    except OSError as err:
+        raise findings.RefusedError(str(err)) from err
     write_outputs(env, {"digest": digest, "inputs": inputs})
     print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {inputs}")
     return 0
@@ -563,14 +570,17 @@ def digest() -> int:
     """Print the compiler's short digest, for a coverage directory (#1877).
 
     Returns:
-        0, or 1 with the reason on stderr and nothing on stdout.
+        0.
+
+    Raises:
+        findings.RefusedError: the compiler cannot be named; nothing is
+            printed on stdout.
 
     """
     try:
         short = directory_digest(rustc_verbose())
-    except (OSError, ValueError) as err:
-        findings.finding("", str(err))
-        return 1
+    except OSError as err:
+        raise findings.RefusedError(str(err)) from err
     print(short)
     return 0
 
@@ -579,7 +589,10 @@ def main(argv: list[str], now: float | None = None) -> int:
     """Write a cache's names to GITHUB_OUTPUT.
 
     Returns:
-        0, or 1 with the reason on stderr.
+        0.
+
+    Raises:
+        findings.RefusedError: a name cannot be composed, said by name.
 
     """
     args = parse(argv)
@@ -594,11 +607,9 @@ def main(argv: list[str], now: float | None = None) -> int:
         belt = belt_hash((args.canon / "mise" / "mise.lock").read_bytes())
         plat = target(platform.system(), platform.machine())
     except decoded.UndecodableError as err:
-        findings.finding("", f"{workflow}: {err}")
-        return 1
-    except (OSError, ValueError) as err:
-        findings.finding("", str(err))
-        return 1
+        raise findings.RefusedError(str(err), subject=str(workflow)) from err
+    except OSError as err:
+        raise findings.RefusedError(str(err)) from err
     clock = time.time() if now is None else now
     out = names(args.name, env, Facts(version, plat, clock, belt), args.install)
     write_outputs(env, out)

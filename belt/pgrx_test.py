@@ -260,7 +260,7 @@ def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
     """
     try:
         compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
-    except (OSError, ValueError) as err:
+    except OSError as err:
         raise findings.RefusedError(str(err)) from err
     target = f"{root}/llvm-cov-{run.leg}-{compiler}"
     out = {**env, "CARGO_TARGET_DIR": target}

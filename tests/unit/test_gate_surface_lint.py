@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, gate_surface_lint
-from belt.testing.typed_pytest import fixture
+from belt import gate_surface_lint, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -100,6 +99,15 @@ class Tree:
             ["git", "add", "--", name], cwd=self.dir, env=self.env, check=True
         )
 
+    def untrack(self, name: str) -> None:
+        """Take a file out of git's index, leaving it on disk."""
+        subprocess.run(
+            ["git", "rm", "-q", "--cached", "--", name],
+            cwd=self.dir,
+            env=self.env,
+            check=True,
+        )
+
     def cargo(self, document: str, status: int = 0) -> None:
         """Plant a `cargo` that prints this document and exits this status.
 
@@ -123,7 +131,7 @@ class Tree:
         return (self.bin / "argv").read_text().strip()
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     env: support.Env,
@@ -144,7 +152,7 @@ def tree(
     planted = Tree(root, bin_dir, env=env)
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("PATH", support.git_only(bin_dir))
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
@@ -160,7 +168,7 @@ def judged(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
         Its status, standard output and standard error.
 
     """
-    status = gate_surface_lint.main([])
+    status = launcher.ended(lambda: gate_surface_lint.main([]))
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -189,13 +197,11 @@ def test_cargo_failing_is_red_with_cargos_status(
 ) -> None:
     """No metadata on a red cargo: cargo's own status, cargo's words alone."""
     tree.cargo("", status=101)
-    with pytest.raises(findings.RefusedError) as failed:
-        judged(capfd)
-    assert (str(failed.value), failed.value.status) == (
-        f"{support.METADATA} exited {support.CARGO_FAILED}",
+    assert judged(capfd) == (
         support.CARGO_FAILED,
+        "",
+        f"{TASK}: {support.METADATA} exited {support.CARGO_FAILED}\n",
     )
-    assert capfd.readouterr() == ("", "")
 
 
 def test_cargo_red_after_good_metadata_keeps_cargos_status(
@@ -203,13 +209,34 @@ def test_cargo_red_after_good_metadata_keeps_cargos_status(
 ) -> None:
     """The check passing does not hide cargo's own failure."""
     tree.cargo(metadata("a"), status=101)
-    with pytest.raises(findings.RefusedError) as failed:
-        judged(capfd)
-    assert (str(failed.value), failed.value.status) == (
-        f"{support.METADATA} exited {support.CARGO_FAILED}",
+    assert judged(capfd) == (
         support.CARGO_FAILED,
+        "",
+        f"{TASK}: {support.METADATA} exited {support.CARGO_FAILED}\n",
     )
-    assert capfd.readouterr() == ("", "")
+
+
+def test_no_publish_stub_skips_before_cargo(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No tracked publish.yml: the task's skip, and no cargo asked."""
+    tree.untrack(".github/workflows/publish.yml")
+    assert judged(capfd) == (
+        0,
+        f"{TASK}: no publish.yml, nothing is published from here, skipped\n",
+        "",
+    )
+
+
+@pytest.mark.parametrize("vendored", [False, True])
+def test_no_cargo_manifest_skips_before_cargo(
+    tree: Tree, capfd: pytest.CaptureFixture[str], *, vendored: bool
+) -> None:
+    """No Cargo.toml tracked outside vendor/: the task's skip, no cargo asked."""
+    tree.untrack("Cargo.toml")
+    if vendored:
+        tree.track("vendor/x/Cargo.toml")
+    assert judged(capfd) == (0, f"{TASK}: no Cargo.toml tracked, skipped\n", "")
 
 
 def test_no_cargo_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:

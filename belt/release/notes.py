@@ -8,7 +8,7 @@ minor, chore/ci/docs/style/test release nothing) are the engine's own
 defaults, and its docs and tests are their spec (stele#31). Bare chore
 is unmapped: release commits and self-pin bumps stay out of the notes,
 at the recorded cost of cliff's Miscellaneous heading. Every type mapped
-here is one mise/committed.toml allows (tests/test_committed.py).
+here is one mise/committed.toml allows (tests/unit/test_committed.py).
 """
 
 GROUPS = (

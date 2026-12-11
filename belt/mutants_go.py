@@ -820,7 +820,7 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    except shard.ShardError as bad:
+    except findings.RefusedError as bad:
         findings.finding("", str(bad))
         return EXIT_RED
     return run(Path.cwd().resolve(), named or (1, 1))

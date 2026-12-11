@@ -22,15 +22,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, shard, shard_runner
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, launcher, shard, shard_runner
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-# The shards the rows run, each writing its report.
-SHARDS = 2
 
 
 def doc(
@@ -75,15 +71,19 @@ def test_good() -> None:
 @pytest.mark.parametrize("raw", ["0/2", "3/2", "1/0", "x/2", "1", "1/2/3", "-1/2"])
 def test_bad(raw: str) -> None:
     """Zero, k above n, and anything not two numbers: refused by name."""
-    with pytest.raises(shard.ShardError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         shard.parse(raw)
-    assert f"ORG_SHARD={raw!r} is not a shard (k/n, 1 <= k <= n)" == str(caught.value)
+    assert (str(caught.value), caught.value.subject, caught.value.status) == (
+        f"ORG_SHARD={raw!r} is not a shard (k/n, 1 <= k <= n)",
+        "",
+        1,
+    )
 
 
 def test_a_named_variable_is_named_in_its_refusal() -> None:
     """Read from MUTANTS_SHARD, a refusal names MUTANTS_SHARD (#2199)."""
     assert shard.parse("4/4", "MUTANTS_SHARD") == (4, 4)
-    with pytest.raises(shard.ShardError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         shard.parse("0/4", "MUTANTS_SHARD")
     want = "MUTANTS_SHARD='0/4' is not a shard (k/n, 1 <= k <= n)"
     assert want == str(caught.value)
@@ -103,7 +103,7 @@ def test_name_prints_k_and_n(
         monkeypatch.delenv("MUTANTS_SHARD", raising=False)
     else:
         monkeypatch.setenv("MUTANTS_SHARD", raw)
-    assert shard.main(["name", "MUTANTS_SHARD"]) == 0
+    assert launcher.ended(lambda: shard.main(["name", "MUTANTS_SHARD"])) == 0
     assert capfd.readouterr() == (want, "")
 
 
@@ -115,7 +115,9 @@ def test_name_refuses_a_malformed_shard(
     """Malformed: nothing on stdout, the reader's finding, exit 2."""
     as_task("audit:mutants")
     monkeypatch.setenv("MUTANTS_SHARD", "0/4")
-    assert shard.main(["name", "MUTANTS_SHARD"]) == support.USAGE
+    assert (
+        launcher.ended(lambda: shard.main(["name", "MUTANTS_SHARD"])) == support.USAGE
+    )
     want = "audit:mutants: MUTANTS_SHARD='0/4' is not a shard (k/n, 1 <= k <= n)\n"
     assert capfd.readouterr() == ("", want)
 
@@ -182,8 +184,8 @@ def test_a_task_the_plan_did_not_shard() -> None:
 def test_the_command_line() -> None:
     """`union` reads the directory and each task's count."""
     with tempfile.TemporaryDirectory() as scratch:
-        assert shard.main(["union", scratch, "t=1"]) == 0
-        assert shard.main(["union", scratch, "t=2"]) == 1
+        assert launcher.ended(lambda: shard.main(["union", scratch, "t=1"])) == 0
+        assert launcher.ended(lambda: shard.main(["union", scratch, "t=2"])) == 1
 
 
 def test_a_whole_union_names_every_sharded_task(
@@ -194,7 +196,12 @@ def test_a_whole_union_names_every_sharded_task(
         for k, ran in ((1, ["a", "c"]), (2, ["b", "d"])):
             report = doc(k, 2, ran) | {"task": task}
             (tmp_path / f"{task}.{k}.ran.json").write_text(json.dumps(report))
-    assert shard.main(["union", str(tmp_path), "a=2", "b=2", "c=1"]) == 0
+    assert (
+        launcher.ended(
+            lambda: shard.main(["union", str(tmp_path), "a=2", "b=2", "c=1"])
+        )
+        == 0
+    )
     want = "shard: every shard's share is its whole population: a, b\n"
     assert capfd.readouterr() == (want, "")
 
@@ -203,7 +210,7 @@ def test_no_report_names_none_sharded(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Green with every task on one shard: none is named."""
-    assert shard.main(["union", str(tmp_path), "t=1"]) == 0
+    assert launcher.ended(lambda: shard.main(["union", str(tmp_path), "t=1"])) == 0
     want = "shard: every shard's share is its whole population: none sharded\n"
     assert capfd.readouterr() == (want, "")
 
@@ -309,19 +316,16 @@ def test_a_count_that_is_not_task_equals_shards_is_refused(text: str) -> None:
     assert str(caught.value) == f"{text!r} is not <task>=<shards>"
 
 
-def test_a_malformed_shard_ends_the_reader(
-    as_task: Callable[[str], None],
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """ORG_SHARD=0/2: the reader's finding, by name, and exit 1."""
-    as_task("test:py")
+def test_a_malformed_shard_ends_the_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ORG_SHARD=0/2: the reader's refusal, by name, status 1."""
     monkeypatch.setenv("ORG_SHARD", "0/2")
-    with pytest.raises(SystemExit) as ended:
+    with pytest.raises(findings.RefusedError) as refused:
         shard.read()
-    assert ended.value.code == 1
-    want = "test:py: ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)\n"
-    assert capfd.readouterr() == ("", want)
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)",
+        "",
+        1,
+    )
 
 
 @pytest.mark.parametrize(("raw", "want"), [("", None), ("1/1", None), ("2/3", (2, 3))])
@@ -368,7 +372,7 @@ class Reported:
         )
 
 
-@fixture
+@pytest.fixture
 def reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Reported:
     """Give each row its own Reported.
 
@@ -684,7 +688,7 @@ class Guarded:
         )
 
 
-@fixture
+@pytest.fixture
 def guarded(tmp_path: Path, env: support.Env) -> Guarded:
     """Give each row its own Guarded.
 
@@ -712,7 +716,8 @@ def test_two_shards_run_the_whole_suite_once(
         done = guarded.share(out)
         assert done.returncode == 0, done.stderr
     reports = shard.load(guarded.reports)
-    assert len(reports) == SHARDS
+    # Two shards ran, each writing its report.
+    assert len(reports) == 2
     ran = sorted(
         decoded.as_str(r, "ran")
         for d in reports
@@ -734,7 +739,7 @@ def test_one_shard_alone_is_red(
     assert status == 0, err
     assert guarded.share(out).returncode == 0
     got = shard.union(shard.load(guarded.reports), {"test:py": 2})
-    assert len(got) == SHARDS, got
+    assert len(got) == 2, got
     assert "shard(s) 2 of 2 reported nothing" in got[0]
     assert "ran on no shard: " in got[1]
 
@@ -744,8 +749,6 @@ def test_a_malformed_shard_is_refused(
 ) -> None:
     """ORG_SHARD=0/2: exit 1, the value named, nothing run."""
     guarded.enter(monkeypatch, "0/2")
-    with pytest.raises(SystemExit) as ended:
-        shard_runner.main(PYTEST_SHARE)
-    assert ended.value.code == 1
+    assert launcher.ended(lambda: shard_runner.main(PYTEST_SHARE)) == 1
     want = "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)"
     assert capfd.readouterr().err.endswith(f": {want}\n")

@@ -17,11 +17,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import gate_tools as gt
-from belt.testing.typed_hypothesis import given
 
 
 def named(segment: str) -> bool:

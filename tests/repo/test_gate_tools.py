@@ -44,13 +44,13 @@ import re
 import subprocess
 import sys
 import tempfile
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, gate_tools, python_runs, selections, typed_std
+from belt import decoded, gate_tools, launcher, python_runs, selections, typed_std
 from belt.release import caller_pins
 from belt.tracked import tracked as git_tracked
 from tests import support
@@ -1616,7 +1616,7 @@ def test_the_helper_refuses_a_table_out_of_step(
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(CANON)
     monkeypatch.setattr(sys, "argv", [STEP])
-    status = gate_tools.main(["--table", str(table), "list"])
+    status = launcher.ended(lambda: gate_tools.main(["--table", str(table), "list"]))
     _out, err = capfd.readouterr()
     assert status == 1
     assert err == (
@@ -1679,7 +1679,8 @@ def test_wrong_shapes_in_the_table(
     ]
     for text, message in rows:
         table = refusals.enter(monkeypatch, text, "[tools]\n")
-        status = gate_tools.main(["--table", str(table), "list"])
+        argv = ["--table", str(table), "list"]
+        status = launcher.ended(partial(gate_tools.main, argv))
         err = capfd.readouterr().err
         assert status == 1
         assert err.startswith(f"::error::{STEP}: {table}: "), err
@@ -1693,7 +1694,7 @@ def test_belt_tools_not_a_table(
 ) -> None:
     """The belt config's [tools] is read through the same decoder."""
     table = refusals.enter(monkeypatch, "[tools]\n", "tools = []\n")
-    status = gate_tools.main(["--table", str(table), "list"])
+    status = launcher.ended(lambda: gate_tools.main(["--table", str(table), "list"]))
     err = capfd.readouterr().err
     assert status == 1
     assert (
@@ -1708,7 +1709,7 @@ def test_a_bad_table_and_a_bad_config_are_both_named(
 ) -> None:
     """Neither read waits on the other: one run names both (#2500)."""
     table = refusals.enter(monkeypatch, "tools = 1\n", "tools = []\n")
-    status = gate_tools.main(["--table", str(table), "list"])
+    status = launcher.ended(lambda: gate_tools.main(["--table", str(table), "list"]))
     err = capfd.readouterr().err
     assert status == 1
     assert err == (

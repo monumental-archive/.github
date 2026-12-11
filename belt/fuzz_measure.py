@@ -132,10 +132,7 @@ def toolchain() -> Toolchain:
         findings.RefusedError: rustc or llvm-cov cannot be found.
 
     """
-    try:
-        verbose = gate_cache_key.rustc_verbose()
-    except ValueError as err:
-        raise findings.RefusedError(str(err)) from err
+    verbose = gate_cache_key.rustc_verbose()
     hosts = [
         s.removeprefix("host: ") for s in verbose.splitlines() if s.startswith("host: ")
     ]

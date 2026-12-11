@@ -424,7 +424,7 @@ def test_a_share_that_cannot_be_listed_runs_nothing(
 
     def share(_command: list[str], _k: int, _n: int) -> shard_runner.Handed:
         msg = "`vitest list` failed (exit 1), so the share cannot be listed"
-        raise shard_runner.NoAdapterError(msg)
+        raise findings.RefusedError(msg)
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     assert launcher.ended(lambda: measured.main(["vitest", "run"])) == 1

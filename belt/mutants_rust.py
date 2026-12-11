@@ -681,8 +681,9 @@ def listing(flags: list[str], env: Mapping[str, str]) -> list[str]:
     argv = ["cargo", "mutants", "--list", *flags]
     done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env)
     if done.returncode != 0:
-        msg = f"{' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg, subject=LANGUAGE)
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
+        )
     return mutant_names(done.stdout)
 
 
@@ -791,8 +792,7 @@ def extensions(
     try:
         packages = pgrx_env.read_metadata(document)
     except decoded.UndecodableError as err:
-        msg = f"cargo metadata: {err}"
-        raise findings.RefusedError(msg, subject=LANGUAGE) from err
+        raise findings.RefusedError(f"cargo metadata: {err}", subject=LANGUAGE) from err
     env = os.environ
     for name in pgrx:
         major = pgrx_env.default_major(packages, name)
@@ -833,8 +833,9 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
     plain = [crate.name for crate in crates if crate.kind == "plain"]
     pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
     if not plain and not pgrx:
-        msg = f"{ADOPTION} tracked but no crate in the workspace"
-        raise findings.RefusedError(msg, subject=LANGUAGE)
+        raise findings.RefusedError(
+            f"{ADOPTION} tracked but no crate in the workspace", subject=LANGUAGE
+        )
     env = os.environ
     default: str | None = None
     provisioned = True
@@ -864,12 +865,13 @@ def tools() -> None:
 
     """
     if shutil.which("cargo") is None:
-        msg = f"{ADOPTION} present but cargo missing — pin rust in mise.toml"
-        raise findings.RefusedError(msg, subject=LANGUAGE)
-    if shutil.which("cargo-mutants") is None:
-        msg = "cargo-mutants missing — the belt pins it lazy; install it by name:"
         raise findings.RefusedError(
-            msg,
+            f"{ADOPTION} present but cargo missing — pin rust in mise.toml",
+            subject=LANGUAGE,
+        )
+    if shutil.which("cargo-mutants") is None:
+        raise findings.RefusedError(
+            "cargo-mutants missing — the belt pins it lazy; install it by name:",
             ["  mise install cargo:cargo-mutants"],
             subject=LANGUAGE,
         )
@@ -940,7 +942,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    except shard.ShardError as bad:
+    except findings.RefusedError as bad:
         findings.finding("", str(bad))
         return EXIT_RED
     return run(named or (1, 1))

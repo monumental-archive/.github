@@ -122,7 +122,7 @@ STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
 # (test:python-properties: `prop_*.py` at any depth; the TypeScript
 # leg's own PROPERTY_FILES, `*.prop.test.{ts,tsx,mts,cts}`). The plan
 # gives the task no row where the tree tracks none: it would skip clean
-# there. tests/test_gate_shard.py holds the Python row to its task's
+# there. tests/repo/test_gate_shard.py holds the Python row to its task's
 # guard.
 APPLIES = {
     "test:python-properties": ("prop_*.py",),
@@ -160,15 +160,6 @@ class Counts:
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
-class PlanError(ValueError):
-    """The plan cannot be laid out; each line names one defect."""
-
-    def __init__(self, lines: list[str]) -> None:
-        """Keep the defects."""
-        super().__init__("\n".join(lines))
-        self.lines = lines
-
-
 def load(path: Path = TABLE) -> Costs:
     """Read the canon's defaults.
 
@@ -176,7 +167,8 @@ def load(path: Path = TABLE) -> Costs:
         Its shard defaults and ceiling.
 
     Raises:
-        ValueError: a field is missing, or not the type it must be.
+        findings.RefusedError: a field is missing, or not the type it
+            must be.
 
     """
     doc = decoded.load_toml(path.read_bytes())
@@ -190,15 +182,15 @@ def load(path: Path = TABLE) -> Costs:
             n: decoded.as_int(table.get(n), f"shards.{leg}.{n}") for n in names
         }
         if set(table) - set(names):
-            msg = f"shards.{leg}: unknown {sorted(set(table) - set(names))}"
-            raise ValueError(msg)
+            raise findings.RefusedError(
+                f"shards.{leg}: unknown {sorted(set(table) - set(names))}"
+            )
     counts = [lint_shards, *(n for t in languages.values() for n in t.values())]
     if min(counts) < 1 or max(counts) > ceiling or ceiling > MATRIX_LIMIT:
-        msg = (
+        raise findings.RefusedError(
             "shards: every count from 1 to the ceiling, and the ceiling at"
             f" most {MATRIX_LIMIT}"
         )
-        raise ValueError(msg)
     return Costs(lint_shards, ceiling, languages)
 
 
@@ -249,7 +241,8 @@ def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
         Its counts.
 
     Raises:
-        PlanError: a key the file may not hold, or a count that is not one.
+        ExceptionGroup: a refusal for each key the file may not hold, and
+            each count that is not one.
 
     """
     red: list[str] = []
@@ -273,7 +266,9 @@ def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
                     " share there, so every shard would run all of it"
                 )
     if red:
-        raise PlanError(red)
+        raise ExceptionGroup(
+            f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
+        )
     return Counts(lint, tasks, languages)
 
 
@@ -284,15 +279,16 @@ def read_counts(files: list[str], root: Path, ceiling: int) -> Counts:
         Its counts, or none where the tree tracks no file.
 
     Raises:
-        PlanError: the file does not decode, or holds a defect.
+        findings.RefusedError: the file does not read or decode; a file
+            that holds defects is counts_of's group.
 
     """
     if FILE not in files:
         return Counts()
     try:
         doc = decoded.load_toml((root / FILE).read_bytes())
-    except (OSError, ValueError) as err:
-        raise PlanError([f"{FILE}: {err}"]) from err
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(str(err), subject=FILE) from err
     return counts_of(doc, ceiling)
 
 
@@ -586,7 +582,8 @@ def plan(
         The rows, lint first, then test, then properties.
 
     Raises:
-        PlanError: a defect in the repository's file or its task graph.
+        ExceptionGroup: a refusal for each defect in the task graph; the
+            repository's file is read_counts' refusal.
 
     """
     counts = read_counts(files, root, costs.ceiling)
@@ -633,7 +630,9 @@ def plan(
             f" {MATRIX_LIMIT} in one matrix"
         )
     if red:
-        raise PlanError(red)
+        raise ExceptionGroup(
+            "the plan holds defects", [findings.RefusedError(line) for line in red]
+        )
     return rows
 
 
@@ -758,17 +757,21 @@ def run_row(leg: str, task: str, at: int, of: int) -> int:
     tree has one) and `test:pgrx`.
 
     Returns:
-        mise's exit status, or 1 when the plan and mise disagree.
+        mise's exit status.
+
+    Raises:
+        ExceptionGroup: a refusal for each way the plan and mise disagree.
 
     """
     others: list[list[str]] = []
     if at == 1 and task == first_task(leg):
         every = mise_tasks.tasks()
         red = held(leg, every)
-        for line in red:
-            findings.finding("", line)
         if red:
-            return 1
+            raise ExceptionGroup(
+                "the plan and mise disagree",
+                [findings.RefusedError(line) for line in red],
+            )
         if leg == "test":
             others = [["build"], ["test:pgrx"]] if "build" in every else [["test:pgrx"]]
     start, _ = STARTS[leg]
@@ -824,11 +827,7 @@ def rust_export(task: str) -> int:
     done = subprocess.run(["mise", "env", "--json"], stdout=subprocess.PIPE)
     if done.returncode != 0:
         return done.returncode
-    try:
-        answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err))
-        return 1
+    answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
     given = {k: v for k, v in answer.items() if isinstance(v, str)}
     with coverage_run.overriding(given):
         return coverage_measure.main([task, "rust-export"])
@@ -901,15 +900,10 @@ def print_plan(leg: str | None) -> int:
     """Print a plan for GITHUB_OUTPUT: a per-language leg's, else the matrix.
 
     Returns:
-        0, or 1 after naming every defect.
+        0.
 
     """
-    try:
-        said = language_lines(leg) if leg else matrix_lines()
-    except PlanError as err:
-        for line in err.lines:
-            findings.finding("", line)
-        return 1
+    said = language_lines(leg) if leg else matrix_lines()
     for line in said:
         print(line)
     return 0
@@ -948,23 +942,25 @@ def union(directory: str) -> int:
         0 when every sharded task's union is its whole population and
         every shard that ran units left its time report.
 
+    Raises:
+        ExceptionGroup: a refusal for each shard that left no time
+            report, then the union's own.
+
     """
-    try:
-        rows = plan(load(), tracked(), Path.cwd())
-    except PlanError as err:
-        for line in err.lines:
-            findings.finding("", line)
-        return 1
+    rows = plan(load(), tracked(), Path.cwd())
     planned = {str(r["task"]): int(str(r["of"])) for r in rows if r["leg"] != "lint"}
-    red = untimed(Path(directory))
-    for line in red:
-        findings.finding("", line)
-    whole = shard.main([
-        "union",
-        directory,
-        *(f"{t}={n}" for t, n in sorted(planned.items())),
-    ])
-    return 1 if red else whole
+    unreported = [findings.RefusedError(line) for line in untimed(Path(directory))]
+    try:
+        shard.main([
+            "union",
+            directory,
+            *(f"{t}={n}" for t, n in sorted(planned.items())),
+        ])
+    except ExceptionGroup as group:
+        raise ExceptionGroup("the shards' reports", [*unreported, group]) from None
+    if unreported:
+        raise ExceptionGroup("the shards' reports", unreported)
+    return 0
 
 
 class Args(argparse.Namespace):

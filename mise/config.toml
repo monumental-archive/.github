@@ -1924,7 +1924,8 @@ dir = "{{cwd}}"
 # as an argument: while this task was an inline `run`, mise APPENDED
 # task arguments to its last command as text, so $1 was never set
 # (measured on 2026.8.3). A file task (#2189) receives them as $1, and
-# both callers still pass the environment, which is the one contract.
+# both callers still pass the environment, which `belt commits message`
+# reads: the one contract.
 file = "{{ env.ORG_BELT_DIR }}/tasks/commits/check"
 
 [tasks."lint:zizmor"]

@@ -1,6 +1,6 @@
 """gate_cache_key.py's cache names, on inputs nobody wrote down.
 
-The properties of `test_gate_cache_key.py`'s fixed rows (#1548), over
+The properties of `tests/unit/test_gate_cache_key.py`'s fixed rows (#1548), over
 generated install lists, environments and pins:
 
 - Invariance (V): an install list's digest does not depend on the
@@ -11,17 +11,17 @@ generated install lists, environments and pins:
   mise version, the belt's lock, the config hash or the install list
   changes.
 - Refusal (R): `mise_version` reads any workflow text and answers with
-  the one pinned version or its own ValueError.
+  the one pinned version or its refusal.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt import gate_cache_key as gk
-from belt.testing.typed_hypothesis import given
 
 TOOL = st.from_regex(r"[a-z][a-z0-9:@.-]{0,10}", fullmatch=True)
 FLAG = st.sampled_from(["-y", "--locked", "-q"])
@@ -136,10 +136,10 @@ def test_each_input_moves_the_key(
 )
 @example("  version: 2026.11.7\n  version: 2026.11.7\n")
 @example("  version: 2026.11.7\n  version: 2026.11.6\n")
-def test_one_version_or_value_error(workflow: str) -> None:
-    """A version that the text pins, or ValueError."""
+def test_one_version_or_its_refusal(workflow: str) -> None:
+    """A version that the text pins, or the refusal."""
     try:
         got = gk.mise_version(workflow)
-    except ValueError:
+    except findings.RefusedError:
         return
     assert got in workflow

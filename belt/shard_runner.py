@@ -177,10 +177,6 @@ DURATIONS = "ORG_SHARD_DURATIONS"
 PROFILE = "org"
 
 
-class NoAdapterError(Exception):
-    """A runner's share was not handed: its listing failed, or it was not kept."""
-
-
 @dataclass(frozen=True)
 class Handed:
     """The command with its share, and what the run gains beside it."""
@@ -216,18 +212,17 @@ def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
         Its output.
 
     Raises:
-        NoAdapterError: it failed, naming the command.
+        findings.RefusedError: it failed, naming the command.
 
     """
     done = subprocess.run(argv, capture_output=True, env=os.environ | (env or {}))
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
         sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
-        msg = (
+        raise findings.RefusedError(
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"
         )
-        raise NoAdapterError(msg)
     return done.stdout
 
 
@@ -240,7 +235,7 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
         it is not a vitest run.
 
     Raises:
-        NoAdapterError: vitest's sharded listing is not the share.
+        findings.RefusedError: vitest's sharded listing is not the share.
 
     """
     at = next((i for i, w in enumerate(command) if Path(w).name == "vitest"), None)
@@ -263,12 +258,11 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
     kept = vitest_files(run_out(sliced, env))
     differ = sorted(set(kept) ^ set(mine))
     if differ:
-        msg = (
+        raise findings.RefusedError(
             "vitest did not keep the share it was handed (its config names no"
             f" sequencer that reads {SHARE}); the files that differ:"
             f" {', '.join(differ)}"
         )
-        raise NoAdapterError(msg)
     shard.report("vitest", " ".join(rest), every, mine)
     return Handed([*head, "run", *rest, f"--shard={k}/{n}"], env)
 
@@ -281,7 +275,8 @@ def vitest_files(listing: bytes) -> list[str]:
         directory), sorted: a file two projects list is one unit.
 
     Raises:
-        NoAdapterError: the listing is not vitest's, naming what is wrong.
+        findings.RefusedError: the listing is not vitest's, naming what is
+            wrong.
 
     """
     root = Path.cwd().resolve()
@@ -294,8 +289,9 @@ def vitest_files(listing: bytes) -> list[str]:
             path = Path(decoded.as_str(file, f"{where}.file")).resolve()
             files.add(path.relative_to(root, walk_up=True).as_posix())
     except decoded.UndecodableError as err:
-        msg = f"`vitest list --filesOnly --json` is not vitest's listing: {err}"
-        raise NoAdapterError(msg) from err
+        raise findings.RefusedError(
+            f"`vitest list --filesOnly --json` is not vitest's listing: {err}"
+        ) from err
     return sorted(files)
 
 
@@ -534,9 +530,11 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Print the command with this shard's share, NUL-separated.
 
+    A malformed shard, or a runner's share that could not be listed
+    or was not kept, is refused where it is found, status 1.
+
     Returns:
-        0, 1 when a runner's share could not be listed or was not kept,
-        2 for a bad command line.
+        0, or 2 for a bad command line.
 
     """
     parser = argparse.ArgumentParser(
@@ -555,10 +553,6 @@ def main(argv: list[str]) -> int:
     )
     command = args.command
     named = shard.read()
-    try:
-        out = command if named is None else share(command, *named).command
-    except NoAdapterError as err:
-        findings.finding("", str(err))
-        return 1
+    out = command if named is None else share(command, *named).command
     sys.stdout.write("".join(f"{w}\0" for w in out))
     return 0

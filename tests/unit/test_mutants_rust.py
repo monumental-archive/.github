@@ -33,7 +33,6 @@ import pytest
 
 from belt import decoded, findings, launcher, pgrx_env
 from belt import mutants_rust as helper
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -43,16 +42,12 @@ if TYPE_CHECKING:
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
-# The seven of every configuration minus the five listed; and the site
-# the planted hit's record names.
-EXCLUDED = 2
-SITE = 7
 
 # The task that runs the leg, whose name its findings carry (#1934).
 TASK = "audit:mutants"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -375,7 +370,7 @@ class Planted:
         return Ran(status, out, err, self.log.read_text().splitlines())
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     env: support.Env,
@@ -1051,7 +1046,7 @@ class Shards(Planted):
         }
 
 
-@fixture
+@pytest.fixture
 def shards(
     tmp_path: Path,
     env: support.Env,
@@ -1242,7 +1237,7 @@ def run_of(
     return helper.Run("a", helper.Plan(*plan), list(NAMES), out, status)
 
 
-@fixture
+@pytest.fixture
 def summarised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point MUTANTS_SUMMARY_DIR at a row's own directory.
 
@@ -1412,7 +1407,8 @@ def test_a_listing_names_each_line_with_anything_on_it() -> None:
 
 def test_excluded_is_the_unconfigured_minus_the_configured() -> None:
     """Never the shard's figure."""
-    assert helper.Plan(every=7, listed=5, here=1).excluded == EXCLUDED
+    # The seven of every configuration minus the five listed.
+    assert helper.Plan(every=7, listed=5, here=1).excluded == 2
 
 
 def test_a_timeout_is_killed() -> None:
@@ -1454,7 +1450,8 @@ def test_a_record_reads_its_mutation_up_to_the_first_colon_and_space() -> None:
         " with String::new(): the caller trims: always empty here"
     )
     (record,) = at_line("crates/a/src/x.rs", 7, content)
-    assert record.site == SITE
+    # The site the planted hit's record names.
+    assert record.site == 7
     assert record.mutation == "replace f -> String with String::new()"
     assert record.reason == "the caller trims: always empty here"
     assert record.pattern == (

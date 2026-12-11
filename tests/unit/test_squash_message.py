@@ -20,8 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import squash_message
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, squash_message
 from tests import support
 
 if TYPE_CHECKING:
@@ -195,7 +194,7 @@ class StepHarness:
         return (self.tmp / "checked-message").read_bytes().decode()
 
 
-@fixture
+@pytest.fixture
 def step_harness(tmp_path: Path, env: support.Env) -> StepHarness:
     """Give each row its own StepHarness.
 
@@ -213,7 +212,7 @@ def test_title_ending_in_its_own_reference(
 ) -> None:
     """#800: the merge would append the PR's number a second time."""
     step_harness.enter(monkeypatch, "fix(ci): hold the title (#812)", "Body.")
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == OWN_REF
@@ -227,7 +226,7 @@ def test_title_ending_in_the_issue_reference_is_the_convention(
 ) -> None:
     """Only this PR's own number is refused, never the issue's."""
     step_harness.enter(monkeypatch, "fix(ci): hold the title (#800)", "Closes #800")
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
     assert out == PASSES
@@ -245,7 +244,7 @@ def test_body_with_carriage_returns(
 ) -> None:
     """#880: the API's CRLF body is measured without its CRs."""
     step_harness.enter(monkeypatch, "fix: x", "First line.\r\n\r\nSecond.\r\n")
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
     assert step_harness.checked() == "fix: x (#812)\n\nFirst line.\n\nSecond.\n\n"
@@ -258,7 +257,7 @@ def test_empty_body_composes_the_subject_alone(
 ) -> None:
     """No body: the subject and nothing after it."""
     step_harness.enter(monkeypatch, "fix: x", "")
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
     assert step_harness.checked() == "fix: x (#812)\n"
@@ -271,7 +270,7 @@ def test_absent_body_composes_the_subject_alone(
 ) -> None:
     """A pull request with no body at all reads as an empty one."""
     step_harness.enter(monkeypatch, "fix: x", None)
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
     assert step_harness.checked() == "fix: x (#812)\n"
@@ -284,7 +283,7 @@ def test_whitespace_only_body_composes_the_subject_alone(
 ) -> None:
     """Blank lines and CRs are no body."""
     step_harness.enter(monkeypatch, "fix: x", " \r\n\t\r\n")
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
     assert step_harness.checked() == "fix: x (#812)\n"
@@ -301,7 +300,7 @@ def test_body_line_beginning_with_committer(
         "committer) and the row's own overrides.\r\n"
     )
     step_harness.enter(monkeypatch, "fix: x", body)
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == (
@@ -322,7 +321,7 @@ def test_committer_as_a_bare_prefix(
 ) -> None:
     """#1529: no delimiter is needed; `committerx y` was spliced too."""
     step_harness.enter(monkeypatch, "fix: x", "Plain line.\ncommitterx y")
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert "PR body line 2 begins with 'committer'" in err
@@ -336,7 +335,7 @@ def test_committer_inside_a_line_is_not_a_header(
     """The measured verified shapes: mid-line, indented, capitalised."""
     body = "the committer) x\n    committer x\nCommitter x\nauthor x\n"
     step_harness.enter(monkeypatch, "fix: x", body)
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
     assert out == PASSES
@@ -349,7 +348,7 @@ def test_failing_commit_check(
 ) -> None:
     """#411: the canon's refusal names what to fix, the title or the body."""
     step_harness.enter(monkeypatch, "Fix: Capitalised", "Body.", verdict=1)
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == FAILS_CANON
@@ -396,7 +395,7 @@ class BreakingFooter(StepHarness):
         assert self.checked() == f"feat: x (#812)\n\n{body}\n"
 
 
-@fixture
+@pytest.fixture
 def breaking_footer_state(tmp_path: Path, env: support.Env) -> BreakingFooter:
     """Give each row its own BreakingFooter.
 
@@ -416,7 +415,7 @@ def test_edtf_316_as_it_was_names_the_attribution(
     breaking_footer_state.enter(
         monkeypatch, "feat: x", BREAKING_ROWS["edtf#316 as it was"][0]
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_refused(17, ATTRIBUTION, status, out, err)
 
@@ -432,7 +431,7 @@ def test_edtf_316_with_the_attribution_above_the_footer(
         "feat: x",
         BREAKING_ROWS["edtf#316, attribution above the footer"][0],
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_passes(
         "edtf#316, attribution above the footer", status, out, err
@@ -448,7 +447,7 @@ def test_hyphened_token_then_a_paragraph(
     breaking_footer_state.enter(
         monkeypatch, "feat: x", BREAKING_ROWS["hyphened token, then a paragraph"][0]
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_refused(3, "A paragraph.", status, out, err)
 
@@ -464,7 +463,7 @@ def test_footer_after_a_footer_line_then_a_paragraph(
         "feat: x",
         BREAKING_ROWS["footer after a footer line, then a paragraph"][0],
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_refused(4, "A paragraph.", status, out, err)
 
@@ -478,7 +477,7 @@ def test_a_footer_after_the_blank_line(
     breaking_footer_state.enter(
         monkeypatch, "feat: x", BREAKING_ROWS["a footer after the blank line"][0]
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_passes(
         "a footer after the blank line", status, out, err
@@ -494,7 +493,7 @@ def test_a_paragraph_after_another_footer(
     breaking_footer_state.enter(
         monkeypatch, "feat: x", BREAKING_ROWS["a paragraph after another footer"][0]
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_passes(
         "a paragraph after another footer", status, out, err
@@ -510,7 +509,7 @@ def test_lower_case_is_not_the_token(
     breaking_footer_state.enter(
         monkeypatch, "feat: x", BREAKING_ROWS["lower case is not the token"][0]
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_passes("lower case is not the token", status, out, err)
 
@@ -524,7 +523,7 @@ def test_a_two_line_value(
     breaking_footer_state.enter(
         monkeypatch, "feat: x", BREAKING_ROWS["a two-line value"][0]
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_passes("a two-line value", status, out, err)
 
@@ -538,7 +537,7 @@ def test_trailing_blank_lines(
     breaking_footer_state.enter(
         monkeypatch, "feat: x", BREAKING_ROWS["trailing blank lines"][0]
     )
-    status = squash_message.main([])
+    status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
     breaking_footer_state.assert_passes("trailing blank lines", status, out, err)
 
@@ -656,7 +655,7 @@ class TheReaderAgrees:
         return [entry[0].removeprefix("- "), *entry[1:]]
 
 
-@fixture
+@pytest.fixture
 def the_reader_agrees(tmp_path: Path, env: support.Env) -> TheReaderAgrees:
     """Give each row its own TheReaderAgrees.
 
@@ -674,7 +673,7 @@ def test_every_row(the_reader_agrees: TheReaderAgrees) -> None:
         published = bool(entry) and entry_after_blank(body, entry)
         try:
             squash_message.breaking_footer(body)
-        except squash_message.StepError:
+        except findings.RefusedError:
             found = True
         else:
             found = False
