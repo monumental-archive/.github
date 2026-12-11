@@ -3,10 +3,8 @@
 Two VEX decisions in one pull request went green through the gate and
 reddened main on the push, when `vex-attest.yml` refused them (#1551).
 Each row plants a git tree with an `origin/main` and a branch ahead of
-it, then runs the task's own file,
-under bash with ORG_BELT_DIR at this belt, so the real helper
-answers. Before #1603 the task does not exist and
-every row fails on the lookup.
+it, stands in it as the task does, and calls the command's `main` in
+this process.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
@@ -14,21 +12,20 @@ scored on exit alone can pass for the wrong reason.
 
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import vex_one_per_merge
-from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from tests import support
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -37,7 +34,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BELT = support.MISE
 TASK = "lint:vex-one-per-merge"
 SENTENCE = vex_one_per_merge.SENTENCE
 A = "security/vex/RUSTSEC-0000-0001.openvex.json"
@@ -51,10 +47,9 @@ class Tree:
 
     def __init__(self, root: Path, *, env: support.Env) -> None:
         """Make the repository under `root`."""
-        self.make_env = env
         self.dir = root / "repo"
         self.dir.mkdir()
-        self.env = self.make_env(root / "home", MISE_TASK_NAME=TASK)
+        self.env = env(root / "home")
         self.git("init", "-q", "-b", "feature")
 
     def git(self, *args: str) -> str:
@@ -96,11 +91,7 @@ class Tree:
             The environment, with the CI event when there is one.
 
         """
-        return {
-            **self.env,
-            "ORG_BELT_DIR": str(BELT),
-            **({"GITHUB_EVENT_NAME": event} if event else {}),
-        }
+        return {**self.env, **({"GITHUB_EVENT_NAME": event} if event else {})}
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
         """Stand in the tree under `env`, as a step calls the helper (#1697)."""
@@ -109,7 +100,7 @@ class Tree:
         monkeypatch.chdir(self.dir)
 
 
-@fixture
+@pytest.fixture
 def tree(tmp_path: Path, env: support.Env) -> Tree:
     """Plant a tree whose default branch holds one decision.
 
@@ -117,7 +108,7 @@ def tree(tmp_path: Path, env: support.Env) -> Tree:
         The tree.
 
     """
-    planted = Tree(Path(str(tmp_path)), env=env)
+    planted = Tree(tmp_path, env=env)
     planted.commit(A, README)
     planted.mark_main()
     return planted
@@ -326,16 +317,18 @@ def test_help_names_the_command_and_what_it_does(
 
 # A tree that keeps no decisions has nothing to judge.
 def test_none_tracked_skips_by_name(
-    capfd: pytest.CaptureFixture[str], env: support.Env, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Only a README under security/vex/ skips, by name."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Tree(Path(tmp), env=env)
-        tree.commit(README)
-        tree.mark_main()
-        tree.commit(README)
-        tree.enter(monkeypatch, tree.task_env(""))
-        status = vex_one_per_merge.main([])
-        out, err = capfd.readouterr()
-        assert status == 0, err
-        assert f"{TASK}: no VEX decisions tracked, skipped" in out
+    tree = Tree(tmp_path, env=env)
+    tree.commit(README)
+    tree.mark_main()
+    tree.commit(README)
+    tree.enter(monkeypatch, tree.task_env(""))
+    status = vex_one_per_merge.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert f"{TASK}: no VEX decisions tracked, skipped" in out

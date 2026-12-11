@@ -28,7 +28,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import typed_std, workflow_yaml
+from belt import workflow_yaml
 from tests import support
 
 CANON = support.CANON
@@ -159,7 +159,7 @@ def guarded_printf(rest: str) -> bool:
     fmt, _ = split
     for line in fmt.split("\\n"):
         head = line.lstrip(" \t")
-        conversions = [typed_std.group(m) or "" for m in CONVERSION.finditer(line)]
+        conversions = [m.group() for m in CONVERSION.finditer(line)]
         if COMMAND_LINE.match(head):
             if conversions:
                 return False
@@ -183,7 +183,7 @@ def rule_two(line: str) -> bool:
         return False
     if "$(" in line[: found.start() + 1]:
         return False
-    verb, rest = typed_std.group(found, 1) or "", typed_std.group(found, 2) or ""
+    verb, rest = found.group(1, 2)
     if NOT_THE_LOG.search(rest) or not ("$" in rest or "`" in rest):
         return False
     return verb == "echo" or not guarded_printf(rest)
@@ -361,7 +361,7 @@ def test_readable_text_is_unchanged() -> None:
 # No shell line writes outside text into a command unescaped.
 def test_the_tree_keeps_both_rules() -> None:
     """Every finding is a site to route through the writer."""
-    assert findings(CANON) == list[str]()
+    assert findings(CANON) == []
 
 
 def test_rule_one_sees_each_shape() -> None:
@@ -431,8 +431,7 @@ def test_a_group_written_to_a_file_is_not_the_log() -> None:
         (3, '} >> "${GITHUB_ENV}"'),
         (4, 'echo "${x}"'),
     ]
-    want: set[int] = {2}
-    assert grouped(unit) == want
+    assert grouped(unit) == {2}
 
 
 def test_clippy_lint_names_are_no_command() -> None:
@@ -448,8 +447,10 @@ def test_percent_q_keeps_a_newline_and_a_command_on_one_line() -> None:
         'echo "::error::a literal command"\n'
         "printf '  planned: %q\\n' \"${v}\""
     )
-    want: list[str] = ["::error::a literal command", "  planned: $'a\\n::error::x'"]
-    assert out.splitlines() == want
+    assert out.splitlines() == [
+        "::error::a literal command",
+        "  planned: $'a\\n::error::x'",
+    ]
 
 
 def test_rule_two_reads_only_units_that_print_a_command() -> None:

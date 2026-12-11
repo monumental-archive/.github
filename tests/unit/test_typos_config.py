@@ -23,15 +23,14 @@ from pathlib import Path
 
 import pytest
 
-from tests import support
+from belt import tree
 
 # typos' exit status when it found a typo.
 TYPOS_FOUND = 2
 
-BELT = support.MISE
-CONFIG = BELT / "typos.toml"
+CONFIG = tree.MISE / "typos.toml"
 CHANGELOG_LINE = (
-    Path(__file__).resolve().parent / "testdata" / "typos" / "changelog-v1.67.1.txt"
+    Path(__file__).resolve().parents[1] / "testdata" / "typos" / "changelog-v1.67.1.txt"
 )
 
 # The run typos found inside the SHA, and what it asked for.

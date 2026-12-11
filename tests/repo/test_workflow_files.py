@@ -27,16 +27,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from belt.testing.typed_pytest import fixture
 from tests import support
-
-pytestmark = pytest.mark.belt_child
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
-CANON_DIR = BELT.parent
 STRAY = ".github/workflows/stray.yml"
 CLEAN = (
     "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
@@ -113,13 +109,11 @@ class Planted:
     ) -> None:
         """Plant an empty repository."""
         self.task_run = task_run
-        self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
-        self.env = self.make_env(
+        self.env = env(
             ORG_BELT_DIR=str(BELT),
-            ORG_CANON_DIR=str(CANON_DIR),
             ORG_PYTHON=sys.executable,
             ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
@@ -173,7 +167,7 @@ class Planted:
         )
 
 
-@fixture
+@pytest.fixture
 def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
@@ -200,7 +194,7 @@ class Untracked(Planted):
         assert "stray.yml" in done.stdout + done.stderr
 
 
-@fixture
+@pytest.fixture
 def untracked(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> Untracked:
@@ -257,8 +251,7 @@ def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
     planted.plant(STRAY, CLEAN, track=False)
     done = planted.task(task)
     assert done.returncode == 0, done.stdout + done.stderr
-    want: list[str] = [line]
-    assert done.stdout.splitlines() == want
+    assert done.stdout.splitlines() == [line]
 
 
 def test_audit_template_pins_skips(planted: Planted) -> None:

@@ -7,22 +7,22 @@ printed. A push names a range and signs the one decision it changed;
 a dispatch, or a before-sha that is no commit here, signs every tracked
 decision the store does not hold.
 
-Each row asserts the message, not just the exit status.
+Each row asserts the message, not just the exit status. The row that
+reads vex-attest.yml's step is tests/repo/test_vex_decisions.py's.
 """
 
 import subprocess
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import vex_decisions, vex_one_per_merge
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 A = "security/vex/RUSTSEC-0000-0001.openvex.json"
 B = "security/vex/RUSTSEC-0000-0002.openvex.json"
@@ -122,7 +122,7 @@ class Tree:
         return text.split("\0")[:-1]
 
 
-@fixture
+@pytest.fixture
 def tree(tmp_path: Path, env: support.Env) -> Tree:
     """Plant a tree whose default branch holds two decisions.
 
@@ -130,7 +130,7 @@ def tree(tmp_path: Path, env: support.Env) -> Tree:
         The tree.
 
     """
-    planted = Tree(Path(str(tmp_path)), env=env)
+    planted = Tree(tmp_path, env=env)
     planted.commit(A, B, README)
     return planted
 
@@ -162,7 +162,7 @@ def test_a_state_with_no_decisions_is_a_notice_and_no_arguments(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Only a README under security/vex/: the notice, OUT empty, exit 0."""
-    planted = Tree(Path(str(tmp_path)), env=env)
+    planted = Tree(tmp_path, env=env)
     planted.commit(README)
     planted.out.write_text("stale\0")
     status = planted.decisions(monkeypatch)
@@ -308,15 +308,3 @@ def test_the_count_and_the_signing_list_agree(
     out, err = capfd.readouterr()
     assert status == 1, out
     assert f"{vex_one_per_merge.SENTENCE}:\n  {A}\n  {C}\n" in err
-
-
-# The push branch reads the decisions through the command and holds no
-# diff of its own, so the gate's count and the signing list are one.
-def test_the_step_starts_the_command_and_holds_no_git_diff() -> None:
-    """The collect step starts `belt vex-decisions`; `git diff` is gone."""
-    workflow = (support.CANON / ".github/workflows/vex-attest.yml").read_text()
-    start = workflow.index("        id: collect\n")
-    step = workflow[start : workflow.index("\n  sign-vex:", start)]
-    assert '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" vex-decisions --before' in step
-    assert "git diff" not in step
-    assert vex_one_per_merge.SENTENCE not in workflow
