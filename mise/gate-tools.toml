@@ -10,7 +10,7 @@
 #   for    install dependencies: needed whenever one of these is
 #   run    the commands the tool puts on PATH, where not its key's name
 #
-# The rows are derived, not remembered: tests/test_gate_tools.py reads
+# The rows are derived, not remembered: tests/repo/test_gate_tools.py reads
 # every gate task, the belt scripts it runs and the functions BASH_ENV
 # delivers that it calls (#2391), and fails when a task calls a tool
 # missing here, or one whose `when` misses a pathspec the task's guard
@@ -104,7 +104,6 @@ tasks = [
   "lint:plan-producers",
   "lint:policy-load",
   "lint:python",
-  "lint:release-stub",
   "lint:reuse",
   "lint:scaffold-assembly",
   "lint:version-mirrors",

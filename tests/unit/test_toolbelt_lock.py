@@ -4,18 +4,16 @@ A pin Renovate moves without refreshing mise.lock is red at the pull
 request. `belt toolbelt-lock` (belt/toolbelt_lock.py) is the check;
 every row plants a real git tree, because `git ls-files` says which
 config and lock are the tree's, calls its `main` in this process, and
-asserts every line it prints as well as the status. Two rows run the
-task's own file.
+asserts every line it prints as well as the status; a refusal is ended
+as the launcher ends it (#2706). The rows that run the task's own file
+are tests/repo/test_toolbelt_lock.py's.
 """
 
-import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import toolbelt_lock
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, toolbelt_lock
 from tests import support
 
 if TYPE_CHECKING:
@@ -23,7 +21,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASK = "lint:toolbelt-lock"
-REFUSED = 2
 
 CONFIG = """\
 [tools]
@@ -47,7 +44,7 @@ version = "nightly-2026-11-01"
 UNREADABLE = "  a file this cannot read is not one it may pass"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -77,7 +74,7 @@ class Tree:
             (self.root / rel).write_text(body)
 
 
-@fixture
+@pytest.fixture
 def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) -> Tree:
     """Stand each row in its own git tree.
 
@@ -96,7 +93,7 @@ def lint(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
         Its status, then its stdout and stderr lines.
 
     """
-    status = toolbelt_lock.main([])
+    status = launcher.ended(lambda: toolbelt_lock.main([]))
     out, err = capfd.readouterr()
     return status, out.splitlines(), err.splitlines()
 
@@ -239,7 +236,7 @@ def test_a_file_it_cannot_read_is_refused_by_name(
     """Not TOML, or `tools` not a table: the file named, exit 2."""
     tree.plant(files)
     status, out, err = lint(capfd)
-    assert (status, out, len(err), err[1]) == (REFUSED, [], 2, UNREADABLE)
+    assert (status, out, len(err), err[1]) == (2, [], 2, UNREADABLE)
     assert err[0].startswith(f"{TASK}: {said}"), err
 
 
@@ -249,7 +246,7 @@ def test_a_config_and_a_lock_it_cannot_read_are_both_named(
     """An unreadable config does not hide an unreadable lock: both, one exit 2."""
     tree.plant({"mise.toml": "tools = 1\n", "mise.lock": "tools = 1\n"})
     assert lint(capfd) == (
-        REFUSED,
+        2,
         [],
         [
             f"{TASK}: cannot read mise.toml — tools is not an object",
@@ -267,13 +264,25 @@ def test_a_lock_that_is_not_utf8_is_refused_by_name(
     tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
     (tree.root / "mise.lock").write_bytes(b"\xff" + LOCK.encode())
     assert lint(capfd) == (
-        REFUSED,
+        2,
         [],
         [
             f"{TASK}: cannot read mise.lock — not UTF-8: byte 0 cannot be decoded",
             UNREADABLE,
         ],
     )
+
+
+def test_a_file_it_cannot_read_is_the_one_refusal(tree: Tree) -> None:
+    """`tools_of` raises the refusal, the file in its words, status 2 (#2706)."""
+    tree.plant({"mise.toml": "tools = 1\n"})
+    with pytest.raises(findings.RefusedError) as refused:
+        toolbelt_lock.tools_of(tree.root / "mise.toml")
+    assert str(refused.value) == (
+        f"cannot read {tree.root / 'mise.toml'} — tools is not an object"
+    )
+    assert refused.value.detail == ("a file this cannot read is not one it may pass",)
+    assert (refused.value.subject, refused.value.status) == ("", 2)
 
 
 def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
@@ -297,48 +306,3 @@ def test_toolbelt_lock_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> N
     assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "unrecognized arguments: mise.toml" in err, err
-
-
-TASK_ROWS = [
-    pytest.param(
-        (
-            {"mise.toml": CONFIG, "mise.lock": LOCK},
-            0,
-            [f"{TASK}: 2 tools locked in mise.lock"],
-            [],
-        ),
-        id="pass",
-    ),
-    pytest.param(
-        (
-            {"mise.toml": '[tools]\nzig = "0.15.1"\n', "mise.lock": LOCK},
-            1,
-            [],
-            [f"{TASK}: mise.toml pins tools absent from mise.lock: zig"],
-        ),
-        id="red",
-    ),
-]
-
-
-@pytest.mark.belt_child
-@pytest.mark.parametrize("row", TASK_ROWS)
-def test_the_task_file_runs_the_lint(
-    tree: Tree,
-    env: support.Env,
-    task_run: support.TaskRunner,
-    row: tuple[dict[str, str], int, list[str], list[str]],
-) -> None:
-    """lint:toolbelt-lock's own file starts the belt and keeps its status."""
-    files, status, out, err = row
-    tree.plant(files)
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tree.root,
-        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == status, done.stderr
-    assert (done.stdout.splitlines(), done.stderr.splitlines()) == (out, err)

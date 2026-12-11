@@ -15,10 +15,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import regression_count as rc
-from belt.testing.typed_hypothesis import given
 
 WORD = st.from_regex(r"[g-z_]{1,8}", fullmatch=True)  # never a hex run
 PINS = {

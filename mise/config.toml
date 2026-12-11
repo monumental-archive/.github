@@ -3405,8 +3405,8 @@ dir = "{{cwd}}"
 # command, and the lab's literal sat frozen at the signer's FIRST commit
 # while its uses: line was bumped twice — every dispatch a guaranteed
 # identity mismatch, silently.
-# `belt identity` fails closed on a missing field, so the helper is never
-# handed an empty signer. The logic is belt/signer_pin.py (#1911).
+# `identity.field` fails closed on a missing field, so the helper never
+# judges against an empty signer. The logic is belt/signer_pin.py (#1911).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/signer-pin"
 
 [tasks."lint:input-forwarding"]
@@ -4454,7 +4454,7 @@ dir = "{{cwd}}"
 # gives `already carries a section for <version>` when it carries none
 # — which is why the remedy is the scaffold's file rather than "write
 # one". The judgment is belt/release_stub.py (#2191): each stub's jobs
-# read through yq, the canon's coordinates through `identity.field`.
+# read through yq, the canon's coordinates through `identity.repository`.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/release-stub"
 
 [tasks."lint:toolbelt-lock"]

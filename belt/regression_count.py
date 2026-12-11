@@ -12,11 +12,14 @@ lands in exactly one class:
   and nothing it can. Listed with the reason, never dropped.
 
 It prints the four lists and the ratio test added / (test added + no
-test), and with `--summary` writes the report the weekly audit leg puts
-in the job summary: the ratio over the window and the "no test" fixes
-since `--recent`. A report, not a gate (#1335): every outcome exits 0.
-Only a usage or git error exits non-zero, because a ratio read from a
-repository this could not read is not a measurement.
+test), and with `--summary` (by default `GITHUB_STEP_SUMMARY`, when the
+runner names one) writes the report the weekly audit leg puts in the
+job summary: the ratio over the window and the "no test" fixes since
+`--recent`. A report, not a gate (#1335): every outcome exits 0, and a
+directory that is no git repository is skipped. Only a usage or git
+error exits non-zero, because a ratio read from a repository this
+could not read is not a measurement: git's is a refusal, status 2,
+written by the launcher (#2706).
 
 A merge commit is classified on its diff against its first parent, the
 change it brought to the branch; it is counted only if its own subject
@@ -37,6 +40,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from belt import findings, typed_std
+from belt.skipped import skipped
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -167,6 +171,9 @@ PIN_TOKENS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bv?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?\b"), "<ver>"),
 )
 
+# The status when git could not read the repository: nothing measured.
+UNREAD = 2
+
 TEST_ADDED = "test added"
 NO_TEST = "no test"
 NOT_CODE = "not a code fix"
@@ -193,8 +200,12 @@ class Change:
     path: str
 
 
-class GitError(RuntimeError):
-    """git could not answer, so nothing here is a measurement."""
+class GitError(findings.RefusedError):
+    """git could not answer, so nothing here is a measurement.
+
+    A kind of refusal of its own (#2706): `has_commits` and
+    `is_repository` read it as an answer.
+    """
 
 
 def git(repo: pathlib.Path, *args: str) -> str:
@@ -204,7 +215,8 @@ def git(repo: pathlib.Path, *args: str) -> str:
         git's standard output.
 
     Raises:
-        GitError: git exited non-zero; its stderr is the message.
+        GitError: git exited non-zero; its stderr is the message, and
+            the status UNREAD.
 
     """
     proc = subprocess.run(
@@ -213,9 +225,22 @@ def git(repo: pathlib.Path, *args: str) -> str:
         errors="replace",
     )
     if proc.returncode != 0:
-        msg = f"git {' '.join(args)}: {proc.stderr.strip()}"
-        raise GitError(msg)
+        raise GitError(f"git {' '.join(args)}: {proc.stderr.strip()}", status=UNREAD)
     return proc.stdout
+
+
+def is_repository(repo: pathlib.Path) -> bool:
+    """Ask whether git finds a repository at `repo`.
+
+    Returns:
+        False for a directory that is no repository, nor in one.
+
+    """
+    try:
+        git(repo, "rev-parse", "--git-dir")
+    except GitError:
+        return False
+    return True
 
 
 def has_commits(repo: pathlib.Path) -> bool:
@@ -516,8 +541,12 @@ def main(argv: list[str]) -> int:
     """Classify, print, and optionally write the job summary.
 
     Returns:
-        0 for every measurement, whatever the ratio; 2 when git could
-        not read the repository or the clone is shallow.
+        0 for every measurement, whatever the ratio, and for a directory
+        that is no repository.
+
+    Raises:
+        findings.RefusedError: the clone is shallow, or git could not
+            read the repository; status UNREAD.
 
     """
     parser = argparse.ArgumentParser(
@@ -532,29 +561,31 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--since", help="window start, any git date")
     parser.add_argument("--until", help="window end, any git date")
     parser.add_argument("--recent", help="the summary lists fixes since this")
-    parser.add_argument("--summary", type=pathlib.Path, help="append markdown here")
+    parser.add_argument(
+        "--summary",
+        type=pathlib.Path,
+        default=os.environ.get("GITHUB_STEP_SUMMARY") or None,
+        help="append markdown here (default: $GITHUB_STEP_SUMMARY)",
+    )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
+    if not is_repository(args.repo):
+        return skipped("not a git repository")
     window = f"since {args.since}" if args.since else "all history"
-    try:
-        if git(args.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
-            findings.finding(
-                "",
-                "the clone is shallow, so the window is cut"
-                " short and the ratio would be a guess; fetch full history",
-            )
-            return 2
-        commits = measure(args.repo, args.rev, args.since, args.until)
-        recent = (
-            measure(args.repo, args.rev, args.recent, args.until)
-            if args.recent
-            else commits
+    if git(args.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+        raise findings.RefusedError(
+            "the clone is shallow, so the window is cut"
+            " short and the ratio would be a guess; fetch full history",
+            status=UNREAD,
         )
-    except GitError as err:
-        findings.finding("", str(err))
-        return 2
+    commits = measure(args.repo, args.rev, args.since, args.until)
+    recent = (
+        measure(args.repo, args.rev, args.recent, args.until)
+        if args.recent
+        else commits
+    )
     sys.stdout.write(text_report(commits, window))
     if args.summary:
         recent_window = f"since {args.recent}" if args.recent else window
