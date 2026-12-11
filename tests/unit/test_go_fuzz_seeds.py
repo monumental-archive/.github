@@ -19,6 +19,9 @@ build it. Timings are kept as measured: they are not parsed.
 
 Fails before #1413 (the run was `./...`, whatever the listing said)
 and passes after: `test_runs_only_the_packages_that_declare_a_target`.
+
+A tree that tracks no go.mod is the command's skip (#2706). Each row
+ends the command as the launcher does, so a refusal is its one finding.
 """
 
 import functools
@@ -30,8 +33,8 @@ from pathlib import Path
 
 import pytest
 
+from belt import findings, launcher
 from belt import go_fuzz_seeds as command
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 BASH = support.tool("bash")
@@ -183,7 +186,7 @@ class GoFuzzSeeds:
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.chdir(self.root)
-        code = command.main([])
+        code = launcher.ended(lambda: command.main([]))
         out, err = self.capfd.readouterr()
         calls = [
             line.replace(f"{self.root}/", "").replace(str(self.root), ".")
@@ -192,7 +195,7 @@ class GoFuzzSeeds:
         return code, out, err, calls
 
 
-@fixture
+@pytest.fixture
 def go_fuzz_seeds(
     tmp_path: Path,
     request: pytest.FixtureRequest,
@@ -290,25 +293,11 @@ def test_go_missing_with_go_mod_tracked_is_refused(go_fuzz_seeds: GoFuzzSeeds) -
     assert (code, out, err, calls) == (1, "", NO_GO, [])
 
 
-@pytest.mark.belt_child
-def test_no_go_mod_skips(
-    go_fuzz_seeds: GoFuzzSeeds, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """No module tracked: the task file skips before the belt or go is run.
-
-    The skip stays in the task file, where mise/gate-tools.toml's table
-    test reads it (#1410), so this row runs the file.
-    """
-    as_mise = task_run("lint:go-fuzz-seeds")
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=go_fuzz_seeds.root,
-        env=env(**GIT_ISOLATED) | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout, done.stderr) == (0, NO_MOD, "")
-    assert not go_fuzz_seeds.log.exists()
+@pytest.mark.parametrize("with_go", [True, False])
+def test_no_go_mod_skips(go_fuzz_seeds: GoFuzzSeeds, *, with_go: bool) -> None:
+    """No module tracked: the task's skip line, before go is asked or needed."""
+    code, out, err, calls = go_fuzz_seeds.run_lint(with_go=with_go)
+    assert (code, out, err, calls) == (0, NO_MOD, "", [])
 
 
 def test_targets_no_package_line_owns_are_red(go_fuzz_seeds: GoFuzzSeeds) -> None:
@@ -362,3 +351,24 @@ def test_help_says_what_it_checks(
         "lint:go-fuzz-seeds: every Go fuzz target's seed corpus passes, race on."
         in said
     )
+
+
+def test_a_listing_that_fails_raises_its_refusal(
+    go_fuzz_seeds: GoFuzzSeeds, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The module's listing fails: printed, and the refusal names the module."""
+    go_fuzz_seeds.module(".", BROKEN, status=1)
+    paths = (go_fuzz_seeds.stubs, go_fuzz_seeds.tools)
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, paths)))
+    monkeypatch.setenv("PLANT_LOG", str(go_fuzz_seeds.log))
+    monkeypatch.chdir(go_fuzz_seeds.root)
+    with pytest.raises(findings.RefusedError) as refused:
+        command.module(".")
+    said = refused.value
+    assert (str(said), said.subject, said.detail, said.status) == (
+        "go test -list failed in . — the fuzz targets cannot be enumerated",
+        "",
+        (),
+        1,
+    )
+    assert go_fuzz_seeds.capfd.readouterr().err == BROKEN

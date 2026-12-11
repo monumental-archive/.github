@@ -97,7 +97,6 @@ tasks = [
   "lint:biome-domains",
   "lint:codecov-yml",
   "lint:editorconfig",
-  "lint:fuzz-build",
   "lint:gate-surface",
   "lint:markdown",
   "lint:plan-producers",

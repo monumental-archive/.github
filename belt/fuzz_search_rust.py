@@ -4,8 +4,9 @@ The task's comment in mise/config.toml says what the run is and is not.
 What a run keeps is belt/fuzz_search.py's rule, measured by
 belt/fuzz_measure.py.
 
-Run from the repository root, by the task, which skips a tree with no
-fuzz/Cargo.toml tracked unless FUZZ_TARGET is set. FUZZ_SECONDS is each target's whole
+Run from the repository root. A tree with no fuzz/Cargo.toml tracked is
+skipped, `audit:fuzz: no fuzz/, skipped`, unless FUZZ_TARGET names a
+target, which is red, naming it (#2706). FUZZ_SECONDS is each target's whole
 budget, the belt's and no repository's (#1899): 1800 by default, and
 one run gets all of it. FUZZ_TARGET, where set, names the one target to
 search, as repo-deep-tests.yml's matrix runs it, one runner per target.
@@ -40,6 +41,7 @@ from belt import (
     fuzz_search,
     tracked,
 )
+from belt.skipped import skipped
 
 TASK = "audit:fuzz"
 CRASH = re.compile(r"(crash|timeout|oom)-")
@@ -71,28 +73,31 @@ def _listed(argv: list[str], prefix: str) -> bool:
     return done.returncode == 0 and any(line.startswith(prefix) for line in lines)
 
 
-def toolchain() -> str | None:
+def toolchain() -> str:
     """Check cargo-fuzz and the declared nightly sanitized fuzzing needs.
 
     Returns:
-        FUZZ_TOOLCHAIN; None after a finding naming the remedy when
-        cargo-fuzz is missing, or the nightly is undeclared, not
-        installed, or lacks rust-src.
+        FUZZ_TOOLCHAIN.
+
+    Raises:
+        findings.RefusedError: naming the remedy, when cargo-fuzz is
+            missing, or the nightly is undeclared, not installed, or
+            lacks rust-src.
 
     """
     nightly = os.environ.get("FUZZ_TOOLCHAIN")
     if shutil.which("cargo-fuzz") is None:
-        findings.finding("", "cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)")
-    elif not nightly:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
+            "cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)"
+        )
+    if not nightly:
+        raise findings.RefusedError(
             "FUZZ_TOOLCHAIN is not declared — sanitized fuzzing needs a nightly"
             " toolchain",
             UNDECLARED,
         )
-    elif not _listed(["rustup", "toolchain", "list"], nightly):
-        findings.finding(
-            "",
+    if not _listed(["rustup", "toolchain", "list"], nightly):
+        raise findings.RefusedError(
             f"FUZZ_TOOLCHAIN='{nightly}' is declared but not installed",
             [
                 (
@@ -104,12 +109,11 @@ def toolchain() -> str | None:
     # --careful implies -Zbuild-std, which rebuilds the standard library
     # from source and fails without rust-src. Asserted with a remedy
     # rather than discovered halfway through a build.
-    elif not _listed(
+    if not _listed(
         ["rustup", "component", "list", "--installed", "--toolchain", nightly],
         "rust-src",
     ):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the nightly lacks rust-src, which --careful needs (it implies"
             " -Zbuild-std)",
             [
@@ -123,32 +127,31 @@ def toolchain() -> str | None:
                 ),
             ],
         )
-    else:
-        return nightly
-    return None
+    return nightly
 
 
-def targets() -> list[str] | None:
+def targets() -> list[str]:
     """List the targets to search.
 
     Returns:
-        `cargo fuzz list`'s targets, or FUZZ_TARGET alone; None after a
-        finding when the listing fails or FUZZ_TARGET is none of them.
+        `cargo fuzz list`'s targets, or FUZZ_TARGET alone.
+
+    Raises:
+        findings.RefusedError: the listing fails; FUZZ_TARGET naming none
+            of them is `fuzz_search.unknown`'s.
 
     """
     listed = subprocess.run(
         ["cargo", "fuzz", "list"], stdout=subprocess.PIPE, text=True
     )
     if listed.returncode != 0:
-        findings.finding("", "cargo fuzz list failed (above)")
-        return None
+        raise findings.RefusedError("cargo fuzz list failed (above)")
     names = [name for name in listed.stdout.splitlines() if name]
     one = os.environ.get("FUZZ_TARGET")
     if one and one not in names:
         fuzz_search.unknown(
             one, f"of fuzz/Cargo.toml (cargo fuzz list: {' '.join(names)})"
         )
-        return None
     return [one] if one else names
 
 
@@ -207,10 +210,11 @@ class Search:
         # The tracked corpus, and what an unmerged proposal adds to it,
         # so a second run builds on a first one nobody has merged yet.
         finds.mkdir(parents=True)
-        if (
-            fuzz_corpus.copy(target, base) is None
-            or fuzz_search.proposed(f"fuzz/corpus/{target}", base) is None
-        ):
+        try:
+            fuzz_corpus.copy(target, base)
+            fuzz_search.proposed(f"fuzz/corpus/{target}", base)
+        except findings.RefusedError as refused:
+            refused.write()
             self.failed.append(f"{target}(corpus)")
             return
         before = listed(artifacts)
@@ -248,7 +252,10 @@ class Search:
             if not CRASH.match(name) or name in before:
                 continue
             path = f"fuzz/corpus/{target}/{name}"
-            if not fuzz_search.stage(artifacts / name, self.stage, path):
+            try:
+                fuzz_search.stage(artifacts / name, self.stage, path)
+            except findings.RefusedError as refused:
+                refused.write()
                 self.failed.append(f"{target}(stage)")
                 continue
             staged += 1
@@ -292,19 +299,24 @@ class Search:
         candidates = [base / n for n in listed(base) if not (measured / n).exists()]
         leg = audit_legs.leg_name(target)
         replay = Path(f"{log}.measure")
-        kept = fuzz_search.select(
-            leg,
-            measured,
-            lambda: fuzz_measure.rust(leg, target, measured, replay),
-            lambda f: fuzz_search.stage(
-                f, self.stage, f"fuzz/corpus/{target}/{f.name}"
-            ),
-            candidates,
-        )
-        if kept is None:
+        try:
+            start, end, n = fuzz_search.select(
+                leg,
+                measured,
+                lambda: fuzz_measure.rust(leg, target, measured, replay),
+                lambda f: fuzz_search.stage(
+                    f, self.stage, f"fuzz/corpus/{target}/{f.name}"
+                ),
+                candidates,
+            )
+        except findings.RefusedError as refused:
+            refused.write()
             self.failed.append(f"{target}(measure)")
             return
-        start, end, n = kept
+        except subprocess.CalledProcessError:
+            # The tool's own words are above; the closing finding names it.
+            self.failed.append(f"{target}(measure)")
+            return
         last = fuzz_search.last_new_rust(decoded.load_text(log.read_bytes()))
         fuzz_search.summary(
             f"- `{target}` ({leg}): corpus {start}% to {end}%, {n} input(s) kept,"
@@ -315,18 +327,19 @@ class Search:
         """Close the run.
 
         Returns:
-            1 after the closing finding naming the targets that failed
-            with no crash staged, or when a crash was staged (each its
-            own finding); else 0, saying so.
+            1 when a crash was staged (each its own finding); else 0,
+            saying so.
+
+        Raises:
+            findings.RefusedError: the closing finding, naming the
+                targets that failed with no crash staged.
 
         """
         if self.failed:
-            findings.finding(
-                "",
+            raise findings.RefusedError(
                 "failing target(s):" + "".join(f" {f}" for f in self.failed),
                 ["each failed with no crash staged; the output above says why"],
             )
-            return 1
         if self.crashed:
             return 1
         print(f"{TASK}: all targets ran {self.secs}s clean under ASan")
@@ -336,24 +349,26 @@ class Search:
 def main(argv: list[str]) -> int:
     """Search every fuzz target of the tree, or FUZZ_TARGET's.
 
+    A target named on a tree with no fuzz crate, a missing tool and
+    the closing finding are refusals, which the launcher writes.
+
     Returns:
-        0 when every target ran clean; 1 after a finding.
+        0 when every target ran clean, or the tree has no fuzz crate and
+        no target is named; 1 when a crash was staged.
 
     """
     argparse.ArgumentParser(
         prog="belt fuzz-search-rust", description="Run the scheduled Rust fuzz search"
     ).parse_args(argv)
-    # The task skips a tree with no fuzz crate unless FUZZ_TARGET names a
+    # A tree with no fuzz crate is skipped, unless FUZZ_TARGET names a
     # target there, which is red.
     if not tracked.has("fuzz/Cargo.toml"):
-        fuzz_search.unknown(
-            os.environ.get("FUZZ_TARGET", ""), "of this tree (no fuzz/)"
-        )
-        return 1
+        named = os.environ.get("FUZZ_TARGET")
+        if not named:
+            return skipped("no fuzz/")
+        fuzz_search.unknown(named, "of this tree (no fuzz/)")
     nightly = toolchain()
-    names = None if nightly is None else targets()
-    if nightly is None or names is None:
-        return 1
+    names = targets()
     # The search reads a scratch copy of the corpus and writes its finds
     # to a second scratch directory, so the tracked corpus is never
     # written.
