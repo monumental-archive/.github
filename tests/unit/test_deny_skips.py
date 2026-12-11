@@ -74,7 +74,7 @@ def variants(path: Path) -> list[tuple[str, dict[str, object]]]:
 
     """
     written = ds.variants(str(path), path.parent)
-    found: list[tuple[str, dict[str, object]]] = []
+    found = []
     for spec, variant in written:
         config = decoded.load_toml(variant.read_bytes())
         found.append((spec, decoded.as_object(config["bans"], "[bans]")))
@@ -102,11 +102,10 @@ def test_two_versions_of_one_crate_are_two_variants(
     got = variants(deny(TWO_VERSIONS))
     assert capfd.readouterr() == ("", "")
     skipped = [(spec, crates(bans, "skip")) for spec, bans in got]
-    want: list[tuple[str, list[str]]] = [
+    assert skipped == [
         ("windows-sys@0.48", ["windows-sys@0.52"]),
         ("windows-sys@0.52", ["windows-sys@0.48"]),
     ]
-    assert skipped == want
 
 
 def test_a_deny_entry_for_the_crate_is_kept(
@@ -116,10 +115,8 @@ def test_a_deny_entry_for_the_crate_is_kept(
     [(spec, bans)] = variants(deny(DENIED_TOO))
     assert capfd.readouterr() == ("", "")
     assert spec == "openssl@0.10"
-    none: list[object] = []
-    assert bans["skip"] == none
-    denied: list[str] = ["openssl"]
-    assert crates(bans, "deny") == denied
+    assert bans["skip"] == []
+    assert crates(bans, "deny") == ["openssl"]
 
 
 # A deny.toml the helper cannot read is refused by name.
@@ -149,8 +146,7 @@ def test_no_skip_writes_no_variant(
 ) -> None:
     """A policy with no skip: nothing to test, nothing said."""
     path = deny('[bans]\nwildcards = "deny"\n')
-    none: list[tuple[str, Path]] = []
-    assert ds.variants(str(path), path.parent) == none
+    assert ds.variants(str(path), path.parent) == []
     assert capfd.readouterr() == ("", "")
 
 
@@ -159,18 +155,14 @@ def test_no_bans_table_writes_no_variant(
 ) -> None:
     """A policy with no `[bans]` at all: no skip, nothing said."""
     path = deny("[graph]\nall-features = true\n")
-    none: list[tuple[str, Path]] = []
-    assert ds.variants(str(path), path.parent) == none
+    assert ds.variants(str(path), path.parent) == []
     assert capfd.readouterr() == ("", "")
 
 
 def test_an_entry_naming_no_crate_is_not_a_skip() -> None:
     """A table whose crate is not text, or empty text, is not collected."""
-    config: dict[str, object] = {
-        "bans": {"skip": [{"crate": 1}, {"reason": "x"}, "", {"crate": "a@1"}]}
-    }
-    want: list[tuple[str, str]] = [("skip", "a@1")]
-    assert ds.entries(config) == want
+    skips = [{"crate": 1}, {"reason": "x"}, "", {"crate": "a@1"}]
+    assert ds.entries({"bans": {"skip": skips}}) == [("skip", "a@1")]
 
 
 THRICE = """\
@@ -199,12 +191,11 @@ def test_one_crate_skipped_three_times_is_three_variants(
         )
         for spec, bans in got
     ]
-    want: list[tuple[str, list[object]]] = [
+    assert reasons == [
         ("a@1", ["second", "third"]),
         ("a@1", ["first", "third"]),
         ("a@1", ["first", "second"]),
     ]
-    assert reasons == want
 
 
 DENIED_FIRST = """\
@@ -225,10 +216,8 @@ def test_the_same_spec_denied_before_its_skip_is_kept(
     [(spec, bans)] = variants(deny(DENIED_FIRST))
     assert capfd.readouterr() == ("", "")
     assert spec == "a@1"
-    none: list[object] = []
-    assert bans["skip"] == none
-    denied: list[str] = ["a@1"]
-    assert crates(bans, "deny") == denied
+    assert bans["skip"] == []
+    assert crates(bans, "deny") == ["a@1"]
 
 
 def test_a_closed_skip_array_takes_no_later_line() -> None:

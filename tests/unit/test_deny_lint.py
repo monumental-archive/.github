@@ -94,14 +94,13 @@ STELE_STUB = """#!{bash}
 printf 'stele %s\\n' "$*" >> "${PLANT_LOG}"
 printf '%s' "${PLANT_REPORT}"
 """
-REPORT_DOC: dict[str, object] = {
+REPORT = json.dumps({
     "schema": 9,
     "target": "assert advisories",
     "subject": "Cargo.lock",
     "verdict": "PASS",
-    "findings": list[object](),
-}
-REPORT = json.dumps(REPORT_DOC)
+    "findings": [],
+})
 
 
 NO_POLICY = (
@@ -361,7 +360,7 @@ def test_a_lock_with_no_manifest_is_red(planted: Planted) -> None:
         "lint:deny: Cargo.lock tracked but no Cargo.toml"
         " — a lock with no manifest is checked by nothing\n"
     )
-    assert list[str]() == calls
+    assert calls == []
 
 
 def test_each_root_is_scanned_and_judged_against_its_lock(planted: Planted) -> None:
@@ -381,8 +380,7 @@ def test_each_root_is_scanned_and_judged_against_its_lock(planted: Planted) -> N
     assert want == scans
     stele = [c.split(" ") for c in calls if c.startswith("stele ")]
     subjects = [args[args.index("--subject") + 1] for args in stele]
-    locks: list[str] = ["Cargo.lock", "fuzz/Cargo.lock"]
-    assert locks == subjects
+    assert subjects == ["Cargo.lock", "fuzz/Cargo.lock"]
     assert done.stdout == "audit:deny: stele: PASS\n" * 2
 
 
@@ -408,7 +406,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
         assert done.stderr == (
             f"{task}: Cargo.lock present but cargo missing — pin rust in mise.toml\n"
         )
-        assert list[str]() == calls
+        assert calls == []
 
 
 @pytest.mark.parametrize("task", ["lint:deny", "audit:deny"])
@@ -421,7 +419,7 @@ def test_no_lock_tracked_is_the_task_s_skip(planted: Planted, task: str) -> None
         f"{task}: no Cargo.lock tracked, skipped\n",
         "",
     )
-    assert list[str]() == calls
+    assert calls == []
 
 
 def test_no_cargo_raises_the_refusal(planted: Planted) -> None:
@@ -460,7 +458,7 @@ def test_no_stele_is_red_by_name(planted: Planted) -> None:
     done, calls = planted.run_task("audit:deny", TREE)
     assert done.returncode == 1
     assert done.stderr == "audit:deny: stele missing from the belt\n"
-    assert list[str]() == calls
+    assert calls == []
 
 
 def test_roots_that_cannot_be_derived_are_red(planted: Planted) -> None:
@@ -472,7 +470,7 @@ def test_roots_that_cannot_be_derived_are_red(planted: Planted) -> None:
             f"{task}: cargo locate-project failed for fuzz/Cargo.toml\n"
             "  error: planted: failed to locate fuzz/Cargo.toml\n"
         )
-        assert list[str]() == calls
+        assert calls == []
 
 
 def test_a_lock_with_no_manifest_is_not_scanned(planted: Planted) -> None:
@@ -483,7 +481,7 @@ def test_a_lock_with_no_manifest_is_not_scanned(planted: Planted) -> None:
         "audit:deny: Cargo.lock tracked but no Cargo.toml"
         " — a lock with no manifest is scanned by nothing\n"
     )
-    assert list[str]() == calls
+    assert calls == []
 
 
 def test_a_failed_fetch_reds_the_root_and_the_next_is_still_run(

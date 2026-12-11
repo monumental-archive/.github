@@ -224,7 +224,8 @@ def test_each_finding_is_recorded(
         lines = records.read_bytes().splitlines()
     assert len(said) == 1
     detail = [line.strip() for line in refused(ADVISORY).splitlines()[1:]]
-    want: list[object] = [
+    got = [decoded.load_json(line) for line in lines]
+    assert got == [
         {
             "v": 1,
             "task": "lint:deny",
@@ -233,5 +234,3 @@ def test_each_finding_is_recorded(
             "detail": detail,
         }
     ]
-    got = [decoded.load_json(line) for line in lines]
-    assert got == want

@@ -76,14 +76,13 @@ def report(verdict: str, found: list[dict[str, str]]) -> str:
         One JSON document of the schema stele_findings.py reads.
 
     """
-    doc: dict[str, object] = {
+    return json.dumps({
         "schema": 9,
         "target": "assert advisories",
         "subject": "Cargo.lock",
         "verdict": verdict,
         "findings": found,
-    }
-    return json.dumps(doc)
+    })
 
 
 UNDECIDED = {
