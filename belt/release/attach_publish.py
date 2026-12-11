@@ -52,10 +52,6 @@ PUBLISHED_CHECKSUMS = "published-checksums.txt"
 PUBLISHED_MANIFEST = "published-manifest.json"
 
 
-class StepError(Exception):
-    """A refusal: the message is printed as the step's error."""
-
-
 def raw(value: object) -> str:
     """Render a JSON value the way `jq -r` prints it.
 
@@ -74,8 +70,8 @@ def build_subjects(path: pathlib.Path) -> list[str]:
         untyped manifest.
 
     Raises:
-        StepError: The manifest is not a JSON object, or its entries
-            are not a list.
+        findings.RefusedError: The manifest is not a JSON object, or its
+            entries are not a list.
 
     """
     if not path.is_file() or path.stat().st_size == 0:
@@ -83,17 +79,19 @@ def build_subjects(path: pathlib.Path) -> list[str]:
     try:
         doc = decoded.load_json(path.read_bytes())
     except decoded.UndecodableError as err:
-        msg = f"{path} is not JSON: {err}"
-        raise StepError(msg) from err
+        raise findings.RefusedError(
+            f"{path} is not JSON: {err}", annotate=True
+        ) from err
     if not decoded.is_object(doc):
-        msg = f"{path} is not a JSON object"
-        raise StepError(msg)
+        raise findings.RefusedError(f"{path} is not a JSON object", annotate=True)
     entries = doc.get("entries") or []
     # A manifest whose entries are not a list types nothing it can be
     # read for; `{"entries": true}` died here as a TypeError (#1556).
     if not decoded.is_array(entries):
-        msg = f"{path} is not an evidence manifest: its entries are not a list"
-        raise StepError(msg)
+        raise findings.RefusedError(
+            f"{path} is not an evidence manifest: its entries are not a list",
+            annotate=True,
+        )
     return [
         raw(entry.get("name"))
         for entry in entries
@@ -122,7 +120,8 @@ def converge(tag: str, repo: str) -> None:
     """Prove a published release's bytes are the rebuilt ones.
 
     Raises:
-        StepError: The rebuilt assets differ from the published ones.
+        findings.RefusedError: The rebuilt assets differ from the
+            published ones.
 
     """
     download = ("release", "download", tag, "--repo", repo, "--pattern")
@@ -142,11 +141,11 @@ def converge(tag: str, repo: str) -> None:
     subjects = [name for name in typed if name]
     if not subjects:
         if subprocess.run(["diff", "-u", str(published), str(rebuilt)]).returncode:
-            msg = (
+            raise findings.RefusedError(
                 f"{tag} is published and immutable but the rebuilt assets differ"
-                " from the published set — this is not a resume"
+                " from the published set — this is not a resume",
+                annotate=True,
             )
-            raise StepError(msg)
     else:
         differing = []
         for name in subjects:
@@ -154,23 +153,22 @@ def converge(tag: str, repo: str) -> None:
             if not was or was != digests(rebuilt, name):
                 differing.append(name)
         if differing:
-            msg = (
+            raise findings.RefusedError(
                 f"{tag} is published and immutable but these build subjects differ"
                 f" from the published bytes: {' '.join(differing)} — this is not a"
-                " resume"
+                " resume",
+                annotate=True,
             )
-            raise StepError(msg)
     workflow_command.notice(
         f"{tag} already published; build subjects verified identical, converging"
     )
 
 
-def publish(tag: str, repo: str, *, dry_run: bool) -> int:
+def publish(tag: str, repo: str, *, dry_run: bool) -> None:
     """Upload the assets to the draft, then publish it or keep it.
 
-    Returns:
-        The step's exit status: the rehearsal recorder's, or 0.
-
+    A rehearsal whose record cannot be written is refused by the
+    recorder, before any warning claims the draft.
     """
     assets = sorted(str(p) for p in DIST.iterdir() if not p.name.startswith("."))
     subprocess.run(
@@ -179,7 +177,7 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> int:
     )
     if dry_run:
         server, run_id = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_RUN_ID"]
-        status = record_draft.record(
+        record_draft.record(
             record_draft.Draft(
                 repo=repo,
                 tag=tag,
@@ -187,11 +185,8 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> int:
                 run_url=f"{server}/{repo}/actions/runs/{run_id}",
             )
         )
-        if status == 0:
-            workflow_command.warning(
-                f"rehearsal: {tag} left as a draft, nothing published"
-            )
-        return status
+        workflow_command.warning(f"rehearsal: {tag} left as a draft, nothing published")
+        return
     # Publishing is the commitment point. Immutable releases apply at
     # publish, and GitHub mints its own release attestation binding tag,
     # commit and asset digests at the same moment.
@@ -199,15 +194,17 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> int:
         ["gh", "release", "edit", tag, "--draft=false", "--repo", repo], check=True
     )
     workflow_command.notice(f"published {tag}")
-    return 0
 
 
 def main(argv: list[str]) -> int:
     """Attach and publish, or converge on a published release.
 
+    A refusal (rebuilt assets that differ, a manifest that cannot be
+    read, a rehearsal's record that cannot be written) is the
+    launcher's to write.
+
     Returns:
-        The step's exit status: 1 refused, a failing `gh`'s own, else
-        the recorder's or 0.
+        The step's exit status: a failing `gh`'s own, else 0.
 
     """
     argparse.ArgumentParser(
@@ -234,10 +231,8 @@ def main(argv: list[str]) -> int:
         ).stdout.strip()
         if draft == b"false":
             converge(tag, repo)
-            return 0
-        return publish(tag, repo, dry_run=os.environ.get("DRY_RUN") == "true")
-    except StepError as err:
-        findings.finding("", str(err), annotate=True)
-        return 1
+        else:
+            publish(tag, repo, dry_run=os.environ.get("DRY_RUN") == "true")
     except subprocess.CalledProcessError as err:
         return err.returncode
+    return 0

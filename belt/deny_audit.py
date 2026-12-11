@@ -3,9 +3,8 @@
 Usage:
   belt deny-audit
 
-The Rust lock's advisories, judged against the canon's decisions. The
-task keeps its guard (a tracked Cargo.lock), its skip message and the
-call; everything after the guard is here.
+The Rust lock's advisories, judged against the canon's decisions. No
+Cargo.lock tracked is the skip.
 
 audit:*, not lint:*: a new advisory fails unrelated work, which is a
 property of the feed, not the diff.
@@ -27,7 +26,8 @@ a red job's verdict (250 of 304 lines, measured).
 ONE SCAN PER WORKSPACE (#2009), lint:deny's loop: each root from
 belt/rust_workspaces.py (#2004), against the deny.toml beside its
 manifest, passed by path before `check`. Every root is scanned past a
-red one, and the task is red when any was.
+red one, a refusal written where it is met, and the task is red when
+any was.
 
 The subject is the root's lock, `Cargo.lock` for the top and
 `<dir>/Cargo.lock` for another: what the scan covers. It is a label;
@@ -47,8 +47,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, rust_workspaces, stele_findings, tracked
-from belt.deny_lint import DENY, NO_CARGO, NO_POLICY, policy
+from belt import findings, rust_workspaces, selections, stele_findings, tracked
+from belt.deny_lint import DENY, NO_CARGO, NO_POLICY, policy, walked
+from belt.skipped import skipped
 from belt.tree import ROOT
 
 SCAN = ("--format", "json", "check", "advisories")
@@ -73,13 +74,15 @@ def audit_root(manifest: str, vex: Path, scan: Path) -> bool:
 
     Returns:
         True when stele judged the root clean; False when it did not, or
-        the root could not be scanned.
+        cargo could not fetch the root, its words above.
+
+    Raises:
+        findings.RefusedError: the root has no policy.
 
     """
     directory, config = policy(manifest)
     if not tracked.has(config):
-        findings.finding(directory, NO_POLICY)
-        return False
+        raise findings.RefusedError(NO_POLICY, subject=directory)
     on = ("--manifest-path", manifest)
     fetched = subprocess.run(["cargo", "fetch", "--locked", "--quiet", *on]).returncode
     if fetched != 0:
@@ -111,34 +114,37 @@ def main(argv: list[str]) -> int:
     """Scan every workspace of the tree, past a red one.
 
     Returns:
-        0 when every root is judged clean, 1 when any is red.
+        0 when every root is judged clean or no Cargo.lock is tracked, 1
+        when any root is red.
+
+    Raises:
+        ExceptionGroup: cargo, stele or a manifest is missing, one
+            `findings.RefusedError` for each.
 
     """
     argparse.ArgumentParser(
         prog="belt deny-audit",
         description="Judge each Rust workspace's advisories against the canon's VEX",
     ).parse_args(argv)
+    if not selections.selected("cargo-locks"):
+        return skipped("no Cargo.lock tracked")
     # The scan needs cargo and stele, and neither needs the other, so
-    # each one missing is said before the scan is refused (#2500); only
-    # the roots need cargo.
-    no_cargo = shutil.which("cargo") is None
-    if no_cargo:
-        findings.finding("", NO_CARGO)
-    no_stele = shutil.which("stele") is None
-    if no_stele:
-        findings.finding("", "stele missing from the belt")
-    if no_cargo:
-        return 1
-    roots = rust_workspaces.resolved()
+    # each one missing is refused together (#2500); only the roots need
+    # cargo, so they are asked once it is there.
+    missing: list[findings.RefusedError] = []
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        missing.append(findings.RefusedError(NO_CARGO))
+    if shutil.which("stele") is None:
+        missing.append(findings.RefusedError("stele missing from the belt"))
+    roots = None if cargo is None else rust_workspaces.resolved()
     if roots == []:
-        findings.finding("", NO_MANIFEST)
-    if no_stele or not roots:
+        missing.append(findings.RefusedError(NO_MANIFEST))
+    if missing:
+        raise ExceptionGroup("audit:deny cannot scan", missing)
+    if roots is None:
         return 1
     vex = vex_dir()
-    status = 0
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(scratch) / "scan.json"  # pragma: no mutate -- only stele reads it
-        for root in roots:
-            if not audit_root(root, vex, scan):
-                status = 1
-    return status
+        return walked(roots, lambda root: audit_root(root, vex, scan))
