@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 import pytest
 
 from belt.release import publish_npm
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -74,7 +73,7 @@ DEBUG_LOG = f"""0 verbose cli /usr/bin/node /usr/bin/npm
 """
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -142,7 +141,7 @@ class NpmCall(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NpmCall:
     """Lay out the publish job's stub npm and dist/, and enter it.
 
@@ -231,8 +230,7 @@ def test_npm_below_the_required_version(
         " 11.5.1+"
         " — bump the pin in this repository's mise config\n"
     )
-    want: list[str] = ["--version"]
-    assert want == run.npm
+    assert run.npm == ["--version"]
 
 
 def test_the_required_version_itself_is_enough(
@@ -289,8 +287,7 @@ def test_half_an_oidc_endpoint_is_none(
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert "the OIDC token endpoint is absent" in run.stderr
-    want: list[str] = ["--version"]
-    assert want == run.npm
+    assert run.npm == ["--version"]
 
 
 @pytest.mark.parametrize(("tarballs", "count"), [((), 0), (("a.tgz", "b.tgz"), 2)])
@@ -308,8 +305,7 @@ def test_not_exactly_one_tarball(
     assert run.stderr.endswith(
         f"::error::publish-npm: expected exactly one tarball, found {count}\n"
     ), run.stderr
-    published: list[str] = [c for c in run.npm if c.startswith("publish")]
-    assert not published
+    assert not [c for c in run.npm if c.startswith("publish")]
 
 
 def test_a_hidden_tarball_is_not_a_tarball(
@@ -335,8 +331,7 @@ def test_the_package_already_on_the_registry_converges(
         "trusted publishing: npm 11.17.0, OIDC endpoint present\n"
         f"::notice::{PACKAGE} already on the registry; publish is complete\n"
     ) == run.stdout
-    want: list[str] = ["--version", f"view {PACKAGE} version"]
-    assert want == run.npm
+    assert ["--version", f"view {PACKAGE} version"] == run.npm
 
 
 def test_the_line_before_npm_runs_is_flushed(
@@ -428,8 +423,7 @@ def test_no_debug_log_is_said(capfd: pytest.CaptureFixture[str], npm: NpmCall) -
 def test_only_the_last_300_lines_survive() -> None:
     """The tail, as the step's `tail -300`."""
     log = "\n".join(f"{i} verb line" for i in range(400))
-    want: list[str] = [f"{i} verb line" for i in range(100, 400)]
-    assert want == publish_npm.masked(log)
+    assert [f"{i} verb line" for i in range(100, 400)] == publish_npm.masked(log)
 
 
 # The command's one argument.

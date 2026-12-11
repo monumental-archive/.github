@@ -366,7 +366,7 @@ jobs:
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Materialise build artifacts into the context (prepare)

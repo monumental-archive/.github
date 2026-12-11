@@ -34,11 +34,10 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import posixpath
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.release.pgrx import previous_release as previous
-from belt.testing.typed_hypothesis import given
 
 # A small pool, so graphs and listings meet: 1.0.10 beside 1.0.2 is the
 # order a string sort gets wrong.

@@ -17,14 +17,16 @@ PATH that record what they were given.
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt.testing.typed_pytest import fixture
-from tests import support
+import pytest
 
-HERE = support.RELEASE
-CANON = HERE.parent
-PGRX = (CANON / "release" / "pgrx").resolve()
-WRITERS = (CANON / "mise").resolve()
+from belt.tree import MISE, RELEASE, ROOT
+
+if TYPE_CHECKING:
+    from tests import support
+
+PGRX = RELEASE / "pgrx"
 
 # A stub that appends its argv, one argument per line and a blank line
 # after, to $STUB_LOG, reads and drops its stdin, and exits 0.
@@ -32,16 +34,6 @@ RECORDER = """#!/usr/bin/env bash
 { printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
 cat > /dev/null || true
 """
-
-
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings, in order.
-
-    """
-    return list(items)
 
 
 class Script:
@@ -98,7 +90,7 @@ class Script:
         return [block.split("\n") for block in text.split("\n\n") if block.strip()]
 
 
-@fixture
+@pytest.fixture
 def script_state(tmp_path: Path, env: support.Env) -> Script:
     """Give each row its own Script.
 
@@ -123,7 +115,7 @@ class TagVersion(Script):
             (self.work / "Cargo.toml").write_text(workspace)
 
 
-@fixture
+@pytest.fixture
 def tag_version(tmp_path: Path, env: support.Env) -> TagVersion:
     """Give each row its own TagVersion.
 
@@ -195,7 +187,7 @@ class Containers(Script):
         return self.run_script(
             PGRX / "upgrade-previous.sh",
             ORG_PYTHON=self.fetcher(prev),
-            ORG_CANON_DIR=str(support.CANON),
+            ORG_CANON_DIR=str(ROOT),
             GITHUB_REPOSITORY="o/r",
             UNTRUSTED_VERSION="1.1.0",
             UNTRUSTED_CRATE_DIR="crates/edtf-pg",
@@ -205,7 +197,7 @@ class Containers(Script):
         )
 
 
-@fixture
+@pytest.fixture
 def containers(tmp_path: Path, env: support.Env) -> Containers:
     """Give each row its own Containers.
 
@@ -219,9 +211,9 @@ def containers(tmp_path: Path, env: support.Env) -> Containers:
 def mounts(argv: list[str]) -> None:
     """Hold one docker run to the canon's mounts and the writer's name."""
     assert f"{PGRX}:/pgrx:ro" in argv
-    assert f"{WRITERS}/findings.sh:/opt/org/findings.sh:ro" in argv
-    assert f"{WRITERS}/workflow-command.sh:/opt/org/workflow-command.sh:ro" in argv
-    assert f"{WRITERS}/tracked.sh:/opt/org/tracked.sh:ro" in argv
+    assert f"{MISE}/findings.sh:/opt/org/findings.sh:ro" in argv
+    assert f"{MISE}/workflow-command.sh:/opt/org/workflow-command.sh:ro" in argv
+    assert f"{MISE}/tracked.sh:/opt/org/tracked.sh:ro" in argv
     assert "ORG_FINDINGS_WRITER=/opt/org/findings.sh" in argv
 
 
@@ -270,13 +262,16 @@ def test_the_build_mounts_the_canon_and_the_writer(
     done = build(containers, env)
     assert done.returncode == 0, done.stderr
     (argv,) = containers.calls()
-    assert argv[:3] == strings("docker", "run", "--rm")
+    assert argv[:3] == ["docker", "run", "--rm"]
     mounts(argv)
     assert f"{AUDITABLE}:/usr/local/bin/cargo-auditable:ro" in argv
     assert "VERSION=1.2.3" in argv
-    assert argv[-4:] == strings(
-        "postgres:17@sha256:planted", "bash", "/pgrx/build-root.sh", "/pgrx/build.sh"
-    )
+    assert argv[-4:] == [
+        "postgres:17@sha256:planted",
+        "bash",
+        "/pgrx/build-root.sh",
+        "/pgrx/build.sh",
+    ]
 
 
 def test_no_installed_cargo_auditable_runs_no_container(
@@ -287,8 +282,7 @@ def test_no_installed_cargo_auditable_runs_no_container(
     done = build(containers, env)
     assert (done.returncode, done.stdout) == (1, "")
     assert done.stderr == "mise ERROR cargo-auditable is not a mise bin\n"
-    none: list[list[str]] = []
-    assert containers.calls() == none
+    assert containers.calls() == []
 
 
 def test_the_upgrade_runs_and_says_so(containers: Containers) -> None:
@@ -299,7 +293,7 @@ def test_the_upgrade_runs_and_says_so(containers: Containers) -> None:
     mounts(argv)
     assert "NAME=edtf_pg" in argv
     assert "PREV=1.0.0" in argv
-    assert argv[-3:] == strings("postgres:16@sha256:smoke", "bash", "/pgrx/upgrade.sh")
+    assert argv[-3:] == ["postgres:16@sha256:smoke", "bash", "/pgrx/upgrade.sh"]
     assert done.stdout == "::notice::pg16/amd64: 1.0.0 -> 1.1.0 upgrade executed\n"
 
 
@@ -307,5 +301,4 @@ def test_no_previous_release_skips_clean(containers: Containers) -> None:
     """No version fetched: no container, nothing printed, exit 0."""
     done = containers.upgrade("")
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
-    none: list[list[str]] = []
-    assert containers.calls() == none
+    assert containers.calls() == []

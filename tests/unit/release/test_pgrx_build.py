@@ -14,6 +14,9 @@ shared library built here, so they need `cc`, `readelf`, `objcopy` and
 `strip` (GNU, ELF). Where those are absent (a Mac) the rows are skipped
 by name; on the gate's runner a missing tool is a failure, never a skip
 that reads like a pass (#364).
+
+The law that no tracked script finds a predecessor as "latest" reads
+the canon's tree, and is tests/repo/release/test_pgrx_build.py's.
 """
 
 import json
@@ -29,18 +32,17 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from belt.release.pgrx import previous_release
-from belt.testing.typed_pytest import fixture
+from belt.tree import RELEASE
 from tests import support
 
-CANON = support.CANON
-PGRX = CANON / "release" / "pgrx"
+PGRX = RELEASE / "pgrx"
 BASH = support.tool("bash")
 ON_RUNNER = os.environ.get("GITHUB_ACTIONS") == "true"
 # What a helper's call answered: its status, stdout and stderr.
 type Done = tuple[int, str, str]
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -54,16 +56,6 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_outside_mise")
-
-
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings, in order.
-
-    """
-    return list(items)
 
 
 def run(
@@ -152,7 +144,7 @@ class FloorBlock:
         )
 
 
-@fixture
+@pytest.fixture
 def floor_block(tmp_path: Path, env: support.Env) -> FloorBlock:
     """Give each row its own FloorBlock.
 
@@ -217,9 +209,7 @@ def test_no_script_for_the_version_is_not_an_error(floor_block: FloorBlock) -> N
         script.unlink()
     result = floor_block.floor()
     assert result.returncode == 0, result.stderr
-    none: list[Path] = []
-    left: list[Path] = list(floor_block.extdir.glob("*.sql"))
-    assert none == left
+    assert list(floor_block.extdir.glob("*.sql")) == []
 
 
 # --------------------------------------------------------------------
@@ -279,7 +269,7 @@ esac
 """
 
 JQ = support.optional_tool("jq")
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
 DEMO_CELL = "demo_ext-1.1.0-pg18-linux-arm64.tar.gz"
 
 
@@ -365,7 +355,7 @@ class PreviousRelease:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
 
-@fixture
+@pytest.fixture
 def previous_release_state(tmp_path: Path, env: support.Env) -> PreviousRelease:
     """Give each row its own PreviousRelease.
 
@@ -530,7 +520,7 @@ class PreviousTarball(PreviousRelease):
         return tarball
 
 
-@fixture
+@pytest.fixture
 def previous_tarball(tmp_path: Path, env: support.Env) -> PreviousTarball:
     """Give each row its own PreviousTarball.
 
@@ -640,7 +630,7 @@ class OnePredecessor(PreviousRelease):
         self.graph(*names, *extra)
 
 
-@fixture
+@pytest.fixture
 def one_predecessor(tmp_path: Path, env: support.Env) -> OnePredecessor:
     """Give each row its own OnePredecessor.
 
@@ -751,7 +741,7 @@ class OlderLine(PreviousRelease):
         self.graph("demo_ext--1.2.3--1.2.4.sql", "demo_ext--1.2.4--1.3.0.sql")
 
 
-@fixture
+@pytest.fixture
 def older_line(tmp_path: Path, env: support.Env) -> OlderLine:
     """Give each row its own OlderLine.
 
@@ -796,34 +786,6 @@ def test_the_guard_owes_no_downgrade_path(
     out = capfd.readouterr().out
     assert status == 0, out
     assert out == "::notice::upgrade path 1.2.4 -> 1.2.5 present\n"
-
-
-# No tracked file under release/ finds a predecessor as "latest" (#1592).
-#
-# `gh release view` with no tag answers GitHub's latest release, which
-# is the forge's opinion of newest and not what an installation can be
-# sitting on. The predecessor is previous_release.py's to answer.
-NOT_A_PREDECESSOR = ("belt/release/repro_resolve.py",)
-UNTAGGED = re.compile(r"""\brelease["',\s]*view["',]*\s+["']?--""")
-
-
-def test_no_untagged_release_view() -> None:
-    """Every `gh release view` in release/ names the release it reads."""
-    root = CANON
-    tracked = support.tracked(root, "release")
-    found = []
-    for path in tracked:
-        name = Path(path).name
-        if "/testdata/" in path or name.startswith(("test_", "prop_")):
-            continue
-        if path in NOT_A_PREDECESSOR:
-            continue
-        text = (root / path).read_text(errors="replace")
-        found += [
-            f"{path}:{text.count(chr(10), 0, hit.start()) + 1}"
-            for hit in UNTAGGED.finditer(text)
-        ]
-    assert strings() == found
 
 
 # --------------------------------------------------------------------
@@ -893,7 +855,7 @@ class ContainerScripts:
         return self.calls.read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def container_scripts(tmp_path: Path, env: support.Env) -> ContainerScripts:
     """Give each row its own ContainerScripts.
 
@@ -910,17 +872,14 @@ def test_smoke_without_a_script_creates_the_extension_only(
     """Package in, CREATE EXTENSION as postgres, nothing else."""
     result = container_scripts.script("smoke.sh")
     assert result.returncode == 0, result.stderr
-    assert (
-        strings(
-            ("cp -a /pkgroot/usr/lib/postgresql/18/lib/. /usr/lib/postgresql/18/lib/"),
-            (
-                "cp -a /pkgroot/usr/share/postgresql/18/extension/."
-                " /usr/share/postgresql/18/extension/"
-            ),
-            "su postgres -s /bin/bash /pgrx/smoke-cluster.sh",
-        )
-        == container_scripts.logged()
-    )
+    assert container_scripts.logged() == [
+        "cp -a /pkgroot/usr/lib/postgresql/18/lib/. /usr/lib/postgresql/18/lib/",
+        (
+            "cp -a /pkgroot/usr/share/postgresql/18/extension/."
+            " /usr/share/postgresql/18/extension/"
+        ),
+        "su postgres -s /bin/bash /pgrx/smoke-cluster.sh",
+    ]
 
 
 def test_smoke_refuses_a_script_that_is_not_executable(
@@ -953,17 +912,14 @@ def test_upgrade_creates_at_prev_then_updates_over_the_new_package(
     assert result.returncode == 0, result.stderr
     lib = "/usr/lib/postgresql/18/lib"
     ext = "/usr/share/postgresql/18/extension"
-    assert (
-        strings(
-            f"cp -a /prev{lib}/. {lib}/",
-            f"cp -a /prev{ext}/. {ext}/",
-            "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh create",
-            f"cp -a /new{lib}/. {lib}/",
-            f"cp -a /new{ext}/. {ext}/",
-            "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh update",
-        )
-        == container_scripts.logged()
-    )
+    assert [
+        f"cp -a /prev{lib}/. {lib}/",
+        f"cp -a /prev{ext}/. {ext}/",
+        "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh create",
+        f"cp -a /new{lib}/. {lib}/",
+        f"cp -a /new{ext}/. {ext}/",
+        "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh update",
+    ] == container_scripts.logged()
 
 
 def test_update_reads_the_new_version_back(container_scripts: ContainerScripts) -> None:
@@ -971,16 +927,10 @@ def test_update_reads_the_new_version_back(container_scripts: ContainerScripts) 
     result = container_scripts.script("upgrade-cluster.sh", "update")
     assert result.returncode == 0, result.stderr
     assert result.stdout == "upgraded 1.1.0 -> 1.2.0\n"
-    assert (
-        strings(
-            "psql -c ALTER EXTENSION demo_ext UPDATE TO '1.2.0';",
-            (
-                "psql -tA -c SELECT extversion FROM pg_extension"
-                " WHERE extname = 'demo_ext';"
-            ),
-        )
-        == container_scripts.logged()
-    )
+    assert container_scripts.logged() == [
+        "psql -c ALTER EXTENSION demo_ext UPDATE TO '1.2.0';",
+        "psql -tA -c SELECT extversion FROM pg_extension WHERE extname = 'demo_ext';",
+    ]
 
 
 def test_update_refuses_any_other_version(container_scripts: ContainerScripts) -> None:
@@ -1022,8 +972,7 @@ def elf_tools_present() -> bool:
 
     """
     if MISSING and ON_RUNNER:
-        msg = f"the gate's runner lacks {', '.join(MISSING)}"
-        raise AssertionError(msg)
+        raise AssertionError(f"the gate's runner lacks {', '.join(MISSING)}")
     if MISSING:
         return False
     probe = subprocess.run(["readelf", "--version"], capture_output=True)
@@ -1146,7 +1095,7 @@ class DebugSplit:
         )
 
 
-@fixture
+@pytest.fixture
 def debug_split(tmp_path: Path, env: support.Env) -> DebugSplit:
     """Give each row its own DebugSplit.
 
@@ -1256,7 +1205,7 @@ class GlibcFloor:
         )
 
 
-@fixture
+@pytest.fixture
 def glibc_floor(tmp_path: Path, env: support.Env) -> GlibcFloor:
     """Give each row its own GlibcFloor.
 

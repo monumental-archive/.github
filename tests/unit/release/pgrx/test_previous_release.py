@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 
 from belt.release.pgrx import previous_release as previous
-from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,8 +42,6 @@ REPO = "acme/demo"
 CRATE = "crates/demo-ext"
 CELL = "demo_ext-1.1.0-pg18-linux-amd64.tar.gz"
 LISTING = f"v1.1.0\t{CELL}\nv1.1.0\tchecksums.txt\n"
-# argparse ends a command line it refuses with 2.
-USAGE = 2
 API_CALL = f"api repos/{REPO}/releases --paginate --jq {previous.LISTING_JQ}"
 # 23:30 UTC on New Year's Day is already 2 January at UTC+14.
 LATE = dt.datetime(2026, 1, 1, 23, 30, tzinfo=dt.UTC)
@@ -111,7 +109,7 @@ class Forge:
         return self.log.read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Forge:
     """Give each row its own Forge.
 
@@ -400,7 +398,7 @@ def test_every_flag_of_a_mode_is_required(
     at = flags.index(flag)
     with pytest.raises(SystemExit) as ended:
         previous.main([mode, *flags[:at], *flags[at + 2 :]])
-    assert ended.value.code == USAGE
+    assert ended.value.code == support.USAGE
     last = capfd.readouterr().err.splitlines()[-1]
     assert last == (
         f"belt previous-release {mode}: error:"
@@ -412,7 +410,7 @@ def test_a_mode_is_required(capfd: pytest.CaptureFixture[str]) -> None:
     """No mode is a usage error, by the command's name."""
     with pytest.raises(SystemExit) as ended:
         previous.main([])
-    assert ended.value.code == USAGE
+    assert ended.value.code == support.USAGE
     last = capfd.readouterr().err.splitlines()[-1]
     assert last == (
         "belt previous-release: error: the following arguments are required: mode"

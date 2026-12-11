@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import workflow_yaml
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -197,8 +196,7 @@ def first(docs: dict[str, Doc], family: str, action: str) -> Step:
 # Each family is laid out by the artifact, never by the match count.
 def test_the_canon_lays_every_family_out_by_name() -> None:
     """Every named upload is staged and every named download merged."""
-    none: list[str] = []
-    assert none == findings(canon())
+    assert findings(canon()) == []
 
 
 @pytest.mark.parametrize("family", NAMED)
@@ -259,7 +257,7 @@ class Staged:
         self.tmp = tmp_path
 
 
-@fixture
+@pytest.fixture
 def staged(tmp_path: Path) -> Staged:
     """Give each row its own Staged.
 
@@ -300,9 +298,8 @@ def test_each_stage_holds_the_artifacts_own_directory(
         artifact = f"{family}7"
         source, inside = plant(base, directory=family == "coverage-run-")
         stage(step, source, staging, artifact, env=env)
-        want: list[str] = [artifact]
         names = [p.name for p in staging.iterdir()]
-        assert want == names
+        assert [artifact] == names
         found = sorted(
             str(p.relative_to(staging / artifact))
             for p in (staging / artifact).rglob("*")

@@ -1,5 +1,8 @@
 """Run `belt derive-release`, publish.yml's facts and VEX steps (#2191).
 
+The row that reads the steps' `run:` from the workflow is
+tests/repo/release/test_derive_release.py's.
+
 WHAT RUNS. The helper's `main`, called in this process from a scratch
 workspace with the step's inputs in its environment, with a stub
 `stele` first on PATH that records its argv, one
@@ -15,22 +18,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import workflow_yaml
 from belt.release import derive_release
-from belt.testing.typed_pytest import fixture
 from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CANON = support.CANON
-WORKFLOW = CANON / ".github" / "workflows" / "publish.yml"
-
 # A failing stele's status, passed on as the step's.
 STELE_FAILED = 3
-# argparse's status for a usage error.
-USAGE_ERROR = 2
 
 STELE_STUB = """#!/usr/bin/env bash
 { printf '%s\\n' "$@"; echo; } >> "${STUB_LOG}"
@@ -97,7 +93,7 @@ class Stele:
         return [c.split("\n") for c in text.split("\n\n") if c]
 
 
-@fixture
+@pytest.fixture
 def stele(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stele:
     """Put the stub stele first on PATH and work in a scratch directory.
 
@@ -129,22 +125,6 @@ def facts(world: Stele) -> int:
 
     """
     return world.derive("facts", {**FACTS_ENV, "GITHUB_OUTPUT": str(world.output)})
-
-
-@pytest.mark.parametrize(
-    ("job", "mode"), [("facts", "facts"), ("sbom", "vex")], ids=["facts", "vex"]
-)
-def test_the_shipped_step_calls_the_helper(job: str, mode: str) -> None:
-    """Each step's run: is the helper call alone, under the belt's Python."""
-    document = workflow_yaml.document(WORKFLOW)
-    runs = [
-        s.get("run")
-        for s in workflow_yaml.steps(workflow_yaml.jobs(document)[job])
-        if "derive-release" in str(s.get("run"))
-    ]
-    assert runs == [
-        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" derive-release {mode}'
-    ]
 
 
 def test_the_facts_are_derived_and_split(
@@ -237,7 +217,7 @@ def test_an_unknown_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> 
     """A mode other than facts or vex: argparse's usage error."""
     with pytest.raises(SystemExit) as stopped:
         derive_release.main(["sbom"])
-    assert stopped.value.code == USAGE_ERROR
+    assert stopped.value.code == support.USAGE
     assert capfd.readouterr().err == (
         "usage: belt derive-release [-h] {facts,vex}\n"
         "belt derive-release: error: argument mode: invalid choice: 'sbom'"

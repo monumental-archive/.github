@@ -7,8 +7,8 @@ the push for real: a release commit the plan accepts, a stand-in
 signer, and an `origin` whose pre-receive hook answers the way GitHub
 answered edtf's v1.3.5 push (#1322). The mint guard's rows read edtf's
 captures: its release listing and its extension's `sql/` directory at a
-tag (testdata/edtf-*), through belt/release/pgrx/previous_release.py
-(#1592). Each row runs `main` in process.
+tag (tests/release/testdata/edtf-*), through
+belt/release/pgrx/previous_release.py (#1592). Each row runs `main` in process.
 """
 
 from __future__ import annotations
@@ -18,22 +18,17 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, launcher
 from belt.release import tag_release
 from belt.release.notes import GROUPS, ORDER
-from belt.testing.typed_pytest import fixture
 from tests import support
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 COMMAND = "tag-release"
 STELE_SUMMARY_END = "files=\n"
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
 STELE = support.optional_tool("stele")
 JQ = support.optional_tool("jq")
 
@@ -223,7 +218,7 @@ class Mint:
         return self.git(where, "tag", "--list", "v1.1.0")
 
 
-@fixture
+@pytest.fixture
 def mint(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -525,7 +520,7 @@ class UpgradePath:
         return status, out, err, self.mint.git(self.mint.remote, "tag", "--list")
 
 
-@fixture
+@pytest.fixture
 def upgrade_path(mint: Mint, monkeypatch: pytest.MonkeyPatch) -> UpgradePath:
     """Give each row its own UpgradePath.
 
@@ -631,8 +626,7 @@ def test_a_git_read_that_fails_stops_the_step(
 
 def test_version_order_is_numeric() -> None:
     """`sort -V`'s order for release tags: 1.10.0 above 1.9.0."""
-    order: Callable[[str], tuple[int, ...]] = tag_release.version_key
-    assert sorted(["v1.10.0", "v1.9.0", "v1.1.0"], key=order) == [
+    assert sorted(["v1.10.0", "v1.9.0", "v1.1.0"], key=tag_release.version_key) == [
         "v1.1.0",
         "v1.9.0",
         "v1.10.0",

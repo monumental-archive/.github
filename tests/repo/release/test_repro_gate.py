@@ -151,7 +151,7 @@ def test_the_call_is_the_pre_release_form(env: support.Env) -> None:
         "rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate=CRATES, env=env
     )
     assert run.returncode == 0, run.stderr
-    want: list[str] = [
+    assert run.argv == [
         "verify",
         "repro",
         "--repo",
@@ -168,7 +168,6 @@ def test_the_call_is_the_pre_release_form(env: support.Env) -> None:
         "--rebuild",
         "rust-crate=rebuild-rust-crate",
     ]
-    assert want == run.argv
 
 
 def test_a_failing_verdict_fails_the_step(env: support.Env) -> None:
@@ -203,11 +202,10 @@ def test_a_digest_directory_is_passed_as_it_is(env: support.Env) -> None:
         REBUILD_oci_image_crate="oci-b",
         env=env,
     )
-    want: list[str] = [
+    assert run.inputs() == [
         "--first oci-image-crate=oci-a",
         "--rebuild oci-image-crate=oci-b",
     ]
-    assert want == run.inputs()
     assert not run.files
 
 
@@ -221,11 +219,10 @@ def test_only_the_declared_classes_reach_the_call(env: support.Env) -> None:
         REBUILD_rust_crate=CRATES,
         env=env,
     )
-    want: list[str] = [
+    assert run.inputs() == [
         "--first wasm-npm=first-wasm-npm",
         "--rebuild wasm-npm=rebuild-wasm-npm",
     ]
-    assert want == run.inputs()
 
 
 def test_an_empty_side_is_not_named(env: support.Env) -> None:
@@ -233,8 +230,7 @@ def test_an_empty_side_is_not_named(env: support.Env) -> None:
     run = run_step(
         "rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate="", env=env
     )
-    want: list[str] = ["--first rust-crate=first-rust-crate"]
-    assert want == run.inputs()
+    assert run.inputs() == ["--first rust-crate=first-rust-crate"]
 
 
 def test_every_class_in_the_expanded_list_is_wired(env: support.Env) -> None:
@@ -253,7 +249,7 @@ def test_every_class_in_the_expanded_list_is_wired(env: support.Env) -> None:
         "REBUILD_pgrx_extension_image": "pgrx-b",
     }
     run = run_step(classes, dry_run=False, **outputs, env=env)
-    want: list[str] = [
+    assert run.inputs() == [
         "--first rust-binary=first-rust-binary",
         "--rebuild rust-binary=rebuild-rust-binary",
         "--first oci-image-crate=oci-a",
@@ -265,7 +261,6 @@ def test_every_class_in_the_expanded_list_is_wired(env: support.Env) -> None:
         "--first pgrx-extension-image=pgrx-a",
         "--rebuild pgrx-extension-image=pgrx-b",
     ]
-    assert want == run.inputs()
 
 
 # A dry run pushed no image.
@@ -281,18 +276,17 @@ def test_a_rehearsal_names_no_digest_directory(env: support.Env) -> None:
         env=env,
     )
     assert "--rehearsal=true" in run.argv
-    want: list[str] = [
+    assert run.inputs() == [
         "--first rust-crate=first-rust-crate",
         "--rebuild rust-crate=rebuild-rust-crate",
     ]
-    assert want == run.inputs()
 
 
 def test_a_rehearsal_of_images_alone_still_calls_stele(env: support.Env) -> None:
     """No inputs at all: the call is made, and stele refuses it."""
     run = run_step("oci-image", dry_run=True, env=env)
     assert run.returncode == 0, run.stderr
-    assert list[str]() == run.inputs()
+    assert run.inputs() == []
     assert "--rehearsal=true" in run.argv
 
 

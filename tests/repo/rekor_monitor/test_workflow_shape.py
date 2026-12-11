@@ -22,7 +22,6 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 WORKFLOW = support.CANON / ".github" / "workflows" / "rekor-monitor.yml"
@@ -329,7 +328,7 @@ class Shape:
         self.text = WORKFLOW.read_text()
 
 
-@fixture
+@pytest.fixture
 def shape() -> Shape:
     """Give each row its own Shape.
 
@@ -346,12 +345,11 @@ def test_the_workflow_holds(shape: Shape) -> None:
     The gaining job's `always()` is #1149's: a leg ended by its timeout is
     cancelled, which `failure()` does not match, and nothing was filed.
     """
-    assert problems(shape.text) == list[str]()
+    assert problems(shape.text) == []
 
 
 @pytest.mark.parametrize(("old", "new", "message"), ROWS)
 def test_rows(shape: Shape, old: str, new: str, message: str) -> None:
     """Each planted change is named by its own message, and only it."""
     assert shape.text.count(old) == 1
-    named: list[str] = [message]
-    assert problems(shape.text.replace(old, new)) == named
+    assert problems(shape.text.replace(old, new)) == [message]
