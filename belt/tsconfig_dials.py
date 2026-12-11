@@ -205,9 +205,10 @@ def main(argv: list[str]) -> int:
     Each config is judged whatever the last one found: its refusals are
     written as they are found, and the run goes on (#2706).
 
+    No tsc is `tsconfig.require`'s refusal, before any config is read.
+
     Returns:
-        0 when every config is at the level, or none is tracked; 1 when
-        tsc is missing.
+        0 when every config is at the level, or none is tracked.
 
     Raises:
         findings.RefusedError: any config refused or below the level,
@@ -222,16 +223,11 @@ def main(argv: list[str]) -> int:
     configs = tsconfig.projects()
     if not configs:
         return skipped("no tsconfig.json tracked")
-    if not tsconfig.installed():
-        return 1
+    tsconfig.require()
     below: list[str] = []
     for cfg in configs:
-        document = tsconfig.resolve(cfg)
-        if document is None:
-            below.append(cfg)
-            continue
         try:
-            check(MISE / "tsc-flags.txt", cfg, document)
+            check(MISE / "tsc-flags.txt", cfg, tsconfig.resolve(cfg))
         except* findings.RefusedError as group:
             for refusal in launcher.leaves(group):
                 refusal.write()

@@ -66,7 +66,7 @@ def test_flags_read_back(data: st.DataObject, level: dict[str, bool]) -> None:
         path.write_text(data.draw(flags_file(level)))
         required, unreadable = td.dials(path)
     assert required == level
-    assert unreadable == list[str]()
+    assert unreadable == []
 
 
 # A stated level passes; a weaker one is named.
@@ -77,7 +77,7 @@ def test_stated_level_in_any_order_passes(
     """Key order and other keys change nothing."""
     pairs: list[tuple[str, object]] = [*level.items(), *other.items()]
     items = data.draw(st.permutations(pairs))
-    assert td.judge(dict(items), level) == list[str]()
+    assert td.judge(dict(items), level) == []
 
 
 @given(st.data(), LEVEL, st.sampled_from(["drop", "flip"]))
@@ -122,12 +122,11 @@ RESOLVED: st.SearchStrategy[object] = st.one_of(
     st.fixed_dictionaries({"compilerOptions": JSON}),
     st.fixed_dictionaries({"compilerOptions": OPTIONS}),
 )
-NO_CONFIG: list[object] = []
 
 
 # Any resolved config is judged, never a traceback.
 @given(RESOLVED)
-@example(NO_CONFIG)
+@example([])
 def test_check_answers_any_config(resolved: object) -> None:
     """0, or 1 with the reason on stderr."""
     with tempfile.TemporaryDirectory() as scratch:

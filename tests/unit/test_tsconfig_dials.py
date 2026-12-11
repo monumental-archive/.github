@@ -39,8 +39,6 @@ UNCOMPARABLE = (
     " rather than letting the dial go unenforced"
 )
 REQUIRED, UNREADABLE = tsconfig_dials.dials(FLAGS_FILE)
-# What a row expects when nothing is unreadable or nothing is found.
-NONE: list[str] = []
 
 
 def flags(*lines: str) -> Path:
@@ -58,7 +56,7 @@ def flags(*lines: str) -> Path:
 # The file the org actually ships must be comparable as it stands.
 def test_every_flag_is_readable() -> None:
     """A flag this check cannot compare is a dial nobody enforces."""
-    assert UNREADABLE == NONE
+    assert UNREADABLE == []
 
 
 def test_the_level_is_not_empty() -> None:
@@ -105,7 +103,7 @@ def test_the_two_shapes_the_file_uses() -> None:
     required, unreadable = tsconfig_dials.dials(
         flags("--strict", "--allowUnreachableCode false", "--noEmit true"),
     )
-    assert unreadable == NONE
+    assert unreadable == []
     want: dict[str, bool] = {
         "strict": True,
         "allowUnreachableCode": False,
@@ -124,7 +122,7 @@ def test_comments_and_blanks_are_not_dials() -> None:
             "# adjudicated: noImplicitAny — implied by --strict",
         ),
     )
-    assert unreadable == NONE
+    assert unreadable == []
     want: dict[str, bool] = {"strict": True}
     assert required == want
 
@@ -153,7 +151,7 @@ def test_a_config_at_the_level_passes() -> None:
             {"strict": True, "skipLibCheck": False},
             {"strict": True, "skipLibCheck": False},
         )
-        == NONE
+        == []
     )
 
 
@@ -192,7 +190,7 @@ def test_stricter_is_never_inspected() -> None:
             {"strict": True, "noImplicitAny": True, "target": "es2025"},
             {"strict": True},
         )
-        == NONE
+        == []
     )
 
 
@@ -205,9 +203,7 @@ def test_a_non_boolean_value_counts_as_weaker() -> None:
 def test_findings_keep_the_flags_file_order() -> None:
     """The report reads in the order the org states its level."""
     findings = tsconfig_dials.judge({}, {"a": True, "b": True, "c": True})
-    keys: list[str] = [f.split('"')[1] for f in findings]
-    want: list[str] = ["a", "b", "c"]
-    assert keys == want
+    assert [f.split('"')[1] for f in findings] == ["a", "b", "c"]
 
 
 # One resolved config, as tsc printed it, judged.

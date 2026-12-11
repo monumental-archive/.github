@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 TASK = "lint:biome"
 
 Found = list[tuple[int, str]]
-NOTHING: Found = []
 
 
 @pytest.fixture
@@ -58,7 +57,7 @@ def test_all_is_found() -> None:
         "// biome-ignore-all lint/suspicious/noDebugger: x\n"
         "/** biome-ignore-all lint/style/noMagicNumbers: y */\n"
     )
-    want: Found = [(1, "biome-ignore-all"), (2, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all"), (2, "biome-ignore-all")]
     assert want == wide("a.ts", text)
 
 
@@ -69,33 +68,33 @@ def test_start_and_end_are_found() -> None:
         "export const a = 1;\n"
         "// biome-ignore-end lint/suspicious/noConsole: x\n"
     )
-    want: Found = [(1, "biome-ignore-start"), (3, "biome-ignore-end")]
+    want = [(1, "biome-ignore-start"), (3, "biome-ignore-end")]
     assert want == wide("a.js", text)
 
 
 def test_a_block_comments_later_line_is_found() -> None:
     """The form past a JSDoc `*` on a later line, which biome honours."""
     text = "const a = 1;\n/*\n * biome-ignore-all lint/x/y: z\n */\n"
-    want: Found = [(3, "biome-ignore-all")]
+    want = [(3, "biome-ignore-all")]
     assert want == wide("a.tsx", text)
 
 
 def test_the_one_line_form_passes() -> None:
     """The one-line form, which biome reports when it suppresses nothing."""
     text = "// biome-ignore lint/suspicious/noDebugger: x\ndebugger;\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_a_longer_word_is_not_the_form() -> None:
     """`biome-ignore-allx` and `biome-ignore-all-y` are not forms."""
     text = "// biome-ignore-allx\n// biome-ignore-all-y\n// biome-ignore-ends\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_prose_that_mentions_the_form_passes() -> None:
     """Mid-sentence, biome does not read it, and neither does this."""
     text = "// never write biome-ignore-all here\n/* see biome-ignore-start */\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 # In JavaScript and TypeScript, a literal's text is not a comment.
@@ -105,13 +104,13 @@ def test_the_form_in_a_string_passes() -> None:
         'const a = "// biome-ignore-all lint/x/y: z";\n'
         "const b = '\\' /* biome-ignore-start */';\n"
     )
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_the_form_in_a_template_literal_passes() -> None:
     """A template's text, across lines, is not a comment."""
     text = "const a = `\n// biome-ignore-all lint/x/y: z\n`;\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_a_template_expression_holds_code_again() -> None:
@@ -121,7 +120,7 @@ def test_a_template_expression_holds_code_again() -> None:
         "// biome-ignore-end x\n`;\n"
         "// biome-ignore-start x\n"
     )
-    want: Found = [(1, "biome-ignore-all"), (4, "biome-ignore-start")]
+    want = [(1, "biome-ignore-all"), (4, "biome-ignore-start")]
     assert want == wide("a.ts", text)
 
 
@@ -132,20 +131,20 @@ def test_the_form_in_a_regex_passes() -> None:
         "const b = /[/]\\/* biome-ignore-start */u;\n"
         "function f() {\n  return /'/u;\n}\n"
     )
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_division_is_not_a_regex() -> None:
     """After an operand, `/` divides, so a comment after it counts."""
     text = "const a = (4) / 2; // biome-ignore-all x\nconst b = c / d;\n"
-    want: Found = [(1, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all")]
     assert want == wide("a.ts", text)
 
 
 def test_an_unterminated_string_ends_at_its_line() -> None:
     """A stray quote (JSX text, `don't`) cannot hide the next line."""
     text = "const a = <p>don't</p>;\n// biome-ignore-all x\n"
-    want: Found = [(2, "biome-ignore-all")]
+    want = [(2, "biome-ignore-all")]
     assert want == wide("a.tsx", text)
 
 
@@ -292,14 +291,14 @@ def test_css_block_comment_is_found() -> None:
         "/* biome-ignore-all lint/suspicious/noDuplicateProperties: x */\n"
         'a { content: "/* biome-ignore-start */"; }\n'
     )
-    want: Found = [(1, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all")]
     assert want == wide("a.css", text)
 
 
 def test_css_has_no_line_comment() -> None:
     """`//` in CSS is not a comment: the text after it is code."""
     text = "a { background: url(//x); } // biome-ignore-all x\n"
-    assert wide("a.css", text) == NOTHING
+    assert wide("a.css", text) == []
 
 
 def test_jsonc_comments_are_found() -> None:
@@ -308,7 +307,7 @@ def test_jsonc_comments_are_found() -> None:
         "// biome-ignore-all lint/suspicious/noDuplicateObjectKeys: x\n"
         '{"a": "// biome-ignore-start", /* biome-ignore-end x */ "b": 1}\n'
     )
-    want: Found = [(1, "biome-ignore-all"), (2, "biome-ignore-end")]
+    want = [(1, "biome-ignore-all"), (2, "biome-ignore-end")]
     assert want == wide("a.jsonc", text)
     assert want == wide("a.json", text)
 
@@ -320,19 +319,19 @@ def test_graphql_hash_comment_is_found() -> None:
         'query Q { a(s: "# biome-ignore-start") }\n'
         '"""\n# biome-ignore-end\n"""\n'
     )
-    want: Found = [(1, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all")]
     assert want == wide("a.graphql", text)
     assert want == wide("a.gql", text)
 
 
 def test_an_extension_biome_is_not_handed_is_passed_over() -> None:
     """The task hands biome only the extensions it parses."""
-    assert wide("a.md", "// biome-ignore-all x\n") == NOTHING
+    assert wide("a.md", "// biome-ignore-all x\n") == []
 
 
 def test_only_space_and_stars_open_a_line() -> None:
     """A block's later line opens past space and `*`, and nothing else."""
-    assert wide("a.ts", "/*\nX biome-ignore-all\n*/") == NOTHING
+    assert wide("a.ts", "/*\nX biome-ignore-all\n*/") == []
 
 
 # The command: paths on stdin, findings and remedy on stderr.

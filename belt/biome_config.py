@@ -549,11 +549,7 @@ def write_config(args: Args) -> int:
     shown: dict[str, bytes] = {}
     projects = tsconfig.projects()
     if projects:
-        if not tsconfig.installed():
-            return 1
+        tsconfig.require()
         for cfg in projects:
-            document = tsconfig.resolve(cfg)
-            if document is None:
-                return 1
-            shown[cfg] = document
+            shown[cfg] = tsconfig.resolve(cfg)
     return run(args, manifests, shown)

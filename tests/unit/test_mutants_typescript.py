@@ -260,7 +260,7 @@ def test_no_config_skips_clean_by_name(planted_state: Planted) -> None:
     want = [f"{LABEL}: no stryker.config.json tracked, skipped"]
     assert done.stdout.splitlines() == want
     assert not done.stderr
-    assert log == list[str]()
+    assert log == []
     assert planted_state.counts() == "1/1\tskipped\n"
 
 
@@ -270,7 +270,7 @@ def test_an_untracked_config_is_not_adoption(planted_state: Planted) -> None:
     done, log = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
     assert "skipped" in done.stdout
-    assert log == list[str]()
+    assert log == []
 
 
 def test_a_config_in_another_form_is_red_never_skipped(planted_state: Planted) -> None:
@@ -283,7 +283,7 @@ def test_a_config_in_another_form_is_red_never_skipped(planted_state: Planted) -
         "  the leg reads stryker.config.json only; move the config there",
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 def test_a_workstation_is_refused_by_name(planted_state: Planted) -> None:
@@ -300,7 +300,7 @@ def test_a_workstation_is_refused_by_name(planted_state: Planted) -> None:
         ("  so this leg runs on a runner only (repo-mutants.yml), never a workstation"),
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 def test_stryker_missing_is_red_by_name(planted_state: Planted) -> None:
@@ -340,7 +340,7 @@ def test_a_workstation_and_a_dirty_tree_are_both_said(planted_state: Planted) ->
         ("  the leg mutates tracked files in place; it runs on a clean tree only"),
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 def test_another_config_form_and_a_refusal_are_both_said(
@@ -362,7 +362,7 @@ def test_another_config_form_and_a_refusal_are_both_said(
         ("  so this leg runs on a runner only (repo-mutants.yml), never a workstation"),
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 @pytest.mark.parametrize(("shard", "file"), [("1/2", "add"), ("2/2", "sub")])
@@ -402,7 +402,7 @@ def test_an_empty_share_runs_nothing_and_counts_zero(planted_state: Planted) -> 
         f"{LABEL}: shard 2/3: no file to mutate, nothing run",
     ]
     assert done.stdout.splitlines() == want
-    assert log == list[str]()
+    assert log == []
     assert planted_state.counts() == "2/3\t0\t0\t0\t0\tshard\n"
 
 
@@ -434,7 +434,7 @@ def test_a_ranged_entry_is_red_before_the_run(planted_state: Planted) -> None:
         )
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 def test_a_malformed_shard_is_red(planted_state: Planted) -> None:
@@ -444,7 +444,7 @@ def test_a_malformed_shard_is_red(planted_state: Planted) -> None:
     assert done.returncode == 1
     want = [f"{LABEL}: MUTANTS_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)"]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 FILES = (
@@ -854,7 +854,7 @@ def test_each_refused_setting_is_red_by_name(
         (f"{LABEL}: record each equivalent mutant at its site instead: {MARK}"),
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 def test_incremental_is_refused_as_deferred(planted_state: Planted) -> None:
@@ -870,7 +870,7 @@ def test_incremental_is_refused_as_deferred(planted_state: Planted) -> None:
         )
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 def test_a_config_that_is_not_json_is_red(planted_state: Planted) -> None:
@@ -881,7 +881,7 @@ def test_a_config_that_is_not_json_is_red(planted_state: Planted) -> None:
     assert done.stderr.startswith(
         f"{LABEL}: stryker.config.json is not readable JSON: "
     ), done.stderr
-    assert log == list[str]()
+    assert log == []
 
 
 def test_a_config_that_is_not_an_object_is_red(
@@ -1155,7 +1155,7 @@ def test_a_dirty_tree_is_refused_before_the_run(planted_state: Planted) -> None:
         ("  the leg mutates tracked files in place; it runs on a clean tree only"),
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 def test_a_tree_left_changed_is_red(planted_state: Planted) -> None:
@@ -1233,7 +1233,7 @@ def test_a_tracked_report_is_refused(planted_state: Planted) -> None:
         )
     ]
     assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert log == []
 
 
 FILE = 'files["a.ts"]'
