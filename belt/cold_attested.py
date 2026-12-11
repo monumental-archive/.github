@@ -24,11 +24,13 @@ open, and an empty file has no first line.
 - A marker on a step that declares no cache is red.
 
 Usage:
-  belt cold-attested WORKFLOW...
+  belt cold-attested
 
-Each workflow is read as UTF-8, strictly. Exit 0
-with one summary line, 1 with every finding named `<file>:<line>`, 2 on
-a usage or read error. Stdlib only.
+The workflows are the tracked ones (belt/selections.py's `workflows`),
+in git's order; with none, the command says it skipped. Each is read as
+UTF-8, strictly. Exit 0 with one summary line, 1 with every finding
+named `<file>:<line>`, each its own refusal in the order found, 2 on a
+usage or read error, the refusal naming the file. Stdlib only.
 """
 
 from __future__ import annotations
@@ -38,9 +40,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, selections
+from belt.skipped import skipped
 
-EXIT_RED = 1
 EXIT_ERROR = 2
 # awk's [[:space:]] within one line. load_text reads a CRLF or a lone CR
 # as a newline, so a line holds no CR.
@@ -196,44 +198,47 @@ def lines(path: Path) -> list[str]:
     return records
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    workflows: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Check every workflow named.
+    """Check every tracked workflow.
 
     Returns:
-        0 when every cache declaration carries its own marker, EXIT_RED
-        when one does not, EXIT_ERROR on a usage or read error.
+        0 when every cache declaration carries its own marker, or there
+        is no workflow to check; argparse's 2 on a usage error.
+
+    Raises:
+        findings.RefusedError: a workflow that cannot be read (status
+            EXIT_ERROR, naming it).
+        ExceptionGroup: one `findings.RefusedError` per finding, named
+            `<file>:<line>`, in the order found.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt cold-attested", description="Check every workflow named"
+        prog="belt cold-attested", description="Check every tracked workflow"
     )
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
     reader = Reader()
-    for name in args.workflows:
-        path = Path(name)
+    for name in workflows:
         try:
-            records = lines(path)
+            records = lines(Path(name))
         except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"{path}: {err}")
-            return EXIT_ERROR
+            raise findings.RefusedError(
+                str(err), subject=name, status=EXIT_ERROR
+            ) from err
         for number, text in enumerate(records, start=1):
             if number == 1:
                 reader.start()
             reader.line(name, number, text)
     reader.endstep()
-    for where, message in reader.out:
-        findings.finding(where, message)
     if reader.out:
-        return EXIT_RED
+        raise ExceptionGroup(
+            "lint:cold-attested",
+            [
+                findings.RefusedError(message, subject=where)
+                for where, message in reader.out
+            ],
+        )
     print(CLEAN)
     return 0

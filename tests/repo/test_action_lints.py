@@ -8,32 +8,32 @@ GitHub-owned action was reported forbidden (reproduced by the stele#386
 lane). And an action published from `actions/<name>/action.yml` was read
 by none of the three. The three now share belt/selections.py.
 
-Each task's own file, runs in a planted git
-tree with the belt directory as ORG_BELT_DIR, so the selection, the
-identity reader and pinact's config are the real ones. zizmor is
-replaced by a stub that records what it was given: the row is about
-which files reach it, and zizmor's verdict on an action is zizmor's to
-prove. pinact runs for real (`--no-api`, offline).
+The allowlist's rows, and the selection's own, are unit rows
+(tests/unit/test_actions_allowed.py, tests/unit/test_action_lints.py).
 
-Mutation-checked: run against `main`'s mise/config.toml, the first row
-fails with the forbidden-action message naming actions/checkout, and the
-pins, owner and zizmor rows fail because actions/x/action.yml is never
-read, and the gate-install row fails because mise/gate-tools.toml never
-installed pinact or zizmor for it.
+Each task's own file runs here in a planted git tree with the belt
+directory as ORG_BELT_DIR, so the selection and pinact's config are the
+real ones: lint:action-pins, lint:zizmor, lint:shell-embedded,
+lint:workflow-shell and fix:workflow-shell, on an action outside
+`.github/actions/`. zizmor is replaced by a stub that records what it
+was given: the row is about which files reach it, and zizmor's verdict
+on an action is zizmor's to prove. pinact runs for real (`--no-api`,
+offline). And the two allowlist tasks' files each start the one
+command, spelling no pattern of their own.
+
+Mutation-checked: run against `main`'s mise/config.toml, the pins and
+zizmor rows fail because actions/x/action.yml is never read.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
-import json
 import os
-import re
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_tools, selections, zizmor_ignores
-from belt.testing.typed_pytest import fixture
+from belt import launcher, zizmor_ignores
 from tests import support
 
 if TYPE_CHECKING:
@@ -42,29 +42,6 @@ if TYPE_CHECKING:
 BELT = support.MISE
 SHA = "0123456789abcdef0123456789abcdef01234567"
 CHECKOUT = f"actions/checkout@{SHA} # v6.0.0"
-
-
-def task_table(task: str) -> dict[str, object]:
-    """Read a task's table from the belt's config.
-
-    Returns:
-        The task's keys as the config writes them.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    return decoded.as_object(tasks[task], task)
-
-
-def owner() -> str:
-    """Read the canon owner the allow-list names.
-
-    Returns:
-        The owner from security/identity.toml.
-
-    """
-    identity = (BELT.parent / "security" / "identity.toml").read_bytes()
-    return decoded.as_str(decoded.load_toml(identity)["owner"], "owner")
 
 
 def workflow(*uses: str) -> str:
@@ -172,17 +149,8 @@ class Planted:
             text=True,
         )
 
-    def selected(self) -> list[str]:
-        """Read the one selection in the planted tree.
 
-        Returns:
-            The paths `belt selections actions` prints.
-
-        """
-        return selections.selected("actions", root=self.tree)
-
-
-@fixture
+@pytest.fixture
 def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
@@ -193,54 +161,6 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
     return Planted(tmp_path, env=env, task_run=task_run)
 
 
-@pytest.mark.belt_child
-def test_a_top_level_actions_directory_does_not_forbid_github_actions(
-    planted: Planted,
-) -> None:
-    """`actions/*` is a pattern for references, never a path to expand."""
-    planted.plant({
-        "actions/x/action.yml": action(),
-        ".github/workflows/ci.yml": workflow(CHECKOUT),
-    })
-    done = planted.run_task("lint:actions-allowed")
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == "lint:actions-allowed: 1 action reference(s), all permitted\n"
-
-
-@pytest.mark.belt_child
-def test_a_disallowed_owner_in_a_top_level_action_is_red(planted: Planted) -> None:
-    """An action outside .github/actions/ is read, and its owner judged."""
-    ref = f"evil/thing@{SHA} # v1.0.0"
-    planted.plant({
-        "actions/x/action.yml": action(ref),
-        ".github/workflows/ci.yml": workflow(CHECKOUT),
-    })
-    done = planted.run_task("lint:actions-allowed")
-    assert done.returncode == 1
-    forbids = (
-        "lint:actions-allowed: uses: an action the org allowlist forbids:"
-        f" actions/x/action.yml(evil/thing@{SHA})"
-    )
-    allowed = (
-        f"  allowed: GitHub-owned plus actions/* github/* {owner()}/*"
-        " jdx/mise-action@* codecov/codecov-action@* ossf/scorecard-action@*"
-    )
-    expected = [forbids, allowed]
-    assert done.stderr.splitlines()[:2] == expected
-
-
-@pytest.mark.belt_child
-def test_no_workflow_and_no_action_skips_clean(planted: Planted) -> None:
-    """Applicability unchanged: nothing to read is a clean skip."""
-    planted.plant({"README.md": "x\n", "my-action.yml": action("evil/thing@v1")})
-    done = planted.run_task("lint:actions-allowed")
-    assert (done.returncode, done.stdout) == (
-        0,
-        "lint:actions-allowed: no workflows or actions, skipped\n",
-    )
-
-
-@pytest.mark.belt_child
 def test_an_unpinned_uses_in_a_top_level_action_is_red(planted: Planted) -> None:
     """Pinact is handed actions/x/action.yml and refuses its tag pin."""
     planted.plant({
@@ -255,7 +175,6 @@ def test_an_unpinned_uses_in_a_top_level_action_is_red(planted: Planted) -> None
     assert "- uses: actions/setup-go@v5" in output
 
 
-@pytest.mark.belt_child
 def test_a_pinned_top_level_action_passes(planted: Planted) -> None:
     """The control row: the same tree pinned is green."""
     planted.plant({
@@ -267,7 +186,6 @@ def test_a_pinned_top_level_action_passes(planted: Planted) -> None:
     assert done.stdout.endswith("lint:action-pins: ok\n")
 
 
-@pytest.mark.belt_child
 def test_action_pins_no_workflow_and_no_action_skips_clean(planted: Planted) -> None:
     """Applicability unchanged."""
     planted.plant({"README.md": "x\n"})
@@ -297,7 +215,7 @@ class Zizmor(Planted):
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
 
 
-@fixture
+@pytest.fixture
 def zizmor(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Zizmor:
     """Give each row its own Zizmor.
 
@@ -308,7 +226,6 @@ def zizmor(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Zi
     return Zizmor(tmp_path, env=env, task_run=task_run)
 
 
-@pytest.mark.belt_child
 def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
     """Workflows and action definitions wherever they live, offline.
 
@@ -339,7 +256,6 @@ def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
     assert zizmor.args.read_text().splitlines() == expected
 
 
-@pytest.mark.belt_child
 def test_zizmor_no_workflow_and_no_action_skips_clean(zizmor: Zizmor) -> None:
     """Applicability unchanged, and zizmor is never run."""
     zizmor.plant({"README.md": "x\n"})
@@ -371,7 +287,6 @@ def deploy(environment: str) -> str:
     )
 
 
-@pytest.mark.belt_child
 def test_a_secret_read_outside_an_environment_is_red(planted: Planted) -> None:
     """The auditor persona names the audit and the line."""
     planted.plant({".github/workflows/deploy.yml": deploy("")})
@@ -384,7 +299,6 @@ def test_a_secret_read_outside_an_environment_is_red(planted: Planted) -> None:
     assert ".github/workflows/deploy.yml:14:" in done.stdout
 
 
-@pytest.mark.belt_child
 def test_the_same_job_in_an_environment_is_green(planted: Planted) -> None:
     """The control row: one `environment:` line, nothing else changed."""
     planted.plant({
@@ -395,7 +309,6 @@ def test_the_same_job_in_an_environment_is_green(planted: Planted) -> None:
     assert "No findings to report." in done.stdout
 
 
-@pytest.mark.belt_child
 def test_an_unquoted_expansion_in_a_top_level_action_is_red(planted: Planted) -> None:
     """Shellcheck refuses the block, at its line in actions/x/action.yml."""
     planted.plant({"actions/x/action.yml": run_step("Remove", ["rm $UNQUOTED"])})
@@ -408,7 +321,6 @@ def test_an_unquoted_expansion_in_a_top_level_action_is_red(planted: Planted) ->
     ) in done.stderr.splitlines()
 
 
-@pytest.mark.belt_child
 def test_a_clean_top_level_action_passes(planted: Planted) -> None:
     """The control row: the same file, quoted, is green."""
     planted.plant({"actions/x/action.yml": run_step("Remove", ['rm "${QUOTED}"'])})
@@ -426,17 +338,6 @@ SOURCED = [
     ". .org-canon/mise/workflow-command.sh",
     "[[ -n ${X:-} ]] || { org_error; exit 1; }",
 ]
-
-
-def task_env(task: str) -> dict[str, str]:
-    """Read a task's own env table from the belt's config.
-
-    Returns:
-        The variables `mise run` would set for it.
-
-    """
-    env = decoded.as_object(task_table(task).get("env", {}), f"{task}.env")
-    return {name: decoded.as_str(value, name) for name, value in env.items()}
 
 
 class CanonSources(Planted):
@@ -459,7 +360,7 @@ class CanonSources(Planted):
         ).stdout
 
 
-@fixture
+@pytest.fixture
 def canon_sources(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> CanonSources:
@@ -472,20 +373,6 @@ def canon_sources(
     return CanonSources(tmp_path, env=env, task_run=task_run)
 
 
-@pytest.mark.belt_child
-def test_lint_actions_follows_the_canon_source(canon_sources: CanonSources) -> None:
-    """SC2119 is named, with no `.org-canon` in the tree."""
-    canon_sources.plant({".github/workflows/w.yml": template("Refuse", SOURCED)})
-    before = canon_sources.porcelain()
-    assert not (canon_sources.tree / ".org-canon").exists()
-    canon_sources.env |= task_env("lint:actions")
-    done = canon_sources.run_task("lint:actions")
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert "SC2119" in done.stdout + done.stderr
-    assert canon_sources.porcelain() == before
-
-
-@pytest.mark.belt_child
 def test_lint_shell_embedded_follows_the_canon_source(
     canon_sources: CanonSources,
 ) -> None:
@@ -499,7 +386,6 @@ def test_lint_shell_embedded_follows_the_canon_source(
     assert canon_sources.porcelain() == before
 
 
-@pytest.mark.belt_child
 def test_a_source_the_canon_does_not_hold_is_red_by_name(
     canon_sources: CanonSources,
 ) -> None:
@@ -519,7 +405,6 @@ def test_a_source_the_canon_does_not_hold_is_red_by_name(
 DEBT = "security/workflow-shell-debt.txt"
 
 
-@pytest.mark.belt_child
 def test_an_oversized_block_in_a_top_level_action_is_red(planted: Planted) -> None:
     """Sixteen lines in actions/x/action.yml, unlisted, are over the ceiling."""
     planted.plant({"actions/x/action.yml": run_step("Big", SIXTEEN)})
@@ -535,7 +420,6 @@ def test_an_oversized_block_in_a_top_level_action_is_red(planted: Planted) -> No
     assert done.stderr.splitlines() == expected
 
 
-@pytest.mark.belt_child
 def test_the_workflow_templates_are_still_read(planted: Planted) -> None:
     """The selection is added to, never narrowed: templates stay."""
     planted.plant({"workflow-templates/t.yml": template("Big", SIXTEEN)})
@@ -550,7 +434,6 @@ def test_the_workflow_templates_are_still_read(planted: Planted) -> None:
     )
 
 
-@pytest.mark.belt_child
 def test_the_fixer_lowers_a_top_level_action_entry(planted: Planted) -> None:
     """Read, the entry is lowered; unread, it would be removed as gone."""
     planted.plant({
@@ -568,137 +451,13 @@ def test_the_fixer_lowers_a_top_level_action_entry(planted: Planted) -> None:
     ).read_text() == "actions/x/action.yml\tBig\t16\t# canon helper: #1\n"
 
 
-def test_action_definitions_at_any_depth_and_nothing_else(planted: Planted) -> None:
-    """By file name, tracked, outside vendor/."""
-    planted.plant({
-        "action.yml": "",
-        "actions/x/action.yml": "",
-        "a/b/c/action.yaml": "",
-        ".github/actions/y/action.yml": "",
-        ".github/workflows/ci.yml": "",
-        ".github/workflows/release.yaml": "",
-        "vendor/v/action.yml": "",
-        "my-action.yml": "",
-        "actions/x/action.yml.bak": "",
-        ".github/dependabot.yml": "",
-    })
-    (planted.tree / "untracked").mkdir()
-    (planted.tree / "untracked" / "action.yml").write_text("")
-    expected = [
-        ".github/actions/y/action.yml",
-        ".github/workflows/ci.yml",
-        ".github/workflows/release.yaml",
-        "a/b/c/action.yaml",
-        "action.yml",
-        "actions/x/action.yml",
-    ]
-    assert planted.selected() == expected
-
-
-def belt_patterns() -> list[str]:
-    """List the belt's patterns beyond the two GitHub owners.
-
-    Returns:
-        The patterns the org setting must carry.
-
-    """
-    return [
-        f"{owner()}/*",
-        "jdx/mise-action@*",
-        "codecov/codecov-action@*",
-        "ossf/scorecard-action@*",
-    ]
-
-
-class AllowlistAudit(Planted):
-    """audit:actions-allowlist against a stub `gh` answering the live setting.
-
-    The audit and the lint read one list, belt/actions_allowed.py. The
-    audit used to scrape the lint's `allowed=` line; when that line
-    became an array the scrape matched nothing and the audit died with
-    no message (the canon's audit run 44209677660). On that body the
-    first row here fails with exit 1 and empty output.
-    """
-
-    def audit(self, patterns: list[str]) -> subprocess.CompletedProcess[str]:
-        """Run the audit with the org answering `patterns`.
-
-        Returns:
-            The finished process.
-
-        """
-        answer: dict[str, object] = {
-            "github_owned_allowed": True,
-            "verified_allowed": False,
-            "patterns_allowed": patterns,
-        }
-        live = json.dumps(answer)
-        stub = self.bin / "gh"
-        stub.write_text("#!/usr/bin/env bash\nprintf '%s' \"${STUB_LIVE}\"\n")
-        stub.chmod(0o755)
-        self.env |= {
-            "STUB_LIVE": live,
-            "PATH": f"{self.bin}{os.pathsep}{self.env['PATH']}",
-        }
-        self.plant({"security/identity.toml": ""})
-        return self.run_task("audit:actions-allowlist")
-
-
-@fixture
-def allowlist_audit(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
-) -> AllowlistAudit:
-    """Give each row its own AllowlistAudit.
-
-    Returns:
-        The row's AllowlistAudit.
-
-    """
-    return AllowlistAudit(tmp_path, env=env, task_run=task_run)
-
-
-@pytest.mark.belt_child
-def test_the_live_setting_matching_the_belt_is_green(
-    allowlist_audit: AllowlistAudit,
-) -> None:
-    """The org carrying the belt's list, in any order."""
-    done = allowlist_audit.audit(list(reversed(belt_patterns())))
-    assert (done.returncode, done.stdout, done.stderr) == (
-        0,
-        "audit:actions-allowlist: live org allowlist matches the belt\n",
-        "",
-    )
-
-
-@pytest.mark.belt_child
-def test_a_widened_live_setting_is_drift_by_name(
-    allowlist_audit: AllowlistAudit,
-) -> None:
-    """One pattern more in the org than in the belt."""
-    done = allowlist_audit.audit([*belt_patterns(), "docker/login-action@*"])
-    assert done.returncode == 1
-    assert not done.stdout
-    assert "audit:actions-allowlist: patterns differ" in done.stderr
-    assert "docker/login-action@*" in done.stderr
-    assert "reconcile belt/actions_allowed.py and security/README.md" in done.stderr
-
-
-@pytest.mark.usefixtures("allowlist_audit")
-@pytest.mark.parametrize("task", ["lint:actions-allowed", "audit:actions-allowlist"])
-def test_the_lint_and_the_audit_read_one_list(task: str) -> None:
-    """Neither task file spells a pattern of its own."""
+@pytest.mark.parametrize(
+    ("task", "reader"),
+    [("lint:actions-allowed", "lint"), ("audit:actions-allowlist", "audit")],
+)
+def test_the_lint_and_the_audit_read_one_list(task: str, reader: str) -> None:
+    """Each task file starts the one command and spells no pattern of its own."""
     text = support.task_file(task).read_text()
-    assert re.search(
-        r'-I "\$\{ORG_CANON_DIR:\?\}" actions-allowed (lint|audit) --owner ', text
-    )
+    assert launcher.launched(text) == ["actions-allowed"]
+    assert text.endswith(f" actions-allowed {reader}\n")
     assert "mise-action@" not in text
-
-
-# mise/gate-tools.toml installs the tools wherever the selection reads.
-@pytest.mark.parametrize("key", ["aqua:suzuki-shunsuke/pinact", "zizmor"])
-def test_a_top_level_action_alone_installs_pinact_and_zizmor(key: str) -> None:
-    """A tree whose only action file is actions/x/action.yml."""
-    reasons = gate_tools.needed(
-        gate_tools.load_table(), ["actions/x/action.yml"], "", set()
-    )
-    assert reasons[key] == "needed: actions/x/action.yml is tracked"
