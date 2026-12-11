@@ -25,12 +25,14 @@ commit to a template touch. Staleness within merged history is the
 scheduled audit's judgement, not the gate's.
 
 Usage:
-  belt template-pins OWNER/REPO TEMPLATE...
+  belt template-pins
 
-OWNER/REPO is the canon (security/identity.toml, read by the task).
-Each template is read as UTF-8, strictly. Exit 0 with one summary line,
-1 with every violation, 2 on a usage or read error. Stdlib only, and
-git on PATH, run in the repository whose templates these are.
+The templates are belt/selections.py's, tracked; none is a skip, said
+so (#2706). The canon is `identity.repository()` (#579). Each template
+is read as UTF-8, strictly; one that cannot be is the one refusal, the
+file its subject. Exit 0 with one summary line, 1 with every
+violation, 2 on a usage or read error. Stdlib only, and git on PATH,
+run in the repository whose templates these are.
 """
 
 from __future__ import annotations
@@ -40,8 +42,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, typed_std
-from belt.arguments import repository
+from belt import findings, identity, selections, typed_std
+from belt.skipped import skipped
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -142,51 +144,37 @@ def read(path: Path) -> str:
         Its text.
 
     Raises:
-        ValueError: the file cannot be read or is not UTF-8.
+        findings.RefusedError: the file cannot be read or is not UTF-8,
+            named as its subject, status EXIT_ERROR.
 
     """
     try:
         return path.read_text()
     except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    canon: str
-    templates: list[str]
+        raise findings.RefusedError(
+            f"cannot be read as UTF-8: {err}", subject=str(path), status=EXIT_ERROR
+        ) from err
 
 
 def main(argv: list[str]) -> int:
-    """Check every template's canon pins.
+    """Check every tracked template's canon pins.
 
     Returns:
-        0 when they hold, EXIT_RED on a violation, EXIT_ERROR on a
-        usage or read error.
+        0 when they hold, or there is no template; EXIT_RED on a
+        violation; argparse's 2 on a usage error.
 
     """
-    # `belt identity` names a missing field on stderr and prints nothing, so
-    # an empty owner or repository arrives here as "/x" or "x/".
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt template-pins", description="Check every template's canon pins"
-    )
-    parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
-    parser.add_argument("templates", nargs="*", metavar="TEMPLATE")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
-    )
+    ).parse_args(argv)
+    templates = selections.selected("templates")
+    if not templates:
+        return skipped("no workflow-templates/")
+    canon = identity.repository()
     shas: list[str] = []
     bad: list[str] = []
-    for path in map(Path, args.templates):
-        try:
-            text = read(path)
-        except ValueError as err:
-            findings.finding("", str(err))
-            return EXIT_ERROR
-        pinned, found = template_pins(path, text, args.canon)
+    for path in map(Path, templates):
+        pinned, found = template_pins(path, read(path), canon)
         shas += pinned
         bad += found
     # One template may pin one SHA twice (scorecard's two actions).

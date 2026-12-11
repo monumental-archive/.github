@@ -9,10 +9,13 @@ committed it, the probe's files and the environment the task met, then
 fails a task the row names red after saying twenty-five lines. Every
 branch has a row asserting its message: the task file's skip, an
 unreadable stub, a commit that fails, no fixer and no gate task named, a
-fixer red, a gate red, and the green run with its report. Two rows run
-the task's own file, its skip and a green run; the rest call the
-command's `main` in this process. The assembled repository's own gate is the real task's
-business in the canon's gate, not these rows'.
+fixer red, a gate red, and the green run with its report. One row runs
+the task's own file, a green run; the rest call the command's `main` in
+this process, ended as the launcher ends it (#2706). They plant links
+to the canon's own files, so they are repository rows; the command's
+rows on trees of their own are tests/unit/test_scaffold_assembly.py's.
+The assembled repository's own gate is the real task's business in the
+canon's gate, not these rows'.
 """
 
 from __future__ import annotations
@@ -24,8 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, scaffold_assembly, tracked
-from belt.testing.typed_pytest import fixture
+from belt import decoded, launcher, scaffold_assembly, tracked
 from tests import support
 
 if TYPE_CHECKING:
@@ -93,7 +95,6 @@ if task in os.environ.get("STUB_RED", "").split():
             print(f"{task} said {i}", flush=True)
     sys.exit(1)
 """
-SKIPPED = f"{TASK}: no tracked scaffold/, not the canon, skipped"
 # The canon's stubs, the row's new one, less the declined.
 ASSEMBLED = (
     f"{TASK}: {len(support.tracked(support.CANON, 'scaffold/')) + 1 - 4} stub(s)"
@@ -106,7 +107,7 @@ GREEN = f"{TASK}: 2 fixer(s) then 2 gate task(s), all green"
 CANON_FILES = ("scaffold/", "LICENSE", "workflow-templates/ci.yml", "mise/config.toml")
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -201,7 +202,7 @@ class Planted:
         monkeypatch.chdir(self.tree)
 
 
-@fixture
+@pytest.fixture
 def planted(tmp_path: Path, plant: support.Plant, track: support.Track) -> Planted:
     """Give each row its own Planted.
 
@@ -213,18 +214,17 @@ def planted(tmp_path: Path, plant: support.Plant, track: support.Track) -> Plant
 
 
 def run(capfd: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, str, str]:
-    """Call the command's main in this process.
+    """Call the command's main in this process, ended as the launcher ends it.
 
     Returns:
         Its status, then what it printed to stdout and to stderr.
 
     """
-    status = scaffold_assembly.main(argv)
+    status = launcher.ended(lambda: scaffold_assembly.main(argv))
     out, err = capfd.readouterr()
     return status, out, err
 
 
-@pytest.mark.belt_child
 def test_the_task_runs_the_command(
     planted: Planted, task_run: support.TaskRunner
 ) -> None:
@@ -342,30 +342,6 @@ def test_an_inherited_git_dir_is_scrubbed(
     assert head.returncode == 1
 
 
-def test_the_task_skips_with_no_tracked_scaffold(
-    tmp_path: Path, track: support.Track, task_run: support.TaskRunner
-) -> None:
-    """The task's file: no tracked scaffold/ is not the canon, a skip."""
-    (tmp_path / "scaffold").mkdir()
-    (tmp_path / "scaffold/untracked.md").write_text("x\n")
-    (tmp_path / "README.md").write_text("x\n")
-    track(tmp_path)
-    subprocess.run(
-        ["git", "-C", str(tmp_path), "rm", "-q", "--cached", "scaffold/untracked.md"],
-        env=support.environment(),
-        check=True,
-    )
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=support.environment(ORG_PYTHON="false") | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout, done.stderr) == (0, f"{SKIPPED}\n", "")
-
-
 def test_an_unreadable_stub_is_red(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -375,7 +351,7 @@ def test_an_unreadable_stub_is_red(
     (planted.tree / "scaffold/deny.toml").unlink()
     planted.enter(monkeypatch)
     status, out, err = run(capfd, [])
-    assert (status, out) == (scaffold_assembly.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == [
         f"{TASK}: scaffold/deny.toml is tracked but unreadable here"
     ]
@@ -393,7 +369,7 @@ def test_a_failed_commit_is_red(
     git.chmod(0o755)
     planted.enter(monkeypatch)
     status, out, err = run(capfd, [])
-    assert (status, out) == (scaffold_assembly.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == [
         f"{TASK}: the scratch repository could not be committed"
     ]
@@ -408,7 +384,7 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
     """A mise that cannot list tasks is red in its words, not "no fixer"."""
     planted.enter(monkeypatch, STUB_LS_RC="3", STUB_TASKS=" ".join(FIXERS))
     status, out, err = run(capfd, [])
-    assert status == scaffold_assembly.EXIT_RED
+    assert status == 1
     assert out.splitlines()[0] == ASSEMBLED
     assert (
         err.splitlines()[-1]
@@ -426,7 +402,7 @@ def test_no_fixer_is_red(
     """No fix:* task to run: a run that checked nothing is red."""
     planted.enter(monkeypatch, STUB_TASKS=" ".join(GATES))
     status, out, err = run(capfd, [])
-    assert status == scaffold_assembly.EXIT_RED
+    assert status == 1
     assert out.splitlines()[0] == ASSEMBLED
     assert (
         err.splitlines()[-1]
@@ -443,7 +419,7 @@ def test_no_gate_task_is_red(
     """Fixers but no lint:* task: red after the fixers ran."""
     planted.enter(monkeypatch, STUB_TASKS=" ".join(FIXERS))
     status, _, err = run(capfd, [])
-    assert status == scaffold_assembly.EXIT_RED
+    assert status == 1
     assert (
         err.splitlines()[-1]
         == f"{TASK}: the belt named no lint:* tasks inside the assembled repo"
@@ -459,7 +435,7 @@ def test_a_red_fixer_stops_before_the_gate(
     """A fixer speaks: every fixer still runs, its last lines, no gate task."""
     planted.enter(monkeypatch, STUB_RED="fix:one")
     status, out, err = run(capfd, [])
-    assert status == scaffold_assembly.EXIT_RED
+    assert status == 1
     assert GREEN not in out
     expected = [
         *spoke("fix:one"),
@@ -477,7 +453,7 @@ def test_a_red_gate_names_every_task_that_spoke(
     """Two gate tasks speak: both are named, then the gate's red."""
     planted.enter(monkeypatch, STUB_RED=" ".join(GATES))
     status, out, err = run(capfd, [])
-    assert status == scaffold_assembly.EXIT_RED
+    assert status == 1
     assert GREEN not in out
     expected = [
         *spoke("lint:one"),
@@ -509,32 +485,3 @@ def test_an_argument_is_a_usage_error(
         == "belt scaffold-assembly: error: unrecognized arguments: extra"
     )
     assert planted.ran() == []
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage line, then what the command does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        scaffold_assembly.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt scaffold-assembly [-h]",
-        "",
-        "A repository built from scaffold/ survives the org's own gate",
-    ]
-
-
-def test_the_report_is_flushed_before_the_tasks_run(
-    flushed: Callable[[], support.Flushed],
-) -> None:
-    """Every line of the report is out before an inner task starts."""
-    out = flushed()
-    scaffold_assembly.report(3)
-    assert out.getvalue().startswith(
-        f"{TASK}: 3 stub(s) assembled into a scratch repository\n"
-    )
-    assert out.at[-1] == out.getvalue()

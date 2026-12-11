@@ -3,18 +3,19 @@
 `belt identity FIELD` prints one field of the canon tree's
 `security/identity.toml`, and refuses, by name, every identity it
 cannot produce: no declaration, a declaration that is not TOML, a
-field that is absent, empty or not a string. Each row calls the
-command in process and asserts its message. The canon tree is
-belt/tree.py's `ROOT`, planted on the module; one row shows
-ORG_CANON_DIR is not read (#2638).
+field that is absent, empty or not a string. The refusal is
+`IdentityError`, a kind of `findings.RefusedError` (#2706): each row
+calls the reader, or the command in process ended as the launcher
+ends it, and asserts its message. The canon tree is belt/tree.py's
+`ROOT`, planted on the module; one row shows ORG_CANON_DIR is not
+read (#2638).
 """
 
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import identity
-from belt.testing.typed_pytest import fixture
+from belt import findings, identity, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -25,13 +26,13 @@ TASK = "lint:canon-pins"
 DECLARED = 'owner = "monumental-archive"\nrepo = ".github"\nempty = ""\nnumber = 1\n'
 
 
-@fixture
+@pytest.fixture
 def _named(as_task: Callable[[str], None]) -> None:
     """Name the task the reader's findings are written for."""
     as_task(TASK)
 
 
-@fixture
+@pytest.fixture
 def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Plant a canon tree with a declaration, as the package's tree.
 
@@ -60,12 +61,38 @@ def test_the_package_reads_the_same_field() -> None:
 
 
 @pytest.mark.usefixtures("_named")
+def test_a_field_not_declared_is_the_one_refusal(declared: Path) -> None:
+    """The reader raises a `findings.RefusedError`: no subject, status 1 (#2706)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        identity.field("absent")
+    assert str(refused.value) == (
+        f"field 'absent' missing from {declared} — declare it; a task never"
+        " defaults an identity (#579)"
+    )
+    assert (refused.value.subject, refused.value.status) == ("", 1)
+
+
+@pytest.mark.usefixtures("declared")
+def test_the_repository_is_the_owner_and_the_repo() -> None:
+    """`repository()` joins the two declared fields with a slash."""
+    assert identity.repository() == "monumental-archive/.github"
+
+
+def test_a_repository_with_a_half_undeclared_is_refused(tmp_path: Path) -> None:
+    """A missing `repo` is `field`'s refusal, never `owner/` (#579)."""
+    (tmp_path / "security").mkdir()
+    (tmp_path / "security" / "identity.toml").write_text('owner = "o"\n')
+    with pytest.raises(identity.IdentityError, match=r"^field 'repo' missing from "):
+        identity.repository(tmp_path)
+
+
+@pytest.mark.usefixtures("_named")
 @pytest.mark.parametrize("name", ["absent", "empty", "number"])
 def test_a_field_that_is_not_a_declared_string_is_refused(
     declared: Path, name: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Absent, empty or not a string: never a default (#579)."""
-    assert identity.main([name]) == 1
+    assert launcher.ended(lambda: identity.main([name])) == 1
     assert capfd.readouterr() == (
         "",
         (
@@ -83,7 +110,7 @@ def test_a_missing_declaration_is_refused(
 ) -> None:
     """A tree carrying the belt owes the declaration."""
     monkeypatch.setattr(identity, "ROOT", tmp_path)
-    assert identity.main(["owner"]) == 1
+    assert launcher.ended(lambda: identity.main(["owner"])) == 1
     path = tmp_path / "security" / "identity.toml"
     assert capfd.readouterr().err == (
         f"{TASK}: {path} missing — a tree carrying the belt owes the identity"
@@ -97,7 +124,7 @@ def test_a_declaration_that_is_not_toml_is_refused(
 ) -> None:
     """A broken file is named, never read as an absent field."""
     declared.write_text('owner = "\n')
-    assert identity.main(["owner"]) == 1
+    assert launcher.ended(lambda: identity.main(["owner"])) == 1
     err = capfd.readouterr().err
     assert err.startswith(f"{TASK}: {declared} is not TOML: ")
 
@@ -154,3 +181,25 @@ def test_a_tree_handed_in_is_read_in_place_of_the_packages(
     (other / "security").mkdir()
     (other / "security" / "identity.toml").write_text('repo = "other"\n')
     assert identity.field("repo", other) == "other"
+
+
+def test_a_tree_tracking_the_declaration_is_the_canon(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`is_canon()` asks git of the working directory (#738)."""
+    (tmp_path / "security").mkdir()
+    (tmp_path / "security" / "identity.toml").write_text(DECLARED)
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert identity.is_canon()
+
+
+def test_an_untracked_declaration_makes_no_canon(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On disk and untracked, the declaration is not the tree's (#2013)."""
+    track(tmp_path)
+    (tmp_path / "security").mkdir()
+    (tmp_path / "security" / "identity.toml").write_text(DECLARED)
+    monkeypatch.chdir(tmp_path)
+    assert not identity.is_canon()

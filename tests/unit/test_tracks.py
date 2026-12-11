@@ -1,31 +1,30 @@
 """Table tests for fix:tracks and lint:tracks, `belt tracks` (#2191).
 
 Each row plants a git tree with the two TOML sources and the four
-documents, then asserts the exit status and every line printed: each
-half's skip, each missing input, each way the render fails, a drifted
-table with its diff, a clean tree, and the rendered documents
-themselves. Two rows run the tasks' own files; the rest call the
-command's `main` in this process.
+documents, calls the command's `main` in this process, and asserts the
+exit status and every line printed: each half's skip, each missing
+input, each way the render fails, a drifted table with its diff, a
+clean tree, and the rendered documents themselves. A red is a refusal
+the launcher writes (#2706), so those rows end `main` through
+`launcher.ended`. The tasks' own files are tests/repo/test_tracks.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import datetime as dt
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import tracks
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt import findings, launcher, tracks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-CANON = str(support.CANON)
+    from tests import support
+
 LINT = "lint:tracks"
 FIX = "fix:tracks"
 
@@ -110,7 +109,7 @@ class Planted:
     def __init__(self, tree: Path, env: support.Env) -> None:
         """Plant an empty repository."""
         self.tree = tree
-        self.env = env(ORG_CANON_DIR=CANON, ORG_PYTHON=sys.executable)
+        self.env = env()
         self.git("init", "-q")
 
     def git(self, *args: str) -> None:
@@ -146,7 +145,7 @@ class Planted:
         return (self.tree / rel).read_text()
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     env: support.Env,
@@ -164,30 +163,6 @@ def planted(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     return Planted(tmp_path, env)
-
-
-@pytest.mark.belt_child
-@pytest.mark.parametrize(
-    ("task", "want"),
-    [
-        pytest.param(LINT, LINT_SKIPPED, id="lint off the canon"),
-        pytest.param(FIX, FIX_SKIPPED, id="fix with no data"),
-    ],
-)
-def test_the_task_files_start_the_belt(
-    task: str, want: list[str], planted: Planted, task_run: support.TaskRunner
-) -> None:
-    """Each half's file runs the command: an empty tree is its skip."""
-    as_mise = task_run(task)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=planted.tree,
-        env=planted.env | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == 0, done.stderr
-    assert (done.stdout.splitlines(), done.stderr) == (want, "")
 
 
 def test_an_untracked_identity_is_not_the_canon(
@@ -224,9 +199,9 @@ def test_a_missing_input_is_red(
     """An input the render reads is untracked: red by name, no render."""
     planted.canon()
     planted.git("rm", "-q", "--cached", "--", *untracked)
-    status = tracks.main(["lint"])
+    status = launcher.ended(lambda: tracks.main(["lint"]))
     out, err = capfd.readouterr()
-    assert status == tracks.EXIT_RED
+    assert status == 1
     assert (out, err.splitlines()) == ("", [f"{MISSING}{listed}", NEVER_SKIPS])
 
 
@@ -246,9 +221,9 @@ def test_a_failed_render_is_red_in_lint(
     """A source the render cannot read: red, sent to fix:tracks for why."""
     planted.canon()
     (planted.tree / rel).write_bytes(text.encode(errors="surrogateescape"))
-    status = tracks.main(["lint"])
+    status = launcher.ended(lambda: tracks.main(["lint"]))
     out, err = capfd.readouterr()
-    assert status == tracks.EXIT_RED
+    assert status == 1
     assert (out, err.splitlines()) == ("", RENDER_FAILED)
 
 
@@ -260,9 +235,9 @@ def test_a_drifted_table_is_red_with_its_diff(
     for rel, text in RENDERED.items():
         planted.write(rel, text)
     planted.write("docs/build-track.md", doc("build"))
-    status = tracks.main(["lint"])
+    status = launcher.ended(lambda: tracks.main(["lint"]))
     out, err = capfd.readouterr()
-    assert status == tracks.EXIT_RED
+    assert status == 1
     assert out.splitlines() == [
         "--- docs/build-track.md",
         "+++ docs/build-track.md (rendered)",
@@ -296,9 +271,13 @@ def test_rendered_tables_are_ok(
 
 @pytest.mark.parametrize("tracked", [[], [tracks.LEVELS], [tracks.REQUIREMENTS]])
 def test_fix_skips_without_both_sources(
-    tracked: list[str], planted: Planted, capfd: pytest.CaptureFixture[str]
+    tracked: list[str],
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
 ) -> None:
     """The fixer guards on the data it renders, both sources tracked."""
+    as_task(FIX)
     planted.canon(identity=False)
     for rel in tracks.INPUTS[:2]:
         if rel not in tracked:
@@ -375,7 +354,7 @@ def test_a_failed_render_is_said_in_fix_and_red_in_lint(
     assert (out, err) == (f"{FIX}: {FAILED}: {why}\n", "")
     assert planted.read("docs/direction.md") == doc("direction")
     as_task(LINT)
-    assert tracks.main(["lint"]) == tracks.EXIT_RED
+    assert launcher.ended(lambda: tracks.main(["lint"])) == 1
 
 
 def test_a_source_that_is_not_utf8_is_said_by_the_loader(
@@ -467,6 +446,62 @@ def test_a_cell(value: object, want: str) -> None:
 def test_spliced(text: str, want: str) -> None:
     """The splice is line by line, between whole-line markers."""
     assert tracks.spliced(text, "m", ["| t |"]) == want
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        pytest.param(
+            {"build": "x"}, "[[build]] is not an array of tables", id="not an array"
+        ),
+        pytest.param({"build": [1]}, "a build entry is not a table", id="not a table"),
+    ],
+)
+def test_a_misshapen_table_is_a_refusal_of_its_source(
+    data: dict[str, object], message: str
+) -> None:
+    """A table the render cannot read: a refusal, its source the subject."""
+    with pytest.raises(tracks.RenderError) as caught:
+        tracks.rows(tracks.TABLES[2], data)
+    refused = caught.value
+    assert isinstance(refused, findings.RefusedError)
+    assert (str(refused), refused.subject, refused.status, refused.detail) == (
+        message,
+        "slsa/requirements.toml",
+        1,
+        (),
+    )
+
+
+def test_an_input_that_cannot_be_read_is_a_refusal_of_its_path(
+    planted: Planted,
+) -> None:
+    """No such file: a refusal in the system's words, the path its subject."""
+    del planted
+    with pytest.raises(tracks.RenderError) as caught:
+        tracks.read("docs/gone.md")
+    refused = caught.value
+    assert (str(refused), refused.subject, refused.status) == (
+        "[Errno 2] No such file or directory: 'docs/gone.md'",
+        "docs/gone.md",
+        1,
+    )
+
+
+def test_a_document_that_is_not_utf8_is_a_refusal_of_its_path(
+    planted: Planted,
+) -> None:
+    """A document's bytes that are not UTF-8: the loader's words, the path."""
+    planted.write("docs/x.md", "")
+    (planted.tree / "docs/x.md").write_bytes(b"\xff")
+    with pytest.raises(tracks.RenderError) as caught:
+        tracks.document("docs/x.md")
+    refused = caught.value
+    assert (str(refused), refused.subject, refused.status) == (
+        "not UTF-8: byte 0 cannot be decoded",
+        "docs/x.md",
+        1,
+    )
 
 
 def test_no_half_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
