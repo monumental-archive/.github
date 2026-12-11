@@ -408,7 +408,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # unattested-path: the write half of the tool cache restored
@@ -864,7 +864,7 @@ jobs:
       - name: Install mise and the leg's tools
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # belt tools by the belt's keys, then the caller's inputs.
           # cargo-llvm-cov: a repository with a floor measures its
@@ -1028,7 +1028,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # unattested-path: the write half of the restore above, on its
@@ -1184,7 +1184,7 @@ jobs:
       - name: Install mise and the triage's tools
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           install_args: >-
             github:monumental-archive/stele aqua:EmbarkStudios/cargo-deny
