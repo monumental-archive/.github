@@ -1,10 +1,12 @@
 """Rows for audit:citations and belt/citations.py, one per branch (#1911).
 
-The body was 79 lines of shell; its logic is the helper now, and each
-message it printed is asserted here, word for word. The live org is a
-stand-in (`Org`): the rows read no network. Each row plants a canon-
-shaped repository whose docs/ git tracks, because the helper reads
-docs/ from git (#2013): an untracked docs/ is a missing one.
+The body was 79 lines of shell; its logic is the command now, the
+canon guard included (#2706), and each message it printed is asserted
+here, word for word, through `main` in this process, ended as the
+launcher ends it. The live org is a stand-in (`Org`): the rows read no
+network. Each row plants a canon-shaped repository, its
+`security/identity.toml` and docs/ tracked, because the command reads
+both from git (#2013): an untracked docs/ is a missing one.
 """
 
 import itertools
@@ -17,8 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import citations, decoded
-from belt.testing.typed_pytest import fixture
+from belt import citations, decoded, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -26,14 +27,14 @@ if TYPE_CHECKING:
 
 TASK = "audit:citations"
 OWNER = "monumental-archive"
-BELT = support.MISE
+CANON = {"security/identity.toml": 'owner = "monumental-archive"\n'}
 TAIL = (
     "  a citation is a claim about the record — correct the document\n"
     "  or the record, never leave them disagreeing (#349 finding 2)\n"
 )
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -97,12 +98,14 @@ def plant(tree: Path, files: dict[str, str], *, env: support.Env) -> None:
 class Repo(Protocol):
     """What the `repo` fixture hands a row."""
 
-    def __call__(self, files: dict[str, str], *, owner: str = ...) -> Path:
-        """Run repo."""
+    def __call__(
+        self, files: dict[str, str], *, owner: str = ..., canon: bool = ...
+    ) -> Path:
+        """Plant the files, the canon's identity with them unless told not."""
         ...
 
 
-@fixture
+@pytest.fixture
 def repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> Repo:
     """Plant a repository tracking a row's files, under its owner.
 
@@ -112,10 +115,12 @@ def repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> R
     """
     made = itertools.count()
 
-    def lay_out(files: dict[str, str], *, owner: str = OWNER) -> Path:
+    def lay_out(
+        files: dict[str, str], *, owner: str = OWNER, canon: bool = True
+    ) -> Path:
         tree = tmp_path / f"run{next(made)}" / "repo"
         tree.mkdir(parents=True)
-        plant(tree, files, env=env)
+        plant(tree, {**CANON, **files} if canon else files, env=env)
         monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", owner)
         return tree
 
@@ -136,10 +141,10 @@ def test_an_untracked_docs_is_missing(
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "repo"
         tree.mkdir()
-        plant(tree, {"README.md": "x\n"}, env=env)
+        plant(tree, {**CANON, "README.md": "x\n"}, env=env)
         (tree / "docs").mkdir()
         (tree / "docs" / "a.md").write_text("x\n")
-        status = citations.main([], net=Org(), top=tree)
+        status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
         err = capfd.readouterr().err
     assert status == 1
     assert (
@@ -153,7 +158,7 @@ def test_docs_without_markdown_is_red(
 ) -> None:
     """A tracked docs/ holding no markdown resolves nothing: red."""
     tree = repo({"docs/a.txt": "x\n"})
-    status = citations.main([], net=Org(), top=tree)
+    status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert (
@@ -171,7 +176,7 @@ def test_no_gh_is_red(
     """With no network stand-in and no gh on PATH: `gh missing`."""
     monkeypatch.setattr("shutil.which", support.answers_none)
     tree = repo(DOC)
-    status = citations.main([], net=None, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=None, top=tree))
     err = capfd.readouterr().err
     assert (1, f"{TASK}: gh missing\n") == (status, err)
 
@@ -184,7 +189,7 @@ def test_no_gh_and_no_owner_are_both_named(
     """The owner is read whether or not gh is on PATH: both reds."""
     monkeypatch.setattr("shutil.which", support.answers_none)
     tree = repo(DOC, owner="")
-    status = citations.main([], net=None, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=None, top=tree))
     err = capfd.readouterr().err
     assert status == 1
     assert f"{TASK}: gh missing\n{TASK}: {citations.OWNER_UNSET}\n" == err
@@ -193,7 +198,7 @@ def test_no_gh_and_no_owner_are_both_named(
 def test_no_owner_is_red(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """The org is the environment's to name (#579)."""
     tree = repo(DOC, owner="")
-    status = citations.main([], net=Org(), top=tree)
+    status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     err = capfd.readouterr().err
     assert (1, f"{TASK}: {citations.OWNER_UNSET}\n") == (status, err)
 
@@ -203,7 +208,7 @@ def test_a_missing_docs_and_no_owner_are_both_named(
 ) -> None:
     """The org is reached whether or not docs/ is there: both reds."""
     tree = repo({"README.md": "x\n"}, owner="")
-    status = citations.main([], net=Org(), top=tree)
+    status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     err = capfd.readouterr().err
     assert status == 1
     assert (
@@ -217,7 +222,7 @@ def test_a_missing_docs_and_no_owner_are_both_named(
 def test_a_failed_listing_is_red(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """Gh could not list: nothing was resolved."""
     tree = repo(DOC)
-    status = citations.main([], net=Org(repos=None), top=tree)
+    status = launcher.ended(lambda: citations.main([], net=Org(repos=None), top=tree))
     err = capfd.readouterr().err
     assert (
         1,
@@ -228,7 +233,7 @@ def test_a_failed_listing_is_red(capfd: pytest.CaptureFixture[str], repo: Repo) 
 def test_an_empty_listing_is_red(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """Zero repositories is a broken walk, not clean docs."""
     tree = repo(DOC)
-    status = citations.main([], net=Org(repos=[]), top=tree)
+    status = launcher.ended(lambda: citations.main([], net=Org(repos=[]), top=tree))
     err = capfd.readouterr().err
     assert (
         1,
@@ -258,16 +263,17 @@ def test_every_citation_resolving_passes_with_counts(
         runs={"stele/42"},
     )
     tree = repo({"docs/b.md": CITING, **DOC})
-    status = citations.main([], net=org, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=org, top=tree))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert (
         f"{TASK}: 2 doc(s) walked, 4 org release citation(s) and 1 run URL(s)"
         " all resolve\n"
     ) == out
-    asked: list[str] = sorted(a for a in org.asked if a.startswith("tags "))
-    want: list[str] = [f"tags {OWNER}/.github", f"tags {OWNER}/stele"]
-    assert want == asked
+    assert sorted(a for a in org.asked if a.startswith("tags ")) == [
+        f"tags {OWNER}/.github",
+        f"tags {OWNER}/stele",
+    ]
 
 
 def test_a_missing_tag_and_a_dead_run_are_named(
@@ -276,7 +282,7 @@ def test_a_missing_tag_and_a_dead_run_are_named(
     """Each citation that resolves to nothing is a line of its own."""
     org = Org(tags={".github": {"v1.24.1"}, "stele": {"v0.2.2", "v0.3.0"}})
     tree = repo({"docs/a.md": CITING})
-    status = citations.main([], net=org, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=org, top=tree))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert (
@@ -293,7 +299,7 @@ def test_a_version_resolves_against_its_own_repository(
     """`.github@v0.2.2` is not satisfied by stele's v0.2.2."""
     org = Org(tags={".github": set(), "stele": {"v0.2.2"}})
     tree = repo({"docs/a.md": "At `.github@v0.2.2`.\n"})
-    status = citations.main([], net=org, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=org, top=tree))
     err = capfd.readouterr().err
     assert status == 1
     assert "no such tag in .github: v0.2.2" in err
@@ -305,7 +311,7 @@ def test_the_longer_name_wins_a_shared_prefix(
     """`stele-lab@v1.0.0` is stele-lab's, never stele's."""
     org = Org(repos=["stele", "stele-lab"], tags={"stele-lab": {"v1.0.0"}})
     tree = repo({"docs/a.md": "At stele-lab@v1.0.0.\n"})
-    status = citations.main([], net=org, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=org, top=tree))
     out = capfd.readouterr().out
     assert status == 0
     assert "1 org release citation(s)" in out
@@ -316,57 +322,38 @@ def test_a_dot_in_a_name_is_literal(
 ) -> None:
     """`.github` does not match `xgithub`."""
     tree = repo({"docs/a.md": "At xgithub@v1.0.0.\n"})
-    status = citations.main([], net=Org(), top=tree)
+    status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     out = capfd.readouterr().out
     assert status == 0
     assert "0 org release citation(s)" in out
 
 
-def run_body(
-    files: dict[str, str], *, env: support.Env, task_run: support.TaskRunner
-) -> subprocess.CompletedProcess[str]:
-    """Run the task in a tree tracking `files`.
+# The canon guard, the task's once, now the command's (#2706).
+def test_not_the_canon_skips(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
+    """No tracked security/identity.toml: skipped, exit 0, nothing asked.
 
-    Returns:
-        The finished run.
-
+    Fails before: the command had no guard, and the task's shell held it.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp) / "repo"
-        tree.mkdir()
-        plant(tree, files, env=env)
-        as_mise = task_run(TASK)
-        environ = env(Path(tmp) / "home", ORG_BELT_DIR=str(BELT))
-        return subprocess.run(
-            as_mise.argv,
-            cwd=tree,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
-
-
-# The task's body: the canon guard, then the helper.
-def test_not_the_canon_skips(env: support.Env, task_run: support.TaskRunner) -> None:
-    """No tracked security/identity.toml: skipped, exit 0."""
-    done = run_body({"README.md": "x\n"}, env=env, task_run=task_run)
-    assert (
+    org = Org()
+    tree = repo(DOC, canon=False)
+    status = launcher.ended(lambda: citations.main([], net=org, top=tree))
+    assert (status, *capfd.readouterr()) == (
         0,
         f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n",
-    ) == (done.returncode, done.stdout)
-
-
-@pytest.mark.belt_child
-def test_the_canon_reaches_the_helper(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The canon with no docs/: the helper's missing-input red."""
-    done = run_body({"security/identity.toml": "x\n"}, env=env, task_run=task_run)
-    assert done.returncode == 1
-    assert (
-        f"{TASK}: on the canon, and the input this leg walks is missing: docs/"
-        in done.stderr
+        "",
     )
+    assert org.asked == []
+
+
+def test_an_untracked_identity_is_not_the_canon(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The declaration on disk and untracked is no canon's (#2013)."""
+    tree = repo(DOC, canon=False)
+    (tree / "security").mkdir()
+    (tree / "security" / "identity.toml").write_text("x\n")
+    status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
+    assert (status, capfd.readouterr().err) == (0, "")
 
 
 # The leg's survivors, killed in this process (#1872).
@@ -411,7 +398,7 @@ class Stub:
         return [decoded.load_json(line) for line in self.log.read_bytes().splitlines()]
 
 
-@fixture
+@pytest.fixture
 def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stub:
     """Give a row its own stand-in.
 
@@ -469,14 +456,26 @@ def test_a_run_resolves_when_gh_answers(
     assert not capfd.readouterr().out
 
 
-def test_gh_on_path_is_the_network(stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gh_on_path_is_the_network(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     """No stand-in given: the gh PATH finds, under the environment's owner."""
-    monkeypatch.setenv("PATH", str(stub.bin))
-    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
-    reached = citations.connect(None)
-    assert reached is not None
-    net, owner = reached
-    assert (type(net), owner) == (citations.Network, OWNER)
+    tree = repo(DOC)
+    bin_dir = tree.parent / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text("#!/bin/sh\n")
+    (bin_dir / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
+    docs, net, owner = citations.started(tree, None)
+    assert (docs, type(net), owner) == (["docs/a.md"], citations.Network, OWNER)
+
+
+def test_a_stand_in_is_the_network_with_no_gh(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row's own reads need no gh on PATH."""
+    monkeypatch.setattr("shutil.which", support.answers_none)
+    org = Org()
+    tree = repo(DOC)
+    assert citations.started(tree, org) == (["docs/a.md"], org, OWNER)
 
 
 def test_the_org_is_asked_under_its_owner(
@@ -486,7 +485,7 @@ def test_the_org_is_asked_under_its_owner(
     org = Org(tags={"stele": {"v0.2.2"}}, runs={"stele/42"})
     run = f"https://github.com/{OWNER}/stele/actions/runs/42"
     tree = repo({"docs/a.md": f"At stele@v0.2.2, run {run}.\n"})
-    status = citations.main([], net=org, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=org, top=tree))
     assert (status, capfd.readouterr().err) == (0, "")
     want = [f"repos {OWNER}", f"tags {OWNER}/stele", f"run {OWNER}/stele/42"]
     assert org.asked == want
@@ -499,7 +498,7 @@ def test_a_doc_that_is_not_utf8_is_read(
     tree = repo(DOC)
     (tree / "docs/a.md").write_bytes(b"# A\n\xff at stele@v0.2.2\n")
     org = Org(tags={"stele": {"v0.2.2"}})
-    status = citations.main([], net=org, top=tree)
+    status = launcher.ended(lambda: citations.main([], net=org, top=tree))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert "1 org release citation(s)" in out
@@ -511,7 +510,7 @@ def test_the_argv_handed_is_the_one_parsed(
     """The process's own arguments are not the command's."""
     monkeypatch.setattr(sys, "argv", ["belt", "--extra"])
     tree = repo(DOC)
-    status = citations.main([], net=Org(), top=tree)
+    status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     assert (status, capfd.readouterr().err) == (0, "")
 
 

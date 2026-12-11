@@ -14,13 +14,14 @@ project's, so the repository says so once in `.badge-states` as
 `licence` returns "" when `REUSE.toml` names none, which each caller
 reports in its own words.
 
-A refusal the derivation makes is a `RefusedError`, raised and never
-written here: each caller says it its own way (#2496). A lint writes
-it as a finding and is red; a fixer prints it under its task's name,
-writes nothing and exits 0, because what the fixer cannot write is its
-lint's to report. A `REUSE.toml` that does not parse, or an annotation
-that does not decode, is a file the caller cannot read, so it stays a
-finding here.
+A refusal the derivation makes is an `UnderivedError`, a kind of
+`findings.RefusedError` raised and never written here (#2496, #2706):
+a lint lets it go, and the launcher writes it as a finding, red; a
+fixer catches it, prints its `said()`, writes nothing and exits 0,
+because what the fixer cannot write is its lint's to report. A
+`REUSE.toml` that does not parse, or an annotation that does not
+decode, is a file the caller cannot read: a plain refusal, red in
+either half.
 """
 
 import pathlib
@@ -38,55 +39,42 @@ from belt.decoded import (
 DECLARE = "say which is the project's in .badge-states: 'licence <SPDX expression>'"
 
 
-class RefusedError(Exception):
-    """A derivation refused: the message, then its detail lines."""
+class UnderivedError(findings.RefusedError):
+    """A derivation refused: what a fixer says and leaves to its lint (#2496).
 
-    def __init__(self, message: str, *detail: str) -> None:
-        """Hold the refusal its caller says."""
-        super().__init__(message)
-        self.message = message
-        self.detail = detail
-
-    def said(self, task: str) -> str:
-        """Write the refusal as a fixer says it, under the task's name.
-
-        Returns:
-            The message's line, then each detail line indented.
-
-        """
-        return "".join([
-            f"{task}: {self.message}\n",
-            *(f"  {d}\n" for d in self.detail),
-        ])
+    The kind a fixer tells from a file it cannot read, which is red in
+    either half (#2706, C item 5).
+    """
 
 
 def expressions(config: dict[str, object]) -> list[str]:
-    """Collect each distinct licence expression the annotations name.
+    """Collect every licence expression the annotations name.
 
-    `SPDX-License-Identifier` may be one string or a list of them.
+    `SPDX-License-Identifier` may be one string or a list of them. The
+    one reader of the annotations: lint:licence's texts are read from
+    it too (belt/licence_texts.py).
 
     Returns:
-        The expressions, sorted, each once.
+        The expressions, in annotation order.
 
     Raises:
         UndecodableError: an annotation is not that shape, naming where.
 
     """
-    found: set[str] = set()
+    found: list[str] = []
     annotations = as_array(config.get("annotations", []), "annotations")
     for index, item in enumerate(annotations):
         where = f"annotations[{index}]"
         value = as_object(item, where).get("SPDX-License-Identifier", [])
         if isinstance(value, str):
-            found.add(value)
+            found.append(value)
         elif is_strings(value):
-            found.update(value)
+            found.extend(value)
         else:
-            msg = (
+            raise UndecodableError(
                 f"{where}.SPDX-License-Identifier is not a string or a list of strings"
             )
-            raise UndecodableError(msg)
-    return sorted(found)
+    return found
 
 
 def declared(states: str) -> str:
@@ -110,43 +98,45 @@ def decide(names: list[str], declaration: str) -> str:
         The expression, "" for none.
 
     Raises:
-        RefusedError: the declaration names an expression REUSE.toml
+        UnderivedError: the declaration names an expression REUSE.toml
             does not, or REUSE.toml names several and none is declared.
 
     """
     if declaration:
         if declaration in names:
             return declaration
-        msg = (
+        raise UnderivedError(
             f".badge-states declares licence {declaration},"
-            " and REUSE.toml names no such expression:"
+            " and REUSE.toml names no such expression:",
+            names,
         )
-        raise RefusedError(msg, *names)
     if len(names) > 1:
-        msg = "REUSE.toml names several licence expressions:"
-        raise RefusedError(msg, *names, DECLARE)
+        raise UnderivedError(
+            "REUSE.toml names several licence expressions:", [*names, DECLARE]
+        )
     return names[0] if names else ""
 
 
-def reuse() -> dict[str, object] | None:
+def reuse() -> dict[str, object]:
     """Read the working directory's REUSE.toml.
 
     Returns:
-        Its top-level table, or None when it does not parse, which is
-        reported as a finding.
+        Its top-level table.
+
+    Raises:
+        findings.RefusedError: it does not parse, in the loader's words.
 
     """
     try:
         return load_toml(pathlib.Path("REUSE.toml").read_bytes())
     except UndecodableError as error:
-        findings.finding("", f"REUSE.toml does not parse: {error}")
-        return None
+        raise findings.RefusedError(f"REUSE.toml does not parse: {error}") from error
 
 
 def licence(config: dict[str, object]) -> str:
     """Decide the project's licence expression from REUSE.toml's table.
 
-    A refusal is `decide`'s RefusedError, passed to the caller to say.
+    `decide`'s UnderivedError is the caller's to say.
 
     Returns:
         The expression; "" when REUSE.toml names none.
@@ -157,7 +147,7 @@ def licence(config: dict[str, object]) -> str:
 
     """
     try:
-        names = expressions(config)
+        names = sorted(set(expressions(config)))
     except UndecodableError as error:
         raise findings.RefusedError(str(error), subject="REUSE.toml") from error
     # A declaration counts when the repository tracks it (#2013); the

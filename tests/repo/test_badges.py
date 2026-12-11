@@ -1,10 +1,10 @@
-"""Table tests for fix:badges and lint:badges, `belt badges` (#2191).
+"""Table tests for fix:badges and lint:badges, `belt badges` (#2191, #2706).
 
 Each row plants a git tree and calls the command's `main` in this
-process, then asserts the exit status and every line printed: each
-half's skips, each refusal with its message, each shield's branch, the
-splice, the drift and the stray shield. Two rows run the tasks' own
-files.
+process, ended as the launcher ends it, then asserts the exit status
+and every line printed: each refusal with its message, each shield's
+branch, the splice, the drift and the stray shield. The rows that read
+none of the canon's files are tests/unit/test_badges.py's.
 
 The planted stubs are the canon's real templates and the policy its
 real `slsa/assert-policy.json`, except where a row plants one without
@@ -24,8 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import badges, decoded, workflow_yaml
-from belt.testing.typed_pytest import fixture
+from belt import badges, decoded, launcher, workflow_yaml
 from tests import support
 
 if TYPE_CHECKING:
@@ -163,7 +162,7 @@ class Planted:
         return (self.tree / rel).read_text()
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     env: support.Env,
@@ -190,7 +189,7 @@ class Rendered:
 
     def __init__(self, planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
         """Run fix:badges in the planted tree."""
-        self.status = badges.main(["fix"])
+        self.status = launcher.ended(lambda: badges.main(["fix"]))
         self.out, self.err = capfd.readouterr()
         text = planted.read("README.md")
         inside, _ = badges.regions(text)
@@ -207,7 +206,7 @@ class Render(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def render(planted: Planted, capfd: pytest.CaptureFixture[str]) -> Render:
     """Give a row the renderer of its planted tree.
 
@@ -238,7 +237,7 @@ def clean(done: Rendered) -> list[str]:
 def refused(done: Rendered, *lines: str) -> None:
     """Assert a refusal said in these stdout lines at 0, nothing written (#2496)."""
     assert (done.status, done.out.splitlines()) == (0, list(lines))
-    assert (done.err, done.block) == ("", list[str]())
+    assert (done.err, done.block) == ("", [])
 
 
 def ghcr_lines(block: list[str]) -> list[str]:
@@ -251,43 +250,7 @@ def ghcr_lines(block: list[str]) -> list[str]:
     return [ln for ln in block if ln.startswith("[![ghcr ")]
 
 
-# The task files, run as mise does: each skips on an empty tree.
-@pytest.mark.belt_child
-@pytest.mark.parametrize(
-    ("task", "want"),
-    [
-        pytest.param(FIX, f"{FIX}: no README or REUSE.toml, skipped", id="fix"),
-        pytest.param(LINT, f"{LINT}: no README or REUSE.toml, skipped", id="lint"),
-    ],
-)
-def test_the_task_files_start_the_belt(
-    task: str, want: str, tmp_path: Path, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """Each half's file runs the command."""
-    as_mise = task_run(task)
-    subprocess.run(
-        ["git", "init", "-q"], cwd=tmp_path, env=env(), capture_output=True, check=True
-    )
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env(ORG_PYTHON=sys.executable) | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout, done.stderr) == (0, f"{want}\n", "")
-
-
 # fix:badges' guards and the splice.
-@pytest.mark.parametrize("untrack", ["README.md", "REUSE.toml"])
-def test_either_source_untracked_is_lint_s_skip(
-    untrack: str, planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """On disk and untracked: the skip lint says, README untouched (#2496)."""
-    planted.git("rm", "-q", "--cached", untrack)
-    assert badges.main(["fix"]) == 0
-    assert capfd.readouterr() == (f"{FIX}: no README or REUSE.toml, skipped\n", "")
-    assert planted.read("README.md") == README
 
 
 def test_the_block_is_spliced_between_the_markers(
@@ -303,58 +266,7 @@ def test_the_block_is_spliced_between_the_markers(
     )
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param("# x\n", id="neither"),
-        pytest.param(f"# x\n{badges.END}\n", id="end only"),
-    ],
-)
-@pytest.mark.parametrize("half", ["fix", "lint"])
-def test_a_readme_with_no_begin_marker_is_a_skip(
-    half: str,
-    text: str,
-    planted: Planted,
-    capfd: pytest.CaptureFixture[str],
-    as_task: Callable[[str], None],
-) -> None:
-    """Not adopted here yet: both halves skip with the one line, 0 (#2496)."""
-    task = f"{half}:badges"
-    as_task(task)
-    planted.write("README.md", text)
-    assert badges.main([half]) == 0
-    want = f"{task}: no badges:begin marker, machinery not adopted here yet, skipped\n"
-    assert capfd.readouterr() == (want, "")
-    assert planted.read("README.md") == text
-
-
-def test_a_begin_marker_with_no_end_is_said_and_left(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No end to splice to: said, nothing written, 0 (#2496)."""
-    text = f"# x\n{badges.BEGIN}\n"
-    planted.write("README.md", text)
-    assert badges.main(["fix"]) == 0
-    want = (
-        f"{FIX}: README.md carries badges:begin and no badges:end — add it where"
-        " the block ends; nothing written\n"
-    )
-    assert capfd.readouterr() == (want, "")
-    assert planted.read("README.md") == text
-
-
 # The source facts' refusals.
-def test_a_reuse_that_does_not_parse_is_refused(render: Render) -> None:
-    """REUSE.toml that is not TOML: the reader's refusal."""
-    done = render({"REUSE.toml": "version = \n"})
-    assert done.status == badges.EXIT_RED
-    assert done.err.startswith(f"{FIX}: REUSE.toml does not parse: "), done.err
-
-
-def test_no_download_location_says_so(render: Render) -> None:
-    """A read whose answer may be "none" reaches its sentence (#905)."""
-    done = render({"REUSE.toml": 'version = 1\n[[annotations]]\npath = "**"\n'})
-    refused(done, f"{FIX}: REUSE.toml carries no SPDX-PackageDownloadLocation")
 
 
 def test_no_licence_expression_says_so(render: Render) -> None:
@@ -394,7 +306,7 @@ def test_two_expressions_are_refused_by_name(
         "  say which is the project's in .badge-states: 'licence <SPDX expression>'",
     )
     as_task(LINT)
-    assert badges.main(["lint"]) == badges.EXIT_RED
+    assert launcher.ended(lambda: badges.main(["lint"])) == 1
     err = capfd.readouterr().err
     assert err.startswith(f"{LINT}: REUSE.toml names several licence"), err
 
@@ -607,7 +519,7 @@ def test_no_level_call_is_no_slsa_shield(stub: str, render: Render) -> None:
     """Only a `uses:` of level.yml is the stub."""
     files = {".github/workflows/l.yml": f"jobs:\n  l:\n{stub}      tracks: build\n"}
     block = clean(render(files))
-    assert [line for line in block if "SLSA" in line] == list[str]()
+    assert [line for line in block if "SLSA" in line] == []
 
 
 def test_a_stub_with_no_tracks_renders_none(render: Render) -> None:
@@ -615,7 +527,7 @@ def test_a_stub_with_no_tracks_renders_none(render: Render) -> None:
     stub = "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n    with:\n      tracks:\n"
     stub += "      other: build\n"
     block = clean(render({".github/workflows/l.yml": stub}))
-    assert [line for line in block if "SLSA" in line] == list[str]()
+    assert [line for line in block if "SLSA" in line] == []
 
 
 def test_a_long_level_stub_still_renders_its_tracks(
@@ -764,7 +676,7 @@ def test_no_doi_and_no_mint_renders_nothing(
 ) -> None:
     """No concept DOI and nothing minting: no DOI line at all."""
     block = clean(render(files, untracked=untracked))
-    assert [line for line in block if "DOI" in line] == list[str]()
+    assert [line for line in block if "DOI" in line] == []
 
 
 def test_a_citation_fills_its_dot(render: Render) -> None:
@@ -923,7 +835,7 @@ def test_no_continuous_call_renders_no_image(
     """The file at stubPath counts only when, tracked, it calls continuous.yml."""
     assert text != CONT_STUB or rel != CONT_PATH or untracked
     done = render({rel: text}, untracked=untracked)
-    assert ghcr_lines(clean(done)) == list[str]()
+    assert ghcr_lines(clean(done)) == []
 
 
 def test_pgrx_guard_is_not_satisfied_by_the_continuous_image(
@@ -1144,7 +1056,7 @@ def test_every_refusal_is_said_in_one_run(
     head = "the badge block cannot be derived — 2 refusals:"
     refused(render(files), f"{FIX}: {head}", *(f"  {line}" for line in want))
     as_task(LINT)
-    assert badges.main(["lint"]) == badges.EXIT_RED
+    assert launcher.ended(lambda: badges.main(["lint"])) == 1
     out, err = capfd.readouterr()
     assert out == ""
     assert err.splitlines() == [f"{LINT}: {head}", *(f"  {line}" for line in want)]
@@ -1160,7 +1072,7 @@ def test_a_static_message_keeps_its_inner_spaces(
 
 
 # lint:badges.
-@fixture
+@pytest.fixture
 def linted(
     planted: Planted, as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
 ) -> Planted:
@@ -1181,7 +1093,7 @@ def test_a_rendered_block_agrees(
 ) -> None:
     """The committed block is the derivation's: ok."""
     assert linted.read("README.md") != README
-    assert badges.main(["lint"]) == 0
+    assert launcher.ended(lambda: badges.main(["lint"])) == 0
     assert capfd.readouterr() == (
         f"{LINT}: badge block agrees with the derivation\n",
         "",
@@ -1207,7 +1119,7 @@ def test_lint_skips_without_its_sources(
 ) -> None:
     """Either source untracked: the skip."""
     linted.git("rm", "-q", "-f", "--cached", untrack)
-    assert badges.main(["lint"]) == 0
+    assert launcher.ended(lambda: badges.main(["lint"])) == 0
     assert capfd.readouterr() == (f"{want}\n", "")
 
 
@@ -1216,7 +1128,7 @@ def test_lint_skips_where_the_machinery_is_not_adopted(
 ) -> None:
     """No begin marker: not adopted here yet, a skip."""
     linted.write("README.md", "# x\n")
-    assert badges.main(["lint"]) == 0
+    assert launcher.ended(lambda: badges.main(["lint"])) == 0
     assert capfd.readouterr() == (
         (f"{LINT}: no badges:begin marker, machinery not adopted here yet, skipped\n"),
         "",
@@ -1232,7 +1144,7 @@ def test_a_refused_derivation_is_red(
     assert badges.main(["fix"]) == 0
     assert capfd.readouterr().out.splitlines()[0] == COVERAGE_REFUSAL[0]
     as_task(LINT)
-    assert badges.main(["lint"]) == badges.EXIT_RED
+    assert launcher.ended(lambda: badges.main(["lint"])) == 1
     out, err = capfd.readouterr()
     assert out == ""
     assert err.splitlines()[0] == COVERAGE_REFUSAL[0].replace(FIX, LINT)
@@ -1243,7 +1155,7 @@ def test_a_drifted_block_is_red_with_its_diff(
 ) -> None:
     """A fact changed and the block not re-rendered: the diff, then red."""
     linted.write(".badge-states", "reuse registered\n")
-    assert badges.main(["lint"]) == badges.EXIT_RED
+    assert launcher.ended(lambda: badges.main(["lint"])) == 1
     out, err = capfd.readouterr()
     reuse = (
         f"+[![REUSE status](https://api.reuse.software/badge/github.com/"
@@ -1304,7 +1216,7 @@ def test_a_shield_outside_the_block_is_red(
         "[![s](https://example.org/p/badge)](x)\n",
     )
     linted.write("README.md", text)
-    assert badges.main(["lint"]) == badges.EXIT_RED
+    assert launcher.ended(lambda: badges.main(["lint"])) == 1
     assert capfd.readouterr() == (
         "",
         (
@@ -1372,48 +1284,13 @@ def test_a_stray_shield_is_said_beside_the_block_s_finding(
         ),
     )
     linted.write(*plant)
-    assert badges.main(["lint"]) == badges.EXIT_RED
+    assert launcher.ended(lambda: badges.main(["lint"])) == 1
     err = capfd.readouterr().err
     assert err.splitlines()[0] == first
     assert err.endswith(STRAY_FINDING), err
 
 
 # The helpers one by one, and each printed line flushed (#1872).
-def test_tracked_is_asked_of_the_working_tree(
-    planted: Planted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A GIT_DIR naming another repository does not hide the tree's files."""
-    other = tmp_path / "other"
-    other.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=other, env=planted.env, check=True)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    assert badges.has("REUSE.toml")
-
-
-@pytest.mark.usefixtures("planted")
-def test_a_tracked_file_gone_from_disk_reads_empty() -> None:
-    """A file the working tree deleted reads as no text."""
-    assert badges.read("deleted.md") == ""
-
-
-@pytest.mark.usefixtures("planted")
-def test_no_state_file_is_no_lines() -> None:
-    """No tracked .badge-states: no line at all."""
-    assert badges.States.load() == badges.States(())
-
-
-def test_a_level_shield_names_everything_after_the_owner(planted: Planted) -> None:
-    """The levels path is the download location less its owner."""
-    planted.write("l.yml", "    uses: x/workflows/level.yml@v1\n      tracks: build\n")
-    tree = badges.Tree("o/r/x", badges.States(()), ["l.yml"])
-    raw = "https://raw.githubusercontent.com/o/r/x/levels"
-    enc = f"{raw}/r/x/build.shield.json".replace(":", "%3A").replace("/", "%2F")
-    assert badges.levels(tree) == [
-        (
-            f"[![SLSA build](https://img.shields.io/endpoint?url={enc})]"
-            f"({raw}/r/x/build.report.json)"
-        )
-    ]
 
 
 def test_the_doi_is_read_line_by_line(render: Render) -> None:
@@ -1425,22 +1302,6 @@ def test_the_doi_is_read_line_by_line(render: Render) -> None:
         "(https://doi.org/10.5281/zenodo.1)"
     )
     assert doi in block
-
-
-def test_each_stub_states_its_classes_unquoted(planted: Planted) -> None:
-    """Both stubs' `classes:`, each without its quotes, space-joined."""
-    planted.write(PUBLISH, '      classes: "rust-crate"\n')
-    planted.write(".github/workflows/self-publish.yml", "      classes: 'oci-image'\n")
-    assert badges.classes() == " rust-crate oci-image"
-
-
-def test_a_crate_image_is_read_from_either_stub(planted: Planted) -> None:
-    """Only self-publish.yml, single-quoted, nested: its basename, lowercased."""
-    planted.write(
-        ".github/workflows/self-publish.yml",
-        "      extension-crate-dir: 'crates/pg/Edtf-Pg'  # the crate\n",
-    )
-    assert badges.crate_images() == ["edtf-pg"]
 
 
 def test_the_variable_is_not_read(
@@ -1474,7 +1335,7 @@ def test_the_variable_is_not_read(
 def test_a_ghcr_state_with_no_image_class_renders_nothing(render: Render) -> None:
     """A crate and no image: the `ghcr` line has nothing to add to."""
     files = {PUBLISH: publish("rust-crate"), ".badge-states": "crates c\nghcr x\n"}
-    assert ghcr_lines(clean(render(files))) == list[str]()
+    assert ghcr_lines(clean(render(files))) == []
 
 
 def test_an_image_and_an_extension_render_both(render: Render) -> None:
@@ -1549,34 +1410,17 @@ def test_lint_flushes_each_line_as_it_is_printed(
 ) -> None:
     """Agreement, the not-adopted skip, the no-sources skip: each flushed."""
     out = flushed()
-    assert badges.main(["lint"]) == 0
+    assert launcher.ended(lambda: badges.main(["lint"])) == 0
     lines = [f"{LINT}: badge block agrees with the derivation\n"]
     assert out.at[-1:] == ["".join(lines)]
     linted.write("README.md", "# x\n")
-    assert badges.main(["lint"]) == 0
+    assert launcher.ended(lambda: badges.main(["lint"])) == 0
     lines.append(
         f"{LINT}: no badges:begin marker, machinery not adopted here yet, skipped\n"
     )
     assert out.at[-1:] == ["".join(lines)]
     linted.git("rm", "-q", "-f", "--cached", "README.md")
-    assert badges.main(["lint"]) == 0
+    assert launcher.ended(lambda: badges.main(["lint"])) == 0
     lines.append(f"{LINT}: no README or REUSE.toml, skipped\n")
     assert out.at[-1:] == ["".join(lines)]
     assert out.getvalue() == "".join(lines)
-
-
-def test_the_help_names_the_command_its_halves_and_its_purpose(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt badges` and its two halves."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        badges.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt badges [-h] {fix,lint}\n\n"
-        "Render or check the README badge block\n\n"
-        "positional arguments:\n  {fix,lint}\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

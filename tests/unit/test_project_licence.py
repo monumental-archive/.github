@@ -2,7 +2,9 @@
 
 The derivation rows live beside their derivations (`test_citation.py`,
 `test_badges.py`), which run each one whole. These run the
-reader in process for the branches neither derivation's rows reach.
+reader in process for the branches neither derivation's rows reach:
+each refusal raised with its exact words (#2706), a derivation's as
+`UnderivedError`, a file the reader cannot read as a plain refusal.
 """
 
 import subprocess
@@ -13,7 +15,6 @@ import pytest
 
 from belt import decoded, findings
 from belt import project_licence as pl
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 TASK = "fix:test"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -33,7 +34,7 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-@fixture
+@pytest.fixture
 def repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> Callable[[dict[str, str]], None]:
@@ -57,15 +58,14 @@ def repo(
     return tree
 
 
-def read() -> str | None:
+def read() -> str:
     """Read the working directory's licence as both derivations do.
 
     Returns:
-        `licence`'s answer, or None when REUSE.toml does not parse.
+        `licence`'s answer.
 
     """
-    config = pl.reuse()
-    return None if config is None else pl.licence(config)
+    return pl.licence(pl.reuse())
 
 
 # The reader's own branches.
@@ -81,7 +81,7 @@ def test_a_list_value_is_read_whole(repo: Callable[[dict[str, str]], None]) -> N
     """SPDX-License-Identifier may be a list; each entry counts."""
     reuse = '[[annotations]]\nSPDX-License-Identifier = ["0BSD", "MIT"]\n'
     repo({"REUSE.toml": reuse})
-    with pytest.raises(pl.RefusedError) as refused:
+    with pytest.raises(pl.UnderivedError) as refused:
         read()
     assert refused.value.detail == ("0BSD", "MIT", pl.DECLARE)
 
@@ -129,9 +129,10 @@ def test_a_choice_left_open_is_refused(
     names: list[str], declaration: str, message: str, detail: tuple[str, ...]
 ) -> None:
     """The refusal's message and each line its caller indents."""
-    with pytest.raises(pl.RefusedError) as refused:
+    with pytest.raises(pl.UnderivedError) as refused:
         pl.decide(names, declaration)
-    assert (refused.value.message, refused.value.detail) == (message, detail)
+    assert (str(refused.value), refused.value.detail) == (message, detail)
+    assert (refused.value.subject, refused.value.status) == ("", 1)
 
 
 @pytest.mark.parametrize(
@@ -187,15 +188,23 @@ def test_comments_and_other_keys_are_not_the_licence_line() -> None:
     assert not pl.declared("reuse registered\n")
 
 
-def test_an_unparsable_file_is_red_by_name(
+def test_an_unparsable_file_is_refused_by_name(
     capfd: pytest.CaptureFixture[str], repo: Callable[[dict[str, str]], None]
 ) -> None:
-    """A REUSE.toml that is not TOML is named, never read as empty."""
+    """A REUSE.toml that is not TOML is refused, never read as empty (#2706).
+
+    A plain refusal, not a derivation's: a fixer does not say it at 0.
+    """
     repo({"REUSE.toml": "[[annotations]\n"})
-    assert read() is None
-    out, err = capfd.readouterr()
-    assert not out
-    assert err.startswith("fix:test: REUSE.toml does not parse: "), err
+    with pytest.raises(findings.RefusedError) as refused:
+        pl.reuse()
+    assert not isinstance(refused.value, pl.UnderivedError)
+    assert (refused.value.subject, refused.value.status) == ("", 1)
+    assert str(refused.value) == (
+        "REUSE.toml does not parse: Expected ']]' at the end of an array"
+        " declaration (at line 1, column 14)"
+    )
+    assert capfd.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize(
@@ -231,12 +240,23 @@ def test_a_wrong_shape_is_red_by_where(
 
 
 # The refusal its callers say (#2496).
-def test_a_refusal_reads_as_its_message() -> None:
-    """The exception's text is the finding's message, not its detail."""
-    assert str(pl.RefusedError("the message", "a detail")) == "the message"
+def test_a_derivation_refusal_is_the_one_refusal() -> None:
+    """The launcher ends it as one finding; a fixer tells it apart (#2706)."""
+    refusal = pl.UnderivedError("the message", ["one", "two"])
+    assert isinstance(refusal, findings.RefusedError)
+    assert refusal.said() == f"{TASK}: the message\n  one\n  two"
 
 
-def test_a_refusal_is_said_under_the_task_s_name() -> None:
-    """The message after the task's name, then each detail line indented."""
-    refusal = pl.RefusedError("the message", "one", "two")
-    assert refusal.said("fix:x") == "fix:x: the message\n  one\n  two\n"
+def test_a_list_of_expressions_is_read_whole_in_annotation_order() -> None:
+    """SPDX-License-Identifier may be a list; each is read, in order.
+
+    The one reader lint:licence's texts are judged from too.
+    """
+    config: dict[str, object] = {
+        "annotations": [
+            {"SPDX-License-Identifier": ["MIT", "CC0-1.0"]},
+            {"SPDX-License-Identifier": "0BSD"},
+            {"path": "no-licence"},
+        ]
+    }
+    assert pl.expressions(config) == ["MIT", "CC0-1.0", "0BSD"]
