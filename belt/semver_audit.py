@@ -3,9 +3,9 @@
 Usage:
   belt semver-audit
 
-The body of `audit:semver`, judging each crate on its own terms. The
-task keeps its guard (a tracked Cargo.toml), its skip message and the
-call; everything after the guard is here.
+The whole body of `audit:semver`, judging each crate on its own terms.
+No tracked Cargo.toml is its skip, said before any tool is asked for
+(#2706).
 
 ONE RUN OVER THE WORKSPACE COULD NOT JUDGE TWO KINDS OF CRATE, and each
 made the leg red by construction:
@@ -65,8 +65,17 @@ import os
 import shutil
 import subprocess
 
-from belt import cargo_workspace, crates_index, findings, pgrx_env, rust_api, rust_task
+from belt import (
+    cargo_workspace,
+    crates_index,
+    findings,
+    pgrx_env,
+    rust_api,
+    rust_task,
+    selections,
+)
 from belt.rust_task import NO_CARGO
+from belt.skipped import skipped
 
 LABEL = "audit:semver"
 JUDGE = ("cargo-semver-checks", "check-release", "-p")
@@ -250,16 +259,20 @@ def main(argv: list[str]) -> int:
     with cargo's own status (#2444).
 
     Returns:
-        0 when every judged crate is clean, else 1.
+        0 when skipped, or every judged crate is clean.
+
+    Raises:
+        findings.RefusedError: cargo is missing, or a crate is red.
 
     """
     argparse.ArgumentParser(
         prog="belt semver-audit",
         description="Judge each published crate's API against crates.io",
     ).parse_args(argv)
+    if not selections.selected("cargo-manifests"):
+        return skipped("no Cargo.toml tracked")
     if shutil.which("cargo") is None:
-        findings.finding("", NO_CARGO)
-        return 1
+        raise findings.RefusedError(NO_CARGO)
     members = rust_api.population(cargo_workspace.workspace())
     postgres = Postgres(members)
     verdicts = [v for m in members for v in verdicts_of(m, postgres)]
@@ -269,8 +282,7 @@ def main(argv: list[str]) -> int:
     for line, _ in verdicts:
         say(line)
     if any(red for _, red in verdicts):
-        findings.finding(
-            "", "red — every crate above was judged; fix the API or bump the major"
+        raise findings.RefusedError(
+            "red — every crate above was judged; fix the API or bump the major"
         )
-        return 1
     return 0

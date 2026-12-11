@@ -3,10 +3,10 @@
 Usage:
   belt break-check
 
-The body of `break:check`, which the gate's test leg runs on a pull
-request ("The title declares what the change breaks", ci.yml). The
-task keeps its guard (a tracked Cargo.toml), its skip message and the
-call; everything after the guard is here.
+The whole body of `break:check`, which the gate's test leg runs on a
+pull request ("The title declares what the change breaks", ci.yml). No
+tracked Cargo.toml is its skip, said before anything else is read
+(#2706).
 
 WHY. A release's number comes from its commit types, and a commit's
 type is its pull request's title. edtf#289 removed the `pg14` feature
@@ -25,7 +25,7 @@ declared breaking when the title's header carries `!` right before its
 `: ` (`type!:` or `type(scope)!:`), as stele's `internal/convcommit`
 reads §13; or when `squash_message.breaking` (#1924) finds a
 `BREAKING CHANGE` or `BREAKING-CHANGE` footer in the body, read line by
-line as stele reads §10. tests/test_break_check.py runs the belt's
+line as stele reads §10. tests/unit/test_break_check.py runs the belt's
 stele over the same messages and asserts it files exactly these under
 "Breaking". Declared, nothing is measured. `PR_TITLE` (unset is red by
 name) and `PR_BODY` come from the environment, as the gate step sets
@@ -80,10 +80,12 @@ from belt import (
     decoded,
     findings,
     rust_api,
+    selections,
     squash_message,
     tracked,
 )
 from belt.rust_task import NO_CARGO
+from belt.skipped import skipped
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -289,38 +291,35 @@ def workspaces(scratch: Path) -> tuple[object, object]:
     return cargo_workspace.workspace(cwd=base), head
 
 
-def say_verdict(verdict: Verdict) -> int:
-    """Say every verdict, then each finding and its remedy.
+def say_verdict(verdict: Verdict) -> None:
+    """Say every verdict, then each refusal and its remedy.
 
-    Returns:
-        1 when a crate broke or was not measured, else 0.
+    Raises:
+        ExceptionGroup: a crate broke or was not measured; one
+            `findings.RefusedError` per crate, then each remedy.
 
     """
     for line in verdict.said:
         say(line)
-    for subject, message in [*verdict.unmeasured, *verdict.breaks]:
-        findings.finding(subject, message)
+    refused = [
+        findings.RefusedError(message, subject=subject)
+        for subject, message in [*verdict.unmeasured, *verdict.breaks]
+    ]
     if verdict.breaks:
-        findings.finding("", REMEDY)
+        refused.append(findings.RefusedError(REMEDY))
     if verdict.unmeasured:
-        findings.finding("", UNMEASURED)
-    if verdict.breaks or verdict.unmeasured:
-        return 1
+        refused.append(findings.RefusedError(UNMEASURED))
+    if refused:
+        raise ExceptionGroup("the change breaks or was not measured", refused)
     if not verdict.said:
         say("no crate or schema snapshot to hold")
-    return 0
 
 
-def judge(scratch: Path) -> int:
+def judge(scratch: Path) -> None:
     """Measure the head against HEAD^1, and say the verdict.
 
     A workspace cargo cannot read ends the command at the launcher,
-    with cargo's own status (#2444).
-
-    Returns:
-        0 when nothing broke undeclared and every crate was measured,
-        else 1.
-
+    with cargo's own status (#2444); so does `say_verdict`'s refusal.
     """
     base_document, head = workspaces(scratch)
     base_members = [] if base_document is None else rust_api.population(base_document)
@@ -341,45 +340,52 @@ def judge(scratch: Path) -> int:
             scratch / "target",  # pragma: no mutate -- a scratch name only cargo reads
         )
     snapshots(verdict)
-    return say_verdict(verdict)
+    say_verdict(verdict)
 
 
 def main(argv: list[str]) -> int:
     """Hold the pull request in the environment to what it breaks.
 
-    The title is read first: a declared break ends the run before git or
-    cargo is needed. A HEAD that is not a merge commit and a missing
-    cargo are each named, both in one run.
+    No tracked Cargo.toml is the skip. Then the title is read: a
+    declared break ends the run before git or cargo is needed. A HEAD
+    that is not a merge commit and a missing cargo are each named, both
+    in one run.
 
     Returns:
-        0 when declared, or nothing broke undeclared; 1 when red; cargo's
-        own status when it cannot read a workspace.
+        0 when skipped, declared, or nothing broke undeclared.
+
+    Raises:
+        findings.RefusedError: PR_TITLE is unset.
+        ExceptionGroup: HEAD is not a merge commit or cargo is missing,
+            each said; or `judge`'s verdict is red.
 
     """
     argparse.ArgumentParser(
         prog="belt break-check",
         description="Hold a pull request's title to what the change breaks",
     ).parse_args(argv)
+    if not selections.selected("cargo-manifests"):
+        return skipped("no Cargo.toml tracked")
     title = os.environ.get("PR_TITLE")
     if title is None:
-        findings.finding("", UNSET)
-        return 1
+        raise findings.RefusedError(UNSET)
     if declared(title, os.environ.get("PR_BODY")):
         say("declared breaking, nothing to hold")
         return 0
     count = parents()
-    red = count != MERGE_PARENTS
-    if red:
-        findings.finding(
-            "",
-            f"HEAD has {count} parent(s), not 2 — the gate checks out the pull"
-            " request's merge commit, whose first parent is the base it is"
-            " measured against",
+    refused: list[findings.RefusedError] = []
+    if count != MERGE_PARENTS:
+        refused.append(
+            findings.RefusedError(
+                f"HEAD has {count} parent(s), not 2 — the gate checks out the pull"
+                " request's merge commit, whose first parent is the base it is"
+                " measured against"
+            )
         )
     if shutil.which("cargo") is None:
-        findings.finding("", NO_CARGO)
-        red = True
-    if red:
-        return 1
+        refused.append(findings.RefusedError(NO_CARGO))
+    if refused:
+        raise ExceptionGroup("HEAD or cargo cannot be measured", refused)
     with tempfile.TemporaryDirectory() as scratch:
-        return judge(Path(scratch))
+        judge(Path(scratch))
+    return 0

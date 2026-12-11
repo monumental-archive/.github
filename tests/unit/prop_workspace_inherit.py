@@ -17,11 +17,11 @@ the ordinary suite (`mise run test`) never imports this file.
 import os
 from pathlib import Path
 
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded
 from belt import workspace_inherit as wi
-from belt.testing.typed_hypothesis import given
 
 ROOT = Path("/ws")
 VALUE_KEYS = sorted(set(wi.REPORTED) - set(wi.PATH_KEYS))
@@ -95,7 +95,7 @@ def test_a_finding_exactly_when_nobody_takes_it(drawn: Drawn) -> None:
     keys = {f.key for f in found}
     untaken = set(table) - taken
     assert keys == untaken
-    assert report == list[str]()
+    assert report == []
 
 
 @given(st.data(), workspace())
