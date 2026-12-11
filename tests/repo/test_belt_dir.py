@@ -24,8 +24,9 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -251,7 +252,7 @@ class Planted:
         )
 
 
-@fixture
+@pytest.fixture
 def planted(tmp_path: Path, env: support.Env) -> Planted:
     """Give each row its own Planted.
 
@@ -458,7 +459,7 @@ class UnderAHook(Planted):
         return done.stdout.decode().strip()
 
 
-@fixture
+@pytest.fixture
 def under_a_hook(tmp_path: Path, env: support.Env) -> UnderAHook:
     """Give each row its own UnderAHook.
 

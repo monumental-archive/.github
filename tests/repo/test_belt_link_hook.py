@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -80,8 +79,7 @@ def hook_command() -> str:
             break
         body.append(line.strip())
     if not body:
-        msg = "the belt job has no run: body"
-        raise AssertionError(msg)
+        raise AssertionError("the belt job has no run: body")
     return " ".join(body)
 
 
@@ -287,7 +285,7 @@ class HookFixture:
         self.git(self.consumer, "commit", "-q", "-m", "gate stub")
 
 
-@fixture
+@pytest.fixture
 def hook_fixture(tmp_path: Path, env: support.Env) -> HookFixture:
     """Give each row its own HookFixture.
 
@@ -492,10 +490,9 @@ def test_a_fetch_that_is_not_the_pin_is_refused(hook_fixture: HookFixture) -> No
         " nothing linked\n"
     )
     assert (hook_fixture.cached(), hook_fixture.trees()) == ([], [])
-    unlinked: dict[str, str | None] = dict.fromkeys(
+    assert hook_fixture.links() == dict.fromkeys(
         hook_fixture.linked(hook_fixture.shas[0])
     )
-    assert hook_fixture.links() == unlinked
     assert hook_fixture.statement() is None
 
 
@@ -550,7 +547,7 @@ def test_a_clone_with_no_pin_does_nothing(hook_fixture: HookFixture) -> None:
     shutil.rmtree(hook_fixture.consumer / ".github")
     done = hook_fixture.hook()
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
-    assert hook_fixture.cached() == list[str]()
+    assert hook_fixture.cached() == []
     assert not (hook_fixture.consumer / ".config").exists()
 
 
@@ -666,7 +663,7 @@ class EveryHookLinksFirst(HookFixture):
         assert self.tasks() == want
 
 
-@fixture
+@pytest.fixture
 def every_hook_links_first(tmp_path: Path, env: support.Env) -> EveryHookLinksFirst:
     """Give each row its own EveryHookLinksFirst.
 
@@ -726,7 +723,7 @@ def test_a_failed_link_stops_the_hook(
         "org-belt: the gate stub pins abc123, not a 40-hex sha; nothing linked"
         in done.stdout + done.stderr
     )
-    assert every_hook_links_first.marks() == list[str]()
+    assert every_hook_links_first.marks() == []
 
 
 def belt_env() -> str:
@@ -784,7 +781,7 @@ class StoppedBeforeTheStatement(HookFixture):
         return decoded.as_str(loaded["ORG_BELT_REFUSED"], "ORG_BELT_REFUSED")
 
 
-@fixture
+@pytest.fixture
 def stopped(tmp_path: Path, env: support.Env) -> StoppedBeforeTheStatement:
     """Give each row its own StoppedBeforeTheStatement.
 

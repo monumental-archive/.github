@@ -79,7 +79,7 @@
     },
     {
       "customType": "regex",
-      "description": "The belt's `min_version` is the mise the gate installs (#2414): the github-actions manager moves every `jdx/mise-action` step's `version:` as dependency `jdx/mise` from its GitHub releases, and this names the same dependency from the same releases, so both land on one branch (`renovate/jdx-mise-2026.x`) in one pull request. tests/test_belt_min_version.py holds the two equal.",
+      "description": "The belt's `min_version` is the mise the gate installs (#2414): the github-actions manager moves every `jdx/mise-action` step's `version:` as dependency `jdx/mise` from its GitHub releases, and this names the same dependency from the same releases, so both land on one branch (`renovate/jdx-mise-2026.x`) in one pull request. tests/repo/test_belt_min_version.py holds the two equal.",
       "managerFilePatterns": ["/^mise/config\\.toml$/"],
       "matchStrings": [
         "# renovate: mise-min-version\\nmin_version = \"(?<currentValue>[^\"]+)\""

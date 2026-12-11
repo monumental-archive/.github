@@ -23,22 +23,18 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import biome_config, biome_domains, decoded
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The counts the delivered tables silence, as measured: for a repo
-# claiming no domain, and for one claiming react.
-SILENCED_FOR_NONE = 158
-SILENCED_FOR_REACT = 152
+    from tests import support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:biome"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -47,17 +43,16 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BELT = support.MISE
-DOMAINS_FILE = BELT / "biome-domains.tsv"
-NURSERY_FILE = BELT / "biome-nursery-domains.tsv"
-ORG_FILE = BELT / "biome-org.json"
-TSC_FLAGS_FILE = BELT / "tsc-flags.txt"
+DOMAINS_FILE = MISE / "biome-domains.tsv"
+NURSERY_FILE = MISE / "biome-nursery-domains.tsv"
+ORG_FILE = MISE / "biome-org.json"
+TSC_FLAGS_FILE = MISE / "tsc-flags.txt"
 
 DELIVERED = biome_config.read_domains(DOMAINS_FILE)
 NURSERY = biome_config.read_nursery(NURSERY_FILE)
 
 
-@fixture
+@pytest.fixture
 def belt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Plant the belt's three biome files as the module's MISE.
 
@@ -75,11 +70,6 @@ def belt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return planted
 
 
-# What a row expects, named so each carries its element type.
-NO_PROBLEMS: list[str] = []
-NO_PACKAGES: dict[str, list[str]] = {}
-NO_NAMES: set[str] = set()
-EMPTY_BLOCK: dict[str, object] = {}
 CLAIMS: tuple[set[str], ...] = (set(), {"react"})
 
 
@@ -135,9 +125,7 @@ def test_identity_and_org_are_both_populated() -> None:
 
 def test_org_domains_are_the_four_the_org_fixes() -> None:
     """biomePlugin, project, test and types are org strictness, never identity."""
-    org: list[str] = ["biomePlugin", "project", "test", "types"]
-    delivered = sorted(DELIVERED.org)
-    assert delivered == org
+    assert sorted(DELIVERED.org) == ["biomePlugin", "project", "test", "types"]
 
 
 @pytest.mark.parametrize(
@@ -154,8 +142,7 @@ def test_every_identity_domain_names_at_least_one_trigger(triggers: list[str]) -
 
 def test_react_carries_its_measured_trigger() -> None:
     """The fixture domain, spot-checked against `biome explain`."""
-    triggers: list[str] = ["react"]
-    assert DELIVERED.identity["react"] == triggers
+    assert DELIVERED.identity["react"] == ["react"]
 
 
 def test_comments_and_blank_lines_are_not_rows() -> None:
@@ -283,16 +270,13 @@ def test_claiming_it_satisfies_the_check() -> None:
             DELIVERED.identity,
             {"react": ["apps/web/package.json"]},
         )
-        == NO_PROBLEMS
+        == []
     )
 
 
 def test_an_unrelated_dependency_demands_nothing() -> None:
     """Only trigger packages carry the obligation."""
-    assert (
-        biome_config.omissions(set(), DELIVERED.identity, {"hono": ["p.json"]})
-        == NO_PROBLEMS
-    )
+    assert biome_config.omissions(set(), DELIVERED.identity, {"hono": ["p.json"]}) == []
 
 
 @pytest.mark.parametrize("package", DELIVERED.identity["qwik"])
@@ -327,7 +311,7 @@ class DeclaredPackagesTest:
         return path
 
 
-@fixture
+@pytest.fixture
 def declared_packages_test(tmp_path: Path) -> DeclaredPackagesTest:
     """Give each row its own DeclaredPackagesTest.
 
@@ -362,7 +346,7 @@ def test_unreadable_and_malformed_manifests_are_skipped() -> None:
     broken.write_text("{not json")
     assert (
         biome_config.declared_packages([broken, Path("/nonexistent/package.json")])
-        == NO_PACKAGES
+        == {}
     )
 
 
@@ -381,7 +365,7 @@ class GenerateTest:
         self.written = table(self.config, "linter", "domains")
 
 
-@fixture
+@pytest.fixture
 def generate_test() -> GenerateTest:
     """Give each row its own GenerateTest.
 
@@ -497,9 +481,7 @@ def test_naming_that_rule_does_not_disable_its_whole_group() -> None:
     """Only the one rule is named; the preset still carries the rest."""
     rules = table(org_config(), "linter", "rules")
     assert rules["preset"] == "all"
-    named: set[str] = {"useLiteralKeys"}
-    complexity = set(table(rules, "complexity"))
-    assert complexity == named
+    assert set(table(rules, "complexity")) == {"useLiteralKeys"}
 
 
 def test_the_secret_scan_is_gitleaks_alone() -> None:
@@ -596,7 +578,7 @@ class FileOverrideTest:
         return decoded.as_object(overrides[0], "overrides[0]")
 
 
-@fixture
+@pytest.fixture
 def file_override_test() -> FileOverrideTest:
     """Give each row its own FileOverrideTest.
 
@@ -638,20 +620,15 @@ def test_the_override_silences_those_four_rules_and_no_others(
 ) -> None:
     """A fifth rule arriving here is a decision, not a drive-by."""
     rules = table(file_override_test.entry(), "linter", "rules")
-    named: set[tuple[str, str]] = {(g, r) for g in rules for r in table(rules, g)}
-    assert named == SILENCED
+    assert {(g, r) for g in rules for r in table(rules, g)} == SILENCED
 
 
 def test_the_override_carries_nothing_but_those_rules(
     file_override_test: FileOverrideTest,
 ) -> None:
     """No `linter.enabled: false`, no formatter, no files — rules only."""
-    keys: set[str] = {"includes", "linter"}
-    carried = set(file_override_test.entry())
-    assert carried == keys
-    linter: set[str] = {"rules"}
-    sections = set(table(file_override_test.entry(), "linter"))
-    assert sections == linter
+    assert set(file_override_test.entry()) == {"includes", "linter"}
+    assert set(table(file_override_test.entry(), "linter")) == {"rules"}
 
 
 def test_no_named_rule_is_switched_off_at_the_top_level(
@@ -679,9 +656,7 @@ def test_the_other_two_structural_rules_stay_on_in_tests(
     `noExcessiveCognitiveComplexity` are judged in tests as anywhere.
     """
     complexity = table(file_override_test.entry(), "linter", "rules", "complexity")
-    named: set[str] = {"noExcessiveLinesPerFunction"}
-    rules = set(complexity)
-    assert rules == named
+    assert set(complexity) == {"noExcessiveLinesPerFunction"}
 
 
 def test_nomisplacedassertion_is_not_in_the_override(
@@ -795,8 +770,7 @@ def test_a_test_file_is_clean_and_the_same_source_still_reports(
     env: support.Env,
 ) -> None:
     """The override silences `x.test.ts` only; `x.ts` keeps the finding."""
-    source: list[str] = ["x.ts"]
-    assert reported(env=env) == source
+    assert reported(env=env) == ["x.ts"]
 
 
 CONDITIONAL_EXPECT_TEST_RULE = "noConditionalExpect"
@@ -817,7 +791,7 @@ class ConditionalExpectTest:
         self.suspicious = table(self.org, "linter", "rules", "suspicious")
 
 
-@fixture
+@pytest.fixture
 def conditional_expect_test() -> ConditionalExpectTest:
     """Give each row its own ConditionalExpectTest.
 
@@ -870,13 +844,13 @@ def test_it_is_not_in_the_test_file_override(
 def test_every_enforced_nursery_rule_is_mapped() -> None:
     """An unmapped rule escapes its domain — the whole #720 defect."""
     enforced = set(table(org_config(), "linter", "rules", "nursery"))
-    assert enforced - set(NURSERY) == NO_NAMES
+    assert enforced - set(NURSERY) == set()
 
 
 def test_the_table_maps_nothing_the_org_does_not_enforce() -> None:
     """A mapped rule nobody enables is a row that means nothing."""
     enforced = set(table(org_config(), "linter", "rules", "nursery"))
-    assert set(NURSERY) - enforced == NO_NAMES
+    assert set(NURSERY) - enforced == set()
 
 
 def test_no_domain_is_stated_rather_than_left_blank() -> None:
@@ -956,7 +930,7 @@ def test_org_fixed_domains_are_never_silenced(domain: str) -> None:
 def test_a_rule_missing_from_the_table_stays_on() -> None:
     """Fail OPEN here: the gate's own guard is what catches an omission."""
     block, silenced = build(set(), {})
-    assert block == EMPTY_BLOCK
+    assert block == {}
     assert silenced == 0
 
 
@@ -965,8 +939,8 @@ def test_the_delivered_tables_silence_the_measured_counts() -> None:
     org = org_config()
     _config, none = biome_config.generate(org, set(), DELIVERED, NURSERY)
     _config, react = biome_config.generate(org, {"react"}, DELIVERED, NURSERY)
-    assert none == SILENCED_FOR_NONE
-    assert react == SILENCED_FOR_REACT
+    assert none == 158
+    assert react == 152
     # The difference is exactly react's own nursery rules, which is
     # what claiming a domain buys back.
     react_rules = sum(1 for d in NURSERY.values() if d == "react")
@@ -1058,9 +1032,6 @@ NODE_IMPORT = (
     'import { readFileSync } from "node:fs";\n\nexport const read = readFileSync;\n'
 )
 
-# What a row expects when no project is Node.
-NO_ENTRIES: list[dict[str, object]] = []
-
 # The override a Node project gets, as biome's config spells it.
 NODE_OFF = {"rules": {"correctness": {"noNodejsModules": "off"}}}
 
@@ -1085,9 +1056,7 @@ def node_tsconfig(types: list[str], include: str = "src") -> str:
         The file's text.
 
     """
-    options: dict[str, object] = {"types": types}
-    config: dict[str, object] = {"compilerOptions": options, "include": [include]}
-    return json.dumps(config)
+    return json.dumps({"compilerOptions": {"types": types}, "include": [include]})
 
 
 def node_rule(entry: object) -> object:
@@ -1140,10 +1109,7 @@ def test_only_the_node_project_gets_an_override() -> None:
         "apps/a/tsconfig.json": resolved(["node"], "./src/a.ts"),
         "apps/b/tsconfig.json": resolved(["vite/client", "geojson"], "./src/b.ts"),
     })
-    expected: list[dict[str, object]] = [
-        {"includes": ["apps/a/src/a.ts"], "linter": NODE_OFF},
-    ]
-    assert entries == expected
+    assert entries == [{"includes": ["apps/a/src/a.ts"], "linter": NODE_OFF}]
 
 
 def test_a_root_node_project_covers_only_the_files_it_lists() -> None:
@@ -1152,8 +1118,7 @@ def test_a_root_node_project_covers_only_the_files_it_lists() -> None:
         "tsconfig.json": resolved(["node"], "./vitest.config.ts", "./eslint.config.mjs")
     }
     entries = biome_config.node_overrides(root)
-    expected: list[object] = [["eslint.config.mjs", "vitest.config.ts"]]
-    assert includes(entries) == expected
+    assert includes(entries) == [["eslint.config.mjs", "vitest.config.ts"]]
 
 
 def test_a_file_a_browser_project_also_lists_keeps_the_rule() -> None:
@@ -1162,8 +1127,7 @@ def test_a_file_a_browser_project_also_lists_keeps_the_rule() -> None:
         "tsconfig.json": resolved(["node"], "./vite.config.ts", "./web/src/x.ts"),
         "web/tsconfig.json": resolved(["vite/client"], "./src/x.ts"),
     })
-    expected: list[object] = [["vite.config.ts"]]
-    assert includes(entries) == expected
+    assert includes(entries) == [["vite.config.ts"]]
 
 
 def test_a_file_outside_its_tsconfigs_directory_is_named_from_the_root() -> None:
@@ -1171,8 +1135,7 @@ def test_a_file_outside_its_tsconfigs_directory_is_named_from_the_root() -> None
     entries = biome_config.node_overrides({
         "apps/a/tsconfig.json": resolved(["node"], "../shared/x.ts"),
     })
-    expected: list[object] = [["apps/shared/x.ts"]]
-    assert includes(entries) == expected
+    assert includes(entries) == [["apps/shared/x.ts"]]
 
 
 def test_a_path_with_glob_characters_is_escaped() -> None:
@@ -1182,7 +1145,7 @@ def test_a_path_with_glob_characters_is_escaped() -> None:
             ["node"], "./[id]/page.ts", "./a{b}.ts", "./q*?.ts", "./!n.ts", "./s\\t.ts"
         ),
     })
-    expected: list[object] = [
+    assert includes(entries) == [
         [
             "app/\\!n.ts",
             "app/\\[id\\]/page.ts",
@@ -1191,7 +1154,6 @@ def test_a_path_with_glob_characters_is_escaped() -> None:
             "app/s\\\\t.ts",
         ]
     ]
-    assert includes(entries) == expected
 
 
 def test_node_projects_with_no_files_write_no_entry() -> None:
@@ -1200,7 +1162,7 @@ def test_node_projects_with_no_files_write_no_entry() -> None:
         "a/tsconfig.json": {"compilerOptions": {"types": ["node"]}},
         "b/tsconfig.json": {"compilerOptions": {"types": ["node"]}, "files": []},
     })
-    assert entries == NO_ENTRIES
+    assert entries == []
     assert biome_config.node_files({
         "a/tsconfig.json": resolved(["node"]),
     }) == biome_config.NodeFiles(files=[], projects=1)
@@ -1241,7 +1203,7 @@ def test_every_browser_project_keeps_the_rule_on_its_files() -> None:
 
 def test_no_tsconfig_yields_no_override() -> None:
     """A repository with no TypeScript project keeps the rule everywhere."""
-    assert biome_config.node_overrides({}) == NO_ENTRIES
+    assert biome_config.node_overrides({}) == []
 
 
 def test_a_document_with_no_types_yields_no_override() -> None:
@@ -1250,7 +1212,7 @@ def test_a_document_with_no_types_yields_no_override() -> None:
     for document in documents:
         project = {"apps/a/tsconfig.json": document}
         entries = biome_config.node_overrides(project)
-        assert entries == NO_ENTRIES
+        assert entries == []
 
 
 def test_a_types_entry_that_only_resembles_node_is_not_node() -> None:
@@ -1259,7 +1221,7 @@ def test_a_types_entry_that_only_resembles_node_is_not_node() -> None:
     for types in shapes:
         project = {"a/tsconfig.json": resolved(types)}
         entries = biome_config.node_overrides(project)
-        assert entries == NO_ENTRIES
+        assert entries == []
 
 
 @pytest.mark.parametrize(
@@ -1309,7 +1271,7 @@ def test_a_repository_stating_the_rule_is_still_refused(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The repository writes nothing: its own override is refused as before."""
-    stated: tuple[object, ...] = (
+    stated = (
         {"linter": NODE_OFF},
         {"overrides": [{"includes": ["apps/a/**"], "linter": NODE_OFF}]},
     )
@@ -1380,9 +1342,10 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         for d in decoded.as_array(table(document)["diagnostics"], "diagnostics")
         if table(d)["category"] == "lint/correctness/noNodejsModules"
     ]
-    expected: list[str] = ["apps/a/outside.ts", "apps/b/src/probe.ts"]
-    posix: list[str] = sorted(Path(f).as_posix() for f in found)
-    assert posix == expected
+    assert sorted(Path(f).as_posix() for f in found) == [
+        "apps/a/outside.ts",
+        "apps/b/src/probe.ts",
+    ]
 
 
 # Each refusal, word for word, and each step past the first (#1872).
@@ -1485,10 +1448,7 @@ def test_a_node_project_after_another_still_gets_its_override() -> None:
         "apps/a/tsconfig.json": resolved([], "./a.ts"),
         "apps/b/tsconfig.json": resolved(["node"], "./b.ts"),
     })
-    expected: list[dict[str, object]] = [
-        {"includes": ["apps/b/b.ts"], "linter": NODE_OFF},
-    ]
-    assert entries == expected
+    assert entries == [{"includes": ["apps/b/b.ts"], "linter": NODE_OFF}]
 
 
 def test_an_org_config_with_no_linter_or_overrides_generates() -> None:
@@ -1497,11 +1457,11 @@ def test_an_org_config_with_no_linter_or_overrides_generates() -> None:
     config, silenced = biome_config.generate(
         {}, set(), domains, {}, {"tsconfig.json": resolved(["node"], "./a.ts")}
     )
-    expected: dict[str, object] = {
+    assert config == {
         "linter": {"domains": {"vue": "none", "project": "all"}},
         "overrides": [{"includes": ["a.ts"], "linter": NODE_OFF}],
     }
-    assert (config, silenced) == (expected, 0)
+    assert silenced == 0
 
 
 def test_org_overrides_that_are_not_a_list_are_refused_by_name() -> None:
@@ -1632,7 +1592,7 @@ def test_the_closing_line_counts_node_files_and_projects(
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == (
-        f"biome-config: domains claimed: none; {SILENCED_FOR_NONE} nursery"
+        "biome-config: domains claimed: none; 158 nursery"
         " rule(s) off; noNodejsModules off for 2 file(s) in 1 Node project(s)\n"
     )
 

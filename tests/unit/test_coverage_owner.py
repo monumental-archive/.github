@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_owner, findings, launcher
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -71,7 +70,7 @@ def dead_pid() -> int:
     return int(done.stdout)
 
 
-@fixture
+@pytest.fixture
 def _as_test(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run `claim` under the task the belt runs it in."""
     monkeypatch.setenv("MISE_TASK_NAME", "test")
@@ -103,7 +102,7 @@ class ClaimState:
         (self.target / coverage_owner.OWNER).write_text(f"{held}\n")
 
 
-@fixture
+@pytest.fixture
 def claim_state(tmp_path: Path) -> ClaimState:
     """Give each row its own ClaimState.
 
@@ -274,7 +273,7 @@ class Tag:
         return (self.target / coverage_owner.TAG).read_text()
 
 
-@fixture
+@pytest.fixture
 def tag_state(tmp_path: Path) -> Tag:
     """Give each row its own Tag.
 
@@ -401,7 +400,7 @@ def test_a_refusal_writes_no_tag(
     assert not (tag_state.target / coverage_owner.TAG).exists()
 
 
-@fixture
+@pytest.fixture
 def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Path]:
     """Stand a cargo in for `clean`, answering as a row tells it.
 
@@ -454,8 +453,7 @@ def test_a_clean_that_ran_is_green(
     calls = logged(log)
     assert status == 0, err
     assert not err
-    expected: list[str] = [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]
-    assert expected == calls
+    assert calls == [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]
 
 
 def test_a_refused_clean_is_red_by_name(
@@ -563,8 +561,7 @@ def test_clean_names_the_directory_as_a_path(
     status = launcher.ended(lambda: coverage_owner.main(["clean", f"{TARGET}/"]))
     _out, err = capfd.readouterr()
     assert status == 0, err
-    expected: list[str] = [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]
-    assert expected == logged(log)
+    assert logged(log) == [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]
 
 
 @pytest.mark.parametrize(

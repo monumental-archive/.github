@@ -2,13 +2,12 @@
 
 Each row plants a git tree and a stub `stele` on PATH that logs its
 arguments, says a line on stderr, prints the row's report and exits
-with the row's status, then asserts the exit status and every line
-printed: the skip off the canon, an untracked identity (still a skip),
-each missing-input message, the owner unset or empty, both said in
-one run, stele's pass and its red, the advice a red adds, and a call
-with no target. Two rows each run the files of audit:attestations,
-audit:blast-radius, audit:caller-permissions, audit:release-tags and
-audit:source-vsa; the rest call the command's `main` in this process.
+with the row's status, then calls the command's `main` in this process
+and asserts the exit status and every line printed: the skip off the
+canon, an untracked identity (still a skip), each missing-input
+message, the owner unset or empty, both said in one run, stele's pass
+and its red, the advice a red adds, and a call with no target. The
+rows that run the task files are tests/repo/test_canon_assert.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -25,7 +24,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import canon_assert, stele_findings
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -36,7 +34,7 @@ OWNER = "planted-org"
 STELE_FAILED = 3  # the stub stele's status, which the task passes on
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -44,7 +42,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 pytestmark = pytest.mark.usefixtures("_task")
 
-CANON = str(support.CANON)
 STUB = """\
 import os, sys
 with open(os.environ["STUB_LOG"], "a") as log:
@@ -105,10 +102,8 @@ class Planted:
         request: pytest.FixtureRequest,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
     ) -> None:
         """Plant an empty tree and the stub, which answers PASS."""
-        self.task_run = task_run
         self.tree = tmp_path
         self.bin = Path(tempfile.mkdtemp())
         request.addfinalizer(functools.partial(shutil.rmtree, self.bin))
@@ -119,8 +114,6 @@ class Planted:
         self.doc = self.bin / "doc.json"
         base = env(
             MISE_TASK_NAME=TASK,
-            ORG_CANON_DIR=CANON,
-            ORG_PYTHON=sys.executable,
             GITHUB_REPOSITORY_OWNER=OWNER,
             STUB_LOG=str(self.log),
             STUB_DOC=str(self.doc),
@@ -166,29 +159,12 @@ class Planted:
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
 
-    def task(self, name: str = TASK) -> subprocess.CompletedProcess[str]:
-        """Run a task's file in the planted tree, audit:attestations' by default.
 
-        Returns:
-            The finished process.
-
-        """
-        as_mise = self.task_run(name)
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.tree,
-            env=self.env | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
-
-
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     request: pytest.FixtureRequest,
     env: support.Env,
-    task_run: support.TaskRunner,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -196,143 +172,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, request, env=env, task_run=task_run)
-
-
-@pytest.mark.belt_child
-def test_the_task_skips_off_the_canon(planted: Planted) -> None:
-    """No tracked identity: the task says it skipped, stele never runs."""
-    done = planted.task()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == SKIPPED
-    assert planted.logged() == []
-
-
-@pytest.mark.belt_child
-def test_the_task_asserts_the_evidence(planted: Planted) -> None:
-    """The canon with both policies: the task's file calls stele, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
-    done = planted.task()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [f"{TASK}: stele: PASS"]
-    assert done.stderr.splitlines() == ["stub stele: walking"]
-    assert planted.logged() == ["\t".join(EVIDENCE)]
-
-
-@pytest.mark.belt_child
-def test_the_task_asserts_the_blast_radius(planted: Planted) -> None:
-    """audit:blast-radius' file: the policy and the VEX directory, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT, "security/vex/one.json")
-    done = planted.task("audit:blast-radius")
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == ["audit:blast-radius: stele: PASS"]
-    call = ["assert", "blast-radius", "--json", "--org", OWNER, "--policy", ASSERT]
-    assert planted.logged() == ["\t".join([*call, "--vex", "security/vex"])]
-
-
-@pytest.mark.belt_child
-def test_the_blast_radius_reds_on_no_vex(planted: Planted) -> None:
-    """audit:blast-radius' file with no VEX tracked: red, stele never runs."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
-    done = planted.task("audit:blast-radius")
-    assert done.returncode == canon_assert.EXIT_RED
-    expected = [f"audit:blast-radius: {SEVERAL} security/vex", NEVER_SKIPS]
-    assert done.stderr.splitlines() == expected
-    assert planted.logged() == []
-
-
-PERMISSIONS = "audit:caller-permissions"
-GRANTS = [
-    "assert",
-    "permissions",
-    "--json",
-    "--org",
-    OWNER,
-    "--policy",
-    ASSERT,
-    "--tree",
-    ".",
-]
-
-
-@pytest.mark.belt_child
-def test_the_task_asserts_the_grants(planted: Planted) -> None:
-    """audit:caller-permissions' file: the policy and the tree, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
-    done = planted.task(PERMISSIONS)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [f"{PERMISSIONS}: stele: PASS"]
-    assert planted.logged() == ["\t".join(GRANTS)]
-
-
-@pytest.mark.belt_child
-def test_a_short_grant_names_the_fix(planted: Planted) -> None:
-    """audit:caller-permissions' file on a FAIL: stele's, then the fix."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
-    planted.answer(FAIL, 1)
-    done = planted.task(PERMISSIONS)
-    assert done.returncode == 1
-    assert done.stdout.splitlines() == [f"{PERMISSIONS}: stele: FAIL"]
-    expected = [
-        "stub stele: walking",
-        f"{PERMISSIONS}: planted-org/repo@v1.0.0: evidence-complete: no provenance",
-        f"{PERMISSIONS}: a consumer's grant is below what canon",
-        "  HEAD's callee asks for — its next pin bump dies as",
-        "  startup_failure. Fix the stub before or with the bump (#358).",
-    ]
-    assert done.stderr.splitlines() == expected
-    assert planted.logged() == ["\t".join(GRANTS)]
-
-
-TAGS = "audit:release-tags"
-
-
-@pytest.mark.belt_child
-def test_the_task_asserts_the_tags(planted: Planted) -> None:
-    """audit:release-tags' file: the policy alone, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
-    done = planted.task(TAGS)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [f"{TAGS}: stele: PASS"]
-    call = ["assert", "tags", "--json", "--org", OWNER, "--policy", ASSERT]
-    assert planted.logged() == ["\t".join(call)]
-
-
-@pytest.mark.belt_child
-def test_the_tags_red_on_no_policy(planted: Planted) -> None:
-    """audit:release-tags' file with no policy tracked: red, stele never runs."""
-    planted.plant(canon_assert.IDENTITY)
-    done = planted.task(TAGS)
-    assert done.returncode == canon_assert.EXIT_RED
-    assert done.stderr.splitlines() == [f"{TAGS}: {ONE} {ASSERT}", NEVER_SKIPS]
-    assert planted.logged() == []
-
-
-CHAINS = "audit:source-vsa"
-
-
-@pytest.mark.belt_child
-def test_the_task_asserts_the_chains(planted: Planted) -> None:
-    """audit:source-vsa's file: both policies, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
-    done = planted.task(CHAINS)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [f"{CHAINS}: stele: PASS"]
-    call = ["assert", "chains", "--json", "--org", OWNER, "--policy", ASSERT]
-    assert planted.logged() == ["\t".join([*call, "--verify-policy", VERIFY])]
-
-
-@pytest.mark.belt_child
-def test_the_chains_red_on_no_policy(planted: Planted) -> None:
-    """audit:source-vsa's file with neither policy tracked: red, stele never runs."""
-    planted.plant(canon_assert.IDENTITY)
-    done = planted.task(CHAINS)
-    assert done.returncode == canon_assert.EXIT_RED
-    assert done.stderr.splitlines() == [
-        f"{CHAINS}: {SEVERAL} {ASSERT} {VERIFY}",
-        NEVER_SKIPS,
-    ]
-    assert planted.logged() == []
+    return Planted(tmp_path, request, env=env)
 
 
 ADVISED = ["--advice", "fix it", "--advice", "like this", "evidence"]

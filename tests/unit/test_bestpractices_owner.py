@@ -18,20 +18,13 @@ from pathlib import Path
 from belt import bestpractices_owner as owner
 from belt import decoded
 
+TESTDATA = Path(__file__).resolve().parents[1] / "testdata"
 DB = decoded.as_object(
-    decoded.load_json(
-        (
-            Path(__file__).resolve().parent / "testdata" / "bestpractices-13998.json"
-        ).read_bytes()
-    ),
+    decoded.load_json((TESTDATA / "bestpractices-13998.json").read_bytes()),
     "project 13998's entry",
 )
 CANON = decoded.as_object(
-    decoded.load_json(
-        (
-            Path(__file__).resolve().parent / "testdata" / "bestpractices-14058.json"
-        ).read_bytes()
-    ),
+    decoded.load_json((TESTDATA / "bestpractices-14058.json").read_bytes()),
     "project 14058's entry",
 )
 

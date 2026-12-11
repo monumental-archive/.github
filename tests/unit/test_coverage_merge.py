@@ -21,19 +21,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_merge, decoded
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-# Percentages as coverage_merge.percent writes them: two of three
-# truncated to two places, none of none counted whole; three of four
-# lines; and the data files the run's two Python processes write.
-WHOLE = 100.0
-TWO_OF_THREE = 66.66
-THREE_OF_FOUR = 75.0
-PYTHON_PROCESSES = 2
 
 # coverage.py from the belt's pytest environment, as `measured` runs it
 # (#2177, #2498): the suite runs in it.
@@ -167,7 +158,7 @@ class Measured:
         return statements, branches
 
 
-@fixture
+@pytest.fixture
 def measured(tmp_path: Path, env: support.Env) -> Measured:
     """Give each row its own Measured.
 
@@ -187,8 +178,7 @@ def test_four_rows_merge_to_one_runners_figure(measured: Measured) -> None:
         # artifact carries its row's directory, merged flat (#2178).
         shutil.move(measured.run_dir, rows / f"coverage-run-{index}")
     merged = measured.base / "merged"
-    none: list[str] = []
-    assert none == coverage_merge.merge(sorted(rows.iterdir()), merged)
+    assert coverage_merge.merge(sorted(rows.iterdir()), merged) == []
     # The merged directory is read at the rows' own path, as the job reads it.
     shutil.move(merged, measured.run_dir)
     split = measured.figure(measured.run_dir)
@@ -197,7 +187,7 @@ def test_four_rows_merge_to_one_runners_figure(measured: Measured) -> None:
         measured.measure(task, "")
     whole = measured.figure(measured.run_dir)
     assert whole == split
-    assert split[1] < WHOLE  # `h(0)` is never run: a branch is missed
+    assert split[1] < 100.0  # `h(0)` is never run: a branch is missed
 
 
 def test_one_row_merges_as_one_row(
@@ -276,8 +266,9 @@ def test_the_summary_is_istanbuls() -> None:
         }
     }
     assert want == got
-    assert coverage_merge.percent(2, 3) == TWO_OF_THREE
-    assert coverage_merge.percent(0, 0) == WHOLE
+    # Truncated to two places, and none of none counted whole.
+    assert coverage_merge.percent(2, 3) == pytest.approx(66.66, abs=0)
+    assert coverage_merge.percent(0, 0) == pytest.approx(100.0, abs=0)
 
 
 def test_rows_are_merged_by_leg() -> None:
@@ -295,15 +286,13 @@ def test_rows_are_merged_by_leg() -> None:
             (row / "python").mkdir()
             (row / "python" / f".coverage.host.{index}").write_text("d")
         run = base / "run"
-        none: list[str] = []
-        assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
-        assert ts_lines(run / "typescript" / "test") == THREE_OF_FOUR
+        assert coverage_merge.merge(sorted((base / "rows").iterdir()), run) == []
+        assert ts_lines(run / "typescript" / "test") == pytest.approx(75.0, abs=0)
         assert "LH:3" in (run / "rust-lcov.info").read_text()
         assert (run / "rust").is_dir()
         got = sorted(p.name for p in (run / "go").iterdir())
-        want: list[str] = ["covcounters.x.0", "covcounters.x.1", "covmeta.x"]
-        assert want == got
-        assert len(list((run / "python").iterdir())) == PYTHON_PROCESSES
+        assert got == ["covcounters.x.0", "covcounters.x.1", "covmeta.x"]
+        assert len(list((run / "python").iterdir())) == 2
 
 
 def ts_lines(task: Path) -> object:
@@ -331,13 +320,11 @@ def test_each_vitest_task_merges_into_its_own_directory() -> None:
             (base / "rows" / row / "typescript" / task).mkdir(parents=True)
             (base / "rows" / row / "typescript" / task / "lcov.info").write_text(text)
         run = base / "run"
-        none: list[str] = []
-        assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
+        assert coverage_merge.merge(sorted((base / "rows").iterdir()), run) == []
         got = sorted(p.name for p in (run / "typescript").iterdir())
-        want: list[str] = ["test%3Aa", "test%3Ab"]
-        assert want == got
-        assert ts_lines(run / "typescript" / "test%3Aa") == THREE_OF_FOUR
-        assert ts_lines(run / "typescript" / "test%3Ab") == WHOLE / 2
+        assert got == ["test%3Aa", "test%3Ab"]
+        assert ts_lines(run / "typescript" / "test%3Aa") == pytest.approx(75.0, abs=0)
+        assert ts_lines(run / "typescript" / "test%3Ab") == pytest.approx(50.0, abs=0)
 
 
 def test_a_clash_is_red() -> None:
@@ -348,8 +335,7 @@ def test_a_clash_is_red() -> None:
             (base / "rows" / f"r{index}" / "go").mkdir(parents=True)
             (base / "rows" / f"r{index}" / "go" / "covmeta.x").write_text(str(index))
         got = coverage_merge.merge(sorted((base / "rows").iterdir()), base / "run")
-        want: list[str] = ["covmeta.x: rows r0 and r1 wrote it with different contents"]
-        assert want == got
+        assert got == ["covmeta.x: rows r0 and r1 wrote it with different contents"]
 
 
 def test_two_rows_plpgsql_reports_reach_one_directory() -> None:
@@ -361,12 +347,9 @@ def test_two_rows_plpgsql_reports_reach_one_directory() -> None:
         (base / "rows" / "r1").mkdir(parents=True)
         (base / "rows" / "r1" / "plpgsql-coverage.json").write_text("[]")
         run = base / "run"
-        none: list[str] = []
-        got = coverage_merge.merge(sorted((base / "rows").iterdir()), run)
-        assert none == got
-        files: list[str] = sorted(p.name for p in (run / "plpgsql-coverage").iterdir())
-        want: list[str] = ["db-a.json", "r1.json"]
-        assert want == files
+        assert coverage_merge.merge(sorted((base / "rows").iterdir()), run) == []
+        files = sorted(p.name for p in (run / "plpgsql-coverage").iterdir())
+        assert files == ["db-a.json", "r1.json"]
         assert not (run / "plpgsql-coverage.json").exists()
 
 
@@ -378,8 +361,7 @@ def test_one_single_report_is_kept_as_the_file() -> None:
         (base / "rows" / "r0" / "plpgsql-coverage.json").write_text("{}")
         (base / "rows" / "r1").mkdir(parents=True)
         run = base / "run"
-        none: list[str] = []
-        assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
+        assert coverage_merge.merge(sorted((base / "rows").iterdir()), run) == []
         assert (run / "plpgsql-coverage.json").read_text() == "{}"
         assert (run / "plpgsql-coverage" / "r0.json").is_file()
 
@@ -422,13 +404,12 @@ BRDA:9,0,0,4
 
 def test_a_tracefile_is_read_as_its_writer_means_it() -> None:
     """Each line and branch of the file's record, and nothing outside it."""
-    want: coverage_merge.Lcov = {
+    assert coverage_merge.read_lcov(VITEST) == {
         "src/a:b.ts": (
             {1: 5, 2: 0},
             {("10", "0", "0"): 1, ("9", "0", "0"): 0, ("9", "0", "1"): 3},
         )
     }
-    assert want == coverage_merge.read_lcov(VITEST)
 
 
 def test_a_merge_into_nothing_is_the_tracefile() -> None:
@@ -469,8 +450,7 @@ def test_the_typescript_merge_is_written_whole() -> None:
             base,
             {"r0/typescript/t/lcov.info": ONE, "r1/typescript/t/lcov.info": TWO},
         )
-        none: list[str] = []
-        assert none == coverage_merge.merge(rows, base / "run")
+        assert coverage_merge.merge(rows, base / "run") == []
         task = base / "run" / "typescript" / "t"
         assert (task / "lcov.info").read_text() == (
             "SF:a.ts\nBRDA:1,0,0,1\nBRDA:1,0,1,2\nBRF:2\nBRH:2\n"
@@ -498,11 +478,10 @@ def test_a_merge_run_again_is_whole() -> None:
                 "r1/go/covmeta.x": "m",
             },
         )
-        none: list[str] = []
         for _ in range(2):
-            assert none == coverage_merge.merge(rows, base / "run")
+            assert coverage_merge.merge(rows, base / "run") == []
         got = sorted(str(p.relative_to(base / "run")) for p in base.glob("run/**/*"))
-        want: list[str] = [
+        assert got == [
             "go",
             "go/covmeta.x",
             "rust",
@@ -512,7 +491,6 @@ def test_a_merge_run_again_is_whole() -> None:
             "typescript/t/coverage-summary.json",
             "typescript/t/lcov.info",
         ]
-        assert want == got
 
 
 def test_a_rust_row_with_no_tracefile_still_makes_the_directory() -> None:
@@ -520,8 +498,7 @@ def test_a_rust_row_with_no_tracefile_still_makes_the_directory() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         base = Path(scratch)
         rows = plant(base, {"r0/rust/profile": "p", "r1/rust/profile": "q"})
-        none: list[str] = []
-        assert none == coverage_merge.merge(rows, base / "run")
+        assert coverage_merge.merge(rows, base / "run") == []
         assert [p.name for p in (base / "run").iterdir()] == ["rust"]
 
 
@@ -558,8 +535,7 @@ def test_every_clash_is_red_by_name(files: dict[str, str], clash: str) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         base = Path(scratch)
         got = coverage_merge.merge(plant(base, files), base / "run")
-        want: list[str] = [clash]
-        assert want == got
+        assert got == [clash]
 
 
 def test_a_single_report_never_overwrites_the_run() -> None:
@@ -570,13 +546,12 @@ def test_a_single_report_never_overwrites_the_run() -> None:
         (base / "run").mkdir()
         (base / "run" / "plpgsql-coverage.json").write_text("[]")
         got = coverage_merge.merge(rows, base / "run")
-        want: list[str] = [
+        assert got == [
             (
                 "plpgsql-coverage.json: the run directory already held it,"
                 " and row r0 wrote other bytes"
             )
         ]
-        assert want == got
 
 
 def test_a_clash_is_found_by_content_not_by_size_and_time() -> None:
@@ -590,10 +565,9 @@ def test_a_clash_is_found_by_content_not_by_size_and_time() -> None:
         for path in (rows[0] / "go" / "covmeta.x", held):
             os.utime(path, (0, 0))
         got = coverage_merge.merge(rows, base / "run")
-        want: list[str] = [
+        assert got == [
             "covmeta.x: the run directory already held it, and row r0 wrote other bytes"
         ]
-        assert want == got
 
 
 def test_a_clash_on_the_command_line_is_red(

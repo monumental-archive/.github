@@ -8,8 +8,6 @@ import itertools
 
 from belt import clippy_ladder
 
-# The count docs/tooling-verdicts.md names and every task prints.
-THIRTEEN = 13
 HEAD = [
     "-D",
     "warnings",
@@ -65,4 +63,4 @@ def test_the_ladder_allows_both_lints() -> None:
 
 def test_the_count_is_thirteen() -> None:
     """Thirteen named contradictions, the count every task prints."""
-    assert len(clippy_ladder.CONTRADICTIONS) == THIRTEEN
+    assert len(clippy_ladder.CONTRADICTIONS) == 13

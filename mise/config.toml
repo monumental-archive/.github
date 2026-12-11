@@ -26,7 +26,7 @@
 # runs, naming `mise self-update`. The hard form: `{ soft = … }` only
 # warns. Renovate moves this line in the pull request that moves the
 # workflows' `jdx/mise-action` `version:` (renovate.json), and
-# tests/test_belt_min_version.py holds it to ci.yml's.
+# tests/repo/test_belt_min_version.py holds it to ci.yml's.
 # renovate: mise-min-version
 min_version = "2026.12.3"
 

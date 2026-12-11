@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -140,7 +139,7 @@ class InstallTheBeltsPython:
         return self.log.read_text() if self.log.exists() else ""
 
 
-@fixture
+@pytest.fixture
 def install_the_belts_python(
     tmp_path: Path, canon: support.Canon, env: support.Env
 ) -> InstallTheBeltsPython:
