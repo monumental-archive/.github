@@ -15,13 +15,14 @@ with no workflow at all they are red; otherwise a workflow that calls
 the canon's repo-own-audits.yml collects them all, or each must appear
 as `mise run <task>` in a workflow.
 
-The workflows searched are the files named, exactly: GitHub runs a
-workflow only from those, so nothing else in the directory schedules a
-task. A name matches when no `[a-z-]` follows it, so `audit:fuzz` is not
+The workflows searched are the tracked files of belt/selections.py's
+`workflows`, read in process (#2706): GitHub runs a workflow only from
+those, so nothing else in the directory schedules a task. A name
+matches when no `[a-z-]` follows it, so `audit:fuzz` is not
 `audit:fuzz-long`.
 
 Usage:
-  belt audit-scheduled [WORKFLOW...]
+  belt audit-scheduled
 
 The canon's OWNER/REPO (security/identity.toml, `identity.field`) is
 read when there are own tasks and workflows. Each file is read as UTF-8,
@@ -35,7 +36,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings, identity, own_audits, tracked
+from belt import decoded, findings, identity, own_audits, selections, tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -44,25 +45,23 @@ AUDIT = re.compile(r'^\[tasks\."audit:([a-z-]+)"\]')
 NAME = "lint:audit-scheduled"
 
 
-class Args(argparse.Namespace):
-    """The command line, typed."""
-
-    workflows: list[str]
-
-
-def read(path: Path) -> list[str] | None:
+def read(path: Path) -> list[str]:
     """Read a file as UTF-8, strictly.
 
     Returns:
-        Its lines, a CRLF or a lone CR read as a newline; None after the finding
-        when it cannot be read or is not UTF-8.
+        Its lines, a CRLF or a lone CR read as a newline.
+
+    Raises:
+        findings.RefusedError: it cannot be read or is not UTF-8, the
+            file its subject, ending EXIT_ERROR.
 
     """
     try:
         return decoded.load_text(path.read_bytes()).split("\n")
     except (OSError, decoded.UndecodableError) as err:
-        findings.finding("", f"{path}: {err}")
-        return None
+        raise findings.RefusedError(
+            str(err), subject=str(path), status=EXIT_ERROR
+        ) from err
 
 
 def runs(lines: list[str], task: str) -> bool:
@@ -165,53 +164,43 @@ def own_half(own: list[str], lines: list[str], canon: str | None) -> int:
     return 0
 
 
-def canon_of() -> str | None:
+def canon_of() -> str:
     """Name the canon, as the identity declaration states it.
 
     Returns:
-        OWNER/REPO; None after the finding when it cannot be read.
+        OWNER/REPO.
+
+    Raises:
+        findings.RefusedError: the declaration cannot name it.
 
     """
     try:
         return f"{identity.field('owner')}/{identity.field('repo')}"
     except identity.IdentityError as err:
-        findings.finding("", str(err))
-        return None
+        raise findings.RefusedError(str(err)) from err
 
 
 def main(argv: list[str]) -> int:
-    """Run both halves over the workflows named.
+    """Run both halves over the tracked workflows.
+
+    A canon that cannot be named, or a file that cannot be read, is
+    its reader's refusal (`canon_of`, `read`).
 
     Returns:
         0 when both hold; EXIT_RED when one does not, or when the own
-        tasks or the canon cannot be read; EXIT_ERROR on a read error.
+        tasks cannot be read.
 
     """
     parser = argparse.ArgumentParser(prog="belt audit-scheduled")
-    parser.add_argument("workflows", nargs="*")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
+    parser.parse_args(argv)
+    workflows = selections.selected("workflows", root=Path.cwd())
     own = own_audits.tasks()
-    canon: str | None = None
-    if own and args.workflows:
-        canon = canon_of()
-        if canon is None:
-            return EXIT_RED
-    lines: list[str] = []
-    for name in args.workflows:
-        workflow = read(Path(name))
-        if workflow is None:
-            return EXIT_ERROR
-        lines += workflow
+    canon = canon_of() if own and workflows else None
+    lines = [line for name in workflows for line in read(Path(name))]
     status = 0
     # The belt half applies where git tracks a belt config (#2013).
     if tracked.has(str(CONFIG), root=Path.cwd()):
-        config = read(CONFIG)
-        if config is None:
-            return EXIT_ERROR
-        status = belt_half(config, lines)
+        status = belt_half(read(CONFIG), lines)
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
         return status

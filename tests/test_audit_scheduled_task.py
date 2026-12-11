@@ -1,6 +1,6 @@
 """lint:audit-scheduled's task body, run as a child (#358 seam 1, #1355, #1858).
 
-This file holds the task half. tests/test_audit_scheduled.py holds the
+This file holds the task half. tests/unit/test_audit_scheduled.py holds the
 in-process rows of belt/audit_scheduled.py. The task's own file runs in
 a planted tree that carries a belt config and workflows. Its second half (the
 repository's OWN audit tasks) asks mise for the task list

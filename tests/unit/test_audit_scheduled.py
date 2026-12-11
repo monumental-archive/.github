@@ -6,26 +6,26 @@ caller. These rows hold the rest of the helper, a row per branch, each
 asserting its message: zero belt audit tasks, a name that is a prefix
 of another's, no config and no own task, own tasks with no workflow
 (alone and beside a red belt half), own tasks each run by a workflow,
-collected by the canon itself (`./`), a scheduler in a file the
-selection does not name (through the body), own tasks with no identity
-to name the canon by, own tasks that cannot be enumerated, and a
-workflow or a belt config that is not UTF-8.
+collected by the canon itself (`./`), a scheduler in a tracked file the
+selection does not name, own tasks with no identity to name the canon
+by, own tasks that cannot be enumerated, and a workflow or a belt
+config that is not UTF-8. The command reads the tracked workflows
+itself (#2706), so each row tracks what it plants, and each is ended
+as the launcher ends a command: a file that cannot be read, or a canon
+that cannot be named, is the one refusal.
 
 The own tasks are belt/own_audits.py's, read in process against the
 belt's real config: mise is a stand-in first on PATH
 (support.mise_stub) listing what the row names.
 """
 
-import itertools
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_scheduled, identity, launcher
-from belt.testing.typed_pytest import fixture
+from belt import audit_scheduled, findings, identity, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -34,10 +34,9 @@ if TYPE_CHECKING:
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:audit-scheduled"
-USAGE = 2  # argparse's status for a command line it refuses
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -46,7 +45,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BELT = support.MISE
 CANON = "monumental-archive/.github"
 CONFIG = '[tasks."audit:fuzz"]\nrun = "x"\n\n[tasks."audit:fuzz-long"]\nrun = "x"\n'
 NONE_OWN = "lint:audit-scheduled: this repository defines no audit:* of its own"
@@ -104,7 +102,7 @@ class Helper:
         self.git("add", "--", "mise/config.toml")
 
     def plant(self, name: str, text: str | bytes) -> str:
-        """Write one workflow.
+        """Write one file in the workflows directory, and track it.
 
         Returns:
             Its path from the tree's top.
@@ -117,6 +115,7 @@ class Helper:
             path.write_bytes(text)
         else:
             path.write_text(text)
+        self.git("add", "--", rel)
         return rel
 
     def enter(
@@ -132,7 +131,17 @@ class Helper:
         monkeypatch.chdir(self.tree)
 
 
-@fixture
+def checked() -> int:
+    """Run the command in the working tree, ended as the launcher ends it.
+
+    Returns:
+        Its status.
+
+    """
+    return launcher.ended(lambda: audit_scheduled.main([]))
+
+
+@pytest.fixture
 def helper_state(tmp_path: Path, env: support.Env) -> Helper:
     """Give each row its own Helper.
 
@@ -151,7 +160,7 @@ def test_zero_belt_audits_is_red(
     """A belt config naming no audit task: the enumeration is broken."""
     helper_state.config('[tasks."lint:x"]\nrun = "x"\n')
     helper_state.enter(monkeypatch)
-    status = audit_scheduled.main([])
+    status = checked()
     out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_RED
     broken = (
@@ -168,9 +177,9 @@ def test_a_prefix_name_is_not_its_longer_sibling(
 ) -> None:
     """Running audit:fuzz-long does not schedule audit:fuzz."""
     helper_state.config(CONFIG)
-    rel = helper_state.plant("x.yml", "      - run: mise run audit:fuzz-long\n")
+    helper_state.plant("x.yml", "      - run: mise run audit:fuzz-long\n")
     helper_state.enter(monkeypatch)
-    status = audit_scheduled.main([rel])
+    status = checked()
     _out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_RED
     assert err.splitlines() == unscheduled(" audit:fuzz")
@@ -183,11 +192,11 @@ def test_both_scheduled_at_a_line_end_and_before_a_blank(
 ) -> None:
     """A name at the line's end, and one followed by a blank, both count."""
     helper_state.config(CONFIG)
-    rel = helper_state.plant(
+    helper_state.plant(
         "x.yml", "run: mise run audit:fuzz\nrun: mise run audit:fuzz-long --x\n"
     )
     helper_state.enter(monkeypatch)
-    status = audit_scheduled.main([rel])
+    status = checked()
     out, err = capfd.readouterr()
     assert status == 0, err
     expected = [
@@ -204,7 +213,7 @@ def test_no_config_and_no_own_task(
 ) -> None:
     """A consumer with no audit task of its own: one line, ok."""
     helper_state.enter(monkeypatch)
-    status = audit_scheduled.main([])
+    status = checked()
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.splitlines() == [NONE_OWN]
@@ -217,7 +226,7 @@ def test_own_tasks_and_no_workflow_are_red(
 ) -> None:
     """Own tasks with no workflow at all: red, each task listed."""
     helper_state.enter(monkeypatch, "audit:custom", "audit:other")
-    status = audit_scheduled.main([])
+    status = checked()
     out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_RED
     assert err.splitlines() == NO_FLOWS
@@ -232,9 +241,9 @@ def test_a_red_belt_half_stays_red(
     """The belt half red and own tasks collected: still red."""
     helper_state.config(CONFIG)
     caller = f"    uses: {CANON}/.github/workflows/repo-own-audits.yml@x\n"
-    rel = helper_state.plant("x.yml", caller)
+    helper_state.plant("x.yml", caller)
     helper_state.enter(monkeypatch, "audit:custom")
-    status = audit_scheduled.main([rel])
+    status = checked()
     out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_RED
     assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
@@ -251,10 +260,10 @@ def test_own_tasks_each_run_by_a_workflow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each own task run directly: ok, counted."""
-    one = helper_state.plant("a.yml", "run: mise run audit:custom\n")
-    two = helper_state.plant("b.yaml", "run: mise run audit:other # weekly\n")
+    helper_state.plant("a.yml", "run: mise run audit:custom\n")
+    helper_state.plant("b.yaml", "run: mise run audit:other # weekly\n")
     helper_state.enter(monkeypatch, "audit:custom", "audit:other")
-    status = audit_scheduled.main([one, two])
+    status = checked()
     out, err = capfd.readouterr()
     assert status == 0, err
     each = (
@@ -271,9 +280,9 @@ def test_the_canon_collects_its_own_by_path(
 ) -> None:
     """`./.github/workflows/repo-own-audits.yaml` collects in the canon."""
     caller = "    uses:\t./.github/workflows/repo-own-audits.yaml\n"
-    rel = helper_state.plant("own.yml", caller)
+    helper_state.plant("own.yml", caller)
     helper_state.enter(monkeypatch, "audit:custom")
-    status = audit_scheduled.main([rel])
+    status = checked()
     out, err = capfd.readouterr()
     assert status == 0, err
     collected = (
@@ -283,33 +292,20 @@ def test_the_canon_collects_its_own_by_path(
     assert out.splitlines() == [collected]
 
 
-@pytest.mark.belt_child
 def test_a_file_outside_the_workflows_schedules_nothing(
     helper_state: Helper,
-    track: support.Track,
-    task_run: support.TaskRunner,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Through the body: a file the selection does not name schedules nothing."""
+    """A tracked file the selection does not name schedules nothing."""
     helper_state.config('[tasks."audit:fuzz"]\nrun = "x"\n')
     helper_state.plant("top.yml", "run: true\n")
     helper_state.plant("notes.md", "run: mise run audit:fuzz\n")
-    bin_dir = support.mise_stub(helper_state.tmp / "bin", support.listing())
-    track(helper_state.tree)
-    as_mise = task_run(TASK)
-    env = helper_state.env | {
-        "ORG_BELT_DIR": str(BELT),
-        "ORG_PYTHON": sys.executable,
-        "PATH": f"{bin_dir}:{helper_state.env['PATH']}",
-    }
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=helper_state.tree,
-        env=env | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == audit_scheduled.EXIT_RED
-    assert done.stderr.splitlines() == unscheduled(" audit:fuzz")
+    helper_state.enter(monkeypatch)
+    status = checked()
+    _out, err = capfd.readouterr()
+    assert status == audit_scheduled.EXIT_RED
+    assert err.splitlines() == unscheduled(" audit:fuzz")
 
 
 def test_own_tasks_need_the_identity(
@@ -318,10 +314,10 @@ def test_own_tasks_need_the_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Own tasks and workflows, no identity to name the canon by: red."""
-    rel = helper_state.plant("a.yml", "run: mise run audit:custom\n")
+    helper_state.plant("a.yml", "run: mise run audit:custom\n")
     helper_state.enter(monkeypatch, "audit:custom")
     monkeypatch.setattr(identity, "ROOT", helper_state.tmp)
-    status = audit_scheduled.main([rel])
+    status = checked()
     out, err = capfd.readouterr()
     assert (status, out) == (audit_scheduled.EXIT_RED, "")
     declaration = helper_state.tmp / "security" / "identity.toml"
@@ -341,7 +337,7 @@ def test_not_utf8_is_an_error(
     """A workflow that is not UTF-8 is refused by name, exit 2."""
     rel = helper_state.plant("bad.yml", b"run: \xff\n")
     helper_state.enter(monkeypatch)
-    status = audit_scheduled.main([rel])
+    status = checked()
     _out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_ERROR
     assert err == f"lint:audit-scheduled: {rel}: not UTF-8: byte 5 cannot be decoded\n"
@@ -356,7 +352,7 @@ def test_a_belt_config_not_utf8_is_an_error(
     helper_state.config(CONFIG)
     (helper_state.tree / "mise" / "config.toml").write_bytes(b"[tasks]\xff\n")
     helper_state.enter(monkeypatch)
-    status = audit_scheduled.main([])
+    status = checked()
     out, err = capfd.readouterr()
     assert (status, out) == (audit_scheduled.EXIT_ERROR, "")
     assert err == (
@@ -372,7 +368,7 @@ def test_unenumerable_own_tasks_are_red(
     """A listing mise cannot give: red, never "defines none"."""
     helper_state.config(CONFIG)
     helper_state.enter(monkeypatch, status=1)
-    status = launcher.ended(lambda: audit_scheduled.main([]))
+    status = checked()
     out, err = capfd.readouterr()
     assert (status, out) == (audit_scheduled.EXIT_RED, "")
     assert err.splitlines() == [
@@ -390,9 +386,9 @@ def test_own_tasks_some_unrun_are_red_each_named(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A workflow runs one own task of three: red, the other two named."""
-    rel = helper_state.plant("a.yml", "run: mise run audit:third\n")
+    helper_state.plant("a.yml", "run: mise run audit:third\n")
     helper_state.enter(monkeypatch, "audit:custom", "audit:other", "audit:third")
-    status = audit_scheduled.main([rel])
+    status = checked()
     out, err = capfd.readouterr()
     assert (status, out) == (audit_scheduled.EXIT_RED, "")
     assert err.splitlines() == [
@@ -413,10 +409,10 @@ def test_no_own_task_never_asks_for_the_canon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Workflows and no own task: the identity is never read, so none is owed."""
-    rel = helper_state.plant("a.yml", "run: true\n")
+    helper_state.plant("a.yml", "run: true\n")
     helper_state.enter(monkeypatch)
     monkeypatch.setattr(identity, "ROOT", helper_state.tmp)
-    status = audit_scheduled.main([rel])
+    status = checked()
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out.splitlines() == [NONE_OWN]
@@ -434,7 +430,7 @@ def test_the_config_is_asked_of_the_working_tree(
     subprocess.run(["git", "init", "-q"], cwd=other, env=helper_state.env, check=True)
     helper_state.enter(monkeypatch)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    status = audit_scheduled.main([])
+    status = checked()
     _out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_RED
     broken = (
@@ -450,7 +446,7 @@ def test_a_bad_call_names_the_command(
     with pytest.raises(SystemExit) as ended:
         audit_scheduled.main(["--x"])
     _out, err = capfd.readouterr()
-    assert ended.value.code == USAGE
+    assert ended.value.code == support.USAGE
     assert err.startswith("usage: belt audit-scheduled "), err
 
 
@@ -461,12 +457,12 @@ def test_each_line_is_flushed_as_it_is_printed(
 ) -> None:
     """The belt half's line and the no-own line each reach the log at once."""
     helper_state.config(CONFIG)
-    rel = helper_state.plant(
+    helper_state.plant(
         "x.yml", "run: mise run audit:fuzz\nrun: mise run audit:fuzz-long\n"
     )
     helper_state.enter(monkeypatch)
     out = flushed()
-    status = audit_scheduled.main([rel])
+    status = checked()
     assert status == 0
     belt = "lint:audit-scheduled: 2 belt audit task(s), every one scheduled\n"
     assert out.at == [belt, f"{belt}{NONE_OWN}\n"]
@@ -495,10 +491,39 @@ def test_the_own_half_line_is_flushed(
     line: str,
 ) -> None:
     """The own half's green line reaches the log as it is printed."""
-    names = list(itertools.starmap(helper_state.plant, callers.items()))
+    for name, text in callers.items():
+        helper_state.plant(name, text)
     helper_state.enter(monkeypatch, "audit:custom")
     out = flushed()
-    status = audit_scheduled.main(names)
+    status = checked()
     assert status == 0
     assert out.at[-1:] == [f"lint:audit-scheduled: {line}\n"]
     assert out.getvalue() == f"lint:audit-scheduled: {line}\n"
+
+
+def test_an_unreadable_file_is_the_one_refusal(tmp_path: Path) -> None:
+    """A file that is not UTF-8 is refused with its path as the subject."""
+    bad = tmp_path / "bad.yml"
+    bad.write_bytes(b"run: \xff\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        audit_scheduled.read(bad)
+    assert str(refused.value) == "not UTF-8: byte 5 cannot be decoded"
+    assert (refused.value.subject, refused.value.status) == (
+        str(bad),
+        audit_scheduled.EXIT_ERROR,
+    )
+
+
+def test_a_canon_with_no_identity_is_the_one_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No declaration to name the canon by: the refusal carries its words."""
+    monkeypatch.setattr(identity, "ROOT", tmp_path)
+    with pytest.raises(findings.RefusedError) as refused:
+        audit_scheduled.canon_of()
+    declaration = tmp_path / "security" / "identity.toml"
+    assert str(refused.value) == (
+        f"{declaration} missing — a tree carrying the belt owes the identity"
+        " declaration (#579)"
+    )
+    assert (refused.value.subject, refused.value.status) == ("", 1)
