@@ -813,7 +813,7 @@ def share(label: str, files: list[str]) -> Dealt:
     """
     try:
         named = shard.parse(os.environ.get(shard.VARIABLE, ""))
-    except shard.ShardError as err:
+    except findings.RefusedError as err:
         raise findings.RefusedError(str(err), status=EXIT_USAGE) from err
     if named is None or named == (1, 1):
         return Dealt(files, None)

@@ -51,8 +51,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, shard, shard_runner, shard_times
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, launcher, shard, shard_runner, shard_times
 from belt.tree import MISE, ROOT
 from tests import support
 
@@ -163,7 +162,6 @@ elif args[0] == "test":
 
 
 TRUE: list[str] = ["true"]
-USAGE = 2
 
 
 def words(out: str) -> list[str]:
@@ -269,21 +267,18 @@ class Runner:
     def whole(self, n: int, shares: list[list[str]], population: list[str]) -> None:
         """Hold the shards to the population and the reports to the shares."""
         ran = sorted(item for share in shares for item in share)
-        want: list[str] = sorted(population)
-        assert want == ran
-        none: list[str] = []
-        assert none == shard.union(shard.load(self.reports), {"test:suite": n})
+        assert sorted(population) == ran
+        assert shard.union(shard.load(self.reports), {"test:suite": n}) == []
         reported: dict[int, list[str]] = {}
         for doc in shard.load(self.reports):
             k = decoded.as_int(doc.get("shard"), "shard")
             items = decoded.as_array(doc.get("ran"), "ran")
             reported[k] = sorted(decoded.as_str(i, "ran") for i in items)
         mine = {k: sorted(share) for k, share in enumerate(shares, 1) if share}
-        kept: dict[int, list[str]] = {k: v for k, v in reported.items() if v}
-        assert mine == kept
+        assert mine == {k: v for k, v in reported.items() if v}
 
 
-@fixture
+@pytest.fixture
 def runner(tmp_path: Path, env: support.Env) -> Runner:
     """Give each row its own Runner.
 
@@ -330,13 +325,11 @@ def test_the_contract_the_stand_in_keeps(
     shares: list[list[str]] = []
     for k in range(1, 2 + 1):
         runner.enter(monkeypatch, f"{k}/{2}", {"STUB_FILES": " ".join(FILES)})
-        status = shard_runner.main(["--", "vitest", "run"])
+        status = launcher.ended(lambda: shard_runner.main(["--", "vitest", "run"]))
         out, err = capfd.readouterr()
         assert status == 0, err
         shares.append(runner.share(words(out), {"STUB_FILES": " ".join(FILES)}))
-    want: list[list[str]] = [sorted(order[:3]), sorted(order[3:])]
-    got: list[list[str]] = [sorted(s) for s in shares]
-    assert want == got
+    assert [sorted(order[:3]), sorted(order[3:])] == [sorted(s) for s in shares]
 
 
 def test_the_command_gains_the_flag(
@@ -344,11 +337,12 @@ def test_the_command_gains_the_flag(
 ) -> None:
     """`run` and the repository's own arguments kept, `--shard` appended."""
     runner.enter(monkeypatch, "2/2", {"STUB_FILES": " ".join(FILES)})
-    status = shard_runner.main(["--", "vitest", "--project", "unit"])
+    status = launcher.ended(
+        lambda: shard_runner.main(["--", "vitest", "--project", "unit"])
+    )
     out, err = capfd.readouterr()
     assert status == 0, err
-    want: list[str] = ["vitest", "run", "--project", "unit", "--shard=2/2"]
-    assert want == words(out)
+    assert words(out) == ["vitest", "run", "--project", "unit", "--shard=2/2"]
 
 
 def test_a_vitest_with_projects_is_handed_root_relative_paths(
@@ -374,7 +368,7 @@ def test_more_shards_than_files_is_red(
 ) -> None:
     """More shards than files: vitest refuses, so the adapter is red, by name."""
     runner.enter(monkeypatch, "1/9", {"STUB_FILES": " ".join(FILES)})
-    status = shard_runner.main(["--", "vitest", "run"])
+    status = launcher.ended(lambda: shard_runner.main(["--", "vitest", "run"]))
     err = capfd.readouterr().err
     assert status == 1
     assert "--shard <count> must be a smaller than count of test files" in err
@@ -440,7 +434,7 @@ class Workspace(NamedTuple):
     target: Path
 
 
-@fixture(scope="module")
+@pytest.fixture(scope="module")
 def workspace(tmp_path_factory: pytest.TempPathFactory, env: support.Env) -> Workspace:
     """Plant the workspace and build its tests once, with the pinned nextest.
 
@@ -517,7 +511,7 @@ class Nextest:
         return sorted(self.ran.read_text().splitlines())
 
 
-@fixture
+@pytest.fixture
 def nextest(tmp_path: Path, workspace: Workspace, env: support.Env) -> Nextest:
     """Give each row its own reports over the one built workspace.
 
@@ -539,15 +533,16 @@ def test_nextest_two_and_three_shards_run_the_suite_once(
     shares: list[list[str]] = []
     for k in range(1, n + 1):
         nextest.enter(monkeypatch, f"{k}/{n}")
-        status = shard_runner.main(["--", "cargo", "nextest", "run", "--workspace"])
+        status = launcher.ended(
+            lambda: shard_runner.main(["--", "cargo", "nextest", "run", "--workspace"])
+        )
         out, err = capfd.readouterr()
         assert status == 0, err
         shares.append(nextest.share(words(out)))
     ran = sorted(test for share in shares for test in share)
     assert ran == TESTS
     reports = shard.load(nextest.reports)
-    none: list[str] = []
-    assert none == shard.union(reports, {"test:suite": n})
+    assert shard.union(reports, {"test:suite": n}) == []
     for doc in reports:
         assert doc["population"] == TESTS
         assert doc["ran"] == shares[decoded.as_int(doc["shard"], "shard") - 1]
@@ -654,7 +649,7 @@ def test_the_share_is_this_shards_files_and_the_union_the_population(
     shares: list[list[str]] = []
     for k in range(1, n + 1):
         runner.enter(monkeypatch, f"{k}/{n}", fixture)
-        status = shard_runner.main(["--", *command])
+        status = launcher.ended(lambda: shard_runner.main(["--", *command]))
         out, err = capfd.readouterr()
         assert status == 0, err
         shares.append(runner.share(words(out), fixture))
@@ -667,20 +662,22 @@ def test_options_stay_and_paths_become_files(
 ) -> None:
     """A valued option's value is not a path; the paths become the share."""
     runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(TEST_FILES)})
-    status = shard_runner.main([
-        "--",
-        "python3",
-        "-m",
-        "pytest",
-        "-c",
-        "cfg.toml",
-        "--durations=10",
-        "tests",
-    ])
+    status = launcher.ended(
+        lambda: shard_runner.main([
+            "--",
+            "python3",
+            "-m",
+            "pytest",
+            "-c",
+            "cfg.toml",
+            "--durations=10",
+            "tests",
+        ])
+    )
     out, err = capfd.readouterr()
     assert status == 0, err
     report = shard.recording("pytest", ".pytest.xml")
-    want: list[str] = [
+    assert [
         "python3",
         "-m",
         "pytest",
@@ -690,8 +687,7 @@ def test_options_stay_and_paths_become_files(
         *("--junitxml", str(report), "-o", "junit_family=xunit1"),
         "tests/sub/test_c.py",
         "tests/test_b.py",
-    ]
-    assert want == words(out)
+    ] == words(out)
 
 
 def test_the_pytest_listing_carries_every_belt_runs_arguments(
@@ -701,7 +697,7 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
     listed = runner.base / "listed"
     fixture = {"STUB_FILES": " ".join(TEST_FILES), "STUB_LISTED": str(listed)}
     runner.enter(monkeypatch, "1/2", fixture)
-    status = shard_runner.main(["--", "pytest", "-q", "tests"])
+    status = launcher.ended(lambda: shard_runner.main(["--", "pytest", "-q", "tests"]))
     assert status == 0, capfd.readouterr().err
     assert listed.read_text().split("\0") == [
         "-q",
@@ -850,7 +846,7 @@ def test_a_vitest_that_does_not_keep_its_share_is_red(
     fixture = {"STUB_FILES": " ".join(FILES), "STUB_NO_SEQUENCER": "1"}
     runner.enter(monkeypatch, "1/2", fixture)
     as_task("test:suite")
-    status = shard_runner.main(["--", "vitest", "run"])
+    status = launcher.ended(lambda: shard_runner.main(["--", "vitest", "run"]))
     said = (
         "test:suite: vitest did not keep the share it was handed (its config"
         " names no sequencer that reads ORG_SHARD_SHARE); the files that"
@@ -864,7 +860,7 @@ def test_pytest_a_shard_dealt_nothing_runs_true(
 ) -> None:
     """One file on two shards: the second runs `true`, not every test."""
     runner.enter(monkeypatch, "2/2", {"STUB_FILES": TEST_FILES[0]})
-    status = shard_runner.main(["--", "pytest", "tests"])
+    status = launcher.ended(lambda: shard_runner.main(["--", "pytest", "tests"]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert words(out) == TRUE
@@ -884,7 +880,9 @@ def test_go_test_two_and_three_shards_run_the_suite_once(
     shares: list[list[str]] = []
     for k in range(1, n + 1):
         runner.enter(monkeypatch, f"{k}/{n}", fixture)
-        status = shard_runner.main(["--", "go", "test", "-run", "X", "./..."])
+        status = launcher.ended(
+            lambda: shard_runner.main(["--", "go", "test", "-run", "X", "./..."])
+        )
         out, err = capfd.readouterr()
         assert status == 0, err
         shares.append(runner.share(words(out), fixture))
@@ -896,20 +894,22 @@ def test_flags_stay_and_patterns_become_packages(
 ) -> None:
     """A valued flag's value is not a package; `-args` and after stay."""
     runner.enter(monkeypatch, "1/2", {"STUB_PACKAGES": " ".join(PACKAGES)})
-    status = shard_runner.main([
-        "--",
-        "go",
-        "test",
-        "-run",
-        "X",
-        "-v",
-        "./...",
-        "-args",
-        "-x",
-    ])
+    status = launcher.ended(
+        lambda: shard_runner.main([
+            "--",
+            "go",
+            "test",
+            "-run",
+            "X",
+            "-v",
+            "./...",
+            "-args",
+            "-x",
+        ])
+    )
     out, err = capfd.readouterr()
     assert status == 0, err
-    want: list[str] = [
+    assert words(out) == [
         "go",
         "test",
         "-run",
@@ -920,7 +920,6 @@ def test_flags_stay_and_patterns_become_packages(
         "-args",
         "-x",
     ]
-    assert want == words(out)
 
 
 def test_go_test_a_shard_dealt_nothing_runs_true(
@@ -928,7 +927,7 @@ def test_go_test_a_shard_dealt_nothing_runs_true(
 ) -> None:
     """One package on two shards: the second runs `true`, not `go test .`."""
     runner.enter(monkeypatch, "2/2", {"STUB_PACKAGES": "example.com/m/a"})
-    status = shard_runner.main(["--", "go", "test", "./..."])
+    status = launcher.ended(lambda: shard_runner.main(["--", "go", "test", "./..."]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert words(out) == TRUE
@@ -939,7 +938,7 @@ def test_no_adapter_passes_through(
 ) -> None:
     """A setup line under a shard: unchanged, no report."""
     runner.enter(monkeypatch, "1/2", {})
-    status = shard_runner.main(["--", "python3", "setup.py"])
+    status = launcher.ended(lambda: shard_runner.main(["--", "python3", "setup.py"]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert argv_of("python3", "setup.py") == words(out)
@@ -951,7 +950,7 @@ def test_no_shard_passes_through(
 ) -> None:
     """ORG_SHARD empty: the vitest run as given."""
     runner.enter(monkeypatch, "", {"STUB_FILES": "a"})
-    status = shard_runner.main(["--", "vitest", "run"])
+    status = launcher.ended(lambda: shard_runner.main(["--", "vitest", "run"]))
     out = capfd.readouterr().out
     assert status == 0
     assert argv_of("vitest", "run") == words(out)
@@ -1095,7 +1094,7 @@ def test_each_adapter_reports_its_runner_and_scope(
             "STUB_LISTED": str(listing),
         },
     )
-    status = shard_runner.main(["--", *command])
+    status = launcher.ended(lambda: shard_runner.main(["--", *command]))
     out, err = capfd.readouterr()
     assert status == 0, err
     report = str(shard.recording("pytest", ".pytest.xml"))
@@ -1125,7 +1124,7 @@ def test_a_command_no_adapter_names_passes_through(
 ) -> None:
     """Under a shard: unchanged, nothing started and no report."""
     runner.enter(monkeypatch, "1/2", {})
-    status = shard_runner.main(["--", *command])
+    status = launcher.ended(lambda: shard_runner.main(["--", *command]))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert command == words(out)
@@ -1141,7 +1140,7 @@ def test_a_listing_that_fails_is_said_whole(
     """Its output, then its error, then the finding: exit 1, nothing printed."""
     runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(FILES), "STUB_FAIL": "1"})
     as_task("test:suite")
-    status = shard_runner.main(["--", "vitest"])
+    status = launcher.ended(lambda: shard_runner.main(["--", "vitest"]))
     assert status == 1
     said = (
         "� listed\nvitest broke\n"
@@ -1181,6 +1180,28 @@ def test_a_nextest_listing_out_of_shape_is_refused_by_name(
     assert str(caught.value) == message
 
 
+def test_main_on_a_nextest_listing_out_of_shape_writes_its_field(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """A listing out of shape is one finding naming the field, never a traceback.
+
+    #2741: `matching`'s refusal escaped `main` as a traceback.
+    """
+    as_task("test:rs")
+    cargo = tmp_path / "cargo"
+    cargo.write_text("#!/bin/sh\nprintf '{}'\n")
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    monkeypatch.delenv("ORG_SHARD_REPORTS", raising=False)
+    argv = ["--", "cargo", "nextest", "run", "--workspace"]
+    assert launcher.ended(lambda: shard_runner.main(argv)) == 1
+    assert capfd.readouterr() == ("", "test:rs: rust-suites is not an object\n")
+
+
 @pytest.mark.parametrize(
     ("listing", "why"),
     [
@@ -1193,7 +1214,7 @@ def test_a_vitest_listing_out_of_shape_is_refused_by_name(
     listing: bytes, why: str
 ) -> None:
     """Each level of `vitest list --filesOnly --json`, read by name."""
-    with pytest.raises(shard_runner.NoAdapterError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         shard_runner.vitest_files(listing)
     said = f"`vitest list --filesOnly --json` is not vitest's listing: {why}"
     assert str(caught.value) == said

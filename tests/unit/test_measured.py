@@ -321,7 +321,7 @@ def test_a_share_that_cannot_be_listed_runs_nothing(
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
 
     def share(_command: list[str], _k: int, _n: int) -> shard_runner.Handed:
-        raise shard_runner.NoAdapterError(
+        raise findings.RefusedError(
             "`vitest list` failed (exit 1), so the share cannot be listed"
         )
 

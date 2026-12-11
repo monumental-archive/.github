@@ -88,10 +88,12 @@ when = []
 
 [tools.jq]
 # The finding writer (findings.sh) encodes each record with it (#1934).
-# The callers reach jq through the functions BASH_ENV delivers:
-# org_finding, org_finding_annotated, and org_tracked_has, which reports
-# through them (#2391).
-tasks = ["commits:check", "lint:gate-surface", "lint:scaffold-assembly"]
+# No gate task calls it since #2706 made each task file one command, and
+# no gate step past the install does: the canon action calls
+# org_finding_annotated before it, and reaches the runner's jq. It stays
+# installed in every repository, so any later step that calls it gets
+# the pinned one (#390).
+tasks = []
 
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
@@ -369,7 +371,7 @@ when = ["*/Cargo.toml", "Cargo.toml", "scaffold/"]
 # `measured cargo nextest run`, which the scan of its own tasks finds
 # as a call of `cargo-nextest`, the binary's name (#2717).
 # The canon's suite runs it on a planted workspace
-# (tests/test_shard_runner.py), a call no scan can see, so the canon
+# (tests/unit/test_shard_runner.py), a call no scan can see, so the canon
 # installs it.
 tasks = []
 when = ["scaffold/"]

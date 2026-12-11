@@ -2,7 +2,8 @@
 
 The ONE place committed is invoked. Two tasks run it: `lint:commits`
 over the branch's range, and `commits:check` over one message file
-(`--commit-file`).
+(`message`: the file ORG_COMMIT_MSG_FILE names, refused when it names
+none).
 
 WHY COMPOSE AT ALL. mise/committed.toml is delivered, and `--config`
 REPLACES a repo-local committed.toml rather than merging with it
@@ -49,6 +50,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, queue_head
+from belt.skipped import skipped
 from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
@@ -59,14 +61,10 @@ MERGE = 3
 BOT_EMAIL = "[bot]@users.noreply.github.com"
 
 
-class NotAScopeError(ValueError):
-    """ORG_COMMIT_SCOPES holds a token that is not a scope."""
-
-
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
-    commit_file: str | None
+    mode: str | None
 
 
 def composed(rules: str, scopes: str | None) -> str:
@@ -78,7 +76,7 @@ def composed(rules: str, scopes: str | None) -> str:
         token, trimmed, blanks dropped.
 
     Raises:
-        NotAScopeError: A token is not a bare lowercase scope.
+        findings.RefusedError: A token is not a bare lowercase scope.
 
     """
     if not scopes:
@@ -93,7 +91,15 @@ def composed(rules: str, scopes: str | None) -> str:
         if not scope:
             continue
         if not SCOPE.fullmatch(scope):
-            raise NotAScopeError(scope)
+            raise findings.RefusedError(
+                f'ORG_COMMIT_SCOPES holds "{scope}", which is not a scope',
+                [
+                    (
+                        "expected a comma-separated list of lowercase names,"
+                        ' e.g. "derive,emit"'
+                    )
+                ],
+            )
         lines.append(f'  "{scope}",')
     lines.append("]")
     return rules + "\n".join(lines) + "\n"
@@ -127,12 +133,15 @@ def queued(config: Path) -> int:
     Returns:
         0 when every subject a person authored holds; else 1.
 
+    Raises:
+        findings.RefusedError: the queue entry's base is unknown, said
+            plain: this is the lint's finding, not the step's annotation.
+
     """
     try:
         base = queue_head.commit(queue_head.group().base, "base")
-    except queue_head.StepError as err:
-        findings.finding("", str(err))
-        return 1
+    except findings.RefusedError as err:
+        raise findings.RefusedError(str(err)) from err
     log = git("log", "--format=%ae%x00%s", f"{base}..HEAD").stdout
     # One line per commit; a subject holds no newline and no NUL.
     authored = [line.split("\0") for line in log.split("\n") if line]
@@ -160,8 +169,7 @@ def branch(config: Path) -> int:
 
     """
     if git("rev-parse", "--verify", "origin/main").returncode != 0:
-        print("lint:commits: no origin/main, skipped")
-        return 0
+        return skipped("no origin/main")
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         return queued(config)
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()
@@ -175,33 +183,30 @@ def main(argv: list[str]) -> int:
     Returns:
         The task's exit status.
 
+    Raises:
+        findings.RefusedError: `message` with ORG_COMMIT_MSG_FILE naming
+            no file.
+
     """
     parser = argparse.ArgumentParser(
         prog="belt commits",
         description="Hold commits to the org's commit canon (committed)",
     )
-    parser.add_argument(
-        "--commit-file",
-        help="check this one message; without it, the branch's range",
-    )
+    modes = parser.add_subparsers(dest="mode")
+    modes.add_parser("message", help="check the one message ORG_COMMIT_MSG_FILE names")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    try:
-        config = composed(
-            decoded.load_text(RULES.read_bytes()), os.environ.get("ORG_COMMIT_SCOPES")
-        )
-    except NotAScopeError as err:
-        findings.finding(
-            "",
-            f'ORG_COMMIT_SCOPES holds "{err}", which is not a scope',
-            ['expected a comma-separated list of lowercase names, e.g. "derive,emit"'],
-        )
-        return 1
+    message = os.environ.get("ORG_COMMIT_MSG_FILE", "")
+    if args.mode == "message" and not Path(message).is_file():
+        raise findings.RefusedError("set ORG_COMMIT_MSG_FILE to a commit-message file")
+    config = composed(
+        decoded.load_text(RULES.read_bytes()), os.environ.get("ORG_COMMIT_SCOPES")
+    )
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
         path.write_text(config)
-        if args.commit_file is not None:
-            return run(path, "--commit-file", args.commit_file)
+        if args.mode == "message":
+            return run(path, "--commit-file", message)
         return branch(path)

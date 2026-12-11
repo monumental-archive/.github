@@ -872,7 +872,7 @@ def test_no_rustc_names_why(planted: Planted) -> None:
 
     def no_rustc() -> str:
         message = "no rustc on PATH: planted"
-        raise ValueError(message)
+        raise findings.RefusedError(message)
 
     planted.monkeypatch.setattr(gate_cache_key, "rustc_verbose", no_rustc)
     done = planted.run_pgrx()

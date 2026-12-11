@@ -533,7 +533,7 @@ def share(path: str, shard: str, summary_dir: str | None) -> str:
     """
     try:
         mine, every = shares(path, shard)
-    except (OSError, decoded.UndecodableError, shard_.ShardError) as err:
+    except (OSError, findings.RefusedError) as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
     text = argument(mine)
     print(f"{LABEL}: shard {shard}: {len(mine)} of {every} files")

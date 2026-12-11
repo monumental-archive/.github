@@ -1336,7 +1336,7 @@ def test_a_nightly_rustc_that_fails_is_red_in_its_words(row: Row) -> None:
 
     def refused(_env: dict[str, str]) -> str:
         message = "rustc -vV failed"
-        raise ValueError(message)
+        raise findings.RefusedError(message)
 
     row.monkeypatch.setattr(gate_cache_key, "rustc_verbose", refused)
     status, out, err = row.main("rust-branches")

@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import gate_cache_key
-from belt.testing.typed_pytest import fixture
+from belt import findings, gate_cache_key, launcher
+from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -151,27 +151,23 @@ def test_one_version() -> None:
 def test_disagreeing_pins_are_red() -> None:
     """Two versions would name a cache the install does not make."""
     text = "          version: 2026.11.6\n          version: 2026.11.5\n"
-    with pytest.raises(ValueError, match=r"found \['2026.11.5', '2026.11.6'\]"):
+    with pytest.raises(
+        findings.RefusedError, match=r"found \['2026.11.5', '2026.11.6'\]"
+    ):
         gate_cache_key.mise_version(text)
 
 
 def test_no_pin_is_red() -> None:
     """No pin names nothing."""
-    with pytest.raises(ValueError, match="found none"):
+    with pytest.raises(findings.RefusedError, match="found none"):
         gate_cache_key.mise_version("jobs: {}\n")
-
-
-def test_the_gate_pins_one_version() -> None:
-    """The real ci.yml reads clean."""
-    ci = support.CANON / ".github" / "workflows" / "ci.yml"
-    assert re.search(r"^\d{4}\.", gate_cache_key.mise_version(ci.read_text()))
 
 
 def test_targets() -> None:
     """Node's names for the runner's machines."""
     assert gate_cache_key.target("Linux", "x86_64") == "linux-x64"
     assert gate_cache_key.target("Darwin", "arm64") == "macos-arm64"
-    with pytest.raises(ValueError, match="no mise-action target"):
+    with pytest.raises(findings.RefusedError, match="no mise-action target"):
         gate_cache_key.target("Windows", "AMD64")
 
 
@@ -182,7 +178,7 @@ def test_targets() -> None:
 )
 def test_either_half_unknown_is_no_target(system: str, machine: str) -> None:
     """A known system on an unknown machine is no target, nor the reverse."""
-    with pytest.raises(ValueError, match=r".") as caught:
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_cache_key.target(system, machine)
     assert str(caught.value) == f"no mise-action target for {system}/{machine}"
 
@@ -199,7 +195,7 @@ run = "{}"
 """
 
 
-@fixture
+@pytest.fixture
 def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Stand in the gate's runner: its environment, its machine, its outputs.
 
@@ -259,7 +255,9 @@ def outputs(written: str) -> dict[str, str]:
 def test_writes_the_outputs(runner: Path, tmp_path: Path) -> None:
     """key, prefix and dir land in GITHUB_OUTPUT."""
     tree = canon(tmp_path / "canon")
-    status = gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
+    status = launcher.ended(
+        lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
+    )
     got = outputs(runner.read_text())
     belt = hashlib.sha256((tree / "mise" / "mise.lock").read_bytes()).hexdigest()
     assert status == 0
@@ -275,10 +273,24 @@ def test_a_missing_tree_is_red(
     monkeypatch.setenv("MISE_TASK_NAME", "")
     monkeypatch.setenv("ORG_FINDINGS", "")
     monkeypatch.setattr(sys, "argv", ["gate_cache_key.py"])
-    status = gate_cache_key.main(["tool", "mise-v2", "/nonexistent"])
+    status = launcher.ended(
+        lambda: gate_cache_key.main(["tool", "mise-v2", "/nonexistent"])
+    )
     _out, err = capfd.readouterr()
     assert status == 1
     assert "gate_cache_key.py:" in err
+
+
+def test_the_real_belt_lockfile_is_read(runner: Path) -> None:
+    """The belt's own mise/mise.lock is what the key digests."""
+    tree = ROOT
+    status = launcher.ended(
+        lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
+    )
+    got = outputs(runner.read_text())
+    lock = (tree / "mise" / "mise.lock").read_bytes()
+    assert status == 0
+    assert got["key"].endswith("-b" + hashlib.sha256(lock).hexdigest())
 
 
 def test_a_tree_without_a_belt_lockfile_is_red(
@@ -287,7 +299,7 @@ def test_a_tree_without_a_belt_lockfile_is_red(
     """No lockfile, no key: a key that cannot name the belt is refused."""
     tree = canon(tmp_path)
     (tree / "mise" / "mise.lock").unlink()
-    status = gate_cache_key.main(["tool", "mise-v2", str(tree)])
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
     _out, err = capfd.readouterr()
     assert status == 1
     assert "mise.lock" in err
@@ -305,7 +317,7 @@ def test_a_workflow_not_utf8_is_red_by_name(
     tree = canon(tmp_path)
     ci = tree / ".github" / "workflows" / "ci.yml"
     ci.write_bytes(b"version: \xff\n")
-    status = gate_cache_key.main(["tool", "mise-v2", str(tree)])
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == f"gate_cache_key.py: {ci}: not UTF-8: byte 9 cannot be decoded\n"
@@ -314,12 +326,16 @@ def test_a_workflow_not_utf8_is_red_by_name(
 # The key moves with the belt's tools and not with its tasks (#1414).
 def test_a_belt_tool_bump_names_a_new_cache(runner: Path, tmp_path: Path) -> None:
     """Two lockfiles differing in one tool's version give two keys."""
-    first = gate_cache_key.main(
-        ["tool", "mise-v2", str(canon(tmp_path / "a", ruff="0.17.4"))], now=WHEN
+    first = launcher.ended(
+        lambda: gate_cache_key.main(
+            ["tool", "mise-v2", str(canon(tmp_path / "a", ruff="0.17.4"))], now=WHEN
+        )
     )
     old = outputs(runner.read_text())
-    second = gate_cache_key.main(
-        ["tool", "mise-v2", str(canon(tmp_path / "b", ruff="0.17.5"))], now=WHEN
+    second = launcher.ended(
+        lambda: gate_cache_key.main(
+            ["tool", "mise-v2", str(canon(tmp_path / "b", ruff="0.17.5"))], now=WHEN
+        )
     )
     new = outputs(runner.read_text())
     assert (first, second) == (0, 0)
@@ -329,27 +345,25 @@ def test_a_belt_tool_bump_names_a_new_cache(runner: Path, tmp_path: Path) -> Non
 
 def test_a_task_body_change_keeps_the_cache(runner: Path, tmp_path: Path) -> None:
     """Two config.tomls differing only in a task body give one key."""
-    first = gate_cache_key.main(
-        ["tool", "mise-v2", str(canon(tmp_path / "a", body="ruff check"))], now=WHEN
+    first = launcher.ended(
+        lambda: gate_cache_key.main(
+            ["tool", "mise-v2", str(canon(tmp_path / "a", body="ruff check"))], now=WHEN
+        )
     )
     old = outputs(runner.read_text())
-    second = gate_cache_key.main(
-        ["tool", "mise-v2", str(canon(tmp_path / "b", body="ruff check --preview"))],
-        now=WHEN,
+    second = launcher.ended(
+        lambda: gate_cache_key.main(
+            [
+                "tool",
+                "mise-v2",
+                str(canon(tmp_path / "b", body="ruff check --preview")),
+            ],
+            now=WHEN,
+        )
     )
     new = outputs(runner.read_text())
     assert (first, second) == (0, 0)
     assert old["key"] == new["key"]
-
-
-def test_the_real_belt_lockfile_is_read(runner: Path) -> None:
-    """The tree's own mise/mise.lock is what the key digests."""
-    tree = support.CANON
-    status = gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
-    got = outputs(runner.read_text())
-    lock = (tree / "mise" / "mise.lock").read_bytes()
-    assert status == 0
-    assert got["key"].endswith("-b" + hashlib.sha256(lock).hexdigest())
 
 
 LEG = "jq rust@1.97.1 cargo:cargo-pgrx@0.19.3 aqua:theseus-rs/postgresql-binaries@"
@@ -417,7 +431,7 @@ def test_main_reads_the_list(runner: Path, tmp_path: Path) -> None:
     """`--install` reaches the key the workflow reads."""
     tree = canon(tmp_path / "canon")
     argv = ["tool", "mise-pgrx-v1-pg18", str(tree), "--install", "jq rust@1"]
-    status = gate_cache_key.main(argv, now=WHEN)
+    status = launcher.ended(lambda: gate_cache_key.main(argv, now=WHEN))
     written = runner.read_text()
     digest = gate_cache_key.install_digest("jq rust@1")
     assert status == 0
@@ -434,7 +448,7 @@ def test_the_tool_cache_says_its_names(
     """
     tree = canon(tmp_path / "canon")
     before = int(time.time()) // gate_cache_key.PERIOD_SECONDS
-    status = gate_cache_key.main(["tool", "mise-v2", str(tree)])
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
     after = int(time.time()) // gate_cache_key.PERIOD_SECONDS
     got = outputs(runner.read_text())
     out, err = capfd.readouterr()
@@ -456,7 +470,7 @@ def test_a_tool_cache_that_cannot_be_named_is_one_finding(
     as_task("gate")
     tree = canon(tmp_path / "canon")
     (tree / ".github" / "workflows" / "ci.yml").write_text("jobs: {}\n")
-    status = gate_cache_key.main(["tool", "mise-v2", str(tree)])
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
     out, err = capfd.readouterr()
     assert (status, out, runner.read_text()) == (1, "", "")
     assert err == (
@@ -478,7 +492,7 @@ def help_text(argv: list[str], capfd: pytest.CaptureFixture[str]) -> list[str]:
     return [" ".join(line.split()) for line in out.splitlines()]
 
 
-@fixture
+@pytest.fixture
 def wide(monkeypatch: pytest.MonkeyPatch) -> None:
     """Print help on one line per entry, with no colour."""
     monkeypatch.setenv("COLUMNS", "200")
@@ -579,7 +593,7 @@ def rustc_on_path(tmp: Path, script: str) -> str:
 
 # The workflow's ORG_MISE_CONFIG_GLOBS, read from the real gate, so the
 # rows hash exactly the configs the tool key does.
-CI = support.CANON / ".github" / "workflows" / "ci.yml"
+CI = ROOT / ".github" / "workflows" / "ci.yml"
 GLOBS = "\n".join(
     line.strip()
     for line in CI
@@ -679,7 +693,7 @@ class Cargo:
         return outputs(self.out.read_text())
 
 
-@fixture
+@pytest.fixture
 def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Cargo:
     """Give each row the cargo step's runner.
 
@@ -713,7 +727,7 @@ def test_each_line_moves_the_digest() -> None:
 @pytest.mark.parametrize("text", ["", "binary: rustc\n"])
 def test_text_naming_no_compiler_is_red(text: str) -> None:
     """Empty output is refused, never digested into a key."""
-    with pytest.raises(ValueError, match="printed no release line"):
+    with pytest.raises(findings.RefusedError, match="printed no release line"):
         gate_cache_key.rustc_digest(text)
 
 
@@ -722,13 +736,12 @@ def test_main_writes_the_digest_of_the_rustc_on_path(
 ) -> None:
     """`cargo` asks PATH's rustc, writes `digest` for the key and says so."""
     monkeypatch.chdir(cargo.tree())
-    status = gate_cache_key.main(CARGO)
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
     got = cargo.written()
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert gate_cache_key.rustc_digest(RUSTC) == got["digest"]
-    want: set[str] = {"digest", "inputs"}
-    assert want == set(got)
+    assert {"digest", "inputs"} == set(got)
     assert out == (
         f"gate-cache-key: {got['digest']} for rustc 1.97.1 (6b00bc388 2026-08-05),"
         f" inputs {got['inputs']}\n"
@@ -741,10 +754,10 @@ def test_two_releases_on_path_give_two_keys(
     """Two toolchains differing only in release write two digests."""
     bumped = RUSTC.replace("release: 1.97.1", "release: 1.100.0")
     monkeypatch.chdir(cargo.tree())
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     old = cargo.written()["digest"]
     cargo.stub("rustc", f"printf '%s' '{bumped}'")
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     new = cargo.written()["digest"]
     assert (first, second) == (0, 0)
     assert old != new
@@ -756,7 +769,7 @@ def test_no_rustc_is_red(
     """A job with a cargo cache and no compiler fails by name."""
     monkeypatch.chdir(cargo.tree())
     monkeypatch.setenv("PATH", str(cargo.tmp / "tree1"))
-    status = gate_cache_key.main(CARGO)
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
     _out, err = capfd.readouterr()
     assert status == 1
     assert not cargo.out.read_text()
@@ -769,7 +782,7 @@ def test_a_failing_rustc_is_red(
     """A rustup proxy with no toolchain installed fails by its message."""
     cargo.stub("rustc", "echo 'toolchain 1.100.0 is not installed' >&2; exit 1")
     monkeypatch.chdir(cargo.tree())
-    status = gate_cache_key.main(CARGO)
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
     _out, err = capfd.readouterr()
     assert status == 1
     assert not cargo.out.read_text()
@@ -801,10 +814,10 @@ def test_a_feature_change_moves_inputs(
     """Edtf's pg19: one manifest's features, the measured case."""
     pg19 = TREE["Cargo.toml"] + "pg19 = []\n"
     monkeypatch.chdir(cargo.tree())
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
     monkeypatch.chdir(cargo.tree({**TREE, "Cargo.toml": pg19}))
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, cargo.written())
 
@@ -816,10 +829,10 @@ def test_a_member_manifest_change_moves_inputs(
     member = {**TREE, "crates/pg/Cargo.toml": '[package]\nname = "pg"\n'}
     bumped = {**member, "crates/pg/Cargo.toml": '[package]\nname = "pg2"\n'}
     monkeypatch.chdir(cargo.tree(member))
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
     monkeypatch.chdir(cargo.tree(bumped))
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, cargo.written())
 
@@ -830,10 +843,10 @@ def test_a_mise_config_change_moves_inputs(
     """A tool pin (the Postgres pgrx records the path of) is an input."""
     pinned = {**TREE, "mise.toml": TREE["mise.toml"] + 'postgres = "18.1"\n'}
     monkeypatch.chdir(cargo.tree())
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
     monkeypatch.chdir(cargo.tree(pinned))
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, cargo.written())
 
@@ -843,9 +856,11 @@ def test_a_canon_change_moves_inputs(
 ) -> None:
     """The belt's flags and variables reach cargo: its ref is an input."""
     monkeypatch.chdir(cargo.tree())
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
-    second = gate_cache_key.main(["cargo", "--canon-ref", "v1.77.0"])
+    second = launcher.ended(
+        lambda: gate_cache_key.main(["cargo", "--canon-ref", "v1.77.0"])
+    )
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, cargo.written())
 
@@ -856,10 +871,10 @@ def test_an_image_build_number_holds_inputs(
     """Two fleets, one toolchain: the build number names nothing (#2066)."""
     monkeypatch.chdir(cargo.tree())
     monkeypatch.setenv("ImageVersion", "20261116.88.1")
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
     monkeypatch.setenv("ImageVersion", "20261116.202.1")
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert before == cargo.written()
 
@@ -869,10 +884,10 @@ def test_identical_trees_give_the_same_inputs(
 ) -> None:
     """Two runs over the same tree hit the same entry."""
     monkeypatch.chdir(cargo.tree())
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
     monkeypatch.chdir(cargo.tree())
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert before == cargo.written()
 
@@ -884,10 +899,10 @@ def test_an_untracked_manifest_changes_nothing(
     stray = {"Cargo.toml": "[workspace]\n", "scratch/Cargo.toml": "x\n"}
     tracked = {k: v for k, v in TREE.items() if k != "Cargo.toml"}
     monkeypatch.chdir(cargo.tree(tracked))
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
     monkeypatch.chdir(cargo.tree(tracked, untracked=stray))
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert before == cargo.written()
 
@@ -905,7 +920,7 @@ def test_no_canon_ref_is_red(
     """An empty or absent ref is refused, never hashed into a key."""
     as_task("gate")
     monkeypatch.chdir(cargo.tree())
-    status = gate_cache_key.main(argv)
+    status = launcher.ended(lambda: gate_cache_key.main(argv))
     out, err = capfd.readouterr()
     assert (status, out, cargo.out.read_text()) == (1, "", "")
     assert err == (
@@ -919,7 +934,7 @@ def test_no_globs_is_red(
     """A workflow that sets no mise globs would omit the tool pins."""
     monkeypatch.chdir(cargo.tree())
     monkeypatch.setenv("ORG_MISE_CONFIG_GLOBS", "")
-    status = gate_cache_key.main(CARGO)
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
     _out, err = capfd.readouterr()
     assert status == 1
     assert not cargo.out.read_text()
@@ -931,7 +946,7 @@ def test_no_globs_is_red(
 )
 def test_globs_unset_or_blank_are_refused(env: dict[str, str]) -> None:
     """No glob at all is the same refusal as an empty variable."""
-    with pytest.raises(ValueError, match=r".") as caught:
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_cache_key.mise_globs(env)
     assert str(caught.value) == (
         "ORG_MISE_CONFIG_GLOBS is unset: the cargo key would omit the tool pins"
@@ -977,7 +992,7 @@ LDD = "ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43"
 NEWER = "echo 'a newer build'"
 
 
-@fixture
+@pytest.fixture
 def toolchain(cargo: Cargo, monkeypatch: pytest.MonkeyPatch) -> Cargo:
     """Put the image's toolchain and an `xcrun` on PATH, in a tracked tree.
 
@@ -997,30 +1012,30 @@ def toolchain(cargo: Cargo, monkeypatch: pytest.MonkeyPatch) -> Cargo:
 
 def test_a_cc_change_moves_inputs(toolchain: Cargo) -> None:
     """`cc` on PATH is the C compiler cargo's build scripts run."""
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = toolchain.written()
     toolchain.stub("cc", NEWER)
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, toolchain.written())
 
 
 def test_a_cxx_change_moves_inputs(toolchain: Cargo) -> None:
     """`c++` on PATH is the C++ compiler they run."""
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = toolchain.written()
     toolchain.stub("c++", NEWER)
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, toolchain.written())
 
 
 def test_a_clang_change_moves_inputs(toolchain: Cargo) -> None:
     """The clang driver pgrx runs, and so its libclang, is an input."""
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = toolchain.written()
     toolchain.stub("clang", NEWER)
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, toolchain.written())
 
@@ -1039,13 +1054,13 @@ def test_inputs_follow_the_named_compiler(
     """`$CC` and `$CXX` name the compiler, so the one on PATH is not read."""
     toolchain.stub(named, f"echo '{CC}'")
     monkeypatch.setenv(variable, named)
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = toolchain.written()
     toolchain.stub(named, NEWER)
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     moved = toolchain.written()
     toolchain.stub(default, NEWER)
-    third = gate_cache_key.main(CARGO)
+    third = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second, third) == (0, 0, 0)
     assert_moves_inputs_only(before, moved)
     assert moved == toolchain.written()
@@ -1056,13 +1071,13 @@ def test_inputs_follow_clang_path(
 ) -> None:
     """`$CLANG_PATH` is the driver pgrx runs, as pgrx_env.py names it."""
     monkeypatch.setenv("CLANG_PATH", str(toolchain.stub("clang-21", f"echo '{CLANG}'")))
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = toolchain.written()
     toolchain.stub("clang-21", NEWER)
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     moved = toolchain.written()
     toolchain.stub("clang", NEWER)
-    third = gate_cache_key.main(CARGO)
+    third = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second, third) == (0, 0, 0)
     assert_moves_inputs_only(before, moved)
     assert moved == toolchain.written()
@@ -1070,21 +1085,21 @@ def test_inputs_follow_clang_path(
 
 def test_a_libc_change_moves_inputs(toolchain: Cargo) -> None:
     """The first line of `ldd --version` carries the package revision."""
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = toolchain.written()
     toolchain.stub("ldd", "echo 'ldd (Ubuntu GLIBC 2.43-2ubuntu2.8) 2.43'")
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, toolchain.written())
 
 
 def test_no_toolchain_is_absent_not_red(toolchain: Cargo) -> None:
     """A runner without them builds nothing that needs them."""
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     present = toolchain.written()
     for name in ("cc", "c++", "clang", "ldd", "xcrun"):
         (Path(toolchain.path) / name).unlink()
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert present["inputs"] != toolchain.written()["inputs"]
 
@@ -1092,10 +1107,10 @@ def test_no_toolchain_is_absent_not_red(toolchain: Cargo) -> None:
 def test_a_failing_ldd_is_absent(toolchain: Cargo) -> None:
     """An `ldd` that cannot report a glibc (musl) is not a finding."""
     toolchain.stub("ldd", "exit 1")
-    first = gate_cache_key.main(CARGO)
+    first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     failing = toolchain.written()
     (Path(toolchain.path) / "ldd").unlink()
-    second = gate_cache_key.main(CARGO)
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert failing == toolchain.written()
 
@@ -1105,7 +1120,7 @@ def test_a_clang_that_cannot_report_is_red(
 ) -> None:
     """The key never names a compiler it could not identify."""
     toolchain.stub("clang", "echo broken >&2; exit 3")
-    status = gate_cache_key.main(CARGO)
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
     _out, err = capfd.readouterr()
     assert status == 1
     assert not toolchain.out.read_text()
@@ -1199,7 +1214,7 @@ def test_on_darwin_without_xcrun_there_is_no_clang(
 
 
 # Every coverage directory names its compiler (#1877).
-@fixture
+@pytest.fixture
 def coverage_step(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run as a coverage script runs `digest`: its task, no other variable."""
     for name in list(os.environ):
@@ -1213,9 +1228,9 @@ def test_the_same_rustc_gives_the_same_sixteen_hex(
 ) -> None:
     """One `rustc -vV`, one directory: the cache key's digest, cut to 16."""
     monkeypatch.setenv("PATH", rustc_on_path(tmp_path, f"printf '%s' '{RUSTC}'"))
-    first = gate_cache_key.main(["digest"])
+    first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     once = capfd.readouterr()
-    second = gate_cache_key.main(["digest"])
+    second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     again = capfd.readouterr()
     whole = hashlib.sha256(RUSTC.encode()).hexdigest()
     assert (first, second) == (0, 0)
@@ -1230,11 +1245,11 @@ def test_a_different_release_gives_a_different_directory(
     """1.97.1 and 1.100.0 differ only in `release:`: two directories."""
     bumped = RUSTC.replace("release: 1.97.1", "release: 1.100.0")
     monkeypatch.setenv("PATH", rustc_on_path(tmp_path, f"printf '%s' '{RUSTC}'"))
-    first = gate_cache_key.main(["digest"])
+    first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     old = capfd.readouterr().out
     (tmp_path / "b").mkdir()
     monkeypatch.setenv("PATH", rustc_on_path(tmp_path / "b", f"printf '%s' '{bumped}'"))
-    second = gate_cache_key.main(["digest"])
+    second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     new = capfd.readouterr().out
     assert (first, second) == (0, 0)
     assert re.search(r"^[0-9a-f]{16}\n$", new)
@@ -1247,7 +1262,7 @@ def test_directory_no_rustc_is_red(
 ) -> None:
     """No compiler: red by name, and no directory printed."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    status = gate_cache_key.main(["digest"])
+    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -1263,7 +1278,7 @@ def test_directory_a_failing_rustc_is_red(
     """A rustup proxy with no toolchain: red by its message."""
     script = "echo 'toolchain nightly-2026-07-20 is not installed' >&2; exit 1"
     monkeypatch.setenv("PATH", rustc_on_path(tmp_path, script))
-    status = gate_cache_key.main(["digest"])
+    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert "-vV exited 1: toolchain nightly-2026-07-20 is not installed" in err
@@ -1275,7 +1290,7 @@ def test_no_release_line_is_red(
 ) -> None:
     """Output naming no compiler names no directory."""
     monkeypatch.setenv("PATH", rustc_on_path(tmp_path, "echo 'binary: rustc'"))
-    status = gate_cache_key.main(["digest"])
+    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert "printed no release line" in err

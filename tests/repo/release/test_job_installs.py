@@ -2575,7 +2575,7 @@ def matrix_findings(strategy: dict[str, object]) -> list[str]:
     """Hold the gate's matrix to the plan's (#2049).
 
     The rows are the plan job's, laid out by belt/gate_shard.py plan and
-    held there by tests/test_gate_shard.py: lint shards, then a row per
+    held there by tests/unit/test_gate_shard.py: lint shards, then a row per
     test or properties task and per shard of one.
 
     Returns:

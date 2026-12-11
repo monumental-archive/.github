@@ -864,7 +864,7 @@ def rust_branches_leg() -> list[str]:
         compiler = gate_cache_key.directory_digest(
             gate_cache_key.rustc_verbose(nightly)
         )
-    except (OSError, ValueError) as err:
+    except OSError as err:
         raise findings.RefusedError(str(err)) from err
     if not surface.target_directory:
         raise findings.RefusedError(

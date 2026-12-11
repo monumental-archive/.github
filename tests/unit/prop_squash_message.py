@@ -22,11 +22,11 @@ the ordinary suite (`mise run test`) never imports this file.
 import string
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt import squash_message as sm
-from belt.testing.typed_hypothesis import given
 
 TITLE = st.text(st.characters(blacklist_categories=("Cc", "Cs")), max_size=60)
 BODY = st.text(max_size=200)
@@ -54,7 +54,7 @@ def test_reads_back_as_its_parts(title: str, body: str, number: str) -> None:
         return
     clean = body.replace("\r", "")
     if guarded(clean):
-        with pytest.raises(sm.StepError):
+        with pytest.raises(findings.RefusedError):
             sm.compose(title, body, number)
         return
     message = sm.compose(title, body, number)
@@ -74,7 +74,7 @@ def test_crlf_is_lf(title: str, body: str, number: str) -> None:
     lf = body.replace("\r", "")
     if guarded(lf):
         for spelt in (lf, lf.replace("\n", "\r\n")):
-            with pytest.raises(sm.StepError):
+            with pytest.raises(findings.RefusedError):
                 sm.compose(title, spelt, number)
         return
     assert sm.compose(title, lf.replace("\n", "\r\n"), number) == sm.compose(
@@ -86,7 +86,7 @@ def test_crlf_is_lf(title: str, body: str, number: str) -> None:
 @example("fix: x", "12", "123")
 def test_refuses_only_its_own_reference(title: str, own: str, other: str) -> None:
     """Ending in its own ref is refused; ending in another is not."""
-    with pytest.raises(sm.StepError):
+    with pytest.raises(findings.RefusedError):
         sm.compose(f"{title} (#{own})", "", own)
     if other != own:
         sm.compose(f"{title} (#{other})", "", own)

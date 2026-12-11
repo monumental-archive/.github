@@ -6,7 +6,8 @@ lint shards by the times the default branch kept (#2664). These rows
 hold the plan to the split (one row per task, a count per task, today's
 matrix where nothing is split), every refusal of the file to its
 message, and the lint deal to the stored times (the deal itself is
-belt/shard.py's, held in tests/test_shard.py).
+belt/shard.py's, held in tests/unit/test_shard.py). The rows that read
+the canon's own tree are tests/repo/test_gate_shard.py's.
 """
 
 import json
@@ -25,27 +26,12 @@ from belt import (
     shard,
     shard_times,
 )
-from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
-from tests import support
-from tests.repo import test_gate_tools as reading
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The test rows of THREE with the own run added: its run, test:py,
-# test:rs and test:ts.
-TEST_ROWS = 4
-
-HERE = support.MISE
-CI = HERE.parent / ".github" / "workflows" / "ci.yml"
-
-
-def test_the_workflow_runs_the_plan() -> None:
-    """ci.yml's gate matrix is the plan job's output, nothing else."""
-    text = CI.read_text()
-    assert "      matrix: ${{ fromJSON(needs.plan.outputs.legs) }}\n" in text
-    assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
+    from tests import support
 
 
 COSTS = gate_shard.Costs(
@@ -125,16 +111,20 @@ class Planted:
         """Plan a planted tree that must be refused.
 
         Returns:
-            The plan's defects, one line each.
+            The plan's refusals, one line each, the file before its words.
 
         """
         files = self.plant(config, counts)
-        with pytest.raises(gate_shard.PlanError) as caught:
+        try:
             gate_shard.plan(COSTS, files, self.tree)
-        return caught.value.lines
+        except findings.RefusedError as refused:
+            return [f"{refused.subject}: {refused}"]
+        except ExceptionGroup as group:
+            return [str(refusal) for refusal in group.exceptions]
+        pytest.fail("the plan was not refused")
 
 
-@fixture
+@pytest.fixture
 def planted_state(tmp_path: Path) -> Planted:
     """Give each row its own Planted.
 
@@ -159,7 +149,7 @@ class Plan(Planted):
         return [r for r in rows if r[0] == "properties"]
 
 
-@fixture
+@pytest.fixture
 def plan_state(tmp_path: Path) -> Plan:
     """Give each row its own Plan.
 
@@ -204,12 +194,11 @@ def test_a_count_of_four_plans_six(plan_state: Plan) -> None:
         for r in legs(gate_shard.plan(COSTS, files, plan_state.tree))
         if r[0] == "test"
     ]
-    want: list[tuple[object, ...]] = [
+    assert [
         *(("test", "test:py", k, 4) for k in range(1, 5)),
         ("test", "test:rs", 1, 1),
         ("test", "test:ts", 1, 1),
-    ]
-    assert want == rows
+    ] == rows
 
 
 def test_tests_own_run_is_a_row_too(plan_state: Plan) -> None:
@@ -219,24 +208,24 @@ def test_tests_own_run_is_a_row_too(plan_state: Plan) -> None:
     )
     rows = legs(gate_shard.plan(COSTS, plan_state.plant(config), plan_state.tree))
     assert ("test", "test", 1, 1) in rows
-    assert sum(r[0] == "test" for r in rows) == TEST_ROWS
+    # THREE's test rows with the own run added: its run, test:py,
+    # test:rs and test:ts.
+    assert sum(r[0] == "test" for r in rows) == 4
 
 
 def test_the_file_sets_the_lint_count(plan_state: Plan) -> None:
     """`lint = 2`: two lint shards, not the canon's four."""
     files = plan_state.plant(THREE, "lint = 2\n")
     rows = legs(gate_shard.plan(COSTS, files, plan_state.tree))
-    want: list[tuple[object, ...]] = [
+    assert rows[:2] == [
         ("lint", "ci:lint", 1, 2),
         ("lint", "ci:lint", 2, 2),
     ]
-    assert want == rows[:2]
 
 
 def test_properties_no_population_is_one_row(plan_state: Plan) -> None:
     """No property file tracked: no task applies, today's ci:properties."""
-    want: list[tuple[object, ...]] = [PROPERTIES_ROW]
-    assert want == plan_state.properties(plan_state.plant(THREE))
+    assert plan_state.properties(plan_state.plant(THREE)) == [PROPERTIES_ROW]
 
 
 def test_one_languages_properties_is_todays_matrix(plan_state: Plan) -> None:
@@ -245,22 +234,18 @@ def test_one_languages_properties_is_todays_matrix(plan_state: Plan) -> None:
     The TypeScript task's population is not tracked, so it plans no row.
     """
     files = [*plan_state.plant(THREE), "pkg/prop_codec.py", "vendor/x/a.prop.test.ts"]
-    want: list[tuple[object, ...]] = [PROPERTIES_ROW]
-    assert want == plan_state.properties(files)
+    assert plan_state.properties(files) == [PROPERTIES_ROW]
     whole = legs(gate_shard.plan(COSTS, files, plan_state.tree))
-    rest: list[tuple[object, ...]] = [r for r in whole if r[0] != "test"]
-    want_rest: list[tuple[object, ...]] = [*LINT_ROWS, PROPERTIES_ROW]
-    assert want_rest == rest
+    assert [*LINT_ROWS, PROPERTIES_ROW] == [r for r in whole if r[0] != "test"]
 
 
 def test_both_languages_properties_plan_two_rows(plan_state: Plan) -> None:
     """Python and TypeScript properties tracked: a row each."""
     files = [*plan_state.plant(THREE), "prop_codec.py", "web/codec.prop.test.mts"]
-    want: list[tuple[object, ...]] = [
+    assert plan_state.properties(files) == [
         ("properties", "test:python-properties", 1, 1),
         ("properties", "test:typescript-properties", 1, 1),
     ]
-    assert want == plan_state.properties(files)
 
 
 def test_a_named_properties_task_is_sharded(plan_state: Plan) -> None:
@@ -269,33 +254,10 @@ def test_a_named_properties_task_is_sharded(plan_state: Plan) -> None:
         *plan_state.plant(THREE, '[properties]\n"test:python-properties" = 2\n'),
         "tests/prop_codec.py",
     ]
-    want: list[tuple[object, ...]] = [
+    assert plan_state.properties(files) == [
         ("properties", "test:python-properties", 1, 2),
         ("properties", "test:python-properties", 2, 2),
     ]
-    assert want == plan_state.properties(files)
-
-
-@pytest.mark.usefixtures("plan_state")
-def test_the_applies_table_is_each_tasks_guard() -> None:
-    """Each pattern is in the task's own guard, which lists that population.
-
-    The guard is read as the gate's install table reads it, in the
-    task's shell or in its command (tests/repo/test_gate_tools.py `guard`,
-    #2706). The TypeScript leg's population is its module's own
-    PROPERTY_FILES, which APPLIES names rather than restates.
-    """
-    guarded = ["test:python-properties"]
-    names: list[str] = sorted([*guarded, "test:typescript-properties"])
-    applied: list[str] = sorted(gate_shard.APPLIES)
-    assert names == applied
-    tasks = reading.belt_tasks(reading.REAL)
-    for task in guarded:
-        shell = reading.body(reading.REAL, tasks[task])
-        lines = reading.expand(reading.REAL, shell, set())
-        paths = reading.guard(reading.REAL, shell, lines).paths
-        for pattern in gate_shard.APPLIES[task]:
-            assert f"*{pattern.lstrip('*')}" in paths
 
 
 def test_an_untracked_config_is_not_read(plan_state: Plan) -> None:
@@ -303,17 +265,6 @@ def test_an_untracked_config_is_not_read(plan_state: Plan) -> None:
     plan_state.plant(THREE, '[test]\n"test:py" = 4\n')
     want = [*LINT_ROWS, ("test", "ci:test", 1, 1), PROPERTIES_ROW]
     assert want == legs(gate_shard.plan(COSTS, [], plan_state.tree))
-
-
-@pytest.mark.usefixtures("plan_state")
-def test_the_canon_shards_its_tests() -> None:
-    """The canon's own file shards its `test` on eight runners."""
-    rows = legs(
-        gate_shard.plan(gate_shard.load(), tracked(root=HERE.parent), HERE.parent)
-    )
-    want: list[tuple[object, ...]] = [("test", "test", k, 8) for k in range(1, 9)]
-    got: list[tuple[object, ...]] = [r for r in rows if r[0] == "test"]
-    assert want == got
 
 
 @pytest.mark.parametrize(
@@ -349,27 +300,25 @@ def test_a_count_on_a_task_the_tree_gives_nothing_to_run(
 ) -> None:
     """TypeScript properties counted, none tracked: red, by name."""
     got = planted_state.red(THREE, '[properties]\n"test:typescript-properties" = 2\n')
-    want: list[str] = [
+    assert got == [
         (
             "shards.toml: [properties] test:typescript-properties: the tree"
             " tracks nothing it runs (*.prop.test.ts, *.prop.test.tsx,"
             " *.prop.test.mts, *.prop.test.cts), so it has no row to shard"
         )
     ]
-    assert want == got
 
 
 def test_a_count_on_a_task_with_no_adapter(planted_state: Planted) -> None:
     """Cargo test cannot take a share: red, by name, never run n times."""
     got = planted_state.red(THREE, '[test]\n"test:rs" = 2\n')
-    want: list[str] = [
+    assert got == [
         (
             "shards.toml: [test] test:rs = 2: its command runs no runner the belt"
             " can take a share of (the property tasks, or pytest, vitest, nextest"
             " or go test through measured), so every shard would run all of it"
         )
     ]
-    assert want == got
 
 
 def test_a_count_of_one_on_a_task_with_no_adapter(plan_state: Plan) -> None:
@@ -398,10 +347,7 @@ def test_a_count_above_the_ceiling(planted_state: Planted) -> None:
 def test_a_count_of_zero(planted_state: Planted) -> None:
     """Zero shards: red, by name."""
     got = planted_state.red(THREE, "lint = 0\n")
-    want: list[str] = [
-        "shards.toml: lint = 0 is not from 1 to the canon's ceiling, 128"
-    ]
-    assert want == got
+    assert got == ["shards.toml: lint = 0 is not from 1 to the canon's ceiling, 128"]
 
 
 def test_one_and_the_ceiling_are_counts() -> None:
@@ -426,11 +372,10 @@ def test_every_unknown_language_is_named(planted_state: Planted) -> None:
     """Two that are not languages: two lines, not the first alone."""
     got = planted_state.red(THREE, "[mutants]\ncobol = 2\nzig = 2\n")
     known = "(rust, go, python, typescript)"
-    want: list[str] = [
+    assert [
         f"shards.toml: [mutants] cobol: not a language {known}",
         f"shards.toml: [mutants] zig: not a language {known}",
-    ]
-    assert want == got
+    ] == got
 
 
 @pytest.mark.parametrize(
@@ -448,14 +393,13 @@ def test_a_count_that_is_not_an_integer(
 def test_an_unknown_key(planted_state: Planted) -> None:
     """A key the file does not hold, and a language that is none: red, by name."""
     got = planted_state.red(THREE, "tests = 4\n[mutants]\ncobol = 2\n")
-    want: list[str] = [
+    assert got == [
         (
             "shards.toml: tests: not a key the file holds"
             " (lint, test, properties, mutants, deep-tests)"
         ),
         ("shards.toml: [mutants] cobol: not a language (rust, go, python, typescript)"),
     ]
-    assert want == got
 
 
 def test_a_task_that_does_not_exist(planted_state: Planted) -> None:
@@ -482,13 +426,12 @@ def test_a_language_with_no_shard_support(planted_state: Planted) -> None:
 def test_a_dependency_nothing_defines(planted_state: Planted) -> None:
     """A required dependency no config defines: red, by name."""
     got = planted_state.red(THREE.replace('"test:ts", {', '"test:gone", {'), "")
-    want: list[str] = [
+    assert got == [
         (
             "test depends on test:gone, which no tracked root mise config"
             " or the belt defines"
         )
     ]
-    assert want == got
 
 
 def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
@@ -496,10 +439,7 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
     config = THREE.replace("cargo test --workspace", "cargo nextest run")
     counts = '[test]\n"test:py" = 128\n"test:ts" = 128\n"test:rs" = 128\n'
     got = planted_state.red(config, counts)
-    want: list[str] = [
-        "the plan is 389 rows, and GitHub runs at most 256 in one matrix"
-    ]
-    assert want == got
+    assert got == ["the plan is 389 rows, and GitHub runs at most 256 in one matrix"]
 
 
 def test_the_matrix_may_fill_githubs_limit(plan_state: Plan) -> None:
@@ -546,12 +486,10 @@ run = "echo deep"
     files = plan_state.plant(config)
     no_belt = plan_state.tree / "no-belt.toml"
     rows = legs(gate_shard.plan(COSTS, files, plan_state.tree, no_belt))
-    tests: list[tuple[object, ...]] = [r for r in rows if r[0] == "test"]
-    want: list[tuple[object, ...]] = [
+    assert [r for r in rows if r[0] == "test"] == [
         ("test", "test:a", 1, 1),
         ("test", "test:b", 1, 1),
     ]
-    assert want == tests
 
 
 def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
@@ -561,12 +499,10 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
     config = '[tasks.test]\ndepends = ["test:belt", "test:own"]\n'
     files = plan_state.plant(config + '[tasks."test:own"]\nrun = "echo own"\n')
     rows = legs(gate_shard.plan(COSTS, files, plan_state.tree, belt))
-    tests: list[tuple[object, ...]] = [r for r in rows if r[0] == "test"]
-    want: list[tuple[object, ...]] = [
+    assert [r for r in rows if r[0] == "test"] == [
         ("test", "test:belt", 1, 1),
         ("test", "test:own", 1, 1),
     ]
-    assert want == tests
 
 
 # A task's command names the runner it takes a share through.
@@ -763,10 +699,10 @@ rust = 1
 def test_a_table_off_its_shape_is_refused(
     old: str, new: str, error: str, tmp_path: Path
 ) -> None:
-    """Each malformed table is a ValueError naming the field."""
+    """Each malformed table is a refusal naming the field."""
     path = tmp_path / "gate-shards.toml"
     path.write_text(TABLE.replace(old, new, 1))
-    with pytest.raises(ValueError, match=r".") as caught:
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_shard.load(path)
     assert str(caught.value) == error
 
@@ -780,7 +716,7 @@ def test_a_count_outside_the_ceiling_is_refused(shards: str, tmp_path: Path) -> 
     """Every count from 1 to the ceiling, the ceiling within the matrix."""
     path = tmp_path / "gate-shards.toml"
     path.write_text(TABLE.replace("lint = 2\nceiling = 8", shards))
-    with pytest.raises(ValueError, match=r".") as caught:
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_shard.load(path)
     assert str(caught.value) == (
         "shards: every count from 1 to the ceiling, and the ceiling at most 256"
@@ -819,7 +755,7 @@ def test_each_field_off_its_type_is_named(
     """A field of the wrong type is refused by its dotted name."""
     path = tmp_path / "gate-shards.toml"
     path.write_text(text)
-    with pytest.raises(ValueError, match=r".") as caught:
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_shard.load(path)
     assert str(caught.value) == error
 
@@ -841,12 +777,6 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
         },
     )
     assert gate_shard.load(path) == want
-
-
-def test_a_plan_error_says_every_defect() -> None:
-    """Its message is its lines, one each, for a traceback that is read."""
-    err = gate_shard.PlanError(["one", "two"])
-    assert (str(err), err.lines) == ("one\ntwo", ["one", "two"])
 
 
 def test_a_file_that_does_not_decode_is_refused(planted_state: Planted) -> None:
@@ -873,12 +803,11 @@ def test_the_task_table_reads_every_shape_a_config_holds(tmp_path: Path) -> None
     files = ["mise.toml", ".mise.toml", ".config/mise.toml"]
     belt = tmp_path / "no-belt.toml"
     got = gate_shard.task_table(files, tmp_path, belt)
-    want: dict[str, gate_shard.Task] = {
+    assert got == {
         "line": {"run": "echo a"},
         "list": {"run": ["echo b", "echo c"]},
         "table": {"run": "echo d"},
     }
-    assert got == want
 
 
 def test_a_task_directory_at_the_root_holds_file_tasks(tmp_path: Path) -> None:
@@ -895,11 +824,10 @@ def test_a_task_directory_at_the_root_holds_file_tasks(tmp_path: Path) -> None:
         "sub/mise-tasks/test/deep",
     ]
     got = gate_shard.task_table(files, tmp_path, tmp_path / "no-belt.toml")
-    want: dict[str, gate_shard.Task] = {
+    assert got == {
         "test:unit": {"file": "mise-tasks/test/unit", "source": "pytest unit\n"},
         "test:gone": {"file": "mise-tasks/test/gone"},
     }
-    assert got == want
 
 
 def test_a_file_task_carries_its_files_text(tmp_path: Path) -> None:
@@ -912,12 +840,11 @@ def test_a_file_task_carries_its_files_text(tmp_path: Path) -> None:
         '[tasks.c]\nfile = "scripts/none.sh"\n'
     )
     got = gate_shard.task_table(["mise.toml"], tmp_path, tmp_path / "no-belt.toml")
-    want: dict[str, gate_shard.Task] = {
+    assert got == {
         "a": {"file": "scripts/t.sh", "source": "pytest\n"},
         "b": {"file": "{{ env.GATE_SHARD_UNSET }}/t.sh"},
         "c": {"file": "scripts/none.sh"},
     }
-    assert got == want
 
 
 def test_the_belt_names_its_own_directory(tmp_path: Path) -> None:
@@ -927,10 +854,9 @@ def test_the_belt_names_its_own_directory(tmp_path: Path) -> None:
     (belt.parent / "tasks" / "x").write_text("echo x\n")
     belt.write_text('[tasks."lint:x"]\nfile = "{{ env.ORG_BELT_DIR }}/tasks/x"\n')
     got = gate_shard.task_table([], tmp_path, belt)
-    want: dict[str, gate_shard.Task] = {
+    assert got == {
         "lint:x": {"file": "{{ env.ORG_BELT_DIR }}/tasks/x", "source": "echo x\n"},
     }
-    assert got == want
 
 
 def test_a_root_definition_wins(tmp_path: Path) -> None:
@@ -946,14 +872,13 @@ def test_a_root_definition_wins(tmp_path: Path) -> None:
     )
     files = ["mise.toml", "mise-tasks/lint_a", "mise-tasks/lint_b"]
     got = gate_shard.task_table(files, tmp_path, belt)
-    want: dict[str, gate_shard.Task] = {
+    assert got == {
         "lint:a": {"run": "repo"},
         "lint_a": {"file": "mise-tasks/lint_a", "source": "dir\n"},
         "lint_b": {"file": "mise-tasks/lint_b", "source": "dir\n"},
         "lint:b": {"run": "belt"},
         "lint:c": {"run": "belt"},
     }
-    assert got == want
 
 
 @pytest.mark.parametrize(
@@ -1132,7 +1057,7 @@ class Gate:
         return sorted(path.read_text().splitlines())
 
 
-@fixture
+@pytest.fixture
 def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
     """Give a row its own tracked tree and stub mise.
 
@@ -1161,7 +1086,7 @@ def test_the_plan_prints_the_matrix_for_github_output(
 ) -> None:
     """Split test leg: the rows, `split` and `test-split` true."""
     gate.plant({"mise.toml": THREE}, track)
-    assert gate_shard.main(["plan"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     out = capfd.readouterr().out.splitlines()
     legs_line, split, test_split = out
     matrix = decoded.as_object(
@@ -1178,7 +1103,7 @@ def test_an_unsplit_plan_says_so(
 ) -> None:
     """One run line: no leg split."""
     gate.plant({"mise.toml": "[tasks.test]\nrun = 'pytest'\n"}, track)
-    assert gate_shard.main(["plan"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     assert capfd.readouterr().out.splitlines()[1:] == [
         "split=false",
         "test-split=false",
@@ -1190,7 +1115,7 @@ def test_a_split_properties_leg_is_no_test_split(
 ) -> None:
     """Python and TypeScript properties tracked: the matrix, compact; split alone."""
     gate.plant({"prop_codec.py": "", "web/codec.prop.test.mts": ""}, track)
-    assert gate_shard.main(["plan"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     lint = ",".join(
         f'{{"leg":"lint","task":"ci:lint","shard":{k},"of":4,"label":"lint {k}/4"}}'
         for k in range(1, 5)
@@ -1213,7 +1138,7 @@ def test_a_per_language_plan_reads_no_task(
 ) -> None:
     """`plan deep-tests` prints its counts where the matrix could not be laid out."""
     gate.plant({"mise.toml": '[tasks.test]\ndepends = ["test:gone"]\n'}, track)
-    assert gate_shard.main(["plan", "deep-tests"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
     assert capfd.readouterr().out.splitlines()[-2:] == ["rust-shards=[1]", "rust-of=1"]
 
 
@@ -1255,7 +1180,7 @@ def test_a_per_language_plan_counts_from_one(
 ) -> None:
     """Every leg names its shards 1..n, the mutation legs too (#2199)."""
     gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 2\n"}, track)
-    assert gate_shard.main(["plan", leg]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["plan", leg])) == 0
     assert capfd.readouterr().out.splitlines() == want
 
 
@@ -1264,7 +1189,7 @@ def test_a_repository_naming_no_python_count_gets_one_mutation_shard(
 ) -> None:
     """No shards.toml: mutmut's one run over the package (#2405)."""
     gate.plant({"mise.toml": THREE}, track)
-    assert gate_shard.main(["plan", "mutants"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
     out = capfd.readouterr().out.splitlines()
     assert [line for line in out if line.startswith("python-")] == [
         "python-shards=[1]",
@@ -1282,7 +1207,7 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
     `every[k - 1 :: n]` hold every item of a population exactly once.
     """
     gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 3\n"}, track)
-    assert gate_shard.main(["plan", "mutants"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
     plan = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
     every = [f"item{i}" for i in range(23)]
     for language in gate_shard.LANGUAGES["mutants"]:
@@ -1309,7 +1234,7 @@ def test_a_refused_file_reds_the_plan_by_name(
     """Every defect of the file is a finding, and exit 1."""
     as_task("plan")
     gate.plant({"mise.toml": THREE, gate_shard.FILE: "lint = 0\n"}, track)
-    assert gate_shard.main(command) == 1
+    assert launcher.ended(lambda: gate_shard.main(command)) == 1
     assert capfd.readouterr().err == (
         f"plan: {gate_shard.FILE}: lint = 0 is not from 1 to the canon's ceiling, 128\n"
     )
@@ -1320,7 +1245,10 @@ def test_an_unsharded_union_with_no_report_is_whole(
 ) -> None:
     """Nothing sharded, nothing reported: every share is whole."""
     gate.plant({"mise.toml": THREE}, track)
-    assert gate_shard.main(["union", str(tmp_path / "reports")]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["union", str(tmp_path / "reports")]))
+        == 0
+    )
     assert capfd.readouterr().out == (
         "shard: every shard's share is its whole population: none sharded\n"
     )
@@ -1336,7 +1264,10 @@ def test_a_sharded_task_that_reported_nothing_is_red(
     """test:py on two shards, no report: named, exit 1."""
     as_task("union")
     gate.plant({"mise.toml": THREE, gate_shard.FILE: '[test]\n"test:py" = 2\n'}, track)
-    assert gate_shard.main(["union", str(tmp_path / "reports")]) == 1
+    assert (
+        launcher.ended(lambda: gate_shard.main(["union", str(tmp_path / "reports")]))
+        == 1
+    )
     assert capfd.readouterr().err == (
         "union: test:py: planned on 2 shards, and no shard reported what it"
         " ran: its command runs no runner that takes a share\n"
@@ -1378,7 +1309,7 @@ def test_a_shard_that_ran_and_left_no_times_is_red(
     reports = gate.tree.parent / "reports"
     ran(reports, 1, runner, ["a"], timed=False)
     ran(reports, 2, runner, ["b"], timed=True)
-    assert gate_shard.main(["union", str(reports)]) == 1
+    assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 1
     suffix = shard_times.FORMATS[runner][0]
     said = (
         f"union: test:py: shard 1 of 2 ran {runner} and left no time report"
@@ -1415,7 +1346,7 @@ def test_a_shard_that_owes_no_times_passes_without_them(
         sorted({"a", "b"} - set(units)),
         timed=runner in shard_times.FORMATS,
     )
-    assert gate_shard.main(["union", str(reports)]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 0
     assert capfd.readouterr() == (
         "shard: every shard's share is its whole population: test:py\n",
         "",
@@ -1423,12 +1354,19 @@ def test_a_shard_that_owes_no_times_passes_without_them(
 
 
 def test_no_mise_on_path_is_named(
-    gate: Gate, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    gate: Gate,
+    tmp_path: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A row cannot run without mise: said, exit 1."""
+    """A row cannot run without mise: one finding under the task, exit 1."""
+    as_task("gate")
     gate.monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert gate_shard.main(["run", "test", "ci:test", "1", "1"]) == 1
-    assert capfd.readouterr().err == "gate_shard: mise is not on PATH\n"
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "ci:test", "1", "1"]))
+        == 1
+    )
+    assert capfd.readouterr().err == "gate: mise is not on PATH\n"
 
 
 def test_an_unsplit_leg_runs_its_ci_task(gate: Gate, track: support.Track) -> None:
@@ -1436,7 +1374,10 @@ def test_an_unsplit_leg_runs_its_ci_task(gate: Gate, track: support.Track) -> No
     gate.plant({"mise.toml": THREE}, track)
     failed = 3
     gate.answer(failed)
-    assert gate_shard.main(["run", "test", "ci:test", "1", "1"]) == failed
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "ci:test", "1", "1"]))
+        == failed
+    )
     assert gate.calls() == ["|run ci:test"]
 
 
@@ -1457,7 +1398,10 @@ def test_a_lint_shard_runs_its_hand_side_by_side(
 ) -> None:
     """Shard 1 of 2 runs its lints as one `mise run`, joined by `:::`."""
     gate.plant({"mise.toml": LINTS}, track)
-    assert gate_shard.main(["run", "lint", "ci:lint", "1", "2"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "lint", "ci:lint", "1", "2"]))
+        == 0
+    )
     assert capfd.readouterr().out == "gate_shard: lint 1/2: 2 lints: lint:a lint:c\n"
     assert gate.calls() == ["|run lint:a ::: lint:c"]
 
@@ -1467,7 +1411,10 @@ def test_an_empty_lint_hand_runs_nothing(
 ) -> None:
     """Shard 4 of 4 over three lints holds none: said, exit 0, no run."""
     gate.plant({"mise.toml": LINTS}, track)
-    assert gate_shard.main(["run", "lint", "ci:lint", "4", "4"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "lint", "ci:lint", "4", "4"]))
+        == 0
+    )
     assert capfd.readouterr().out == "gate_shard: lint 4/4: 0 lints: \n"
     assert gate.calls() == []
 
@@ -1477,7 +1424,7 @@ def test_the_deal_prints_every_hand(
 ) -> None:
     """`deal 2` prints each shard's lints, shard 1 first."""
     gate.plant({"mise.toml": LINTS}, track)
-    assert gate_shard.main(["deal", "2"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
     assert capfd.readouterr().out == "lint 1/2: lint:a lint:c\nlint 2/2: lint:b\n"
 
 
@@ -1501,7 +1448,7 @@ def test_lints_are_dealt_by_measured_times(
     times.write_text(json.dumps(kept))
     # The variable ci.yml's gate step names the restored file in.
     monkeypatch.setenv("ORG_SHARD_TIMES", str(times))
-    assert gate_shard.main(["deal", "2"]) == 0
+    assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
     assert capfd.readouterr().out == "lint 1/2: lint:a\nlint 2/2: lint:b lint:c\n"
 
 
@@ -1511,7 +1458,10 @@ def test_a_lint_shard_records_each_lints_time(
     """A recording row asks mise for its report, in the reports directory."""
     gate.plant({"mise.toml": LINTS}, track)
     monkeypatch.setenv(shard.REPORTS, str(tmp_path / "reports"))
-    assert gate_shard.main(["run", "lint", "ci:lint", "2", "2"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "lint", "ci:lint", "2", "2"]))
+        == 0
+    )
     report = tmp_path / "reports" / "lint-2-of-2.json"
     assert gate.calls() == [f"|run --report-file {report} lint:b"]
 
@@ -1585,14 +1535,20 @@ def test_the_first_test_row_runs_test_pgrx_beside_its_task(
 ) -> None:
     """test:py 1/1 is the first row: held, then run with test:pgrx, no build."""
     gate.plant({"mise.toml": THREE}, track)
-    assert gate_shard.main(["run", "test", "test:py", "1", "1"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:py", "1", "1"]))
+        == 0
+    )
     assert gate.calls() == ["1/1|run test:py ::: test:pgrx"]
 
 
 def test_a_later_row_runs_its_task_alone(gate: Gate, track: support.Track) -> None:
     """test:ts is not the first row: its task alone, its shard handed over."""
     gate.plant({"mise.toml": THREE}, track)
-    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"]))
+        == 0
+    )
     assert gate.calls() == ["1/1|run test:ts"]
 
 
@@ -1608,7 +1564,10 @@ def test_a_first_row_mise_disagrees_with_is_red(
     tasks = gate_shard.task_table(["mise.toml"], gate.tree, gate.tree / "none.toml")
     del tasks["test:ts"]
     gate.tell(tasks)
-    assert gate_shard.main(["run", "test", "test:py", "1", "1"]) == 1
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:py", "1", "1"]))
+        == 1
+    )
     assert capfd.readouterr().err == (
         "gate: the plan read the test leg's tasks as test:py, test:rs, test:ts,"
         " and mise reads them as test:py, test:rs: a task defined where the"
@@ -1650,7 +1609,9 @@ def test_tests_own_first_row_runs_beside_build_and_test_pgrx(
 ) -> None:
     """`test`'s run line skips its depends, beside a run of build and test:pgrx."""
     gate.plant({"mise.toml": OWN_RUN}, track)
-    assert gate_shard.main(["run", "test", "test", "1", "1"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test", "1", "1"])) == 0
+    )
     assert gate.calls() == ["1/1|run --skip-deps test", "1/1|run build ::: test:pgrx"]
 
 
@@ -1659,7 +1620,9 @@ def test_tests_own_later_shard_runs_its_line_alone(
 ) -> None:
     """Shard 2 of 2 of `test`'s own run line: the line alone, no depends."""
     gate.plant({"mise.toml": OWN_RUN, gate_shard.FILE: "[test]\ntest = 2\n"}, track)
-    assert gate_shard.main(["run", "test", "test", "2", "2"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test", "2", "2"])) == 0
+    )
     assert gate.calls() == ["2/2|run --skip-deps test"]
 
 
@@ -1670,7 +1633,10 @@ def test_side_by_side_runs_report_the_first_failure(
     gate.plant({"mise.toml": OWN_RUN}, track)
     failed = 4
     gate.answer(failed)
-    assert gate_shard.main(["run", "test", "test", "1", "1"]) == failed
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test", "1", "1"]))
+        == failed
+    )
 
 
 def test_a_properties_row_runs_its_task_alone(gate: Gate, track: support.Track) -> None:
@@ -1686,7 +1652,12 @@ run = "echo a"
 run = "echo b"
 """
     gate.plant({"mise.toml": config}, track)
-    assert gate_shard.main(["run", "properties", "prop:a", "1", "1"]) == 0
+    assert (
+        launcher.ended(
+            lambda: gate_shard.main(["run", "properties", "prop:a", "1", "1"])
+        )
+        == 0
+    )
     assert gate.calls() == ["1/1|run prop:a"]
 
 
@@ -1728,7 +1699,10 @@ def test_a_measured_rust_row_exports_its_profiles(
     after it.
     """
     seen = plant_export(gate, track)
-    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"]))
+        == 0
+    )
     assert gate.calls() == ["1/1|run test:ts", "|env --json"]
     assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set")]
     assert "PLANT_MISE_ENV" not in os.environ
@@ -1765,7 +1739,10 @@ def test_a_failed_export_is_the_rows_status(gate: Gate, track: support.Track) ->
     """The export's red is the row's."""
     seen = plant_export(gate, track)
     (gate.bin / "export-status").write_text("1\n")
-    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 1
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"]))
+        == 1
+    )
     assert len(seen) == 1
     assert "PLANT_MISE_ENV" not in os.environ
 
@@ -1777,7 +1754,10 @@ def test_a_mise_that_gives_no_environment_exports_nothing(
     seen = plant_export(gate, track)
     failed = 3
     (gate.bin / "env-status").write_text(f"{failed}\n")
-    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == failed
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"]))
+        == failed
+    )
     assert not seen
 
 
@@ -1788,7 +1768,10 @@ def test_an_environment_that_is_no_object_is_red_by_name(
     seen = plant_export(gate, track)
     (gate.bin / "env-text").write_text("[]\n")
     gate.monkeypatch.setenv("MISE_TASK_NAME", "test:ts")
-    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 1
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"]))
+        == 1
+    )
     assert not seen
     assert "test:ts: mise env --json is not an object" in capfd.readouterr().err
 
@@ -1804,7 +1787,10 @@ def test_a_row_with_no_rust_measurement_exports_nothing(
     """A run directory but no tracked crate, or no floor: no export."""
     gate.plant({"mise.toml": THREE, **files}, track)
     gate.monkeypatch.setenv("ORG_GATE_COVERAGE_RUN", str(gate.tree / "run"))
-    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"]))
+        == 0
+    )
     assert gate.calls() == ["1/1|run test:ts"]
 
 
@@ -1817,5 +1803,8 @@ def test_a_row_with_no_run_directory_exports_nothing(
         track,
     )
     gate.monkeypatch.delenv("ORG_GATE_COVERAGE_RUN", raising=False)
-    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 0
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"]))
+        == 0
+    )
     assert gate.calls() == ["1/1|run test:ts"]

@@ -45,10 +45,6 @@ FOOTER = re.compile(r"(BREAKING CHANGE|[A-Za-z0-9-]+)(?:: | #)")
 BREAKING_TOKENS = ("BREAKING CHANGE", "BREAKING-CHANGE")
 
 
-class StepError(Exception):
-    """A refusal: the message is printed as the step's error."""
-
-
 def header_line(body: str) -> None:
     """Refuse a body line GitHub's squash signer reads as a header.
 
@@ -64,18 +60,18 @@ def header_line(body: str) -> None:
     start: three queue commits, all three `invalid`.
 
     Raises:
-        StepError: A body line begins with `committer`.
+        findings.RefusedError: A body line begins with `committer`.
 
     """
     for number, line in enumerate(body.split("\n"), start=1):
         if line.startswith("committer"):
-            msg = (
+            raise findings.RefusedError(
                 f"PR body line {number} begins with 'committer': {line!r} — GitHub"
                 " splices the queue squash commit's signature after that line, the"
                 " commit is unverifiable and the queue drops the pull request"
-                " (#1529) — reword the BODY so no line starts with 'committer'"
+                " (#1529) — reword the BODY so no line starts with 'committer'",
+                annotate=True,
             )
-            raise StepError(msg)
 
 
 def _breaking_span(lines: list[str]) -> tuple[int, int] | None:
@@ -129,7 +125,7 @@ def breaking_footer(body: str) -> None:
     footer stays allowed: nothing renders those values.
 
     Raises:
-        StepError: The breaking-change footer carries text after a
+        findings.RefusedError: The breaking-change footer carries text after a
             blank line.
 
     """
@@ -141,14 +137,14 @@ def breaking_footer(body: str) -> None:
     blank = next((at for at in range(start, end) if not lines[at].strip()), end)
     after = next((at for at in range(blank, end) if lines[at].strip()), None)
     if after is not None:
-        msg = (
+        raise findings.RefusedError(
             f"PR body line {after + 1} follows a blank line inside the BREAKING"
             f" CHANGE footer: {lines[after]!r} — everything from a `BREAKING CHANGE:`"
             " footer to the next footer is the break's description in the"
             " release notes — move that text above the footer, so the footer"
-            " and any footers after it end the body"
+            " and any footers after it end the body",
+            annotate=True,
         )
-        raise StepError(msg)
 
 
 def compose(title: str, body: str, number: str) -> str:
@@ -173,17 +169,17 @@ def compose(title: str, body: str, number: str) -> str:
         The message, newline-terminated.
 
     Raises:
-        StepError: The title already ends in this pull request's number.
+        findings.RefusedError: The title already ends in this pull request's number.
 
     """
     if title.endswith(f"(#{number})"):
-        msg = (
+        raise findings.RefusedError(
             "the PR title already ends in this pull request's own reference"
             f" (#{number}), and the merge appends it again — the permanent subject"
             " would carry it twice — fix the TITLE: it carries the ISSUE reference"
-            " only, the squash appends the PR's"
+            " only, the squash appends the PR's",
+            annotate=True,
         )
-        raise StepError(msg)
     message = f"{title} (#{number})\n"
     body = body.replace("\r", "")
     header_line(body)
@@ -197,7 +193,7 @@ def check(path: pathlib.Path, number: str) -> None:
     """Run the commit canon over the composed message.
 
     Raises:
-        StepError: The message fails the commit canon.
+        findings.RefusedError: The message fails the commit canon.
 
     """
     done = subprocess.run(
@@ -205,19 +201,22 @@ def check(path: pathlib.Path, number: str) -> None:
         env={**os.environ, "ORG_COMMIT_MSG_FILE": str(path)},
     )
     if done.returncode != 0:
-        msg = (
+        raise findings.RefusedError(
             "the PR title and body become the permanent squash subject (plus"
             f" ' (#{number})') and body, and they fail the commit canon — fix the"
-            " TITLE or the BODY, not a commit"
+            " TITLE or the BODY, not a commit",
+            annotate=True,
         )
-        raise StepError(msg)
 
 
 def main(argv: list[str]) -> int:
     """Compose the squash message and hold it to the commit canon.
 
+    A message that does not hold the canon is refused, annotated,
+    where it is found.
+
     Returns:
-        The step's exit status.
+        0 when the message holds the canon.
 
     """
     argparse.ArgumentParser(
@@ -226,14 +225,10 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     env = os.environ
     number = env["PR_NUMBER"]
-    try:
-        message = compose(env["PR_TITLE"], env.get("PR_BODY", ""), number)
-        with tempfile.NamedTemporaryFile("w") as handle:
-            handle.write(message)
-            handle.flush()
-            check(pathlib.Path(handle.name), number)
-    except StepError as err:
-        findings.finding("", str(err), annotate=True)
-        return 1
+    message = compose(env["PR_TITLE"], env.get("PR_BODY", ""), number)
+    with tempfile.NamedTemporaryFile("w") as handle:
+        handle.write(message)
+        handle.flush()
+        check(pathlib.Path(handle.name), number)
     print("squash-message: title and body mint a conforming commit")
     return 0

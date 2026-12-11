@@ -264,7 +264,7 @@ def main(argv: list[str]) -> int:
     files = [Path(a) for a in args.files]
     try:
         named = shard.parse(os.environ.get(shard.VARIABLE, ""))
-    except shard.ShardError as bad:
+    except findings.RefusedError as bad:
         findings.finding("", str(bad))
         return EXIT_USAGE
     chosen = files

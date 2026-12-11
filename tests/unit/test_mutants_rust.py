@@ -33,7 +33,6 @@ import pytest
 
 from belt import decoded, findings, launcher, pgrx_env
 from belt import mutants_rust as helper
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -43,16 +42,12 @@ if TYPE_CHECKING:
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
-# The seven of every configuration minus the five listed; and the site
-# the planted hit's record names.
-EXCLUDED = 2
-SITE = 7
 
 # The task that runs the leg, whose name its findings carry (#1934).
 TASK = "audit:mutants"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -375,7 +370,7 @@ class Planted:
         return Ran(status, out, err, self.log.read_text().splitlines())
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     env: support.Env,
@@ -414,7 +409,7 @@ def test_no_config_skips_clean_by_name(planted: Planted) -> None:
     assert ran.returncode == 0, ran.stderr
     want = [f"{LABEL}: no {CONFIG} tracked, skipped"]
     assert ran.stdout.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 def test_untracked_config_is_not_adoption(planted: Planted) -> None:
@@ -426,7 +421,7 @@ def test_untracked_config_is_not_adoption(planted: Planted) -> None:
     assert ran.returncode == 0, ran.stderr
     want = [f"{LABEL}: no {CONFIG} tracked, skipped"]
     assert ran.stdout.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 def test_clean(planted: Planted) -> None:
@@ -573,7 +568,34 @@ def test_exclude_re_without_reason_is_red_by_name(planted: Planted) -> None:
         REASON,
     ]
     assert ran.stderr.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
+
+
+def test_an_unexplained_exclusion_is_one_refusal_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`reasons` raises each entry as a refusal: its words, the leg, status 1."""
+    (tmp_path / ".cargo").mkdir()
+    (tmp_path / CONFIG).write_text('exclude_globs = [\n  "a.rs",\n  "b.rs",\n]\n')
+    monkeypatch.chdir(tmp_path)
+    with pytest.RaisesGroup(unexplained(2, "a.rs"), unexplained(3, "b.rs")):
+        helper.reasons()
+
+
+def unexplained(line: int, entry: str) -> pytest.RaisesExc[findings.RefusedError]:
+    """Expect one entry's refusal: its words, the leg's subject, status 1.
+
+    Returns:
+        The matcher.
+
+    """
+    words = (
+        f'{CONFIG}:{line}: exclude_globs entry "{entry}" has no # reason line above it'
+    )
+    return pytest.RaisesExc(
+        findings.RefusedError,
+        check=lambda r: (str(r), r.subject, r.status) == (words, "rust", 1),
+    )
 
 
 def test_exclude_globs_needs_a_reason_too(planted: Planted) -> None:
@@ -630,7 +652,7 @@ def test_a_pinned_exclude_re_entry_is_red_by_name(planted: Planted) -> None:
         ),
     ]
     assert ran.stderr.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 def test_an_unpinned_exclude_re_entry_with_its_reason_is_accepted(
@@ -666,7 +688,7 @@ def test_mutants_skip_attribute_is_refused(planted: Planted) -> None:
         (f"  record an equivalent mutant at its site instead: {SPELLING}"),
     ]
     assert ran.stderr.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 def test_a_skip_is_named_at_its_own_line(planted: Planted) -> None:
@@ -757,7 +779,7 @@ def test_a_malformed_record_is_red_before_anything_runs(planted: Planted) -> Non
     assert ran.returncode == 1
     want = [f"{LABEL}: src/lib.rs:19: {MARK} {EQUAL} gives no reason", FORM]
     assert ran.stderr.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 def test_a_record_with_no_mutation_text_is_red_by_file_and_line(
@@ -793,7 +815,7 @@ def test_a_missing_cargo_is_red_by_name(planted: Planted) -> None:
     assert ran.returncode == 1
     want = [f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.toml"]
     assert ran.stderr.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> None:
@@ -806,7 +828,7 @@ def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> No
         "    mise install cargo:cargo-mutants",
     ]
     assert ran.stderr.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 def test_a_failing_cargo_metadata_stops_the_leg(planted: Planted) -> None:
@@ -937,7 +959,7 @@ def test_pgrx_crate_without_a_single_default_major_is_red(planted: Planted) -> N
     ]
     assert ran.stderr.splitlines() == want
     mutated = [c for c in ran.log if "--package ext" in c]
-    assert mutated == list[str]()
+    assert mutated == []
 
 
 def test_metadata_whose_defaults_cannot_be_read_stops_the_leg(
@@ -981,7 +1003,7 @@ def test_missing_icu_headers_are_red(planted: Planted) -> None:
     ]
     assert ran.stderr.splitlines() == want
     mutated = [c for c in ran.log if c.startswith("cargo mutants")]
-    assert mutated == list[str]()
+    assert mutated == []
 
 
 def test_missing_icu_headers_for_the_workspace_run_are_red(planted: Planted) -> None:
@@ -1051,7 +1073,7 @@ class Shards(Planted):
         }
 
 
-@fixture
+@pytest.fixture
 def shards(
     tmp_path: Path,
     env: support.Env,
@@ -1160,7 +1182,7 @@ def test_malformed_shard_is_red(shards: Shards, bad: str) -> None:
     assert ran.returncode == 1
     want = [f"{TASK}: MUTANTS_SHARD='{bad}' is not a shard (k/n, 1 <= k <= n)"]
     assert ran.stderr.splitlines() == want
-    assert ran.log == list[str]()
+    assert ran.log == []
 
 
 # Each record, and the verdict over runs, through mutants_rust.py's own
@@ -1242,7 +1264,7 @@ def run_of(
     return helper.Run("a", helper.Plan(*plan), list(NAMES), out, status)
 
 
-@fixture
+@pytest.fixture
 def summarised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point MUTANTS_SUMMARY_DIR at a row's own directory.
 
@@ -1281,7 +1303,7 @@ def test_a_run_that_judged_nothing_is_red_and_unsummarised(
     """Each run that judged nothing is a finding; no summary is written."""
     files, status = left
     verdict = helper.judge([run_of(tmp_path, files, status=status)], [])
-    assert helper.report(verdict, (1, 1)) == 1
+    assert launcher.ended(lambda: helper.report(verdict, (1, 1))) == 1
     err = capfd.readouterr().err
     assert err.startswith(f"{LABEL}: {said}")
     assert err.splitlines()[-len(RED) :] == RED
@@ -1294,7 +1316,7 @@ def test_a_clean_run_is_green_and_summarised(
     """Every mutant caught or timed out: green, the counts written."""
     files = {"outcomes.json": json.dumps(outcomes(3, 1, 0, 1)), "missed.txt": ""}
     run = run_of(tmp_path, files, plan=(3, 2, 2))
-    status = helper.report(helper.judge([run], []), (1, 1))
+    status = launcher.ended(lambda: helper.report(helper.judge([run], []), (1, 1)))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == f"{LABEL}: 3 mutants, 2 killed, 0 survived, 1 excluded\n"
@@ -1305,7 +1327,7 @@ def test_no_run_is_nothing_judged_and_green(
     summarised: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No run: zero of everything, still summarised under its shard."""
-    assert helper.report(helper.judge([], []), (1, 2)) == 0
+    assert launcher.ended(lambda: helper.report(helper.judge([], []), (1, 2))) == 0
     assert capfd.readouterr().out == (
         f"{LABEL}: shard 1/2: 0 mutants, 0 killed, 0 survived, 0 excluded\n"
     )
@@ -1327,7 +1349,7 @@ def test_an_empty_shard_counts_its_exclusions_and_judges_nothing(
 ) -> None:
     """A shard with nothing to run: its exclusions counted, nothing judged."""
     run = helper.EmptyShard(helper.Plan(4, 1, 0), list(NAMES))
-    assert helper.report(helper.judge([run], []), (1, 1)) == 0
+    assert launcher.ended(lambda: helper.report(helper.judge([run], []), (1, 1))) == 0
     assert capfd.readouterr().out == (
         f"{LABEL}: 0 mutants, 0 killed, 0 survived, 3 excluded\n"
     )
@@ -1339,7 +1361,7 @@ def test_a_run_the_leg_found_red_is_named_in_order(
     """A logged message is a finding as written, in the order of the runs."""
     run = run_of(tmp_path, {}, status=4)
     verdict = helper.judge(["pkg: no Postgres could be provisioned", run], [])
-    assert helper.report(verdict, (1, 1)) == 1
+    assert launcher.ended(lambda: helper.report(verdict, (1, 1))) == 1
     assert capfd.readouterr().err.splitlines()[:2] == [
         f"{LABEL}: pkg: no Postgres could be provisioned",
         (
@@ -1356,7 +1378,7 @@ def test_a_record_matching_nothing_is_red_after_the_runs(
     files = {"outcomes.json": json.dumps(outcomes(3, 3, 0)), "missed.txt": ""}
     found = at_line("src/other.rs", 2, f"    {MARK} delete !: why")
     verdict = helper.judge([run_of(tmp_path, files)], found)
-    assert helper.report(verdict, (1, 1)) == 1
+    assert launcher.ended(lambda: helper.report(verdict, (1, 1))) == 1
     assert capfd.readouterr().err.splitlines()[0] == (
         f"{LABEL}: src/other.rs:2: {MARK} delete ! is in no mutated file"
     )
@@ -1374,7 +1396,7 @@ def test_every_entry_under_its_reason_is_clean() -> None:
         '  "delete log",\n'
         "]\n"
     )
-    assert helper.unexplained(text) == list[tuple[int, str, str]]()
+    assert helper.unexplained(text) == []
 
 
 def test_an_entry_with_no_reason_is_named_with_its_line() -> None:
@@ -1394,25 +1416,26 @@ def test_an_entry_on_the_opening_line_has_nowhere_for_a_reason() -> None:
 def test_a_closing_bracket_on_the_entry_ends_the_list() -> None:
     """After `"x"]`, a quoted line is not an entry."""
     text = 'exclude_re = [\n  # why\n  "x"]\n"not = an entry"\n'
-    assert helper.unexplained(text) == list[tuple[int, str, str]]()
+    assert helper.unexplained(text) == []
 
 
 def test_other_keys_are_not_read() -> None:
     """Only the two exclusion lists carry the rule."""
     text = 'additional_cargo_args = [\n  "--all-features",\n]\n'
-    assert helper.unexplained(text) == list[tuple[int, str, str]]()
+    assert helper.unexplained(text) == []
 
 
 # mutants_rust.py's other readers, directly (#1486).
 def test_a_listing_names_each_line_with_anything_on_it() -> None:
     """Blank and whitespace-only lines are not mutants."""
     assert helper.mutant_names("a\n\n  \t\nb\n") == ["a", "b"]
-    assert helper.mutant_names("") == list[str]()
+    assert helper.mutant_names("") == []
 
 
 def test_excluded_is_the_unconfigured_minus_the_configured() -> None:
     """Never the shard's figure."""
-    assert helper.Plan(every=7, listed=5, here=1).excluded == EXCLUDED
+    # The seven of every configuration minus the five listed.
+    assert helper.Plan(every=7, listed=5, here=1).excluded == 2
 
 
 def test_a_timeout_is_killed() -> None:
@@ -1429,7 +1452,7 @@ def test_a_count_not_stated_is_named_never_zero() -> None:
     every = list(helper.COUNTS)
     assert helper.missing_counts([]) == every
     complete = dict.fromkeys(helper.COUNTS, 0)
-    assert helper.missing_counts(complete) == list[str]()
+    assert helper.missing_counts(complete) == []
 
 
 def test_red_is_a_survivor_or_a_run_that_judged_nothing() -> None:
@@ -1454,7 +1477,8 @@ def test_a_record_reads_its_mutation_up_to_the_first_colon_and_space() -> None:
         " with String::new(): the caller trims: always empty here"
     )
     (record,) = at_line("crates/a/src/x.rs", 7, content)
-    assert record.site == SITE
+    # The site the planted hit's record names.
+    assert record.site == 7
     assert record.mutation == "replace f -> String with String::new()"
     assert record.reason == "the caller trims: always empty here"
     assert record.pattern == (
@@ -1497,7 +1521,7 @@ def test_a_malformed_record_is_named_for_its_first_fault() -> None:
         want = [f"src/lib.rs:19: {MARK} {fault}"]
         assert helper.malformed(found) == want
     sound = at_line("src/lib.rs", 19, f" {MARK} {EQUAL}: why")
-    assert helper.malformed(sound) == list[str]()
+    assert helper.malformed(sound) == []
 
 
 def test_a_pinned_entry_is_an_exclude_re_entry_holding_a_position() -> None:

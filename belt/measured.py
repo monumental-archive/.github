@@ -626,9 +626,9 @@ def main(argv: list[str]) -> int:
     launcher in its own words (#2675).
 
     Returns:
-        2 with no command, 1 when no shard adapter runs it, 127 or 126
-        as a shell's `exec` when it cannot be run; otherwise it does not
-        return: this process becomes the command.
+        2 with no command, 127 or 126 as a shell's `exec` when it cannot
+        be run; otherwise it does not return: this process becomes the
+        command.
 
     """
     parser = argparse.ArgumentParser(
@@ -643,11 +643,7 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(USAGE)
         return 2
     env = dict(os.environ)
-    try:
-        command, times = prepared(command, env)
-    except shard_runner.NoAdapterError as err:
-        findings.finding("", str(err))
-        return 1
+    command, times = prepared(command, env)
     sys.stdout.flush()
     sys.stderr.flush()
     if times is not None:

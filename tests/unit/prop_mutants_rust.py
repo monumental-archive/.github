@@ -13,10 +13,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import mutants_rust as mr
-from belt.testing.typed_hypothesis import given
 
 ENTRY = st.from_regex(r"[a-z_:]{1,12}", fullmatch=True)
 

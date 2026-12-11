@@ -167,7 +167,7 @@ def rust_env(label: str) -> dict[str, str]:
         )
     try:
         compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
-    except (OSError, ValueError) as err:
+    except OSError as err:
         raise findings.RefusedError(str(err)) from err
     derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}"}
     shown = subprocess.run(
