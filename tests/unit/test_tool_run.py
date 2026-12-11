@@ -4,7 +4,8 @@ The rows: no file is no invocation; a list that fits is one, the
 files in order; a list longer than the argument limit is two, every
 file handed once and in order; the worst status of the invocations is
 returned, a signal as the shell counts it; the tool's own output passes
-through; and the split itself at a limit the row names.
+through; and the split itself at a limit the row names. A tool given
+an environment of its own sees it, and the limit counts that one.
 """
 
 import os
@@ -124,3 +125,18 @@ def test_the_capacity_is_the_limit_less_the_environment_and_headroom(
         monkeypatch.delenv(name)
     monkeypatch.setenv("A", "b")
     assert tool_run.capacity() == os.sysconf("SC_ARG_MAX") - (3 + 1 + 8) - 2048
+
+
+def test_the_capacity_counts_the_environment_it_is_given() -> None:
+    """A named environment, not this process's, is what the limit counts."""
+    assert tool_run.capacity({"A": "b"}) == os.sysconf("SC_ARG_MAX") - 12 - 2048
+
+
+def test_the_tool_is_given_the_environment_named(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A variable of the tool's own reaches it, beside the rest."""
+    command = [support.tool("sh"), "-c", 'echo "$OWN $1"', "tool"]
+    env = os.environ | {"OWN": "mine"}
+    assert tool_run.over(command, ["a.yml"], env) == 0
+    assert capfd.readouterr() == ("mine a.yml\n", "")

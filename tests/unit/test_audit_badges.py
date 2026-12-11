@@ -1,7 +1,10 @@
 """audit:badges asks every issuer one way (#1621, #1633; in the package since #2191).
 
 The walk is `belt audit-badges` (belt/audit_badges.py), called in
-process in a planted canon tree against stub `gh` and `curl` on PATH.
+process in a tree the row makes and tracks (the canon's identity
+declaration and its floors) against stub `gh` and `curl` on PATH, and
+ended as the launcher ends a command: a missing input is the one
+refusal (#2706), written by `launcher.ended`.
 The stub org holds two repositories, `alpha` then `beta`, each wearing
 one shield. The stub `curl` answers each question with a planted status
 and body, keeps curl's own `-f` (a non-2xx answer is exit 22 and no
@@ -17,7 +20,8 @@ failed`, no finding, and every repository after stele unchecked.
 The rows: a 404 is the "shield over nothing" finding and the walk goes
 on to `beta`; a 503 is a question unanswered; a 200 below its floor and
 a 200 above it read as before, asked by the identified client. One row
-runs the task file itself: its canon-only guard, then the command.
+holds the canon-only guard: a tree that tracks no identity declaration
+skips.
 """
 
 import base64
@@ -30,16 +34,14 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt.testing.typed_pytest import fixture
+import pytest
+
+from belt import audit_badges, decoded, findings, identity, launcher, tracked
+from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-import pytest
-
-from belt import audit_badges, decoded, identity, tracked
-from tests import support
 
 # The two legs that ask: the project's JSON, then its shield.
 ASKS = 2
@@ -47,6 +49,16 @@ ASKS = 2
 OWNER = "monumental-archive"
 PROJECT = f"https://api.scorecard.dev/projects/github.com/{OWNER}"
 UA = f"User-Agent: {OWNER}/.github audit:badges"
+# The canon's identity declaration, as security/identity.toml states it:
+# the owner and the five shield prefixes the walk reads.
+IDENTITY = f"""owner = "{OWNER}"
+repo = ".github"
+shield-scorecard = "{PROJECT}"
+shield-actions = "https://github.com/{OWNER}"
+shield-ghcr = "https://img.shields.io/badge/ghcr.io-monumental--archive%2F"
+shield-codecov = "https://codecov.io/gh/{OWNER}"
+shield-codecov-api = "https://api.codecov.io/api/v2/github/{OWNER}/repos"
+"""
 UNREAD = "the issuer's answer could not be read: "
 NOT_OBJECT = "the answer is not an object"
 
@@ -133,28 +145,24 @@ class Done:
 class Tools:
     """The fixtures every planted run takes."""
 
-    canon: support.Canon
     env: support.Env
-    task_run: support.TaskRunner
     monkeypatch: pytest.MonkeyPatch
     capfd: pytest.CaptureFixture[str]
 
 
-@fixture
+@pytest.fixture
 def tools(
-    canon: support.Canon,
     env: support.Env,
-    task_run: support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> Tools:
     """Hand a planted run the fixtures it takes.
 
     Returns:
-        The five, together.
+        The three, together.
 
     """
-    return Tools(canon, env, task_run, monkeypatch, capfd)
+    return Tools(env, monkeypatch, capfd)
 
 
 class Planted:
@@ -165,15 +173,15 @@ class Planted:
         tmp_path: Path,
         tools: Tools,
     ) -> None:
-        """Plant the canon tree, the floors and the stub tools."""
-        self.task_run = tools.task_run
+        """Plant the identity declaration, the floors and the stub tools."""
         self.monkeypatch = tools.monkeypatch
         self.capfd = tools.capfd
         tmp = tmp_path
-        self.tree = tools.canon(
-            tmp / "tree",
-            "security/identity.toml",
-            stubs={"security/scorecard-floors.txt": "alpha 5.0\nbeta 5.0\n"},
+        self.tree = tmp / "tree"
+        (self.tree / "security").mkdir(parents=True)
+        (self.tree / "security" / "identity.toml").write_text(IDENTITY)
+        (self.tree / "security" / "scorecard-floors.txt").write_text(
+            "alpha 5.0\nbeta 5.0\n"
         )
         self.make_env = tools.env
         self.env = self.make_env(
@@ -211,13 +219,15 @@ class Planted:
     def run_audit(self) -> Done:
         """Run the walk in process, in the planted tree, as the task names it.
 
+        Ended as the launcher ends it, so a refusal is its finding.
+
         Returns:
             Its status and what it printed.
 
         """
         self.enter()
         self.capfd.readouterr()
-        status = audit_badges.main([])
+        status = launcher.ended(lambda: audit_badges.main([]))
         said = self.capfd.readouterr()
         return Done(status, said.out, said.err)
 
@@ -229,27 +239,6 @@ class Planted:
         self.monkeypatch.setenv("MISE_TASK_NAME", "audit:badges")
         self.monkeypatch.setenv("ORG_FINDINGS", "")
         self.monkeypatch.chdir(self.tree)
-
-    def run_task(self) -> subprocess.CompletedProcess[str]:
-        """Run the task's own file: its guard, then the command.
-
-        Returns:
-            The finished process.
-
-        """
-        as_mise = self.task_run("audit:badges")
-        environ = self.env | {
-            "ORG_BELT_DIR": str(self.tree / "mise"),
-            "ORG_CANON_DIR": str(self.tree),
-            "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
-        }
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.tree,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
 
     def calls(self, tool: str) -> list[list[str]]:
         """Read the arguments of each call the walk made to a stub tool.
@@ -284,7 +273,7 @@ class Planted:
             assert UA in line
 
 
-@fixture
+@pytest.fixture
 def planted_state(
     tmp_path: Path,
     tools: Tools,
@@ -311,7 +300,7 @@ class ScorecardRead(Planted):
             assert UA in line
 
 
-@fixture
+@pytest.fixture
 def scorecard_read(
     tmp_path: Path,
     tools: Tools,
@@ -423,7 +412,7 @@ class BestPracticesRead(Planted):
         self.ok = (200, entry("beta", badge_percentage_0=100))
 
 
-@fixture
+@pytest.fixture
 def best_practices_read(
     tmp_path: Path,
     tools: Tools,
@@ -514,7 +503,7 @@ class BaselineRead(Planted):
         self.ok = (200, entry("beta", achieved_baseline_1_at="2026-01-01"))
 
 
-@fixture
+@pytest.fixture
 def baseline_read(
     tmp_path: Path,
     tools: Tools,
@@ -584,7 +573,7 @@ class LevelShieldRead(Planted):
         self.ok = (200, '{"schemaVersion": 1, "label": "slsa", "message": "L3"}')
 
 
-@fixture
+@pytest.fixture
 def level_shield_read(
     tmp_path: Path,
     tools: Tools,
@@ -749,7 +738,7 @@ class StaleAnswer(Planted):
         self.headers("main", *headers)
 
 
-@fixture
+@pytest.fixture
 def stale_answer(
     tmp_path: Path,
     tools: Tools,
@@ -944,7 +933,7 @@ class CodecovRead(Planted):
         return [line.split(" ", 1)[0] for line in log]
 
 
-@fixture
+@pytest.fixture
 def codecov_read(
     tmp_path: Path,
     tools: Tools,
@@ -1093,7 +1082,7 @@ class GhRead(Planted):
         return done
 
 
-@fixture
+@pytest.fixture
 def gh_read(
     tmp_path: Path,
     tools: Tools,
@@ -1670,30 +1659,36 @@ def test_an_error_page_is_judged_by_its_status(gh_read: GhRead) -> None:
     )
 
 
-@pytest.mark.belt_child
-def test_the_task_runs_the_command_in_the_canon(gh_read: GhRead) -> None:
-    """The task's file: guard passed, the command's own verdict."""
-    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
-    done = gh_read.run_task()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines()[-1] == (
-        "audit:badges: 2 shield(s) checked, all agree with their issuers"
-    )
-
-
-def test_the_task_skips_a_tree_that_is_not_the_canon(gh_read: GhRead) -> None:
-    """No tracked identity declaration: skipped by name."""
+def test_a_tree_that_is_not_the_canon_skips(gh_read: GhRead) -> None:
+    """No tracked identity declaration: the task's skip line, and 0."""
     subprocess.run(
         ["git", "rm", "-q", "--cached", "security/identity.toml"],
         cwd=gh_read.tree,
         env=gh_read.env,
         check=True,
     )
-    done = gh_read.run_task()
-    assert (done.returncode, done.stdout) == (
+    done = gh_read.run_audit()
+    assert (done.returncode, done.stdout, done.stderr) == (
         0,
         "audit:badges: no tracked security/identity.toml, not the canon, skipped\n",
+        "",
     )
+
+
+def test_a_missing_input_is_the_one_refusal(
+    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each missing input is a refusal in a group, with its exact words."""
+    monkeypatch.setattr(shutil, "which", support.answers_none)
+    gh_read.enter()
+    with pytest.RaisesGroup(findings.RefusedError) as refused:
+        audit_badges.main([])
+    said = [
+        (str(each), each.subject, each.detail, each.status)
+        for each in refused.value.exceptions
+        if isinstance(each, findings.RefusedError)
+    ]
+    assert said == [("gh missing", "", (), 1)]
 
 
 def test_untracked_floors_are_red_on_the_canon(gh_read: GhRead) -> None:
@@ -1809,18 +1804,23 @@ def test_each_note_reaches_the_step_summary(gh_read: GhRead, tmp_path: Path) -> 
 def test_a_git_that_cannot_answer_ends_the_walk(
     gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Whether the floors are tracked is git's to say, or the task ends (#2013)."""
+    """Whether a file is tracked is git's to say, or the task ends (#2013).
+
+    The guard's question is the first git is asked.
+    """
 
     def unanswerable(path: str, _root: Path | None = None) -> bool:
-        msg = f"git could not say whether {path} is tracked (exit 128)"
-        raise tracked.GitUnanswerableError(msg)
+        raise tracked.GitUnanswerableError(
+            f"git could not say whether {path} is tracked (exit 128)"
+        )
 
     monkeypatch.setattr(tracked, "has", unanswerable)
+    gh_read.enter()
     with pytest.raises(
         tracked.GitUnanswerableError,
-        match=r"^git could not say whether security/scorecard-floors\.txt is tracked",
+        match=r"^git could not say whether security/identity\.toml is tracked",
     ):
-        gh_read.run_audit()
+        audit_badges.main([])
     assert gh_read.capfd.readouterr() == ("", "")
 
 
@@ -2333,7 +2333,7 @@ class Asking:
         return self.asked.read_text().split("\x1f")[:-1]
 
 
-@fixture
+@pytest.fixture
 def asking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asking:
     """Put the stand-in curl first on PATH.
 

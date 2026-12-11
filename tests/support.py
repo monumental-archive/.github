@@ -44,6 +44,12 @@ mutmut it reads the text as written, not the copy's rewrite (#2696).
 
     text = support.source(support.PACKAGE / "decoded.py")
 
+A law that reads a task's guard reads a command's guard here
+(#2706): a belt task's file is one command, and `python_guard` names
+the pathspecs its `main` tests before its first `skipped`:
+
+    paths = support.python_guard(support.source(module))
+
 A row that runs a belt task runs its file as mise does (#1934,
 #2189), through the conftest fixture `task_run`:
 
@@ -126,9 +132,9 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, override
+from typing import TYPE_CHECKING, Protocol, TypedDict, TypeGuard, Unpack, override
 
-from belt import decoded, launcher
+from belt import decoded, launcher, selections
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -233,6 +239,138 @@ def belt_modules(source: str, package: Path = PACKAGE) -> list[Path]:
             if path.is_file() and path not in out:
                 out.append(path)
     return out
+
+
+# The calls a command's guard reads the tracked files through (#2706):
+# `tracked.tracked`, `tracked.has` and `selections.selected`.
+TRACKED_READS = frozenset({"tracked", "has", "selected"})
+# The calls a command may make before its guard that start nothing.
+BEFORE_GUARD = frozenset({
+    *TRACKED_READS,
+    "ArgumentParser",
+    "add_argument",
+    "parse_args",
+    "Path",
+    "cwd",
+})
+
+
+def python_guard(source: str) -> frozenset[str] | None:
+    """Read the pathspecs a command tests before it may skip (#2706).
+
+    A belt task's file is one command, so its guard is the command's:
+    in `main`, the first statement `if ...: return skipped(...)`. Its
+    pathspecs are the ones `main` hands `tracked`, `has` and `selected`
+    up to and including that statement, a selection's as
+    belt/selections.py names them, exclusions left out as the shell
+    reading leaves them. A reading can only widen: a pathspec computed
+    at run time reads as every file, `*`, as does a read with none.
+
+    Returns:
+        The pathspecs; None when `main` has no skip, or calls anything
+        before it but argument parsing and those reads, which might
+        start a tool before the guard.
+
+    """
+    module = ast.parse(source)
+    main = next(
+        (n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "main"),
+        None,
+    )
+    if main is None:
+        return None
+    constants = _constants(module)
+    paths: set[str] = set()
+    for statement in main.body:
+        guard = statement.test if _skips(statement) else statement
+        for call in (n for n in ast.walk(guard) if isinstance(n, ast.Call)):
+            name = _called(call)
+            if name not in BEFORE_GUARD:
+                return None
+            if name in TRACKED_READS:
+                paths |= _pathspecs(call, name, constants)
+        if guard is not statement:
+            return frozenset(paths)
+    return None
+
+
+def _constants(module: ast.Module) -> dict[str, object]:
+    """Read a module's top-level names bound to a literal.
+
+    Returns:
+        Each name and its value; a name bound to anything else is left out.
+
+    """
+    out: dict[str, object] = {}
+    for node in module.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            [target] = node.targets
+            if isinstance(target, ast.Name):
+                try:
+                    out[target.id] = ast.literal_eval(node.value)
+                except ValueError:
+                    continue
+    return out
+
+
+def _called(call: ast.Call) -> str:
+    """Name a call by its last word: `tracked.has(...)` is `has`.
+
+    Returns:
+        The word, or empty for a call of anything but a name.
+
+    """
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return func.id if isinstance(func, ast.Name) else ""
+
+
+def _skips(statement: ast.stmt) -> TypeGuard[ast.If]:
+    """Say whether a statement is a guard: `if ...: return skipped(...)`.
+
+    Returns:
+        True for an `if` whose whole body returns a `skipped` call.
+
+    """
+    if not isinstance(statement, ast.If) or len(statement.body) != 1:
+        return False
+    [body] = statement.body
+    return (
+        isinstance(body, ast.Return)
+        and isinstance(body.value, ast.Call)
+        and _called(body.value) == "skipped"
+    )
+
+
+def _pathspecs(call: ast.Call, name: str, constants: dict[str, object]) -> set[str]:
+    """Read the pathspecs one tracked-file read names.
+
+    Returns:
+        Each literal pathspec, exclusions left out; `*` for a read with
+        none, or with one computed at run time.
+
+    """
+    if name == "selected":
+        first = call.args[0] if call.args else None
+        if isinstance(first, ast.Constant) and first.value in selections.SELECTIONS:
+            named = selections.SELECTIONS[first.value]
+            return {p for p in named if not p.startswith(":!")}
+        return {"*"}
+    words: list[object] = []
+    for arg in call.args:
+        node = arg.value if isinstance(arg, ast.Starred) else arg
+        if isinstance(node, ast.Constant):
+            value: object = node.value
+        elif isinstance(node, ast.Name) and node.id in constants:
+            value = constants[node.id]
+        elif isinstance(node, ast.Attribute) and node.attr == "VENDOR":
+            value = selections.VENDOR
+        else:
+            return {"*"}
+        words += value if isinstance(value, tuple | list) else [value]
+    kept = {w for w in words if isinstance(w, str) and not w.startswith(":!")}
+    return kept or {"*"}
 
 
 # What every fixture inherits, by name, and why.
