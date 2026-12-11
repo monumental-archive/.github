@@ -12,11 +12,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import crates_index as ci
-from belt.testing.typed_hypothesis import given
 
 # crates.io names: ASCII letters, digits, `-` and `_`, letter first.
 NAME = st.from_regex(r"[A-Za-z][A-Za-z0-9_-]{0,63}", fullmatch=True)

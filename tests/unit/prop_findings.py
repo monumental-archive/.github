@@ -22,11 +22,10 @@ from contextlib import redirect_stderr
 from pathlib import Path
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings
-from belt.testing.typed_hypothesis import given
 
 
 def printed(s: str) -> str:
@@ -40,15 +39,10 @@ def printed(s: str) -> str:
     return s.encode(errors="backslashreplace").decode()
 
 
-# The examples' detail lists, typed for the examples' decorator.
-LONE: list[str] = ["\udfff"]
-NONE: list[str] = []
-
-
 # R: one line, read back as the text the log line shows.
 @given(st.text(), st.text(), st.lists(st.text(), max_size=4))
-@example("bad\udcffname", "x\ud800y", LONE)
-@example("", "", NONE)
+@example("bad\udcffname", "x\ud800y", ["\udfff"])
+@example("", "", [])
 def test_one_record_reads_back(subject: str, message: str, detail: list[str]) -> None:
     """Exactly one line; each field is `_text` of what was given."""
     with tempfile.TemporaryDirectory() as scratch:
@@ -65,12 +59,10 @@ def test_one_record_reads_back(subject: str, message: str, detail: list[str]) ->
     assert raw.endswith(b"\n"), raw
     assert raw.count(b"\n") == 1, raw
     record = decoded.as_object(decoded.load_json(raw), "the record")
-    lines: list[object] = [printed(line) for line in detail]
-    expected: dict[str, object] = {
+    assert record == {
         "v": findings.VERSION,
         "task": "lint:demo",
         "subject": printed(subject),
         "message": printed(message),
-        "detail": lines,
+        "detail": [printed(line) for line in detail],
     }
-    assert record == expected
