@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import mutants_typescript
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -38,7 +37,7 @@ if TYPE_CHECKING:
 TASK = "audit:mutants"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -90,7 +89,7 @@ SHARED = f"{LABEL}: shard 1/1: 1 of 1 files"
 NONE_RAN = "    tests ran: none recorded"
 # StrykerJS 10.1.1's own report over a recorded project
 # (tests/testdata/SOURCE.md): 8 mutants, two of them survivors.
-RECORDED = Path(__file__).parent / "testdata" / "stryker-10.1.1-report.json"
+RECORDED = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-report.json"
 
 
 def mutant(
@@ -238,7 +237,7 @@ class Planted:
         return (self.summary / "typescript.tsv").read_text()
 
 
-@fixture
+@pytest.fixture
 def planted_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -505,7 +504,7 @@ class ShareOut:
         return [re.sub(r"\\(.)", r"\1", f) for f in text.split(",") if f]
 
 
-@fixture
+@pytest.fixture
 def share_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> ShareOut:

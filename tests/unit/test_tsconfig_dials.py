@@ -2,9 +2,11 @@
 
 One row per branch of each guard, both directions: a config that states
 the org's level and the nearest one that does not. The org's level itself
-is read from the DELIVERED `mise/tsc-flags.txt` rather than a copy, so a
-dial added to that file is covered the moment it lands — which is the
-whole point of deriving the comparison from it.
+is read from the DELIVERED `mise/tsc-flags.txt`, through `belt.tree`,
+rather than a copy, so a dial added to that file is covered the moment
+it lands — which is the whole point of deriving the comparison from it.
+The rows that judge the canon's own scaffold stub are
+tests/repo/test_tsconfig_dials.py's.
 
 Mutation-checked: each test was run against a deliberately broken helper
 and observed to fail. A floor check that admits a weaker config looks
@@ -18,14 +20,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, tsconfig_dials
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt import findings, launcher, tsconfig_dials
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-FLAGS_FILE = support.MISE / "tsc-flags.txt"
+    from tests import support
+
+FLAGS_FILE = MISE / "tsc-flags.txt"
 TASK = "lint:tsconfig-dials"
 ABSENT = (
     '"strict" is absent — the belt forces it for tsc, but every other'
@@ -216,7 +219,9 @@ def judged(doc: object, flags_file: Path = FLAGS_FILE) -> int:
 
     """
     document = json.dumps(doc).encode() if doc is not None else b"{"
-    return tsconfig_dials.check(flags_file, "tsconfig.json", document)
+    return launcher.ended(
+        lambda: tsconfig_dials.check(flags_file, "tsconfig.json", document)
+    )
 
 
 def test_a_config_at_the_org_level_passes(capfd: pytest.CaptureFixture[str]) -> None:
@@ -225,18 +230,6 @@ def test_a_config_at_the_org_level_passes(capfd: pytest.CaptureFixture[str]) -> 
     out = capfd.readouterr().out
     assert status == 0
     assert f"{len(REQUIRED)} dial(s)" in out
-
-
-def test_the_scaffold_stub_passes_its_own_check(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A scaffold that fails the org's gate is worse than none."""
-    stub = decoded.load_json(
-        (support.CANON / "scaffold" / "tsconfig.json").read_bytes()
-    )
-    status = judged(stub)
-    err = capfd.readouterr().err
-    assert status == 0, err
 
 
 def test_a_stripped_config_fails_with_every_dial_named(
@@ -376,15 +369,10 @@ def test_a_broken_level_and_a_broken_config_are_both_said(
 
 
 # The command: every tracked project, resolved and judged (#2191).
-SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text()
-# A config tsc refuses: the scaffold's, with one option tsc does not know.
-UNKNOWN = SCAFFOLD.replace(
-    '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
-)
 PASSED = f"tsconfig-dials: tsconfig.json: {len(REQUIRED)} dial(s) at the org's level\n"
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -416,7 +404,7 @@ def command() -> int:
         Its status.
 
     """
-    return tsconfig_dials.main([])
+    return launcher.ended(lambda: tsconfig_dials.main([]))
 
 
 def test_no_tracked_tsconfig_is_a_skip(
@@ -430,48 +418,6 @@ def test_no_tracked_tsconfig_is_a_skip(
     status = command()
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{TASK}: no tsconfig.json tracked, skipped\n", "")
-
-
-def test_tsc_missing_is_a_finding(
-    capfd: pytest.CaptureFixture[str],
-    planted: Callable[[dict[str, str]], None],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Named, before any config is read."""
-    planted({"tsconfig.json": SCAFFOLD})
-    monkeypatch.setenv("PATH", support.git_only(tmp_path / "nothing"))
-    status = command()
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (1, "", f"{TASK}: tsc missing from the belt\n")
-
-
-def test_every_project_at_the_level_passes(
-    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
-) -> None:
-    """One line per project, nothing on stderr."""
-    planted({"tsconfig.json": SCAFFOLD, "apps/a/tsconfig.json": SCAFFOLD})
-    status = command()
-    out, err = capfd.readouterr()
-    nested = PASSED.replace("tsconfig.json", "apps/a/tsconfig.json")
-    assert (status, err) == (0, "")
-    assert sorted(out.splitlines(keepends=True)) == sorted([PASSED, nested])
-
-
-def test_a_refused_project_does_not_stop_the_others(
-    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
-) -> None:
-    """The refusal, the other's pass, then the count: red."""
-    planted({"tsconfig.json": SCAFFOLD, "apps/a/tsconfig.json": UNKNOWN})
-    status = command()
-    out, err = capfd.readouterr()
-    lines = err.splitlines()
-    assert status == 1
-    assert out == PASSED
-    assert lines[0] == f"{TASK}: apps/a/tsconfig.json does not resolve"
-    assert "error TS5023: Unknown compiler option 'nonsense'" in lines[1]
-    said = f"{TASK}: 2 config(s) checked, at least one below the org's level"
-    assert lines[-1] == said
 
 
 def test_a_project_below_the_level_is_named_then_counted(
@@ -512,3 +458,26 @@ def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
         "",
         "the org's TypeScript level",
     ]
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        pytest.param(b"[]", "tsc did not resolve to an object", id="document"),
+        pytest.param(
+            b'{"compilerOptions": []}', "compilerOptions is not an object", id="options"
+        ),
+    ],
+)
+def test_a_config_of_another_shape_raises_the_refusal_naming_it(
+    document: bytes, said: str
+) -> None:
+    """The reader of a resolved config refuses it, the config the subject."""
+    with pytest.raises(findings.RefusedError) as raised:
+        tsconfig_dials.compiler_options("apps/a/tsconfig.json", document)
+    refusal = raised.value
+    assert (str(refusal), refusal.subject, refusal.status) == (
+        said,
+        "apps/a/tsconfig.json",
+        1,
+    )

@@ -11,7 +11,7 @@ carries, everything named, and pairs of findings one run says
 before its one red (#2500). The stub answers `biome explain` with
 each rule's domains, as the row plants them. The files are planted as
 the module's MISE, and every row calls the command's `main` in this
-process.
+process, ended as the launcher ends it.
 """
 
 import functools
@@ -23,8 +23,7 @@ from typing import TYPE_CHECKING, NoReturn, override
 
 import pytest
 
-from belt import biome_rules, typed_std
-from belt.testing.typed_pytest import fixture
+from belt import biome_rules, findings, launcher, typed_std
 
 if TYPE_CHECKING:
     import urllib.request
@@ -37,7 +36,7 @@ TASK = "audit:biome-rules"
 VERSION = "2.6.9"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -192,7 +191,7 @@ class Planted:
         path.write_text(text)
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> Planted:
@@ -212,7 +211,7 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
         Its status, stdout and stderr.
 
     """
-    status = biome_rules.main([])
+    status = launcher.ended(lambda: biome_rules.main([]))
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -652,3 +651,19 @@ def test_the_count_is_flushed(
     out = flushed()
     said = f"{TASK}: all 1 nursery rules of {VERSION} are named\n"
     assert flushed_line(out) == said
+
+
+def test_an_unnamed_nursery_rule_raises_the_refusal(tmp_path: Path) -> None:
+    """The config's half refuses with the rules and the remedy, no subject."""
+    config = tmp_path / "biome-org.json"
+    config.write_text("{}")
+    defs: dict[str, object] = {"Nursery": {"properties": {"useA": {}}}}
+    with pytest.raises(findings.RefusedError) as raised:
+        biome_rules.nursery_named(VERSION, defs, config)
+    refusal = raised.value
+    assert (str(refusal), refusal.detail, refusal.subject, refusal.status) == (
+        f"biome {VERSION} has nursery rules the org config does not name:",
+        ("useA", *biome_rules.RULES_ADVICE),
+        "",
+        1,
+    )

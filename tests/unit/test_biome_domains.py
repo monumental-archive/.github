@@ -7,9 +7,10 @@ asserts the exit status and every line printed: no biome, each way a
 domain row or a nursery row disagrees with biome, the two directions of
 nursery drift, a config that is not JSON, no nursery table, and the
 pass. Each refusal of the typed table readers and each branch of the
-version reader has its own row (#2448). Two rows run the task's own
-file: its skip with no domain table, and its one belt start; the rest
-call the command's `main` in this process.
+version reader has its own row (#2448), each a `findings.RefusedError`.
+Every row calls the command's `main` in this process, ended as the
+launcher ends it; the task's file starting the command is
+tests/repo/test_biome_domains.py's.
 """
 
 import json
@@ -20,8 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome_domains, decoded
-from belt.testing.typed_pytest import fixture
+from belt import biome_domains, decoded, findings, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -129,7 +129,7 @@ class Planted:
         (self.stubs / "answers.json").write_text(json.dumps(said))
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -160,7 +160,7 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
         Its status, and the lines of its stdout and stderr.
 
     """
-    status = biome_domains.main(ARGV)
+    status = launcher.ended(lambda: biome_domains.main(ARGV))
     out, err = capfd.readouterr()
     return status, out.splitlines(), err.splitlines()
 
@@ -198,7 +198,7 @@ def test_no_biome_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No biome on PATH: red by name, before any row is read."""
-    monkeypatch.setenv("PATH", str(planted.stubs / "none"))
+    monkeypatch.setenv("PATH", support.git_only(planted.stubs / "none"))
     assert run(capfd) == (1, [], [f"{TASK}: biome missing from the belt"])
 
 
@@ -406,60 +406,24 @@ def test_no_config_argument_is_a_usage_error(
     )
 
 
-def task_env(planted: Planted, env: support.Env) -> dict[str, str]:
-    """Give the task's file what mise gives it, the stub biome first on PATH.
-
-    Returns:
-        The environment.
-
-    """
-    return env(
-        ORG_CANON_DIR=str(support.CANON),
-        ORG_PYTHON=sys.executable,
-        PATH=f"{planted.stubs}{os.pathsep}{env().get('PATH', '')}",
-    )
-
-
-def test_the_task_skips_with_no_domain_table(
-    planted: Planted, env: support.Env, task_run: support.TaskRunner
+def test_no_domain_table_tracked_is_the_task_s_skip(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No tracked domain table: the task's file says it skipped."""
+    """No tracked domain table, though a file stands there: the task's skip.
+
+    Before biome is asked anything: with none on PATH it still skips.
+    """
     subprocess.run(
         ["git", "rm", "-q", "--cached", DOMAINS],
         env=support.environment(),
         check=True,
     )
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        env=task_env(planted, env) | as_mise.env,
-        cwd=planted.root,
-        capture_output=True,
-        text=True,
+    monkeypatch.setenv("PATH", support.git_only(planted.stubs / "none"))
+    assert run(capfd) == (
+        0,
+        [f"{TASK}: the domain table is delivered, not tracked here, skipped"],
+        [],
     )
-    assert (done.returncode, done.stderr) == (0, "")
-    assert done.stdout.splitlines() == [
-        f"{TASK}: the domain table is delivered, not tracked here, skipped"
-    ]
-
-
-@pytest.mark.belt_child
-def test_the_task_starts_the_belt(
-    planted: Planted, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """A tracked domain table: the task's file runs the command on the tree."""
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        env=task_env(planted, env) | as_mise.env,
-        cwd=planted.root,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stderr) == (0, "")
-    assert done.stdout.splitlines() == [
-        f"{TASK}: 2 domains and 2 nursery rules agree with biome {VERSION}"
-    ]
 
 
 # Each row past the first, each name, and the command's own help (#1872).
@@ -687,24 +651,32 @@ def test_an_identity_row_reads_every_trigger(tmp_path: Path) -> None:
 def test_a_version_that_is_not_one_is_refused(
     output: str, status: int, said: str, planted: Planted
 ) -> None:
-    """A failing exit, or no `Version: X.Y.Z`: VersionError, what it did named."""
+    """A failing exit, or no `Version: X.Y.Z`: the refusal, what it did named."""
     planted.version = output
     planted.status = status
     planted.answer()
-    with pytest.raises(biome_domains.VersionError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         biome_domains.version()
-    assert str(raised.value) == said
+    assert (str(raised.value), raised.value.subject, raised.value.status) == (
+        said,
+        "",
+        1,
+    )
 
 
 def test_a_missing_biome_has_no_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No biome on PATH: VersionError, the reason named."""
+    """No biome on PATH: the refusal, the reason named."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(biome_domains.VersionError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         biome_domains.version()
     said = "biome --version cannot start: No such file or directory"
-    assert str(raised.value) == said
+    assert (str(raised.value), raised.value.subject, raised.value.status) == (
+        said,
+        "",
+        1,
+    )
 
 
 @pytest.mark.usefixtures("planted")
@@ -749,3 +721,50 @@ def test_every_domain_of_a_rule_is_read() -> None:
 def test_a_rule_with_no_domains_heading_carries_none() -> None:
     """No `Domains` heading: no domain, whatever `- Name:` lines follow."""
     assert biome_domains.domains_of(explanation()) == []
+
+
+@pytest.mark.parametrize(
+    ("reader", "table", "said"),
+    [
+        pytest.param(
+            biome_domains.domains,
+            "react\tidentity\n",
+            "1: an identity row has four columns: react\tidentity",
+            id="domains",
+        ),
+        pytest.param(
+            biome_domains.nursery,
+            "noA\n",
+            "1: a nursery row has two columns: noA",
+            id="nursery",
+        ),
+    ],
+)
+def test_a_malformed_row_raises_the_refusal(
+    reader: Callable[[Path], object], table: str, said: str, tmp_path: Path
+) -> None:
+    """Each table's reader refuses a row of the wrong shape: words, no subject."""
+    path = tmp_path / "table.tsv"
+    path.write_text(table)
+    with pytest.raises(findings.RefusedError) as raised:
+        reader(path)
+    assert (str(raised.value), raised.value.subject, raised.value.status) == (
+        f"{path}:{said}",
+        "",
+        1,
+    )
+
+
+def test_a_config_that_is_not_json_raises_the_refusal_naming_it(
+    tmp_path: Path,
+) -> None:
+    """The drift judge names the config the loader could not read."""
+    config = tmp_path / "biome-org.json"
+    config.write_text("not json")
+    with pytest.raises(findings.RefusedError) as raised:
+        biome_domains.judge_drift(config, [])
+    assert (str(raised.value), raised.value.subject, raised.value.status) == (
+        "Expecting value: line 1 column 1 (char 0)",
+        str(config),
+        1,
+    )

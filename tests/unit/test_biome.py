@@ -12,7 +12,7 @@ its reason, the fix written, a finding the fix
 leaves at 0, and the fix's status when biome writes no summary (#2496).
 
 The generator's own rows are tests/test_biome_config.py's; the task end
-to end, through mise, is tests/test_biome_suppressions.py's and
+to end, through mise, is tests/repo/test_biome_suppressions.py's and
 tests/test_import_extensions.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
@@ -24,8 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome, biome_suppressions
-from belt.testing.typed_pytest import fixture
+from belt import biome, biome_suppressions, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -111,12 +110,12 @@ class Tree:
 
         """
         self.as_task(f"{mode}:biome")
-        status = biome.main([mode])
+        status = launcher.ended(lambda: biome.main([mode]))
         assert not (self.root / GENERATED).exists(), "the generated config was left"
         return status
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -188,7 +187,7 @@ def test_a_tracked_generated_config_is_refused_and_kept(
     """The belt writes it; a tracked one is not the belt's to remove."""
     tree.plant({"a.ts": SOURCE, GENERATED: "{}\n"})
     tree.as_task("lint:biome")
-    status = biome.main(["lint"])
+    status = launcher.ended(lambda: biome.main(["lint"]))
     said = (
         f"lint:biome: {GENERATED} is tracked; the belt writes it for the length"
         " of one run\n"
@@ -221,7 +220,7 @@ def test_every_refusal_is_said_in_one_run(
         GENERATED: "{}\n",
     })
     tree.as_task("lint:biome")
-    status = biome.main(["lint"])
+    status = launcher.ended(lambda: biome.main(["lint"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     heads = [line for line in err.splitlines() if line.startswith("lint:biome: ")]

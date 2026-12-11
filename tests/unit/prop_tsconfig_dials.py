@@ -9,9 +9,9 @@ generated flag files and resolved configs:
 - Invariance (V): a config stating the level, in any key order and
   with any other keys beside it, has no finding; removing a dial or
   flipping it is exactly one finding, naming that dial.
-- Refusal (R): whatever tsc's resolved config holds, `check` answers 0
-  or 1 with its own sentence, never a traceback (#1555: a top-level
-  array raised AttributeError).
+- Refusal (R): whatever tsc's resolved config holds, `check`, ended as
+  the launcher ends it, answers 0 or 1 with its own sentence, never a
+  traceback (#1555: a top-level array raised AttributeError).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -24,11 +24,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import launcher
 from belt import tsconfig_dials as td
-from belt.testing.typed_hypothesis import given
 
 KEY = st.from_regex(r"[a-z][A-Za-z]{0,15}", fullmatch=True)
 LEVEL = st.dictionaries(KEY, st.booleans(), min_size=1, max_size=8)
@@ -141,7 +141,8 @@ def test_check_answers_any_config(resolved: object) -> None:
         ):
             patched.setenv("MISE_TASK_NAME", "lint:tsconfig-dials")
             patched.setenv("ORG_FINDINGS", "")
-            status = td.check(flags, "t", json.dumps(resolved).encode())
+            document = json.dumps(resolved).encode()
+            status = launcher.ended(lambda: td.check(flags, "t", document))
     assert status in {0, 1}
     if status:
         assert "lint:tsconfig-dials: " in err.getvalue()

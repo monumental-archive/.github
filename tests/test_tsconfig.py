@@ -14,7 +14,7 @@ package that is not installed) is not, because `lint:types` owns those.
 
 `tsconfig.projects` is held the same way, over a planted tracked tree.
 The callers' rows are their own: tests/test_types_lint.py,
-tests/test_tsconfig_dials.py and tests/test_biome.py.
+tests/unit/test_tsconfig_dials.py and tests/unit/test_biome.py.
 """
 
 import sys
