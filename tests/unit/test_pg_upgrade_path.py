@@ -31,9 +31,11 @@ obligation.
 The trees are real: a control file, a crate `cargo pkgid` can resolve,
 a tracked upgrade graph, and `git ls-files` answering for all of it,
 because that is what the command reads. The command runs in process,
-in the tree (`monkeypatch.chdir`); cargo and git are its children. The
-lockfile is generated `--offline` (the crates have no dependencies, so
-nothing is fetched).
+in the tree (`monkeypatch.chdir`), ended as the launcher ends it: a
+refusal is one finding per line, an error annotation under the task's
+name on stderr (#2706). cargo and git are its children. The lockfile
+is generated `--offline` (the crates have no dependencies, so nothing
+is fetched).
 
 GIT ENVIRONMENT IS SCRUBBED, deliberately — see #857. `git` reads
 `GIT_DIR` and `GIT_INDEX_FILE` from the environment and applies them
@@ -54,14 +56,26 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 
-from belt import pg_upgrade_path
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, launcher, pg_upgrade_path
 from tests import support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 RECORD = pg_upgrade_path.RECORD
+TASK = pg_upgrade_path.TASK
+# What each refused line is written as: an error annotation under the task.
+ERROR = f"::error::{TASK}: "
+
+
+@pytest.fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
 
 CARGO = support.optional_tool("cargo")
 
@@ -163,7 +177,8 @@ class Tree:
         """Run the command over this tree, in process.
 
         Returns:
-            The exit status and what it printed; rows assert on both.
+            The exit status and what it said, standard output then
+            standard error; rows assert on both.
 
         """
         subprocess.run(
@@ -180,12 +195,13 @@ class Tree:
             capture_output=True,
         )
         monkeypatch.chdir(self.root)
-        status = pg_upgrade_path.main([])
-        return status, capfd.readouterr().out
+        status = launcher.ended(lambda: pg_upgrade_path.main([]))
+        out, err = capfd.readouterr()
+        return status, out + err
 
 
 # Rows the guard answers by resolving the crate version with cargo.
-@fixture
+@pytest.fixture
 def _set_up_test_needs_cargo() -> None:
     """Skip the row where cargo is not on PATH."""
     if not CARGO:
@@ -471,7 +487,7 @@ def judged(
     """Plant and track a tree, then run the command in it, in process.
 
     Returns:
-        The command's exit status.
+        The command's exit status, as the launcher ends it.
 
     """
     (tmp_path / EXT).mkdir()
@@ -490,7 +506,7 @@ def judged(
 
     monkeypatch.setattr(pg_upgrade_path, "crate_version", resolved)
     monkeypatch.chdir(tmp_path)
-    return pg_upgrade_path.main([])
+    return launcher.ended(lambda: pg_upgrade_path.main([]))
 
 
 def test_a_script_name_off_the_pattern_is_refused(
@@ -502,9 +518,13 @@ def test_a_script_name_off_the_pattern_is_refused(
     """A path the pathspec's `*` matched across a `/` is no script name."""
     paths = [f"{SQL}/{NAME}--1.0--1.1/stray.sql"]
     assert judged(tmp_path, monkeypatch, track, paths) == pg_upgrade_path.EXIT_REFUSED
-    out = capfd.readouterr().out
-    assert "::error::cannot parse upgrade script name: stray.sql" in out
-    assert f"::error::expected {NAME}--<from>--<to>.sql" in out
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{ERROR}cannot parse upgrade script name: stray.sql\n"
+            f"{ERROR}expected {NAME}--<from>--<to>.sql\n"
+        ),
+    )
 
 
 def test_no_record_passes_and_says_publication_was_not_checked(
@@ -551,13 +571,18 @@ def test_a_recorded_target_is_owed_a_path_and_explained(
     """The record accuses: a published target-only version is stranded."""
     record = record_file(f"{NAME} 1.3.1 1.3.2 1.2.3 1.2.2")
     assert judged(tmp_path, monkeypatch, track, scripts(PLANTED), record=record) == 1
-    out = capfd.readouterr().out
-    assert f"::error::{NAME} 1.3.1 is a target nothing was derived from," in out
-    assert "::error::but a non-draft release carries its tarballs (v1.3.2," in out
-    assert "::error::— it published, so installations on it are stranded" in out
-    assert "::error::no ALTER EXTENSION UPDATE path to 1.3.2 from: 1.3.1" in out
-    assert f"::error::add {SQL}/{NAME}--<from>--<to>.sql to connect them" in out
-    assert "::error::an empty file is correct when the SQL surface" in out
+    out, err = capfd.readouterr()
+    assert err.splitlines() == [
+        f"{ERROR}{NAME} 1.3.1 is a target nothing was derived from,",
+        (
+            f"{ERROR}but a non-draft release carries its tarballs"
+            " (v1.3.2, observed 2026-08-24)"
+        ),
+        f"{ERROR}— it published, so installations on it are stranded",
+        f"{ERROR}no ALTER EXTENSION UPDATE path to 1.3.2 from: 1.3.1",
+        f"{ERROR}add {SQL}/{NAME}--<from>--<to>.sql to connect them",
+        f"{ERROR}an empty file is correct when the SQL surface did not change",
+    ]
     assert "NOTE:" not in out
 
 
@@ -574,9 +599,9 @@ def test_a_stranded_from_gets_no_record_line(
         tmp_path, monkeypatch, track, scripts(edges), record=record, version="2.0.0"
     )
     assert status == 1
-    out = capfd.readouterr().out
-    assert "::error::no ALTER EXTENSION UPDATE path to 2.0.0 from: 1.0.0 1.1.0" in out
-    assert "is a target nothing was derived from" not in out
+    out, err = capfd.readouterr()
+    assert f"{ERROR}no ALTER EXTENSION UPDATE path to 2.0.0 from: 1.0.0 1.1.0" in err
+    assert "is a target nothing was derived from" not in out + err
 
 
 def test_a_crate_version_cargo_cannot_resolve_is_refused(
@@ -588,10 +613,9 @@ def test_a_crate_version_cargo_cannot_resolve_is_refused(
     """No version is never read as a graph to judge against nothing."""
     status = judged(tmp_path, monkeypatch, track, scripts(PLANTED), version="")
     assert status == pg_upgrade_path.EXIT_REFUSED
-    out = capfd.readouterr().out
-    assert (
-        f"::error::could not resolve the {NAME} crate version from {EXT}/Cargo.toml"
-        in out
+    out, err = capfd.readouterr()
+    assert err == (
+        f"{ERROR}could not resolve the {NAME} crate version from {EXT}/Cargo.toml\n"
     )
     assert "extension(s) checked" not in out
 
@@ -620,11 +644,15 @@ def test_a_record_off_the_derived_state_law_is_refused(
     """A record the release path did not write is drift, and reds."""
     record, problem = case
     assert judged(tmp_path, monkeypatch, track, scripts(PLANTED), record=record) == 1
-    assert capfd.readouterr().out.splitlines() == [
-        f"::error::{RECORD} {problem}",
-        f"::error::{RECORD} is derived state written by the release path;",
-        "::error::regenerate it by re-running the Release PR, never by hand",
-    ]
+    out, err = capfd.readouterr()
+    assert (out, err.splitlines()) == (
+        "",
+        [
+            f"{ERROR}{RECORD} {problem}",
+            f"{ERROR}{RECORD} is derived state written by the release path;",
+            f"{ERROR}regenerate it by re-running the Release PR, never by hand",
+        ],
+    )
 
 
 def test_every_target_only_version_is_noted(
@@ -657,15 +685,15 @@ def test_every_recorded_target_only_version_is_noted_and_accused(
     edges = [*PLANTED, ("1.2.2", "1.2.9"), ("1.2.2", "1.2.8"), ("1.2.2", "1.2.7")]
     record = record_file(f"{NAME} 1.3.2 1.2.3 1.2.2 1.2.8 1.2.7")
     assert judged(tmp_path, monkeypatch, track, scripts(edges), record=record) == 1
-    out = capfd.readouterr().out
+    out, err = capfd.readouterr()
     for excused in ("1.2.9", "1.3.1"):
         assert (
             f"NOTE: {NAME} {excused} is a target nothing was derived from, and no"
             in out
         )
     for accused in ("1.2.7", "1.2.8"):
-        assert f"::error::{NAME} {accused} is a target nothing was derived from," in out
-    assert "::error::no ALTER EXTENSION UPDATE path to 1.3.2 from: 1.2.7 1.2.8" in out
+        assert f"{ERROR}{NAME} {accused} is a target nothing was derived from," in err
+    assert f"{ERROR}no ALTER EXTENSION UPDATE path to 1.3.2 from: 1.2.7 1.2.8" in err
 
 
 @pytest.mark.parametrize(
@@ -809,15 +837,78 @@ def test_help_names_the_command_and_what_it_does(
     ]
 
 
+def annotated(refused: findings.RefusedError) -> bool:
+    """Say whether a refusal is a graph's: no subject, annotated, status 1.
+
+    Returns:
+        Whether it is.
+
+    """
+    return (refused.subject, refused.annotate, refused.status) == ("", True, 1)
+
+
 def test_every_extension_named_twice_is_said(tmp_path: Path) -> None:
     """The read goes on past the first repeat: each one is its own line."""
     record = tmp_path / RECORD
     record.write_text(
         record_file(f"{NAME} 1.3.2", f"{NAME} 1.3.1", "other 1.0", "other 1.1")
     )
-    with pytest.raises(pg_upgrade_path.RefusedError) as refused:
+    with pytest.RaisesGroup(
+        *(pytest.RaisesExc(findings.RefusedError, check=annotated) for _ in range(4))
+    ) as refused:
         pg_upgrade_path.read_record(str(record))
-    assert refused.value.lines[:2] == (
+    assert [str(line) for line in refused.value.exceptions[:2]] == [
         f"{record} line 5: {NAME} is named twice",
         f"{record} line 7: other is named twice",
-    )
+    ]
+
+
+def test_a_refused_graph_is_a_finding_per_line_under_the_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each refused line is an annotated finding, recorded, ending EXIT_REFUSED.
+
+    Before #2706 the lines were annotations alone, on standard output,
+    with no task's name and no record.
+    """
+    records = tmp_path / "findings.jsonl"
+    monkeypatch.setenv("ORG_FINDINGS", str(records))
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    paths = [f"{SQL}/{NAME}--1.0--1.1/stray.sql"]
+    assert judged(tree, monkeypatch, track, paths) == pg_upgrade_path.EXIT_REFUSED
+    lines = [
+        "cannot parse upgrade script name: stray.sql",
+        f"expected {NAME}--<from>--<to>.sql",
+    ]
+    assert capfd.readouterr() == ("", "".join(f"{ERROR}{line}\n" for line in lines))
+    assert [decoded.load_json(each) for each in records.read_bytes().splitlines()] == [
+        {
+            "v": findings.VERSION,
+            "task": TASK,
+            "subject": "",
+            "message": line,
+            "detail": [],
+        }
+        for line in lines
+    ]
+
+
+def test_each_refusal_is_the_one_refusal_annotated_with_its_status() -> None:
+    """The group's members carry their line, no subject, the annotation, 1."""
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            findings.RefusedError,
+            match=rf"^cannot parse upgrade script name: {NAME}-1\.0\.sql$",
+            check=annotated,
+        ),
+        pytest.RaisesExc(
+            findings.RefusedError,
+            match=rf"^expected {NAME}--<from>--<to>\.sql$",
+            check=annotated,
+        ),
+    ):
+        pg_upgrade_path.Graph(NAME, [f"{SQL}/{NAME}-1.0.sql"])

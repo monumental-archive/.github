@@ -8,23 +8,20 @@ generated `cargo pgrx schema` output:
   comments, block comments and whitespace never change the surface;
   changing one statement's text always does.
 - Refusal (R): `surface` reads any bytes and answers with a surface or
-  None after its own message, never a traceback.
+  the one refusal, carrying its words, never a traceback.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import tempfile
 from pathlib import Path
 
-import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt import pg_schema as ps
-from belt.testing.typed_hypothesis import given
 
 WORD = st.from_regex(r"[A-Za-z0-9_(),'\"]{1,8}", fullmatch=True)
 STATEMENT = st.lists(WORD, min_size=1, max_size=5)
@@ -97,19 +94,16 @@ def test_a_changed_statement_changes_it(
 @example(b"\xff;")
 @example(b"-- only a comment\n")
 def test_surface_answers_any_bytes(data: bytes) -> None:
-    """A non-empty surface, or None and a message."""
-    err = io.StringIO()
+    """A non-empty surface, or the refusal naming the generated schema."""
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "raw.sql"
         path.write_bytes(data)
-        with (
-            pytest.MonkeyPatch.context() as patched,
-            contextlib.redirect_stderr(err),
-        ):
-            patched.setenv("MISE_TASK_NAME", "lint:pg-schema")
-            patched.setenv("ORG_FINDINGS", "")
+        try:
             got = ps.surface(str(path))
-    if got is None:
-        assert "lint:pg-schema:" in err.getvalue()
-    else:
-        assert got.endswith(";\n")
+        except findings.RefusedError as refused:
+            said = str(refused)
+            assert said.startswith(f"cannot read the generated schema: {path}: ") or (
+                said == "the generated schema normalised to nothing"
+            ), said
+        else:
+            assert got.endswith(";\n")

@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, pgrx_postgres
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,7 +26,7 @@ if TYPE_CHECKING:
 TASK = "lint:pg-clippy"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -102,7 +101,7 @@ def test_an_active_installed_pin_counts() -> None:
     want = [18]
     majors = sorted(found)
     assert majors == want
-    assert absent == list[str]()
+    assert absent == []
 
 
 def test_a_package_installed_by_hand_is_not_a_pin() -> None:
@@ -118,7 +117,7 @@ def test_a_declared_pin_not_installed_is_held_apart() -> None:
     found, absent = pgrx_postgres.pinned(
         pgrx_postgres.entries([entry("18.6.0", installed=False)])
     )
-    assert found == dict[int, pgrx_postgres.Entry]()
+    assert found == {}
     want = ["18.6.0"]
     assert absent == want
 
@@ -146,7 +145,7 @@ def test_a_non_ascii_digit_is_not_a_major() -> None:
     found, _absent = pgrx_postgres.pinned(
         pgrx_postgres.entries([entry("²"), entry("\u0661\u0667.1.0")])
     )
-    assert found == dict[int, pgrx_postgres.Entry]()
+    assert found == {}
 
 
 # Finding pg_config. Mutation: look only at the top-level bin/.
@@ -180,7 +179,7 @@ def test_every_declared_major_resolves() -> None:
     configs, findings = pgrx_postgres.plan(
         [14, 15, 16, 17, 18], pgrx_postgres.entries(listing)
     )
-    assert findings == list[str]()
+    assert findings == []
     assert [config.parent.parent.name.split("-")[1] for config in configs] == list(
         versions
     )
@@ -201,7 +200,7 @@ def test_every_major_the_plan_cannot_serve_is_named_with_the_remedy() -> None:
     configs, findings = pgrx_postgres.plan(
         [14, 15, 16, 17], pgrx_postgres.entries(listing)
     )
-    assert configs == list[Path]()
+    assert configs == []
     assert findings == [
         "pg14 is declared by the crate's features and no Postgres 14.x is pinned",
         (
@@ -223,7 +222,7 @@ def test_a_pin_the_crate_does_not_declare_is_not_a_finding() -> None:
     """A spare pin is waste, never a wrong answer."""
     listing = [entry("18.6.0"), entry("14.24.0")]
     _configs, findings = pgrx_postgres.plan([18], pgrx_postgres.entries(listing))
-    assert findings == list[str]()
+    assert findings == []
 
 
 # The whole check, as its callers make it: the majors and the listing's

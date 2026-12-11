@@ -1,7 +1,8 @@
 """lint:pg-schema's and fix:pg-schema's body, one row per branch (#2191).
 
-The body after the task's guard is belt/pg_schema.py's `body`, once
-`mise/pg-schema.sh`. Each row calls `main` in this process, in a planted
+The task is belt/pg_schema.py's one command (#2706), once
+`mise/pg-schema.sh`. Each row calls `main` in this process, ended as the
+launcher ends it, in a planted
 git tree whose extensions the real belt/pg_snapshots.py derives from a
 planted `cargo metadata`. cargo, cargo-pgrx and mise are stubs on PATH:
 cargo logs each call with the marks the registration and the major's
@@ -11,9 +12,10 @@ stand-ins for belt/pgrx_env.py and pgrx_postgres.py's `resolved`. Every row
 asserts the whole log, so a row cannot pass by stopping early.
 
 The snapshot judging and writing have their own rows in
-test_pg_schema.py; these hold what the body adds around them: the
-derivation, the cargo-pgrx check, the registration, one compile per
-extension at its own major, and the message each ending prints.
+test_pg_schema.py; these hold what the command adds around them: the
+skip for a tree with no Cargo.toml, the derivation, the cargo-pgrx
+check, the registration, one compile per extension at its own major,
+and the message each ending prints.
 """
 
 import json
@@ -23,8 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, pg_schema, pg_snapshots, pgrx_env, pgrx_postgres
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, pg_schema, pg_snapshots, pgrx_env, pgrx_postgres
 from tests import support
 from tests import test_rust_lint as planted
 
@@ -55,11 +56,7 @@ esac
 METADATA = "cargo metadata --no-deps --format-version 1 --locked [ ]"
 PREPARE = "prepare 18,18"
 LISTING = "mise ls aqua:theseus-rs/postgresql-binaries --json"
-PROVISION_FAILED = 1
-PIN_MISSING = 1
 COMPILE_FAILED = 101
-# Two extensions, two snapshots that differ.
-BOTH = 2
 
 
 def schema(name: str, target: str = "target") -> str:
@@ -179,7 +176,8 @@ class Planted:
         self.monkeypatch.setenv("MISE_TASK_NAME", task)
         for name, value in stub.items():
             self.monkeypatch.setenv(name, value)
-        return pg_schema.main(["check" if task == LINT else "write"])
+        mode = "check" if task == LINT else "write"
+        return launcher.ended(lambda: pg_schema.main([mode]))
 
     def logged(self) -> list[str]:
         """Read what the stubs were asked.
@@ -193,7 +191,7 @@ class Planted:
         return self.log.read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Planted:
     """Give each row its own Planted.
 
@@ -202,6 +200,20 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> P
 
     """
     return Planted(tmp_path, monkeypatch, env)
+
+
+@pytest.mark.parametrize("task", [LINT, FIX])
+def test_no_cargo_manifest_tracked_skips(
+    tree: Planted, capfd: pytest.CaptureFixture[str], task: str
+) -> None:
+    """No Cargo.toml tracked: the task's own skip, and nothing asked of cargo."""
+    status = tree.run(task)
+    assert (status, *capfd.readouterr()) == (
+        0,
+        f"{task}: no Cargo.toml tracked, skipped\n",
+        "",
+    )
+    assert tree.logged() == []
 
 
 def test_a_red_derivation_keeps_its_status(
@@ -255,7 +267,7 @@ def test_a_refused_check_compiles_nothing(
     """The SDK or a major's ICU headers refused: red before any compile."""
     tree.member("ext")
     status = tree.run(LINT, STUB_PREPARE_FAILS="1")
-    assert (status, capfd.readouterr().out) == (PROVISION_FAILED, "")
+    assert (status, capfd.readouterr().out) == (1, "")
     assert tree.logged() == [METADATA, "prepare 18"]
 
 
@@ -265,7 +277,7 @@ def test_a_missing_pin_compiles_nothing(
     """A declared major with no Postgres pinned: its status, no compile."""
     tree.member("ext")
     status = tree.run(LINT, STUB_PIN_MISSING="1")
-    assert (status, capfd.readouterr().out) == (PIN_MISSING, "")
+    assert (status, capfd.readouterr().out) == (1, "")
     assert tree.logged() == [METADATA, "prepare 18", LISTING]
 
 
@@ -325,7 +337,7 @@ def test_an_unprovisioned_major_is_red(
     tree.member("a")
     monkeypatch.setattr(pgrx_env, "major_env", refused)
     status = tree.run(LINT)
-    assert (status, capfd.readouterr().out) == (PROVISION_FAILED, "")
+    assert (status, capfd.readouterr().out) == (1, "")
     assert tree.logged() == [METADATA, "prepare 18", LISTING]
 
 
@@ -341,7 +353,7 @@ def test_one_differing_surface_is_red_and_every_one_is_judged(
     assert status == 1
     assert "+++ generated" in out
     assert "SQL surface matches" not in out
-    assert err.count(f"{LINT}: the SQL surface differs from crates/") == BOTH
+    assert err.count(f"{LINT}: the SQL surface differs from crates/") == 2
     assert tree.logged() == [METADATA, PREPARE, LISTING, schema("a"), schema("b")]
 
 

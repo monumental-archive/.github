@@ -26,6 +26,8 @@ reds 2, the write skipped reds 2, the fixer writing raw output
 unnormalised reds 3, and the mode guard removed reds 1.
 
 The judging and writing branches run against real git repositories,
+each judgement's refusals written as the walk over the extensions
+writes them,
 because "tracked" is git's answer and nothing else's: an extension with
 no tracked snapshot is red with the exact message naming the file and
 the fixer (ruled on #896), a snapshot on disk but never committed is
@@ -46,8 +48,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pg_schema, pg_snapshots
-from belt.testing.typed_pytest import fixture
+from belt import findings, pg_schema, pg_snapshots
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -218,6 +219,18 @@ def add_argument(text: str) -> str:
 LINT, FIX = "lint:pg-schema", "fix:pg-schema"
 
 
+def said(refusals: list[findings.RefusedError]) -> int:
+    """Write a judgement's refusals, as the walk over the extensions does.
+
+    Returns:
+        How many it made: 0 for a snapshot that matched or was written.
+
+    """
+    for refused in refusals:
+        refused.write()
+    return len(refusals)
+
+
 def write(text: str) -> str:
     """Write a generated-schema file where the task would.
 
@@ -264,7 +277,7 @@ class InRepo:
         git(self.root, "add", SNAPSHOT, env=self.make_env)
 
 
-@fixture
+@pytest.fixture
 def in_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> InRepo:
@@ -353,7 +366,7 @@ def test_tracked_matching_snapshot_passes(
     """The green path: nothing printed, status 0."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(LINT)
-    status = pg_schema.check(write(RAW), SNAPSHOT)
+    status = said(pg_schema.check(write(RAW), SNAPSHOT))
     assert (status, *capfd.readouterr()) == (0, "", "")
 
 
@@ -363,7 +376,7 @@ def test_absent_snapshot_is_red_naming_file_and_fixer(
 ) -> None:
     """An extension with no snapshot is red, never a skip (#896)."""
     as_task(LINT)
-    status = pg_schema.check(write(RAW), SNAPSHOT)
+    status = said(pg_schema.check(write(RAW), SNAPSHOT))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -378,11 +391,38 @@ def test_absent_snapshot_and_empty_generation_are_both_said(
 ) -> None:
     """Two unusable inputs, one red naming both (#2500)."""
     as_task(LINT)
-    status = pg_schema.check(os.devnull, SNAPSHOT)
+    status = said(pg_schema.check(os.devnull, SNAPSHOT))
     out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
+    assert (status, out) == (2, "")
     assert f"{LINT}: no snapshot tracked at {SNAPSHOT}" in err
     assert f"{LINT}: the generated schema normalised to nothing" in err
+
+
+@pytest.mark.usefixtures("in_repo")
+def test_an_untracked_snapshot_raises_the_refusal() -> None:
+    """The reader raises the one refusal: its words, its remedy, status 1."""
+    with pytest.raises(findings.RefusedError) as raised:
+        pg_schema.recorded(SNAPSHOT)
+    refused = raised.value
+    assert (str(refused), refused.detail, refused.subject, refused.status) == (
+        f"no snapshot tracked at {SNAPSHOT}",
+        ("run `mise run fix:pg-schema` to write it, read it, and commit it",),
+        "",
+        1,
+    )
+
+
+def test_an_empty_generation_raises_the_refusal() -> None:
+    """The reader raises the one refusal: its words, its reason, status 1."""
+    with pytest.raises(findings.RefusedError) as raised:
+        pg_schema.surface(write(""))
+    refused = raised.value
+    assert (str(refused), refused.detail, refused.subject, refused.status) == (
+        "the generated schema normalised to nothing",
+        ("an extension with no SQL surface cannot be right",),
+        "",
+        1,
+    )
 
 
 def test_untracked_file_on_disk_is_the_same_red(
@@ -391,7 +431,7 @@ def test_untracked_file_on_disk_is_the_same_red(
     """A snapshot written and never committed guards nothing in CI."""
     (in_repo.root / SNAPSHOT).write_text(EDTF_SNAPSHOT)
     as_task(LINT)
-    status = pg_schema.check(write(RAW), SNAPSHOT)
+    status = said(pg_schema.check(write(RAW), SNAPSHOT))
     err = capfd.readouterr().err
     assert status == 1
     assert f"no snapshot tracked at {SNAPSHOT}" in err
@@ -403,7 +443,7 @@ def test_surface_change_is_red_with_the_diff_and_read_it_first(
     """The diff is the review; the fixer is named after it."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(LINT)
-    status = pg_schema.check(write(add_argument(RAW)), SNAPSHOT)
+    status = said(pg_schema.check(write(add_argument(RAW)), SNAPSHOT))
     out, err = capfd.readouterr()
     assert status == 1
     recorded = EDTF_SNAPSHOT.splitlines()
@@ -434,7 +474,7 @@ def test_line_shift_passes_end_to_end(
     """The normalisation property, through the judging entry point."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(LINT)
-    status = pg_schema.check(write(shift_lines(RAW, 1)), SNAPSHOT)
+    status = said(pg_schema.check(write(shift_lines(RAW, 1)), SNAPSHOT))
     assert status == 0
 
 
@@ -445,7 +485,7 @@ def test_comment_only_output_is_red_not_an_empty_match(
     in_repo.track("")
     header = RAW.split(BLOCK, 2)[1]
     as_task(LINT)
-    status = pg_schema.check(write(BLOCK + header), SNAPSHOT)
+    status = said(pg_schema.check(write(BLOCK + header), SNAPSHOT))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -461,7 +501,7 @@ def test_missing_generation_is_red(
     in_repo.track(EDTF_SNAPSHOT)
     missing = str(Path(tempfile.mkdtemp()) / "absent.sql")
     as_task(LINT)
-    status = pg_schema.check(missing, SNAPSHOT)
+    status = said(pg_schema.check(missing, SNAPSHOT))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -478,7 +518,7 @@ def test_a_generation_that_is_not_utf8_is_red_by_name(
     raw = Path(tempfile.mkdtemp()) / "raw.sql"
     raw.write_bytes(b"CREATE FUNCTION f() \xff;\n")
     as_task(LINT)
-    status = pg_schema.check(str(raw), SNAPSHOT)
+    status = said(pg_schema.check(str(raw), SNAPSHOT))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -494,7 +534,7 @@ def test_an_unreadable_snapshot_is_red_by_name(
     (in_repo.root / SNAPSHOT).write_bytes(b"\xff\n")
     git(in_repo.root, "add", SNAPSHOT, env=in_repo.make_env)
     as_task(LINT)
-    status = pg_schema.check(write(RAW), SNAPSHOT)
+    status = said(pg_schema.check(write(RAW), SNAPSHOT))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -511,16 +551,16 @@ def test_written_snapshot_is_what_check_passes(
     """Absent, written, tracked, green: the fixer's whole contract."""
     raw = write(RAW)
     as_task(LINT)
-    assert pg_schema.check(raw, SNAPSHOT) == 1
+    assert said(pg_schema.check(raw, SNAPSHOT)) == 1
     capfd.readouterr()
     as_task(FIX)
-    status = pg_schema.write(raw, SNAPSHOT)
+    status = said(pg_schema.write(raw, SNAPSHOT))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"fix:pg-schema: wrote {SNAPSHOT}\n", "")
     assert (in_repo.root / SNAPSHOT).read_text() == EDTF_SNAPSHOT
     git(in_repo.root, "add", SNAPSHOT, env=env)
     as_task(LINT)
-    status = pg_schema.check(raw, SNAPSHOT)
+    status = said(pg_schema.check(raw, SNAPSHOT))
     assert (status, *capfd.readouterr()) == (0, "", "")
 
 
@@ -531,13 +571,13 @@ def test_rewrite_after_a_surface_change_turns_the_lint_green(
     in_repo.track(EDTF_SNAPSHOT)
     raw = write(add_argument(RAW))
     as_task(LINT)
-    assert pg_schema.check(raw, SNAPSHOT) == 1
+    assert said(pg_schema.check(raw, SNAPSHOT)) == 1
     capfd.readouterr()
     as_task(FIX)
-    assert pg_schema.write(raw, SNAPSHOT) == 0
+    assert said(pg_schema.write(raw, SNAPSHOT)) == 0
     capfd.readouterr()
     as_task(LINT)
-    status = pg_schema.check(raw, SNAPSHOT)
+    status = said(pg_schema.check(raw, SNAPSHOT))
     assert (status, *capfd.readouterr()) == (0, "", "")
 
 
@@ -547,7 +587,7 @@ def test_empty_generation_writes_nothing(
     """An unusable generation must not overwrite a good snapshot."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(FIX)
-    status = pg_schema.write(write(""), SNAPSHOT)
+    status = said(pg_schema.write(write(""), SNAPSHOT))
     err = capfd.readouterr().err
     assert status == 1
     assert "fix:pg-schema: the generated schema normalised" in err
@@ -561,7 +601,7 @@ def test_a_snapshot_that_cannot_be_written_is_red(
     """A path no file can take: the error, named, and no success line."""
     as_task(FIX)
     absent = "crates/gone/schema.snapshot.sql"
-    status = pg_schema.write(write(RAW), absent)
+    status = said(pg_schema.write(write(RAW), absent))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
