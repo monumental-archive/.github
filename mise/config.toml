@@ -2851,8 +2851,9 @@ dir = "{{cwd}}"
 # A badge is a fact computed by somebody else's service, earned once and
 # then trusted forever — exactly the claim shape this org refuses
 # everywhere else (#215). The walk is the belt's `audit-badges` command
-# (#1633, #2191); its docstring says what it checks and why. The guard
-# stays here so a repository that is not the canon skips by name.
+# (#1633, #2191); its docstring says what it checks and why. The
+# command holds the canon-only guard too (#2706), so a repository that
+# is not the canon skips by name.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/badges"
 
 [tasks."audit:bestpractices"]
@@ -4054,8 +4055,8 @@ dir = "{{cwd}}"
 # own name — read from security/identity.toml — is what spares it the
 # two subjects it has none of (public-api, own-audits; #1858).
 #
-# The walk is belt/audit_adoption.py (#2191); the task keeps the
-# canon-only guard and calls it.
+# The walk is belt/audit_adoption.py (#2191), and it holds the
+# canon-only guard (#2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/adoption"
 
 [tasks."audit:signer-surface"]
@@ -4629,7 +4630,7 @@ dir = "{{cwd}}"
 # pins-and-belt.yml, badges.yml; #1884), publish.yml, the repo-*.yml subject workflows (#1858), and
 # repo-mutants.yml for audit:mutants, which runs apart so a survivor
 # never reds another subject's run (#1355).
-# tests/test_audit_scheduled.py holds the message to those names.
+# tests/unit/test_audit_scheduled.py holds the message to those names.
 # Deliberately no opt-out row — an unscheduled audit task IS the
 # defect; a task nobody should run should not exist. Linted, not
 # generated: generating the scheduling workflows from the task list would mean

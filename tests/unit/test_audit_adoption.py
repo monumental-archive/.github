@@ -1,35 +1,41 @@
 """audit:adoption walks the population stele derives (S7 of #349; #2191).
 
 The walk is `belt audit-adoption` (belt/audit_adoption.py), called in
-process in a planted canon tree against stub `gh` and `stele` on PATH.
+process in a tree the row makes and tracks, against stub `gh` and
+`stele` on PATH, and ended as the launcher ends a command: a missing
+input is the one refusal (#2706), written by `launcher.ended`.
 The stub `stele` prints the row's planted population document and
 exits with its planted status; the stub `gh` answers a member's
 `.github/workflows` from the row's planted list, and fails for a
 member with none planted.
 
-Each branch is a row asserting its message: the six preconditions, a
-stele that could not judge, a refused document, an identity that
-cannot be read, one member and then every member the walk could not
-read, the three reds (undeclared, unlisted, gaps) each its own finding
-and undeclared alone still red, a gap naming every workflow that meets
-it, the opt-out row that excuses one gap and the one that does not,
-the clean walk, the `gh api` asked per member, and the help. One row
-judges directly: an unread member does not end the judging.
-Two rows run the task file itself: its canon-only guard, then the
-command.
+Each branch is a row asserting its message: the canon-only guard's
+skip, the six preconditions, a stele that could not judge, a refused
+document, an identity that cannot be read, one member and then every
+member the walk could not read, the three reds (undeclared, unlisted,
+gaps) each its own finding and undeclared alone still red, a gap
+naming every workflow that meets it, the opt-out row that excuses one
+gap and the one that does not, the clean walk, the `gh api` asked per
+member, and the help. Three rows call a reader directly: an unread
+member does not end the judging, and a precondition and a refused
+document are each the refusal, with its exact words.
 """
 
 import json
-import os
 import subprocess
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import adoption_population, audit_adoption, identity, tracked
-from belt.testing.typed_pytest import fixture
+from belt import (
+    adoption_population,
+    audit_adoption,
+    findings,
+    identity,
+    launcher,
+    tracked,
+)
 from tests import support
 
 if TYPE_CHECKING:
@@ -113,43 +119,37 @@ class Done:
 class Tools:
     """The fixtures every planted run takes."""
 
-    canon: support.Canon
     env: support.Env
-    task_run: support.TaskRunner
     monkeypatch: pytest.MonkeyPatch
     capfd: pytest.CaptureFixture[str]
 
 
-@fixture
+@pytest.fixture
 def tools(
-    canon: support.Canon,
     env: support.Env,
-    task_run: support.TaskRunner,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> Tools:
     """Hand a planted run the fixtures it takes.
 
     Returns:
-        The five, together.
+        The three, together.
 
     """
-    return Tools(canon, env, task_run, monkeypatch, capfd)
+    return Tools(env, monkeypatch, capfd)
 
 
 class Planted:
-    """A planted canon whose org is `app` and `canon`, both clean."""
+    """A canon's tree whose org is `app` and `canon`, both clean."""
 
     def __init__(self, tmp_path: Path, tools: Tools) -> None:
-        """Plant the canon tree, the roster and the stub tools."""
+        """Plant the identity, the roster and the stub tools."""
         self.tools = tools
-        self.tree = tools.canon(
-            tmp_path / "tree",
-            stubs={
-                "security/identity.toml": IDENTITY,
-                "slsa/assert-policy.json": "{}\n",
-            },
-        )
+        self.tree = tmp_path / "tree"
+        (self.tree / "security").mkdir(parents=True)
+        (self.tree / "slsa").mkdir()
+        (self.tree / "security" / "identity.toml").write_text(IDENTITY)
+        (self.tree / "slsa" / "assert-policy.json").write_text("{}\n")
         self.make_env = tools.env
         self.env = self.make_env(
             tmp_path,
@@ -204,13 +204,15 @@ class Planted:
     def run_audit(self, *argv: str) -> Done:
         """Run the walk in process, in the planted tree, as the task names it.
 
+        Ended as the launcher ends it, so a refusal is its finding.
+
         Returns:
             Its status and what it printed.
 
         """
         self.enter()
         self.tools.capfd.readouterr()
-        status = audit_adoption.main(list(argv))
+        status = launcher.ended(lambda: audit_adoption.main(list(argv)))
         said = self.tools.capfd.readouterr()
         return Done(status, said.out, said.err)
 
@@ -226,29 +228,8 @@ class Planted:
         assert done.stderr.splitlines()[: len(lines)] == list(lines)
         return done
 
-    def run_task(self) -> subprocess.CompletedProcess[str]:
-        """Run the task's own file: its guard, then the command.
 
-        Returns:
-            The finished process.
-
-        """
-        as_mise = self.tools.task_run(TASK)
-        environ = self.env | {
-            "ORG_BELT_DIR": str(self.tree / "mise"),
-            "ORG_CANON_DIR": str(self.tree),
-            "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
-        }
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.tree,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
-
-
-@fixture
+@pytest.fixture
 def org(tmp_path: Path, tools: Tools) -> Planted:
     """Plant the canon and its clean two-member org.
 
@@ -318,18 +299,22 @@ def test_an_untracked_roster_is_red(org: Planted) -> None:
 
 
 def test_a_git_that_cannot_answer_is_red(org: Planted, tmp_path: Path) -> None:
-    """Outside any repository git cannot say what is tracked."""
+    """Outside any repository git cannot say what is tracked.
+
+    The guard's question is the first git is asked.
+    """
     outside = tmp_path / "outside"
     outside.mkdir()
     org.tree = outside
+    org.enter()
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(
-            r"^git could not say whether slsa/assert-policy\.json is tracked"
+            r"^git could not say whether security/identity\.toml is tracked"
             r" \(exit 128\): fatal: not a git repository"
         ),
     ):
-        org.run_audit()
+        audit_adoption.main([])
     assert org.tools.capfd.readouterr() == ("", "")
 
 
@@ -390,15 +375,10 @@ def test_a_refused_document_derives_nothing(org: Planted) -> None:
     )
 
 
-def test_a_population_that_is_not_utf8_is_refused_by_name(
-    org: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_population_that_is_not_utf8_is_refused_by_name(org: Planted) -> None:
     """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
     org.population(b"\xff\xfe{}")
-    org.enter()
-    capfd.readouterr()
-    assert audit_adoption.derive(OWNER) is None
-    out, err = capfd.readouterr()
+    done = org.run_audit()
     want = [
         (
             f"{TASK}: population document is not JSON — not UTF-8: byte 0"
@@ -406,7 +386,51 @@ def test_a_population_that_is_not_utf8_is_refused_by_name(
         ),
         f"{TASK}: the population document was refused, so no obligations were derived",
     ]
-    assert (out, err.splitlines()) == ("", want)
+    assert (done.returncode, done.stdout, done.stderr.splitlines()) == (1, "", want)
+
+
+def test_a_refused_document_is_two_refusals_in_order(org: Planted) -> None:
+    """The loader's refusal, then that nothing was derived: one group."""
+    org.population(document())
+    org.enter()
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as refused:
+        audit_adoption.derive(OWNER)
+    said = [
+        (str(each), each.subject, each.detail, each.status)
+        for each in refused.value.exceptions
+        if isinstance(each, findings.RefusedError)
+    ]
+    assert said == [
+        (
+            (
+                "population document has no members — a walk over nobody passes"
+                " by covering nothing (#290 f7)"
+            ),
+            "",
+            (),
+            1,
+        ),
+        (
+            "the population document was refused, so no obligations were derived",
+            "",
+            (),
+            1,
+        ),
+    ]
+
+
+def test_a_missing_tool_is_the_one_refusal(org: Planted) -> None:
+    """A precondition's refusal carries its exact words and ends 1."""
+    (org.bin / "gh").unlink()
+    org.env["PATH"] = support.git_only(org.bin)
+    org.enter()
+    with pytest.raises(findings.RefusedError) as refused:
+        audit_adoption.preconditions()
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "gh missing",
+        "",
+        1,
+    )
 
 
 def test_an_unreadable_identity_is_red(org: Planted) -> None:
@@ -554,25 +578,12 @@ def test_an_argument_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
-@pytest.mark.belt_child
-def test_the_task_runs_the_command_in_the_canon(org: Planted) -> None:
-    """The task's file: guard passed, the command's own verdict.
-
-    The command reads the tracked canon's identity, its package's own
-    tree (#2638), so the canon member is named as that declares.
-    """
-    canon = identity.field("repo")
-    org.population(document(member("app"), member(canon)))
-    org.workflows(canon, *CANON_STUBS)
-    done = org.run_task()
-    assert (done.returncode, done.stdout) == (0, CLEAN), done.stderr
-
-
-def test_the_task_skips_a_tree_that_is_not_the_canon(org: Planted) -> None:
-    """No tracked identity declaration: skipped by name."""
+def test_a_tree_that_is_not_the_canon_skips(org: Planted) -> None:
+    """No tracked identity declaration: the task's skip line, and 0."""
     org.git("rm", "-q", "--cached", "security/identity.toml")
-    done = org.run_task()
-    assert (done.returncode, done.stdout) == (
+    done = org.run_audit()
+    assert (done.returncode, done.stdout, done.stderr) == (
         0,
         "audit:adoption: no tracked security/identity.toml, not the canon, skipped\n",
+        "",
     )
