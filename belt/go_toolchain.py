@@ -44,14 +44,13 @@ GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
 REBUILD = "rebuild it with the repository's go:"
 
 
-class RefusedError(Exception):
-    """A Go tool cannot run: its finding's message and detail."""
+class GoRefusedError(findings.RefusedError):
+    """Go, or a Go tool, cannot run.
 
-    def __init__(self, message: str, detail: list[str] | None = None) -> None:
-        """Hold the finding."""
-        super().__init__(message)
-        self.message = message
-        self.detail = detail or []
+    The one refusal, of the kind belt/mutants_go.py's leg tells apart:
+    it writes this kind under the language's name and lets any other
+    refusal end the command as it is (#2706).
+    """
 
 
 @dataclass(frozen=True)
@@ -137,8 +136,9 @@ def build_info(binary: str, env: dict[str, str] | None = None) -> BuildInfo | No
     argv = ["go", "version", "-m", "-json", binary]
     done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
-        msg = f"{' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg, status=done.returncode)
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+        )
     return decode(done.stdout)
 
 
@@ -176,7 +176,7 @@ def binary(found: str, name: str) -> str:
         The binary's path.
 
     Raises:
-        RefusedError: it is a shim, and mise names no binary.
+        GoRefusedError: it is a shim, and mise names no binary.
 
     """
     try:
@@ -188,8 +188,9 @@ def binary(found: str, name: str) -> str:
     done = run_tool([str(Path(found).parent / target), "which", name])
     named = done.stdout.strip()
     if done.returncode != 0 or not named:
-        msg = f"{name} resolves to a mise shim and `mise which {name}` names no binary"
-        raise RefusedError(msg)
+        raise GoRefusedError(
+            f"{name} resolves to a mise shim and `mise which {name}` names no binary"
+        )
     return named
 
 
@@ -200,7 +201,7 @@ def built_with(tool: str, pin: str, env: dict[str, str]) -> str:
         Its `GoVersion`, a Go release whole.
 
     Raises:
-        RefusedError: the binary carries no readable build information.
+        GoRefusedError: the binary carries no readable build information.
 
     """
     try:
@@ -209,8 +210,10 @@ def built_with(tool: str, pin: str, env: dict[str, str]) -> str:
         info = None
     if info is not None and GO_RELEASE.fullmatch(info.go_version):
         return info.go_version
-    msg = f"{tool} carries no Go build information — {REBUILD}"
-    raise RefusedError(msg, [f"  mise install {pin}"])
+    raise GoRefusedError(
+        f"{tool} carries no Go build information — {REBUILD}",
+        [f"  mise install {pin}"],
+    )
 
 
 def toolchain(name: str, pin: str, needed: str) -> Toolchain:
@@ -224,19 +227,20 @@ def toolchain(name: str, pin: str, needed: str) -> Toolchain:
         toolchain first.
 
     Raises:
-        RefusedError: go or the tool is missing, go resolves to anything
+        GoRefusedError: go or the tool is missing, go resolves to anything
             but the toolchain's own, or the tool carries no readable
             build information or was built with an older Go.
 
     """
     first = shutil.which("go")
     if first is None:
-        msg = f"{needed} but go missing — pin go in mise.toml"
-        raise RefusedError(msg)
+        raise GoRefusedError(f"{needed} but go missing — pin go in mise.toml")
     found = shutil.which(name)
     if found is None:
-        msg = f"{name} missing — the belt pins it lazy; install it by name:"
-        raise RefusedError(msg, [f"  mise install {pin}"])
+        raise GoRefusedError(
+            f"{name} missing — the belt pins it lazy; install it by name:",
+            [f"  mise install {pin}"],
+        )
     tool = binary(found, name)
     goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
     go = f"{goroot}/bin/go"
@@ -244,11 +248,12 @@ def toolchain(name: str, pin: str, needed: str) -> Toolchain:
     env = os.environ | {"PATH": path}
     resolved = shutil.which("go", path=path)
     if resolved != go:
-        msg = f"go resolves to {resolved}, not {go}"
-        raise RefusedError(msg)
+        raise GoRefusedError(f"go resolves to {resolved}, not {go}")
     built = built_with(tool, pin, env)
     running = run_tool([go, "env", "GOVERSION"]).stdout.strip()
     if older(built, running):
-        msg = f"{tool} was built with {built}, older than the {running} it runs under —"
-        raise RefusedError(msg, [REBUILD, f"  mise install {pin}"])
+        raise GoRefusedError(
+            f"{tool} was built with {built}, older than the {running} it runs under —",
+            [REBUILD, f"  mise install {pin}"],
+        )
     return Toolchain(go, tool, env)

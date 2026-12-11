@@ -76,8 +76,7 @@ def main(argv: list[str]) -> int:
     )
     parser.parse_args(argv)
 
-    if not tsconfig.installed():
-        return 1
+    tsconfig.require()
     version = subprocess.run(
         ["tsc", "--version"],  # pragma: no mutate -- tsc reads its options in any case
         capture_output=True,
