@@ -68,22 +68,6 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
     return [] if done.returncode != 0 else [s for s in done.stdout.splitlines() if s]
 
 
-def untracked(seeds: str) -> list[str]:
-    """List the untracked files among a target's seeds.
-
-    What is on disk under `seeds`, a link as a file, less what git
-    tracks there. git is asked through `tracked.tracked`, so a git that
-    cannot answer raises its one error and ends the task (#2013, #2453).
-
-    Returns:
-        Their paths from the repository root, sorted.
-
-    """
-    known = set(tracked.tracked(f"{seeds}/"))
-    files = (p for p in Path(seeds).rglob("*") if p.is_symlink() or not p.is_dir())
-    return sorted(p.as_posix() for p in files if p.as_posix() not in known)
-
-
 class Target:
     """One Go fuzz target: its module, package and place in the tree."""
 
@@ -155,7 +139,7 @@ class Search:
 
         """
         where = f"{target.package}.{target.name}"
-        before = untracked(target.seeds)
+        before = tracked.untracked(f"{target.seeds}/")
         if subprocess.run(["go", "clean", "-fuzzcache"], cwd=target.module).returncode:
             self.failed.append(f"{where}(cache)")
             return None
@@ -257,7 +241,7 @@ class Search:
             How many were staged.
 
         """
-        others = untracked(target.seeds)
+        others = tracked.untracked(f"{target.seeds}/")
         staged = 0
         where = f" (from {target.module})" if target.module != "." else ""
         for file in others:

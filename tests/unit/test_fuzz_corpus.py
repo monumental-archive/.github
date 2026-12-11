@@ -614,3 +614,19 @@ def test_the_help_says_what_the_lint_holds(
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
         in said
     )
+
+
+def test_a_git_that_cannot_answer_is_red_not_skipped(fuzz_build: FuzzBuild) -> None:
+    """Git exiting 128: its words are the one finding, never the skip (#2013)."""
+    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.stub("git", "#!/bin/sh\necho 'git: planted failure' >&2\nexit 128\n")
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err, calls) == (
+        1,
+        "",
+        (
+            "lint:fuzz-build: git could not say whether fuzz/Cargo.toml is"
+            " tracked (exit 128): git: planted failure\n"
+        ),
+        [],
+    )

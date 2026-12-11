@@ -1,9 +1,10 @@
-"""Rows for the one producer of the tracked-file list (#1986).
+"""Rows for the shell producer of the tracked-file list, and its readers (#1986).
 
-`mise/tracked.sh` (`org_tracked`) and `belt/tracked.py` (`tracked`) list
-exactly the files git tracks, NUL-separated and unquoted, and the belt's
-linters read that list and nothing else. Two defects came from building
-the list by hand, one way per task, and both are planted here:
+`mise/tracked.sh` (`org_tracked`, `org_tracked_read`, `org_nul_read`,
+`org_tracked_has`) lists exactly the files git tracks, NUL-separated
+and unquoted, and the belt's linters read that list and nothing else.
+Two defects came from building the list by hand, one way per task,
+and both are planted here:
 
 - `lint:typos` walked the directory, so an untracked file (a local
   `cargo mutants` run's `mutants.out/log.txt`) reddened the gate;
@@ -11,24 +12,20 @@ the list by hand, one way per task, and both are planted here:
   (`a b.md` became `a` and `b.md`) or a non-ASCII letter (git quoted
   `é.md` as its octal escapes), and the linter blamed a missing file.
 
-Each row plants one repository, runs the task's file as mise does
-(the `task_run` fixture), and asserts its message, not only its status
-(#650). The misspellings are assembled at runtime: written out here,
-they would red this repository's own `lint:typos`.
+Each row plants one repository and runs the shell library, or a task's
+file as mise does (the `task_run` fixture), and asserts its message,
+not only its status (#650). The misspellings are assembled at runtime:
+written out here, they would red this repository's own `lint:typos`.
+The Python producer, `belt/tracked.py`, is tests/unit/test_tracked.py's.
 """
 
-import io
-import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TypedDict, Unpack
 
 import pytest
 
-from belt import tracked
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 BELT = support.MISE
@@ -178,7 +175,7 @@ class Producers:
         return tree
 
 
-@fixture
+@pytest.fixture
 def producers(tmp_path: Path, env: support.Env) -> Producers:
     """Give each row its own Producers.
 
@@ -318,87 +315,6 @@ def test_org_nul_read_fails_when_its_command_fails_and_leaves_no_file(
     assert list[Path]() == left
 
 
-def test_tracked_lists_the_three_names_from_a_root(producers: Producers) -> None:
-    """The Python producer, the same list, the untracked log absent."""
-    tree = producers.planted()
-    got: list[str] = sorted(tracked.tracked(root=tree))
-    assert got == WANT
-
-
-def test_tracked_lists_the_working_directory_by_pathspec(
-    producers: Producers, env: support.Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No root: the working directory's tree; a pathspec narrows it.
-
-    The call inherits the environment, so it gets the fixture's: the
-    suite runs under belt/git_decoy.py (#1463), which sets GIT_DIR
-    and GIT_INDEX_FILE at an empty decoy repository, and an
-    inheriting call would list the decoy's index. Production carries
-    those two only in a git hook (pre-commit runs lint:typos,
-    pre-push runs ci), where they name the repository the task runs
-    in, so the list is that repository's own.
-    """
-    tree = producers.planted()
-    # Built before the old environment is cleared: it reads from it.
-    planted = env(tree.parent / "home")
-    monkeypatch.chdir(tree)
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    for name, value in planted.items():
-        monkeypatch.setenv(name, value)
-    narrowed: list[str] = tracked.tracked("é*")
-    every: list[str] = sorted(tracked.tracked())
-    assert list[str]([ACCENTED]) == narrowed
-    assert every == WANT
-
-
-def test_stdin_paths_reads_a_nul_separated_list(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A name with a space or a newline is one path; empties dropped."""
-    monkeypatch.setattr(sys, "stdin", io.StringIO(f"{SPACED}\0\0a\nb.md\0{ACCENTED}\0"))
-    want: list[str] = [SPACED, "a\nb.md", ACCENTED]
-    assert want == tracked.stdin_paths()
-
-
-def test_stdin_paths_decodes_the_descriptor_s_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A piped name that is not UTF-8 is the name os.fsdecode makes."""
-    given = tmp_path / "stdin"
-    given.write_bytes(ACCENTED.encode() + b"\0\xff.md\0")
-    with given.open("rb") as raw, io.TextIOWrapper(raw) as stream:
-        monkeypatch.setattr(sys, "stdin", stream)
-        got = tracked.stdin_paths()
-    want: list[str] = [ACCENTED, "\udcff.md"]
-    assert want == got
-
-
-def test_a_root_outranks_the_git_variables_inherited(
-    producers: Producers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """GIT_DIR and GIT_INDEX_FILE at another repository: the root's answer.
-
-    git exports both to a hook in a linked worktree (#857), and `-C`
-    does not outrank them, so a root's call drops every `GIT_*`.
-    """
-    tree = producers.planted()
-    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere.git"))
-    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "elsewhere.index"))
-    listed: list[str] = sorted(tracked.tracked(root=tree))
-    answered = (tracked.has(SPACED, root=tree), tracked.has(UNTRACKED, root=tree))
-    assert (listed, answered) == (WANT, (True, False))
-
-
-@pytest.mark.usefixtures("producers")
-def test_split_decodes_each_entry_as_a_file_name() -> None:
-    """Bytes that are not UTF-8 survive as the name os.fsdecode makes."""
-    want: list[str] = [SPACED, ACCENTED, "\udcff"]
-    assert want == tracked.split(
-        SPACED.encode() + b"\0" + ACCENTED.encode() + b"\0\xff\0"
-    )
-
-
 # lint:typos reads the tracked list, never the directory.
 def test_a_misspelling_in_untracked_tool_output_is_not_read(
     env: support.Env, task_run: support.TaskRunner
@@ -441,7 +357,6 @@ def test_a_misspelt_file_name_is_red(
 
 
 # lint:markdown hands rumdl one argument per tracked name.
-@pytest.mark.belt_child
 @pytest.mark.parametrize("shell", SHELLS)
 def test_spaced_and_accented_names_pass_clean(
     shell: str, env: support.Env, task_run: support.TaskRunner
@@ -458,7 +373,6 @@ def test_spaced_and_accented_names_pass_clean(
     assert "Success: No issues found in 3 files" in done.stdout
 
 
-@pytest.mark.belt_child
 def test_a_violation_in_the_accented_name_is_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -474,42 +388,7 @@ def test_a_violation_in_the_accented_name_is_red_by_name(
     ) in done.stderr
 
 
-def test_a_failed_listing_raises_the_one_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No repository: git's status and its own words, in the one error."""
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=(
-            r"^git could not list the tracked files \(exit 128\):"
-            r" fatal: not a git repository"
-        ),
-    ):
-        tracked.tracked()
-
-
-def test_a_failed_listing_carries_gits_words_stripped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A git that fails: the message ends at its words, the newline gone."""
-    stub = tmp_path / "git"
-    stub.write_text(FAILING_GIT)
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=(
-            r"^git could not list the tracked files \(exit 128\):"
-            r" git: planted failure$"
-        ),
-    ):
-        tracked.tracked(root=tmp_path)
-
-
 # A listing that fails is red, never "no files, skipped".
-@pytest.mark.belt_child
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_listing_task_fails_when_git_fails(
     shell: str, env: support.Env, task_run: support.TaskRunner
@@ -533,7 +412,6 @@ CLEAN = '#!/usr/bin/env bash\necho "ok"\n'
 SCRIPTS = ("a b.sh", "é.sh")
 
 
-@pytest.mark.belt_child
 def test_spaced_and_accented_scripts_pass_clean(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -545,7 +423,6 @@ def test_spaced_and_accented_scripts_pass_clean(
     assert "lint:shell: 2 script(s) formatted and linted" in done.stdout
 
 
-@pytest.mark.belt_child
 def test_a_finding_in_the_accented_script_is_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -560,7 +437,6 @@ def test_a_finding_in_the_accented_script_is_red_by_name(
 
 # A mise task file is a shell file (#2189): `shfmt --find` names it by
 # its shebang, so lint:shell holds it at the org's shellcheckrc.
-@pytest.mark.belt_child
 def test_a_task_file_is_linted_as_shell(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -581,7 +457,6 @@ PYTHON_CLEAN = '"""A module."""\n'
 MODULES = ("a b.py", "é.py")
 
 
-@pytest.mark.belt_child
 def test_spaced_and_accented_modules_pass_clean(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -593,7 +468,6 @@ def test_spaced_and_accented_modules_pass_clean(
     assert "2 files already formatted" in done.stdout
 
 
-@pytest.mark.belt_child
 def test_a_finding_in_the_spaced_module_is_red_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -661,7 +535,7 @@ class Has:
         return tree
 
 
-@fixture
+@pytest.fixture
 def has_state(tmp_path: Path, env: support.Env) -> Has:
     """Give each row its own Has.
 
@@ -682,14 +556,6 @@ def test_the_shell_answers_from_the_index(
     assert (f"status {want}\n", "") == (done.stdout, done.stderr)
 
 
-def test_python_answers_from_the_index(has_state: Has) -> None:
-    """True, False, True: the same three."""
-    tree = has_state.planted()
-    got: list[bool] = [tracked.has(p, root=tree) for p in ("kept", "loose", "gone")]
-    want: list[bool] = [True, False, True]
-    assert want == got
-
-
 def test_the_shell_ends_on_a_git_that_cannot_answer(
     has_state: Has, env: support.Env
 ) -> None:
@@ -704,64 +570,6 @@ def test_the_shell_ends_on_a_git_that_cannot_answer(
     )
 
 
-def test_python_raises_on_a_git_that_cannot_answer(
-    has_state: Has, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Exit 128 is never False."""
-    tree = has_state.planted()
-    stub = tree.parent / "git"
-    stub.write_text(FAILING_GIT)
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=(
-            r"^git could not say whether kept is tracked \(exit 128\):"
-            r" git: planted failure$"
-        ),
-    ):
-        tracked.has("kept", root=tree)
-
-
-@pytest.mark.usefixtures("has_state")
-def test_a_task_whose_git_fails_is_red_not_skipped(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """lint:fuzz-build, git exiting 128: the finding, nonzero, no skip."""
-    done = run_task(
-        "lint:fuzz-build",
-        {"fuzz/Cargo.toml": "[package]\n"},
-        stubs=FAILING_STUBS,
-        env=env,
-        task_run=task_run,
-    )
-    assert done.returncode == 1
-    assert (
-        "lint:fuzz-build: git could not say whether fuzz/Cargo.toml is"
-        " tracked (exit 128)"
-    ) in done.stderr
-    assert "skipped" not in done.stdout + done.stderr
-
-
-# A file on disk that git does not track turns nothing on (#2013).
-def test_fuzz_build_skips_an_untracked_fuzz_crate(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """Red at 50c77201: "fuzz/Cargo.lock is not committed"."""
-    done = run_task(
-        "lint:fuzz-build",
-        {PLAIN: "x\n"},
-        untracked={"fuzz/Cargo.toml": "[package]\n"},
-        env=env,
-        task_run=task_run,
-    )
-    assert (done.returncode, done.stdout) == (
-        0,
-        "lint:fuzz-build: no fuzz/, skipped\n",
-    )
-
-
-@pytest.mark.belt_child
 def test_deny_finds_no_deny_toml_where_it_is_untracked(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

@@ -281,7 +281,7 @@ SEEDS = "internal/policy/testdata/fuzz/FuzzLoad"
 
 # The one finding a git that cannot answer ends a command with (#2453),
 # up to git's own words.
-GIT_GONE = "audit:go-fuzz: git could not list the tracked files (exit 128): fatal: "
+GIT_GONE = "audit:go-fuzz: git could not list the untracked files (exit 128): fatal: "
 
 # The second line of every finding about a figure that read nothing.
 READS_NOTHING = "  measurement that reads nothing must not decide what the search keeps"
@@ -925,19 +925,6 @@ def test_a_go_proposal_is_placed_among_the_seeds_and_removed(
     assert result.returncode == 0, result.stderr
     assert "corpus 11.0% to 11.0%, 0 input(s) kept" in result.stdout
     assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
-
-
-def test_untracked_seeds_under_a_dashed_directory_are_listed(
-    search_case: SearchCase,
-) -> None:
-    """A seeds directory starting `-` is a path to git, never an option."""
-    search_case.write("README.md", "x\n")
-    (search_case.tree / "-x").mkdir()
-    (search_case.tree / "-x" / "new").write_text("")
-    got, _out, _err = search_case.call(
-        "audit:go-fuzz", lambda: fuzz_search_go.untracked("-x")
-    )
-    assert got == ["-x/new"]
 
 
 def test_a_go_cache_that_cannot_be_emptied_places_no_seed(
