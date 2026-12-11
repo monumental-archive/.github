@@ -1,9 +1,12 @@
 """Hold each `.bestpractices.json` to what the badge app reads (#379, #1288).
 
-    belt bestpractices-lint FILE...
+    belt bestpractices-lint
 
-The body of `lint:bestpractices` (#2191). Each file is read as JSON
-and judged three ways:
+The body of `lint:bestpractices` (#2191). It judges every tracked
+`.bestpractices.json` (at the top, one directory down, and
+`.project.d/bestpractices.json`, outside `vendor/`), and skips by
+name where there is none. Each file is read as JSON and judged three
+ways:
 
 - No key is in the display-ID form. The badge app builds its input
   whitelist from the criteria YAML keys (`osps_ac_01_01_status`) while
@@ -27,13 +30,21 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import bestpractices_drift, findings, identity
+from belt import bestpractices_drift, findings, identity, tracked
+from belt.skipped import skipped
 
 TASK = "lint:bestpractices"
 STUB = "scaffold/.bestpractices.json"
 # bestpractices.dev's RepoJsonDetective::MAX_FILE_SIZE.
 MAX_FILE_SIZE = 100_000
 DISPLAY_ID = re.compile(r"OSPS-[A-Z]{2}-\d{2}\.\d{2}_[a-z]*")
+# The files the badge app reads, where a repository keeps them.
+FILES = (
+    ":!vendor/**",
+    ".bestpractices.json",
+    "*/.bestpractices.json",
+    ".project.d/bestpractices.json",
+)
 
 
 def display_ids(document: dict[str, object]) -> list[str]:
@@ -66,81 +77,84 @@ def unsourced(answers: dict[str, str | None], canon_url: str) -> list[str]:
     return found
 
 
-def judged(path: str, canon_url: str) -> bool:
-    """Judge one file, printing a finding for each problem.
+def judged(path: str, canon_url: str) -> list[findings.RefusedError]:
+    """Judge one file, every rule, whatever an earlier rule found.
 
     Returns:
-        True when the file is clean.
+        A refusal per problem, in rule order; none when it is clean.
 
     """
     data = Path(path).read_bytes()
-    clean = True
+    refused: list[findings.RefusedError] = []
+    document: dict[str, object] = {}
+    answers: dict[str, str | None] = {}
     try:
         document = bestpractices_drift.load(data, path)
         answers = bestpractices_drift.answers(document, path)
-    except (ValueError, TypeError) as err:
-        findings.finding("", str(err))
-        document, answers, clean = {}, {}, False
+    except findings.RefusedError as unread:
+        refused.append(unread)
     bad = display_ids(document)
     if bad:
-        findings.finding(
-            path,
-            "display-ID keys the badge app silently drops:",
-            [*bad, "use the criteria YAML key form instead: osps_ac_01_01_status"],
+        refused.append(
+            findings.RefusedError(
+                "display-ID keys the badge app silently drops:",
+                [*bad, "use the criteria YAML key form instead: osps_ac_01_01_status"],
+                subject=path,
+            )
         )
-        clean = False
     if len(data) > MAX_FILE_SIZE:
-        findings.finding(
-            path,
-            f"{len(data)} bytes exceeds MAX_FILE_SIZE ({MAX_FILE_SIZE});",
-            ["the app checks the size before downloading and skips the file entirely"],
+        refused.append(
+            findings.RefusedError(
+                f"{len(data)} bytes exceeds MAX_FILE_SIZE ({MAX_FILE_SIZE});",
+                [
+                    (
+                        "the app checks the size before downloading and skips the file"
+                        " entirely"
+                    )
+                ],
+                subject=path,
+            )
         )
-        clean = False
     missing = unsourced(answers, canon_url) if path == STUB else []
     if missing:
-        findings.finding(
-            path,
-            f"pre-set answers that cite no URL under {canon_url}:",
-            [
-                *missing,
-                "the stub answers only what an org-level control makes true of every",
-                'repository, and cites that control; answer the rest "?" (#1288)',
-            ],
+        refused.append(
+            findings.RefusedError(
+                f"pre-set answers that cite no URL under {canon_url}:",
+                [
+                    *missing,
+                    (
+                        "the stub answers only what an org-level control makes true of"
+                        " every"
+                    ),
+                    'repository, and cites that control; answer the rest "?" (#1288)',
+                ],
+                subject=path,
+            )
         )
-        clean = False
-    return clean
-
-
-class Args(argparse.Namespace):
-    """The arguments, typed as the parser declares them."""
-
-    files: list[str]
+    return refused
 
 
 def main(argv: list[str]) -> int:
-    """Judge every file named.
+    """Judge every tracked file the badge app reads.
 
     Returns:
-        0 when every file is clean, else 1.
+        0, after the skip line or the clean line.
+
+    Raises:
+        ExceptionGroup: of a findings.RefusedError per problem.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt bestpractices-lint", description=__doc__.splitlines()[0]
+    ).parse_args(argv)
+    files = tracked.tracked(*FILES, root=Path.cwd())
+    if not files:
+        return skipped("no .bestpractices.json")
+    canon_url = (
+        f"https://github.com/{identity.field('owner')}/{identity.field('repo')}/"
     )
-    parser.add_argument("files", nargs="+", metavar="FILE", help="a tracked file")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
-    try:
-        canon_url = (
-            f"https://github.com/{identity.field('owner')}/{identity.field('repo')}/"
-        )
-    except identity.IdentityError as err:
-        findings.finding("", str(err))
-        return 1
-    results = [judged(path, canon_url) for path in args.files]
-    if not all(results):
-        return 1
-    print(f"{TASK}: {len(results)} file(s) clean")
+    refused = [refusal for path in files for refusal in judged(path, canon_url)]
+    if refused:
+        raise ExceptionGroup("lint:bestpractices is red", refused)
+    print(f"{TASK}: {len(files)} file(s) clean")
     return 0

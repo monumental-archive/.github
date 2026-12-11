@@ -5,7 +5,8 @@ in this process and asserts its status and every line it prints. Each
 absent field says which, never a mute exit 1 (#911); the licence is
 the one the badge shield states (#1589); the human and stamped fields
 of a committed CITATION.cff are kept, and the canon's own stamped file
-renders unchanged (#327).
+renders unchanged (#327): that row reads the canon's tree, and is
+tests/repo/test_citation.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -18,7 +19,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import citation, decoded, launcher
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ TASK = "fix:citation"
 DATE = "2026-01-02"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -125,7 +125,7 @@ class Repo:
         return (self.root / "CITATION.cff").read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def repo(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> Repo:
     """Give each row its own repository.
 
@@ -186,7 +186,7 @@ def test_a_reuse_that_does_not_parse_is_named(
     """REUSE.toml that is not TOML: said, not rendered."""
     repo.plant({"REUSE.toml": "x = \n"})
     status, out, err = run(capfd)
-    assert (status, out) == (citation.EXIT_RED, [])
+    assert (status, out) == (1, [])
     assert err[0].startswith(f"{TASK}: REUSE.toml does not parse: "), err
 
 
@@ -358,7 +358,7 @@ def test_an_annotation_that_does_not_decode_is_red(
     shape = '[[annotations]]\npath = "**"\nSPDX-License-Identifier = 1\n'
     repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION + shape})
     status, out, err = run(capfd)
-    assert (status, out) == (citation.EXIT_RED, [])
+    assert (status, out) == (1, [])
     assert err == [
         (
             f"{TASK}: REUSE.toml: annotations[0].SPDX-License-Identifier is not a"
@@ -469,24 +469,6 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
 
 
 # The render byte-matches what a release stamped (#327).
-def test_the_canons_stamped_citation_renders_unchanged(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """The canon's own files: the release wrote date-released bare.
-
-    The stamper rewrites the line unquoted at every release, so a
-    render that quoted it reddened lint:citation on every release
-    pull request (measured on canon v1.20.0's). The canon's REUSE.toml
-    names two expressions (#1589), so its licence is the `licence`
-    line beside it.
-    """
-    names = ("REUSE.toml", ".badge-states", "CITATION.cff")
-    files = {name: (support.CANON / name).read_text() for name in names}
-    repo.plant(files)
-    status, out, err = run(capfd)
-    assert (status, err) == (0, []), err
-    assert len(out) == 1
-    assert (repo.root / "CITATION.cff").read_text() == files["CITATION.cff"]
 
 
 # The leg's survivors, killed in this process (#1872).

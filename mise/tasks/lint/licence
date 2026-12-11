@@ -1,15 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-tracked=() && org_tracked_read tracked
-[[ -n ${tracked[0]+set} ]] || {
-  echo "lint:licence: no tracked files, skipped"
-  exit 0
-}
-lic=() && org_tracked_read lic ':!vendor/**' "LICENSE" "LICENSE.*" "LICENSES/*"
-if [[ -z ${lic[0]+set} ]]; then
-  org_finding "" "no tracked LICENSE or LICENSES/ — every repo carries its own licence (#214)" \
-    "with no licence the default is all rights reserved, the opposite of the intent"
-  exit 1
-fi
-org_tracked ':!vendor/**' | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" licence-texts || exit 1
-echo "lint:licence: ok"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" licence-texts

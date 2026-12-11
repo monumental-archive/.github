@@ -1,31 +1,34 @@
-"""Tests for licence_texts.py, lint:licence's licence-text check (#1589).
+"""Tests for licence_texts.py, lint:licence (#214, #1589, #2706).
 
 The canon's REUSE.toml labelled two fixtures copied from edtf as the
 canon's own 0BSD work. The relabel names `MIT OR Apache-2.0`, and a
 REUSE.toml naming a licence whose text is not tracked is the half of
-that defect a machine can hold. Every red row asserts its message, so
-a row cannot pass on a different failure.
+that defect a machine can hold. Each row plants a tracked tree and
+calls the command's `main` in this process, ended as the launcher ends
+it: the skip with no tracked file, the red with no licence, and the ok
+line are the task's own (#2706). Every red row asserts its message, so
+a row cannot pass on a different failure. The canon's own tree is
+tests/repo/test_licence_texts.py's.
 """
 
-import io
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import launcher
 from belt import licence_texts as lt
-from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests import support
+
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:licence"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -33,9 +36,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 pytestmark = pytest.mark.usefixtures("_task")
 
-
-HERE = support.MISE
-ROOT = HERE.parent
 
 FIXTURE_ENTRY = """\
 version = 1
@@ -54,14 +54,14 @@ SPDX-License-Identifier = "MIT OR Apache-2.0"
 """
 
 
-@fixture
+@pytest.fixture
 def listed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> Callable[[dict[str, str]], None]:
-    """Stand each row in a tree of its own, its files listed on stdin.
+    """Stand each row in a tree of its own, its files tracked.
 
     Returns:
-        A function that writes the files and steps into the tree.
+        A function that writes and tracks the files and steps into the tree.
 
     """
 
@@ -69,49 +69,110 @@ def listed(
         for name, text in files.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / name).write_text(text)
+        track(tmp_path)
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(sys, "stdin", io.StringIO("\0".join(files) + "\0"))
 
     return tree
+
+
+def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    """Run the command as the launcher ends it.
+
+    Returns:
+        Its status, stdout and stderr.
+
+    """
+    status = launcher.ended(lambda: lt.main([]))
+    out, err = capfd.readouterr()
+    return status, out, err
+
+
+# The task's own decisions, now the command's (#2706).
+def test_no_tracked_file_is_skipped_by_name(
+    capfd: pytest.CaptureFixture[str], listed: Callable[[dict[str, str]], None]
+) -> None:
+    """A tree that tracks nothing: the task's skip line, 0 (fails before)."""
+    listed({})
+    assert run(capfd) == (0, "lint:licence: no tracked files, skipped\n", "")
+
+
+def test_no_licence_is_red(
+    capfd: pytest.CaptureFixture[str], listed: Callable[[dict[str, str]], None]
+) -> None:
+    """No LICENSE and no LICENSES/ outside vendor/: red (fails before)."""
+    listed({"README.md": "x\n", "COPYING": "x\n", "vendor/LICENSE": "MIT\n"})
+    assert run(capfd) == (
+        1,
+        "",
+        (
+            "lint:licence: no tracked LICENSE or LICENSES/ — every repo carries its"
+            " own licence (#214)\n"
+            "  with no licence the default is all rights reserved, the opposite of"
+            " the intent\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize("name", ["LICENSE", "LICENSE.md", "LICENSES/0BSD.txt"])
+def test_each_place_a_licence_is_kept_counts(
+    name: str,
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, str]], None],
+) -> None:
+    """A licence at any of its places, and no REUSE.toml: ok (fails before)."""
+    listed({name: "0BSD\n"})
+    assert run(capfd) == (0, "lint:licence: ok\n", "")
+
+
+def test_a_reuse_toml_under_vendor_is_not_judged(
+    capfd: pytest.CaptureFixture[str], listed: Callable[[dict[str, str]], None]
+) -> None:
+    """Vendored code carries its own licence, never the tree's (fails before)."""
+    listed({
+        "LICENSE": "0BSD\n",
+        "vendor/REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "MIT"\n',
+    })
+    assert run(capfd) == (0, "lint:licence: ok\n", "")
+
+
+def test_an_untracked_text_does_not_count(
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, str]], None],
+    tmp_path: Path,
+) -> None:
+    """A text on disk that git does not track satisfies nothing (#1986)."""
+    listed({
+        "LICENSE": "0BSD\n",
+        "REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "MIT"\n',
+    })
+    (tmp_path / "LICENSES").mkdir()
+    (tmp_path / "LICENSES" / "MIT.txt").write_text("MIT\n")
+    assert run(capfd) == (
+        1,
+        "",
+        "lint:licence: REUSE.toml names MIT, and LICENSES/MIT.txt is not tracked\n",
+    )
 
 
 # An expression splits into the identifiers whose texts it needs.
 def test_operators_and_parentheses_are_not_identifiers() -> None:
     """OR, AND and WITH in either case, and brackets, name nothing."""
-    named: list[str] = [
-        "MIT",
-        "Apache-2.0",
-        "GPL-2.0-only",
-        "Classpath-exception-2.0",
-    ]
-    assert named == lt.identifiers(
+    assert lt.identifiers(
         "(MIT or Apache-2.0) AND GPL-2.0-only WITH Classpath-exception-2.0"
-    )
+    ) == ["MIT", "Apache-2.0", "GPL-2.0-only", "Classpath-exception-2.0"]
 
 
 def test_or_later_needs_the_base_text() -> None:
     """`GPL-2.0+` is GPL-2.0's text with the or-later operator."""
-    base: list[str] = ["GPL-2.0"]
-    assert base == lt.identifiers("GPL-2.0+")
+    assert lt.identifiers("GPL-2.0+") == ["GPL-2.0"]
 
 
 def test_each_identifier_is_named_once() -> None:
     """A repeat names nothing more, and a bare `+` names nothing."""
-    once: list[str] = ["MIT", "GPL-2.0"]
-    assert once == lt.identifiers("MIT OR (MIT AND GPL-2.0+) OR GPL-2.0 +")
-
-
-def test_a_list_of_expressions_is_read_whole() -> None:
-    """SPDX-License-Identifier may be a list of strings."""
-    config: dict[str, object] = {
-        "annotations": [
-            {"SPDX-License-Identifier": ["MIT", "CC0-1.0"]},
-            {"SPDX-License-Identifier": "0BSD"},
-            {"path": "no-licence"},
-        ]
-    }
-    every: list[str] = ["MIT", "CC0-1.0", "0BSD"]
-    assert every == lt.expressions(config)
+    assert lt.identifiers("MIT OR (MIT AND GPL-2.0+) OR GPL-2.0 +") == [
+        "MIT",
+        "GPL-2.0",
+    ]
 
 
 # Every identifier a tracked REUSE.toml names has its tracked text.
@@ -123,8 +184,7 @@ def test_an_identifier_with_no_text_is_red_by_name(
         "REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "MIT"\n',
         "LICENSES/0BSD.txt": "0BSD\n",
     })
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert status == 1
     assert (
         err
@@ -141,8 +201,7 @@ def test_an_or_expression_needs_both_texts(
         "LICENSES/0BSD.txt": "0BSD\n",
         "LICENSES/MIT.txt": "MIT\n",
     })
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert status == 1
     assert err == (
         "lint:licence: REUSE.toml names Apache-2.0,"
@@ -158,8 +217,7 @@ def test_main_with_the_relabel_and_no_texts_is_red(
         "REUSE.toml": FIXTURE_ENTRY,
         "LICENSES/0BSD.txt": "0BSD\n",
     })
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert status == 1
     assert err == (
         "lint:licence: REUSE.toml names MIT,"
@@ -179,8 +237,7 @@ def test_every_text_present_is_green(
         "LICENSES/MIT.txt": "MIT\n",
         "LICENSES/Apache-2.0.txt": "Apache\n",
     })
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert (status, err) == (0, "")
 
 
@@ -193,8 +250,7 @@ def test_a_nested_reuse_toml_is_held_too(
         "sub/REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "MIT"\n',
         "LICENSES/0BSD.txt": "0BSD\n",
     })
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert status == 1
     assert err == (
         "lint:licence: sub/REUSE.toml names MIT, and LICENSES/MIT.txt is not tracked\n"
@@ -211,8 +267,7 @@ def test_a_text_elsewhere_does_not_count(
         "MIT.txt": "MIT\n",
         "LICENSES/MIT.md": "MIT\n",
     })
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert status == 1
     assert (
         err
@@ -230,8 +285,7 @@ def test_the_placeholder_is_still_refused(
         ),
         "LICENSES/0BSD.txt": "0BSD\n",
     })
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert status == 1
     assert err == (
         "lint:licence: REUSE.toml still carries the scaffold's"
@@ -243,9 +297,8 @@ def test_a_malformed_file_is_red_by_name(
     capfd: pytest.CaptureFixture[str], listed: Callable[[dict[str, str]], None]
 ) -> None:
     """A REUSE.toml that is not TOML is named, never read as empty."""
-    listed({"REUSE.toml": "[[annotations]\n"})
-    status = lt.main([])
-    err = capfd.readouterr().err
+    listed({"LICENSE": "0BSD\n", "REUSE.toml": "[[annotations]\n"})
+    status, _out, err = run(capfd)
     assert status == 1
     assert err.startswith("lint:licence: REUSE.toml does not parse: "), err
 
@@ -271,9 +324,8 @@ def test_a_wrong_shape_is_red_by_where(
     listed: Callable[[dict[str, str]], None],
 ) -> None:
     """An annotation of the wrong shape is refused, naming where."""
-    listed({"REUSE.toml": reuse})
-    status = lt.main([])
-    err = capfd.readouterr().err
+    listed({"LICENSE": "0BSD\n", "REUSE.toml": reuse})
+    status, _out, err = run(capfd)
     assert status == 1
     assert f"lint:licence: REUSE.toml: {where}\n" == err
 
@@ -283,7 +335,7 @@ def test_every_reuse_toml_is_judged_past_a_red_one(
 ) -> None:
     """Each red REUSE.toml is said, and the files after it still judged."""
     listed({
-        "README.md": "x\n",
+        "LICENSE": "0BSD\n",
         "a/REUSE.toml": (
             '[[annotations]]\nSPDX-License-Identifier = "<SPDX expression>"\n'
         ),
@@ -291,8 +343,8 @@ def test_every_reuse_toml_is_judged_past_a_red_one(
         "c/REUSE.toml": "annotations = 1\n",
         "d/REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "MIT"\n',
     })
-    status = lt.main([])
-    lines = capfd.readouterr().err.splitlines()
+    status, _out, said = run(capfd)
+    lines = said.splitlines()
     assert status == 1
     assert [line.split(" ", 2)[1] for line in lines] == [
         "a/REUSE.toml",
@@ -309,9 +361,8 @@ def test_no_annotations_is_green(
     capfd: pytest.CaptureFixture[str], listed: Callable[[dict[str, str]], None]
 ) -> None:
     """A REUSE.toml that annotates nothing names no licence."""
-    listed({"REUSE.toml": "version = 1\n"})
-    status = lt.main([])
-    assert (status, capfd.readouterr()) == (0, ("", ""))
+    listed({"LICENSE": "0BSD\n", "REUSE.toml": "version = 1\n"})
+    assert run(capfd) == (0, "lint:licence: ok\n", "")
 
 
 def test_a_file_that_is_not_utf8_is_refused_by_name(
@@ -320,39 +371,11 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
     tmp_path: Path,
 ) -> None:
     """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
-    listed({"REUSE.toml": ""})
+    listed({"LICENSE": "0BSD\n", "REUSE.toml": ""})
     (tmp_path / "REUSE.toml").write_bytes(b"version = 1 # \xff\n")
-    status = lt.main([])
-    err = capfd.readouterr().err
+    status, _out, err = run(capfd)
     assert status == 1
     assert err.startswith("lint:licence: REUSE.toml does not parse: "), err
-
-
-def test_no_reuse_toml_is_green(
-    capfd: pytest.CaptureFixture[str], listed: Callable[[dict[str, str]], None]
-) -> None:
-    """A repository that has not declared yet has nothing to check."""
-    listed({"LICENSE": "0BSD\n"})
-    status = lt.main([])
-    _out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-
-
-def test_the_canons_own_tree_is_green() -> None:
-    """The canon's REUSE.toml against the canon's LICENSES/."""
-    tracked = ["REUSE.toml"] + [
-        f"LICENSES/{path.name}" for path in (ROOT / "LICENSES").iterdir()
-    ]
-    clean: list[str] = []
-    assert clean == lt.missing(ROOT, tracked)
-    # The relabel is what makes this row mean something: the canon
-    # names licences other than its own, and drops either text red.
-    for name in ("MIT", "Apache-2.0"):
-        without = [p for p in tracked if p != f"LICENSES/{name}.txt"]
-        want: list[str] = [
-            f"REUSE.toml names {name}, and LICENSES/{name}.txt is not tracked"
-        ]
-        assert want == lt.missing(ROOT, without)
 
 
 @pytest.mark.parametrize(
@@ -386,7 +409,7 @@ def test_the_help_is_argparses(
     assert capfd.readouterr() == (
         (
             "usage: belt licence-texts [-h]\n\n"
-            "Read the tracked-file list on stdin and report\n\n"
+            "Judge the tree's licence and its texts\n\n"
             "options:\n"
             "  -h, --help  show this help message and exit\n"
         ),

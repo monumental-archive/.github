@@ -1,6 +1,11 @@
-"""Refuse a REUSE.toml that names a licence whose text is not tracked.
+"""lint:licence: the tree carries its licence, and its texts (#214, #1589).
 
-`lint:licence`'s half that a machine can hold (#1589). Every SPDX
+A tree that tracks no file is skipped. Every repository carries its
+own licence: with no tracked `LICENSE`, `LICENSE.*` or `LICENSES/*`
+(outside `vendor/`) the default is all rights reserved, the opposite
+of the intent, and the lint is red (#214).
+
+The rest is the half of licensing a machine can hold (#1589). Every SPDX
 identifier a tracked `REUSE.toml` uses, in any annotation, must have
 its text tracked at `LICENSES/<id>.txt`. A missing one is red by name,
 with the file that named it. An `OR` or `AND` expression needs every
@@ -16,22 +21,29 @@ It also refuses the scaffold's `<SPDX expression>` placeholder, the
 check `lint:licence` made before this helper existed (#214), and a
 REUSE.toml that does not parse.
 
-Reads the tracked paths NUL-separated on stdin (`org_tracked`, #1986), so
-an untracked licence text never satisfies it, and reads each tracked
-`REUSE.toml` from the working directory. Stdlib and offline. Exits 1
-with every finding on stderr, 0 with nothing to say.
+Reads the tracked paths outside `vendor/` from git (#1986), so an
+untracked licence text never satisfies it, and reads each tracked
+`REUSE.toml` from the working directory; its annotations are read as
+fix:badges and fix:citation read them (belt/project_licence.py).
+Stdlib and offline. Exits 1 with every finding on stderr, 0 with the
+ok line.
 """
 
 import argparse
 import pathlib
 import re
 
-from belt import findings
-from belt.decoded import UndecodableError, as_array, as_object, is_strings, load_toml
-from belt.tracked import stdin_paths
+from belt import findings, tracked
+from belt.decoded import UndecodableError, load_toml
+from belt.project_licence import expressions
+from belt.skipped import skipped
 from belt.typed_std import required
 
 PLACEHOLDER = "<SPDX expression>"
+# Vendored code carries its own licence, never the tree's.
+VENDOR = ":!vendor/**"
+# Where a tree carries its licence.
+LICENCES = ("LICENSE", "LICENSE.*", "LICENSES/*")
 
 # Operators, matched in either case as SPDX 2.3 allows; parentheses and
 # whitespace separate the rest. What remains is an identifier.
@@ -57,35 +69,6 @@ def identifiers(expression: str) -> list[str]:
         name = token.removesuffix("+")
         if name and name not in found:
             found.append(name)
-    return found
-
-
-def expressions(config: dict[str, object]) -> list[str]:
-    """Collect every licence expression a REUSE.toml declares.
-
-    `SPDX-License-Identifier` may be one string or a list of them.
-
-    Returns:
-        The expressions, in annotation order.
-
-    Raises:
-        UndecodableError: an annotation is not that shape, naming where.
-
-    """
-    found: list[str] = []
-    annotations = as_array(config.get("annotations", []), "annotations")
-    for index, item in enumerate(annotations):
-        where = f"annotations[{index}]"
-        value = as_object(item, where).get("SPDX-License-Identifier", [])
-        if isinstance(value, str):
-            found.append(value)
-        elif is_strings(value):
-            found.extend(value)
-        else:
-            msg = (
-                f"{where}.SPDX-License-Identifier is not a string or a list of strings"
-            )
-            raise UndecodableError(msg)
     return found
 
 
@@ -122,7 +105,7 @@ def judged(root: pathlib.Path, path: str, texts: set[str]) -> list[str]:
     ]
 
 
-def missing(root: pathlib.Path, tracked: list[str]) -> list[str]:
+def missing(root: pathlib.Path, listed: list[str]) -> list[str]:
     """Check every tracked REUSE.toml under root against tracked texts.
 
     Returns:
@@ -131,30 +114,50 @@ def missing(root: pathlib.Path, tracked: list[str]) -> list[str]:
     """
     texts = {
         path.removeprefix("LICENSES/").removesuffix(".txt")
-        for path in tracked
+        for path in listed
         if path.startswith("LICENSES/") and path.endswith(".txt")
     }
     return [
         message
-        for path in tracked
+        for path in listed
         if pathlib.PurePosixPath(path).name == "REUSE.toml"
         for message in judged(root, path, texts)
     ]
 
 
 def main(argv: list[str]) -> int:
-    """Read the tracked-file list on stdin and report.
+    """Judge the tree's licence and its texts.
 
     Returns:
-        A process exit status.
+        0, after the skip line or the ok line.
+
+    Raises:
+        findings.RefusedError: no licence is tracked.
+        ExceptionGroup: of a findings.RefusedError per defect.
 
     """
     argparse.ArgumentParser(
         prog="belt licence-texts",
-        description="Read the tracked-file list on stdin and report",
+        description="Judge the tree's licence and its texts",
     ).parse_args(argv)
-    listed = stdin_paths()
-    out = missing(pathlib.Path.cwd(), listed)
-    for message in out:
-        findings.finding("", message)
-    return 1 if out else 0
+    here = pathlib.Path.cwd()
+    if not tracked.tracked(root=here):
+        return skipped("no tracked files")
+    if not tracked.tracked(VENDOR, *LICENCES, root=here):
+        raise findings.RefusedError(
+            "no tracked LICENSE or LICENSES/ — every repo carries its own licence"
+            " (#214)",
+            [
+                (
+                    "with no licence the default is all rights reserved, the opposite"
+                    " of the intent"
+                )
+            ],
+        )
+    out = missing(here, tracked.tracked(VENDOR, root=here))
+    if out:
+        raise ExceptionGroup(
+            "lint:licence is red", [findings.RefusedError(m) for m in out]
+        )
+    print("lint:licence: ok")
+    return 0

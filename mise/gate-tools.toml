@@ -100,7 +100,6 @@ tasks = [
   "lint:editorconfig",
   "lint:fuzz-build",
   "lint:gate-surface",
-  "lint:licence",
   "lint:markdown",
   "lint:plan-producers",
   "lint:policy-load",

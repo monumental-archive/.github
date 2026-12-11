@@ -2875,8 +2875,8 @@ dir = "{{cwd}}"
 # SOURCE: the step a red names is re-entering the form from the file,
 # never editing the file to match the site.
 #
-# The guard and the call stay here and the rest is the helper's
-# (bestpractices_drift.py), under the 15-line ceiling (#1544); curl is
+# The file is one command (#2706): the guard, the README read and the
+# repository named are bestpractices_drift.py's with the rest; curl is
 # still what fetches, so a stub curl is what the rows plant.
 #
 # audit:*, not lint:*: the entry is a property of somebody else's
