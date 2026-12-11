@@ -6,18 +6,16 @@ anywhere in the file), the `--platform=` skip, the FROM-line rule, and
 both refusals with their messages. `belt from-digests` rows plant a git
 tree and assert the skip, the pass, the red naming each unpinned
 `file(ref)`, a refusal carried out as its status, and the vendor/
-exclusion. Two rows run lint:from-digests' own file. Every other row
-calls a command's `main` in this process.
+exclusion. Every row calls a command's `main` in this process; a
+refusal is ended as the launcher ends it. The rows that run
+lint:from-digests' own file are tests/repo/test_dockerfile_bases.py's.
 """
 
-import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import dockerfile_bases, from_digests
-from belt.testing.typed_pytest import fixture
+from belt import dockerfile_bases, findings, from_digests, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -30,7 +28,7 @@ BASE = "debian:trixie-slim@sha256:" + "b" * 64
 HINT = "  pin as image:tag@sha256:… — Renovate rolls tag and digest together"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -97,7 +95,7 @@ def test_a_from_line_naming_no_image_is_refused(
     """A FROM line with no reference refuses, never prints nothing."""
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text(f"FROM {PINNED}\n{line}\n")
-    status = dockerfile_bases.main([str(dockerfile)])
+    status = launcher.ended(lambda: dockerfile_bases.main([str(dockerfile)]))
     out, err = capfd.readouterr()
     assert status == dockerfile_bases.EXIT_REFUSED
     assert (out, err.splitlines()) == (
@@ -111,7 +109,7 @@ def test_an_unreadable_dockerfile_is_refused(
 ) -> None:
     """A path that cannot be read refuses, never an empty base list."""
     missing = tmp_path / "Dockerfile"
-    status = dockerfile_bases.main([str(missing)])
+    status = launcher.ended(lambda: dockerfile_bases.main([str(missing)]))
     out, err = capfd.readouterr()
     assert status == dockerfile_bases.EXIT_REFUSED
     assert (out, err.splitlines()) == (
@@ -122,6 +120,37 @@ def test_an_unreadable_dockerfile_is_refused(
                 " refusal, never an empty base list"
             )
         ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        pytest.param(
+            None,
+            "{} is not readable — a missing Dockerfile is a refusal,"
+            " never an empty base list",
+            id="unreadable",
+        ),
+        pytest.param(
+            "FROM \t\n", "{}: a FROM line names no image: FROM \t", id="no-image"
+        ),
+    ],
+)
+def test_bases_raises_the_refusal_with_its_words_and_status(
+    tmp_path: Path, text: str | None, said: str
+) -> None:
+    """The reader raises the one refusal: its words, no subject, its 2."""
+    dockerfile = tmp_path / "Dockerfile"
+    if text is not None:
+        dockerfile.write_text(text)
+    with pytest.raises(findings.RefusedError) as raised:
+        dockerfile_bases.bases(str(dockerfile))
+    refused = raised.value
+    assert (str(refused), refused.subject, refused.status) == (
+        said.format(dockerfile),
+        "",
+        2,
     )
 
 
@@ -189,7 +218,7 @@ class Tree:
         self.track(self.root)
 
 
-@fixture
+@pytest.fixture
 def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) -> Tree:
     """Stand each row in its own git tree.
 
@@ -344,40 +373,3 @@ def test_from_digests_flushes_its_one_line(
     out = flushed()
     assert from_digests.main([]) == 0
     assert out.at[-1:] == [f"{line}\n"]
-
-
-TASK_ROWS = [
-    pytest.param((f"FROM {PINNED}\n", 0, [f"{TASK}: ok"], []), id="pass"),
-    pytest.param(
-        (
-            "FROM rust:1\n",
-            from_digests.EXIT_RED,
-            [],
-            [f"{TASK}: FROM without a digest pin: Dockerfile(rust:1)", HINT],
-        ),
-        id="red",
-    ),
-]
-
-
-@pytest.mark.belt_child
-@pytest.mark.parametrize("row", TASK_ROWS)
-def test_the_task_file_runs_the_lint(
-    tree: Tree,
-    env: support.Env,
-    task_run: support.TaskRunner,
-    row: tuple[str, int, list[str], list[str]],
-) -> None:
-    """lint:from-digests' own file starts the belt and keeps its status."""
-    text, status, out, err = row
-    tree.plant({"Dockerfile": text})
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tree.root,
-        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == status, done.stderr
-    assert (done.stdout.splitlines(), done.stderr.splitlines()) == (out, err)

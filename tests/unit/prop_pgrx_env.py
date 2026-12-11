@@ -11,10 +11,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import pgrx_env as pe
-from belt.testing.typed_hypothesis import given
 
 
 # One pgNN in default, or nothing.

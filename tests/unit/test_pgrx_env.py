@@ -37,7 +37,6 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, findings, gate_surface, launcher, pgrx_env
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The task a finding names: here test:pgrx.
@@ -237,7 +236,7 @@ class PostgresCase:
         return log.read_text().splitlines() if log.exists() else []
 
 
-@fixture
+@pytest.fixture
 def postgres_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> PostgresCase:
@@ -677,7 +676,7 @@ class Provision(PostgresCase):
         os.environ["PLANT_METADATA"] = str(path)
 
 
-@fixture
+@pytest.fixture
 def provision_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> Provision:
@@ -985,7 +984,7 @@ class IcuCase:
         }
 
 
-@fixture
+@pytest.fixture
 def icu_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> IcuCase:
@@ -998,7 +997,7 @@ def icu_case(
     return IcuCase(tmp_path, monkeypatch, env=env)
 
 
-@fixture
+@pytest.fixture
 def mixed_icu_set(icu_case: IcuCase) -> IcuCase:
     """Two Postgres majors built against two ICU majors (#1774).
 
@@ -1086,7 +1085,7 @@ def test_a_shared_icu_major_is_named_once(
     assert want == capsys.readouterr().err.splitlines()
 
 
-@fixture
+@pytest.fixture
 def one_icu_major(icu_case: IcuCase) -> IcuCase:
     """One Postgres major, one ICU pin: the case before #1774, unchanged.
 
@@ -1310,7 +1309,7 @@ def no_postgres(_major: str, _env: object) -> dict[str, str]:
     return {}
 
 
-@fixture
+@pytest.fixture
 def with_icu(icu_case: IcuCase, monkeypatch: pytest.MonkeyPatch) -> IcuCase:
     """Pin pg17 and pg18 against ICU 78 and 79, both pinned.
 

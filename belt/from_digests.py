@@ -29,7 +29,7 @@ from __future__ import annotations
 import argparse
 
 from belt import findings, selections
-from belt.dockerfile_bases import EXIT_REFUSED, RefusedError, bases
+from belt.dockerfile_bases import EXIT_REFUSED, bases
 
 EXIT_RED = 1
 DIGEST = "@sha256:"
@@ -56,7 +56,7 @@ def main(argv: list[str]) -> int:
     for each in files:
         try:
             refs = bases(each)
-        except RefusedError as err:
+        except findings.RefusedError as err:
             findings.finding("", str(err))
             return EXIT_REFUSED
         bad.extend(f"{each}({ref})" for ref in refs if DIGEST not in ref)

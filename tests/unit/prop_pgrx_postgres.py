@@ -21,11 +21,10 @@ import tempfile
 from pathlib import Path
 from typing import TypedDict
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import pgrx_postgres as pp
-from belt.testing.typed_hypothesis import given
 
 
 class EntryDoc(TypedDict):
