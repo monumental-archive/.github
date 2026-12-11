@@ -133,22 +133,22 @@ def ended(call: Callable[[], int | None]) -> int:
     return max(endings)
 
 
-# What the launcher ends a command on, as one finding each.
-type Ending = tracked.GitUnanswerableError | findings.RefusedError
+def leaves[E: Exception](group: BaseExceptionGroup[E]) -> Iterator[E]:
+    """Walk a group's members, every nested group's in its place.
 
-
-def leaves(group: BaseExceptionGroup[Ending]) -> Iterator[Ending]:
-    """Walk a group's endings, every nested group's in its place.
+    The launcher's endings, or a walk's refusals that it writes and
+    goes on past (#2706).
 
     Yields:
-        Each ending, in the order raised.
+        Each member, in the order raised.
 
     """
     for member in group.exceptions:
-        if isinstance(member, BaseExceptionGroup):
-            yield from leaves(member)
-        else:
-            yield member
+        match member:
+            case BaseExceptionGroup():
+                yield from leaves(member)
+            case _:
+                yield member
 
 
 def launched(text: str) -> list[str]:

@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import mutants_typescript
+from belt import findings, launcher, mutants_typescript
 from tests import support
 
 if TYPE_CHECKING:
@@ -223,7 +223,7 @@ class Planted:
         """
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
-        status = mutants_typescript.main([])
+        status = launcher.ended(lambda: mutants_typescript.main([]))
         out, err = self.capfd.readouterr()
         return Done(status, out, err), self.log.read_text().splitlines()
 
@@ -471,7 +471,7 @@ class ShareOut:
         tmp = tmp_path
         self.tree = tmp / "tree"
         self.tree.mkdir()
-        self.text: str | None = None
+        self.text = ""
         git = ["git", "-C", str(self.tree)]
         subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
         for path in FILES:
@@ -490,8 +490,12 @@ class ShareOut:
         """
         config = self.tree / "stryker.config.json"
         config.write_text(json.dumps(CONFIG | {"mutate": mutate}))
-        self.text = mutants_typescript.share(str(config), shard, "")
-        return 1 if self.text is None else 0
+
+        def cut() -> int:
+            self.text = mutants_typescript.share(str(config), shard, "")
+            return 0
+
+        return launcher.ended(cut)
 
     def files(self) -> list[str]:
         """Read the shard's files back from the argument it cut.
@@ -500,8 +504,7 @@ class ShareOut:
             The shard's files, unescaped, in order.
 
         """
-        text = self.text or ""
-        return [re.sub(r"\\(.)", r"\1", f) for f in text.split(",") if f]
+        return [re.sub(r"\\(.)", r"\1", f) for f in self.text.split(",") if f]
 
 
 @pytest.fixture
@@ -716,10 +719,15 @@ def test_a_config_that_is_no_object_is_red_by_its_path(
     """`share` reads the config itself: a list is named by its path."""
     config = share_out.tree / "stryker.config.json"
     config.write_text("[]")
-    text = mutants_typescript.share(str(config), "1/1", "")
-    out, err = capfd.readouterr()
-    want = f"{LABEL}: {config} is not an object\n"
-    assert (text, out, err) == (None, "", want)
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.share(str(config), "1/1", "")
+    refusal = raised.value
+    assert (str(refusal), refusal.subject, refusal.status) == (
+        f"{config} is not an object",
+        "typescript",
+        1,
+    )
+    assert capfd.readouterr() == ("", "")
 
 
 def test_a_config_with_no_mutate_list_is_red(
@@ -729,20 +737,26 @@ def test_a_config_with_no_mutate_list_is_red(
     config = share_out.tree / "stryker.config.json"
     bare: dict[str, object] = {"testRunner": "vitest"}
     config.write_text(json.dumps(bare))
-    text = mutants_typescript.share(str(config), "1/1", "")
-    out, err = capfd.readouterr()
-    want = f"{LABEL}: {config} names no `mutate` list\n"
-    assert (text, out, err) == (None, "", want)
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.share(str(config), "1/1", "")
+    refusal = raised.value
+    assert (str(refusal), refusal.subject, refusal.status) == (
+        f"{config} names no `mutate` list",
+        "typescript",
+        1,
+    )
+    assert capfd.readouterr() == ("", "")
 
 
 def test_an_unreadable_config_is_red(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No file: red, never an empty share."""
-    text = mutants_typescript.share(str(share_out.tree / "none.json"), "1/1", "")
-    err = capfd.readouterr().err
-    assert text is None
-    assert err.startswith(f"{LABEL}: "), err
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.share(str(share_out.tree / "none.json"), "1/1", "")
+    refusal = raised.value
+    assert (refusal.subject, refusal.status) == ("typescript", 1)
+    assert capfd.readouterr() == ("", "")
 
 
 # minimatch's braces, expanded before `full_match` reads a pattern.
@@ -875,7 +889,7 @@ def test_a_config_that_is_not_an_object_is_red(
 ) -> None:
     """A JSON list is no config."""
     path = write("stryker.config.json", [], tmp_path=tmp_path)
-    status = mutants_typescript.check_config(str(path))
+    status = launcher.ended(lambda: mutants_typescript.check_config(str(path)))
     err = capfd.readouterr().err
     assert status == 1
     assert err.splitlines() == [
@@ -1082,7 +1096,7 @@ def test_progress_is_flushed_as_it_arrives(
     planted_state.plant(*KILLED)
     planted_state.monkeypatch.setenv("PLANT_OUTPUT", "Mutation testing 50%")
     out = flushed()
-    assert mutants_typescript.main([]) == 0
+    assert launcher.ended(lambda: mutants_typescript.main([])) == 0
     assert out.at == [f"{SHARED}\nMutation testing 50%\n"]
 
 
@@ -1282,7 +1296,7 @@ def test_each_field_the_verdict_reads(
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp, "mutation.json")
         path.write_text(json.dumps(value))
-        status = mutants_typescript.judge(str(path), "")
+        status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
         err = capfd.readouterr().err
         assert status == 1
         assert err == f"{LABEL}: no readable report at {path}: {why}\n"
@@ -1306,7 +1320,7 @@ def test_a_sound_config_passes_silently(
 ) -> None:
     """No refused setting: exit 0, nothing printed."""
     path = write("stryker.config.json", CONFIG, tmp_path=tmp_path)
-    status = mutants_typescript.check_config(str(path))
+    status = launcher.ended(lambda: mutants_typescript.check_config(str(path)))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, "", "")
 
@@ -1320,7 +1334,7 @@ def test_the_check_names_each_refused_setting(
 ) -> None:
     """Each Refusals row's setting, named with the site mark."""
     path = write("stryker.config.json", CONFIG | setting, tmp_path=tmp_path)
-    status = mutants_typescript.check_config(str(path))
+    status = launcher.ended(lambda: mutants_typescript.check_config(str(path)))
     err = capfd.readouterr().err
     assert status == 1
     want = [
@@ -1337,7 +1351,7 @@ def test_the_check_refuses_incremental_as_deferred(
     path = write(
         "stryker.config.json", CONFIG | {"incremental": True}, tmp_path=tmp_path
     )
-    status = mutants_typescript.check_config(str(path))
+    status = launcher.ended(lambda: mutants_typescript.check_config(str(path)))
     err = capfd.readouterr().err
     assert status == 1
     assert err == (
@@ -1353,7 +1367,7 @@ def test_the_check_refuses_an_unreadable_config(
     """Not JSON: named, exit 1."""
     path = write("stryker.config.json", 0, tmp_path=tmp_path)
     path.write_text("{ mutate: [")
-    status = mutants_typescript.check_config(str(path))
+    status = launcher.ended(lambda: mutants_typescript.check_config(str(path)))
     err = capfd.readouterr().err
     assert status == 1
     assert err.startswith(f"{LABEL}: {path} is not readable JSON: "), err
@@ -1365,7 +1379,7 @@ def test_a_clean_verdict_writes_its_counts(
     """Killed and timed out: exit 0, the summary line, typescript.tsv."""
     path = write("mutation.json", report(*KILLED), tmp_path=tmp_path)
     summary = path.parent / "summary"
-    status = mutants_typescript.judge(str(path), str(summary))
+    status = launcher.ended(lambda: mutants_typescript.judge(str(path), str(summary)))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -1388,7 +1402,9 @@ def test_a_verdict_writes_the_shard_it_was_given(
     path = write("mutation.json", report(*KILLED), tmp_path=tmp_path)
     summary = path.parent / "summary"
     summary.mkdir()
-    status = mutants_typescript.judge(str(path), str(summary), "3/8")
+    status = launcher.ended(
+        lambda: mutants_typescript.judge(str(path), str(summary), "3/8")
+    )
     err = capfd.readouterr().err
     assert status == 0, err
     assert (summary / "typescript.tsv").read_text() == "3/8\t2\t2\t0\t0\tshard\n"
@@ -1399,7 +1415,7 @@ def test_a_survivor_is_red_and_writes_its_counts(
 ) -> None:
     """A survivor is printed by site, and the red tail follows."""
     path = write("mutation.json", report(mutant("Survived", 3)), tmp_path=tmp_path)
-    status = mutants_typescript.judge(str(path), "")
+    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
     out, err = capfd.readouterr()
     assert status == 1
     assert (
@@ -1421,7 +1437,7 @@ def test_each_count_is_its_mutants(
         tmp_path=tmp_path,
     )
     summary = path.parent / "artifacts" / "summary"
-    status = mutants_typescript.judge(str(path), str(summary))
+    status = launcher.ended(lambda: mutants_typescript.judge(str(path), str(summary)))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == (
@@ -1437,7 +1453,7 @@ def test_a_report_that_is_no_object_is_not_judged(
     """A JSON list holds no `files` object: red, named, no counts."""
     path = write("mutation.json", [], tmp_path=tmp_path)
     summary = path.parent / "summary"
-    status = mutants_typescript.judge(str(path), str(summary))
+    status = launcher.ended(lambda: mutants_typescript.judge(str(path), str(summary)))
     err = capfd.readouterr().err
     assert status == 1
     want = [f"{LABEL}: not judged: the report has no `files` object", RED_TAIL]
@@ -1451,7 +1467,7 @@ def test_a_file_with_no_mutants_list_holds_none(
     """A file the report gives no `mutants` holds none, never a refusal."""
     value: dict[str, object] = {"files": {"src/add.ts": {}}}
     path = write("mutation.json", value, tmp_path=tmp_path)
-    status = mutants_typescript.judge(str(path), "")
+    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
     err = capfd.readouterr().err
     assert status == 1
     want = [
@@ -1468,7 +1484,7 @@ def test_a_bare_survivor_is_named_with_what_the_report_left_out(
     bare: dict[str, object] = {"status": "Survived"}
     value: dict[str, object] = {"files": {"src/add.ts": {"mutants": [bare]}}}
     path = write("mutation.json", value, tmp_path=tmp_path)
-    status = mutants_typescript.judge(str(path), "")
+    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
     out = capfd.readouterr().out
     assert status == 1
     assert out.splitlines()[0] == f"{LABEL}: survived: src/add.ts:?:?: ?: "
@@ -1479,7 +1495,7 @@ def test_an_exclusion_with_no_reason_field_is_red(
 ) -> None:
     """An Ignored mutant the report gives no reason: red, by site."""
     path = write("mutation.json", report(mutant("Ignored", 4)), tmp_path=tmp_path)
-    status = mutants_typescript.judge(str(path), "")
+    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
     err = capfd.readouterr().err
     assert status == 1
     want = [
@@ -1512,7 +1528,7 @@ def test_a_survivor_names_the_tests_that_ran(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """StrykerJS's own report: each survivor, then the tests it ran (#2638)."""
-    status = mutants_typescript.judge(str(RECORDED), "")
+    status = launcher.ended(lambda: mutants_typescript.judge(str(RECORDED), ""))
     out, err = capfd.readouterr()
     assert status == 1
     ran = "    tests ran: src/add.test.js: adds two small numbers"
@@ -1536,7 +1552,7 @@ def test_a_survivor_no_test_ran_says_none_recorded(
 ) -> None:
     """An empty `coveredBy`: one line saying so, under the survivor."""
     path = write("mutation.json", report(mutant("Survived", 3)), tmp_path=tmp_path)
-    assert mutants_typescript.judge(str(path), "") == 1
+    assert launcher.ended(lambda: mutants_typescript.judge(str(path), "")) == 1
     out = capfd.readouterr().out
     assert out.splitlines()[:2] == [
         f"{LABEL}: survived: src/add.ts:3:54: ArithmeticOperator: a - b",
@@ -1553,7 +1569,7 @@ def test_a_test_the_report_does_not_name_is_its_id(
         "testFiles": {"src/add.test.ts": {"tests": [{"id": "0", "name": "adds"}]}}
     }
     path = write("mutation.json", value, tmp_path=tmp_path)
-    assert mutants_typescript.judge(str(path), "") == 1
+    assert launcher.ended(lambda: mutants_typescript.judge(str(path), "")) == 1
     out = capfd.readouterr().out
     assert out.splitlines()[:3] == [
         f"{LABEL}: survived: src/add.ts:3:54: ArithmeticOperator: a - b",
@@ -1608,7 +1624,7 @@ def test_covering_tests_of_another_shape_refuse_the_report(
     else:
         document[field] = value
     path = write("mutation.json", document, tmp_path=tmp_path)
-    assert mutants_typescript.judge(str(path), "") == 1
+    assert launcher.ended(lambda: mutants_typescript.judge(str(path), "")) == 1
     out, err = capfd.readouterr()
     assert out == ""
     assert err == f"{LABEL}: no readable report at {path}: {message}\n"

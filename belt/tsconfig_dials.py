@@ -49,7 +49,6 @@ Usage: belt tsconfig-dials
 """
 
 import argparse
-import functools
 import json
 from typing import TYPE_CHECKING
 
@@ -204,8 +203,7 @@ def main(argv: list[str]) -> int:
     """Judge every tracked tsconfig.json against the org's level.
 
     Each config is judged whatever the last one found: its refusals are
-    written as they are found, ended as the launcher ends a command,
-    and the run goes on.
+    written as they are found, and the run goes on (#2706).
 
     Returns:
         0 when every config is at the level, or none is tracked; 1 when
@@ -232,9 +230,11 @@ def main(argv: list[str]) -> int:
         if document is None:
             below.append(cfg)
             continue
-        if launcher.ended(
-            functools.partial(check, MISE / "tsc-flags.txt", cfg, document)
-        ):
+        try:
+            check(MISE / "tsc-flags.txt", cfg, document)
+        except* findings.RefusedError as group:
+            for refusal in launcher.leaves(group):
+                refusal.write()
             below.append(cfg)
     if below:
         raise findings.RefusedError(
