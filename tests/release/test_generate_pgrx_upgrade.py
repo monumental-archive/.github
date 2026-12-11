@@ -15,8 +15,8 @@ The three cases below are distinct and were being conflated:
   true first publish   no upgrade graph - decided before any release
                        call is made
 
-FIXTURES ARE REAL. tests/release/testdata's `edtf-releases.json` and
-`stele-releases.json` are `gh api repos/<r>/releases` output,
+FIXTURES ARE REAL. `testdata/edtf-releases.json` and
+`testdata/stele-releases.json` are `gh api repos/<r>/releases` output,
 captured 2026-08-21, reduced to the fields the script reads
 (tag_name, draft, assets[].name) and pretty-printed by the belt's own
 formatter. No value is edited. A hand-written
@@ -61,19 +61,23 @@ import pytest
 from belt import decoded, launcher, pg_upgrade_path
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
-from belt.tree import MISE, RELEASE
+from belt.testing.typed_pytest import fixture
+from belt.tree import MISE, RELEASE, ROOT
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 # The stub psql's status on an SQL error under ON_ERROR_STOP, psql's
-# own.
+# own, and the psql calls one proof makes over the two rows.
 PSQL_STOPPED = 3
 # The status a row's played chown fails with.
 CHOWN_FAILED = 5
+PROOF_CALLS = 7
 
-TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+CANON = support.CANON
+BASE_IMAGES = ROOT / "docker" / "pgrx-base-images.toml"
+TESTDATA = Path(__file__).resolve().parent / "testdata"
 # The real git, which the stub git of the failed-listing row hands every
 # other call to.
 GIT = support.tool("git")
@@ -241,7 +245,7 @@ class Rig:
     capfd: pytest.CaptureFixture[str]
 
 
-@pytest.fixture
+@fixture
 def rig(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
@@ -420,7 +424,8 @@ def releases(name: str) -> list[Release]:
         release = decoded.as_object(item, f"a release in {name}")
         draft = release["draft"]
         if not isinstance(draft, bool):
-            raise decoded.UndecodableError(f"a draft flag in {name} is not a boolean")
+            msg = f"a draft flag in {name} is not a boolean"
+            raise decoded.UndecodableError(msg)
         assets = [
             decoded.as_str(decoded.as_object(a, "an asset")["name"], "an asset name")
             for a in decoded.as_array(release["assets"], "assets")
@@ -430,7 +435,7 @@ def releases(name: str) -> list[Release]:
 
 
 # Rows that drive the gh stub, which jq answers; no rows of its own.
-@pytest.fixture
+@fixture
 def _set_up_test_needs_jq() -> None:
     """Skip the row where jq is missing."""
     if not JQ:
@@ -1140,7 +1145,7 @@ def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None
     assert run.result.returncode == 0, run.result.stderr
     image = decoded.as_str(
         decoded.as_object(
-            decoded.load_toml(generate.BASE_IMAGES.read_bytes())["build"], "[build]"
+            decoded.load_toml(BASE_IMAGES.read_bytes())["build"], "[build]"
         )["18"],
         "pg18",
     )
@@ -1365,13 +1370,14 @@ def test_a_release_with_no_mapped_major_is_refused_by_name(rig: Rig) -> None:
     )
 
 
+WORKFLOW = CANON / ".github" / "workflows" / "build-pgrx-extension.yml"
 # The build's root half and its floor template, out of the workflow
 # since #1380: the tracked scripts the container runs.
-BUILD_ROOT = RELEASE / "pgrx" / "build-root.sh"
+BUILD_ROOT = CANON / "release" / "pgrx" / "build-root.sh"
 # The derivation's proof and its catalog snapshot (#2191).
-PROOF = RELEASE / "pgrx" / "upgrade-proof.sh"
-SNAPSHOT = RELEASE / "pgrx" / "upgrade-snapshot.sql"
-FLOOR_SQL = RELEASE / "pgrx" / "floor.sql.in"
+PROOF = CANON / "release" / "pgrx" / "upgrade-proof.sh"
+SNAPSHOT = CANON / "release" / "pgrx" / "upgrade-snapshot.sql"
+FLOOR_SQL = CANON / "release" / "pgrx" / "floor.sql.in"
 HEADER_PIN = '"postgresql-server-dev-${PG}=${server}"'
 SERVER_UNCHANGED = '[[ ${after} == "${server}" ]] || {'
 DPKG_STUB = """#!/usr/bin/env bash
@@ -1422,7 +1428,7 @@ def run_header_install(
     # Both sites source the canon's writer of findings (#1934), which
     # brings its writer of workflow commands (#1660), before this block;
     # the cut-out block is given it the same way.
-    writer = MISE / "findings.sh"
+    writer = CANON / "mise" / "findings.sh"
     block = f'. "{writer}"\n' + "\n".join(header_install(BUILD_ROOT.read_text()))
     with TemporaryDirectory() as d:
         tmp = Path(d)
@@ -1474,7 +1480,7 @@ def test_the_root_half_pins_the_headers_and_checks_the_server() -> None:
     # The image the remedy names reaches each container: the build
     # leg's docker run is release/pgrx/build-in-container.sh (#1660),
     # the derivation's is asserted by test_pkgroot_and_nothing_else.
-    container = RELEASE / "pgrx" / "build-in-container.sh"
+    container = CANON / "release" / "pgrx" / "build-in-container.sh"
     assert "--env BUILD_IMAGE" in container.read_text()
 
 
@@ -1650,7 +1656,7 @@ def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[st
     )
 
 
-@pytest.fixture(scope="module")
+@fixture(scope="module")
 def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
     """Start a throwaway server on a private socket, no TCP; stop it after.
 
@@ -1667,9 +1673,8 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
     """
     if PG_BIN is None:
         if ON_RUNNER:
-            raise AssertionError(
-                "the gate's runner carries no /usr/lib/postgresql/*/bin"
-            )
+            msg = "the gate's runner carries no /usr/lib/postgresql/*/bin"
+            raise AssertionError(msg)
         pytest.skip("no Postgres on this machine")
     tmp = tmp_path_factory.mktemp("pg")
     data = tmp / "data"
@@ -1879,7 +1884,7 @@ def run_proof(
             STUB_COUNT="2",
             # The writer the real run mounts and names (#1660, #1934),
             # and the name the derivation gives its findings.
-            ORG_FINDINGS_WRITER=str(MISE / "findings.sh"),
+            ORG_FINDINGS_WRITER=str(CANON / "mise" / "findings.sh"),
             MISE_TASK_NAME="generate-pgrx-upgrade",
             env=env,
         )
@@ -1946,7 +1951,7 @@ def test_different_snapshots_fail_with_the_diff(env: support.Env) -> None:
 def test_every_psql_call_stops_on_error(env: support.Env) -> None:
     """No psql in the proof can fail and exit 0."""
     _, calls = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, env=env)
-    assert len(calls) == 7, calls
+    assert len(calls) == PROOF_CALLS, calls
     for call in calls:
         assert call.startswith("-v ON_ERROR_STOP=1 "), call
 
