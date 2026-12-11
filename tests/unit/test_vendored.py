@@ -5,18 +5,17 @@ there. `belt vendored` (belt/vendored.py) is the check; every row plants
 a real git tree, because `git ls-files` is what the command reads, calls
 its `main` in this process, and asserts every line it prints as well as
 the status: a red scored on exit status alone can pass for the wrong
-reason. Two rows run lint:vendored's own file.
+reason. The two rows that run lint:vendored's own file are
+tests/repo/test_vendored.py's.
 """
 
 import hashlib
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import vendored
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -34,7 +33,7 @@ HINT = (
 )
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -126,7 +125,7 @@ class Tree:
         self.track(self.root)
 
 
-@fixture
+@pytest.fixture
 def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) -> Tree:
     """Stand each row in its own git tree.
 
@@ -490,46 +489,3 @@ def test_vendored_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "unrecognized arguments: vendor" in err, err
-
-
-TASK_ROWS = [
-    pytest.param(
-        (skill_tree(), 0, [f"{TASK}: 2 files verified against 1 manifests"], []),
-        id="pass",
-    ),
-    pytest.param(
-        (
-            skill_tree({"vendor/atlas/SKILL.md": b"# edited\n"}),
-            vendored.EXIT_RED,
-            [],
-            red(
-                f"vendor/atlas/SKILL.md does not match its sha256 in {MANIFEST} "
-                "(edited in place, or re-fetched without updating the manifest)"
-            ),
-        ),
-        id="red",
-    ),
-]
-
-
-@pytest.mark.belt_child
-@pytest.mark.parametrize("row", TASK_ROWS)
-def test_the_task_file_runs_the_lint(
-    tree: Tree,
-    env: support.Env,
-    task_run: support.TaskRunner,
-    row: tuple[dict[str, bytes | str], int, list[str], list[str]],
-) -> None:
-    """lint:vendored's own file starts the belt and keeps its status."""
-    files, status, out, err = row
-    tree.plant(files)
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tree.root,
-        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert done.returncode == status, done.stderr
-    assert (done.stdout.splitlines(), done.stderr.splitlines()) == (out, err)

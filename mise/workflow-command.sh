@@ -12,7 +12,7 @@
 #
 # A site whose message is a literal with no expansion may echo it as it
 # is; a site that expands anything goes through these functions
-# (tests/test_workflow_command_sh.py holds that law).
+# (tests/repo/test_workflow_command_sh.py holds that law).
 #
 # Each function prints one line to stdout; redirect the call (`>&2`)
 # for a site that writes to stderr. The message is every argument,

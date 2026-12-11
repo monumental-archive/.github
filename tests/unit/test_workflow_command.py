@@ -1,43 +1,34 @@
-"""The one writer of workflow commands, and the law that keeps it one (#1660).
+"""The one writer of workflow commands (#1660).
 
 Rows for `belt/workflow_command.py`: what it writes for a message that
 carries a newline, a CR or a `%`, and for each property; and the row
 #1660 names, a helper that quoted outside text into a refusal printing
-it as ONE line.
-
-The law: read from each file's syntax tree, no Python file in the canon
-other than the module holds a string that begins any workflow command:
-`::`, a command name, then `::` or a space (a plain literal, or the
-literal head of an f-string). No list of names: the next one is
-refused too. Test and property files are exempt: they hold the commands
-they expect to read. The files are the tree's tracked ones, listed
-through support.tracked (#1618).
+it as ONE line; and the law's reader, `command_strings`, on each shape
+it must find. The law, which keeps it the one writer, reads the
+canon's tree, and is tests/repo/test_workflow_command.py's.
 """
 
 import ast
 import io
 import re
 import sys
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from belt import launcher, workflow_command
 from belt.release import pgrx_images
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
-CANON = support.CANON
+    from tests import support
+
+
 # Any workflow command: `::` and a command name, then `::` or the space
 # before properties. A name not yet used is refused without a list.
 COMMAND = re.compile(r"::[A-Za-z][A-Za-z0-9_-]*(::| )")
-MODULE = Path("belt/workflow_command.py")
-# Directories the walk never enters: tool state, vendored trees, caches.
-SKIP = {"vendor", "testdata"}
 
 
 class Annotation(Protocol):
@@ -88,38 +79,6 @@ def command_strings(source: str) -> list[int]:
             ):
                 lines.add(node.lineno)
     return sorted(lines)
-
-
-def python_files(root: Path) -> list[Path]:
-    """List the canon's tracked Python files a helper may live in.
-
-    Returns:
-        Every tracked `.py`, as a path relative to the root, less test
-        and property files and vendored or test-data trees.
-
-    """
-    return [
-        Path(name)
-        for name in support.tracked(root, "*.py")
-        if not Path(name).name.startswith(("test_", "prop_"))
-        and not SKIP.intersection(Path(name).parts)
-    ]
-
-
-def findings(root: Path) -> list[str]:
-    """Hold every Python file below `root` to the law.
-
-    Returns:
-        `file:line` for each workflow command written outside the module.
-
-    """
-    out: list[str] = []
-    for rel in python_files(root):
-        if rel == MODULE:
-            continue
-        source = support.source(root / rel)
-        out += [f"{rel}:{line}" for line in command_strings(source)]
-    return out
 
 
 # What the writer prints, one line each time.
@@ -204,7 +163,7 @@ def test_the_stream_is_the_callers(
 ) -> None:
     """stream= takes the line, and stdout gets nothing."""
     err = io.StringIO()
-    writers: dict[str, Callable[[], None]] = {
+    writers = {
         "error": lambda: workflow_command.error("x", stream=err),
         "warning": lambda: workflow_command.warning("x", stream=err),
         "notice": lambda: workflow_command.notice("x", stream=err),
@@ -226,43 +185,38 @@ def test_each_line_is_flushed(flushed: Callable[[], support.Flushed]) -> None:
 
 # #1660's helper row: pgrx_images quotes the major it was given.
 def test_the_refusal_is_one_line(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A major carrying a newline refuses on one line, the text escaped.
 
     On main this printed two lines, the second `::error::b`.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        monkeypatch.setenv("MISE_TASK_NAME", "")
-        monkeypatch.setenv("ORG_FINDINGS", "")
-        monkeypatch.setattr(sys, "argv", ["pgrx_images.py"])
-        code = launcher.ended(
-            lambda: pgrx_images.main([
-                "stage",
-                "--version",
-                "1",
-                "--crate-dir",
-                "c",
-                "--pg",
-                "a\n::error::b",
-                "--tarballs",
-                tmp,
-            ])
-        )
-        err = capfd.readouterr().err
+    monkeypatch.setenv("MISE_TASK_NAME", "")
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    monkeypatch.setattr(sys, "argv", ["pgrx_images.py"])
+    code = launcher.ended(
+        lambda: pgrx_images.main([
+            "stage",
+            "--version",
+            "1",
+            "--crate-dir",
+            "c",
+            "--pg",
+            "a\n::error::b",
+            "--tarballs",
+            str(tmp_path),
+        ])
+    )
     assert code == 1
-    assert err == (
-        f"::error::pgrx_images.py: missing {tmp}/c-1-pga%0A::error::b-linux-amd64"
-        ".tar.gz — the extension build did not produce this cell\n"
+    assert capfd.readouterr().err == (
+        f"::error::pgrx_images.py: missing {tmp_path}/c-1-pga%0A::error::b"
+        "-linux-amd64.tar.gz — the extension build did not produce this cell\n"
     )
 
 
-# No Python file but the module writes a workflow command.
-def test_only_the_module_writes_one() -> None:
-    """Every finding is a file and line to route through the module."""
-    assert findings(CANON) == list[str]()
-
-
+# The law's reader finds a command however it is written.
 def test_the_law_sees_each_shape() -> None:
     """A literal, an f-string head and a concatenation are each found."""
     source = (
@@ -272,7 +226,7 @@ def test_the_law_sees_each_shape() -> None:
         'n = "a ::error:: in the middle"\n'
         'o = f"{z}::error::"\n'
     )
-    assert command_strings(source) == list[int]([1, 2, 3])
+    assert command_strings(source) == [1, 2, 3]
 
 
 def test_any_command_name_is_refused_by_line() -> None:
@@ -284,7 +238,7 @@ def test_any_command_name_is_refused_by_line() -> None:
         'print(f"::set-output name=x::{v}")\n'
         'say("::endgroup::")\n'
     )
-    assert command_strings(source) == list[int]([1, 2, 3, 4, 5])
+    assert command_strings(source) == [1, 2, 3, 4, 5]
 
 
 def test_double_colons_mid_text_are_allowed() -> None:
@@ -296,4 +250,4 @@ def test_double_colons_mid_text_are_allowed() -> None:
         'd = "::9digit::x"\n'
         'e = f"{x}::group::"\n'
     )
-    assert command_strings(source) == list[int]()
+    assert command_strings(source) == []

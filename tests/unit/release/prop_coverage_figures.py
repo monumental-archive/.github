@@ -21,11 +21,11 @@ the ordinary suite (`mise run test`) never imports this file.
 import re
 from typing import TYPE_CHECKING
 
+from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt.release import coverage_figures as figures
-from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -107,7 +107,7 @@ def test_the_choice(entries: Sequence[object]) -> None:
     ids = [ident for ident, _, head in read if head == SHA]
     try:
         choice = figures.choose({"artifacts": list(entries)}, SHA)
-    except figures.RefusedError:
+    except findings.RefusedError:
         assert broken or not ids, "an eligible artifact was refused"
         return
     assert not broken, "an asked-for entry whose ids do not decode was read"
@@ -129,7 +129,7 @@ def test_any_listing_and_run(doc: object) -> None:
     for decide in (figures.choose, figures.judge):
         try:
             got = decide(doc, SHA)
-        except figures.RefusedError as refused:
+        except findings.RefusedError as refused:
             said = str(refused)
         else:
             del got
@@ -147,7 +147,7 @@ def test_any_bytes(data: bytes) -> None:
     ):
         try:
             decide()
-        except figures.RefusedError as refused:
+        except findings.RefusedError as refused:
             why = str(refused)
         else:
             continue
@@ -159,7 +159,7 @@ def test_any_figures_text(text: str) -> None:
     """Any text as the figures file: leg lines, or a refusal."""
     try:
         got = figures.figures(text)
-    except figures.RefusedError:
+    except findings.RefusedError:
         return
     for line in got.splitlines():
         assert re.search(figures.LEG, line)

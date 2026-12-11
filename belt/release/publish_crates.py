@@ -115,7 +115,7 @@ def http(url: str, headers: Mapping[str, str], data: bytes | None = None) -> Res
         The status and body, or a None status when the host never answered.
 
     Raises:
-        RefusalError: what answered is not an HTTP response.
+        findings.RefusedError: what answered is not an HTTP response.
 
     """
     try:
@@ -128,7 +128,7 @@ def http(url: str, headers: Mapping[str, str], data: bytes | None = None) -> Res
         ):
             return Response(resp.status, resp.read())
     except typed_std.NotAResponseError as e:
-        raise RefusalError(str(e)) from None
+        raise findings.RefusedError(str(e), annotate=True) from None
     except urllib.error.HTTPError as e:
         # The error is the response: read it, then close it.
         with e:
@@ -150,10 +150,6 @@ class Fetch(Protocol):
 def say(line: object) -> None:
     """Print one job-log line at once, in order with cargo's own."""
     print(line, flush=True)
-
-
-class RefusalError(Exception):
-    """A stop with a message for the job log; the run exits 1."""
 
 
 def index_records(body: bytes) -> list[dict[str, object]] | None:
@@ -188,21 +184,22 @@ def answer_field(body: bytes, key: str, where: str) -> str:
         The field's value.
 
     Raises:
-        RefusalError: the answer is not JSON, not an object, or its field
+        findings.RefusedError: the answer is not JSON, not an object, or its field
             is not a string; naming `where`.
 
     """
     try:
         doc = decoded.load_json(body)
     except decoded.UndecodableError as err:
-        msg = f"{where} is not JSON: {err}"
-        raise RefusalError(msg) from err
+        raise findings.RefusedError(
+            f"{where} is not JSON: {err}", annotate=True
+        ) from err
     try:
         return decoded.as_str(
             decoded.as_object(doc, where).get(key), f"{where}'s {key}"
         )
     except decoded.UndecodableError as err:
-        raise RefusalError(str(err)) from err
+        raise findings.RefusedError(str(err), annotate=True) from err
 
 
 def published_checksum(
@@ -214,7 +211,7 @@ def published_checksum(
         The index's checksum for that version, or None when it is not published.
 
     Raises:
-        RefusalError: when the index answered anything but 200 or 404,
+        findings.RefusedError: when the index answered anything but 200 or 404,
             or a 200 that is not one JSON record per line with a cksum.
 
     """
@@ -223,11 +220,11 @@ def published_checksum(
     if answer.status == HTTP_NOT_FOUND:
         return None
     if answer.status != HTTP_OK:
-        msg = (
+        raise findings.RefusedError(
             f"the crates.io index answered {answer.said} for {name} ({url});"
-            ' an unread index is not "not published"'
+            ' an unread index is not "not published"',
+            annotate=True,
         )
-        raise RefusalError(msg)
     records = index_records(answer.body)
     if records is not None:
         for record in records:
@@ -238,11 +235,11 @@ def published_checksum(
                 break
         else:
             return None
-    msg = (
+    raise findings.RefusedError(
         f"the crates.io index for {name} ({url}) is not one JSON"
-        ' record per line with a cksum; an unread index is not "not published"'
+        ' record per line with a cksum; an unread index is not "not published"',
+        annotate=True,
     )
-    raise RefusalError(msg)
 
 
 def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
@@ -252,7 +249,7 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
         The short-lived crates.io token.
 
     Raises:
-        RefusalError: when either request is answered with anything but 200,
+        findings.RefusedError: when either request is answered with anything but 200,
             or with anything but a JSON object holding its token string.
 
     """
@@ -261,8 +258,9 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
         {"Authorization": "bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
     )
     if oidc.status != HTTP_OK:
-        msg = f"the runner's OIDC token endpoint answered {oidc.said}"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            f"the runner's OIDC token endpoint answered {oidc.said}", annotate=True
+        )
     jwt = answer_field(oidc.body, "value", "the runner's OIDC token answer")
     payload: dict[str, str] = {"jwt": jwt}
     exchanged = fetch(
@@ -271,11 +269,11 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
         json.dumps(payload).encode(),
     )
     if exchanged.status != HTTP_OK:
-        msg = (
+        raise findings.RefusedError(
             f"the crates.io token exchange answered {exchanged.said}"
-            " — if 403, check the User-Agent before the publisher config (#907)"
+            " — if 403, check the User-Agent before the publisher config (#907)",
+            annotate=True,
         )
-        raise RefusalError(msg)
     return answer_field(
         exchanged.body, "token", "the crates.io token exchange's answer"
     )
@@ -290,7 +288,7 @@ def workspace() -> tuple[Path, list[tuple[str, str]]]:
     A read that fails ends the step at the launcher (#2444).
 
     Raises:
-        RefusalError: cargo metadata is not its shape, naming the field.
+        findings.RefusedError: cargo metadata is not its shape, naming the field.
 
     """
     # cargo is the caller's pinned toolchain, resolved on PATH.
@@ -301,7 +299,7 @@ def workspace() -> tuple[Path, list[tuple[str, str]]]:
         )
         return Path(target), crates_io_members.members(metadata)
     except decoded.UndecodableError as err:
-        raise RefusalError(str(err)) from err
+        raise findings.RefusedError(str(err), annotate=True) from err
 
 
 def run(fetch: Fetch) -> int:
@@ -309,11 +307,15 @@ def run(fetch: Fetch) -> int:
 
     Every command runs in the job's own environment and working
     directory. An unread workspace, index or exchange raises from the
-    helpers above; a checksum mismatch is printed per crate, and a failed
-    `cargo package` named, and either exits non-zero.
+    helpers above, each an annotated `findings.RefusedError` for the
+    launcher to write.
 
     Returns:
         The exit code: cargo publish's own, or 0 when nothing was left.
+
+    Raises:
+        findings.RefusedError: `cargo package` failed, at its status.
+        ExceptionGroup: a refusal per crate whose checksum differs.
 
     """
     target_dir, shipping = workspace()
@@ -329,8 +331,10 @@ def run(fetch: Fetch) -> int:
         package = ["cargo", "package", "--locked", "--no-verify", *named]
         packed = subprocess.run(package).returncode
         if packed != 0:
-            findings.finding("", f"{' '.join(package)} exited {packed}", annotate=True)
-            return packed
+            raise findings.RefusedError(
+                f"{' '.join(package)} exited {packed}", status=packed, annotate=True
+            )
+        differs: list[findings.RefusedError] = []
         for name, version, cksum in held:
             crate = target_dir / "package" / f"{name}-{version}.crate"
             local = hashlib.sha256(crate.read_bytes()).hexdigest()
@@ -338,14 +342,15 @@ def run(fetch: Fetch) -> int:
                 say(f"{name}: already on crates.io at {version}, skipped")
                 skipped.append(name)
             else:
-                findings.finding(
-                    "",
-                    f"{name} {version} is on crates.io with checksum"
-                    f" {cksum}, but this tree packages {local}",
-                    annotate=True,
+                differs.append(
+                    findings.RefusedError(
+                        f"{name} {version} is on crates.io with checksum"
+                        f" {cksum}, but this tree packages {local}",
+                        annotate=True,
+                    )
                 )
-        if len(skipped) < len(held):
-            return 1
+        if differs:
+            raise ExceptionGroup("the crates already published differ", differs)
 
     if len(held) == len(shipping):
         say(
@@ -374,8 +379,4 @@ def main(argv: list[str]) -> int:
         prog="belt publish-crates",
         description="Run against the job's environment and working directory",
     ).parse_args(argv)
-    try:
-        return run(http)
-    except RefusalError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
+    return run(http)

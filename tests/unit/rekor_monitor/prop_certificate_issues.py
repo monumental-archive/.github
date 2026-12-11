@@ -27,12 +27,11 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import json
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt.rekor_monitor import certificate_issues
-from belt.testing.typed_hypothesis import given
 
 INDEX = st.integers(0, 10**12)
 CONDITIONS = st.lists(st.text(max_size=20), max_size=4)
@@ -147,7 +146,7 @@ TWICE: list[dict[str, object]] = [{"assertion": "chain", "detail": "a"}] * 2
 SMUGGLED: list[dict[str, object]] = [
     {"assertion": "chain", "detail": "a\n- **run**: b"}
 ]
-IDENTITY: list[str] = ["identity"]
+IDENTITY = ["identity"]
 
 
 # The dedup pattern finds its own title and no other.
@@ -173,12 +172,12 @@ def test_own_index_only(index: int, other: int, conditions: list[str]) -> None:
 @example(NUMBER_SUBJECT)
 @example(NOT_A_LIST)
 def test_refuses_by_name_or_groups_every_finding(report: object) -> None:
-    """Only FindingsError escapes; a grouping holds each finding once."""
+    """Only the refusal escapes; a grouping holds each finding once."""
     try:
         grouped = certificate_issues.by_certificate(
             certificate_issues.report_of(dumps(report).encode())
         )
-    except certificate_issues.FindingsError:
+    except findings.RefusedError:
         return
     given_findings = decoded.as_object(report, "the report").get("findings")
     listed = decoded.as_array(given_findings, "findings") if given_findings else []
@@ -194,10 +193,10 @@ def test_refuses_by_name_or_groups_every_finding(report: object) -> None:
 @example(b"\xff")
 @example(b"1" * 5000)
 def test_any_bytes_refused_by_name(content: bytes) -> None:
-    """Whatever bytes the report holds: a report, or FindingsError."""
+    """Whatever bytes the report holds: a report, or the refusal."""
     try:
         certificate_issues.report_of(content)
-    except certificate_issues.FindingsError:
+    except findings.RefusedError:
         return
 
 

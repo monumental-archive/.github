@@ -11,7 +11,7 @@ The properties of `test_registry.py`'s fixed rows (#1556):
 - V: `read_arch_digests` answers in the order it is asked, whichever
   order the per-architecture files were written in.
 - R: on any text, `parse_images` and `facts_pairs` answer or refuse by
-  name (`RefusedError`); on any bytes, so does `index_bytes`. None of
+  name (`findings.RefusedError`); on any bytes, so does `index_bytes`. None of
   them dies with anything else — including on JSON nested deeper than
   the parser recurses, the shape an untrusted input can take.
 
@@ -25,11 +25,11 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt.release import registry
-from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random
@@ -112,7 +112,7 @@ def refused_or(call: Callable[[], object]) -> object:
     """
     try:
         return call()
-    except registry.RefusedError:
+    except findings.RefusedError:
         return None
 
 
@@ -126,8 +126,7 @@ def test_parse_images_reads_back(
         {**x, "image": i, "tag": t, "digest": d} for i, t, d, x in entries
     ]
     raw = json.dumps(docs, separators=(",", ":"), ensure_ascii=False)
-    want: list[tuple[str, str, str]] = [(i, t, d) for i, t, d, _ in entries]
-    assert registry.parse_images(raw) == want
+    assert registry.parse_images(raw) == [(i, t, d) for i, t, d, _ in entries]
 
 
 # T: the manifest bytes are the dry run's, less its newline.
@@ -161,8 +160,7 @@ def test_asked_order(digests: dict[str, str], shuffle: random.Random) -> None:
         for arch in written:
             (Path(tmp) / arch).write_text(digests[arch] + "\n")
         got = registry.read_arch_digests(Path(tmp), asked)
-    want: list[str] = [digests[a] for a in asked]
-    assert got == want
+    assert got == [digests[a] for a in asked]
 
 
 # R: the readers answer, or refuse by name, on anything.
