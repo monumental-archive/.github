@@ -1,14 +1,17 @@
 """Table tests for break:check, belt/break_check.py (#1906).
 
-Each row runs the command in this process, in a planted real git
-repository: a base commit, the pull request's commit on a branch, and
-the merge commit the gate checks out, whose first parent is the base.
-Each commit tracks a `metadata.json`, and the stub `cargo` answers
-`metadata` with the one in its working directory —
-so the base's answer is whatever `git archive HEAD^1` really wrote, and
-the head's is the checkout's. `cargo-semver-checks` is a stub that logs
-its arguments and `CARGO_TARGET_DIR`, and exits with the status the row
-plants for the crate. Each red row asserts its message.
+Each row runs the command in this process, ended as the launcher ends it
+(#2706), in a planted real git repository: a base commit, the pull
+request's commit on a branch, and the merge commit the gate checks out,
+whose first parent is the base. Each commit tracks a `metadata.json`,
+and the stub `cargo` answers `metadata` with the one in its working
+directory — so the base's answer is whatever `git archive HEAD^1` really
+wrote, and the head's is the checkout's. `cargo-semver-checks` is a stub
+that logs its arguments and `CARGO_TARGET_DIR`, and exits with the
+status the row plants for the crate. Each red row asserts its message.
+The skip when no Cargo.toml is tracked, which the task file decided
+before, is the command's. The gate step that runs the task is held where
+the workflow is read, tests/repo/test_break_check.py.
 
 The declaration's reading (`break_check.declared`) is held to the
 reader: a class runs the belt's pinned stele over scratch commits and
@@ -26,15 +29,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import break_check, decoded, findings, workflow_yaml
-from belt.testing.typed_pytest import fixture
+from belt import break_check, decoded, findings, launcher
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-BELT = support.MISE
-CI = BELT.parent / ".github" / "workflows" / "ci.yml"
 STELE = support.optional_tool("stele")
 LABEL = "break:check"
 DECLARED = f"{LABEL}: declared breaking, nothing to hold\n"
@@ -137,15 +137,13 @@ class Planted:
         self,
         tmp_path: Path,
         *,
-        belt: support.Belt,
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
     ) -> None:
-        """Plant an empty repository, the stubs and a belt."""
+        """Plant an empty repository and the stubs."""
         self.monkeypatch = monkeypatch
         self.capfd = capfd
-        self.plant_belt = belt
         self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -167,7 +165,6 @@ class Planted:
         self.home.mkdir()
         self.env = self.make_env(self.home) | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "ORG_BELT_DIR": str(self.plant_belt(self.tmp / "belt")),
             "PLANT_LOG": str(self.log),
             "PLANT_EXITS": str(self.exits),
             "MISE_TASK_NAME": LABEL,
@@ -225,16 +222,10 @@ class Planted:
         """Plant the stub's exit status for one crate."""
         (self.exits / crate).write_text(str(status))
 
-    def run_check(
-        self, title: str | None = "feat: x", body: str | None = ""
-    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        """Run the command in the planted tree, as the task does.
+    def enter(self, title: str | None = "feat: x", body: str | None = "") -> None:
+        """Stand in the planted tree, the pull request in the environment.
 
         A None title or body leaves its variable unset.
-
-        Returns:
-            Its status and output, and the stubs' call log.
-
         """
         env = dict(self.env)
         if title is not None:
@@ -247,16 +238,28 @@ class Planted:
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
         self.capfd.readouterr()
-        status = break_check.main([])
+
+    def run_check(
+        self, title: str | None = "feat: x", body: str | None = ""
+    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        """Run the command in the planted tree, as the task does.
+
+        A None title or body leaves its variable unset.
+
+        Returns:
+            Its status and output, and the stubs' call log.
+
+        """
+        self.enter(title, body)
+        status = launcher.ended(lambda: break_check.main([]))
         out, err = self.capfd.readouterr()
         done = subprocess.CompletedProcess([], status, out, err)
         return done, self.log.read_text().splitlines()
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
-    belt: support.Belt,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -267,12 +270,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt=belt, env=env, monkeypatch=monkeypatch, capfd=capfd)
-
-
-def assert_lines(actual: list[str], expected: list[str]) -> None:
-    """Assert two lists of lines are equal, typed for the checker."""
-    assert actual == expected
+    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def measurements(log: list[str]) -> list[str]:
@@ -294,13 +292,12 @@ class TheDeclaration(Planted):
         self.red("core", 100)
         done, log = self.run_check(title, body)
         assert (done.returncode, done.stdout) == (0, DECLARED), done.stderr
-        assert_lines(log, [])
+        assert log == []
 
 
-@fixture
+@pytest.fixture
 def the_declaration(
     tmp_path: Path,
-    belt: support.Belt,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -311,9 +308,7 @@ def the_declaration(
         The row's TheDeclaration.
 
     """
-    return TheDeclaration(
-        tmp_path, belt=belt, env=env, monkeypatch=monkeypatch, capfd=capfd
-    )
+    return TheDeclaration(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def test_an_undeclared_break_is_red(the_declaration: TheDeclaration) -> None:
@@ -322,14 +317,11 @@ def test_an_undeclared_break_is_red(the_declaration: TheDeclaration) -> None:
     the_declaration.red("core", 100)
     done, log = the_declaration.run_check("feat: x")
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            f"{LABEL}: core: cargo-semver-checks measured a break (above)",
-            REMEDY,
-        ],
-    )
-    assert_lines(measurements(log), [measured("core")])
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: core: cargo-semver-checks measured a break (above)",
+        REMEDY,
+    ]
+    assert measurements(log) == [measured("core")]
 
 
 def test_bang_in_the_title(the_declaration: TheDeclaration) -> None:
@@ -352,13 +344,18 @@ def test_a_footer_in_the_body(the_declaration: TheDeclaration) -> None:
 def test_unset_title_is_red_by_name(the_declaration: TheDeclaration) -> None:
     """No PR_TITLE: nothing to hold the change to."""
     the_declaration.crates([package("core")], [package("core")])
+    the_declaration.enter(None)
+    with pytest.raises(findings.RefusedError) as raised:
+        break_check.main([])
+    assert (raised.value.subject, raised.value.status) == ("", 1)
+    assert str(raised.value) == break_check.UNSET
     done, log = the_declaration.run_check(None)
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
         f"{LABEL}: PR_TITLE is unset — the gate step sets it from the pull"
         " request, and without it there is no declaration to hold\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_no_break_is_green(planted: Planted) -> None:
@@ -370,7 +367,7 @@ def test_no_break_is_green(planted: Planted) -> None:
         done.stdout
         == f"{LABEL}: measuring core against HEAD^1\n{LABEL}: core: no break\n"
     )
-    assert_lines(measurements(log), [measured("core")])
+    assert measurements(log) == [measured("core")]
 
 
 def test_any_other_exit_could_not_be_measured(planted: Planted) -> None:
@@ -379,13 +376,10 @@ def test_any_other_exit_could_not_be_measured(planted: Planted) -> None:
     planted.red("core", 1)
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            f"{LABEL}: core: could not be measured (cargo-semver-checks exited 1)",
-            UNMEASURED,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: core: could not be measured (cargo-semver-checks exited 1)",
+        UNMEASURED,
+    ]
 
 
 def test_the_call_and_its_target_directory(planted: Planted) -> None:
@@ -405,7 +399,7 @@ def test_every_crate_is_measured_before_the_verdict(planted: Planted) -> None:
     planted.red("a", 100)
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(measurements(log), [measured("a"), measured("b")])
+    assert measurements(log) == [measured("a"), measured("b")]
     assert f"{LABEL}: b: no break" in done.stdout
 
 
@@ -414,16 +408,13 @@ def test_a_removed_crate_is_a_break(planted: Planted) -> None:
     planted.crates([package("core"), package("gone")], [package("core")])
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            (
-                f"{LABEL}: gone: judged in the base and not in the head —"
-                " crate removed or renamed"
-            ),
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: gone: judged in the base and not in the head —"
+            " crate removed or renamed"
+        ),
+        REMEDY,
+    ]
 
 
 def test_a_new_crate_is_named(planted: Planted) -> None:
@@ -432,7 +423,7 @@ def test_a_new_crate_is_named(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"{LABEL}: fresh: new, nothing to break" in done.stdout
-    assert_lines(measurements(log), [measured("core")])
+    assert measurements(log) == [measured("core")]
 
 
 def test_unjudged_crates_are_not_measured(planted: Planted) -> None:
@@ -445,16 +436,13 @@ def test_unjudged_crates_are_not_measured(planted: Planted) -> None:
     planted.crates(both, both)
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert_lines(
-        done.stdout.splitlines(),
-        [
-            f"{LABEL}: measuring core against HEAD^1",
-            f"{LABEL}: core: no break",
-            f"{LABEL}: private: publish = false, not judged",
-            f"{LABEL}: cli: no library target, not judged",
-        ],
-    )
-    assert_lines(measurements(log), [measured("core")])
+    assert done.stdout.splitlines() == [
+        f"{LABEL}: measuring core against HEAD^1",
+        f"{LABEL}: core: no break",
+        f"{LABEL}: private: publish = false, not judged",
+        f"{LABEL}: cli: no library target, not judged",
+    ]
+    assert measurements(log) == [measured("core")]
 
 
 def test_a_base_without_rust(planted: Planted) -> None:
@@ -469,7 +457,7 @@ def test_a_base_without_rust(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"{LABEL}: core: new, nothing to break\n"
-    assert_lines(measurements(log), [])
+    assert measurements(log) == []
 
 
 def test_a_removed_major_is_a_break(planted: Planted) -> None:
@@ -480,11 +468,8 @@ def test_a_removed_major_is_a_break(planted: Planted) -> None:
     )
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [f"{LABEL}: ext: feature pg14 removed", REMEDY],
-    )
-    assert_lines(measurements(log), [measured("core")])
+    assert done.stderr.splitlines() == [f"{LABEL}: ext: feature pg14 removed", REMEDY]
+    assert measurements(log) == [measured("core")]
 
 
 def test_kept_features_are_green(planted: Planted) -> None:
@@ -493,7 +478,7 @@ def test_kept_features_are_green(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"{LABEL}: ext: every feature of the base kept\n"
-    assert_lines(measurements(log), [])
+    assert measurements(log) == []
 
 
 def test_a_snapshot_that_loses_a_line(planted: Planted) -> None:
@@ -506,10 +491,10 @@ def test_a_snapshot_that_loses_a_line(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [f"{LABEL}: ext/schema.snapshot.sql: lost CREATE FUNCTION b();", REMEDY],
-    )
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: ext/schema.snapshot.sql: lost CREATE FUNCTION b();",
+        REMEDY,
+    ]
 
 
 def test_a_snapshot_that_gains_a_line(planted: Planted) -> None:
@@ -535,16 +520,10 @@ def test_a_snapshot_no_longer_tracked(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            (
-                f"{LABEL}: ext/schema.snapshot.sql: tracked in the base and"
-                " not in the head"
-            ),
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        (f"{LABEL}: ext/schema.snapshot.sql: tracked in the base and not in the head"),
+        REMEDY,
+    ]
 
 
 def test_one_parent_is_red_by_name(planted: Planted) -> None:
@@ -558,32 +537,23 @@ def test_one_parent_is_red_by_name(planted: Planted) -> None:
         " request's merge commit, whose first parent is the base it is"
         " measured against\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
-@pytest.mark.belt_child
-def test_no_cargo_toml_is_skipped_by_the_task(
-    env: support.Env, task_run: support.TaskRunner, tmp_path: Path
-) -> None:
-    """No tracked Cargo.toml: the task's skip line, green, and no command.
+def test_no_cargo_toml_is_the_task_s_skip(planted: Planted) -> None:
+    """No tracked Cargo.toml: the task's skip line, green, before the title.
 
-    The selection is the belt's (`belt selections`, #2295), so the belt
-    starts; the command it guards never does.
+    The selection is the belt's (`cargo-manifests`, #2295); a vendored
+    Cargo.toml is not the repository's.
     """
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
-    as_mise = task_run(LABEL)
-    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env() | overrides | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout) == (
+    planted.commit({"vendor/up/Cargo.toml": "[package]\n"}, "chore: vendor")
+    done, log = planted.run_check(None)
+    assert (done.returncode, done.stdout, done.stderr) == (
         0,
         f"{LABEL}: no Cargo.toml tracked, skipped\n",
+        "",
     )
+    assert log == []
 
 
 def test_nothing_to_hold_is_said(planted: Planted) -> None:
@@ -592,7 +562,7 @@ def test_nothing_to_hold_is_said(planted: Planted) -> None:
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"{LABEL}: no crate or schema snapshot to hold\n"
-    assert_lines(measurements(log), [])
+    assert measurements(log) == []
 
 
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
@@ -607,7 +577,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     assert done.stderr == (
         f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
@@ -618,6 +588,14 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
     planted.env["PATH"] = (
         f"{planted.tmp / 'bin'}{os.pathsep}{Path(support.tool('git')).parent}"
     )
+    planted.enter()
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            findings.RefusedError, match=r"^HEAD has 1 parent\(s\), not 2"
+        ),
+        pytest.RaisesExc(findings.RefusedError, match=r"^Cargo\.toml present but"),
+    ):
+        break_check.main([])
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
@@ -626,7 +604,7 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
         " measured against\n"
         f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
     )
-    assert_lines(log, [])
+    assert log == []
 
 
 def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
@@ -634,14 +612,15 @@ def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
     planted.crates([package("core")], [package("core")])
     planted.git("rm", "-q", "metadata.json")
     planted.git("commit", "-q", "--amend", "--no-edit")
+    planted.enter()
     with pytest.raises(findings.RefusedError) as failed:
-        planted.run_check()
+        break_check.main([])
     assert (str(failed.value), failed.value.status) == (
         f"{support.METADATA} exited 1",
         1,
     )
     assert not planted.capfd.readouterr().out
-    assert_lines(measurements(planted.log.read_text().splitlines()), [])
+    assert measurements(planted.log.read_text().splitlines()) == []
 
 
 def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
@@ -649,14 +628,15 @@ def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
     planted.merge(
         {"Cargo.toml": "[workspace]\n"}, {"metadata.json": metadata(package("core"))}
     )
+    planted.enter()
     with pytest.raises(findings.RefusedError) as failed:
-        planted.run_check()
+        break_check.main([])
     assert (str(failed.value), failed.value.status) == (
         f"{support.METADATA} exited 1",
         1,
     )
     assert not planted.capfd.readouterr().out
-    assert_lines(measurements(planted.log.read_text().splitlines()), [])
+    assert measurements(planted.log.read_text().splitlines()) == []
 
 
 def test_an_unset_body_declares_nothing(planted: Planted) -> None:
@@ -677,7 +657,7 @@ def test_a_removed_unpublished_crate_is_no_break(planted: Planted) -> None:
     assert done.stdout == (
         f"{LABEL}: measuring core against HEAD^1\n{LABEL}: core: no break\n"
     )
-    assert_lines(measurements(log), [measured("core")])
+    assert measurements(log) == [measured("core")]
 
 
 def test_every_break_is_kept(planted: Planted) -> None:
@@ -690,18 +670,15 @@ def test_every_break_is_kept(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            (
-                f"{LABEL}: gone: judged in the base and not in the head —"
-                " crate removed or renamed"
-            ),
-            f"{LABEL}: ext: feature pg14 removed",
-            f"{LABEL}: schema.snapshot.sql: lost CREATE FUNCTION b();",
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: gone: judged in the base and not in the head —"
+            " crate removed or renamed"
+        ),
+        f"{LABEL}: ext: feature pg14 removed",
+        f"{LABEL}: schema.snapshot.sql: lost CREATE FUNCTION b();",
+        REMEDY,
+    ]
 
 
 def test_every_snapshot_is_held(planted: Planted) -> None:
@@ -717,14 +694,11 @@ def test_every_snapshot_is_held(planted: Planted) -> None:
     )
     done, _ = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert_lines(
-        done.stderr.splitlines(),
-        [
-            f"{LABEL}: a/schema.snapshot.sql: tracked in the base and not in the head",
-            f"{LABEL}: b/schema.snapshot.sql: lost CREATE FUNCTION b();",
-            REMEDY,
-        ],
-    )
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: a/schema.snapshot.sql: tracked in the base and not in the head",
+        f"{LABEL}: b/schema.snapshot.sql: lost CREATE FUNCTION b();",
+        REMEDY,
+    ]
 
 
 def test_a_git_that_fails_ends_the_run(
@@ -754,17 +728,14 @@ def test_help_says_what_it_holds(
         break_check.main(["--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    assert_lines(
-        out.splitlines(),
-        [
-            "usage: belt break-check [-h]",
-            "",
-            "Hold a pull request's title to what the change breaks",
-            "",
-            "options:",
-            "  -h, --help  show this help message and exit",
-        ],
-    )
+    assert out.splitlines() == [
+        "usage: belt break-check [-h]",
+        "",
+        "Hold a pull request's title to what the change breaks",
+        "",
+        "options:",
+        "  -h, --help  show this help message and exit",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -863,28 +834,6 @@ def test_a_malformed_document_is_named(document: object, message: str) -> None:
     assert str(refused.value) == message
 
 
-# ci.yml runs the task on every pull request, in the test leg.
-def test_the_step() -> None:
-    """In the gate job, before "Run the gate", with no author condition."""
-    gate = workflow_yaml.steps(workflow_yaml.jobs(workflow_yaml.document(CI))["gate"])
-    names = [step.get("name") for step in gate]
-    at = names.index("The title declares what the change breaks")
-    step = gate[at]
-    assert at < names.index("Run the gate")
-    restore = names.index("Restore the cargo caches (unsigned gate only)")
-    assert restore < at
-    assert step.get("if") == (
-        "${{ matrix.leg == 'test' && matrix.shard == 1"
-        " && github.event_name == 'pull_request' }}"
-    )
-    assert step.get("run") == "mise run break:check"
-    env: dict[str, object] = {
-        "PR_TITLE": "${{ github.event.pull_request.title }}",
-        "PR_BODY": "${{ github.event.pull_request.body }}",
-    }
-    assert step.get("env") == env
-
-
 # The declarations held to the reader: a title and body, and whether
 # the pull request declares a break.
 DECLARATIONS: dict[str, tuple[str, str, bool]] = {
@@ -970,7 +919,7 @@ class TheReaderAgrees:
         return "### Breaking\n" in done.stdout
 
 
-@fixture
+@pytest.fixture
 def the_reader_agrees(tmp_path: Path, env: support.Env) -> TheReaderAgrees:
     """Give each row its own TheReaderAgrees.
 

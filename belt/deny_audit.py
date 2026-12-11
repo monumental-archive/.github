@@ -137,13 +137,11 @@ def main(argv: list[str]) -> int:
         missing.append(findings.RefusedError(NO_CARGO))
     if shutil.which("stele") is None:
         missing.append(findings.RefusedError("stele missing from the belt"))
-    roots = None if cargo is None else rust_workspaces.resolved()
-    if roots == []:
+    roots = [] if cargo is None else rust_workspaces.resolved()
+    if cargo is not None and not roots:
         missing.append(findings.RefusedError(NO_MANIFEST))
     if missing:
         raise ExceptionGroup("audit:deny cannot scan", missing)
-    if roots is None:
-        return 1
     vex = vex_dir()
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(scratch) / "scan.json"  # pragma: no mutate -- only stele reads it

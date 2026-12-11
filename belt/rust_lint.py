@@ -4,10 +4,10 @@ Usage:
   belt rust-lint lint
   belt rust-lint fix
 
-Each task keeps its guard (a tracked Cargo.toml), the call, and its skip
-message; everything after the guard is here, so it comes under the
-coverage and mutation legs (CONTRIBUTING, "A helper's language").
-Behaviour, messages and exit statuses are the bodies' own, unchanged.
+The command is each task's whole body (#2706): no tracked Cargo.toml is
+the skip, said under the task's own name before any tool is asked
+for, so it comes under the coverage and mutation legs (CONTRIBUTING, "A
+helper's language").
 
 Both run their cargo legs once per workspace the tree tracks (#2004),
 the roots named by belt/rust_workspaces.py, so a crate outside the root
@@ -57,6 +57,7 @@ from belt.rust_task import (
     run,
     surface,
 )
+from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -457,8 +458,8 @@ def verdict(seen: Population, root: str) -> int:
     return 1 if lacked or unknown else seen.status
 
 
-def lint() -> int:
-    """Run lint:rust after its guard.
+def lint(manifests: list[str]) -> int:
+    """Run lint:rust over the tracked manifests.
 
     Returns:
         The task's status.
@@ -466,7 +467,6 @@ def lint() -> int:
     """
     installed = installed_components()
     status = preflight(installed)
-    manifests = selections.selected("cargo-manifests")
     status = checks_before_clippy(installed, manifests) or status
     # Every cargo leg needs cargo; nothing else here does (#2500).
     if shutil.which("cargo") is None:
@@ -486,8 +486,6 @@ def clippy_leg(installed: list[str]) -> int:
     os.environ["CLIPPY_CONF_DIR"] = str(MISE)
     flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
-    if trees is None:
-        return 1
     # EVERY WORKSPACE IN THE TREE, not the root's alone (#2004). A
     # tracked crate outside the root workspace — a cargo-fuzz crate is
     # its own root — was never formatted or linted, and the population
@@ -539,20 +537,35 @@ def lint_root(
         return fetched, []
     if not has(installed, "clippy"):
         return 1, []
-    # Every root is linted past a red one, a root cargo cannot read
-    # among them: its status, and the next root.
+    # Every root is linted past a red one, a root cargo cannot read or
+    # with no member among them: its status, and the next root.
     try:
-        listed = surface(("--manifest-path", root))
+        listed = members(root)
     except findings.RefusedError as refused:
         refused.write()
         return refused.status, []
-    if not listed:
-        findings.finding(
-            root, "a Cargo.toml is tracked but cargo metadata names no workspace member"
-        )
-        return 1, []
     seen = lint_members(root, listed, flags)
     return verdict(seen, root) or formatted, seen.red
+
+
+def members(root: str) -> list[Crate]:
+    """Read the crates one workspace's clippy passes lint.
+
+    Returns:
+        The compile surface's crates, at least one.
+
+    Raises:
+        findings.RefusedError: cargo cannot read the workspace, or it
+            names no member.
+
+    """
+    listed = surface(("--manifest-path", root))
+    if not listed:
+        raise findings.RefusedError(
+            "a Cargo.toml is tracked but cargo metadata names no workspace member",
+            subject=root,
+        )
+    return listed
 
 
 def fix_extensions(
@@ -606,24 +619,25 @@ def fix_extensions(
 
 
 def fix() -> int:
-    """Run fix:rust after its guard.
+    """Run fix:rust once cargo and its components are there.
 
     Returns:
         The task's status.
 
+    Raises:
+        findings.RefusedError: cargo, or the first of its components
+            asked for, is missing.
+
     """
     if shutil.which("cargo") is None:
-        findings.finding("", NO_CARGO)
-        return 1
+        raise findings.RefusedError(NO_CARGO)
     installed = installed_components()
     for component in ("clippy", "rustfmt"):
         if not has(installed, component):
-            findings.finding(
-                "",
+            raise findings.RefusedError(
                 f"{component} component missing"
-                " — declare it with the rust pin in mise.toml",
+                " — declare it with the rust pin in mise.toml"
             )
-            return 1
     return fix_leg()
 
 
@@ -637,8 +651,6 @@ def fix_leg() -> int:
     os.environ["CLIPPY_CONF_DIR"] = str(MISE)
     flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
-    if trees is None:
-        return 1
     # Every workspace in the tree, as the gate leg (#2004); each root is
     # fixed even when an earlier one failed.
     status = 0
@@ -766,7 +778,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run one task's body.
+    """Run one task's body, or its skip when no Cargo.toml is tracked.
 
     Returns:
         The task's status; 2 on a usage error.
@@ -782,4 +794,7 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    return lint() if args.mode == "lint" else fix()
+    manifests = selections.selected("cargo-manifests")
+    if not manifests:
+        return skipped("no Cargo.toml tracked")
+    return lint(manifests) if args.mode == "lint" else fix()
