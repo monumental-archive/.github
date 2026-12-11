@@ -268,8 +268,9 @@ def python_guard(source: str) -> frozenset[str] | None:
 
     Returns:
         The pathspecs; None when `main` has no skip, or calls anything
-        before it but argument parsing and those reads, which might
-        start a tool before the guard.
+        before it but argument parsing (a statement whose call is
+        `parse_args`, whatever it computes for the parser) and those
+        reads, which might start a tool before the guard.
 
     """
     module = ast.parse(source)
@@ -282,6 +283,8 @@ def python_guard(source: str) -> frozenset[str] | None:
     constants = _constants(module)
     paths: set[str] = set()
     for statement in main.body:
+        if _parses(statement):
+            continue
         guard = statement.test if _skips(statement) else statement
         for call in (n for n in ast.walk(guard) if isinstance(n, ast.Call)):
             name = _called(call)
@@ -324,6 +327,17 @@ def _called(call: ast.Call) -> str:
     if isinstance(func, ast.Attribute):
         return func.attr
     return func.id if isinstance(func, ast.Name) else ""
+
+
+def _parses(statement: ast.stmt) -> bool:
+    """Say whether a statement parses the arguments: its call is `parse_args`.
+
+    Returns:
+        True for `parser.parse_args(...)`, bare or assigned.
+
+    """
+    value = statement.value if isinstance(statement, ast.Expr | ast.Assign) else None
+    return isinstance(value, ast.Call) and _called(value) == "parse_args"
 
 
 def _skips(statement: ast.stmt) -> TypeGuard[ast.If]:

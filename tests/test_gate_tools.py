@@ -871,6 +871,22 @@ def test_a_body_of_two_commands_is_read_by_its_shell(tmp_path: Path) -> None:
             id="argument parsing first, then has",
         ),
         pytest.param(
+            "def main(argv):\n"
+            "    argparse.ArgumentParser(description=__doc__.split()[0])"
+            ".parse_args(argv)\n"
+            '    if not tracked.has("release.yml"):\n'
+            '        return skipped("none")\n',
+            {"release.yml"},
+            id="a parser whose description is computed",
+        ),
+        pytest.param(
+            "def main(argv):\n    print(argv)\n"
+            '    if not tracked.has("release.yml"):\n'
+            '        return skipped("none")\n',
+            None,
+            id="a call before the guard",
+        ),
+        pytest.param(
             "def main(argv):\n    if not tracked.tracked():\n"
             '        return skipped("none")\n',
             {"*"},
