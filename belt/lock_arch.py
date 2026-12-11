@@ -9,8 +9,9 @@ an x86_64 binary's checksum (#811). That is a pin describing a platform
 other than the one it names, and it is silent — the install succeeds,
 the binary runs under emulation, and the lock looks complete.
 
-Reads lock paths on stdin, NUL-separated (`org_tracked`, #1986), and
-finds every entry whose asset names another architecture than its key.
+Reads the tracked locks itself (`mise.lock` or `*/mise.lock`, vendor/
+aside: belt/selections.py), skips a tree with none, and finds every
+entry whose asset names another architecture than its key.
 Offline, that cannot tell two cases apart: a native asset EXISTS and
 was not chosen (a defect), or upstream ships none for that platform
 and emulation is the only thing on offer (not a defect). So each
@@ -29,9 +30,9 @@ import shutil
 import subprocess
 from typing import NamedTuple
 
-from belt import findings
+from belt import findings, selections
 from belt.decoded import UndecodableError, as_object, is_object, load_toml
-from belt.tracked import stdin_paths
+from belt.skipped import skipped
 
 # Architecture tokens as they appear in release asset names, longest
 # first: the first a name holds decides, so `x86_64` is decided before
@@ -207,24 +208,24 @@ def entry(
     )
 
 
-def candidates(lock_path: pathlib.Path) -> list[Candidate] | None:
+def candidates(lock_path: pathlib.Path) -> list[Candidate]:
     """Find every entry in one lock whose asset contradicts its key.
 
     Returns:
-        The candidates, tool by tool and key by key; None when the lock
-        did not read, having said so as a finding.
+        The candidates, tool by tool and key by key.
+
+    Raises:
+        findings.RefusedError: the lock did not read.
 
     """
     try:
         data = load_toml(lock_path.read_bytes())
         tools = as_object(data.get("tools", {}), "tools")
     except (OSError, UndecodableError) as exc:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"CANNOT_JUDGE {lock_path} — the lock did not read",
             [str(exc), "Not judged, not passed."],
-        )
-        return None
+        ) from exc
     found: list[Candidate] = []
     for tool, entries in sorted(tools.items()):
         blocks: list[object] = entries if isinstance(entries, list) else [entries]
@@ -313,30 +314,40 @@ def judge(found: list[Candidate]) -> int:
 
 
 def main(argv: list[str]) -> int:
-    """Judge every lock on stdin against the releases its entries name.
+    """Judge every tracked lock against the releases its entries name.
 
     Every lock that reads is judged, whichever others did not.
 
     Returns:
-        0 when no lock names an architecture it does not carry, 1 when
-        one does, a lock or a release cannot be read, or gh is missing.
+        0 when no lock names an architecture it does not carry, or no
+        lock is tracked (a skip); 1 when one does, or a lock or a
+        release cannot be read.
+
+    Raises:
+        findings.RefusedError: gh is missing.
 
     """
     argparse.ArgumentParser(
         prog="belt lock-arch",
-        description="Judge every lock on stdin against the releases it names",
+        description="Judge every tracked lock against the releases it names",
     ).parse_args(argv)
+    locks = selections.selected("mise-locks")
+    if not locks:
+        return skipped("no mise.lock tracked")
     if shutil.which("gh") is None:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "gh is missing — CANNOT_JUDGE. This check asks a",
             ["release which assets it published; without gh it cannot ask."],
         )
-        return 1
-    paths = (pathlib.Path(name) for name in stdin_paths())
-    locks = [candidates(path) for path in paths if path.is_file()]
-    status = judge([c for lock in locks if lock is not None for c in lock])
-    if status or None in locks:
+    found: list[Candidate] = []
+    unread = False
+    for lock in filter(pathlib.Path.is_file, map(pathlib.Path, locks)):
+        try:
+            found += candidates(lock)
+        except findings.RefusedError as refused:
+            refused.write()
+            unread = True
+    if judge(found) or unread:
         return 1
     print("audit:lock-arch: ok")
     return 0

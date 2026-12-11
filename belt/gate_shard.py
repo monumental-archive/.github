@@ -1023,13 +1023,9 @@ def main(argv: list[str]) -> int:
     if shutil.which("mise") is None:
         print("gate_shard: mise is not on PATH", file=sys.stderr)
         return 1
-    try:
-        if args.mode == "run":
-            return run(args.leg, args.task, args.at, args.of)
-        dealt = hands(args.of)
-    except mise_tasks.MiseUnanswerableError as err:
-        findings.finding("", str(err))
-        return 1
+    if args.mode == "run":
+        return run(args.leg, args.task, args.at, args.of)
+    dealt = hands(args.of)
     for k, hand in enumerate(dealt, 1):
         print(f"lint {k}/{args.of}: {' '.join(hand)}")
     return 0

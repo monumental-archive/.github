@@ -205,7 +205,7 @@ def defines_test_task(pins: list[tuple[str, str]]) -> bool:
     """
     try:
         defined = "test" in mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
+    except findings.RefusedError as err:
         findings.finding("", str(err))
         return False
     if not defined:

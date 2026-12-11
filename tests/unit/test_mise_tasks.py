@@ -1,7 +1,8 @@
 """Table tests for belt/mise_tasks.py, the belt's one task query (#2360).
 
-A row per branch: mise exiting non-zero raises with its own words, and
-with none; a listing that is not an array of named tasks raises; a
+A row per branch: mise exiting non-zero is refused with its own words,
+and with none; a listing that is not an array of named tasks is
+refused (each a `findings.RefusedError`, ending 1, #2706); a
 listing decodes to the tasks by name, hidden ones included; the query
 runs where and with what it is told; and no mise on PATH. The stand-in
 mise is first on PATH.
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mise_tasks
+from belt import findings, mise_tasks
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,6 +67,16 @@ def stub(
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
 
 
+def refusal(refused: findings.RefusedError) -> tuple[str, tuple[str, ...], str, int]:
+    """Read what a refusal carries.
+
+    Returns:
+        Its words, its detail, its subject and its status.
+
+    """
+    return str(refused), refused.detail, refused.subject, refused.status
+
+
 @pytest.mark.parametrize(
     ("said", "want"),
     [
@@ -85,9 +96,9 @@ def test_a_mise_that_exits_1_raises(
 ) -> None:
     """A failed query raises, naming the command: never an empty mapping."""
     stub(tmp_path, monkeypatch, listing(TEST), status=1, said=said)
-    with pytest.raises(mise_tasks.MiseUnanswerableError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         mise_tasks.tasks()
-    assert str(raised.value) == want
+    assert refusal(raised.value) == (want, (), "", 1)
 
 
 @pytest.mark.parametrize(
@@ -113,10 +124,13 @@ def test_a_listing_that_is_not_tasks_raises(
 ) -> None:
     """A listing that does not decode to named tasks raises, with why."""
     stub(tmp_path, monkeypatch, listing)
-    with pytest.raises(mise_tasks.MiseUnanswerableError) as raised:
+    with pytest.raises(findings.RefusedError) as raised:
         mise_tasks.tasks()
-    assert str(raised.value) == (
-        f"'mise tasks ls --hidden --json' printed no task listing: {why}"
+    assert refusal(raised.value) == (
+        f"'mise tasks ls --hidden --json' printed no task listing: {why}",
+        (),
+        "",
+        1,
     )
 
 
@@ -157,10 +171,15 @@ def test_no_mise_on_path_is_not_started(
     """A PATH that holds no mise: the reader's own error, and nothing ran."""
     stub(tmp_path, monkeypatch, "[]")
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
-    with pytest.raises(mise_tasks.MiseUnanswerableError) as missing:
+    with pytest.raises(findings.RefusedError) as missing:
         mise_tasks.tasks()
-    assert str(missing.value) == (
-        "mise is not on PATH, so 'mise tasks ls --hidden --json' cannot say"
-        " which tasks exist"
+    assert refusal(missing.value) == (
+        (
+            "mise is not on PATH, so 'mise tasks ls --hidden --json' cannot say"
+            " which tasks exist"
+        ),
+        (),
+        "",
+        1,
     )
     assert not (tmp_path / "cwd").exists()

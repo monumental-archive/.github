@@ -4,7 +4,7 @@ This file holds the task half. tests/unit/test_audit_scheduled.py holds the
 in-process rows of belt/audit_scheduled.py. The task's own file runs in
 a planted tree that carries a belt config and workflows. Its second half (the
 repository's OWN audit tasks) asks mise for the task list
-(belt/own_audits.py, tests/test_own_audits.py), so mise here is a
+(belt/own_audits.py, tests/unit/test_own_audits.py), so mise here is a
 stand-in first on PATH (support.mise_stub): it lists only the belt's
 audit tasks for the belt-half rows, and one task of the repository's own
 beside them for the repository-half rows.

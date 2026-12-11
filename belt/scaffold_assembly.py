@@ -362,12 +362,11 @@ def gate(inner: Inner, names: list[str]) -> tuple[int, int]:
 def main(argv: list[str]) -> int:
     """Assemble scaffold/ into a scratch repository and run its gate.
 
+    A stub, the commit, mise's listing or an inner task that fails is
+    refused where it fails, and the launcher writes it.
+
     Returns:
         0 on an all-green run or a skip; argparse's 2 on a usage error.
-
-    Raises:
-        findings.RefusedError: a stub, the commit, mise's listing or an
-            inner task failed.
 
     """
     argparse.ArgumentParser(
@@ -386,10 +385,7 @@ def main(argv: list[str]) -> int:
         commit(tree)
         report(count)
         inner = Inner(tree, canon / BELT)
-        try:
-            names = inner.tasks()
-        except mise_tasks.MiseUnanswerableError as err:
-            raise findings.RefusedError(str(err)) from err
+        names = inner.tasks()
         fixers, gates = gate(inner, names)
     print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")
     return 0

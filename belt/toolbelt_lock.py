@@ -81,7 +81,7 @@ def main(argv: list[str]) -> int:
         prog="belt toolbelt-lock",
         description="Every pinned tool has a locked entry (mise config vs mise.lock)",
     ).parse_args(argv)
-    found = located(NAME)
+    found = located()
     if found is None:
         return 0
     config, lock = found

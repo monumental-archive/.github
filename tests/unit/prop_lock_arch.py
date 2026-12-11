@@ -21,10 +21,10 @@ import re
 from pathlib import Path
 
 import pytest
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import lock_arch as la
-from belt.testing.typed_hypothesis import given
 
 LOCK = Path("mise.lock")
 # A tool name carrying no architecture or OS token of its own.

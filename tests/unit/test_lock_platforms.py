@@ -5,9 +5,10 @@ was minted: wasm-pack and node were locked for three platforms, not the
 four the release builds on, and the gate never asks for macos-x64. The
 lint joins the publish stub's declared binary targets to the lock.
 
-The task under test is its own file (#2189), run by bash in a planted
-git tree — not a copy of it. The defaults come from the canon's real publish.yml, so
-the lint and the input it derives from cannot drift apart.
+The command runs in process, in a git tree each row plants and tracks
+(#2706). The defaults come from the canon's real publish.yml, read
+through the package's own tree, so the lint and the input it derives
+from cannot drift apart.
 
 Each guard is planted both directions: the baseline tree is red with
 its exact message, and removing the guard's input turns that same tree
@@ -15,35 +16,27 @@ into the guard's skip line. Red rows assert the message, not just the
 exit status (#650).
 """
 
-import io
 import itertools
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, lock_platforms
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt import decoded, findings, launcher, lock_platforms
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The helper's status for a lockfile it refuses.
-REFUSED = 2
-
-CANON = support.CANON
-BELT = CANON / "mise"
+    from tests import support
 
 NAME = "lint:lock-platforms"
 STUB_PATH = ".github/workflows/publish.yml"
 REMOTE = "monumental-archive/.github/.github/workflows/publish.yml@" + "a" * 40
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding (#1934)."""
     as_task(NAME)
@@ -101,6 +94,13 @@ FOUR = (*THREE, "macos-x64")
 # The baseline: v1.3.0's shape — node locked for three of four.
 LOCK = entry("node", "26.5.1", THREE) + entry("cargo:cargo-fuzz", "0.13.2", ())
 
+# The words a target declaration this cannot read is refused with.
+TARGETS = "cannot read the declared release targets"
+DECLARE = (
+    "declare them as one plain line, e.g. binary-targets: a,b — a target",
+    "list this cannot read is not one it may pass",
+)
+
 RED = (
     f"{NAME}: mise.lock lacks platforms the release builds on:\n"
     "  macos-x64: node@26.5.1\n"
@@ -109,42 +109,6 @@ RED = (
     "  and fails there, after the tag is minted (#810). Resolve them with:\n"
     "    mise lock --platform macos-x64 node\n"
 )
-
-
-def lint(
-    files: dict[str, str],
-    untracked: dict[str, str] | None = None,
-    *,
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> subprocess.CompletedProcess[str]:
-    """Run the lint in a git tree holding `files` tracked.
-
-    Returns:
-        The finished process, stdout and stderr captured as text.
-
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        environ = env()
-        environ |= {"ORG_BELT_DIR": str(BELT), "ORG_CANON_DIR": str(CANON)}
-        for rel, text in (files | (untracked or {})).items():
-            path = root / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-        subprocess.run(["git", "init", "-q"], cwd=root, env=environ, check=True)
-        if files:
-            subprocess.run(
-                ["git", "add", "--", *files], cwd=root, env=environ, check=True
-            )
-        as_mise = task_run("lint:lock-platforms")
-        return subprocess.run(
-            as_mise.argv,
-            cwd=root,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
 
 
 def plant(
@@ -171,14 +135,14 @@ class Checked(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def checked(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env
 ) -> Checked:
-    """Plant a tree and pipe its listing, as the task body does (#1697).
+    """Plant a tree and stand in it, as the task runs (#1697, #2706).
 
-    The body pipes the tree's tracked workflows to the helper, which
-    finds the tree's config and lock itself.
+    The command lists the tree's tracked workflows and finds its config
+    and lock itself.
 
     Returns:
         A function that plants `files` (and `untracked`) and steps in.
@@ -190,18 +154,7 @@ def checked(
         root = tmp_path / f"tree{next(made)}"
         root.mkdir()
         plant(root, files, untracked or {}, env=env)
-        try:
-            names = support.tracked(
-                root,
-                ":!vendor/**",
-                ".github/workflows/*.yml",
-                ".github/workflows/*.yaml",
-            )
-        except RuntimeError:
-            names = []  # the body's listing is empty here too
-        listing = "".join(f"{name}\0" for name in names)
         monkeypatch.chdir(root)
-        monkeypatch.setattr(sys, "stdin", io.StringIO(listing))
 
     return lay_out
 
@@ -257,16 +210,6 @@ def assert_out(
     assert not err
 
 
-def assert_body_out(
-    files: dict[str, str], line: str, *, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """Assert the task body's own skip line: its subject is the body."""
-    done = lint(files, env=env, task_run=task_run)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{NAME}: {line}\n"
-    assert not done.stderr
-
-
 def assert_ok(
     files: dict[str, str],
     count: int,
@@ -296,45 +239,44 @@ def test_the_baseline_is_red(
     assert_red(tree(), capfd=capfd, checked=checked)
 
 
-@pytest.mark.belt_child
-def test_no_mise_config_skips(env: support.Env, task_run: support.TaskRunner) -> None:
+def test_no_mise_config_skips(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
     """No config: nothing installs, nothing to cover."""
-    assert_body_out(
-        tree(config=None), "no mise config, skipped", env=env, task_run=task_run
+    assert_out(
+        tree(config=None), "no mise config, skipped", capfd=capfd, checked=checked
     )
 
 
-@pytest.mark.belt_child
-def test_no_lock_skips(env: support.Env, task_run: support.TaskRunner) -> None:
+def test_no_lock_skips(capfd: pytest.CaptureFixture[str], checked: Checked) -> None:
     """No lock: --locked is not in play."""
-    assert_body_out(
-        tree(lock=None), "no mise.lock, skipped", env=env, task_run=task_run
-    )
+    assert_out(tree(lock=None), "no mise.lock, skipped", capfd=capfd, checked=checked)
 
 
-@pytest.mark.belt_child
 def test_an_untracked_config_is_no_config(
-    env: support.Env, task_run: support.TaskRunner
+    capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
     """A mise.toml on disk and not in git is not the tree's (#2013)."""
-    done = lint(
-        tree(config=None), untracked={"mise.toml": CONFIG}, env=env, task_run=task_run
-    )
-    assert (0, f"{NAME}: no mise config, skipped\n") == (
-        done.returncode,
-        done.stdout,
+    assert_out(
+        tree(config=None),
+        "no mise config, skipped",
+        untracked={"mise.toml": CONFIG},
+        capfd=capfd,
+        checked=checked,
     )
 
 
-@pytest.mark.belt_child
 def test_an_untracked_lock_is_no_lock(
-    env: support.Env, task_run: support.TaskRunner
+    capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
     """A mise.lock on disk and not in git is not the tree's (#2013)."""
-    done = lint(
-        tree(lock=None), untracked={"mise.lock": LOCK}, env=env, task_run=task_run
+    assert_out(
+        tree(lock=None),
+        "no mise.lock, skipped",
+        untracked={"mise.lock": LOCK},
+        capfd=capfd,
+        checked=checked,
     )
-    assert (0, f"{NAME}: no mise.lock, skipped\n") == (done.returncode, done.stdout)
 
 
 def test_no_tracked_workflow_skips(
@@ -502,11 +444,11 @@ def assert_refused(
     capfd: pytest.CaptureFixture[str],
     checked: Checked,
 ) -> None:
-    """Assert exit 2 and the refusal naming `detail`, with its remedy."""
+    """Assert the refusal naming `detail`, with its remedy, ended 2."""
     checked(files)
-    status = lock_platforms.main([])
+    status = launcher.ended(lambda: lock_platforms.main([]))
     out, err = capfd.readouterr()
-    assert (status, out) == (REFUSED, "")
+    assert (status, out) == (2, "")
     assert err == (
         f"{NAME}: cannot read the declared release targets — {detail}\n"
         "  declare them as one plain line, e.g. binary-targets: a,b — a target\n"
@@ -514,7 +456,6 @@ def assert_refused(
     )
 
 
-@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("files", "said"),
     [
@@ -534,13 +475,18 @@ def assert_refused(
     ],
 )
 def test_a_config_or_lock_it_cannot_read_is_refused_by_name(
-    files: dict[str, str], said: str, env: support.Env, task_run: support.TaskRunner
+    files: dict[str, str],
+    said: str,
+    capfd: pytest.CaptureFixture[str],
+    checked: Checked,
 ) -> None:
-    """Not TOML, or `tools` / an entry not a table: named, exit 2."""
-    done = lint(files, env=env, task_run=task_run)
-    assert (done.returncode, done.stdout) == (2, "")
-    lines = done.stderr.splitlines()
-    assert lines[0].startswith(f"{NAME}: {said}"), done.stderr
+    """Not TOML, or `tools` / an entry not a table: named, ended 2."""
+    checked(files)
+    status = launcher.ended(lambda: lock_platforms.main([]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    lines = err.splitlines()
+    assert lines[0].startswith(f"{NAME}: {said}"), err
     assert lines[1] == "  a file this cannot read is not one it may pass"
 
 
@@ -619,9 +565,9 @@ def test_every_default_target_maps(
         assert f"  {key}: node@26.5.1\n" in err
 
 
-# `read_documents` in process: both files read, or one refused.
+# `readable` in process: both files read, or one refused.
 def documents(root: Path, config: str, lock: str) -> tuple[Path, Path]:
-    """Plant mise.toml and mise.lock for `read_documents`.
+    """Plant mise.toml and mise.lock for `readable`.
 
     Returns:
         Both paths.
@@ -635,7 +581,11 @@ def documents(root: Path, config: str, lock: str) -> tuple[Path, Path]:
 
 def test_both_files_read(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     """The baseline tree: node and cargo-fuzz configured, node locked."""
-    got = lock_platforms.read_documents(*documents(tmp_path, CONFIG, LOCK))
+    config, lock = documents(tmp_path, CONFIG, LOCK)
+    got = (
+        lock_platforms.readable(config, lock_platforms.configured),
+        lock_platforms.readable(lock, lock_platforms.lock_entries),
+    )
     err = capfd.readouterr().err
     assert not err
     assert (
@@ -656,25 +606,32 @@ def test_both_files_read(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> N
         pytest.param((CONFIG, "tools = 1\n", "lock", "tools is not an object"), id="1"),
     ],
 )
-def test_each_unreadable_file_is_named_and_none_returned(
+def test_each_unreadable_file_is_refused_by_name(
     row: tuple[str, str, object, object],
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The refused file, and only that one, is named."""
+    """Read config first, then lock: the refused file, and only it, is named."""
     config, lock, which, said = row
     config_path, lock_path = documents(tmp_path, config, lock)
-    got = lock_platforms.read_documents(config_path, lock_path)
-    err = capfd.readouterr().err
     path = config_path if which == "config" else lock_path
-    assert got is None
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_platforms.covered(config_path, lock_path, {})
     assert (
-        f"{NAME}: cannot read {path} — {said}\n"
-        "  a file this cannot read is not one it may pass\n"
-    ) == err
+        str(refused.value),
+        refused.value.detail,
+        refused.value.subject,
+        refused.value.status,
+    ) == (
+        f"cannot read {path} — {said}",
+        ("a file this cannot read is not one it may pass",),
+        "",
+        2,
+    )
+    assert capfd.readouterr() == ("", "")
 
 
-@fixture
+@pytest.fixture
 def located(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env
 ) -> Callable[[dict[str, str]], None]:
@@ -691,7 +648,6 @@ def located(
         root.mkdir()
         plant(root, files, {}, env=env)
         monkeypatch.chdir(root)
-        monkeypatch.setattr(sys, "stdin", io.StringIO(f"{STUB_PATH}\0"))
 
     return lay_out
 
@@ -945,9 +901,13 @@ def test_an_input_with_no_default_is_refused(tmp_path: Path, text: str) -> None:
     """No default for binary-targets: refused, the input named."""
     path = tmp_path / "publish.yml"
     path.write_text(text)
-    with pytest.raises(lock_platforms.UnreadableError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.canon_defaults(path)
-    assert str(refused.value) == f"{path}: no default declared for input binary-targets"
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        f"{TARGETS} — {path}: no default declared for input binary-targets",
+        DECLARE,
+        2,
+    )
 
 
 def test_a_default_that_is_no_plain_scalar_is_refused(tmp_path: Path) -> None:
@@ -955,10 +915,15 @@ def test_a_default_that_is_no_plain_scalar_is_refused(tmp_path: Path) -> None:
     path = publish(
         tmp_path, TARGET_INPUTS.replace("x86_64-apple-darwin # the one", "|")
     )
-    with pytest.raises(lock_platforms.UnreadableError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.canon_defaults(path)
-    assert str(refused.value) == (
-        f"{path} binary-targets default: '|' is not a plain comma-separated scalar"
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        (
+            f"{TARGETS} — {path} binary-targets default: '|' is not a plain"
+            " comma-separated scalar"
+        ),
+        DECLARE,
+        2,
     )
 
 
@@ -982,9 +947,13 @@ def test_a_plain_scalar_reads_bare(raw: str, want: str) -> None:
 )
 def test_any_other_form_is_refused(raw: str) -> None:
     """Empty, block, flow, anchor, alias or expression: refused, by name."""
-    with pytest.raises(lock_platforms.UnreadableError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.scalar(raw, "w")
-    assert str(refused.value) == f"w: {raw!r} is not a plain comma-separated scalar"
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        f"{TARGETS} — w: {raw!r} is not a plain comma-separated scalar",
+        DECLARE,
+        2,
+    )
 
 
 @pytest.mark.parametrize(
@@ -1003,9 +972,13 @@ def test_a_declaration_is_refused_by_its_name(
     inputs: dict[str, str], named: str
 ) -> None:
     """The refusal names the input it could not read."""
-    with pytest.raises(lock_platforms.UnreadableError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.targets_of(Path("wf"), inputs, {})
-    assert str(refused.value) == f"{named} is not a plain comma-separated scalar"
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        f"{TARGETS} — {named} is not a plain comma-separated scalar",
+        DECLARE,
+        2,
+    )
 
 
 def test_no_classes_is_no_target() -> None:
@@ -1065,12 +1038,13 @@ def test_an_entry_that_is_no_table_is_named(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The entry is named by its tool and its place."""
-    config_path, lock_path = documents(tmp_path, CONFIG, '[tools]\nnode = ["1"]\n')
-    assert lock_platforms.read_documents(config_path, lock_path) is None
-    assert capfd.readouterr().err == (
-        f"{NAME}: cannot read {lock_path} — tools.node[0] is not an object\n"
-        "  a file this cannot read is not one it may pass\n"
+    _, lock_path = documents(tmp_path, CONFIG, '[tools]\nnode = ["1"]\n')
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_platforms.readable(lock_path, lock_platforms.lock_entries)
+    assert str(refused.value) == (
+        f"cannot read {lock_path} — tools.node[0] is not an object"
     )
+    assert capfd.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize(
@@ -1136,9 +1110,9 @@ def test_the_locked_versions_restriction_is_the_one_held(
 def test_a_config_it_cannot_read_ends_2_in_process(
     capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
-    """The refusal's status is the helper's own."""
+    """The refusal's status is the helper's own, ended by the launcher."""
     checked(tree(config="tools = 1\n"))
-    assert lock_platforms.main([]) == REFUSED
+    assert launcher.ended(lambda: lock_platforms.main([])) == 2
     assert capfd.readouterr().err == (
         f"{NAME}: cannot read mise.toml — tools is not an object\n"
         "  a file this cannot read is not one it may pass\n"

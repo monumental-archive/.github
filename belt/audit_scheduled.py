@@ -191,8 +191,6 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     workflows = selections.selected("workflows", root=Path.cwd())
     own = own_audits.tasks()
-    if own is None:
-        return EXIT_RED
     canon = canon_of() if own and workflows else None
     lines = [line for name in workflows for line in read(Path(name))]
     status = 0

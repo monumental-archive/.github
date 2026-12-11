@@ -21,10 +21,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from hypothesis import given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt import lock_platforms as lp
-from belt.testing.typed_hypothesis import given
 
 KEY = st.from_regex(r"[a-z][a-z-]{0,10}", fullmatch=True)
 VALUE = st.from_regex(r"[a-z0-9][a-z0-9_.,-]{0,20}", fullmatch=True)
@@ -98,9 +99,13 @@ def test_plain_scalar_reads_bare(value: str, quote: str, comment: str) -> None:
 
 @given(st.sampled_from([">", "|", "[a]", "{a: b}", "&x", "*x", "${{ inputs.x }}"]))
 def test_other_forms_refused(raw: str) -> None:
-    """UnreadableError, by name."""
-    with pytest.raises(lp.UnreadableError):
+    """A refusal, ending 2, naming the value it could not read."""
+    with pytest.raises(findings.RefusedError) as refused:
         lp.scalar(raw, "w")
+    assert refused.value.status == 2
+    assert str(refused.value).endswith(
+        f"w: {raw!r} is not a plain comma-separated scalar"
+    )
 
 
 # An os restriction excludes what it does not name.

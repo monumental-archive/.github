@@ -5,10 +5,10 @@ directory holding a `config.toml`, and on a PATH of its own a stub
 `mise`. The stub logs the directory it ran in and the environment the
 check handed it, then does what STUB_MODE says: `same` leaves the
 copied lock as it is, `fresh` writes STUB_FRESH over it, `fail` prints
-a line to each stream and exits 1, `dirty` writes a file into the planted tree. The
-skip row runs the task's own file, whose guard it is; the rest call
-the command's `main` in this process. Each branch's message is
-asserted whole.
+a line to each stream and exits 1, `dirty` writes a file into the
+planted tree. Every row calls the command's `main` in this process,
+the skip row among them (#2706). Each branch's message is asserted
+whole.
 """
 
 import os
@@ -19,16 +19,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, lock_idempotent
-from belt.testing.typed_pytest import fixture
+from belt import decoded, findings, lock_idempotent
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "audit:lock-idempotent"
-# git's own status for a command it could not carry out.
-GIT_FATAL = 128
 MISE = """\
 import json, os, pathlib, sys
 here = pathlib.Path.cwd()
@@ -106,7 +103,7 @@ class Tree:
         return [decoded.as_object(decoded.load_json(line), "log") for line in lines]
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     env: support.Env,
@@ -514,13 +511,15 @@ def test_a_git_that_cannot_say_the_trees_state_ends_the_task(
     real = support.tool("git")
     wrapper = tree.log.parent / "git"
     wrapper.write_text(
-        f'#!/bin/sh\n[ "$1" = status ] && exit {GIT_FATAL}\nexec "{real}" "$@"\n'
+        "#!/bin/sh\n"
+        f'[ "$1" = status ] && exit {support.GIT_FATAL}\n'
+        f'exec "{real}" "$@"\n'
     )
     wrapper.chmod(0o755)
     with pytest.raises(subprocess.CalledProcessError) as failed:
         lock_idempotent.main([])
     capfd.readouterr()
-    assert failed.value.returncode == GIT_FATAL
+    assert failed.value.returncode == support.GIT_FATAL
 
 
 def test_arguments_are_refused(
@@ -711,24 +710,44 @@ def test_a_stray_is_not_handed_over(
     assert not (tmp_path / "handed").exists()
 
 
-@pytest.mark.belt_child
 def test_no_lock_prints_the_skip_line(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No tracked mise.lock: the task's own guard skips, the check never runs.
+    """No tracked mise.lock, an untracked one beside: the skip, mise never run.
 
-    The selection is the belt's (`belt selections mise-locks`, #2295).
+    The selection is the belt's (`selections.selected("mise-locks")`, #2295).
     """
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env() | {"ORG_PYTHON": str(support.tool("python3"))} | as_mise.env,
-        capture_output=True,
-        text=True,
+    tree.add("mise.toml", "[tools]\n")
+    tree.add("mise.lock", LOCK, track=False)
+    assert judged(capfd) == (0, f"{TASK}: no mise.lock tracked, skipped\n", "")
+    assert tree.calls() == []
+
+
+def test_a_failed_lock_is_refused_after_its_output(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`regenerated` says mise's output, then raises the lock's refusal."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "fail")
+    scratch = tree.dir.parent / "scratch"
+    (scratch / "conf").mkdir(parents=True)
+    empty = scratch / "empty.toml"
+    empty.touch()
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_idempotent.regenerated("mise.lock", scratch, 1, empty)
+    assert (
+        str(refused.value),
+        refused.value.detail,
+        refused.value.subject,
+        refused.value.status,
+    ) == (
+        "CANNOT_JUDGE mise.lock — `mise lock` failed in",
+        ("scratch (above). Not judged, not passed.",),
+        "",
+        1,
     )
-    assert (done.returncode, done.stdout) == (
-        0,
-        f"{TASK}: no mise.lock tracked, skipped\n",
-    ), done.stderr
+    assert capfd.readouterr() == (
+        "",
+        "mise resolving\nmise ERROR no registry answered\n",
+    )
