@@ -68,10 +68,6 @@ QUEUE_REF = re.compile(
 )
 
 
-class StepError(Exception):
-    """A refusal: the message is printed as the step's error."""
-
-
 class Group(NamedTuple):
     """A merge group, as its event names it."""
 
@@ -87,30 +83,32 @@ def event(subject: str) -> tuple[str, dict[str, object]]:
         The file's path and the event it holds.
 
     Raises:
-        StepError: There is no event file, or it cannot be read or
-            decoded; each says that `subject` is unknown.
+        findings.RefusedError: There is no event file, or it cannot be
+            read or decoded; each says that `subject` is unknown.
 
     """
     path = os.environ.get("GITHUB_EVENT_PATH")
     if not path:
-        msg = f"GITHUB_EVENT_PATH is not set, so {subject} is unknown and unverified"
-        raise StepError(msg)
+        raise findings.RefusedError(
+            f"GITHUB_EVENT_PATH is not set, so {subject} is unknown and unverified",
+            annotate=True,
+        )
     try:
         found = decoded.as_object(
             decoded.load_json(Path(path).read_bytes()), "the event"
         )
     except OSError as err:
-        msg = (
+        raise findings.RefusedError(
             f"the event file {path} cannot be read, so {subject} is"
-            f" unknown and unverified: {err.strerror}"
-        )
-        raise StepError(msg) from None
+            f" unknown and unverified: {err.strerror}",
+            annotate=True,
+        ) from None
     except decoded.UndecodableError as err:
-        msg = (
+        raise findings.RefusedError(
             f"the event file {path} cannot be decoded, so {subject} is"
-            f" unknown and unverified: {err}"
-        )
-        raise StepError(msg) from None
+            f" unknown and unverified: {err}",
+            annotate=True,
+        ) from None
     return path, found
 
 
@@ -121,27 +119,27 @@ def group() -> Group:
         The group's base, head (the group commit) and queue ref.
 
     Raises:
-        StepError: There is no event file, it cannot be read or decoded,
+        findings.RefusedError: There is no event file, it cannot be read or decoded,
             or it names no merge group with all three.
 
     """
     path, queued = event("the merge group")
     found = queued.get("merge_group")
     if not decoded.is_object(found):
-        msg = (
+        raise findings.RefusedError(
             f"the event in {path} has no merge_group, so the merge group is"
-            " unknown and unverified"
+            " unknown and unverified",
+            annotate=True,
         )
-        raise StepError(msg)
     fields: list[str] = []
     for key in ("base_sha", "head_sha", "head_ref"):
         value = found.get(key)
         if not isinstance(value, str):
-            msg = (
+            raise findings.RefusedError(
                 f"the event in {path} has no merge_group.{key}, so the merge"
-                " group is unverified"
+                " group is unverified",
+                annotate=True,
             )
-            raise StepError(msg)
         fields.append(value)
     base, head, ref = fields
     return Group(base=base, head=head, ref=ref)
@@ -154,15 +152,17 @@ def before() -> str:
         The commit the default branch was at before the push.
 
     Raises:
-        StepError: There is no event file, it cannot be read or decoded,
-            or it names no `before`.
+        findings.RefusedError: There is no event file, it cannot be read
+            or decoded, or it names no `before`.
 
     """
     path, pushed = event("the push's base")
     found = pushed.get("before")
     if not isinstance(found, str):
-        msg = f"the event in {path} has no before, so the push's base is unknown"
-        raise StepError(msg)
+        raise findings.RefusedError(
+            f"the event in {path} has no before, so the push's base is unknown",
+            annotate=True,
+        )
     return found
 
 
@@ -185,17 +185,17 @@ def number_of(ref: str) -> str:
         The number, as written in the ref.
 
     Raises:
-        StepError: The ref is not a merge-queue ref.
+        findings.RefusedError: The ref is not a merge-queue ref.
 
     """
     match = QUEUE_REF.match(ref)
     if match is None:
-        msg = (
+        raise findings.RefusedError(
             f"the merge group's head_ref {ref!r} is not a merge-queue ref"
             " (refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>), so the pull"
-            " request it came from is unknown and the group is unverified"
+            " request it came from is unknown and the group is unverified",
+            annotate=True,
         )
-        raise StepError(msg)
     return match["number"]
 
 
@@ -206,16 +206,16 @@ def commit(sha: str, what: str) -> str:
         The full commit id.
 
     Raises:
-        StepError: The commit is not in the checkout.
+        findings.RefusedError: The commit is not in the checkout.
 
     """
     done = git("rev-parse", "--verify", f"{sha}^{{commit}}")
     if done.returncode != 0:
-        msg = (
+        raise findings.RefusedError(
             f"the merge group's {what} commit {sha!r} is not in the checkout,"
-            " so the group is unverified"
+            " so the group is unverified",
+            annotate=True,
         )
-        raise StepError(msg)
     return done.stdout.strip()
 
 
@@ -226,7 +226,7 @@ def fetch_head(number: str, token: str | None) -> str:
         The head's commit id.
 
     Raises:
-        StepError: The fetch fails.
+        findings.RefusedError: The fetch fails.
 
     """
     ref = f"refs/queue-head/pr-{number}"
@@ -247,11 +247,11 @@ def fetch_head(number: str, token: str | None) -> str:
         env=env,
     )
     if done.returncode != 0:
-        msg = (
+        raise findings.RefusedError(
             f"fetching pull request #{number}'s head (refs/pull/{number}/head)"
-            f" from origin failed, so the group is unverified: {done.stderr.strip()}"
+            f" from origin failed, so the group is unverified: {done.stderr.strip()}",
+            annotate=True,
         )
-        raise StepError(msg)
     return git("rev-parse", ref).stdout.strip()
 
 
@@ -262,33 +262,33 @@ def check(base: str, group: str, number: str, head: str) -> str:
         The tree both agree on.
 
     Raises:
-        StepError: The merge conflicts, or the trees differ.
+        findings.RefusedError: The merge conflicts, or the trees differ.
 
     """
     merged = git("merge-tree", base, head)
     if merged.returncode == 1:
-        msg = (
+        raise findings.RefusedError(
             f"pull request #{number}'s current head {head} conflicts with the"
-            f" group's base {base}, so the group is unverified"
+            f" group's base {base}, so the group is unverified",
+            annotate=True,
         )
-        raise StepError(msg)
     if merged.returncode != 0:
-        msg = (
+        raise findings.RefusedError(
             f"merging pull request #{number}'s current head {head} onto the"
             f" group's base {base} failed, so the group is unverified:"
-            f" {merged.stderr.strip()}"
+            f" {merged.stderr.strip()}",
+            annotate=True,
         )
-        raise StepError(msg)
     want = merged.stdout.splitlines()[0].strip()
     have = git("rev-parse", f"{group}^{{tree}}").stdout.strip()
     if want != have:
-        msg = (
+        raise findings.RefusedError(
             f"the merge group {group} was not built from pull request #{number}'s"
             f" current head {head}: the pull request moved after it was queued."
             f" The group's tree is {have}; {head} merged onto the base {base} is"
-            f" {want}. Re-queue it, and the group is built from the real head"
+            f" {want}. Re-queue it, and the group is built from the real head",
+            annotate=True,
         )
-        raise StepError(msg)
     return want
 
 
@@ -314,18 +314,15 @@ def verified() -> str:
 def main(argv: list[str]) -> int:
     """Verify the merge group against its pull request's current head.
 
+    A group that is unverified is refused, annotated, where it is found.
+
     Returns:
-        The step's exit status.
+        0 when the group is the current head merged onto its base.
 
     """
     argparse.ArgumentParser(
         prog="belt queue-head",
         description="Verify the merge group against its pull request's current head",
     ).parse_args(argv)
-    try:
-        line = verified()
-    except StepError as err:
-        findings.finding("", str(err), annotate=True)
-        return 1
-    print(line)
+    print(verified())
     return 0

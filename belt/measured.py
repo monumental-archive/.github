@@ -1,6 +1,6 @@
 """Run a repository's test command, measured where it runs (#1667).
 
-    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"
+    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
         measured <command> [<argument>…]
 
 (one line in a task).
@@ -20,9 +20,9 @@ the same pytest.
 
 THEN A SHARD (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
-through the belt's plugin, nextest's exact filtersets, a share of
-pytest's files or of `go test`'s packages), dealt by the times the
-default branch kept (#2664), and the shard's report is written for the
+through the repository's own sequencer, nextest's exact filtersets, a
+share of pytest's files or of `go test`'s packages), dealt by the times
+the default branch kept (#2664), and the shard's report is written for the
 gate's union check; any other command goes as it is (a setup line, or a
 belt runner that reads ORG_SHARD itself). shard_runner.py reads the
 command. Before the floor's switch: a share is not coverage. A sharded
@@ -57,7 +57,7 @@ command's task set is the repository's:
              where each of the suite's teardowns writes its database's
              report, one file per database (#2163).
     go       in a tree with go.mod, GOFLAGS gains the cover flags and
-             `-exec=<the belt's Python> -I <belt> go-test-exec`, and
+             `-exec=<the belt's Python> -I <tree> go-test-exec`, and
              GOCOVERDIR names the run's directory, so every test binary
              writes its counters there (#1651).
     rust     in a tree with Cargo.toml, CARGO_TARGET_DIR names a
@@ -120,15 +120,12 @@ from belt import (
     shard_runner,
     tracked,
 )
-from belt.tree import PACKAGE
+from belt.tree import ROOT
 
 USAGE = (
     'measured: no command — usage: "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}/belt" measured <test command> [<argument>…]\n'
+    ' "${ORG_CANON_DIR:?}" measured <test command> [<argument>…]\n'
 )
-# The belt package this command runs from: go-test-exec and the Rust
-# clean start from the same tree.
-BELT = PACKAGE
 # This process's standard output: the go reader's pipe goes in its place.
 STDOUT = 1
 # A Python, by the name a pytest run's command starts it with.
@@ -395,14 +392,14 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
     # GOFLAGS splits on spaces and takes one level of quoting (go help
     # environment), and `-exec` splits its value the same way: the
     # program's words are quoted, so a quote in one cannot be carried.
-    program = [sys.executable, str(BELT)]
+    program = [sys.executable, str(ROOT)]
     quoted = next((w for w in program if "'" in w or '"' in w), None)
     if quoted is not None:
         msg = f"'{quoted}' holds a quote, which GOFLAGS cannot carry"
         raise findings.RefusedError(msg)
     (run / "go").mkdir(exist_ok=True)
     env["GOCOVERDIR"] = str(run / "go")
-    exec_flag = f"\"-exec='{sys.executable}' -I '{BELT}' go-test-exec\""
+    exec_flag = f"\"-exec='{sys.executable}' -I '{ROOT}' go-test-exec\""
     cover = f"{GO_COVER} {exec_flag}"
     env["GOFLAGS"] = f"{goflags} {cover}" if goflags else cover
 
@@ -520,12 +517,9 @@ def measure_typescript(
     if line not in JS_RUNS:
         return command
     directory = run / "typescript" / task_directory(task)
-    try:
-        measured = coverage_js_runner.measured_run(
-            line.removeprefix("vitest "), str(directory), command
-        )
-    except coverage_js_runner.RefusedError as err:
-        raise findings.RefusedError(str(err)) from err
+    measured = coverage_js_runner.measured_run(
+        line.removeprefix("vitest "), str(directory), command
+    )
     if measured is None:
         return command
     if not task:
@@ -612,7 +606,7 @@ def follow_go(out: Path) -> None:
     """
     read, write = os.pipe()
     subprocess.Popen(
-        [sys.executable, "-I", str(BELT), "shard-times", "go", str(out)], stdin=read
+        [sys.executable, "-I", str(ROOT), "shard-times", "go", str(out)], stdin=read
     )
     os.dup2(write, STDOUT)
     os.close(read)
@@ -632,9 +626,9 @@ def main(argv: list[str]) -> int:
     launcher in its own words (#2675).
 
     Returns:
-        2 with no command, 1 when no shard adapter runs it, 127 or 126
-        as a shell's `exec` when it cannot be run; otherwise it does not
-        return: this process becomes the command.
+        2 with no command, 127 or 126 as a shell's `exec` when it cannot
+        be run; otherwise it does not return: this process becomes the
+        command.
 
     """
     parser = argparse.ArgumentParser(
@@ -649,11 +643,7 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(USAGE)
         return 2
     env = dict(os.environ)
-    try:
-        command, times = prepared(command, env)
-    except shard_runner.NoAdapterError as err:
-        findings.finding("", str(err))
-        return 1
+    command, times = prepared(command, env)
     sys.stdout.flush()
     sys.stderr.flush()
     if times is not None:

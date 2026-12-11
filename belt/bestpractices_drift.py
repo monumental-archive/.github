@@ -10,14 +10,16 @@ THE FILE IS THE SOURCE. A difference is fixed by re-entering the form
 from the file (docs/best-practices.md), never by editing the file to
 match the site, so every finding names that step.
 
-    belt bestpractices-drift FILE REPO README
+    belt bestpractices-drift
 
-reads the project id from the README's live bestpractices.dev shield
+skips by name in a tree that tracks no `.bestpractices.json`, reads
+the project id from the tracked README's live bestpractices.dev shield
 (skipped by name when it carries none), fetches the entry with `curl`
 through audit:badges' own `ask` (identified, retried, the status kept,
 #1161: a refusal or an outage is a question unanswered, red, and never
 reported as drift), and exits 1 naming each criterion whose status or
-justification differs from FILE.
+justification differs from the file. The repository the findings name
+is `GITHUB_REPOSITORY`, else the tree's directory.
 
 The site renders Baseline criteria under their display names
 (`OSPS-AC-01.01_status`) while the file carries the input names the
@@ -30,12 +32,18 @@ refused by name where the document is read (#1681).
 
 import argparse
 import json
+import os
 import re
 import shutil
 from pathlib import Path
 
-from belt import audit_badges, decoded, findings
+from belt import audit_badges, decoded, findings, tracked
+from belt.skipped import skipped
 from belt.typed_std import required
+
+FILE = ".bestpractices.json"
+# The README a repository's page shows, in any case.
+READMES = (":(icase)readme", ":(icase)readme.md", ":(icase)readme.markdown")
 
 # A live shield on the entry: the metal badge or the Baseline one.
 SHIELD = re.compile(
@@ -45,26 +53,33 @@ COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 BASELINE = re.compile(r"osps_([a-z]{2})_(\d{2})_(\d{2})_(status|justification)")
 FIELD = re.compile(r"(.+)_(status|justification)")
 STEP = (
-    "  re-enter the form from the file (docs/best-practices.md); the file is\n"
-    "  the source, never edit it to match the site (#1536)"
+    "re-enter the form from the file (docs/best-practices.md); the file is",
+    "the source, never edit it to match the site (#1536)",
 )
 
 
-def project(readme: str) -> tuple[str | None, str | None]:
+def project(readme: str, repo: str) -> str | None:
     """Find the entry a README's live shields name.
 
     Commented-out shields are not live, so comments are cut first.
 
     Returns:
-        (id, None) for one entry, (None, None) for none, and
-        (None, finding) when the shields name more than one entry.
+        The entry's id, or None when no live shield names one.
+
+    Raises:
+        findings.RefusedError: the shields name more than one entry,
+            the repository its subject.
 
     """
     live = COMMENT.sub("", readme)
     ids = sorted({required(m, 1) for m in SHIELD.finditer(live)}, key=int)
     if len(ids) > 1:
-        return None, f"README shields name more than one entry: {', '.join(ids)}"
-    return (ids[0] if ids else None), None
+        raise findings.RefusedError(
+            "cannot tell which entry to compare",
+            [f"README shields name more than one entry: {', '.join(ids)}"],
+            subject=repo,
+        )
+    return ids[0] if ids else None
 
 
 def site_key(key: str) -> str:
@@ -106,8 +121,7 @@ def answers(document: dict[str, object], where: str) -> dict[str, str | None]:
         if FIELD.fullmatch(key) is None:
             continue
         if value is not None and not isinstance(value, str):
-            msg = f"{where}: {key} is not a string or null"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(f"{where}: {key} is not a string or null")
         found[key] = value
     return found
 
@@ -126,8 +140,9 @@ def published(entry: dict[str, object], keys: list[str]) -> dict[str, str | None
     for key in keys:
         value = entry.get(site_key(key))
         if value is not None and not isinstance(value, str):
-            msg = f"the site's answer: {site_key(key)} is not a string or null"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(
+                f"the site's answer: {site_key(key)} is not a string or null"
+            )
         found[key] = value
     return found
 
@@ -166,18 +181,16 @@ def load(source: bytes, what: str) -> dict[str, object]:
         The object.
 
     Raises:
-        ValueError: the bytes are not a JSON document.
-        TypeError: the JSON is not an object.
+        findings.RefusedError: the bytes are not a JSON document, or the
+            JSON is not an object.
 
     """
     try:
         data = decoded.load_json(source)
     except decoded.UndecodableError as err:
-        message = f"{what} is not JSON: {err}"
-        raise ValueError(message) from err
+        raise findings.RefusedError(f"{what} is not JSON: {err}") from err
     if not decoded.is_object(data):
-        message = f"{what} is not a JSON object"
-        raise TypeError(message)
+        raise findings.RefusedError(f"{what} is not a JSON object")
     return data
 
 
@@ -185,7 +198,11 @@ def compare(path: str, repo: str, ident: str, answer: bytes) -> int:
     """Judge the fetched entry against the file.
 
     Returns:
-        The process exit status.
+        0 when the published entry matches the file.
+
+    Raises:
+        findings.RefusedError: either side cannot be read, or they
+            differ, the entry its subject.
 
     """
     entry_name = f"{repo} (bestpractices.dev project {ident})"
@@ -193,18 +210,17 @@ def compare(path: str, repo: str, ident: str, answer: bytes) -> int:
         wanted = answers(load(Path(path).read_bytes(), path), path)
         entry = load(answer, "the site's answer")
         have = published(entry, list(wanted))
-    except (ValueError, TypeError) as err:
-        findings.finding(entry_name, str(err))
-        return 1
+    except findings.RefusedError as err:
+        raise findings.RefusedError(str(err), subject=entry_name) from err
     lines = drift(wanted, have)
-    if not lines:
-        print(f"audit:bestpractices: {entry_name}: the published entry matches {path}")
-        return 0
-    step = [line.removeprefix("  ") for line in STEP.splitlines()]
-    findings.finding(
-        entry_name, f"the published entry differs from {path}:", [*lines, *step]
-    )
-    return 1
+    if lines:
+        raise findings.RefusedError(
+            f"the published entry differs from {path}:",
+            [*lines, *STEP],
+            subject=entry_name,
+        )
+    print(f"audit:bestpractices: {entry_name}: the published entry matches {path}")
+    return 0
 
 
 def fetch(url: str, repo: str) -> tuple[str, bytes]:
@@ -215,12 +231,11 @@ def fetch(url: str, repo: str) -> tuple[str, bytes]:
         nothing at all.
 
     Raises:
-        FileNotFoundError: curl is not on PATH.
+        findings.RefusedError: curl is not on PATH.
 
     """
     if shutil.which("curl") is None:
-        message = "curl missing"
-        raise FileNotFoundError(message)
+        raise findings.RefusedError("curl missing")
     answer = audit_badges.ask(f"audit:bestpractices ({repo})", url)
     return answer.code, answer.body
 
@@ -229,62 +244,42 @@ def audit(path: str, repo: str, readme: str) -> int:
     """Find the entry, fetch it, and judge it against the file.
 
     Returns:
-        The process exit status.
+        0 when the entry matches, or after the skip line.
+
+    Raises:
+        findings.RefusedError: the entry cannot be told, fetched or
+            matched.
 
     """
-    ident, problem = (
-        project(decoded.load_text(Path(readme).read_bytes()))
-        if readme
-        else (None, None)
+    ident = (
+        project(decoded.load_text(Path(readme).read_bytes()), repo) if readme else None
     )
-    if problem is not None:
-        findings.finding(repo, "cannot tell which entry to compare", [problem])
-        return 1
     if ident is None:
-        print(
-            f"audit:bestpractices: {repo}: README carries no bestpractices.dev"
-            " shield, skipped"
-        )
-        return 0
+        return skipped(f"{repo}: README carries no bestpractices.dev shield")
     url = f"https://www.bestpractices.dev/projects/{ident}.json"
-    try:
-        code, entry = fetch(url, repo)
-    except FileNotFoundError as err:
-        findings.finding("", str(err))
-        return 1
+    code, entry = fetch(url, repo)
     if code != "200":
-        findings.finding(
-            repo,
+        raise findings.RefusedError(
             f"{url} did not answer — HTTP"
             f" {code or 'none'}, a question unanswered, not a drift",
+            subject=repo,
         )
-        return 1
     return compare(path, repo, ident, entry)
 
 
-class Args(argparse.Namespace):
-    """The arguments, typed as the parser declares them."""
-
-    file: str
-    repo: str
-    readme: str
-
-
 def main(argv: list[str]) -> int:
-    """Run the audit over one repository.
+    """Run the audit over the working directory's repository.
 
     Returns:
-        The process exit status.
+        The audit's status; 0 after the skip line.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt bestpractices-drift", description=__doc__.splitlines()[0]
-    )
-    parser.add_argument("file", help="the repository's .bestpractices.json")
-    parser.add_argument("repo", help="the repository, for the findings")
-    parser.add_argument("readme", help="the tracked README, or empty for none")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
-    return audit(args.file, args.repo, args.readme)
+    ).parse_args(argv)
+    here = Path.cwd()
+    if not tracked.has(FILE, root=here):
+        return skipped(f"no tracked {FILE}")
+    readme = next(iter(tracked.tracked(*READMES, root=here)), "")
+    repo = os.environ.get("GITHUB_REPOSITORY") or here.name
+    return audit(FILE, repo, readme)

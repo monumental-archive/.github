@@ -24,13 +24,14 @@ the environment (#2638). A file counts when git tracks it (#2013).
 Each refusal names its cause, never a mute exit 1 (#905): `lint`'s is
 a finding, and `fix` says it and exits 0, on the fixer contract (#2496)
 — both halves skip the same states, and what `fix` cannot render
-`lint` reds. The refusal is belt/project_licence.py's RefusedError,
+`lint` reds. The refusal is belt/project_licence.py's UnderivedError,
 the licence reader's own included, raised once (#2500): every refusal
 that leaves the others readable is collected, one says itself and
 several are one refusal naming each. A REUSE.toml that does not parse,
 or an annotation that does not decode, is a file the reader cannot
-read: its finding, and either half is red. Exit 0 on a skip, a render, a
-refusal `fix` said, or no drift; 1 with a finding; 2 on a usage error.
+read: the reader's refusal, and either half is red. Exit 0 on a skip, a
+render, a refusal `fix` said, or no drift; 1 with a finding; 2 on a
+usage error.
 """
 
 from __future__ import annotations
@@ -44,10 +45,10 @@ from pathlib import Path
 
 from belt import citation, decoded, findings, identity, project_licence, selections
 from belt import tracked as git_tracked
-from belt.project_licence import RefusedError
+from belt.project_licence import UnderivedError
+from belt.skipped import skipped
 from belt.tree import ROOT
 
-EXIT_RED = 1
 FIX = "fix:badges"
 LINT = "lint:badges"
 BEGIN = "<!-- badges:begin -->"
@@ -221,13 +222,12 @@ def org_path(config: dict[str, object]) -> str:
         SPDX-PackageDownloadLocation without its GitHub prefix.
 
     Raises:
-        RefusedError: REUSE.toml states no download location.
+        UnderivedError: REUSE.toml states no download location.
 
     """
     url = citation.supplied(config, "SPDX-PackageDownloadLocation")
     if not url:
-        msg = "REUSE.toml carries no SPDX-PackageDownloadLocation"
-        raise RefusedError(msg)
+        raise UnderivedError("REUSE.toml carries no SPDX-PackageDownloadLocation")
     return url.removeprefix(GITHUB)
 
 
@@ -353,7 +353,7 @@ def reuse_shield(tree: Tree) -> list[str]:
     ]
 
 
-def licence(config: dict[str, object], refused: list[RefusedError]) -> list[str]:
+def licence(config: dict[str, object], refused: list[UnderivedError]) -> list[str]:
     """Render the licence shield (#1161), from the one reader (#1589).
 
     A REUSE.toml that names no expression, or whose expressions leave
@@ -365,21 +365,22 @@ def licence(config: dict[str, object], refused: list[RefusedError]) -> list[str]
     """
     try:
         chosen = project_licence.licence(config)
-    except RefusedError as refusal:
+    except UnderivedError as refusal:
         refused.append(refusal)
         return []
     if not chosen:
-        msg = (
-            "REUSE.toml carries no SPDX-License-Identifier — the licence shield"
-            " has nothing to state"
+        refused.append(
+            UnderivedError(
+                "REUSE.toml carries no SPDX-License-Identifier — the licence shield"
+                " has nothing to state"
+            )
         )
-        refused.append(RefusedError(msg))
         return []
     badge = f"https://img.shields.io/badge/license-{shield_esc(chosen)}-blue"
     return [f"[![license]({badge})](LICENSES/)"]
 
 
-def coverage(tree: Tree, refused: list[RefusedError]) -> list[str]:
+def coverage(tree: Tree, refused: list[UnderivedError]) -> list[str]:
     """Render the coverage shield, where a floor is tracked (#347).
 
     Its one producer is the gate's coverage upload, which skips clean
@@ -394,18 +395,17 @@ def coverage(tree: Tree, refused: list[RefusedError]) -> list[str]:
     if not has(".coverage-floor"):
         return []
     if not tree.any_workflow(CODECOV):
-        msg = (
-            ".coverage-floor is tracked and no workflow passes codecov-token —"
-            " the coverage shield has no producer"
-        )
         refused.append(
-            RefusedError(
-                msg,
-                "add under the gate stub's ci job:",
-                "  secrets:",
-                # The ci job's `secrets:` in workflow-templates/ci.yml, which
-                # test_badges.py decodes and compares (#1923).
-                "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
+            UnderivedError(
+                ".coverage-floor is tracked and no workflow passes codecov-token —"
+                " the coverage shield has no producer",
+                [
+                    "add under the gate stub's ci job:",
+                    "  secrets:",
+                    # The ci job's `secrets:` in workflow-templates/ci.yml,
+                    # which test_badges.py decodes and compares (#1923).
+                    "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
+                ],
             )
         )
         return []
@@ -495,23 +495,23 @@ def continuous_image(tree: Tree) -> str:
         The image, or "" when no stub calls continuous.yml.
 
     Raises:
-        RefusedError: the policy does not parse or does not declare both.
+        UnderivedError: the policy does not parse or does not declare both.
 
     """
     policy = ROOT / POLICY
     try:
         document = decoded.load_json(policy.read_bytes())
     except (OSError, decoded.UndecodableError) as error:
-        msg = f"{policy} does not parse: {error}"
-        raise RefusedError(msg) from None
+        raise UnderivedError(f"{policy} does not parse: {error}") from None
     found: object = document
     for key in ("evidence", "continuous"):
         found = found.get(key) if decoded.is_object(found) else None
     block = found if decoded.is_object(found) else {}
     path, uses = block.get("stubPath"), block.get("stubUses")
     if not (isinstance(path, str) and path and isinstance(uses, str) and uses):
-        msg = f"{policy} declares no evidence.continuous stubPath and stubUses"
-        raise RefusedError(msg)
+        raise UnderivedError(
+            f"{policy} declares no evidence.continuous stubPath and stubUses"
+        )
     if not has(path):
         return ""
     call = f"{uses}{path}@"
@@ -555,7 +555,7 @@ class Org:
             The owner and the ghcr shield's prefix.
 
         Raises:
-            RefusedError: the declaration cannot give one.
+            UnderivedError: the declaration cannot give one.
 
         """
         try:
@@ -563,10 +563,10 @@ class Org:
                 identity.field("owner", ROOT), identity.field("shield-ghcr", ROOT)
             )
         except identity.IdentityError as error:
-            raise RefusedError(str(error)) from None
+            raise UnderivedError(str(error)) from None
 
 
-def registries(tree: Tree, refused: list[RefusedError]) -> list[str]:
+def registries(tree: Tree, refused: list[UnderivedError]) -> list[str]:
     """Render the registry shields the publish classes imply.
 
     A class whose name the tree does not state is refused into
@@ -584,11 +584,12 @@ def registries(tree: Tree, refused: list[RefusedError]) -> list[str]:
     if "rust-crate" in published:
         crate = tree.states.get("crates")
         if not crate:
-            msg = (
-                "classes include rust-crate but .badge-states names no crate"
-                " ('crates <name>')"
+            refused.append(
+                UnderivedError(
+                    "classes include rust-crate but .badge-states names no crate"
+                    " ('crates <name>')"
+                )
             )
-            refused.append(RefusedError(msg))
         else:
             shields = [
                 (
@@ -608,11 +609,12 @@ def registries(tree: Tree, refused: list[RefusedError]) -> list[str]:
     if "wasm-npm" in published:
         pkg = tree.states.get("npm")
         if not pkg:
-            msg = (
-                "classes include wasm-npm but .badge-states names no package"
-                " ('npm <name>')"
+            refused.append(
+                UnderivedError(
+                    "classes include wasm-npm but .badge-states names no package"
+                    " ('npm <name>')"
+                )
             )
-            refused.append(RefusedError(msg))
         else:
             shields.append(
                 f"[![npm](https://img.shields.io/npm/v/%40{org.owner}%2F{pkg}.svg)]"
@@ -624,7 +626,11 @@ def registries(tree: Tree, refused: list[RefusedError]) -> list[str]:
 
 
 def images(
-    tree: Tree, org: Org, published: str, cont_img: str, refused: list[RefusedError]
+    tree: Tree,
+    org: Org,
+    published: str,
+    cont_img: str,
+    refused: list[UnderivedError],
 ) -> list[str]:
     """Render one ghcr shield per image, each once.
 
@@ -647,11 +653,12 @@ def images(
         # Before the continuous image is added, so it cannot stand in
         # for the extension-crate-dir this asks for.
         if not names:
-            msg = (
-                "classes include pgrx-extension but the publish stub names no"
-                " extension-crate-dir"
+            refused.append(
+                UnderivedError(
+                    "classes include pgrx-extension but the publish stub names no"
+                    " extension-crate-dir"
+                )
             )
-            refused.append(RefusedError(msg))
     if cont_img:
         names.append(cont_img)
     names += tree.states.all("ghcr")
@@ -662,7 +669,7 @@ def images(
     ]
 
 
-def statics(tree: Tree, refused: list[RefusedError]) -> list[str]:
+def statics(tree: Tree, refused: list[UnderivedError]) -> list[str]:
     """Render the repository's own shields (#1161).
 
     Declared in `.badge-states` as `static <path> <label>=<message>`,
@@ -683,18 +690,20 @@ def statics(tree: Tree, refused: list[RefusedError]) -> list[str]:
         rest = rest.strip()
         label, _, message = rest.partition("=")
         if not label or not message:
-            msg = (
-                "malformed static line — want 'static <path> <label>=<message>':"
-                f" static {path} {rest}"
+            refused.append(
+                UnderivedError(
+                    "malformed static line — want 'static <path> <label>=<message>':"
+                    f" static {path} {rest}"
+                )
             )
-            refused.append(RefusedError(msg))
             continue
         if not has(path):
-            msg = (
-                f"static shield '{rest}' names {path}, which is not a tracked file"
-                " — a claim needs its enforcer"
+            refused.append(
+                UnderivedError(
+                    f"static shield '{rest}' names {path}, which is not a tracked"
+                    " file — a claim needs its enforcer"
+                )
             )
-            refused.append(RefusedError(msg))
             continue
         badge = f"https://img.shields.io/badge/{shield_esc(label)}-{shield_esc(message)}-blue"
         shields.append(f"[![{label}]({badge})]({path})")
@@ -733,7 +742,7 @@ def block(config: dict[str, object]) -> list[str]:
         Its lines, in render order.
 
     Raises:
-        RefusedError: a fact the render needs is absent or contradicted.
+        UnderivedError: a fact the render needs is absent or contradicted.
 
     """
     tree = Tree(
@@ -741,7 +750,7 @@ def block(config: dict[str, object]) -> list[str]:
         States.load(),
         selections.selected("workflows", root=Path.cwd()),
     )
-    refused: list[RefusedError] = []
+    refused: list[UnderivedError] = []
     lines = gate(tree) + scorecard(tree) + levels(tree)
     lines += bestpractices(tree) + reuse_shield(tree) + licence(config, refused)
     lines += coverage(tree, refused)
@@ -750,19 +759,18 @@ def block(config: dict[str, object]) -> list[str]:
     published: list[str] = []
     try:
         published = registries(tree, refused)
-    except RefusedError as refusal:
+    except UnderivedError as refusal:
         refused.append(refusal)
     lines += published + statics(tree, refused)
     if len(refused) == 1:
         raise refused[0]
     if refused:
-        msg = f"the badge block cannot be derived — {len(refused)} refusals:"
-        raise RefusedError(
-            msg,
-            *[
+        raise UnderivedError(
+            f"the badge block cannot be derived — {len(refused)} refusals:",
+            [
                 line
                 for each in refused
-                for line in (each.message, *(f"  {d}" for d in each.detail))
+                for line in (str(each), *(f"  {d}" for d in each.detail))
             ],
         )
     live = tree.states.get("bestpractices") not in {"", "pending"}
@@ -770,45 +778,36 @@ def block(config: dict[str, object]) -> list[str]:
     return lines
 
 
-def derive() -> list[str] | None:
+def derive() -> list[str]:
     """Derive the block.
 
-    REUSE.toml must be tracked; the caller asks. A RefusedError from the
-    derivation is the caller's to say, in its half's way; an annotation
-    that does not decode is the reader's findings.RefusedError (#2690).
+    REUSE.toml must be tracked; the caller asks. An UnderivedError is
+    the caller's to say, in its half's way; a REUSE.toml or an
+    annotation the reader cannot read is its findings.RefusedError,
+    red in either half (#2690).
 
     Returns:
-        The block's lines, or None when REUSE.toml cannot be read,
-        which its reader writes as a finding.
+        The block's lines.
 
     """
-    config = project_licence.reuse()
-    if config is None:
-        return None
-    return block(config)
+    return block(project_licence.reuse())
 
 
-def adopted(half: str) -> str | None:
-    """Read README.md where the badge machinery is adopted, else skip.
+def unadopted(text: str) -> str:
+    """Say why the badge machinery is not adopted here.
 
     Both halves skip the same states (#2496): a fixer skips what its
     lint skips.
 
     Returns:
-        README.md's text, or None on a skip, said under the half's name.
+        The skip's reason, given README.md's text; "" where adopted.
 
     """
     if not (has(README) and has(REUSE)):
-        print(f"{half}: no README or REUSE.toml, skipped", flush=True)
-        return None
-    text = read(README)
+        return "no README or REUSE.toml"
     if BEGIN not in text:
-        print(
-            f"{half}: no badges:begin marker, machinery not adopted here yet, skipped",
-            flush=True,
-        )
-        return None
-    return text
+        return "no badges:begin marker, machinery not adopted here yet"
+    return ""
 
 
 def spliced(text: str, lines: list[str]) -> str:
@@ -842,13 +841,13 @@ def fix() -> int:
     the reader's refusal, which the launcher writes (#2690).
 
     Returns:
-        0 on a skip, a render or a refusal said; EXIT_RED when
-        REUSE.toml cannot be read.
+        0 on a skip, a render or a refusal said.
 
     """
-    text = adopted(FIX)
-    if text is None:
-        return 0
+    text = read(README)
+    why = unadopted(text)
+    if why:
+        return skipped(why)
     if END not in text:
         print(
             f"{FIX}: README.md carries badges:begin and no badges:end — add it"
@@ -858,11 +857,9 @@ def fix() -> int:
         return 0
     try:
         lines = derive()
-    except RefusedError as refusal:
-        print(refusal.said(FIX), end="", flush=True)
+    except UnderivedError as refusal:
+        print(refusal.said(), flush=True)
         return 0
-    if lines is None:
-        return EXIT_RED
     Path(README).write_text(spliced(text, lines))
     count = sum(any(host in line for host in COUNTED) for line in lines)
     print(f"{FIX}: rendered {count} line(s) into README.md", flush=True)
@@ -897,67 +894,67 @@ def lint() -> int:
 
     The stray shields are read from README.md alone, so they are found
     whatever the derivation says; only the drift compare needs the
-    derived block.
+    derived block. Every refusal is raised at once, in that order
+    (#2706): the derivation's, the drift, the stray shields.
 
     Returns:
-        0 on a skip or agreement, EXIT_RED on a refusal or a finding.
+        0 on a skip or agreement.
+
+    Raises:
+        ExceptionGroup: of each findings.RefusedError found.
 
     """
-    text = adopted(LINT)
-    if text is None:
-        return 0
+    text = read(README)
+    why = unadopted(text)
+    if why:
+        return skipped(why)
+    refused: list[findings.RefusedError] = []
+    current, outside = regions(text)
     try:
         lines = derive()
-    except RefusedError as refusal:
-        findings.finding("", refusal.message, refusal.detail)
-        lines = None
-    except findings.RefusedError as refused:
-        # An annotation that does not decode: written here, and the
-        # stray shields are still read (#2690).
-        refused.write()
-        lines = None
-    red = lines is None
-    current, outside = regions(text)
-    if lines is not None and current != lines:
-        sys.stdout.writelines(
-            difflib.unified_diff(
-                [f"{line}\n" for line in current],
-                [f"{line}\n" for line in lines],
-                fromfile=README,
-                tofile=f"{README} (rendered)",
+    except findings.RefusedError as refusal:
+        refused.append(refusal)
+    else:
+        if current != lines:
+            sys.stdout.writelines(
+                difflib.unified_diff(
+                    [f"{line}\n" for line in current],
+                    [f"{line}\n" for line in lines],
+                    fromfile=README,
+                    tofile=f"{README} (rendered)",
+                )
             )
-        )
-        sys.stdout.flush()
-        findings.finding(
-            "",
-            "the badge block drifted from the tree's facts — run fix:badges and"
-            " commit the render",
-        )
-        red = True
+            sys.stdout.flush()
+            refused.append(
+                findings.RefusedError(
+                    "the badge block drifted from the tree's facts — run fix:badges"
+                    " and commit the render"
+                )
+            )
     # The block is the whole badge surface (#1161): a shield written by
     # hand outside it is one the derivation never saw.
     stray = [
         f"{README}:{number}: {line}" for number, line in outside if STRAY.search(line)
     ]
     if stray:
-        findings.finding(
-            "",
-            "shield(s) outside the rendered block:",
-            [
-                *stray,
-                (
-                    "every badge is rendered by fix:badges — declare a claim of the"
-                    " repository's own in .badge-states"
-                ),
-                (
-                    "as 'static <path> <label>=<message>', where <path> is the tracked"
-                    " file that enforces it"
-                ),
-            ],
+        refused.append(
+            findings.RefusedError(
+                "shield(s) outside the rendered block:",
+                [
+                    *stray,
+                    (
+                        "every badge is rendered by fix:badges — declare a claim of the"
+                        " repository's own in .badge-states"
+                    ),
+                    (
+                        "as 'static <path> <label>=<message>', where <path> is the"
+                        " tracked file that enforces it"
+                    ),
+                ],
+            )
         )
-        red = True
-    if red:
-        return EXIT_RED
+    if refused:
+        raise ExceptionGroup("lint:badges is red", refused)
     print(f"{LINT}: badge block agrees with the derivation", flush=True)
     return 0
 

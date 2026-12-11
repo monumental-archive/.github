@@ -132,6 +132,20 @@ Phase-1 rules, all proven in iiif-server:
   `lint:release-planned` reds a commit whose trailer is not its parent,
   so the queue removes a stale Release PR before it merges, and the
   next push regenerates it.
+- **A release commit is triaged before it lands** (#2727). The
+  release's dependency triage, `audit:deny` and `audit:go-vulns`, ran
+  only in `publish.yml`'s `sbom` job, after the tag, so an advisory or
+  a yank already true when the Release PR merged burned a version:
+  edtf v2.0.2's lock pinned a yanked serde, and the publish refused it
+  after `v2.0.2` was minted. The gate's `release-triage` job runs the
+  same two tasks on a merge group whose head is a release commit (the
+  `Planned-At:` trailer, read by `belt release-planned planned`), and
+  nowhere else. Red, the queue removes the Release PR: no release
+  commit lands and no tag is minted. The fix lands as its own pull
+  request and the next push regenerates the Release PR; a feed that
+  cannot be reached is red the same way, and the Release PR is queued
+  again. The publish-time triage stays the last word: an advisory in
+  the minutes between the merge and the publish still burns.
 - **A queued Release PR is regenerated, not left stale** (#1504). The
   forge refuses to move the branch of a queued pull request (HTTP 422),
   so on that refusal `belt release-pr open` takes the pull request out of

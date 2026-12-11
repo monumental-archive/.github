@@ -12,6 +12,10 @@ different files.
   `GIT_*` variable reaches git: git exports GIT_DIR to hooks in a
   linked worktree, and `-C` does not outrank it (#857). Raises
   `GitUnanswerableError` on any git status but 0.
+- `untracked(*pathspecs, root=None)`: the files on disk that git does
+  not track (`git ls-files -o`, ignored files included), read and
+  raised as `tracked` is, which shares its one runner: a tool's output
+  in a tree, such as a fuzz engine's failing input (#2706).
 - `has(path, root=None)`: whether git tracks `path` (#2013), on disk
   or not: an untracked file is absent, a tracked file deleted from the
   working tree present. Raises `GitUnanswerableError` on any git status
@@ -20,7 +24,7 @@ different files.
   NUL-separated on standard input (`typed_std.stdin_bytes`), decoded
   the same way.
 
-`tracked` and `has` raise the one error, its message carrying git's
+`tracked`, `untracked` and `has` raise the one error, its message carrying git's
 status and git's own words, and no caller catches it: belt/launcher.py
 ends the task with it as one finding (#2453).
 
@@ -71,22 +75,44 @@ def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
     Returns:
         The paths, relative to the tree's top, in git's order.
 
+    """
+    return _listed("tracked", [], pathspecs, root)
+
+
+def untracked(*pathspecs: str, root: Path | None = None) -> list[str]:
+    """List the files on disk the pathspecs match that git does not track.
+
+    Returns:
+        The paths, relative to the tree's top, in git's order.
+
+    """
+    return _listed("untracked", ["-o"], pathspecs, root)
+
+
+def _listed(
+    kind: str, options: list[str], pathspecs: tuple[str, ...], root: Path | None
+) -> list[str]:
+    """Run `git ls-files -z` with `options` over the pathspecs.
+
+    Returns:
+        The paths it lists, decoded, in git's order.
+
     Raises:
-        GitUnanswerableError: git exited with any status but 0.
+        GitUnanswerableError: git exited with any status but 0, naming
+            the `kind` of files it could not list.
 
     """
     where, env = _where(root)
     done = subprocess.run(
-        ["git", *where, "ls-files", "-z", "--", *pathspecs],
+        ["git", *where, "ls-files", "-z", *options, "--", *pathspecs],
         capture_output=True,
         env=env,
     )
     if done.returncode != 0:
-        msg = (
-            f"git could not list the tracked files (exit {done.returncode}):"
+        raise GitUnanswerableError(
+            f"git could not list the {kind} files (exit {done.returncode}):"
             f" {_said(done.stderr)}"
         )
-        raise GitUnanswerableError(msg)
     return split(done.stdout)
 
 
@@ -121,11 +147,10 @@ def has(path: str, root: Path | None = None) -> bool:
     )
     if done.returncode in {0, 1}:
         return done.returncode == 0
-    msg = (
+    raise GitUnanswerableError(
         f"git could not say whether {path} is tracked (exit {done.returncode}):"
         f" {_said(done.stderr)}"
     )
-    raise GitUnanswerableError(msg)
 
 
 def stdin_paths() -> list[str]:

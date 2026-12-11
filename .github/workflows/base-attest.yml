@@ -94,7 +94,7 @@ jobs:
         id: plan
         # One derivation and its tests: belt/release/matrix.py (#1385).
         run: |
-          "${ORG_PYTHON}" -I belt matrix base-images docker/pgrx-base-images.toml \
+          "${ORG_PYTHON}" -I . matrix base-images docker/pgrx-base-images.toml \
             >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
@@ -133,7 +133,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333).
           install_args: jq github:monumental-archive/stele

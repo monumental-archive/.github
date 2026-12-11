@@ -3,9 +3,10 @@
 The body of `lint:pg-schema` (`check`) and `fix:pg-schema` (`write`),
 one command so the lint and its fixer generate the surface the same way
 and cannot drift into judging one surface and writing another. It was
-`mise/pg-schema.sh` until #2191 moved it here. The judging and writing
-have table tests in `test_pg_schema.py`; the body's branches, in
-`test_pg_schema_task.py`.
+`mise/pg-schema.sh` until #2191 moved it here, and each task is this
+one command (#2706): a tree with no Cargo.toml tracked skips here. The
+judging and writing have table tests in `test_pg_schema.py`; the body's
+branches, in `test_pg_schema_task.py`.
 
 THE EXTENSION IS DERIVED, never declared, and so is its snapshot's
 path, `schema.snapshot.sql` beside the extension's Cargo.toml, so a
@@ -57,7 +58,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from belt import decoded, findings, pg_snapshots, rust_task, tracked
+from belt import decoded, findings, pg_snapshots, rust_task, selections, tracked
+from belt.skipped import skipped
 
 LINT = "lint:pg-schema"
 FIX = "fix:pg-schema"
@@ -84,96 +86,115 @@ def normalise(text: str) -> str:
     return "\n".join(sorted(statements)) + "\n"
 
 
-def surface(raw: str) -> str | None:
-    """Read and normalise the generated schema, or say why it cannot be.
+def surface(raw: str) -> str:
+    """Read and normalise the generated schema.
 
     Returns:
-        The normalised surface, or None after printing the reason.
+        The normalised surface.
+
+    Raises:
+        findings.RefusedError: it cannot be read, or normalises to
+            nothing.
 
     """
     try:
         text = decoded.load_text(Path(raw).read_bytes())
     except (OSError, decoded.UndecodableError) as err:
-        findings.finding("", f"cannot read the generated schema: {raw}: {err}")
-        return None
+        raise findings.RefusedError(
+            f"cannot read the generated schema: {raw}: {err}"
+        ) from err
     generated = normalise(text)
     if not generated:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the generated schema normalised to nothing",
             ["an extension with no SQL surface cannot be right"],
         )
-        return None
     return generated
 
 
-def check(raw: str, snapshot: str) -> int:
-    """Hold the generated surface to the tracked snapshot.
-
-    The snapshot and the generation are two inputs, each said when
-    unusable, so one red names both (#2500); only the comparison needs
-    the two.
+def recorded(snapshot: str) -> str:
+    """Read the tracked snapshot: tracked, as the module says, asked of git.
 
     Returns:
-        0 when they match; 1 when the snapshot is untracked, unreadable
-        or different, or the generation is unusable.
+        Its text.
+
+    Raises:
+        findings.RefusedError: it is not tracked, or cannot be read.
 
     """
-    recorded = None
-    if tracked.has(snapshot):
-        try:
-            recorded = decoded.load_text(Path(snapshot).read_bytes())
-        except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"cannot read {snapshot}: {err}")
-    else:
-        findings.finding(
-            "",
+    if not tracked.has(snapshot):
+        raise findings.RefusedError(
             f"no snapshot tracked at {snapshot}",
             [f"run `mise run {FIX}` to write it, read it, and commit it"],
         )
-    generated = surface(raw)
-    if recorded is None or generated is None:
-        return 1
-    if recorded == generated:
-        return 0
+    try:
+        return decoded.load_text(Path(snapshot).read_bytes())
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(f"cannot read {snapshot}: {err}") from err
+
+
+def check(raw: str, snapshot: str) -> list[findings.RefusedError]:
+    """Hold the generated surface to the tracked snapshot.
+
+    The snapshot and the generation are two inputs, each refused when
+    unusable, so one red names both (#2500); only the comparison needs
+    the two. A difference is printed as a diff before it is refused.
+
+    Returns:
+        The judgement's refusals, for the walk to write: none when the
+        two match; the snapshot's, then the generation's; or that they
+        differ.
+
+    """
+    read: list[str] = []
+    refusals: list[findings.RefusedError] = []
+    for reader, source in ((recorded, snapshot), (surface, raw)):
+        try:
+            read.append(reader(source))
+        except findings.RefusedError as refused:
+            refusals.append(refused)
+    if refusals:
+        return refusals
+    want, generated = read
+    if want == generated:
+        return []
     sys.stdout.writelines(
         difflib.unified_diff(
-            recorded.splitlines(keepends=True),
+            want.splitlines(keepends=True),
             generated.splitlines(keepends=True),
             fromfile=snapshot,
             tofile="generated",
         ),
     )
-    findings.finding(
-        "",
-        f"the SQL surface differs from {snapshot}",
-        [
-            "read the diff above first: it is the surface change this commit makes",
-            f"if it is intended, run `mise run {FIX}` and commit the snapshot with",
-            "the upgrade script it implies (sql/<ext>--<previous>--<this>.sql)",
-        ],
-    )
-    return 1
+    return [
+        findings.RefusedError(
+            f"the SQL surface differs from {snapshot}",
+            [
+                "read the diff above first: it is the surface change this commit makes",
+                f"if it is intended, run `mise run {FIX}` and commit the snapshot with",
+                "the upgrade script it implies (sql/<ext>--<previous>--<this>.sql)",
+            ],
+        )
+    ]
 
 
-def write(raw: str, snapshot: str) -> int:
+def write(raw: str, snapshot: str) -> list[findings.RefusedError]:
     """Write the normalised generated surface to the snapshot path.
 
     Returns:
-        0 once written; 1 when the generation is unusable or the path
-        cannot be written.
+        The judgement's refusals, for the walk to write: none once
+        written; the generation's, or that the path cannot be written.
 
     """
-    generated = surface(raw)
-    if generated is None:
-        return 1
     try:
+        generated = surface(raw)
         Path(snapshot).write_text(generated)
+    except findings.RefusedError as refused:
+        return [refused]
     except OSError as err:
-        findings.finding("", f"cannot write {snapshot}: {err}")
-        return 1
+        return [findings.RefusedError(f"cannot write {snapshot}: {err}")]
     print(f"{FIX}: wrote {snapshot}")
-    return 0
+    return []
 
 
 def generate(each: pg_snapshots.Snapshot, out: Path, prepared: dict[str, str]) -> int:
@@ -210,19 +231,19 @@ def body(mode: str) -> int:
 
     Returns:
         `generated`'s status; 0 when there is no extension; the
-        derivation's or the registration's red status; 1 on a finding.
+        derivation's or the registration's red status.
+
+    Raises:
+        findings.RefusedError: there is an extension and no cargo-pgrx.
 
     """
-    label = LINT if mode == "check" else FIX
     status, owned = pg_snapshots.derive()
     if status != 0:
         return status
     if not owned:
-        print(f"{label}: no pgrx extension tracked, skipped")
-        return 0
+        return skipped("no pgrx extension tracked")
     if shutil.which("cargo-pgrx") is None:
-        findings.finding("", NO_CARGO_PGRX)
-        return 1
+        raise findings.RefusedError(NO_CARGO_PGRX)
     status, prepared = rust_task.register([each.major for each in owned])
     if status != 0:
         return status
@@ -236,7 +257,8 @@ def generated(
 
     Every extension is compiled and judged, so one red names every
     snapshot that differs and every compile that fails (#2500); a
-    failed compile leaves only its own extension unjudged.
+    failed compile leaves only its own extension unjudged. A judgement's
+    refusals are written here, and the walk goes on.
 
     Returns:
         0 when every snapshot matched or was written; otherwise the
@@ -251,7 +273,9 @@ def generated(
     for each in owned:
         status = generate(each, out, prepared)
         if status == 0:
-            status = judged(str(out / f"{each.name}.raw.sql"), each.path)
+            for refused in judged(str(out / f"{each.name}.raw.sql"), each.path):
+                refused.write()
+                status = refused.status
         if status == 0:
             done += f" {each.name}(pg{each.major})"
         elif red is None:
@@ -275,7 +299,8 @@ def main(argv: list[str]) -> int:
     """Run `check` (lint:pg-schema) or `write` (fix:pg-schema).
 
     Returns:
-        The body's status; argparse's 2 on a usage error.
+        0 on a skip, else the body's status; argparse's 2 on a usage
+        error.
 
     """
     parser = argparse.ArgumentParser(
@@ -286,4 +311,6 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
+    if not selections.selected("cargo-manifests"):
+        return skipped("no Cargo.toml tracked")
     return body(args.mode)

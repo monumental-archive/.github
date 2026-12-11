@@ -3,11 +3,16 @@ r"""audit:org-pins: every org repository's canon references, checked from the ca
     belt org-pins
 
 The vantage half of #310 finding 1 (the task's comment in
-mise/config.toml has the history). The org is named by
-`GITHUB_REPOSITORY_OWNER` (#579), the canon by `belt identity`'s owner
-and repo. The walk:
+mise/config.toml has the history). It runs in the canon only: a tree
+that does not track security/identity.toml is a skip, said so (#738,
+#2706). The org is named by `GITHUB_REPOSITORY_OWNER` (#579), the canon
+by `identity.repository()`. What the walk needs and cannot have, gh,
+the token, the org or the canon, is refused together, each part said
+(#2706). The walk:
 
 1. the canon's `v*` tags, in `sort -V` order; none is a skip, by name;
+   tags that cannot be listed, and an org that cannot be, are refused
+   together;
 2. the org's listing, reconciled BY NAME against the roster
    (belt/roster.py, #680), so a token that sees fewer repositories than
    exist is red, never a quieter run;
@@ -40,6 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import canon_lag, decoded, findings, identity, roster
+from belt.skipped import skipped
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -203,27 +209,50 @@ class Walk:
         return red
 
 
-def listing(owner: str, env: Mapping[str, str]) -> list[str] | None:
+def tagged(canon: str, env: Mapping[str, str]) -> list[str]:
+    """Read the canon's release tags, belt/canon_lag.py's listing.
+
+    Returns:
+        The `v*` tags, oldest first; none for a canon never released.
+
+    Raises:
+        findings.RefusedError: git cannot list them: that is not an
+            empty listing.
+
+    """
+    tags = canon_lag.canon_tags(canon, env)
+    if tags is None:
+        raise findings.RefusedError(
+            f"could not list the tags of https://github.com/{canon}"
+        )
+    return tags
+
+
+def listing(owner: str, env: Mapping[str, str]) -> list[str]:
     """Read the org's repository names.
 
     Returns:
-        The names, or None when they cannot be read (said).
+        The names.
+
+    Raises:
+        findings.RefusedError: they cannot be listed, or the listing is
+            not pages of named repositories.
 
     """
     endpoint = f"orgs/{owner}/repos"
     done = canon_lag.run(["gh", "api", endpoint, "--paginate", "--slurp"], env)
-    if done.status == 0:
-        try:
-            return [
-                decoded.as_str(decoded.as_object(r, "a repository").get("name"), "name")
-                for page in decoded.as_array(decoded.load_json(done.out), "the pages")
-                for r in decoded.as_array(page, "a page")
-            ]
-        except decoded.UndecodableError as err:
-            findings.finding("", f"{endpoint} is unreadable: {err}")
-            return None
-    findings.finding("", f"{endpoint} could not be listed (gh exit {done.status})")
-    return None
+    if done.status:
+        raise findings.RefusedError(
+            f"{endpoint} could not be listed (gh exit {done.status})"
+        )
+    try:
+        return [
+            decoded.as_str(decoded.as_object(r, "a repository").get("name"), "name")
+            for page in decoded.as_array(decoded.load_json(done.out), "the pages")
+            for r in decoded.as_array(page, "a page")
+        ]
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"{endpoint} is unreadable: {err}") from err
 
 
 @dataclass(frozen=True)
@@ -235,42 +264,48 @@ class Setting:
     canon: str
 
 
-def setting() -> Setting | None:
+def setting() -> Setting:
     """Read what the walk needs before it starts.
 
     Returns:
-        The setting, or None when a part is missing (said).
+        The setting.
+
+    Raises:
+        ExceptionGroup: each part that is missing, a `findings.RefusedError`
+            apiece, in the order gh, the token, the org, the canon.
 
     """
-    gh = shutil.which("gh")
-    if gh is None:
-        findings.finding("", "gh missing")
-    token = os.environ.get("GH_TOKEN")
+    missing: list[findings.RefusedError] = []
+    if shutil.which("gh") is None:
+        missing.append(findings.RefusedError("gh missing"))
+    token = os.environ.get("GH_TOKEN", "")
     if not token:
-        findings.finding(
-            "",
-            "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,",
-            [
-                "clones and reads tags for every member of the population, and a",
-                "private member is invisible without a credential. A tokenless run",
-                "would clone what it can and print the rest as findings against",
-                "repositories it never saw (#692).",
-            ],
+        missing.append(
+            findings.RefusedError(
+                "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,",
+                [
+                    "clones and reads tags for every member of the population, and a",
+                    "private member is invisible without a credential. A tokenless run",
+                    "would clone what it can and print the rest as findings against",
+                    "repositories it never saw (#692).",
+                ],
+            )
         )
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
-        findings.finding(
-            "",
-            "GITHUB_REPOSITORY_OWNER unset — audit:org-pins walks an org the"
-            " environment names (#579) — Actions sets it; a local run exports it",
+        missing.append(
+            findings.RefusedError(
+                "GITHUB_REPOSITORY_OWNER unset — audit:org-pins walks an org the"
+                " environment names (#579) — Actions sets it; a local run exports it"
+            )
         )
-    canon = None
+    canon = ""
     try:
-        canon = f"{identity.field('owner')}/{identity.field('repo')}"
+        canon = identity.repository()
     except identity.IdentityError as err:
-        findings.finding("", str(err))
-    if gh is None or not token or not owner or canon is None:
-        return None
+        missing.append(err)
+    if missing:
+        raise ExceptionGroup("what the walk needs", missing)
     return Setting(token, owner, canon)
 
 
@@ -278,29 +313,39 @@ def main(argv: list[str]) -> int:
     """Walk the org's canon references from the canon.
 
     Returns:
-        0 when every reference is current or inside the grace, or the
-        canon has no tags; 1 on a finding; 2 when the roster is refused.
+        0 when every reference is current or inside the grace, the canon
+        has no tags, or the tree is not the canon; 1 on a finding; 2 when
+        the roster is refused.
+
+    Raises:
+        ExceptionGroup: what the walk needs is missing (`setting`), or the
+            tags and the org's listing, either or both, cannot be read.
 
     """
     argparse.ArgumentParser(
         prog="belt org-pins",
         description="Check every org repository's canon references from the canon",
     ).parse_args(argv)
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     given = setting()
-    if given is None:
-        return 1
     env = authenticated(given.token)
-    tags = canon_lag.canon_tags(given.canon, env)
-    if tags is None:
-        findings.finding(
-            "", f"could not list the tags of https://github.com/{given.canon}"
-        )
-    elif not tags:
-        print(f"{TASK}: canon has no tags, skipped")
-        return 0
-    repos = listing(given.owner, env)
-    if tags is None or repos is None:
-        return 1
+    unread: list[findings.RefusedError] = []
+    tags: list[str] = []
+    try:
+        tags = tagged(given.canon, env)
+    except findings.RefusedError as refused:
+        unread.append(refused)
+    else:
+        if not tags:
+            return skipped("canon has no tags")
+    repos: list[str] = []
+    try:
+        repos = listing(given.owner, env)
+    except findings.RefusedError as refused:
+        unread.append(refused)
+    if unread:
+        raise ExceptionGroup("the tags or the org cannot be read", unread)
     status = roster.reconcile(repos, Path.cwd())
     if status:
         return status

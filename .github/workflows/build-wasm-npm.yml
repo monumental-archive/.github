@@ -124,7 +124,7 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the wasm-npm class" \
             rust wasm-pack node >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -134,12 +134,12 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.2
+          version: 2026.12.3
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Assert the caller pinned its build inputs
@@ -207,7 +207,7 @@ jobs:
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" pack-wasm'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pack-wasm'
       - name: Emit the inventory plan (which package this artifact ships)
         # The artifact-to-package mapping exists with certainty exactly
         # once — here, where the tarball was just packed from the crate
@@ -228,7 +228,7 @@ jobs:
         env:
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           PLAN_DOC_PREFIX: sbom-npm-
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" wasm-inventory-plan'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" wasm-inventory-plan'
       - name: Stage the plan under its artifact's name
         # The artifact carries its own name (#2178): publish.yml merges
         # every sbom-plan-* flat and reads sbom-plan-*/plan.json, so the

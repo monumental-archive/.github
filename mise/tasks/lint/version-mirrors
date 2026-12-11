@@ -1,11 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-org_tracked_has .github/workflows/release.yml || {
-  echo "lint:version-mirrors: no release.yml, not a versioned repo, skipped"
-  exit 0
-}
-command -v stele > /dev/null || {
-  org_finding "" "stele missing from the belt"
-  exit 1
-}
-stele derive bump --git-dir . --check
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" version-mirrors

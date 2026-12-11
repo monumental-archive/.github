@@ -39,11 +39,18 @@ A SHARD of the gate's row (#2160): ORG_SHARD=k/n keeps shard k's hand
 of the belt's one deal (`shard.dealt`, #2664), longest first by the
 times the default branch's last push kept, a count deal where it kept
 none, and the shard reports what it kept for the gate's union check
-(belt/shard.py). Where the row records (ORG_SHARD_REPORTS), the belt's
-vitest plugin (mise/vitest-shards.mjs `orgShards()`, which the wrapper
-config adds) writes each file's time to the file ORG_SHARD_DURATIONS
-names (`shard.recording`), for the next deal (belt/shard_times.py). The
-collection question above holds every file.
+(belt/shard.py). vitest reads a file argument as a substring filter,
+not a path, so a shard's share never goes as one (#2736): the run is
+handed `--shard=k/n` and the share in the file ORG_SHARD_SHARE names,
+and the repository's own sequencer, which the wrapper config keeps,
+runs exactly that share. An unsharded run names every property file
+as an argument, where a filter can match only a file already in the
+run. Where the row records (ORG_SHARD_REPORTS), the repository's own
+durations reporter, which the wrapper config keeps, writes each file's
+time to the file ORG_SHARD_DURATIONS names (`shard.recording`; the
+protocol is belt/shard_runner.py's), for the next deal
+(belt/shard_times.py). The collection question above holds every
+file.
 
 HOW THE SEED REACHES FAST-CHECK, measured on vitest 4.1.12 and
 fast-check 4.9.0 as monumental-archive locks them (the verdict entry in
@@ -53,9 +60,10 @@ process: `fc.configureGlobal`. vitest's CLI refuses `--setupFiles`
 (`CACError: Unknown option`), so the setup file reaches vitest through
 a WRAPPER CONFIG this command writes to a scratch directory and hands
 vitest with `-c`. The wrapper imports the repository's own
-vitest config unchanged and adds, for this run only, the belt's vitest
-plugin, a JSON report,
-which `unproven` reads to prove every file ran, and a reporter whose
+vitest config unchanged and adds, for this run only, to the
+repository's own reporters (vitest's "default" where it names none) a
+JSON report, which `unproven` reads to prove every file ran, and a
+reporter whose
 `onInit` hands the belt's setup file to every project vitest resolved,
 however the config declared it (#2104): a project does not inherit
 the root's `setupFiles`. The same hook sets each project's `exclude`
@@ -89,8 +97,9 @@ changing a project's config is not a contract vitest documents, and
 that list is what makes a vitest that stops loading the seed red by
 name rather than green at fast-check's own random seed. vitest exits 0
 for a filter that matched nothing it could run, or for a file no
-project includes, so the JSON report is the proof each file ran, and
-the seeded list that it ran under the belt's seed.
+project includes, so the JSON report is the proof each file of the
+share ran and that no file outside it did, and the seeded list that
+each ran under the belt's seed.
 
     belt typescript-properties gate|audit|lint
 
@@ -115,10 +124,11 @@ from belt import (
     findings,
     shard,
     shard_runner,
+    tool_run,
     tracked,
-    tree,
     typed_std,
 )
+from belt.skipped import skipped
 
 EXIT_USAGE = 2
 
@@ -241,8 +251,6 @@ appendFileSync(seeded, `${expect.getState().testPath}\\n`);
 WRAPPER = """\
 // Written by the belt's typescript_properties.py for one run (#1549).
 {import_line}
-// The belt's vitest plugin: each file's time, for the timed deal (#2664).
-import {{ orgShards }} from {plugin};
 const files = {files};
 const setup = {setup};
 const exclude = {exclude};
@@ -273,11 +281,12 @@ export default async (env: any) => {{
   const narrowed = test.projects === undefined ? {{ include: files, exclude }} : {{}};
   return {{
     ...config,
-    plugins: [...(config.plugins ?? []), orgShards()],
     test: {{
       ...test,
       ...narrowed,
-      reporters: ["default", "json", seeder],
+      // The repository's own reporters kept: its durations reporter
+      // times the property files too (belt/shard_runner.py's protocol).
+      reporters: [...(test.reporters ?? ["default"]), "json", seeder],
       outputFile: {{ json: process.env.ORG_PROPERTY_REPORT }},
     }},
   }};
@@ -308,12 +317,8 @@ CONFIGS = tuple(
 # The runner a shard's report and its recorded times name
 # (belt/shard_times.py's FORMATS).
 REPORTED = "typescript-properties"
-# The belt's vitest plugin, which records each file's time (#2664).
-PLUGIN = tree.MISE / "vitest-shards.mjs"
 # The audit's random seed: fast-check takes a 32-bit signed integer.
 SEED_BOUND = 2**31
-# A shell's status for a child killed by a signal.
-SIGNALLED = 128
 
 
 @dataclass(frozen=True)
@@ -568,7 +573,6 @@ def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
             files=json.dumps(files),
             exclude=json.dumps(DEFAULT_EXCLUDE),
             setup=json.dumps(str(setup)),
-            plugin=json.dumps(str(PLUGIN)),
         )
     )
     return wrapper
@@ -624,11 +628,13 @@ def listed_files(data: object) -> set[str]:
 
 
 def unproven(report: Path, seeded: Path, files: list[str]) -> list[str]:
-    """Name each property file not proven to have run, with a test, seeded.
+    """Hold the run to its share: each file ran a test, seeded, and no other.
 
     Returns:
-        One line per file that did not, or the one line saying the
-        report or the seeded list cannot be read; empty when each did.
+        One line per file of the share not proven to have run a test
+        seeded, then per file the report says ran outside the share; or
+        the one line saying the report or the seeded list cannot be
+        read; empty when the run was its share.
 
     """
     try:
@@ -651,6 +657,12 @@ def unproven(report: Path, seeded: Path, files: list[str]) -> list[str]:
             found.append(f"{name}: did not run, or ran no test")
         elif path not in under_seed:
             found.append(f"{name}: ran without the belt's seed")
+    share = {str(Path(name).resolve()) for name in files}
+    found.extend(
+        f"{Path(path).relative_to(Path.cwd(), walk_up=True)}:"
+        " ran outside this shard's share"
+        for path in sorted(ran.keys() - share)
+    )
     return found
 
 
@@ -686,57 +698,58 @@ def lint(label: str) -> int:
     """Hold every tracked source to the design conditions.
 
     Returns:
-        0 when clean or skipped, 1 on a finding.
+        0 when clean or skipped.
+
+    Raises:
+        findings.RefusedError: a source breaks a condition, each named.
 
     """
     sources = tracked.tracked(NOT_VENDORED, *SOURCES)
     if not sources:
-        print(f"{label}: no TypeScript or JavaScript tracked, skipped")
-        return 0
+        return skipped("no TypeScript or JavaScript tracked")
     found = lint_findings(sources)
     if found:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "properties live in *.prop.test.* files and take the belt's bounds:",
             found,
         )
-        return 1
     print(f"{label}: {len(sources)} file(s) clean")
     return 0
 
 
-def runner(pins: set[str]) -> Path | None:
+def runner(pins: set[str]) -> Path:
     """Find the repository's own vitest, refusing by name where there is none.
 
     Returns:
-        Its path, or None after the finding.
+        Its path.
+
+    Raises:
+        findings.RefusedError: the lockfile pins no vitest, or none is
+            installed.
 
     """
     if "vitest" not in pins:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "*.prop.test.* tracked but the lockfile pins no vitest —",
             ["the leg runs properties with the repository's own vitest (#1549)"],
         )
-        return None
     vitest = Path.cwd() / RUNNER
     if not os.access(vitest, os.X_OK):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "vitest is in the lockfile but not installed — install from the",
             ["lockfile first (pnpm install --frozen-lockfile, or npm ci)"],
         )
-        return None
     return vitest
 
 
 def collects_none(
     vitest: Path, scratch: Path, files: list[str], config: str | None
-) -> bool:
-    """Ask vitest whether the repository's own run collects a property file.
+) -> None:
+    """Hold the repository's own run to collecting no property file.
 
-    Returns:
-        True when it collects none; False after the finding.
+    Raises:
+        findings.RefusedError: vitest cannot list what the run collects,
+            its list cannot be read, or the run collects a property file.
 
     """
     listing = scratch / "collected.json"
@@ -747,26 +760,22 @@ def collects_none(
         errors="replace",
     )
     if listed.returncode != 0:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "vitest could not list the files the repository's own config collects:",
             listed.stdout.splitlines(),
         )
-        return False
     try:
         found = leaked(listing, files)
     except OSError as err:
-        findings.finding(
-            "",
-            f"no readable vitest file list at {listing} ({err.__class__.__name__})",
-        )
-        return False
+        raise findings.RefusedError(
+            f"no readable vitest file list at {listing} ({err.__class__.__name__})"
+        ) from err
     except decoded.UndecodableError as err:
-        findings.finding("", f"no readable vitest file list at {listing} ({err})")
-        return False
+        raise findings.RefusedError(
+            f"no readable vitest file list at {listing} ({err})"
+        ) from err
     if found:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the repository's own vitest run collects these property files,",
             [
                 "so its test task runs them a second time with no seed:",
@@ -779,25 +788,35 @@ def collects_none(
                 '  exclude: [...configDefaults.exclude, "**/*.prop.test.*"],',
             ],
         )
-        return False
-    return True
 
 
-def share(label: str, files: list[str]) -> list[str] | None:
+@dataclass(frozen=True)
+class Dealt:
+    """The property files this run holds, and the shard they were dealt."""
+
+    files: list[str]
+    # `k/n`; None for an unsharded run (no ORG_SHARD, or 1/1), which
+    # holds every file.
+    shard: str | None
+
+
+def share(label: str, files: list[str]) -> Dealt:
     """Deal this shard's property files (#2160, #2664), saying what it kept.
 
     Returns:
-        The files this shard runs: every file where no shard is named;
-        None after the finding when ORG_SHARD is not k/n.
+        The files this shard runs, and the shard: every file, and none,
+        where no shard is named.
+
+    Raises:
+        findings.RefusedError: ORG_SHARD is not k/n, a usage error.
 
     """
     try:
         named = shard.parse(os.environ.get(shard.VARIABLE, ""))
-    except shard.ShardError as err:
-        findings.finding("", str(err))
-        return None
+    except findings.RefusedError as err:
+        raise findings.RefusedError(str(err), status=EXIT_USAGE) from err
     if named is None or named == (1, 1):
-        return files
+        return Dealt(files, None)
     k, n = named
     mine = shard.dealt(sorted(files), k, n)
     shard.report(REPORTED, "", files, mine)
@@ -805,8 +824,8 @@ def share(label: str, files: list[str]) -> list[str] | None:
     if mine:
         print(f"{label}: shard {spec}, {len(mine)} of {len(files)} file(s)")
     else:
-        print(f"{label}: shard {spec} holds none of the {len(files)} file(s), skipped")
-    return mine
+        skipped(f"shard {spec} holds none of the {len(files)} file(s)")
+    return Dealt(mine, spec)
 
 
 @dataclass(frozen=True)
@@ -820,38 +839,39 @@ class Ran:
     vitest: Path
     wrapper: Path
     scratch: Path
-    files: list[str]
+    dealt: Dealt
 
 
 def run(name: str) -> int:
     """Run one task's properties, or its lint.
 
     Returns:
-        0 when clean or skipped, 1 on a finding, vitest's status when it
-        fails, 2 on a malformed seed or shard.
+        0 when clean or skipped, vitest's status when it fails.
+
+    Raises:
+        findings.RefusedError: a finding, status 1; a malformed seed or
+            shard, status 2.
 
     """
     profile = PROFILES[name]
     label = profile.label
     # The task this command reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", label)
+    pins = carried(tracked.tracked(*LOCKFILES))
+    if "fast-check" not in pins:
+        return skipped("no fast-check in a tracked lockfile")
     # The lint takes no seed: "" passes, and only a given one can fail.
     seed = seed_of(profile)
     if not re.fullmatch(r"[0-9]*", seed):
-        findings.finding(
-            "", f"ORG_PROPERTY_SEED must be a non-negative integer, got '{seed}'"
+        raise findings.RefusedError(
+            f"ORG_PROPERTY_SEED must be a non-negative integer, got '{seed}'",
+            status=EXIT_USAGE,
         )
-        return EXIT_USAGE
-    pins = carried(tracked.tracked(*LOCKFILES))
-    if "fast-check" not in pins:
-        print(f"{label}: no fast-check in a tracked lockfile, skipped")
-        return 0
     if name == "lint":
         return lint(label)
     files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
     if not files:
-        print(f"{label}: no *.prop.test.{{ts,tsx,mts,cts}} tracked, skipped")
-        return 0
+        return skipped("no *.prop.test.{ts,tsx,mts,cts} tracked")
     return properties(name, seed, pins, files)
 
 
@@ -859,40 +879,61 @@ def properties(name: str, seed: str, pins: set[str], files: list[str]) -> int:
     """Run the property files: the gate's question first, then the run.
 
     Returns:
-        0 when every file held or the shard holds none, 1 on a finding,
-        vitest's status when it fails, 2 on a malformed shard.
+        0 when every file held or the shard holds none, vitest's status
+        when it fails; a finding, or a malformed shard, is a refusal.
 
     """
     profile = PROFILES[name]
     label = profile.label
     vitest = runner(pins)
-    if vitest is None:
-        return 1
     config = next((c for c in CONFIGS if tracked.has(c)), None)
     with tempfile.TemporaryDirectory() as named:
         scratch = Path(named)
         wrapper = stage(scratch, config, files)
-        if name == "gate" and not collects_none(vitest, scratch, files, config):
-            return 1
+        if name == "gate":
+            collects_none(vitest, scratch, files, config)
         if name == "audit":
             print(f"{label}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})")
-        mine = share(label, files)
-        if mine is None:
-            return EXIT_USAGE
-        if not mine:
+        dealt = share(label, files)
+        if not dealt.files:
             return 0
         return held(
-            Ran(label, seed, profile.runs, config, vitest, wrapper, scratch, mine),
+            Ran(label, seed, profile.runs, config, vitest, wrapper, scratch, dealt),
             audit=name == "audit",
         )
 
 
-def held(ran: Ran, *, audit: bool) -> int:
-    """Run the files under the belt's seed and prove each ran, seeded.
+def handed(ran: Ran) -> tuple[list[str], dict[str, str]]:
+    """Hand vitest the run's files: as arguments, or through the sequencer.
+
+    A vitest file argument is a substring filter, not a path (#2736).
+    An unsharded run names every property file, so a filter matches
+    only a file already in the run. A shard's share goes instead to the
+    repository's own sequencer, in the file ORG_SHARD_SHARE names, with
+    `--shard=k/n` (belt/shard_runner.py's protocol).
 
     Returns:
-        0 when every file held, vitest's status when it fails, 1 when a
-        file is not proven to have run seeded.
+        vitest's arguments after its config, and what its environment
+        gains.
+
+    """
+    if ran.dealt.shard is None:
+        return ran.dealt.files, {}
+    return [f"--shard={ran.dealt.shard}"], shard_runner.handing(
+        REPORTED, ran.dealt.files
+    )
+
+
+def held(ran: Ran, *, audit: bool) -> int:
+    """Run the share under the belt's seed and prove it ran, seeded, alone.
+
+    Returns:
+        0 when every file held, vitest's status when it fails.
+
+    Raises:
+        findings.RefusedError: the audit's vitest failed, at vitest's
+            status, its seed named; a file of the share is not proven to
+            have run seeded, or a file outside it ran, status 1.
 
     """
     print(
@@ -907,35 +948,36 @@ def held(ran: Ran, *, audit: bool) -> int:
         "seeded",  # pragma: no mutate -- a scratch file's name; vitest's setup reads the path from ORG_PROPERTY_SEEDED
     )
     seeded.touch()
-    # Where the row records, the belt's plugin writes each file's time.
+    # Where the row records, the repository's reporter writes each file's time.
     durations = shard.recording(REPORTED, ".vitest.json")
     recorded = {} if durations is None else {shard_runner.DURATIONS: str(durations)}
-    status = subprocess.run(
-        [ran.vitest, "run", "--root", Path.cwd(), "-c", ran.wrapper, *ran.files],
-        env=os.environ
-        | {
-            "ORG_PROPERTY_SEED": ran.seed,
-            "ORG_PROPERTY_RUNS": str(ran.runs),
-            "ORG_PROPERTY_REPORT": str(report),
-            "ORG_PROPERTY_SEEDED": str(seeded),
-        }
-        | recorded,
-    ).returncode
+    arguments, shared = handed(ran)
     # A vitest killed by a signal reads as a shell reads it.
-    if status < 0:
-        status = SIGNALLED - status
+    status = tool_run.status(
+        subprocess.run(
+            [ran.vitest, "run", "--root", Path.cwd(), "-c", ran.wrapper, *arguments],
+            env=os.environ
+            | {
+                "ORG_PROPERTY_SEED": ran.seed,
+                "ORG_PROPERTY_RUNS": str(ran.runs),
+                "ORG_PROPERTY_REPORT": str(report),
+                "ORG_PROPERTY_SEEDED": str(seeded),
+            }
+            | recorded
+            | shared,
+        ).returncode
+    )
     if status != 0:
         if audit:
-            findings.finding(
-                "",
+            raise findings.RefusedError(
                 f"seed {ran.seed} — commit each counterexample above as a fixed",
                 ["example of its property, with its fix, and the gate replays it"],
+                status=status,
             )
         return status
-    found = unproven(report, seeded, ran.files)
+    found = unproven(report, seeded, ran.dealt.files)
     if found:
-        findings.finding("", "not every property file ran:", found)
-        return 1
+        raise findings.RefusedError("the share did not run as handed:", found)
     print(f"{ran.label}: every property file held")
     return 0
 

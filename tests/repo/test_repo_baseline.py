@@ -1,0 +1,1779 @@
+"""Tests for `belt repo-baseline`, against a stand-in forge (#1360, #2191).
+
+The command reads every repository in the org and compares it with the
+baseline, or writes each to it. Each row calls `main` in process with
+`repo_baseline.gh` replaced by `Forge`: it answers each call from what
+the row lays out, answers any other read the way the forge answers a
+missing object, accepts any write, and records every call with the
+token and input it carried. No row makes a live settings read or
+write; the apply rows prove what would be written, never write it.
+
+The clean org every row starts from is built from the canon's own
+files: the roster in `slsa/assert-policy.json`, the keys and labels in
+`settings/repo-baseline.json`, and the ruleset in
+`settings/merge-queue.json`. A row then changes one thing and asserts
+the command's own words about it. The listing is reconciled against
+the roster by `belt/roster.py`, in process.
+
+Each row carries the issue or pull request of the fix it holds, and
+fails on its assertion with that fix's code reverted (#1360). The rows
+run from the canon's tracked tree, where the roster is asked of git;
+the command's helpers alone are tests/unit/test_repo_baseline.py's.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, NamedTuple
+
+import pytest
+
+from belt import decoded, findings, launcher
+from belt import repo_baseline as rb
+from belt.tree import ROOT
+from tests.repo import support as repo_support
+from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from pathlib import Path
+
+HERE = repo_support.CANON / "settings"
+ORG = "monumental-archive"
+TASK = "repo-baseline"
+APPLY = "run: belt repo-baseline apply"
+
+
+def read_object(path: Path) -> dict[str, object]:
+    """Read a tracked JSON document that holds one object.
+
+    Returns:
+        The object.
+
+    """
+    return decoded.as_object(decoded.load_json(path.read_bytes()), path.name)
+
+
+def roster() -> list[str]:
+    """Read the population the assert policy names.
+
+    Returns:
+        Each repository's name, in the policy's order.
+
+    """
+    policy = read_object(repo_support.CANON / "slsa" / "assert-policy.json")
+    population = decoded.as_object(policy["population"], "population")
+    listed = decoded.as_array(population["repositories"], "repositories")
+    return [
+        decoded.as_str(decoded.as_object(r, "a repository")["repo"], "repo")
+        for r in listed
+    ]
+
+
+BASELINE = read_object(HERE / "repo-baseline.json")
+QUEUE = read_object(HERE / "merge-queue.json")
+QUEUE_NAME = decoded.as_str(QUEUE["name"], "name")
+LABELS = [
+    decoded.as_object(label, "a label")
+    for label in decoded.as_array(BASELINE["labels"], "labels")
+]
+SETTINGS = {k: v for k, v in BASELINE.items() if k != "labels"}
+ROSTER = roster()
+REPO = ROSTER[0]
+APPS = ("renovate", "monumental-archive-tag-mint", "codecov")
+LISTING = f"orgs/{ORG}/repos?per_page=100"
+PACKAGES = f"orgs/{ORG}/packages?package_type=container&per_page=100"
+INSTALLATIONS = f"orgs/{ORG}/installations?per_page=100"
+PLAN = f"orgs/{ORG}"
+RULESETS = f"repos/{ORG}/{REPO}/rulesets?includes_parents=false"
+PUBLISH = f"repos/{ORG}/{REPO}/contents/.github/workflows/publish.yml"
+ENVIRONMENT = f"repos/{ORG}/{REPO}/environments/publish"
+PROTECTION = f"repos/{ORG}/{REPO}/branches/main/protection"
+OIDC = f"repos/{ORG}/{REPO}/actions/oidc/customization/sub"
+HOLD = f"repos/{ORG}/{REPO}/labels/hold"
+NOT_FOUND = "gh: Not Found (HTTP 404)"
+REFUSED = "gh: Resource not accessible by personal access token (HTTP 403)"
+# gh's flags that take a value; the endpoint is the one bare argument.
+VALUED = frozenset({"-X", "--method", "--input", "-F", "--jq"})
+
+
+@dataclass(frozen=True)
+class Call:
+    """One call the command made, with what it carried."""
+
+    token: str
+    args: tuple[str, ...]
+    stdin: bytes | None
+
+    @property
+    def method(self) -> str:
+        """The call's method: GET unless it names one."""
+        for flag in ("-X", "--method"):
+            if flag in self.args:
+                return self.args[self.args.index(flag) + 1]
+        return "GET"
+
+    @property
+    def endpoint(self) -> str:
+        """The call's one bare argument after `api`."""
+        rest = list(self.args[1:])
+        while rest:
+            arg = rest.pop(0)
+            if arg in VALUED:
+                rest.pop(0)
+            elif not arg.startswith("-"):
+                return arg
+        return ""
+
+
+@dataclass
+class Forge:
+    """A clean org in memory, and the `gh` that serves it."""
+
+    answers: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    refusals: dict[tuple[str, str], str] = field(default_factory=dict)
+    printed: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    calls: list[Call] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        """Serve every read a clean check makes."""
+        self.answer(LISTING, [{"name": r} for r in ROSTER])
+        for repo in ROSTER:
+            self.settings(repo)
+            for label in LABELS:
+                name = decoded.as_str(label["name"], "a label's name")
+                self.answer(f"repos/{ORG}/{repo}/labels/{name}", label)
+            self.answer(
+                f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
+                {"use_immutable_subject": True},
+            )
+            self.refuse(
+                f"repos/{ORG}/{repo}/branches/main/protection",
+                "gh: Branch not protected (HTTP 404)",
+            )
+            self.answer(
+                f"repos/{ORG}/{repo}/rulesets?includes_parents=false",
+                [ruleset_row(7, QUEUE_NAME)],
+            )
+            self.answer(f"repos/{ORG}/{repo}/rulesets/7", QUEUE)
+        self.answer(
+            INSTALLATIONS,
+            {
+                "installations": [
+                    {"app_slug": a, "repository_selection": "all"} for a in APPS
+                ]
+            },
+        )
+        self.answer(PACKAGES, [])
+        self.plan("enterprise")
+
+    def __call__(
+        self,
+        args: Sequence[str],
+        *,
+        stdin: bytes | None = None,
+        token: str | None = None,
+    ) -> rb.Answer:
+        """Answer one `gh` call as the forge would.
+
+        Returns:
+            The call's answer: a served body, a refusal, the forge's
+            404 for a read nothing serves, or an empty success for a
+            write.
+
+        """
+        carried = os.environ.get("GH_TOKEN", "") if token is None else token
+        call = Call(carried, tuple(args), stdin)
+        self.calls.append(call)
+        key = (call.method, call.endpoint)
+        if key in self.refusals:
+            return rb.Answer(1, b"", self.refusals[key])
+        if key in self.printed:
+            return rb.Answer(0, self.printed[key], "")
+        if key in self.answers:
+            body = self.answers[key]
+            if "--slurp" in args:
+                body = b"[" + body + b"]"
+            return rb.Answer(0, body, "")
+        if call.method == "GET":
+            return rb.Answer(1, b"", NOT_FOUND)
+        return rb.Answer(0, b"{}", "")
+
+    def answer(self, endpoint: str, body: object, method: str = "GET") -> None:
+        """Serve `body` as JSON for a call of `endpoint`."""
+        self.serve(endpoint, json.dumps(body).encode(), method)
+
+    def serve(self, endpoint: str, body: bytes, method: str = "GET") -> None:
+        """Serve `body` as gh prints it for a call of `endpoint`."""
+        self.refusals.pop((method, endpoint), None)
+        self.answers[method, endpoint] = body
+
+    def print_whole(self, endpoint: str, body: bytes) -> None:
+        """Print `body` as gh's whole output for a GET of `endpoint`, pages and all.
+
+        A body `serve` holds is one page, which `--slurp` wraps in a list.
+        """
+        self.printed["GET", endpoint] = body
+
+    def refuse(self, endpoint: str, said: str, method: str = "GET") -> None:
+        """Fail a call of `endpoint` with gh's one line `said`."""
+        self.answers.pop((method, endpoint), None)
+        self.refusals[method, endpoint] = said
+
+    def settings(self, repo: str, **changed: object) -> None:
+        """Serve `repo` at the baseline, public, with `changed` over it."""
+        body: dict[str, object] = {
+            **SETTINGS,
+            "web_commit_signoff_required": True,
+            "default_branch": "main",
+            "visibility": "public",
+        }
+        self.answer(f"repos/{ORG}/{repo}", body | changed)
+
+    def plan(self, name: str) -> None:
+        """Serve the org with `name` as its plan."""
+        self.answer(PLAN, {"login": ORG, "plan": {"name": name}})
+
+    def publish_yml(self, repo: str, text: str) -> None:
+        """Serve a publish.yml for `repo` the way the contents API does."""
+        encoded = base64.b64encode(text.encode()).decode()
+        self.answer(
+            f"repos/{ORG}/{repo}/contents/.github/workflows/publish.yml",
+            {"content": encoded},
+        )
+
+    def touched(self, fragment: str) -> list[Call]:
+        """Read back every call whose endpoint holds `fragment`.
+
+        Returns:
+            Those calls, in order.
+
+        """
+        return [c for c in self.calls if fragment in c.endpoint]
+
+    def writes(self) -> list[tuple[str, str]]:
+        """Read back every write, by method and endpoint.
+
+        Returns:
+            (method, endpoint) per write, in order.
+
+        """
+        return [(c.method, c.endpoint) for c in self.calls if c.method != "GET"]
+
+
+def ruleset_row(ruleset: int, name: str) -> dict[str, object]:
+    """Write one row of a repository's rulesets listing.
+
+    Returns:
+        The row, as the listing carries it.
+
+    """
+    return {
+        "id": ruleset,
+        "name": name,
+        "target": "branch",
+        "enforcement": "active",
+        "source_type": "Repository",
+    }
+
+
+@dataclass(frozen=True)
+class Run:
+    """What one run said and how it ended."""
+
+    status: int
+    out: str
+    err: str
+
+
+class Org:
+    """A row's forge, and how it runs the command against it."""
+
+    def __init__(self, capfd: pytest.CaptureFixture[str]) -> None:
+        """Start from the clean org."""
+        self.forge = Forge()
+        self.capfd = capfd
+
+    def run(self, *argv: str) -> Run:
+        """Run `belt repo-baseline <argv>` in process, against the forge.
+
+        Returns:
+            Its status and what it printed.
+
+        """
+        status = launcher.ended(lambda: rb.main(list(argv)))
+        out, err = self.capfd.readouterr()
+        return Run(status, out, err)
+
+    def check(self) -> Run:
+        """Run the check.
+
+        Returns:
+            Its status and what it printed.
+
+        """
+        return self.run("check")
+
+    def apply(self) -> Run:
+        """Run the apply.
+
+        Returns:
+            Its status and what it printed.
+
+        """
+        return self.run("apply")
+
+
+@pytest.fixture
+def org(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> Org:
+    """Give each row a clean org, served in place of the forge.
+
+    The row runs from the repository, as the task does: the roster is
+    asked of git there (belt/repo_baseline.py reconcile).
+
+    Returns:
+        The row's org.
+
+    """
+    as_task(TASK)
+    monkeypatch.chdir(repo_support.CANON)
+    monkeypatch.setenv("GH_TOKEN", "audit-token")
+    monkeypatch.setenv("PACKAGES_TOKEN", "packages-token")
+    # The launcher names the command in sys.argv; the row gets it back.
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setattr(findings, "_count", [0])
+    made = Org(capfd)
+    monkeypatch.setattr(rb, "gh", made.forge)
+    return made
+
+
+def drifted(done: Run, said: str) -> None:
+    """Assert the run said `said` on stderr and ended on drift."""
+    assert said in done.err, done.err
+    assert done.status == 1, done.out + done.err
+    assert "no drift" not in done.out
+
+
+def cannot_read(what: str, endpoint: str, *rest: str) -> str:
+    """Write the finding an unshaped read gives.
+
+    Returns:
+        Its lines.
+
+    """
+    return "".join(
+        f"{line}\n"
+        for line in (
+            f"{TASK}: cannot read {what}",
+            f"  endpoint: {endpoint}",
+            *(f"  {r}" for r in rest),
+        )
+    )
+
+
+def refused(what: str, endpoint: str, grant: str, said: str = REFUSED) -> str:
+    """Write the finding a refused read gives.
+
+    Returns:
+        Its lines.
+
+    """
+    return cannot_read(what, endpoint, f"needs:    {grant}", f"gh said:  {said}")
+
+
+# The clean org, and what a check reads.
+
+
+def test_a_clean_check_says_what_it_checked(org: Org) -> None:
+    """A clean run names its coverage; silence is no proof (#311).
+
+    A check that exited 0 printing nothing could not be told apart
+    from one that checked nothing.
+    """
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert not done.err
+    assert done.out == (
+        f"repo-baseline: {len(ROSTER)} repos checked ({len(SETTINGS)} baseline"
+        f" keys + labels ({len(LABELS)}) + OIDC sub + signoff + publish env +"
+        " classic branch protection + own rulesets each, plus org packages and"
+        " 3 App installations), no drift\n"
+    )
+
+
+def test_the_listing_is_read_over_rest(org: Org) -> None:
+    """The population is read from the REST API, never `gh repo list` (#30).
+
+    `gh repo list` is GraphQL, and the audit's fine-grained token
+    supports only REST: the listing 401'd and the check ran on
+    nothing.
+    """
+    org.check()
+    args = [c.args for c in org.forge.calls]
+    assert ("api", LISTING, "--paginate", "--slurp") in args
+    assert all(a[0] == "api" for a in args), args
+
+
+def test_packages_are_read_with_the_packages_token(org: Org) -> None:
+    """The container listing carries PACKAGES_TOKEN, not the audit token (#194).
+
+    The org's packages API needs a classic token with read:packages;
+    the audit token is a fine-grained one scoped to an environment,
+    and cannot read them.
+    """
+    org.check()
+    tokens = [c.token for c in org.forge.calls if c.endpoint == PACKAGES]
+    assert tokens == ["packages-token"]
+    others = {c.token for c in org.forge.calls if c.endpoint != PACKAGES}
+    assert others == {"audit-token"}
+
+
+def test_an_unset_packages_token_is_sent_empty(
+    org: Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no PACKAGES_TOKEN the audit token is never sent in its place."""
+    monkeypatch.delenv("PACKAGES_TOKEN")
+    org.check()
+    tokens = [c.token for c in org.forge.calls if c.endpoint == PACKAGES]
+    assert tokens == [""]
+
+
+def test_a_launched_check_names_its_findings_by_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Off mise the findings name the command, as the workflow step runs it.
+
+    org-settings.yml's baseline-drift step names no task, so the finding
+    writer falls back to the command the launcher was given.
+    """
+    monkeypatch.chdir(repo_support.CANON)
+    forge = Forge()
+    forge.settings(REPO, has_wiki=True)
+    monkeypatch.setattr(rb, "gh", forge)
+    monkeypatch.setattr(sys, "argv", ["pytest"])
+    status = launcher.launch(["repo-baseline", "check"])
+    err = capfd.readouterr().err
+    assert status == 1
+    assert f"repo-baseline: {REPO}.has_wiki = true (baseline: false)\n" in err
+
+
+# The population.
+
+
+def test_a_refused_listing_says_which_call_and_what_it_needs(org: Org) -> None:
+    """One line of gh's was the whole output of a dead audit leg (#862).
+
+    Under `set -e` the first refused read killed the run with
+    `gh: Resource not accessible by personal access token (HTTP
+    403)` and nothing to say which call it answered.
+    """
+    org.forge.refuse(LISTING, REFUSED)
+    done = org.check()
+    assert done.status == 1
+    assert done.err == (
+        refused(
+            "the org's repository listing",
+            LISTING,
+            "an org owner's token — a fine-grained PAT scoped to SELECTED"
+            " repositories is refused here",
+        )
+        + f"{TASK}: nothing was checked — the population is unreadable.\n"
+    )
+    assert not done.out
+
+
+def test_a_refused_listing_applies_nothing(org: Org) -> None:
+    """The apply stops at the same refusal, having written nothing."""
+    org.forge.refuse(LISTING, REFUSED)
+    done = org.apply()
+    assert done.status == 1
+    assert f"{TASK}: nothing was checked — the population is unreadable.\n" in done.err
+    assert org.forge.writes() == []
+
+
+def test_a_listing_that_is_not_json_is_unreadable(org: Org) -> None:
+    """A body gh printed that is not JSON is a named read failure."""
+    org.forge.serve(LISTING, b"not json")
+    done = org.check()
+    assert done.status == 1
+    assert done.err == (
+        cannot_read(
+            "the org's repository listing",
+            LISTING,
+            "Expecting value: line 1 column 2 (char 1)",
+        )
+        + f"{TASK}: nothing was checked — the population is unreadable.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("page", "reason"),
+    [
+        pytest.param([{"id": 1}], "name is not a string", id="no-name"),
+        pytest.param([1], "a repository is not an object", id="not-an-object"),
+        pytest.param({"a": 1}, "a page is not a list", id="page-not-a-list"),
+    ],
+)
+def test_a_listing_page_that_is_not_repositories_is_unreadable(
+    org: Org, page: object, reason: str
+) -> None:
+    """A repository the listing does not name is not a population."""
+    org.forge.answer(LISTING, page)
+    done = org.check()
+    assert done.status == 1
+    assert done.err == (
+        cannot_read("the org's repository listing", LISTING, reason)
+        + f"{TASK}: nothing was checked — the population is unreadable.\n"
+    )
+
+
+def test_a_listing_that_is_not_pages_is_unreadable(org: Org) -> None:
+    """Output that is not the list of pages `--slurp` prints is refused by name."""
+    org.forge.print_whole(LISTING, b"{}")
+    done = org.check()
+    assert done.status == 1
+    assert done.err == (
+        cannot_read("the org's repository listing", LISTING, "the pages is not a list")
+        + f"{TASK}: nothing was checked — the population is unreadable.\n"
+    )
+
+
+def test_an_unseen_repository_is_red_by_name(org: Org) -> None:
+    """A narrowed token's listing is reconciled against the roster (#680).
+
+    A token that sees fewer repositories than exist made the walk exit
+    0 with nothing checked (#290 finding 7).
+    """
+    org.forge.answer(LISTING, [{"name": r} for r in ROSTER[1:]])
+    done = org.check()
+    assert done.status == 1
+    assert (
+        f"{TASK}: {REPO}: in the roster, not visible to this token — an unseen"
+        " repository is unchecked, not clean\n"
+    ) in done.err
+    assert org.forge.touched(f"repos/{ORG}/") == []
+
+
+# The repository object.
+
+
+def test_a_refused_repository_read_drifts_and_moves_on(org: Org) -> None:
+    """Every check reads the repository; unreadable is drift, not a pass."""
+    org.forge.refuse(f"repos/{ORG}/{REPO}", REFUSED)
+    done = org.check()
+    drifted(
+        done,
+        refused(f"{REPO}'s settings", f"repos/{ORG}/{REPO}", "Administration: read"),
+    )
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/") == []
+    assert org.forge.touched(f"repos/{ORG}/{ROSTER[1]}/labels/")
+
+
+def test_a_repository_that_is_not_an_object_drifts(org: Org) -> None:
+    """A repository body that is a list is unreadable by name."""
+    org.forge.answer(f"repos/{ORG}/{REPO}", [])
+    drifted(
+        org.check(),
+        cannot_read(
+            f"{REPO}'s settings",
+            f"repos/{ORG}/{REPO}",
+            "the repository is not an object",
+        ),
+    )
+
+
+def test_a_setting_off_the_baseline_drifts(org: Org) -> None:
+    """Each baseline key is compared as `jq -r` prints it."""
+    org.forge.settings(REPO, has_wiki=True, squash_merge_commit_title="COMMIT")
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO}.has_wiki = true (baseline: false)\n")
+    assert (
+        f"{TASK}: {REPO}.squash_merge_commit_title = COMMIT (baseline: PR_TITLE)\n"
+    ) in done.err
+
+
+def test_a_missing_setting_reads_as_null(org: Org) -> None:
+    """A key the forge does not return is null, never the baseline's."""
+    body: dict[str, object] = {
+        k: v for k, v in SETTINGS.items() if k != "allow_auto_merge"
+    }
+    body |= {"web_commit_signoff_required": True, "default_branch": "main"}
+    body["visibility"] = "public"
+    org.forge.answer(f"repos/{ORG}/{REPO}", body)
+    drifted(org.check(), f"{TASK}: {REPO}.allow_auto_merge = null (baseline: true)\n")
+
+
+def test_a_repo_without_signoff_drifts(org: Org) -> None:
+    """Enforced at the org, so the baseline stopped PATCHing it; check reads it."""
+    org.forge.settings(REPO, web_commit_signoff_required=False)
+    drifted(
+        org.check(),
+        f"{TASK}: {REPO} web commit signoff is false (org enforcement regressed?)\n",
+    )
+
+
+# Labels.
+
+
+def test_a_missing_label_drifts(org: Org) -> None:
+    """A repository with no `hold` label has a veto nobody can apply (#1188)."""
+    org.forge.refuse(HOLD, NOT_FOUND)
+    drifted(org.check(), f"{TASK}: {REPO} has no hold label — {APPLY}\n")
+
+
+def test_a_label_off_the_baseline_drifts_and_shows_the_difference(org: Org) -> None:
+    """The description tells a maintainer what applying the label stops."""
+    hold = decoded.as_object(LABELS[0], "hold")
+    org.forge.answer(HOLD, hold | {"color": "000000", "id": 3})
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO}'s hold label is not the baseline's\n  — {APPLY}\n")
+    assert done.out == (
+        f'       <   "color": "{hold["color"]}",\n       >   "color": "000000",\n'
+    )
+
+
+def test_a_refused_label_read_drifts(org: Org) -> None:
+    """A label the token cannot read is drift, never present or absent."""
+    org.forge.refuse(HOLD, REFUSED)
+    done = org.check()
+    drifted(done, refused(f"{REPO}'s hold label", HOLD, "Issues: read"))
+    assert "has no hold label" not in done.err
+
+
+def test_every_missing_label_is_named(org: Org) -> None:
+    """One missing label does not end the walk over the others."""
+    org.forge.refuse(HOLD, NOT_FOUND)
+    second = decoded.as_str(LABELS[1]["name"], "a label's name")
+    org.forge.refuse(f"repos/{ORG}/{REPO}/labels/{second}", NOT_FOUND)
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO} has no hold label — {APPLY}\n")
+    assert f"{TASK}: {REPO} has no {second} label — {APPLY}\n" in done.err
+
+
+def test_an_unreadable_label_does_not_end_the_walk(org: Org) -> None:
+    """A label the token cannot read is drift, and the next is still read."""
+    org.forge.refuse(HOLD, REFUSED)
+    second = decoded.as_str(LABELS[1]["name"], "a label's name")
+    org.forge.refuse(f"repos/{ORG}/{REPO}/labels/{second}", NOT_FOUND)
+    drifted(org.check(), f"{TASK}: {REPO} has no {second} label — {APPLY}\n")
+
+
+def test_a_label_that_is_not_an_object_drifts(org: Org) -> None:
+    """A label body that is a list is unreadable by name."""
+    org.forge.answer(HOLD, [])
+    drifted(
+        org.check(),
+        cannot_read(f"{REPO}'s hold label", HOLD, "the label is not an object"),
+    )
+
+
+# OIDC.
+
+
+def test_a_mutable_oidc_subject_drifts(org: Org) -> None:
+    """The immutable sub claim survives a rename or transfer."""
+    org.forge.answer(OIDC, {"use_immutable_subject": False})
+    drifted(org.check(), f"{TASK}: {REPO} OIDC sub claim is not immutable (false)\n")
+
+
+def test_a_refused_oidc_read_drifts(org: Org) -> None:
+    """The customisation unread is drift by name."""
+    org.forge.refuse(OIDC, REFUSED)
+    drifted(
+        org.check(),
+        refused(f"{REPO}'s OIDC subject customisation", OIDC, "Administration: read"),
+    )
+
+
+def test_an_oidc_body_that_is_not_an_object_drifts(org: Org) -> None:
+    """A customisation body that is a list is unreadable by name."""
+    org.forge.answer(OIDC, [])
+    drifted(
+        org.check(),
+        cannot_read(
+            f"{REPO}'s OIDC subject customisation",
+            OIDC,
+            "the customisation is not an object",
+        ),
+    )
+
+
+# The publish environment.
+
+
+def test_a_reusable_publish_yml_needs_no_environment(org: Org) -> None:
+    """A `workflow_call` publish.yml is the canon's shared one, not an entry.
+
+    The probe matched the canon's reusable publish.yml and demanded
+    an environment of the repository that publishes nothing.
+    """
+    org.forge.publish_yml(REPO, "on:\n  workflow_call:\n    inputs: {}\n")
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert org.forge.touched("environments/publish") == []
+
+
+def test_an_entry_publish_yml_without_an_environment_drifts(org: Org) -> None:
+    """The other half: a tag-triggered caller stub does need one."""
+    org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
+    drifted(org.check(), f"{TASK}: {REPO} has publish.yml but no publish environment\n")
+
+
+def test_an_entry_publish_yml_with_its_environment_is_clean(org: Org) -> None:
+    """An entry with its environment is the baseline."""
+    org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
+    org.forge.answer(ENVIRONMENT, {"name": "publish"})
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+
+
+def test_a_refused_environment_read_drifts(org: Org) -> None:
+    """An environment the token cannot read is drift, never absent (#862)."""
+    org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
+    org.forge.refuse(ENVIRONMENT, REFUSED)
+    done = org.check()
+    drifted(
+        done,
+        refused(f"{REPO}'s publish environment", ENVIRONMENT, "Administration: read"),
+    )
+    assert "no publish environment" not in done.err
+
+
+def test_a_refused_publish_yml_read_drifts(org: Org) -> None:
+    """A 403 is not "no publish.yml": that skipped the environment check (#862)."""
+    org.forge.refuse(PUBLISH, REFUSED)
+    done = org.check()
+    drifted(done, refused(f"{REPO}'s publish.yml", PUBLISH, "Contents: read"))
+    assert org.forge.touched("environments/publish") == []
+
+
+def test_an_undecodable_publish_yml_is_unreadable(org: Org) -> None:
+    """A publish.yml that does not decode is unreadable, not an entry (#1997).
+
+    The decode was unchecked inside a function whose status both
+    callers read in a condition, where bash suspends `set -e`: a
+    failed `base64 -d` printed its error and returned 0, "entry
+    workflow", so check read the repository as one that needs a
+    publish environment and apply created one.
+    """
+    org.forge.answer(PUBLISH, {"content": "@not base64@"})
+    done = org.check()
+    drifted(
+        done,
+        f"{TASK}: cannot read {REPO}'s publish.yml: publish.yml did not decode\n"
+        "  base64 said: Only base64 data is allowed\n",
+    )
+    assert "has publish.yml but no publish environment" not in done.err
+    assert org.forge.touched("environments/publish") == []
+
+
+def test_a_publish_yml_without_content_is_unreadable(org: Org) -> None:
+    """A contents body with no `content` is unreadable by name."""
+    org.forge.answer(PUBLISH, {"name": "publish.yml"})
+    drifted(
+        org.check(),
+        cannot_read(f"{REPO}'s publish.yml", PUBLISH, "content is not a string"),
+    )
+
+
+def test_a_publish_yml_that_is_not_an_object_is_unreadable(org: Org) -> None:
+    """A contents body that is a list is unreadable by name."""
+    org.forge.answer(PUBLISH, [])
+    drifted(
+        org.check(),
+        cannot_read(f"{REPO}'s publish.yml", PUBLISH, "the file is not an object"),
+    )
+
+
+def test_a_publish_yml_split_over_lines_decodes(org: Org) -> None:
+    """The contents API wraps its base64 at 60 columns; the wrap is not data.
+
+    The 60th column falls inside `workflow_call`, so the word is read
+    only when the wrapped lines are joined with nothing between them.
+    """
+    text = "#" * 30 + "\non:\n  workflow_call:\n" + "# padding\n" * 20
+    encoded = base64.b64encode(text.encode()).decode()
+    wrapped = "\n".join(encoded[i : i + 60] for i in range(0, len(encoded), 60))
+    org.forge.answer(PUBLISH, {"content": wrapped + "\n"})
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+
+
+# Classic branch protection.
+
+
+def test_classic_protection_drifts_with_its_contexts(org: Org) -> None:
+    """Classic protection blocked iiif-server's PR #119 on dead contexts (#761)."""
+    org.forge.answer(
+        PROTECTION,
+        {
+            "required_status_checks": {
+                "contexts": ["ci", "build"],
+                "checks": [{"context": "ci"}, {"context": "lint"}],
+            }
+        },
+    )
+    drifted(
+        org.check(),
+        f"{TASK}: {REPO} has CLASSIC branch protection on main\n"
+        "  required contexts: build, ci, lint\n"
+        "  delete it in Settings -> Branches. The org rulesets are\n"
+        "  the enforcement; a context no workflow reports blocks\n"
+        "  every PR with nothing able to satisfy it (#761).\n",
+    )
+
+
+def test_classic_protection_with_no_contexts_says_none(org: Org) -> None:
+    """A protection requiring nothing is still classic protection."""
+    org.forge.answer(PROTECTION, {"url": "x"})
+    drifted(
+        org.check(),
+        f"{TASK}: {REPO} has CLASSIC branch protection on main\n"
+        "  required contexts: (none)\n",
+    )
+
+
+def test_classic_protection_is_read_on_the_default_branch(org: Org) -> None:
+    """The branch is the repository's default, never assumed `main`."""
+    org.forge.settings(REPO, default_branch="trunk")
+    org.check()
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/branches/")[0].endpoint == (
+        f"repos/{ORG}/{REPO}/branches/trunk/protection"
+    )
+
+
+def test_a_refused_protection_read_drifts(org: Org) -> None:
+    """Only gh's "Branch not protected" is absence; a 403 is not."""
+    org.forge.refuse(PROTECTION, REFUSED)
+    drifted(
+        org.check(),
+        refused(
+            f"{REPO}'s classic branch protection", PROTECTION, "Administration: read"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        pytest.param(
+            {"required_status_checks": {"contexts": "ci"}},
+            "contexts is not a list",
+            id="contexts",
+        ),
+        pytest.param(
+            {"required_status_checks": {"checks": "ci"}},
+            "checks is not a list",
+            id="checks",
+        ),
+        pytest.param(
+            {"required_status_checks": {"checks": ["ci"]}},
+            "a check is not an object",
+            id="a-check",
+        ),
+        pytest.param(
+            {"required_status_checks": "ci"},
+            "required_status_checks is not an object",
+            id="required",
+        ),
+        pytest.param([], "the protection is not an object", id="protection"),
+    ],
+)
+def test_a_protection_with_unshaped_checks_drifts(
+    org: Org, body: object, reason: str
+) -> None:
+    """A protection body that is not the shape GitHub serves is unreadable."""
+    org.forge.answer(PROTECTION, body)
+    drifted(
+        org.check(),
+        cannot_read(f"{REPO}'s classic branch protection", PROTECTION, reason),
+    )
+
+
+# A repository's own rulesets and the merge queue.
+
+missing = f"has no {QUEUE_NAME} ruleset, so its pull requests"
+lapsed = "carries the merge queue but GitHub no longer offers"
+
+
+def test_an_own_ruleset_drifts_with_what_it_is(org: Org) -> None:
+    """protect-main required five contexts from a deleted pipeline (#876)."""
+    org.forge.answer(RULESETS, [ruleset_row(7, QUEUE_NAME), ruleset_row(9, "protect")])
+    drifted(
+        org.check(),
+        f"{TASK}: {REPO} carries its OWN ruleset 'protect'\n"
+        "  target branch, enforcement active, source Repository\n"
+        "  delete it in Settings -> Rules. The org rules are the\n"
+        "  enforcement (docs/rulesets.md); a repo's own is either\n"
+        "  redundant with them or contradicts them (#876).\n",
+    )
+
+
+def test_a_ruleset_row_with_no_name_is_passed_over(org: Org) -> None:
+    """A row with no name, as `@tsv` printed it empty, is not a ruleset."""
+    org.forge.answer(
+        RULESETS, [ruleset_row(7, QUEUE_NAME), {"id": 8}, {"id": 9, "name": ""}]
+    )
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+
+
+def test_a_nameless_row_does_not_end_the_walk(org: Org) -> None:
+    """A row passed over is only that row: the next is still judged."""
+    org.forge.answer(
+        RULESETS, [{"id": 8}, ruleset_row(7, QUEUE_NAME), ruleset_row(9, "protect")]
+    )
+    drifted(org.check(), f"{TASK}: {REPO} carries its OWN ruleset 'protect'\n")
+
+
+def test_a_rulesets_row_that_is_not_an_object_drifts(org: Org) -> None:
+    """A listing row that is not an object is unreadable by name."""
+    org.forge.answer(RULESETS, [1])
+    drifted(
+        org.check(),
+        cannot_read(f"{REPO}'s own rulesets", RULESETS, "a ruleset is not an object"),
+    )
+
+
+def test_a_queue_off_the_baseline_drifts_and_shows_the_difference(org: Org) -> None:
+    """The queue ruleset is compared on what merge-queue.json states."""
+    org.forge.answer(
+        f"repos/{ORG}/{REPO}/rulesets/7", QUEUE | {"enforcement": "evaluate"}
+    )
+    done = org.check()
+    drifted(
+        done,
+        f"{TASK}: {REPO}'s {QUEUE_NAME} ruleset is not the baseline's\n"
+        f"  (settings/merge-queue.json) — {APPLY}\n",
+    )
+    assert done.out == (
+        f'       <   "enforcement": "{QUEUE["enforcement"]}",\n'
+        '       >   "enforcement": "evaluate",\n'
+    )
+
+
+def test_the_queue_ignores_order_and_forge_fields(org: Org) -> None:
+    """Rule order, a null bypass list and GitHub's own fields are not drift."""
+    rules = decoded.as_array(QUEUE["rules"], "rules")
+    served = QUEUE | {
+        "id": 7,
+        "created_at": "2026-12-04T00:00:00Z",
+        "rules": list(reversed(rules)),
+        "bypass_actors": None,
+    }
+    if QUEUE.get("bypass_actors"):
+        served["bypass_actors"] = QUEUE["bypass_actors"]
+    org.forge.answer(f"repos/{ORG}/{REPO}/rulesets/7", served)
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+
+
+@pytest.mark.parametrize(
+    ("changed", "want", "have"),
+    [
+        pytest.param(
+            {"name": "queue"},
+            f'  "name": "{QUEUE_NAME}",',
+            '  "name": "queue",',
+            id="name",
+        ),
+        pytest.param(
+            {"target": "tag"},
+            f'  "target": "{QUEUE["target"]}"',
+            '  "target": "tag"',
+            id="target",
+        ),
+        pytest.param(
+            {"bypass_actors": [1]},
+            '  "bypass_actors": [],',
+            '  "bypass_actors": [\n       >     1\n       >   ],',
+            id="bypass-actors",
+        ),
+        pytest.param(
+            {"conditions": {}},
+            '  "conditions": {',
+            '  "conditions": {},',
+            id="conditions",
+        ),
+        pytest.param(
+            {"rules": []},
+            '  "rules": [',
+            '  "rules": [],',
+            id="rules",
+        ),
+    ],
+)
+def test_each_stated_field_of_the_queue_is_compared(
+    org: Org, changed: dict[str, object], want: str, have: str
+) -> None:
+    """Each field merge-queue.json states is held, under its own name."""
+    org.forge.answer(f"repos/{ORG}/{REPO}/rulesets/7", QUEUE | changed)
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO}'s {QUEUE_NAME} ruleset is not the baseline's\n")
+    assert f"       < {want}\n" in done.out, done.out
+    assert f"       > {have}\n" in done.out, done.out
+
+
+def test_the_queue_ignores_key_order_within_a_field(org: Org) -> None:
+    """GitHub's key order inside a field is not drift: keys are sorted."""
+    conditions = decoded.as_object(QUEUE["conditions"], "conditions")
+    ref_name = decoded.as_object(conditions["ref_name"], "ref_name")
+    turned = {"ref_name": dict(reversed(ref_name.items()))}
+    org.forge.answer(f"repos/{ORG}/{REPO}/rulesets/7", QUEUE | {"conditions": turned})
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        pytest.param([], "the ruleset is not an object", id="not-an-object"),
+        pytest.param(
+            QUEUE | {"rules": [1]}, "the ruleset: a rule is not an object", id="a-rule"
+        ),
+    ],
+)
+def test_a_queue_that_is_not_a_ruleset_drifts(
+    org: Org, body: object, reason: str
+) -> None:
+    """A ruleset body that is not the shape GitHub serves is unreadable."""
+    endpoint = f"repos/{ORG}/{REPO}/rulesets/7"
+    org.forge.answer(endpoint, body)
+    drifted(
+        org.check(), cannot_read(f"{REPO}'s {QUEUE_NAME} ruleset", endpoint, reason)
+    )
+
+
+def test_a_refused_queue_read_drifts(org: Org) -> None:
+    """The listing carries no rules, so the ruleset is read whole, or drift."""
+    endpoint = f"repos/{ORG}/{REPO}/rulesets/7"
+    org.forge.refuse(endpoint, REFUSED)
+    drifted(
+        org.check(),
+        refused(f"{REPO}'s {QUEUE_NAME} ruleset", endpoint, "Administration: read"),
+    )
+
+
+def test_a_queue_without_rules_drifts(org: Org) -> None:
+    """A ruleset body with no rules list is unreadable by name."""
+    endpoint = f"repos/{ORG}/{REPO}/rulesets/7"
+    org.forge.answer(endpoint, {"name": QUEUE_NAME})
+    drifted(
+        org.check(),
+        cannot_read(
+            f"{REPO}'s {QUEUE_NAME} ruleset",
+            endpoint,
+            "the ruleset: rules is not a list",
+        ),
+    )
+
+
+def test_a_refused_rulesets_read_drifts(org: Org) -> None:
+    """The listing unread is drift, never "no own rulesets"."""
+    org.forge.refuse(RULESETS, REFUSED)
+    done = org.check()
+    drifted(done, refused(f"{REPO}'s own rulesets", RULESETS, "Administration: read"))
+    assert missing not in done.err
+
+
+def test_an_unparsable_rulesets_body_is_not_clean(org: Org) -> None:
+    """A repository's own rulesets served as an object, not a list.
+
+    The repository is private on a plan that offers it no queue: a
+    repository offered one with no rows read still drifts on its
+    missing merge-queue ruleset, which would hide the unparsable body
+    behind a finding about something else.
+    """
+    org.forge.plan("team")
+    org.forge.settings(REPO, visibility="private")
+    org.forge.answer(RULESETS, {"a": 1})
+    drifted(
+        org.check(),
+        cannot_read(f"{REPO}'s own rulesets", RULESETS, "the rulesets is not a list"),
+    )
+
+
+def test_a_private_repo_on_enterprise_with_the_queue_is_clean(org: Org) -> None:
+    """The hand-made ruleset on monumental-archive is the baseline's."""
+    org.forge.settings(REPO, visibility="private")
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert "no drift" in done.out
+
+
+def test_a_private_repo_on_enterprise_without_the_queue_drifts(org: Org) -> None:
+    """Offered the queue, so its absence is the missing-ruleset finding."""
+    org.forge.settings(REPO, visibility="private")
+    org.forge.answer(RULESETS, [])
+    drifted(
+        org.check(),
+        f"{TASK}: {REPO} {missing}\n  still need a rebase to merge — {APPLY}\n",
+    )
+
+
+def test_a_private_repo_on_team_carrying_the_queue_drifts(org: Org) -> None:
+    """The plan lapsed: the queue is still there, and nothing can merge (#2140)."""
+    org.forge.plan("team")
+    org.forge.settings(REPO, visibility="private")
+    done = org.check()
+    drifted(
+        done,
+        f"{TASK}: {REPO} {lapsed}\n"
+        "  it one (private, plan team): its pull requests cannot\n"
+        "  merge until the ruleset is deleted in Settings -> Rules.\n",
+    )
+    assert "carries its OWN ruleset" not in done.err
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets/7") == []
+
+
+def test_a_private_repo_on_team_without_the_queue_is_clean(org: Org) -> None:
+    """Not offered the queue, and not carrying it: nothing to say."""
+    org.forge.plan("team")
+    org.forge.settings(REPO, visibility="private")
+    org.forge.answer(RULESETS, [])
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"login": ORG}, id="no-plan"),
+        pytest.param([], id="not-an-object"),
+        pytest.param({"plan": []}, id="plan-not-an-object"),
+        pytest.param({"plan": {"name": ""}}, id="blank-name"),
+        pytest.param({"plan": {"name": 5}}, id="name-not-a-string"),
+    ],
+)
+def test_an_org_body_without_a_plan_is_not_clean(org: Org, body: object) -> None:
+    """A body with no `.plan` name is unreadable, never read as Team.
+
+    GitHub serves the plan to owners only, so a narrower token gets
+    the org without it.
+    """
+    org.forge.answer(PLAN, body)
+    org.forge.settings(REPO, visibility="private")
+    done = org.check()
+    drifted(
+        done,
+        f"{TASK}: cannot read the org's plan\n"
+        f"  endpoint: {PLAN}\n"
+        "  the body carries no .plan — GitHub serves it to owners only\n",
+    )
+    assert (
+        f"{TASK}: cannot tell whether GitHub offers {REPO} the merge queue\n"
+        "  (private, org plan unreadable)\n"
+    ) in done.err
+    assert lapsed not in done.err
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets/7") == []
+
+
+def test_a_refused_plan_read_is_not_clean(org: Org) -> None:
+    """A refused read of the org is unreadable too, and asked once."""
+    org.forge.refuse(PLAN, NOT_FOUND)
+    for repo in ROSTER:
+        org.forge.settings(repo, visibility="private")
+        org.forge.answer(f"repos/{ORG}/{repo}/rulesets?includes_parents=false", [])
+    done = org.check()
+    drifted(
+        done,
+        refused(
+            "the org's plan",
+            PLAN,
+            "an org owner's token — GitHub serves .plan to owners only",
+            NOT_FOUND,
+        ),
+    )
+    assert len([c for c in org.forge.calls if c.endpoint == PLAN]) == 1
+
+
+def test_a_public_repo_is_unaffected_by_the_plan(org: Org) -> None:
+    """Public repositories carry the queue whatever the plan, read or not."""
+    org.forge.answer(PLAN, {"login": ORG})
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert [c for c in org.forge.calls if c.endpoint == PLAN] == []
+    org.forge.answer(RULESETS, [])
+    drifted(org.check(), f"{TASK}: {REPO} {missing}\n")
+
+
+# App installations.
+
+
+def test_an_app_not_installed_drifts(org: Org) -> None:
+    """A missing App is as red as a narrowed one (#751)."""
+    org.forge.answer(
+        INSTALLATIONS,
+        {"installations": [{"app_slug": "renovate", "repository_selection": "all"}]},
+    )
+    done = org.check()
+    drifted(
+        done,
+        f"{TASK}: App codecov is not installed on the org\n"
+        "  install it across all repositories:\n"
+        f"  https://github.com/organizations/{ORG}/settings/installations\n",
+    )
+    assert "App monumental-archive-tag-mint is not installed" in done.err
+
+
+def test_a_selected_installation_drifts(org: Org) -> None:
+    """A selected installation strands every repository off its list (#757)."""
+    org.forge.answer(
+        INSTALLATIONS,
+        {
+            "installations": [
+                {
+                    "app_slug": a,
+                    "repository_selection": "selected" if a == "codecov" else "all",
+                }
+                for a in APPS
+            ]
+        },
+    )
+    drifted(
+        org.check(),
+        f"{TASK}: App codecov installation is 'selected', not 'all'\n"
+        "  set it back to All repositories:\n"
+        f"  https://github.com/organizations/{ORG}/settings/installations\n"
+        "  A selected installation strands every repo off the list —\n"
+        "  its first release dies on an unreadable 404 (#757).\n",
+    )
+
+
+def test_a_refused_installations_read_says_only_that(org: Org) -> None:
+    """Unread is drift by name, never three "not installed" nothing measured."""
+    org.forge.refuse(INSTALLATIONS, REFUSED)
+    done = org.check()
+    drifted(
+        done,
+        refused(
+            "the org's App installations",
+            INSTALLATIONS,
+            "an org owner's token (check AUDIT_TOKEN)",
+        ),
+    )
+    assert "not installed" not in done.err
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        pytest.param({"total_count": 0}, "installations is not a list", id="no-list"),
+        pytest.param([], "the installations is not an object", id="not-an-object"),
+        pytest.param(
+            {"installations": [1]}, "an installation is not an object", id="an-entry"
+        ),
+    ],
+)
+def test_an_installations_body_without_its_list_drifts(
+    org: Org, body: object, reason: str
+) -> None:
+    """An installations body that is not the shape GitHub serves is unreadable."""
+    org.forge.answer(INSTALLATIONS, body)
+    drifted(
+        org.check(), cannot_read("the org's App installations", INSTALLATIONS, reason)
+    )
+
+
+# Container packages.
+
+
+def test_a_private_package_of_a_public_repository_drifts(org: Org) -> None:
+    """A private image cannot be pulled, verified or seen by Scorecard."""
+    org.forge.answer(
+        PACKAGES,
+        [
+            {"name": "img", "visibility": "private", "repository": {"private": False}},
+            {"name": "ok", "visibility": "public", "repository": {"private": False}},
+            {"name": "own", "visibility": "private", "repository": {"private": True}},
+            {"name": "loose", "visibility": "private"},
+        ],
+    )
+    done = org.check()
+    drifted(
+        done,
+        f"{TASK}: package img is private, but its repository is public\n"
+        "  fix in the package settings — no API sets this\n",
+    )
+    assert "package ok" not in done.err
+    assert "package own" not in done.err
+    assert "package loose" not in done.err
+
+
+def test_a_refused_packages_read_drifts(org: Org) -> None:
+    """A check that quietly does nothing manufactures the impression of coverage."""
+    org.forge.refuse(PACKAGES, REFUSED)
+    drifted(
+        org.check(),
+        f"{TASK}: cannot read org packages (is PACKAGES_TOKEN set,"
+        " with read:packages?)\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        pytest.param({"a": 1}, "a page is not a list", id="page"),
+        pytest.param([1], "a package is not an object", id="package"),
+        pytest.param(
+            [{"name": "img", "repository": 1}],
+            "its repository is not an object",
+            id="repository",
+        ),
+    ],
+)
+def test_an_unparsable_packages_body_is_not_clean(
+    org: Org, body: object, reason: str
+) -> None:
+    """The org's packages served in a shape GitHub does not serve."""
+    org.forge.answer(PACKAGES, body)
+    drifted(org.check(), cannot_read("org packages", PACKAGES, reason))
+
+
+def test_packages_that_are_not_pages_are_not_clean(org: Org) -> None:
+    """Output that is not the list of pages `--slurp` prints is refused by name."""
+    org.forge.print_whole(PACKAGES, b"{}")
+    drifted(
+        org.check(), cannot_read("org packages", PACKAGES, "the pages is not a list")
+    )
+
+
+def test_packages_are_read_every_page_at_once(org: Org) -> None:
+    """The container listing is paginated and slurped, as the listing is."""
+    org.check()
+    asked = [c.args for c in org.forge.calls if c.endpoint == PACKAGES]
+    assert asked == [("api", PACKAGES, "--paginate", "--slurp")]
+
+
+def test_a_packages_body_that_is_not_json_is_not_clean(org: Org) -> None:
+    """A body that is not JSON is unreadable by name."""
+    org.forge.serve(PACKAGES, b"not json")
+    done = org.check()
+    drifted(done, f"{TASK}: cannot read org packages\n  endpoint: {PACKAGES}\n")
+
+
+# The command line.
+
+
+@pytest.mark.parametrize("argv", [[], ["sync"]])
+def test_a_mode_that_is_not_one_is_a_usage_error(org: Org, argv: list[str]) -> None:
+    """Only check and apply run; anything else reads nothing."""
+    with pytest.raises(SystemExit) as stopped:
+        rb.main(argv)
+    assert stopped.value.code == support.USAGE
+    assert "usage: repo-baseline [-h] {check,apply}" in org.capfd.readouterr().err
+    assert org.forge.calls == []
+
+
+def test_help_names_the_command_and_what_it_does(
+    org: Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        rb.main(["--help"])
+    out, err = org.capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: repo-baseline [-h] {check,apply}",
+        "",
+        "Apply or drift-check the repository settings baseline",
+    ]
+
+
+# The canon's own settings files.
+
+
+def settings_file(tmp_path: Path, name: str, body: object) -> Path:
+    """Write one settings file under its own name.
+
+    Returns:
+        Its path.
+
+    """
+    path = tmp_path / name
+    path.write_text(json.dumps(body))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("baseline", "reason"),
+    [
+        pytest.param([], "repo-baseline.json is not an object", id="not-an-object"),
+        pytest.param({"labels": 1}, "labels is not a list", id="labels"),
+        pytest.param({"labels": [1]}, "a baseline label is not an object", id="label"),
+    ],
+)
+def test_a_baseline_that_is_not_one_is_refused_by_name(
+    org: Org,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    baseline: object,
+    reason: str,
+) -> None:
+    """The baseline file is read before any repository, and refused by name."""
+    path = settings_file(tmp_path, "repo-baseline.json", baseline)
+    monkeypatch.setattr(rb, "BASELINE", path)
+    done = org.check()
+    assert (done.status, done.out, done.err) == (1, "", f"{TASK}: {reason}\n")
+    assert org.forge.calls == []
+
+
+def test_a_queue_file_without_a_name_is_refused_by_name(
+    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The queue's name is what a repository's own ruleset is matched by."""
+    path = settings_file(tmp_path, "merge-queue.json", QUEUE | {"name": 1})
+    monkeypatch.setattr(rb, "QUEUE", path)
+    done = org.check()
+    assert (done.status, done.out, done.err) == (
+        1,
+        "",
+        f"{TASK}: merge-queue.json: name is not a string\n",
+    )
+
+
+def test_a_queue_file_without_rules_is_refused_by_name(
+    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The baseline's own ruleset is shaped as the live one is, and named."""
+    path = settings_file(tmp_path, "merge-queue.json", {"name": QUEUE_NAME})
+    monkeypatch.setattr(rb, "QUEUE", path)
+    done = org.check()
+    assert (done.status, done.out, done.err) == (
+        1,
+        "",
+        f"{TASK}: merge-queue.json: rules is not a list\n",
+    )
+
+
+# The apply half.
+
+
+def applied(org: Org) -> list[str]:
+    """Run the apply and read its lines.
+
+    Returns:
+        What it printed, line by line.
+
+    """
+    done = org.apply()
+    assert done.status == 0, done.out + done.err
+    return done.out.splitlines()
+
+
+def unread(org: Org) -> list[str]:
+    """Run the apply where a read failed, and read its lines.
+
+    A read that failed checked nothing, so the run ends red, as
+    production ends it (#2690).
+
+    Returns:
+        What it printed, line by line.
+
+    """
+    done = org.apply()
+    assert done.status == 1, done.out + done.err
+    return done.out.splitlines()
+
+
+def test_a_clean_apply_writes_the_baseline_to_every_repository(org: Org) -> None:
+    """Settings, labels, OIDC and the queue, in that order, per repository."""
+    assert applied(org) == [f"applied: {r}" for r in ROSTER]
+    label_writes = [
+        ("PATCH", f"repos/{ORG}/{REPO}/labels/{label['name']}") for label in LABELS
+    ]
+    assert org.forge.writes()[: 3 + len(LABELS)] == [
+        ("PATCH", f"repos/{ORG}/{REPO}"),
+        *label_writes,
+        ("PUT", OIDC),
+        ("PUT", f"repos/{ORG}/{REPO}/rulesets/7"),
+    ]
+    assert all(c.args[0] == "api" for c in org.forge.calls), org.forge.calls
+    patch = next(c for c in org.forge.calls if c.method == "PATCH")
+    assert decoded.load_json(patch.stdin or b"") == SETTINGS
+    assert patch.args[-2:] == ("--input", "-")
+    hold = next(
+        c for c in org.forge.calls if c.method == "PATCH" and c.endpoint == HOLD
+    )
+    assert hold.args == ("api", "-X", "PATCH", HOLD, "--input", "-")
+    assert decoded.load_json(hold.stdin or b"") == LABELS[0]
+    oidc = next(c for c in org.forge.calls if c.endpoint == OIDC)
+    assert oidc.args[-4:] == (
+        "-F",
+        "use_default=true",
+        "-F",
+        "use_immutable_subject=true",
+    )
+    queue = next(
+        c for c in org.forge.calls if c.method == "PUT" and "rulesets" in c.endpoint
+    )
+    assert queue.args[-2:] == ("--input", str(ROOT / "settings" / "merge-queue.json"))
+    assert org.forge.touched("environments/publish") == []
+
+
+def test_an_absent_label_is_created(org: Org) -> None:
+    """A label the forge does not have is POSTed with the baseline's body."""
+    org.forge.refuse(HOLD, NOT_FOUND)
+    applied(org)
+    posts = [c for c in org.forge.calls if c.method == "POST"]
+    assert [c.args for c in posts] == [
+        ("api", "-X", "POST", f"repos/{ORG}/{REPO}/labels", "--input", "-")
+    ]
+    assert decoded.load_json(posts[0].stdin or b"") == LABELS[0]
+
+
+def test_an_unreadable_label_is_not_written(org: Org) -> None:
+    """A POST on a guess would 422 over a label that was there all along."""
+    org.forge.refuse(HOLD, REFUSED)
+    done = org.apply()
+    assert done.status == 1
+    assert refused(f"{REPO}'s hold label", HOLD, "Issues: read") in done.err
+    assert ("PATCH", HOLD) not in org.forge.writes()
+    assert ("POST", f"repos/{ORG}/{REPO}/labels") not in org.forge.writes()
+
+
+def test_an_entry_publish_yml_gets_its_environment(org: Org) -> None:
+    """A repository with the caller stub gets the bare publish environment."""
+    org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
+    applied(org)
+    assert ("PUT", ENVIRONMENT) in org.forge.writes()
+
+
+def test_a_reusable_publish_yml_gets_no_environment(org: Org) -> None:
+    """The canon's own publish.yml is reusable, and the canon publishes nothing."""
+    org.forge.publish_yml(REPO, "on:\n  workflow_call:\n")
+    applied(org)
+    assert org.forge.touched("environments/publish") == []
+
+
+def test_an_unreadable_publish_yml_stops_the_repository_there(org: Org) -> None:
+    """Creating the environment where none belongs is a change nobody asked for."""
+    org.forge.refuse(PUBLISH, REFUSED)
+    lines = unread(org)
+    assert lines[0] == (
+        f"applied: {REPO} (settings and OIDC only — publish.yml unreadable)"
+    )
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets") == []
+    assert lines[1] == f"applied: {ROSTER[1]}"
+
+
+def test_an_unreadable_visibility_leaves_the_queue(org: Org) -> None:
+    """The queue is written only where it is known to be offered."""
+    org.forge.refuse(f"repos/{ORG}/{REPO}", REFUSED)
+    done = org.apply()
+    assert done.status == 1
+    assert done.err == refused(
+        f"{REPO}'s visibility", f"repos/{ORG}/{REPO}", "Metadata: read"
+    )
+    assert done.out.splitlines()[0] == (
+        f"applied: {REPO} (settings only — visibility unreadable, queue untouched)"
+    )
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets") == []
+
+
+def test_a_public_repository_gets_the_queue_whatever_the_plan(org: Org) -> None:
+    """Public is offered the queue; the plan is never asked."""
+    org.forge.plan("team")
+    applied(org)
+    assert ("PUT", f"repos/{ORG}/{REPO}/rulesets/7") in org.forge.writes()
+    assert [c for c in org.forge.calls if c.endpoint == PLAN] == []
+
+
+def test_an_unshaped_visibility_leaves_the_queue(org: Org) -> None:
+    """A repository body that is not an object is unreadable by name."""
+    org.forge.answer(f"repos/{ORG}/{REPO}", [])
+    done = org.apply()
+    assert done.status == 1
+    assert (
+        cannot_read(
+            f"{REPO}'s visibility",
+            f"repos/{ORG}/{REPO}",
+            "the repository is not an object",
+        )
+        in done.err
+    )
+    assert done.out.splitlines()[0] == (
+        f"applied: {REPO} (settings only — visibility unreadable, queue untouched)"
+    )
+
+
+def test_an_unreadable_plan_leaves_a_private_queue(org: Org) -> None:
+    """A private repository with the plan unread gets no ruleset on a guess."""
+    org.forge.refuse(PLAN, REFUSED)
+    org.forge.settings(REPO, visibility="private")
+    lines = unread(org)
+    assert lines[0] == (
+        f"applied: {REPO} (settings only — org plan unreadable, queue untouched)"
+    )
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets") == []
+
+
+def test_a_private_repository_on_team_gets_no_queue(org: Org) -> None:
+    """GitHub offers no queue to a private repository off Enterprise Cloud."""
+    org.forge.plan("team")
+    org.forge.settings(REPO, visibility="private")
+    lines = applied(org)
+    assert lines[0] == (
+        f"applied: {REPO} (no merge queue — GitHub offers none to a private"
+        " repository on plan team)"
+    )
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets") == []
+
+
+def test_an_unreadable_rulesets_listing_leaves_the_queue(org: Org) -> None:
+    """Which write the queue needs is unknown, so neither is made."""
+    org.forge.refuse(RULESETS, REFUSED)
+    lines = unread(org)
+    assert lines[0] == (
+        f"applied: {REPO} (settings only — rulesets unreadable, queue untouched)"
+    )
+    assert [w for w in org.forge.writes() if "rulesets" in w[1] and REPO in w[1]] == []
+
+
+def test_a_missing_queue_is_created(org: Org) -> None:
+    """No queue ruleset of its own, so the baseline's is POSTed."""
+    org.forge.answer(RULESETS, [ruleset_row(9, "protect"), {"name": QUEUE_NAME}])
+    applied(org)
+    posts = [c.args for c in org.forge.calls if c.method == "POST"]
+    assert posts == [
+        (
+            "api",
+            "-X",
+            "POST",
+            f"repos/{ORG}/{REPO}/rulesets",
+            "--input",
+            str(ROOT / "settings" / "merge-queue.json"),
+        )
+    ]
+    assert ("PUT", f"repos/{ORG}/{REPO}/rulesets/9") not in org.forge.writes()
+
+
+def entry(forge: Forge) -> None:
+    """Give the first repository an entry publish.yml."""
+    forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
+
+
+def missing_hold(forge: Forge) -> None:
+    """Take the first repository's hold label away."""
+    forge.refuse(HOLD, NOT_FOUND)
+
+
+def no_queue(forge: Forge) -> None:
+    """Take the first repository's queue ruleset away."""
+    forge.answer(RULESETS, [])
+
+
+class Write(NamedTuple):
+    """One write `apply` makes, and how its refusal names it."""
+
+    method: str
+    endpoint: str
+    what: str
+    grant: str
+
+
+@pytest.mark.parametrize(
+    ("before", "write"),
+    [
+        pytest.param(
+            None,
+            Write("PATCH", HOLD, f"{REPO}: update the hold label", "Issues: write"),
+            id="label-update",
+        ),
+        pytest.param(
+            missing_hold,
+            Write(
+                "POST",
+                f"repos/{ORG}/{REPO}/labels",
+                f"{REPO}: create the hold label",
+                "Issues: write",
+            ),
+            id="label-create",
+        ),
+        pytest.param(
+            None,
+            Write(
+                "PUT",
+                OIDC,
+                f"{REPO}: immutable OIDC subject claim",
+                "Administration: write",
+            ),
+            id="oidc",
+        ),
+        pytest.param(
+            entry,
+            Write(
+                "PUT",
+                ENVIRONMENT,
+                f"{REPO}: create the publish environment",
+                "Administration: write",
+            ),
+            id="environment",
+        ),
+        pytest.param(
+            None,
+            Write(
+                "PUT",
+                f"repos/{ORG}/{REPO}/rulesets/7",
+                f"{REPO}: update the {QUEUE_NAME} ruleset",
+                "Administration: write",
+            ),
+            id="queue-update",
+        ),
+        pytest.param(
+            no_queue,
+            Write(
+                "POST",
+                f"repos/{ORG}/{REPO}/rulesets",
+                f"{REPO}: create the {QUEUE_NAME} ruleset",
+                "Administration: write",
+            ),
+            id="queue-create",
+        ),
+    ],
+)
+def test_each_refused_write_says_what_it_was_and_needs(
+    org: Org,
+    before: Callable[[Forge], None] | None,
+    write: Write,
+) -> None:
+    """Every write `apply` makes is named when refused, and stops the apply."""
+    if before is not None:
+        before(org.forge)
+    org.forge.refuse(write.endpoint, REFUSED, method=write.method)
+    done = org.apply()
+    assert done.status == 1
+    assert done.err == (
+        f"{TASK}: failed: {write.what}\n"
+        f"  needs:   {write.grant}\n"
+        f"  gh said: {REFUSED}\n"
+    )
+    assert org.forge.writes()[-1] == (write.method, write.endpoint)
+
+
+def test_a_refused_write_stops_the_apply_by_name(org: Org) -> None:
+    """A half-applied baseline that died on gh's one sentence (#862)."""
+    org.forge.refuse(f"repos/{ORG}/{REPO}", REFUSED, method="PATCH")
+    done = org.apply()
+    assert done.status == 1
+    assert done.err == (
+        f"{TASK}: failed: {REPO}: settings baseline PATCH\n"
+        "  needs:   Administration: write\n"
+        f"  gh said: {REFUSED}\n"
+    )
+    assert not done.out
+    assert org.forge.writes() == [("PATCH", f"repos/{ORG}/{REPO}")]
+
+
+# The real `gh`.

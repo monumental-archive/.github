@@ -24,7 +24,6 @@ from belt import decoded, findings, workflow_command
 if TYPE_CHECKING:
     from pathlib import Path
 
-EXIT_REFUSED = 1
 
 DOLLAR = re.compile(r"\$[A-Za-z0-9_]*\$")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -98,10 +97,6 @@ GUARD = "\\echo Use ALTER EXTENSION {ext} UPDATE to load this file. \\quit"
 GUARD_COLUMNS = 80
 
 
-class RefusedError(Exception):
-    """The derivation stops; the message says why."""
-
-
 @dataclass(frozen=True)
 class Release:
     """The extension and the two versions between which it upgrades."""
@@ -164,13 +159,12 @@ def strip_leading_comments(stmt: str) -> str:
         The statement from its first word.
 
     Raises:
-        RefusedError: a block comment never ends.
+        findings.RefusedError: a block comment never ends.
 
     """
     rest = LEADING.sub("", stmt.strip())
     if rest.startswith("/*"):
-        msg = f"unterminated block comment: {rest[:200]!r}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"unterminated block comment: {rest[:200]!r}")
     return rest
 
 
@@ -181,7 +175,7 @@ def split_statements(text: str) -> list[str]:
         The statements, leading comments stripped.
 
     Raises:
-        RefusedError: the schema ends inside a statement.
+        findings.RefusedError: the schema ends inside a statement.
 
     """
     stmts: list[str] = []
@@ -200,8 +194,9 @@ def split_statements(text: str) -> list[str]:
             if stmt:
                 stmts.append(stmt)
     if strip_leading_comments("\n".join(buf)):
-        msg = f"unterminated statement in generated schema: {buf[0][:200]!r}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"unterminated statement in generated schema: {buf[0][:200]!r}"
+        )
     return stmts
 
 
@@ -226,7 +221,7 @@ def paren_span(text: str, start: int) -> int:
         Its index.
 
     Raises:
-        RefusedError: it is never closed.
+        findings.RefusedError: it is never closed.
 
     """
     depth = 0
@@ -237,8 +232,7 @@ def paren_span(text: str, start: int) -> int:
             depth -= 1
             if depth == 0:
                 return i
-    msg = f"unbalanced parentheses in: {text[:200]!r}"
-    raise RefusedError(msg)
+    raise findings.RefusedError(f"unbalanced parentheses in: {text[:200]!r}")
 
 
 def func_parts(n: str) -> tuple[str, str, str]:
@@ -308,7 +302,7 @@ def classify(stmt: str) -> Statement:
         The statement, classed and keyed.
 
     Raises:
-        RefusedError: a named object's name cannot be read.
+        findings.RefusedError: a named object's name cannot be read.
 
     """
     n = norm(stmt)
@@ -327,8 +321,7 @@ def classify(stmt: str) -> Statement:
         if u.startswith(prefix):
             m = re.match(r"[^\s(;]+", n[len(prefix) :])
             if not m:
-                msg = f"cannot name {kind} in: {n[:200]!r}"
-                raise RefusedError(msg)
+                raise findings.RefusedError(f"cannot name {kind} in: {n[:200]!r}")
             return Statement("named", f"{kind} {m.group(0)}", n, stmt)
     kind = "replay" if u.startswith(REPLAY) else "opaque"
     return Statement(kind, n, n, stmt)
@@ -423,7 +416,7 @@ def schemas(prev_text: str, new_text: str, release: Release) -> tuple[Schema, Sc
         The previous schema and the candidate's.
 
     Raises:
-        RefusedError: either schema carries the reserved floor tag where
+        findings.RefusedError: either schema carries the reserved floor tag where
             no floor block may be.
 
     """
@@ -431,17 +424,15 @@ def schemas(prev_text: str, new_text: str, release: Release) -> tuple[Schema, Sc
     if floor:
         prev_text = prev_text[floor.end() :]
     if FLOOR_TAG in prev_text:
-        msg = (
+        raise findings.RefusedError(
             f"previous schema {release.ext}--{release.prev_v}.sql uses the reserved"
             f" ${FLOOR_TAG}$ tag other than as its one leading floor block"
         )
-        raise RefusedError(msg)
     if FLOOR_TAG in new_text:
-        msg = (
+        raise findings.RefusedError(
             f"candidate schema {release.ext}--{release.new_v}.sql carries the"
             f" reserved ${FLOOR_TAG}$ tag; the floor block is packaging, never schema"
         )
-        raise RefusedError(msg)
     return index(split_statements(prev_text)), index(split_statements(new_text))
 
 
@@ -452,19 +443,18 @@ def guard(ext: str) -> str:
         The guard line.
 
     Raises:
-        RefusedError: the extension's name makes it longer than the rule.
+        findings.RefusedError: the extension's name makes it longer than the rule.
 
     """
     fixed = len(GUARD.format(ext=""))
     if fixed + len(ext) > GUARD_COLUMNS:
-        msg = (
+        raise findings.RefusedError(
             f"the psql guard would exceed {GUARD_COLUMNS} columns: "
             f"{fixed} + len('{ext}') = {fixed + len(ext)} > {GUARD_COLUMNS}. "
             "The guard must stay one line (only \\echo lines are ignored by the "
             "extension loader), so shorten the extension name or re-shape the "
             "guard in this script."
         )
-        raise RefusedError(msg)
     return GUARD.format(ext=ext)
 
 
@@ -479,7 +469,7 @@ def render(release: Release, diff: Diff, data: str) -> str:
         guard(release.ext),
         "",
         # The provenance line every shipped script carries, kept as
-        # shipped: tests/release/testdata holds a real one byte for byte.
+        # shipped: tests/testdata/release holds a real one byte for byte.
         (
             f"-- Derived by release/generate-pgrx-upgrade.sh: {release.prev_v}"
             f" -> {release.new_v}."
@@ -525,30 +515,52 @@ def derive(prev_text: str, new_text: str, release: Release) -> Diff:
     return diff
 
 
-def accepted(diff: Diff, release: Release, *, declared: bool) -> bool:
-    """Judge what the diff could not derive.
-
-    Without a sql/next-data.sql each is a finding; with one, each is a
-    warning that the fragment is assumed to handle it.
+def underived(release: Release) -> str:
+    """Say which upgrade a refusal leaves underived.
 
     Returns:
-        Whether the derivation goes on.
+        The line each of the derivation's refusals carries.
+
+    """
+    return (
+        f"no upgrade script derived for {release.ext} {release.prev_v} ->"
+        f" {release.new_v}"
+    )
+
+
+def accept(diff: Diff, release: Release, *, declared: bool) -> None:
+    """Judge what the diff could not derive.
+
+    Without a sql/next-data.sql each is a refusal; with one, each is a
+    warning that the fragment is assumed to handle it.
+
+    Raises:
+        ExceptionGroup: one refusal per underivable change, in order,
+            each naming the extension and the upgrade it leaves
+            underived.
 
     """
     if diff.failures and not declared:
-        for failure in diff.failures:
-            findings.finding(release.ext, failure, annotate=True)
-        return False
+        raise ExceptionGroup(
+            "changes the generator cannot derive",
+            [
+                findings.RefusedError(
+                    failure, [underived(release)], subject=release.ext, annotate=True
+                )
+                for failure in diff.failures
+            ],
+        )
     for failure in diff.failures:
         workflow_command.warning(
             f"{release.ext}: {failure} — assuming sql/next-data.sql handles it;"
             " the round-trip proof decides",
             stream=sys.stderr,
         )
-    return True
 
 
-def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None) -> int:
+def write(
+    release: Release, prev: Path, new: Path, out: Path, data: Path | None
+) -> None:
     """Derive the upgrade script from the two schemas and write it to `out`.
 
     Underivable changes end it, unless `data` is the author's
@@ -556,10 +568,13 @@ def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None)
     cannot derive is handled there. The declaration is not trusted: the
     round-trip proof compares the upgraded catalog against a fresh
     install either way, so a fragment that does not close the gap still
-    fails the Release PR.
+    fails the Release PR. The changes it cannot derive are `accept`'s
+    group of refusals.
 
-    Returns:
-        0 written, 1 refused, each refusal said.
+    Raises:
+        findings.RefusedError: a schema the generator cannot read or a
+            guard it cannot write, its words with the upgrade it leaves
+            underived, which only this release knows.
 
     """
     prev_text = decoded.load_text(prev.read_bytes())
@@ -567,11 +582,9 @@ def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None)
     fragment = decoded.load_text(data.read_bytes()).strip() if data else ""
     try:
         diff = derive(prev_text, new_text, release)
-        if not accepted(diff, release, declared=data is not None):
-            return EXIT_REFUSED
+        # A group of refusals passes this catch: each already says it.
+        accept(diff, release, declared=data is not None)
         text = render(release, diff, fragment)
-    except RefusedError as refused:
-        findings.finding("", str(refused))
-        return EXIT_REFUSED
+    except findings.RefusedError as refused:
+        raise findings.RefusedError(str(refused), [underived(release)]) from refused
     out.write_text(text)
-    return 0

@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Which tasks are this repository's own, and running them: belt/own_audits.py.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" own-audits
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" own-audits

@@ -1,0 +1,497 @@
+"""Run `belt pack-wasm`, the wasm-npm pack step, on a stub npm (#1384).
+
+WHAT RUNS. The helper's `main`, called in this process, beside the
+job's `.org-canon` link, from a workspace holding the crate's
+pkg/package.json, with a stub `npm` first on PATH. GITHUB_OUTPUT is a
+real file the helper writes and the test reads back.
+
+THE STUB IS NPM PACK'S SHAPE: `npm pack <dir> --silent` writes
+<name>-<version>.tgz into its working directory and prints that name
+alone. A row can make it write an empty file, write nothing and print
+nothing, name a tarball it never wrote, or fail.
+"""
+
+import hashlib
+import itertools
+import json
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+import pytest
+
+from belt import findings, launcher
+from belt.release import pack_wasm
+
+if TYPE_CHECKING:
+    from tests.support import shared as support
+
+# The status the stub npm's `fail` mode exits with.
+NPM_FAILED = 7
+
+COMMAND = "pack-wasm"
+REPO = "monumental-archive/edtf"
+WANT = f"https://github.com/{REPO}"
+VERSION = "1.3.4"
+TARBALL = f"edtf-wasm-{VERSION}.tgz"
+BYTES = b"the packed tarball\n"
+SUM = hashlib.sha256(BYTES).hexdigest()
+
+NPM_STUB = """#!/usr/bin/env bash
+# Stub `npm`, in npm pack's shape; STUB_MODE picks a row's failure.
+set -euo pipefail
+printf '%s\\n' "$*" >> "${STUB_LOG}"
+case ${STUB_MODE} in
+  fail) echo "npm error code E404" >&2; exit 7 ;;
+  silent) exit 0 ;;
+  named) ;;
+  empty) : > "${STUB_TARBALL}" ;;
+  *) printf 'the packed tarball\\n' > "${STUB_TARBALL}" ;;
+esac
+printf '%s\\n' "${STUB_TARBALL}"
+"""
+
+
+@pytest.fixture
+def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Name the helper by its command, as a run outside mise does (#1934).
+
+    An in-process call reads argv, whatever task runs this suite; an
+    empty ORG_FINDINGS records nothing (unset on a runner records to the
+    job's file, #1976).
+    """
+    monkeypatch.setattr(sys, "argv", ["pack-wasm"])
+    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    monkeypatch.setenv("ORG_FINDINGS", "")
+
+
+pytestmark = pytest.mark.usefixtures("_outside_mise")
+
+
+@dataclass
+class Run:
+    """What the helper did."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+    npm: list[str]
+    outputs: str
+    pkg: str
+
+
+@dataclass
+class Packing:
+    """One package laid out: where the helper writes and logs."""
+
+    npm_log: Path
+    outputs: Path
+    pkg: Path
+
+    def ran(self, status: int, said: tuple[str, str]) -> Run:
+        """Read what the helper's run did.
+
+        Returns:
+            Its status, output, the npm log and what it wrote.
+
+        """
+        out, err = said
+        log = self.npm_log
+        return Run(
+            status,
+            out,
+            err,
+            log.read_text().splitlines() if log.exists() else [],
+            self.outputs.read_text(),
+            str(self.pkg.resolve()),
+        )
+
+
+class Pack(Protocol):
+    """What the `pack` fixture hands a row."""
+
+    def __call__(self, manifest: object, mode: str = ...) -> Packing:
+        """Run pack."""
+        ...
+
+
+@pytest.fixture
+def pack(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: support.Env,
+) -> Pack:
+    """Lay out the step's world: a stub `npm`, the canon's link, one package.
+
+    `.org-canon` is the job's link, which the pack leaves alone; the
+    command runs in this process, so nothing reads through it.
+
+    Returns:
+        A function that lays out one package.json and returns it.
+
+    """
+    made = itertools.count()
+
+    def lay_out(manifest: object, mode: str = "ok") -> Packing:
+        tmp = tmp_path / f"pack{next(made)}"
+        stubs, work = tmp / "bin", tmp / "work"
+        pkg = work / "crates" / "edtf-wasm" / "pkg"
+        for p in (stubs, pkg):
+            p.mkdir(parents=True)
+        (stubs / "npm").write_text(NPM_STUB)
+        (stubs / "npm").chmod(0o755)
+        (work / ".org-canon").mkdir()
+        (pkg / "package.json").write_text(json.dumps(manifest))
+        log, outputs = tmp / "npm.log", tmp / "github_output"
+        outputs.touch()
+        environ = env(
+            PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            UNTRUSTED_VERSION=VERSION,
+            UNTRUSTED_CRATE_DIR="crates/edtf-wasm",
+            GITHUB_REPOSITORY=REPO,
+            GITHUB_OUTPUT=str(outputs),
+            STUB_LOG=str(log),
+            STUB_MODE=mode,
+            STUB_TARBALL=TARBALL,
+        )
+        for name, value in environ.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.chdir(work)
+        monkeypatch.setattr(sys, "argv", [COMMAND])
+        return Packing(log, outputs, pkg)
+
+    return lay_out
+
+
+def package(**fields: object) -> dict[str, object]:
+    """Build wasm-pack's package.json, with a row's fields over it.
+
+    Returns:
+        The manifest; a field set to None is left out.
+
+    """
+    base: dict[str, object] = {
+        "name": "edtf-wasm",
+        "version": VERSION,
+        "repository": {"type": "git", "url": WANT},
+    }
+    base.update(fields)
+    return {k: v for k, v in base.items() if v is not None}
+
+
+def refusal(repo_url: str) -> str:
+    """Spell the repository refusal exactly as the step printed it.
+
+    Returns:
+        The error line, newline included.
+
+    """
+    return (
+        f"::error::pack-wasm: package.json repository is '{repo_url}', npm"
+        f" provenance"
+        f" requires '{WANT}' — set repository = \"{WANT}\" in the crate's"
+        " Cargo.toml (canon: [workspace.package] repository with"
+        " repository.workspace = true)\n"
+    )
+
+
+# The exact bytes are packed, hashed and named.
+def test_the_tarball_is_hashed_into_every_output(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Subjects, package and registry-subjects carry one digest."""
+    packing = pack(package())
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    line = f"{SUM}  {TARBALL}"
+    assert f"{line}\n" == run.stdout
+    assert run.npm == [f"pack {run.pkg} --silent"]
+    # Packed into dist/, where the publisher and the signer read it.
+    assert sorted(p.name for p in Path.cwd().iterdir()) == [
+        ".org-canon",
+        "crates",
+        "dist",
+    ]
+    assert (Path("dist") / TARBALL).read_bytes() == BYTES
+    assert (
+        f"subjects<<SUBJECTS_EOF\n{line}\nSUBJECTS_EOF\n"
+        f"package=edtf-wasm@{VERSION}\n"
+        f"registry-subjects=package {line}\n"
+    ) == run.outputs
+
+
+def test_a_dist_already_there_is_packed_into(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A workspace that already holds dist/ packs into it."""
+    packing = pack(package())
+    Path("dist").mkdir()
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert (Path("dist") / TARBALL).read_bytes() == BYTES
+
+
+def test_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help prints the command's usage and what it runs.
+
+    sys.argv holds no --help, so only the argv given asks for it.
+    """
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as exited:
+        pack_wasm.main(["--help"])
+    assert exited.value.code == 0
+    out = capfd.readouterr().out
+    assert out.splitlines()[:3] == [
+        "usage: belt pack-wasm [-h]",
+        "",
+        "Run the pack step",
+    ]
+
+
+@pytest.mark.parametrize("url", [f"git+{WANT}.git", f"git+{WANT}", f"{WANT}.git"])
+def test_the_git_url_forms_are_the_repository(
+    url: str, capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """`git+` and `.git` are the same repository."""
+    packing = pack(package(repository={"type": "git", "url": url}))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_a_string_repository_is_read(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """The shorthand form names the repository too."""
+    packing = pack(package(repository=WANT))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+# One row per refusal; nothing is packed or output after one.
+def assert_refused(run: Run, message: str) -> None:
+    """Hold a refusal: status 1, the message alone, no pack, no outputs.
+
+    The message is a finding, so it is on stderr (#1934).
+    """
+    assert run.returncode == 1
+    assert message == run.stderr
+    assert run.npm == []
+    assert not run.outputs
+
+
+def test_another_repository_is_refused_with_the_remedy(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """The registry would refuse its provenance (the v0.14.1 run)."""
+    other = "https://github.com/someone/fork"
+    packing = pack(package(repository={"type": "git", "url": other}))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, refusal(other))
+
+
+def test_no_repository_is_refused_with_the_remedy(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Cargo.toml without `repository` leaves none in package.json (#96)."""
+    packing = pack(package(repository=None))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(
+        run,
+        refusal(""),
+    )
+
+
+def test_a_false_repository_is_none(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """`false` reads as absent, as jq's `//` reads it."""
+    packing = pack(package(repository=False))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, refusal(""))
+
+
+def test_a_false_url_falls_back_to_the_repository(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A url of `false` reads as absent, so the object is the repository."""
+    packing = pack(package(repository={"type": "git", "url": False}))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, refusal('{"type": "git", "url": false}'))
+
+
+def test_a_repository_without_a_url_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """An object with no url is not this repository."""
+    packing = pack(package(repository={"type": "git"}))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, refusal('{"type": "git"}'))
+
+
+def test_a_version_that_is_not_the_tags_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """The package would publish under a version the tag does not name."""
+    packing = pack(package(version="1.3.3"))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(
+        run, f"::error::pack-wasm: package.json says 1.3.3, tag says {VERSION}\n"
+    )
+
+
+def test_no_version_is_refused(capfd: pytest.CaptureFixture[str], pack: Pack) -> None:
+    """A missing version reads as null, as jq read it."""
+    packing = pack(package(version=None))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(
+        run, f"::error::pack-wasm: package.json says null, tag says {VERSION}\n"
+    )
+
+
+def test_a_repository_spanning_lines_stays_one_error(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A newline in the caller's text is escaped (#1556's audit seed).
+
+    A repository of one newline split the `::error::pack-wasm: ` line in two,
+    and the second line was the caller's, free to be a workflow
+    command.
+    """
+    injected = "x\n::warning::injected\r%"
+    packing = pack(package(repository={"type": "git", "url": injected}))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, refusal("x%0A::warning::injected%0D%25"))
+
+
+def test_a_package_json_that_is_not_an_object_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """`0` and `[]` refuse by name (#1556's shrunk examples).
+
+    Both died with an AttributeError traceback before.
+    """
+    manifests: tuple[object, ...] = (0, [])
+    for manifest in manifests:
+        packing = pack(manifest)
+        status = launcher.ended(lambda: pack_wasm.main([]))
+        run = packing.ran(status, capfd.readouterr())
+        assert_refused(
+            run,
+            "::error::pack-wasm: crates/edtf-wasm/pkg/package.json is not"
+            " a JSON object\n",
+        )
+
+
+def test_a_package_json_that_is_not_json_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Text that is not JSON refuses with the reader's reason."""
+    packing = pack(package())
+    (packing.pkg / "package.json").write_text("{")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(
+        run,
+        "::error::pack-wasm: crates/edtf-wasm/pkg/package.json is not JSON:"
+        " Expecting property name enclosed in double quotes: line 1 column 2"
+        " (char 1)\n",
+    )
+
+
+def test_a_package_json_that_is_not_an_object_raises_its_refusal(
+    tmp_path: Path,
+) -> None:
+    """The reader raises the refusal naming the file, annotated, status 1."""
+    manifest = tmp_path / "package.json"
+    manifest.write_text("[]")
+    with pytest.raises(findings.RefusedError) as refused:
+        pack_wasm.read_manifest(manifest)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        f"{manifest} is not a JSON object",
+        "",
+        1,
+        True,
+    )
+
+
+def test_a_version_that_is_not_the_tags_raises_its_refusal() -> None:
+    """The check raises the refusal, annotated, status 1."""
+    read = pack_wasm.Manifest("edtf-wasm", "1.3.3", WANT)
+    with pytest.raises(findings.RefusedError) as refused:
+        pack_wasm.check(read, VERSION, REPO)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "package.json says 1.3.3, tag says 1.3.4",
+        "",
+        1,
+        True,
+    )
+
+
+# npm pack must leave bytes behind.
+def test_an_empty_tarball_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A zero-byte file is nothing to publish."""
+    packing = pack(package(), mode="empty")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == "::error::pack-wasm: npm pack produced nothing\n"
+    assert not run.outputs
+
+
+def test_no_tarball_named_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A pack that names no tarball is nothing to publish."""
+    packing = pack(package(), mode="silent")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == "::error::pack-wasm: npm pack produced nothing\n"
+    assert not run.outputs
+
+
+def test_a_tarball_named_but_not_written_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A name with no file behind it is nothing to publish."""
+    packing = pack(package(), mode="named")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == "::error::pack-wasm: npm pack produced nothing\n"
+    assert not run.outputs
+
+
+def test_a_failing_npm_fails_the_step_with_its_status(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """The failing npm's status and message, no outputs."""
+    packing = pack(package(), mode="fail")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == NPM_FAILED
+    assert run.stderr == "npm error code E404\n"
+    assert not run.stdout
+    assert not run.outputs

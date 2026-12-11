@@ -2,15 +2,17 @@
 
 Org canon (#1547). The `plpgsql` leg of `belt coverage-measure`: the belt
 delivers this reader, the repository supplies the database. The figures
-are plpgsql_check's own (`plpgsql_coverage_statements` and
-`plpgsql_coverage_branches`), read from a test database that preloads
-the extension and runs with its profiler on. The extension is loaded
-only by a test stack, never by a published image's own start.
+are counted from plpgsql_check's own profile, one row per statement
+(`plpgsql_profiler_function_statements_tb`) and one per branch
+(`plpgsql_profiler_function_branches_tb`, #2169), read from a test
+database that preloads the extension and runs with its profiler on.
+The extension is loaded only by a test stack, never by a published
+image's own start.
 
 The database lives only for the length of the suite, so the reading is
 taken inside it: the repository's test teardown runs
 
-    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" \
+    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" \
         plpgsql-coverage collect <conninfo>
 
 before it stops the database, when ORG_PLPGSQL_COVERAGE names the
@@ -40,10 +42,9 @@ no client. Two subcommands:
                          reads every report in the directory (or the
                          one report file) and merges them. Prints
                          `plpgsql <percent>` and `plpgsql-branches
-                         <percent>` (or `plpgsql-branches not-held`)
-                         on stdout, the per-function figures on stderr,
-                         or refuses by name. Reports with no PL/pgSQL
-                         function print no totals and exit 0.
+                         <percent>` on stdout, the per-function figures
+                         on stderr, or refuses by name. Reports with no
+                         PL/pgSQL function print no totals and exit 0.
 
 The same call asks plpgsql_check's static check about every listed
 function (#1605): `plpgsql_check_function_tb` with every optional check
@@ -77,11 +78,12 @@ schemas that no extension owns: postgis alone owns 22 PL/pgSQL
 functions in a non-system schema (measured on the proving repository,
 2026-11-19), and they are not the repository's code.
 
-Three readings decide the refusals (measured at plpgsql_check 2.10.16):
+Three readings decide the refusals (measured at plpgsql_check 2.10.16,
+and again at 2.12.1):
 
-- The functions return a fraction from 0 to 1. Reported here as a
-  percentage, truncated to two places so a figure is never rounded up
-  past a floor it did not reach.
+- Each figure is a count over a count, reported as a percentage,
+  truncated to two places so a figure is never rounded up past a floor
+  it did not reach.
 - With the profiler off, every function reads 0 for statements, called
   or not. Off is indistinguishable from untested by the figures, so the
   setting itself is read and an off profiler is refused by name, never
@@ -96,44 +98,30 @@ the statements are the denominator of plpgsql_check's own statement
 figure, the visible ones, exactly the rows of
 `plpgsql_profiler_function_statements_tb`.
 
-Several databases merge exactly (#2163). Each report records, per
-function, the ids of the statements that ran (`exec_stmts > 0`) and a
+`plpgsql-branches` is exact in the same way: taken branches over all
+branches, where the branches are exactly the rows of
+`plpgsql_profiler_function_branches_tb`, the ones
+`plpgsql_coverage_branches` counts (2.12.1: an IF's then, each elsif
+and its else, implicit or written; a CASE's whens and its else; a
+loop's body; a block and each of its exception handlers). A function
+with no branch has no row and adds nothing to either count.
+
+Several databases merge exactly (#2163, #2169). Each report records,
+per function, the ids of the statements that ran (`exec_stmts > 0`),
+each branch's execution count by statement id and branch number, and a
 digest of the function's source; `totals` merges the reports by the
-function's signature (its oid differs per database) and takes the union
-of the ids: a statement is covered if any database ran it. One
-signature with two bodies cannot be merged by id and is refused by
+function's signature (its oid differs per database), takes the union of
+the statement ids, and sums each branch's count: a statement is
+covered if any database ran it, and a branch if its sum is above zero.
+One signature with two bodies cannot be merged by id and is refused by
 name. After the merge, a function none of whose statements ran in any
 database is red by name, whatever the total (the owner's ruling of
 2026-11-27): the merged measurement names the untested function itself.
-
-`plpgsql-branches` merges nothing: plpgsql_check exposes no branch
-membership (no release through v2.11.1 says which branch a statement
-belongs to), keys its shared profile by database, and offers no profile
-merge, so no exact branch figure over two databases exists (#2163's
-probes). With one report the leg is held as below. With more than one
-it is printed `plpgsql-branches not-held`, which coverage:check and the
-derivation read as a leg not held this run with its floor left as it
-stands, and the log names why (#2169, which holds it again once
-plpgsql_check exposes branch membership) and prints the highest
-fraction any one database read per function, labelled as the lower
-bound it is. Rejected (#2163): the highest fraction as the enforced
-figure, which undercounts whenever two databases took different
-branches; deriving branches from `parent_stmtid` and `block_num`,
-which cannot tell an ELSE from an ELSIF and see no empty branch; and
-holding the leg red until upstream changes.
-
-With one report, `plpgsql-branches` is STATEMENT-WEIGHTED: the
-extension computes its branch count internally and returns only the
-fraction, so each function's branch fraction is
-weighted by its statement count. A branch-free function reads 1 by the
-extension's rule, ran or not, and is left out of the branch total; it
-is recognised as fraction 1 with no IF, CASE or loop statement. A
-function whose only branches are exception handlers, every one taken,
-is read as branch-free too: left out, it never raises the total.
-Rejected (#1547 ruling): an unweighted mean, the lowest function's
-figure, and parsing the function source for a branch count, which
-would be a second PL/pgSQL parser. The report lists every function's
-figures beside the totals, so the totals can be checked by hand.
+Rejected (#1547, #2169): parsing the function source for its branches,
+which would be a second PL/pgSQL parser, and any figure made from the
+per-database fractions, which say nothing about their overlap. The
+report lists every function's figures beside the totals, so the totals
+can be checked by hand.
 """
 
 import argparse
@@ -144,8 +132,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -163,21 +152,19 @@ ENV = "ORG_PLPGSQL_COVERAGE"
 
 CREATE_SQL = "CREATE EXTENSION IF NOT EXISTS plpgsql_check"
 
-# One function's whole reading, as one JSON object (#2665). The
-# extension's two fractions as text, so no figure passes through a
-# float; over its visible statements (the statement fraction's own
-# denominator) the count, the executed count, how many open a branch
-# (statement types are plpgsql's own names; every loop's starts LOOP,
-# WHILE or FOR), and the ids of those that ran, which merge across
-# databases (#2163). Its static check (#1605): plpgsql_check_function_tb
-# with every optional check on, and fatal errors reported rather than
-# ending the check at the first; a trigger function is checked against
-# each table a trigger attaches it to, since its NEW and OLD are that
-# table's rows, and relid 0 checks any other function. Then its source
-# as the database holds it. A function whose read raises is that
-# function's error, and every other function still reads. It lives in
-# pg_temp, which the listing's `pg\_%` leaves out, so it never reads
-# itself.
+# One function's whole reading, as one JSON object (#2665). Over its
+# visible statements (the statement fraction's own denominator) the
+# count and the ids of those that ran, and every branch with its
+# execution count, by statement id and branch number: what merges
+# across databases (#2163, #2169). Its static check (#1605):
+# plpgsql_check_function_tb with every optional check on, and fatal
+# errors reported rather than ending the check at the first; a trigger
+# function is checked against each table a trigger attaches it to,
+# since its NEW and OLD are that table's rows, and relid 0 checks any
+# other function. Then its source as the database holds it. A function
+# whose read raises is that function's error, and every other function
+# still reads. It lives in pg_temp, which the listing's `pg\_%` leaves
+# out, so it never reads itself.
 READER_SQL = """\
 CREATE FUNCTION pg_temp.org_reading(f regprocedure, relids oid[])
   RETURNS json LANGUAGE plpgsql AS $reader$
@@ -185,12 +172,16 @@ BEGIN
   RETURN (
     SELECT json_build_object(
       'function', f::text,
-      'statements', plpgsql_coverage_statements(f)::text,
-      'branches', plpgsql_coverage_branches(f)::text,
       'statement_count', s.statements,
-      'executed', s.executed,
-      'branching', s.branching,
       'ran', s.ran,
+      'branches', (
+        SELECT coalesce(
+          json_agg(
+            json_build_object('stmtid', b.stmtid, 'branch_num', b.branch_num,
+                              'exec_count', b.exec_count)
+            ORDER BY b.stmtid, b.branch_num),
+          '[]')
+          FROM plpgsql_profiler_function_branches_tb(f) b),
       'findings', (
         SELECT coalesce(
           json_agg(
@@ -211,10 +202,6 @@ BEGIN
                          compatibility_warnings => true) t) c),
       'source', (SELECT p.prosrc FROM pg_proc p WHERE p.oid = f))
       FROM (SELECT count(*) AS statements,
-                   count(*) FILTER (WHERE exec_stmts > 0) AS executed,
-                   count(*) FILTER (WHERE stmtname IN ('IF', 'CASE', 'LOOP',
-                                                       'WHILE')
-                                       OR stmtname LIKE 'FOR%') AS branching,
                    coalesce(json_agg(stmtid ORDER BY stmtid)
                               FILTER (WHERE exec_stmts > 0), '[]') AS ran
               FROM plpgsql_profiler_function_statements_tb(f)) s);
@@ -262,10 +249,6 @@ HUNDRED = Decimal(100)
 # A report file's name, created exclusively in the reports directory.
 REPORT_PREFIX = "database-"
 REPORT_SUFFIX = ".json"
-# What a leg prints for a figure no measurement can give exactly this
-# run (#2163): coverage_floor.py holds nothing and leaves the floor.
-NOT_HELD = "not-held"
-TRACKING = "#2169"
 
 
 @dataclass(frozen=True)
@@ -291,23 +274,25 @@ class Suppression:
 
 
 @dataclass(frozen=True)
-class Reading:
-    """One function the extension read.
+class Branch:
+    """One branch of one statement, and how often it ran (#2169)."""
 
-    The fractions are Decimals parsed from the decimal text the database
-    answered, never floats: a figure must never be rounded up past a
-    floor on its way through.
-    """
+    stmtid: int
+    branch_num: int
+    exec_count: int
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One function the extension read."""
 
     function: str
-    statements: Decimal
-    branches: Decimal
     statement_count: int
-    executed: int
-    branch_free: bool
-    # The ids of the statements that ran, and the sha256 of the source
-    # they number (#2163): what merges across databases.
+    # The ids of the statements that ran, every branch with its count,
+    # and the sha256 of the source they number (#2163, #2169): what
+    # merges across databases.
     ran: tuple[int, ...]
+    branches: tuple[Branch, ...]
     source: str
     # What plpgsql_check's static check reported (#1605); empty is clean.
     findings: tuple[Finding, ...] = ()
@@ -347,8 +332,12 @@ class ReadError(Exception):
 PSQL = ("psql",)
 
 
-class NotAReportError(Exception):
-    """The report file does not decode to a coverage report."""
+class NotAReportError(findings.RefusedError):
+    """The report file does not decode to a coverage report.
+
+    A kind of the refusal (#2706): `read_reports` and `gather` tell it
+    apart, and one nobody catches is a finding, never a traceback.
+    """
 
 
 def psql(client: tuple[str, ...], conninfo: str) -> bytes:
@@ -455,16 +444,12 @@ def answered_function(value: object, where: str) -> Reading | Unreadable:
     function = text_field(entry, "function", where)
     if "error" in entry:
         return Unreadable(function, text_field(entry, "error", where))
-    branches = fraction_field(entry, "branches", where)
     source = text_field(entry, "source", where)
     return Reading(
         function=function,
-        statements=fraction_field(entry, "statements", where),
-        branches=branches,
         statement_count=count_field(entry, "statement_count", where),
-        executed=count_field(entry, "executed", where),
-        branch_free=branches == 1 and count_field(entry, "branching", where) == 0,
         ran=ran_field(entry, where),
+        branches=branches_field(entry, where),
         source=hashlib.sha256(source.encode()).hexdigest(),
         findings=findings_field(entry, where),
         suppressions=suppressions_in(source),
@@ -521,12 +506,16 @@ def encode(report: Report | Failed) -> str:
             else:
                 entries.append({
                     "function": f.function,
-                    "statements": str(f.statements),
-                    "branches": str(f.branches),
                     "statement_count": f.statement_count,
-                    "executed": f.executed,
-                    "branch_free": f.branch_free,
                     "ran": list(f.ran),
+                    "branches": [
+                        {
+                            "stmtid": b.stmtid,
+                            "branch_num": b.branch_num,
+                            "exec_count": b.exec_count,
+                        }
+                        for b in f.branches
+                    ],
                     "source": f.source,
                     "findings": [
                         {"line": g.line, "level": g.level, "message": g.message}
@@ -545,38 +534,35 @@ def encode(report: Report | Failed) -> str:
     return json.dumps(document, indent=2) + "\n"
 
 
-def collect(conninfo: str, client: tuple[str, ...]) -> int:
+def collect(conninfo: str, client: tuple[str, ...]) -> None:
     """Write the report the teardown owes, beside every other database's.
 
     The file is created exclusively under a fresh name in the directory
     ORG_PLPGSQL_COVERAGE names, so two teardowns running at once write
     two reports and neither replaces the other (#2163).
 
-    Returns:
-        0 once the report is written; 1 when there is nowhere to write it.
+    Raises:
+        findings.RefusedError: there is nowhere to write it.
 
     """
     target = os.environ.get(ENV)
     if not target:
-        findings.finding(
-            "", f"{ENV} is not set — the leg sets it; call collect only then"
+        raise findings.RefusedError(
+            f"{ENV} is not set — the leg sets it; call collect only then"
         )
-        return 1
     text = encode(gather(client, conninfo))
     directory = Path(target)
     try:
         directory.mkdir(parents=True, exist_ok=True)
-    except FileExistsError:
-        findings.finding(
-            "", f"{ENV} names {target}, which is not a directory of reports"
-        )
-        return 1
+    except FileExistsError as err:
+        raise findings.RefusedError(
+            f"{ENV} names {target}, which is not a directory of reports"
+        ) from err
     handle, _ = tempfile.mkstemp(
         prefix=REPORT_PREFIX, suffix=REPORT_SUFFIX, dir=directory
     )
     with os.fdopen(handle, "w") as report:
         report.write(text)
-    return 0
 
 
 def text_field(document: dict[str, object], key: str, where: str) -> str:
@@ -591,8 +577,7 @@ def text_field(document: dict[str, object], key: str, where: str) -> str:
     """
     value = document.get(key)
     if not isinstance(value, str):
-        msg = f"{where}: '{key}' is not a string"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: '{key}' is not a string")
     return value
 
 
@@ -608,28 +593,7 @@ def count_field(document: dict[str, object], key: str, where: str) -> int:
     """
     value = document.get(key)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        msg = f"{where}: '{key}' is not a count"
-        raise NotAReportError(msg)
-    return value
-
-
-def fraction_field(document: dict[str, object], key: str, where: str) -> Decimal:
-    """Read one fraction, written as decimal text, between 0 and 1.
-
-    Returns:
-        The fraction.
-
-    Raises:
-        NotAReportError: the field is not decimal text from 0 to 1.
-
-    """
-    msg = f"{where}: '{key}' is not a fraction from 0 to 1"
-    try:
-        value = Decimal(text_field(document, key, where))
-    except InvalidOperation as exc:
-        raise NotAReportError(msg) from exc
-    if not value.is_finite() or not 0 <= value <= 1:
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: '{key}' is not a count")
     return value
 
 
@@ -646,12 +610,10 @@ def decode_suppression(value: object, where: str) -> Suppression:
     entry = as_object(value, where)
     line = entry.get("line")
     if isinstance(line, bool) or not isinstance(line, int) or line < 1:
-        msg = f"{where}: 'line' is not a line number"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'line' is not a line number")
     reason = entry.get("reason")
     if reason is not None and not isinstance(reason, str):
-        msg = f"{where}: 'reason' is not a string"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'reason' is not a string")
     return Suppression(line, text_field(entry, "options", where), reason)
 
 
@@ -668,8 +630,7 @@ def decode_finding(value: object, where: str) -> Finding:
     entry = as_object(value, where)
     line = entry.get("line")
     if line is not None and (isinstance(line, bool) or not isinstance(line, int)):
-        msg = f"{where}: 'line' is not a line number"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'line' is not a line number")
     return Finding(
         line, text_field(entry, "level", where), text_field(entry, "message", where)
     )
@@ -706,19 +667,12 @@ def decode_function(value: object, where: str) -> Reading | Unreadable:
     function = text_field(entry, "function", where)
     if "error" in entry:
         return Unreadable(function, text_field(entry, "error", where))
-    branch_free = entry.get("branch_free")
-    if not isinstance(branch_free, bool):
-        msg = f"{where}: 'branch_free' is not a boolean"
-        raise NotAReportError(msg)
     suppressed = as_array(entry.get("suppressions"), f"{where}: 'suppressions'")
     reading = Reading(
         function=function,
-        statements=fraction_field(entry, "statements", where),
-        branches=fraction_field(entry, "branches", where),
         statement_count=count_field(entry, "statement_count", where),
-        executed=count_field(entry, "executed", where),
-        branch_free=branch_free,
         ran=ran_field(entry, where),
+        branches=branches_field(entry, where),
         source=text_field(entry, "source", where),
         findings=findings_field(entry, where),
         suppressions=tuple(
@@ -726,15 +680,12 @@ def decode_function(value: object, where: str) -> Reading | Unreadable:
             for index, item in enumerate(suppressed)
         ),
     )
-    # The ids are the executed statements, one each, among the counted.
-    if len(reading.ran) != reading.executed or any(
-        i > reading.statement_count for i in reading.ran
-    ):
-        msg = (
-            f"{where}: 'ran' does not name 'executed' statements"
-            " from 1 to 'statement_count'"
+    # Every id the reading names is one of the statements it counted.
+    named = [*reading.ran, *(b.stmtid for b in reading.branches)]
+    if any(i > reading.statement_count for i in named):
+        raise NotAReportError(
+            f"{where}: 'ran' or 'branches' names a statement past 'statement_count'"
         )
-        raise NotAReportError(msg)
     return reading
 
 
@@ -753,12 +704,52 @@ def ran_field(document: dict[str, object], where: str) -> tuple[int, ...]:
     if ids is None or any(
         isinstance(i, bool) or not isinstance(i, int) or i < 1 for i in ids
     ):
-        msg = f"{where}: 'ran' is not a list of statement ids"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'ran' is not a list of statement ids")
     found = tuple(i for i in ids if isinstance(i, int))
     if list(found) != sorted(set(found)):
-        msg = f"{where}: 'ran' is not a list of statement ids"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'ran' is not a list of statement ids")
+    return found
+
+
+def decode_branch(value: object, where: str) -> Branch:
+    """Decode one branch: its statement, its number, its count.
+
+    Returns:
+        The branch.
+
+    Raises:
+        NotAReportError: the entry is not one.
+
+    """
+    entry = as_object(value, where)
+    branch = Branch(
+        stmtid=count_field(entry, "stmtid", where),
+        branch_num=count_field(entry, "branch_num", where),
+        exec_count=count_field(entry, "exec_count", where),
+    )
+    if not branch.stmtid or not branch.branch_num:
+        raise NotAReportError(f"{where}: 'stmtid' and 'branch_num' count from 1")
+    return branch
+
+
+def branches_field(entry: dict[str, object], where: str) -> tuple[Branch, ...]:
+    """Read a function's branches (#2169): distinct, by statement then number.
+
+    Returns:
+        The branches; empty for a function with none.
+
+    Raises:
+        NotAReportError: the field is not such a list.
+
+    """
+    listed = as_array(entry.get("branches"), f"{where}: 'branches'")
+    found = tuple(
+        decode_branch(item, f"{where} branch {index}")
+        for index, item in enumerate(listed)
+    )
+    keys = [(b.stmtid, b.branch_num) for b in found]
+    if keys != sorted(set(keys)):
+        raise NotAReportError(f"{where}: 'branches' is not a list of distinct branches")
     return found
 
 
@@ -775,8 +766,7 @@ def decode(source: bytes) -> Report | Failed:
     try:
         decoded = load_json(source)
     except UndecodableError as exc:
-        msg = f"not JSON ({exc})"
-        raise NotAReportError(msg) from exc
+        raise NotAReportError(f"not JSON ({exc})") from exc
     # A wrong shape the shared readers refuse is this report's refusal.
     try:
         document = as_object(decoded, "the document")
@@ -796,51 +786,25 @@ def decode(source: bytes) -> Report | Failed:
     )
 
 
-def percent(value: Decimal) -> str:
-    """Format a fraction as a percentage, truncated to two places.
+def percent(part: int, whole: int) -> str:
+    """Format a count over a count as a percentage, truncated to two places.
 
     Returns:
         The percentage without a sign.
 
     """
-    return str((value * HUNDRED).quantize(PLACES, rounding=ROUND_DOWN))
+    share = Decimal(part) * HUNDRED / Decimal(whole)
+    return str(share.quantize(PLACES, rounding=ROUND_DOWN))
 
 
-def branch_total(readings: list[Reading]) -> Decimal | None:
-    """Combine the branch fractions, statement-weighted.
-
-    plpgsql_check returns each function's branch fraction without the
-    branch count behind it, so each fraction is weighted by its
-    function's statement count. A branch-free function (fraction 1 and
-    no IF, CASE or loop) is left out: the extension reads 1 for it
-    whether or not it ran, and counting it would raise the total
-    without one branch being taken.
+def counted(part: int, whole: int) -> str:
+    """Write a count over a count, with its percentage.
 
     Returns:
-        The weighted fraction, or None when no function has a branch.
+        `<part> of <whole> (<percent>%)`.
 
     """
-    return weighted([
-        (f.branches, f.statement_count) for f in readings if not f.branch_free
-    ])
-
-
-def weighted(fractions: list[tuple[Decimal, int]]) -> Decimal | None:
-    """Weight each fraction by its function's statement count.
-
-    Returns:
-        The weighted fraction, or None when there is no statement to
-        weight by.
-
-    """
-    weight = sum(count for _, count in fractions)
-    if weight == 0:
-        return None
-    covered = sum(
-        (fraction * count for fraction, count in fractions),
-        Decimal(0),  # pragma: no mutate -- mypy's Decimal type; the sum is never empty
-    )
-    return covered / weight
+    return f"{part} of {whole} ({percent(part, whole)}%)"
 
 
 def unmeasured(report: Report | Failed) -> list[str]:
@@ -939,8 +903,9 @@ class Merged:
     statement_count: int
     # The union of the statement ids any database ran.
     ran: frozenset[int]
-    # Each database's reading, in report order.
-    readings: tuple[Reading, ...]
+    # Each branch's executions, summed over every database, by statement
+    # id and branch number (#2169).
+    branches: Counter[tuple[int, int]]
 
     @property
     def executed(self) -> int:
@@ -948,18 +913,13 @@ class Merged:
         return len(self.ran)
 
     @property
-    def branch_free(self) -> bool:
-        """Say whether any database read the function as branch-free."""
-        return any(r.branch_free for r in self.readings)
-
-    @property
-    def highest_branches(self) -> Decimal:
-        """Name the highest branch fraction one database read: a lower bound."""
-        return max(r.branches for r in self.readings)
+    def taken(self) -> int:
+        """Count the branches any database took."""
+        return sum(1 for runs in self.branches.values() if runs)
 
 
 def merge(reports: list[Report]) -> tuple[list[Merged], list[str]]:
-    """Merge the readings by signature, statements by id (#2163).
+    """Merge the readings by signature: statements by id, branches by place.
 
     Returns:
         Every function in first-seen order, and the refusal for each
@@ -987,7 +947,11 @@ def merge(reports: list[Report]) -> tuple[list[Merged], list[str]]:
             )
             continue
         ran = frozenset(i for r in readings for i in r.ran)
-        merged.append(Merged(function, first.statement_count, ran, tuple(readings)))
+        branches: Counter[tuple[int, int]] = Counter()
+        for r in readings:
+            for b in r.branches:
+                branches[b.stmtid, b.branch_num] += b.exec_count
+        merged.append(Merged(function, first.statement_count, ran, branches))
     return merged, lines
 
 
@@ -1044,59 +1008,10 @@ def read_reports(paths: list[Path]) -> list[Report | Failed]:
     if len(bad) == 1:
         raise findings.RefusedError(bad[0], subject=LEG)
     if bad:
-        msg = f"{len(bad)} reports are not coverage reports"
-        raise findings.RefusedError(msg, bad, subject=LEG)
+        raise findings.RefusedError(
+            f"{len(bad)} reports are not coverage reports", bad, subject=LEG
+        )
     return decoded
-
-
-def one_database(label: str, readings: list[Reading]) -> Decimal | None:
-    """Print one database's per-function figures, as the leg always has.
-
-    Returns:
-        The statement-weighted branch total, or None with no branch.
-
-    """
-    for f in readings:
-        branches = (
-            "none (left out of the branch total)"
-            if f.branch_free
-            else f"{percent(f.branches)}%"
-        )
-        print(
-            f"{label}: plpgsql: {f.function}:"
-            f" statements {f.executed} of {f.statement_count}"
-            f" ({percent(f.statements)}%),"
-            f" branches {branches}",
-            file=sys.stderr,
-        )
-    return branch_total(readings)
-
-
-def many_databases(label: str, merged: list[Merged]) -> Decimal | None:
-    """Print the merged per-function figures, branches as lower bounds.
-
-    Returns:
-        The statement-weighted total of each function's highest branch
-        fraction (a lower bound, never held), or None with no branch.
-
-    """
-    for m in merged:
-        branches = (
-            "none (left out of the branch total)"
-            if m.branch_free
-            else f"at least {percent(m.highest_branches)}%"
-            " (the highest one database read)"
-        )
-        print(
-            f"{label}: plpgsql: {m.function}:"
-            f" statements {m.executed} of {m.statement_count}"
-            f" ({percent(Decimal(m.executed) / Decimal(m.statement_count))}%),"
-            f" branches {branches}",
-            file=sys.stderr,
-        )
-    return weighted([
-        (m.highest_branches, m.statement_count) for m in merged if not m.branch_free
-    ])
 
 
 def once(lines: Iterable[str]) -> list[str]:
@@ -1135,61 +1050,40 @@ def judged(decoded: list[Report | Failed]) -> tuple[list[Merged], list[str]]:
     return merged, unrun(merged, len(reports))
 
 
-def branch_words(branched: Decimal | None, databases: int) -> str:
-    """Say what the branch leg is this run, for the totals line.
-
-    Returns:
-        The words after `branches`.
-
-    """
-    if branched is None:
-        return "none: no function has a branch"
-    if databases == 1:
-        return f"{percent(branched)}% statement-weighted"
-    return (
-        f"not held; at least {percent(branched)}% statement-weighted,"
-        " a lower bound from the highest fraction one database read"
-        " per function"
-    )
-
-
-def totalled(label: str, reports: list[Report], merged: list[Merged]) -> list[str]:
+def totalled(label: str, databases: int, merged: list[Merged]) -> list[str]:
     """Print the per-function figures and the totals; take the two legs.
 
     Returns:
         The leg lines.
 
     """
-    databases = len(reports)
-    if databases == 1:
-        branched = one_database(
-            label, [f for f in reports[0].functions if isinstance(f, Reading)]
+    for m in merged:
+        said = counted(m.taken, len(m.branches)) if m.branches else "none"
+        print(
+            f"{label}: plpgsql: {m.function}:"
+            f" statements {counted(m.executed, m.statement_count)},"
+            f" branches {said}",
+            file=sys.stderr,
         )
-    else:
-        branched = many_databases(label, merged)
     executed = sum(m.executed for m in merged)
-    statements = sum(m.statement_count for m in merged)
     # Never 0: leg_lines returns before this when no function was
     # merged, and every merged function ran a statement, or unrun
     # refused it.
-    stmt_pct = percent(Decimal(executed) / Decimal(statements))
+    statements = sum(m.statement_count for m in merged)
+    taken = sum(m.taken for m in merged)
+    branches = sum(len(m.branches) for m in merged)
     across = "" if databases == 1 else f" across {databases} databases"
+    branched = (
+        counted(taken, branches) if branches else "none: no function has a branch"
+    )
     print(
-        f"{label}: plpgsql: total statements {executed} of {statements}"
-        f" ({stmt_pct}%){across}, branches {branch_words(branched, databases)}",
+        f"{label}: plpgsql: total statements {counted(executed, statements)}"
+        f"{across}, branches {branched}",
         file=sys.stderr,
     )
-    if branched is not None and databases > 1:
-        print(
-            f"{label}: plpgsql: plpgsql-branches: not held, {databases}"
-            " databases; plpgsql_check cannot merge branches across"
-            f" databases ({TRACKING})",
-            file=sys.stderr,
-        )
-    legs = [f"plpgsql {stmt_pct}"]
-    if branched is not None:
-        held = percent(branched) if databases == 1 else NOT_HELD
-        legs.append(f"plpgsql-branches {held}")
+    legs = [f"plpgsql {percent(executed, statements)}"]
+    if branches:
+        legs.append(f"plpgsql-branches {percent(taken, branches)}")
     return legs
 
 
@@ -1206,11 +1100,13 @@ def leg_lines(label: str, report_path: str) -> list[str]:
     """
     paths = reports_at(Path(report_path))
     if not paths:
-        msg = (
-            "the test task wrote no report — its teardown"
-            f" must call belt plpgsql-coverage collect while {ENV} is set"
+        raise findings.RefusedError(
+            (
+                "the test task wrote no report — its teardown"
+                f" must call belt plpgsql-coverage collect while {ENV} is set"
+            ),
+            subject=LEG,
         )
-        raise findings.RefusedError(msg, subject=LEG)
     decoded = read_reports(paths)
     reports = [r for r in decoded if isinstance(r, Report)]
     for line in once(x for r in reports for x in suppressed_lines(label, r)):
@@ -1219,15 +1115,18 @@ def leg_lines(label: str, report_path: str) -> list[str]:
     if len(lines) == 1:
         raise findings.RefusedError(lines[0], subject=LEG)
     if lines:
-        msg = f"the reports are not a measurement, for {len(lines)} reasons"
-        raise findings.RefusedError(msg, lines, subject=LEG)
+        raise findings.RefusedError(
+            f"the reports are not a measurement, for {len(lines)} reasons",
+            lines,
+            subject=LEG,
+        )
     if not merged:
         print(
             f"{label}: plpgsql: the database holds no PL/pgSQL function",
             file=sys.stderr,
         )
         return []
-    return totalled(label, reports, merged)
+    return totalled(label, len(reports), merged)
 
 
 def totals(label: str, report_path: str) -> None:
@@ -1250,7 +1149,7 @@ def main(argv: list[str]) -> int:
     """Dispatch a subcommand.
 
     Returns:
-        collect's status, or 0 once totals has printed (a refusal is
+        0 once collect has written or totals has printed (a refusal is
         raised to the launcher); argparse's 2 on a usage error.
 
     """
@@ -1273,4 +1172,5 @@ def main(argv: list[str]) -> int:
     if args.mode == "totals":
         totals(args.label, args.report)
         return 0
-    return collect(args.conninfo, tuple(args.client) or PSQL)
+    collect(args.conninfo, tuple(args.client) or PSQL)
+    return 0

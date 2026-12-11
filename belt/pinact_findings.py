@@ -8,10 +8,15 @@ on stdout. This is the one reader of it; belt/stele_findings.py is the
 shape it follows.
 
 Usage:
-  belt pinact-findings [<pinact run's arguments>...]
+  belt pinact-findings
 
-runs `pinact run --format sarif <arguments>` once, pinact's stderr (its
-diff) passed through, and decodes the one log pinact writes to stdout.
+reads the action files (belt/selections.py), and with none says it
+skipped; then runs `pinact run --format sarif` once over all of them,
+on the belt's `pinact.yaml`, verifying each version comment and the
+release-age floor and fixing nothing (`--fix=false --verify-comment
+--verify-min-age`), pinact's stderr (its diff) passed through, and
+decodes the one log pinact writes to stdout. The names go on one
+command line, never split: a split list is two reports.
 Each result of each run goes through belt/findings.py: the subject is
 the result's artifact URI, the message `<ruleId>: <the file's line at
 region.startLine, trimmed>` (the owner's ruling on #1955), read here
@@ -21,7 +26,7 @@ message, so an edit above a finding does not make it a new one. Then
 `<task>: pinact: <n> finding(s)` goes to stdout.
 
 The exit status is pinact's own, always. The refusals exit 1, each by
-name, recorded as its own finding and none of the report's (#1934): no
+name, written as its own finding and none of the report's (#1934): no
 pinact on PATH, output that is not a SARIF VERSION log of the shape read
 here, and a result whose line cannot be read (no such file, or fewer
 lines), the message carrying pinact's status. A pinact pin whose report
@@ -33,13 +38,28 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, selections
+from belt.skipped import skipped
+from belt.tree import MISE
 
 VERSION = "2.1.0"
 EXIT_REFUSED = 1
+# One run over every file: SARIF out, the belt's config, nothing fixed,
+# each comment and the release-age floor verified.
+PINACT = (
+    "pinact",
+    "run",
+    "--format",
+    "sarif",
+    "--config",
+    str(MISE / "pinact.yaml"),
+    "--fix=false",
+    "--verify-comment",
+    "--verify-min-age",
+)
 
 
-class NotAReportError(ValueError):
+class NotAReportError(findings.RefusedError):
     """pinact's output is not a report this reader implements."""
 
 
@@ -80,11 +100,9 @@ def source(uri: str, line: int, where: str) -> str:
     try:
         lines = decoded.load_text(Path(uri).read_bytes()).splitlines()
     except (OSError, decoded.UndecodableError) as err:
-        msg = f"{where}: {uri}: {err}"
-        raise decoded.UndecodableError(msg) from err
+        raise decoded.UndecodableError(f"{where}: {uri}: {err}") from err
     if not 1 <= line <= len(lines):
-        msg = f"{where}: {uri} has no line {line}"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"{where}: {uri} has no line {line}")
     return lines[line - 1]
 
 
@@ -104,8 +122,7 @@ def found(item: object, where: str) -> Found:
     text = decoded.as_str(said.get("text"), f"{where}: message.text")
     locations = decoded.as_array(result.get("locations"), f"{where}: locations")
     if not locations:
-        msg = f"{where}: locations is empty"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"{where}: locations is empty")
     at = f"{where}: locations[0]"
     location = decoded.as_object(locations[0], at)
     physical = decoded.as_object(
@@ -134,8 +151,9 @@ def decode(output: bytes) -> tuple[Found, ...]:
     doc = decoded.as_object(decoded.load_json(output), "the report")
     version = decoded.as_str(doc.get("version"), "version")
     if version != VERSION:
-        msg = f"the report is SARIF {version}; this adapter reads SARIF {VERSION}"
-        raise NotAReportError(msg)
+        raise NotAReportError(
+            f"the report is SARIF {version}; this adapter reads SARIF {VERSION}"
+        )
     out: list[Found] = []
     for at, run in enumerate(decoded.as_array(doc.get("runs"), "runs")):
         where = f"runs[{at}]"
@@ -159,48 +177,49 @@ def read_report(output: bytes) -> tuple[Found, ...]:
     try:
         return decode(output)
     except decoded.UndecodableError as err:
-        msg = f"the output is not pinact's report: {err}"
-        raise NotAReportError(msg) from err
+        raise NotAReportError(f"the output is not pinact's report: {err}") from err
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    args: list[str]
-
-
-def main(argv: list[str]) -> int:
-    """Run pinact and record each result of its log.
+def recorded(command: list[str]) -> int:
+    """Run a pinact command that writes SARIF, and record each result of its log.
 
     Returns:
-        pinact's exit status; EXIT_REFUSED when its output is not a
-        SARIF VERSION log of the shape read here, or pinact is not on
-        PATH.
+        pinact's exit status.
+
+    Raises:
+        findings.RefusedError: pinact is not on PATH, or its output is
+            not a SARIF VERSION log of the shape read here.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt pinact-findings",
-        description="Run pinact and record each result of its log",
-    )
-    parser.add_argument("args", nargs="*", metavar="ARGUMENT")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
     task = findings.task_name()
     try:
-        ran = subprocess.run(
-            ["pinact", "run", "--format", "sarif", *args.args], stdout=subprocess.PIPE
-        )
-    except FileNotFoundError:
-        findings.finding("", "pinact is not on PATH")
-        return EXIT_REFUSED
+        ran = subprocess.run(command, stdout=subprocess.PIPE)
+    except FileNotFoundError as err:
+        raise findings.RefusedError("pinact is not on PATH") from err
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:
-        findings.finding("", f"pinact exited {ran.returncode}: {err}")
-        return EXIT_REFUSED
+        raise findings.RefusedError(f"pinact exited {ran.returncode}: {err}") from err
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
     print(f"{task}: pinact: {len(report)} finding(s)")
     return ran.returncode
+
+
+def main(argv: list[str]) -> int:
+    """Run pinact over the action files and record each result of its log.
+
+    Returns:
+        pinact's exit status, as `recorded` gives it; 0 when there is no
+        action file.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt pinact-findings",
+        description="Run pinact over the action files and record each result",
+    )
+    parser.parse_args(argv)
+    files = selections.selected("actions")
+    if not files:
+        return skipped("no workflows or actions")
+    return recorded([*PINACT, *files])

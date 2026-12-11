@@ -1,0 +1,2184 @@
+"""standing_issue.py's report against a stub `gh` on PATH (#1887).
+
+The stub records every argv it is called with and answers two reads
+from the row: the run's job list (one JSON job per line, as `--jq
+'.jobs[]'` prints it) and the open issues. Job logs come
+from a local HTTP server standing in for the API (#1925): the job-log
+path answers 302 to a blob path, which serves the file named for the
+job's id, or 410 when there is none; it records each request's
+Authorization header. Each row calls `main` in this process with the
+report job's arguments, ended as the launcher ends a command, and
+asserts the exact calls gh received and the message: a read or write
+that fails is the one refusal (#2706), written by `launcher.ended`.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import re
+import sys
+import threading
+from pathlib import Path
+from typing import TYPE_CHECKING, override
+
+import pytest
+
+from belt import decoded, findings, launcher, typed_std
+from belt import standing_issue as standing
+
+if TYPE_CHECKING:
+    import urllib.request
+
+    from tests.support import shared as support
+
+REPO = "example-owner/example-repo"
+WORKFLOW = "slsa"
+TITLE = "red: caller permissions (slsa)"
+RUN_ID = "200"
+RUN = f"https://github.com/{REPO}/actions/runs/{RUN_ID}"
+FIRST = f"https://github.com/{REPO}/actions/runs/100"
+JOBS_API = f"repos/{REPO}/actions/runs/{RUN_ID}/jobs?filter=latest&per_page=100"
+TESTDATA = Path(__file__).resolve().parents[1] / "testdata" / "job-log"
+
+STUB = """\
+import json, os, sys
+with open(os.environ["STUB_CALLS"], "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+if args[:2] == ["issue", "list"]:
+    if "STUB_LIST_FAIL" in os.environ:
+        print(os.environ["STUB_LIST_FAIL"], file=sys.stderr)
+        sys.exit(1)
+    print(os.environ["STUB_LIST"])
+elif args[:2] == ["api", "--paginate"]:
+    print(os.environ["STUB_JOBS"])
+elif args[:1] == ["api"]:
+    print(os.environ["STUB_DEFAULT"])
+"""
+BEARER = "stub-bearer"
+# A workflow step runs the command outside mise, so its findings carry
+# the command's own name (findings.task_name).
+TASK = "standing-issue"
+FILING_ONE = 3  # gh calls: the job list, the issue listing, one filing
+FILING_TWO = 4  # gh calls: the job list, the issue listing, two filings
+LEGS = 14  # the legs of one job, red with one output
+EXCERPTS = 2  # two red legs with different output
+NEW = 2  # findings new in the run, beside the one still red
+MANY = 5000  # past the body's limit
+
+LIST: list[str] = [
+    "issue",
+    "list",
+    "--repo",
+    REPO,
+    "--state",
+    "open",
+    "--limit",
+    "1000",
+    "--json",
+    "number,title,body,labels",
+]
+JOBS: list[str] = ["api", "--paginate", "--jq", ".jobs[]", JOBS_API]
+
+
+def listed(*found: tuple[int, str, str], label: bool = True) -> list[object]:
+    """List issues as `issue list` gives them, each labelled red-check.
+
+    Returns:
+        One object per issue.
+
+    """
+    names = [{"name": "red-check"}] if label else [{"name": "bug"}]
+    return [
+        {"number": n, "title": title, "body": body, "labels": names}
+        for n, title, body in found
+    ]
+
+
+def issues(*found: tuple[int, str, str], label: bool = True) -> str:
+    """Write an `issue list` answer, each issue labelled red-check.
+
+    Returns:
+        The JSON gh would print.
+
+    """
+    return json.dumps(listed(*found, label=label))
+
+
+def job(
+    number: int, name: str, conclusion: str | None, status: str = "completed"
+) -> dict[str, object]:
+    """Build one job as the job list gives it.
+
+    Returns:
+        The job's fields the report reads.
+
+    """
+    url = f"https://github.com/{REPO}/actions/runs/{RUN_ID}/job/{number}"
+    return {
+        "id": number,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "html_url": url,
+    }
+
+
+SELF = job(9, "Report red jobs", None, "in_progress")
+
+
+class Forge(http.server.BaseHTTPRequestHandler):
+    """The API's job-log path and the blob host it redirects to."""
+
+    logs: Path
+    seen: list[tuple[str, str | None]]
+
+    def do_GET(self) -> None:
+        """Redirect a job-log read to its blob, and serve the blob."""
+        type(self).seen.append((self.path, self.headers.get("Authorization")))
+        prefix = f"/repos/{REPO}/actions/jobs/"
+        if self.path.startswith(prefix) and self.path.endswith("/logs"):
+            number = self.path.removeprefix(prefix).removesuffix("/logs")
+            self.send_response(302)
+            self.send_header("Location", f"/blob/{number}")
+            self.end_headers()
+            return
+        found = self.logs / f"{self.path.removeprefix('/blob/')}.log"
+        if not self.path.startswith("/blob/") or not found.exists():
+            self.send_response(410)
+            self.end_headers()
+            return
+        data = found.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    @override
+    def log_message(self, *_: object) -> None:
+        """Keep the test output quiet."""
+
+
+def previous(since: str, runs: int, latest: str = "https://example.invalid/old") -> str:
+    """Build an earlier body the report wrote.
+
+    Returns:
+        A body with the lines an edit carries forward.
+
+    """
+    return (
+        f"...\n\n- Latest red run: {latest}\n- Red since: {since}\n- Red runs: {runs}\n"
+    )
+
+
+def logged(*lines: str) -> str:
+    """Write a job log as the forge serves it, timestamped.
+
+    Returns:
+        The log text.
+
+    """
+    return "".join(
+        f"2026-11-20T07:00:{at % 60:02d}.1234567Z {line}\n"
+        for at, line in enumerate(lines)
+    )
+
+
+class Stubbed:
+    """A stub gh, a stub forge for logs, the run's job list, the report run."""
+
+    def __init__(
+        self, tmp_path: Path, request: pytest.FixtureRequest, *, env: support.Env
+    ) -> None:
+        """Lay out a stub gh and a run with one red job."""
+        self.make_env = env
+        self.dir = Path(str(tmp_path))
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "gh"
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
+        stub.chmod(0o755)
+        self.logs = self.dir / "logs"
+        self.logs.mkdir()
+        self.seen: list[tuple[str, str | None]] = []
+
+        class Served(Forge):
+            """The row's own forge: its logs and what it saw."""
+
+        Served.logs = self.logs
+        Served.seen = self.seen
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Served)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        request.addfinalizer(server.server_close)
+        request.addfinalizer(server.shutdown)
+        self.calls = self.dir / "calls.jsonl"
+        self.env = self.make_env(
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            GITHUB_REPOSITORY=REPO,
+            GITHUB_SERVER_URL="https://github.com",
+            GITHUB_API_URL=f"http://127.0.0.1:{server.server_address[1]}",
+            GH_TOKEN=BEARER,
+            STUB_CALLS=str(self.calls),
+            STUB_LIST="[]",
+        )
+        self.jobs([job(1, "plan", "success"), job(2, "caller permissions", "failure")])
+        self.log(
+            2,
+            logged(
+                "##[group]Run mise run lint:caller",
+                "mise run lint:caller",
+                "##[endgroup]",
+                "walking",
+                "assert: edtf/release.yml: caller-grant",
+                "##[error]Process completed with exit code 1.",
+            ),
+        )
+
+    def jobs(self, jobs: list[dict[str, object]]) -> None:
+        """Set the run's job list; the report job itself is always in it."""
+        self.env["STUB_JOBS"] = "\n".join(json.dumps(j) for j in [*jobs, SELF])
+
+    def log(self, number: int, text: str) -> None:
+        """Serve a job's log."""
+        (self.logs / f"{number}.log").write_text(text)
+
+    def enter(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        ref: str = "refs/heads/main",
+        default: str = "main",
+        findings_dir: Path | None = None,
+        workflow: str = WORKFLOW,
+    ) -> list[str]:
+        """Set the world the report runs in, as the job runs it.
+
+        Returns:
+            The argv the run is given.
+
+        """
+        argv = [
+            "--workflow",
+            workflow,
+            "--run-id",
+            RUN_ID,
+            "--ref",
+            ref,
+            "--default-branch",
+            default,
+        ]
+        if findings_dir is not None:
+            argv += ["--findings", str(findings_dir)]
+        for name, value in self.env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setattr(sys, "argv", [TASK])
+        return argv
+
+    def gh_calls(self) -> list[list[str]]:
+        """Read every argv the stub gh received.
+
+        Returns:
+            One argv per call, in order.
+
+        """
+        if not self.calls.exists():
+            return []
+        lines = self.calls.read_bytes().splitlines()
+        return [
+            [
+                decoded.as_str(a, "arg")
+                for a in decoded.as_array(decoded.load_json(line), "argv")
+            ]
+            for line in lines
+        ]
+
+
+@pytest.fixture
+def stubbed(
+    tmp_path: Path, request: pytest.FixtureRequest, env: support.Env
+) -> Stubbed:
+    """Give each row its own Stubbed.
+
+    Returns:
+        The row's Stubbed.
+
+    """
+    return Stubbed(tmp_path, request, env=env)
+
+
+def reported(argv: list[str]) -> int:
+    """Report the run, ended as the launcher ends the command.
+
+    Returns:
+        Its status.
+
+    """
+    return launcher.ended(lambda: standing.main(argv))
+
+
+def body_of(call: list[str]) -> str:
+    """Read the --body a create or edit sent.
+
+    Returns:
+        The body.
+
+    """
+    return call[call.index("--body") + 1]
+
+
+def test_red_creates_with_title_and_label(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red, none open: one issue, the job's title, the label."""
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    calls = stubbed.gh_calls()
+    assert calls[:2] == [JOBS, LIST]
+    assert len(calls) == FILING_ONE
+    create = calls[2]
+    assert create[:6] == ["issue", "create", "--repo", REPO, "--title", TITLE]
+    assert create[-2:] == ["--label", "red-check"]
+    text = body_of(create)
+    assert "The job **caller permissions** of slsa on main" in text
+    assert f"- Latest red run: {RUN}\n" in text
+    assert f"- Red since: {RUN}\n" in text
+    assert "- Red runs: 1\n" in text
+    assert "## Red legs\n\n### caller permissions\n" in text
+    assert f"- [caller permissions]({RUN}/job/2): failure\n" in text
+    assert "<summary>failing step: <code>mise run lint:caller</code></summary>" in text
+    assert "```text\nwalking\nassert: edtf/release.yml: caller-grant\n```" in text
+    assert "##[error]" not in text
+    assert "2026-11-20T" not in text
+    assert f"red-check: opened '{TITLE}'" in out
+
+
+def test_red_with_one_open_replaces_and_keeps_since(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red, one open: its body is replaced, Red since kept, the run counted."""
+    stubbed.env["STUB_LIST"] = issues((42, TITLE, previous(FIRST, 3)))
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    calls = stubbed.gh_calls()
+    assert calls[:2] == [JOBS, LIST]
+    assert len(calls) == FILING_ONE
+    assert calls[2][:5] == ["issue", "edit", "42", "--repo", REPO]
+    text = body_of(calls[2])
+    assert f"- Red since: {FIRST}\n" in text
+    assert f"- Latest red run: {RUN}\n" in text
+    assert "- Red runs: 4\n" in text
+    assert "updated #42 (4 red runs)" in out
+
+
+def test_same_run_is_counted_once(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second report in one run does not count the run twice."""
+    stubbed.env["STUB_LIST"] = issues((42, TITLE, previous(FIRST, 3, RUN)))
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert "- Red runs: 3\n" in body_of(stubbed.gh_calls()[2])
+
+
+def test_green_closes_with_the_run(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job green, its issue open: closed, naming the run."""
+    stubbed.jobs([job(1, "plan", "success"), job(2, "source-vsa", "skipped")])
+    open_one = (42, "red: source-vsa (slsa)", previous(FIRST, 3))
+    stubbed.env["STUB_LIST"] = issues(open_one)
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    comment = f"Green: {RUN} ran every leg of this job green or skipped."
+    closed = ["issue", "close", "42", "--repo", REPO, "--comment", comment]
+    assert stubbed.gh_calls() == [JOBS, LIST, closed]
+    assert "green: closed #42" in out
+
+
+def test_green_with_none_open_writes_nothing(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Green, none open: the two reads and nothing else."""
+    stubbed.jobs([job(1, "plan", "success")])
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert stubbed.gh_calls() == [JOBS, LIST]
+    assert "red-check: nothing to change" in out
+
+
+def test_other_branch_calls_nothing(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run on another branch changes nothing, and asks nothing."""
+    argv = stubbed.enter(monkeypatch, ref="refs/heads/feature")
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert stubbed.gh_calls() == []
+    assert "refs/heads/feature is not the default branch (main)" in out
+
+
+def test_failed_listing_files_nothing(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing that fails exits 2 by name and files nothing."""
+    stubbed.env["STUB_LIST_FAIL"] = "HTTP 502: Bad Gateway"
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == standing.EXIT_ERROR
+    assert stubbed.gh_calls() == [JOBS, LIST]
+    assert err == (
+        f"{TASK}: gh issue list failed (exit 1): HTTP 502: Bad Gateway;"
+        " nothing was filed\n"
+    )
+
+
+def test_two_open_is_a_named_error(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two open issues with one job's title: a named error, nothing filed."""
+    stubbed.jobs([job(1, "plan", "failure"), job(2, "caller permissions", "failure")])
+    both = [(n, TITLE, previous(FIRST, 1)) for n in (41, 42)]
+    stubbed.env["STUB_LIST"] = issues(*both)
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == standing.EXIT_ERROR
+    assert stubbed.gh_calls() == [JOBS, LIST]
+    assert err == (
+        f"{TASK}: 2 open issues are titled exactly '{TITLE}' (#41, #42): close all"
+        " but one; nothing was filed\n"
+    )
+
+
+def test_resembling_title_is_not_the_issue(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A title that only resembles is never edited."""
+    stubbed.env["STUB_LIST"] = issues((7, f"{TITLE} again", ""))
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert stubbed.gh_calls()[-1][:2] == ["issue", "create"]
+
+
+def test_unfinished_sibling_changes_nothing(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Green so far with a caller's job still running: nothing is read."""
+    stubbed.jobs([
+        job(1, "records / links", "success"),
+        job(3, "citations", None, "in_progress"),
+    ])
+    stubbed.env["STUB_LIST"] = issues((42, "red: links (records)", previous(FIRST, 3)))
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert stubbed.gh_calls() == [JOBS]
+    assert out == (
+        "red-check: neither red nor green yet, nothing changed: citations"
+        " (in_progress), Report red jobs (in_progress)\n"
+    )
+
+
+def test_every_unfinished_job_is_named(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every unfinished job is named, wherever the report job is listed."""
+    stubbed.env["STUB_JOBS"] = "\n".join(
+        json.dumps(j)
+        for j in [
+            job(1, "links", "success"),
+            SELF,
+            job(3, "citations", None, "in_progress"),
+            job(4, "deep", None, "queued"),
+        ]
+    )
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert stubbed.gh_calls() == [JOBS]
+    assert out == (
+        "red-check: neither red nor green yet, nothing changed: Report red jobs"
+        " (in_progress), citations (in_progress), deep (queued)\n"
+    )
+
+
+def test_unfinished_sibling_keeps_red_and_closes_nothing(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A red job is kept with a sibling running; no green job is closed."""
+    stubbed.jobs([
+        job(1, "plan", "success"),
+        job(2, "caller permissions", "failure"),
+        job(3, "citations", None, "in_progress"),
+    ])
+    stubbed.env["STUB_LIST"] = issues((41, "red: plan (slsa)", previous(FIRST, 3)))
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    calls = stubbed.gh_calls()
+    assert [c[:2] for c in calls[2:]] == [["issue", "create"]]
+
+
+def test_timed_out_is_red(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that timed out is red."""
+    stubbed.jobs([job(4, "watch (leg 1)", "timed_out")])
+    stubbed.log(4, logged("reading"))
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    create = stubbed.gh_calls()[-1]
+    assert create[5] == "red: watch (slsa)"
+    assert "```text\nreading\n```" in body_of(create)
+
+
+def failing(task: str, *output: str) -> str:
+    """Write a log whose failing step's first line is `task`'s command.
+
+    Returns:
+        The log text.
+
+    """
+    return logged(
+        f"##[group]Run {task}",
+        task,
+        "##[endgroup]",
+        *output,
+        "##[error]Process completed with exit code 1.",
+    )
+
+
+class PerJob(Stubbed):
+    """One issue per red job (#1966): its title, its legs, its closes."""
+
+    def made(self) -> dict[str, str]:
+        """Read every issue the report created.
+
+        Returns:
+            Each created issue's body, by its title.
+
+        """
+        return {
+            c[5]: body_of(c) for c in self.gh_calls() if c[:2] == ["issue", "create"]
+        }
+
+
+@pytest.fixture
+def per_job(tmp_path: Path, request: pytest.FixtureRequest, env: support.Env) -> PerJob:
+    """Give each row its own PerJob.
+
+    Returns:
+        The row's PerJob.
+
+    """
+    return PerJob(tmp_path, request, env=env)
+
+
+def test_two_red_jobs_open_two_issues(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two red jobs in one run: two issues, each titled for its job."""
+    per_job.jobs([
+        job(1, "rust branch coverage holds its floor", "failure"),
+        job(2, "every source chain link verifies", "failure"),
+    ])
+    per_job.log(1, failing("mise run coverage", "below the floor"))
+    per_job.log(2, failing("mise run chain", "link 3 does not verify"))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    calls = per_job.gh_calls()
+    assert calls[:2] == [JOBS, LIST]
+    assert [c[5] for c in calls[2:]] == [
+        "red: rust branch coverage holds its floor (slsa)",
+        "red: every source chain link verifies (slsa)",
+    ]
+    made = per_job.made()
+    first = made["red: rust branch coverage holds its floor (slsa)"]
+    second = made["red: every source chain link verifies (slsa)"]
+    assert "below the floor" in first
+    assert "link 3" not in first
+    assert "link 3 does not verify" in second
+    assert "below the floor" not in second
+
+
+def test_a_reusable_workflow_leg_is_named_for_its_job(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`deep-tests / x (3/8)` under deep-tests is a leg of the job `x`."""
+    assert standing.job_name("deep-tests / x (3/8)", "deep-tests") == "x"
+    per_job.jobs([
+        job(1, "deep-tests / x (3/8)", "failure"),
+        job(2, "deep-tests / x (4/8)", "success"),
+    ])
+    per_job.log(1, failing("mise run x", "boom"))
+    argv = per_job.enter(monkeypatch, workflow="deep-tests")
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    create = per_job.gh_calls()[-1]
+    assert create[5] == "red: x (deep-tests)"
+    text = body_of(create)
+    assert "with 1 of its 2 legs red" in text
+    assert f"- [deep-tests / x (3/8)]({RUN}/job/1): failure\n" in text
+    assert "x (4/8)" not in text
+
+
+def test_fourteen_legs_with_one_output_are_one_excerpt(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fourteen red legs, one output: one issue, one excerpt, 14 links."""
+    name = "fuzz targets survive a bounded run"
+    per_job.jobs([job(n, f"{name} (leg {n})", "failure") for n in range(1, LEGS + 1)])
+    for n in range(1, LEGS + 1):
+        per_job.log(n, failing("mise run fuzz", "llvm-tools is not installed"))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    creates = [c for c in per_job.gh_calls() if c[:2] == ["issue", "create"]]
+    assert len(creates) == 1
+    assert creates[0][5] == f"red: {name} (slsa)"
+    text = body_of(creates[0])
+    assert text.count("llvm-tools is not installed") == 1
+    assert text.count("<details>") == 1
+    assert text.count(f"- [{name} (leg ") == LEGS
+    assert f"### {name} (leg 1) and 13 more legs\n" in text
+
+
+def test_one_red_leg_of_fourteen_is_red(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One leg red and thirteen green: the job is red."""
+    legs = [job(1, "shard (1)", "failure")]
+    legs += [job(n, f"shard ({n})", "success") for n in range(2, 15)]
+    per_job.jobs(legs)
+    per_job.log(1, failing("mise run shard", "one shard failed"))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    create = per_job.gh_calls()[-1]
+    assert create[:2] == ["issue", "create"]
+    assert create[5] == "red: shard (slsa)"
+    assert "with 1 of its 14 legs red" in body_of(create)
+
+
+def test_every_leg_green_or_skipped_closes(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every leg green or skipped: the job's issue is closed."""
+    legs = [job(n, f"shard ({n})", "success") for n in range(1, 14)]
+    per_job.jobs([*legs, job(14, "shard (14)", "skipped")])
+    per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    comment = f"Green: {RUN} ran every leg of this job green or skipped."
+    closed = ["issue", "close", "42", "--repo", REPO, "--comment", comment]
+    assert per_job.gh_calls() == [JOBS, LIST, closed]
+
+
+def test_a_cancelled_leg_with_no_red_leg_changes_nothing(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled leg, the rest green: the job's issue is unchanged."""
+    per_job.jobs([job(1, "shard (1)", "success"), job(2, "shard (2)", "cancelled")])
+    per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert per_job.gh_calls() == [JOBS, LIST]
+    assert "neither red nor green, unchanged: shard" in out
+
+
+def test_green_job_closed_and_red_job_replaced(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Job A green and job B red: A's issue closed, B's body replaced."""
+    per_job.jobs([job(1, "a", "success"), job(2, "b", "failure")])
+    per_job.log(2, failing("mise run b", "b broke"))
+    per_job.env["STUB_LIST"] = issues(
+        (41, "red: a (slsa)", previous(FIRST, 1)),
+        (42, "red: b (slsa)", previous(FIRST, 1)),
+    )
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    calls = per_job.gh_calls()
+    assert len(calls) == FILING_TWO
+    assert calls[2][:5] == ["issue", "edit", "42", "--repo", REPO]
+    assert "b broke" in body_of(calls[2])
+    comment = f"Green: {RUN} ran every leg of this job green or skipped."
+    closed = ["issue", "close", "41", "--repo", REPO, "--comment", comment]
+    assert calls[3] == closed
+
+
+def test_a_job_not_in_the_run_is_closed_saying_so(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`red: gone` labelled is closed; the same shape unlabelled is not."""
+    per_job.jobs([job(1, "plan", "success")])
+    both: list[object] = [
+        *listed((50, "red: gone (slsa)", previous(FIRST, 1))),
+        *listed((51, "red: gone (slsa)", ""), label=False),
+    ]
+    per_job.env["STUB_LIST"] = json.dumps(both)
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    comment = (
+        f"Not in the run: {RUN} lists no job named `gone`; it was renamed or removed."
+    )
+    closed = ["issue", "close", "50", "--repo", REPO, "--comment", comment]
+    assert per_job.gh_calls() == [JOBS, LIST, closed]
+
+
+def test_red_since_and_runs_carry_per_issue(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each job's issue carries its own Red since and run count."""
+    per_job.jobs([job(1, "a", "failure"), job(2, "b", "failure")])
+    per_job.log(1, failing("mise run a", "a broke"))
+    per_job.log(2, failing("mise run b", "b broke"))
+    per_job.env["STUB_LIST"] = issues((41, "red: a (slsa)", previous(FIRST, 3)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    calls = per_job.gh_calls()
+    edit = next(c for c in calls if c[:3] == ["issue", "edit", "41"])
+    assert f"- Red since: {FIRST}\n" in body_of(edit)
+    assert "- Red runs: 4\n" in body_of(edit)
+    b = per_job.made()["red: b (slsa)"]
+    assert f"- Red since: {RUN}\n" in b
+    assert "- Red runs: 1\n" in b
+
+
+def test_unreadable_log_is_named(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A log the forge will not serve is named in the entry, not fatal."""
+    stubbed.jobs([job(5, "drafts", "failure")])
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert (
+        "_Log tail unknown: the log could not be read: GET"
+        f" repos/{REPO}/actions/jobs/5/logs answered HTTP 410_"
+    ) in body_of(stubbed.gh_calls()[-1])
+
+
+def test_no_token_is_named(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No GH_TOKEN: named in the entry, not fatal, nothing requested."""
+    del stubbed.env["GH_TOKEN"]
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert "GH_TOKEN is not set_" in body_of(stubbed.gh_calls()[-1])
+    assert stubbed.seen == []
+
+
+def test_log_is_read_without_gh(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log comes from the endpoint; gh never reads one."""
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    reads = [
+        call
+        for call in stubbed.gh_calls()
+        if call[:2] == ["run", "view"]
+        or (call[:1] == ["api"] and call[-1].endswith("/logs"))
+    ]
+    assert reads == []
+    assert "caller-grant" in body_of(stubbed.gh_calls()[-1])
+
+
+def test_token_never_reaches_the_blob_host(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The API read carries the token; the redirected read does not."""
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert stubbed.seen == [
+        (f"/repos/{REPO}/actions/jobs/2/logs", f"Bearer {BEARER}"),
+        ("/blob/2", None),
+    ]
+
+
+def red_of(legs: int) -> standing.Red:
+    """Describe a red job with `legs` legs, for a body written without gh.
+
+    Returns:
+        What the body says beside the legs.
+
+    """
+    return standing.Red(WORKFLOW, "job", "main", RUN, FIRST, 2, legs)
+
+
+# The body's entries, fence and size, without gh.
+def red(entries: list[standing.Entry]) -> str:
+    """Write a body for a run.
+
+    Returns:
+        The body.
+
+    """
+    return standing.body(red_of(len(entries)), entries)
+
+
+def entry(number: int, tail: str) -> standing.Entry:
+    """Build a red job's entry.
+
+    Returns:
+        The entry.
+
+    """
+    made = job(number, f"job {number}", "failure")
+    url = decoded.as_str(made["html_url"], "url")
+    return standing.Entry(
+        standing.Job(number, f"job {number}", "completed", "failure", url),
+        standing.Excerpt(tail, "step"),
+        None,
+    )
+
+
+def test_two_outputs_give_two_excerpts() -> None:
+    """Two red legs with different output give two excerpts, in order."""
+    text = red([entry(1, "first tail"), entry(2, "second tail")])
+    assert text.count("<summary>failing step: <code>step</code></summary>") == EXCERPTS
+    assert text.index("### job 1") < text.index("first tail")
+    assert text.index("first tail") < text.index("### job 2")
+    assert text.index("### job 2") < text.index("second tail")
+
+
+def test_backticks_cannot_close_the_fence() -> None:
+    """A log line of three backticks sits inside a longer fence."""
+    text = red([entry(1, "before\n```\nafter")])
+    assert "\n\n````text\nbefore\n```\nafter\n````\n\n" in text
+
+
+def test_long_body_drops_tails_from_the_last() -> None:
+    """Over 60,000 characters, the last jobs' tails go first, said so."""
+    tails = [entry(n, f"tail {n}\n" + "x" * 3990) for n in range(1, 21)]
+    text = red(tails)
+    assert len(text) < standing.BODY_LIMIT
+    assert "tail 1\n" in text
+    assert "tail 20\n" not in text
+    match = re.search(r"Log tails dropped for the last (\d+) excerpt\(s\)", text)
+    if match is None:
+        pytest.fail("the dropped tails are not counted")
+    dropped = int(typed_std.required(match, 1))
+    assert (
+        text.count("_Log tail dropped: the body would pass 60,000 characters._")
+        == dropped
+    )
+
+
+def test_recorded_log_shows_the_failing_step() -> None:
+    """The endpoint's own answer: the step's 11 lines, no codes."""
+    want = [
+        (
+            "[audit:bestpractices] $ git ls-files --error-unmatch"
+            " .bestpractices.json > /dev/null 2>&1 || {"
+        ),
+        (
+            "audit:bestpractices: monumental-archive/release-lab (bestpractices.dev"
+            " project 14067): the published entry differs from .bestpractices.json:"
+        ),
+        "  osps_br_02_01: justification differs",
+        "  osps_br_04_01: justification differs",
+        "  release_notes: justification differs",
+        "  repo_distributed: justification differs",
+        "  repo_track: justification differs",
+        (
+            '  test_statement_coverage80: justification differs; status "Unmet" on'
+            ' the site, "Met" in the file'
+        ),
+        "  re-enter the form from the file (docs/best-practices.md); the file is",
+        "  the source, never edit it to match the site (#1536)",
+        "[audit:bestpractices] ERROR task failed",
+    ]
+    log = (TESTDATA / "release-lab-136940475864.log").read_text()
+    assert "\x1b[" in log
+    cut = standing.tail(log)
+    assert cut.step == "mise run audit:bestpractices"
+    assert cut.text.splitlines() == want
+    assert "\x1b" not in cut.text
+
+
+def test_error_line_is_kept_unmarked() -> None:
+    """A step's own error line and the two after it are all shown."""
+    log = logged(
+        "##[group]Run check",
+        "check",
+        "##[endgroup]",
+        "##[error]x",
+        "y",
+        "z",
+    )
+    cut = standing.tail(log)
+    assert cut.text.splitlines() == ["x", "y", "z"]
+    assert cut.step == "check"
+
+
+def test_step_own_group_keeps_what_follows() -> None:
+    """A failing step's own group does not end its output."""
+    log = logged(
+        "##[group]Run build",
+        "build",
+        "  CI: true",
+        "##[endgroup]",
+        "before",
+        "##[group]Inner",
+        "inside",
+        "##[endgroup]",
+        "after",
+        "##[error]Process completed with exit code 2.",
+        "##[group]Run next",
+        "next",
+        "##[endgroup]",
+        "Post job cleanup.",
+    )
+    assert standing.tail(log).text.splitlines() == [
+        "before",
+        "##[group]Inner",
+        "inside",
+        "##[endgroup]",
+        "after",
+    ]
+
+
+def test_long_step_shows_its_last_two_hundred() -> None:
+    """A 300-line step shows its last 200 under the count of the rest."""
+    out = [f"out {n}" for n in range(300)]
+    log = logged(
+        "##[group]Run long",
+        "long",
+        "##[endgroup]",
+        *out,
+        "##[error]Process completed with exit code 1.",
+    )
+    cut = standing.tail(log).text.splitlines()
+    assert cut[0] == "(100 earlier lines not shown)"
+    assert cut[1:] == out[100:]
+
+
+def test_long_lines_keep_twelve_thousand() -> None:
+    """Output past 12,000 characters keeps its last whole lines."""
+    out = ["w" * 199 for _ in range(100)]
+    log = logged(
+        "##[group]Run wide",
+        "wide",
+        "##[endgroup]",
+        *out,
+        "##[error]Process completed with exit code 1.",
+    )
+    cut = standing.tail(log).text.splitlines()
+    assert cut[0] == "(40 earlier lines not shown)"
+    assert cut[1:] == out[40:]
+
+
+def test_no_error_shows_the_last_sixty() -> None:
+    """A log with no error line shows its last 60, no colour codes."""
+    lines = [f"\x1b[36mline {n}\x1b[0m" for n in range(100)]
+    cut = standing.tail(logged(*lines))
+    assert cut.step is None
+    assert cut.text.splitlines() == [f"line {n}" for n in range(40, 100)]
+
+
+def test_error_without_a_step_shows_the_last_sixty() -> None:
+    """An error with no step marker before it keeps the last-lines rule."""
+    lines = [f"line {n}" for n in range(99)]
+    cut = standing.tail(logged(*lines, "##[error]boom"))
+    assert cut.step is None
+    assert len(cut.text.splitlines()) == standing.TAIL_LINES
+
+
+def test_tail_is_at_most_four_thousand() -> None:
+    """A tail longer than 4,000 characters keeps its last whole lines."""
+    width = 199
+    cut = standing.tail(logged(*["y" * width for _ in range(60)])).text
+    assert len(cut) <= standing.TAIL_CHARS
+    assert cut.splitlines() == ["y" * width] * 20
+
+
+def records(directory: Path, name: str, *found: standing.Finding) -> None:
+    """Write a findings file as the writer appends it.
+
+    The record is belt/findings.py's own encoding, so the report reads
+    what the writer writes.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / name).open("a") as out:
+        for f in found:
+            out.write(findings.record(f.task, f.subject, f.message, f.detail) + "\n")
+
+
+def red_job(number: int, tail: standing.Excerpt | None) -> standing.Entry:
+    """Build a red job's entry with a given excerpt.
+
+    Returns:
+        The entry.
+
+    """
+    url = f"https://github.com/{REPO}/actions/runs/{RUN_ID}/job/{number}"
+    job_of = standing.Job(number, f"job {number}", "completed", "failure", url)
+    return standing.Entry(job_of, tail, None if tail else "the log could not be read")
+
+
+def ran(*tasks: str) -> standing.Entry:
+    """Build a red leg whose failing step ran `tasks`.
+
+    Returns:
+        The entry.
+
+    """
+    return red_job(1, standing.Excerpt("out", "step", frozenset(tasks)))
+
+
+DENY = standing.Finding(
+    "audit:deny",
+    "chrono@0.4.45",
+    "RUSTSEC-2026-0543 is undecided",
+    ("reached through object_store 0.14.2",),
+)
+SPELL = standing.Finding("lint:typos", "README.md", "a word is misspelt")
+LOOSE = standing.Finding("audit:deny", "", "a pin is loose")
+
+
+class FindingsBody:
+    """The body written from the run's findings files (#1890)."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        """Give each row a findings directory."""
+        self.dir = Path(str(tmp_path)) / "findings"
+
+    def red(
+        self,
+        entries: list[standing.Entry],
+        previous: str | None = None,
+    ) -> str:
+        """Write a body from this row's findings files.
+
+        Returns:
+            The body.
+
+        """
+        before = None if previous is None else standing.Issue(42, previous)
+        return standing.body(
+            red_of(len(entries)),
+            entries,
+            standing.read_findings(self.dir),
+            standing.seen_hashes(before),
+        )
+
+
+@pytest.fixture
+def findings_body(tmp_path: Path) -> FindingsBody:
+    """Give each row its own FindingsBody.
+
+    Returns:
+        The row's FindingsBody.
+
+    """
+    return FindingsBody(tmp_path)
+
+
+def test_two_tasks_give_two_sections_with_counts(findings_body: FindingsBody) -> None:
+    """Two tasks' records: one `###` per task, in name order, counted."""
+    records(findings_body.dir, "a.jsonl", SPELL, DENY)
+    records(findings_body.dir, "b.jsonl", LOOSE)
+    text = findings_body.red([ran("audit:deny", "lint:typos")])
+    assert "## Findings\n" in text
+    assert "### audit:deny (2)\n" in text
+    assert "### lint:typos (1)\n" in text
+    assert text.index("### audit:deny") < text.index("### lint:typos")
+    assert text.index("## Findings") < text.index("## Red legs")
+    assert standing.OUTSIDE not in text
+    assert "- chrono@0.4.45: RUSTSEC-2026-0543 is undecided\n" in text
+    assert "- a pin is loose\n" in text
+    assert (
+        "  <details><summary>detail</summary>\n\n"
+        "  ```text\n  reached through object_store 0.14.2\n  ```\n\n"
+        "  </details>\n"
+    ) in text
+    last = text.splitlines()[-1]
+    assert re.search(
+        r"^<!-- findings: [0-9a-f]{16} [0-9a-f]{16} [0-9a-f]{16} -->$", last
+    )
+
+
+def test_a_hash_in_the_previous_body_is_still_red(findings_body: FindingsBody) -> None:
+    """One of three hashes carried: one still red, two new."""
+    third = standing.Finding("audit:deny", "time@0.3.0", "RUSTSEC-2026-0001")
+    records(findings_body.dir, "a.jsonl", DENY, LOOSE, third)
+    before = f"...\n<!-- findings: 0123456789abcdef {LOOSE.digest} -->"
+    text = findings_body.red([ran("audit:deny")], before)
+    section = text[text.index("### audit:deny (3)") : text.index("## Red legs")]
+    new, still = section.split("#### Still red")
+    assert "#### New in this run" in new
+    assert new.count("\n- ") == NEW
+    assert "- chrono@0.4.45:" in new
+    assert "- time@0.3.0:" in new
+    assert still.count("\n- ") == 1
+    assert "- a pin is loose" in still
+
+
+def test_no_previous_line_makes_every_finding_new(findings_body: FindingsBody) -> None:
+    """A previous body with no findings line: every finding is new."""
+    records(findings_body.dir, "a.jsonl", DENY, LOOSE)
+    text = findings_body.red([red_job(1, None)], previous(FIRST, 1))
+    assert "#### New in this run" in text
+    assert "#### Still red" not in text
+
+
+def test_a_leg_with_a_record_points_and_shows_its_output(
+    findings_body: FindingsBody,
+) -> None:
+    """A step with a record points above; both show their output."""
+    records(findings_body.dir, "a.jsonl", DENY)
+    deny = standing.tail(
+        logged(
+            "##[group]Run mise run audit:deny",
+            "mise run audit:deny",
+            "##[endgroup]",
+            "denied",
+            "##[error]Process completed with exit code 1.",
+        )
+    )
+    other = standing.tail(
+        logged(
+            "##[group]Run mise run lint:caller",
+            "mise run lint:caller",
+            "##[endgroup]",
+            "caller grant missing",
+            "##[error]Process completed with exit code 1.",
+        )
+    )
+    text = findings_body.red([red_job(1, deny), red_job(2, other)])
+    first = text[text.index("### job 1") : text.index("### job 2")]
+    second = text[text.index("### job 2") :]
+    assert "Its findings are above, under <code>audit:deny</code>." in first
+    assert "```text\ndenied\n```" in first
+    assert "No finding was recorded" not in first
+    assert "_No finding was recorded._" in second
+    assert "```text\ncaller grant missing\n```" in second
+
+
+@pytest.mark.parametrize(
+    "found", [SPELL, standing.Finding("lint:shell", "a.sh", "unformatted")]
+)
+def test_a_step_of_two_tasks_is_matched_by_either(
+    findings_body: FindingsBody, found: standing.Finding
+) -> None:
+    """A step that ran two tasks, seen by their `[task] ` prefixes."""
+    log = logged(
+        "##[group]Run mise run ci:lint",
+        "mise run ci:lint",
+        "##[endgroup]",
+        "[lint:typos] $ typos",
+        "[lint:shell] $ shfmt",
+        "[lint:shell] ERROR task failed",
+        "##[error]Process completed with exit code 1.",
+    )
+    cut = standing.tail(log)
+    assert cut.tasks == frozenset({"ci:lint", "lint:typos", "lint:shell"})
+    findings_body.dir.joinpath("a.jsonl").unlink(missing_ok=True)
+    records(findings_body.dir, "a.jsonl", found)
+    text = findings_body.red([red_job(1, cut)])
+    assert f"under <code>{found.task}</code>." in text
+    assert "No finding was recorded" not in text
+
+
+def test_a_malformed_line_is_counted(findings_body: FindingsBody) -> None:
+    """Lines that are not a record are counted in the body, not fatal."""
+    records(findings_body.dir, "a.jsonl", DENY)
+    with (findings_body.dir / "a.jsonl").open("a") as out:
+        out.write("not json\n")
+        out.write('{"v": 1, "task": "t", "subject": "", "message": "m"}\n')
+        out.write(
+            '{"v": 2, "task": "t", "subject": "", "message": "m", "detail": []}\n'
+        )
+        out.write("\n")
+    (findings_body.dir / "b.jsonl").write_bytes(b"\x80\n")
+    found = standing.read_findings(findings_body.dir)
+    assert found.records == (DENY,)
+    assert found.refused == (
+        "a.jsonl:2: Expecting value: line 1 column 1 (char 0)",
+        (
+            "a.jsonl:3: the record's keys are message, subject, task, v, not"
+            " detail, message, subject, task, v"
+        ),
+        "a.jsonl:4: v is 2, not 1",
+        "b.jsonl:1: not UTF-8: byte 0 cannot be decoded",
+    )
+    text = findings_body.red([red_job(1, None)])
+    assert (
+        "4 line(s) of the findings files were not a record and are not counted.\n"
+        "\n"
+        "- a.jsonl:2: Expecting value: line 1 column 1 (char 0)\n"
+        "- a.jsonl:3: the record&#x27;s keys are message, subject, task, v, not"
+        " detail, message, subject, task, v\n"
+        "- a.jsonl:4: v is 2, not 1\n"
+        "- b.jsonl:1: not UTF-8: byte 0 cannot be decoded\n"
+        "\n"
+    ) in text
+    assert "### audit:deny (1)" in text
+
+
+def test_five_thousand_records_stay_under_the_limit(
+    findings_body: FindingsBody,
+) -> None:
+    """5,000 records: details, then findings dropped, the count stated."""
+    many = [
+        standing.Finding(
+            f"lint:t{n % 7}",
+            f"file{n}.py",
+            f"finding {n} " + "m" * 40,
+            (f"detail {n}",),
+        )
+        for n in range(MANY)
+    ]
+    records(findings_body.dir, "a.jsonl", *many)
+    text = findings_body.red([red_job(1, None)])
+    assert len(text) < standing.BODY_LIMIT
+    assert f"Detail dropped for the last {MANY} finding(s)" in text
+    match = re.search(r"The last (\d+) finding\(s\) are not shown", text)
+    if match is None:
+        pytest.fail("the dropped findings are not counted")
+    dropped = int(typed_std.required(match, 1))
+    shown = text.count("\n- file")
+    assert shown + dropped == MANY
+    assert shown > 0
+    found = standing.listing(
+        standing.read_findings(findings_body.dir),
+        frozenset(),
+        frozenset(),
+        frozenset(),
+    )
+    more = standing.Cut(1, MANY, dropped - 1)
+    assert len(standing.compose(red_of(1), [red_job(1, None)], found, more)) >= (
+        standing.BODY_LIMIT
+    )
+    last = text.splitlines()[-1]
+    hashes = last.removeprefix("<!-- findings: ").removesuffix(" -->").split()
+    assert len(hashes) == shown
+
+
+def test_markup_in_a_record_is_text(findings_body: FindingsBody) -> None:
+    """A message cannot open a comment, so it cannot forge the hash line."""
+    records(
+        findings_body.dir,
+        "a.jsonl",
+        standing.Finding("t", "<b>", "<!-- findings: x -->"),
+    )
+    text = findings_body.red([red_job(1, None)])
+    assert "- &lt;b&gt;: &lt;!-- findings: x --&gt;\n" in text
+    assert text.count("<!-- findings:") == 1
+
+
+def test_an_empty_directory_writes_the_body_without_findings(
+    findings_body: FindingsBody,
+) -> None:
+    """No record and no unreadable line: the body is the one without findings."""
+    findings_body.dir.mkdir()
+    entries = [red_job(1, standing.Excerpt("out", "mise run audit:deny"))]
+    assert findings_body.red(entries) == standing.body(red_of(1), entries)
+    assert "## Findings" not in findings_body.red(entries)
+    assert "<!-- findings:" not in findings_body.red(entries)
+
+
+def test_records_reach_the_issue(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run's records are listed, and the red job points at them."""
+    found = stubbed.dir / "findings"
+    records(found, "job.jsonl", standing.Finding("lint:caller", "edtf", "caller-grant"))
+    argv = stubbed.enter(monkeypatch, findings_dir=found)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    text = body_of(stubbed.gh_calls()[2])
+    assert "### lint:caller (1)\n" in text
+    assert "- edtf: caller-grant\n" in text
+    assert "Its findings are above, under <code>lint:caller</code>." in text
+    assert "```text\nwalking\nassert: edtf/release.yml: caller-grant\n```" in text
+
+
+def test_each_record_reaches_the_job_whose_step_ran_it(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A's record in A's issue only; verdict by its command; the rest in all."""
+    verdict = '"${ORG_PYTHON}" -I . verdict --report r.json'
+    stubbed.jobs([
+        job(1, "a", "failure"),
+        job(2, "b", "failure"),
+        job(3, "watch (leg 1)", "failure"),
+    ])
+    stubbed.log(1, failing("mise run lint:a", "a broke"))
+    stubbed.log(2, failing("mise run lint:b", "b broke"))
+    stubbed.log(3, failing(verdict, "a certificate did not reconcile"))
+    found = stubbed.dir / "findings"
+    records(
+        found,
+        "run.jsonl",
+        standing.Finding("lint:a", "a.py", "finding of a"),
+        standing.Finding("lint:b", "b.py", "finding of b"),
+        standing.Finding("verdict", "leg 1", "finding of the watch"),
+        standing.Finding("audit:loose", "", "finding of no failing step"),
+    )
+    argv = stubbed.enter(monkeypatch, findings_dir=found)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    made = {
+        c[5]: body_of(c) for c in stubbed.gh_calls() if c[:2] == ["issue", "create"]
+    }
+    a, b = made["red: a (slsa)"], made["red: b (slsa)"]
+    watch = made["red: watch (slsa)"]
+    assert "- a.py: finding of a\n" in a
+    assert "finding of b" not in a
+    assert "- b.py: finding of b\n" in b
+    assert "finding of a" not in b
+    assert "### verdict (1)\n" in watch
+    assert "Its findings are above, under <code>verdict</code>." in watch
+    assert "finding of the watch" not in a + b
+    for text in (a, b, watch):
+        outside = text[text.index(standing.OUTSIDE) : text.index("## Red legs")]
+        assert "- finding of no failing step\n" in outside
+        assert outside.count("\n- ") == 1
+
+
+def test_without_the_flag_no_findings_are_read(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `--findings`: the body has no findings section."""
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert "## Findings" not in body_of(stubbed.gh_calls()[2])
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", [TASK])
+    with pytest.raises(SystemExit) as ended:
+        standing.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        (
+            "usage: belt standing-issue [-h] --workflow WORKFLOW --run-id RUN_ID"
+            " --ref REF [--default-branch DEFAULT_BRANCH] [--findings FINDINGS]"
+        ),
+        "",
+        "Keep exactly one standing issue, and report a scheduled run (#1887).",
+    ]
+
+
+def test_each_argument_is_required(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No arguments: a usage error naming all three, never a report."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", [TASK])
+    with pytest.raises(SystemExit) as ended:
+        standing.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt standing-issue: error: the following arguments are required:"
+        " --workflow, --run-id, --ref"
+    )
+
+
+def test_no_repository_is_named(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GITHUB_REPOSITORY unset: a finding, exit 2, gh never called."""
+    argv = stubbed.enter(monkeypatch)
+    monkeypatch.delenv("GITHUB_REPOSITORY")
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    assert err == f"{TASK}: GITHUB_REPOSITORY is not set\n"
+    assert stubbed.gh_calls() == []
+
+
+def test_the_default_branch_is_asked_when_the_event_names_none(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scheduled run's event names no branch: the repository answers."""
+    stubbed.env["STUB_DEFAULT"] = "main"
+    argv = stubbed.enter(monkeypatch, default="")
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    calls = stubbed.gh_calls()
+    assert calls[:3] == [
+        ["api", f"repos/{REPO}", "--jq", ".default_branch"],
+        JOBS,
+        LIST,
+    ]
+    assert calls[3][:2] == ["issue", "create"]
+
+
+@pytest.mark.parametrize(
+    ("server", "run"),
+    [
+        ("https://ghe.example", f"https://ghe.example/{REPO}/actions/runs/{RUN_ID}"),
+        (None, RUN),
+    ],
+)
+def test_the_run_is_named_on_its_server(
+    stubbed: Stubbed,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    server: str | None,
+    run: str,
+) -> None:
+    """GITHUB_SERVER_URL names the run's host; github.com when unset."""
+    argv = stubbed.enter(monkeypatch)
+    if server is None:
+        monkeypatch.delenv("GITHUB_SERVER_URL")
+    else:
+        monkeypatch.setenv("GITHUB_SERVER_URL", server)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert f"- Latest red run: {run}\n" in body_of(stubbed.gh_calls()[-1])
+
+
+def test_a_failed_read_with_nothing_on_stderr_says_so(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read that fails and says nothing is named as saying nothing."""
+    stubbed.env["STUB_LIST_FAIL"] = " "
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == standing.EXIT_ERROR
+    assert (
+        err == f"{TASK}: gh issue list failed (exit 1): no output; nothing was filed\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ({}, "the answer is not a list"),
+        ([5], "issue 0 is not an object"),
+        ([{"number": "1"}], "issue 0: number is not an integer"),
+        ([{"number": 1, "title": 2}], "issue 0: title is not a string"),
+        ([{"number": 1, "title": "t", "body": 3}], "issue 0: body is not a string"),
+        (
+            [{"number": 1, "title": "t", "body": "", "labels": {}}],
+            "issue 0: labels is not a list",
+        ),
+        (
+            [{"number": 1, "title": "t", "body": "", "labels": [3]}],
+            "issue 0: label is not an object",
+        ),
+        (
+            [{"number": 1, "title": "t", "body": "", "labels": [{"name": 4}]}],
+            "issue 0: label name is not a string",
+        ),
+    ],
+)
+def test_a_listing_that_is_not_issues_is_named(
+    stubbed: Stubbed,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: object,
+    why: str,
+) -> None:
+    """Each field the listing gets wrong is named, and nothing is filed."""
+    stubbed.env["STUB_LIST"] = json.dumps(answer)
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == standing.EXIT_ERROR
+    assert stubbed.gh_calls() == [JOBS, LIST]
+    assert err == (
+        f"{TASK}: gh issue list answered something that is not a list of issues:"
+        f" {why}; nothing was filed\n"
+    )
+
+
+GOOD_JOB = job(1, "plan", "success")
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        ([], "job 0 is not an object"),
+        ({**GOOD_JOB, "id": "1"}, "job 0: id is not an integer"),
+        ({**GOOD_JOB, "name": 2}, "job 0: name is not a string"),
+        ({**GOOD_JOB, "status": 3}, "job 0: status is not a string"),
+        ({**GOOD_JOB, "conclusion": 4}, "job 0: conclusion is not a string"),
+        ({**GOOD_JOB, "html_url": 5}, "job 0: html_url is not a string"),
+    ],
+)
+def test_a_job_list_that_is_not_jobs_is_named(
+    stubbed: Stubbed,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    line: object,
+    why: str,
+) -> None:
+    """Each field a listed job gets wrong is named, and nothing is read."""
+    stubbed.env["STUB_JOBS"] = json.dumps(line)
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == standing.EXIT_ERROR
+    assert stubbed.gh_calls() == [JOBS]
+    assert (
+        err == f"{TASK}: the run's job list is not a list of jobs: {why};"
+        " nothing was filed\n"
+    )
+
+
+def test_the_job_list_is_read_past_a_blank_line(
+    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every job is read, an unfinished one with no conclusion."""
+    stubbed.env["STUB_JOBS"] = "\n\n".join(
+        json.dumps(j) for j in [job(1, "plan", "success"), SELF]
+    )
+    stubbed.enter(monkeypatch)
+    assert standing.jobs(REPO, RUN_ID) == [
+        standing.Job(1, "plan", "completed", "success", f"{RUN}/job/1"),
+        standing.Job(9, "Report red jobs", "in_progress", None, f"{RUN}/job/9"),
+    ]
+
+
+def test_a_listed_issue_without_a_body_or_labels() -> None:
+    """A body the forge leaves null is "", and no labels are none."""
+    assert standing.labelled(
+        {"number": 3, "title": "t", "body": None}, 0
+    ) == standing.Issue(3, "", "t", frozenset())
+
+
+def test_the_report_says_what_it_did(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each thing done is named, in order, one after another."""
+    per_job.jobs([
+        job(1, "a", "success"),
+        job(2, "b", "failure"),
+        job(3, "c", "cancelled"),
+        job(4, "d", "cancelled"),
+    ])
+    per_job.log(2, failing("mise run b", "b broke"))
+    per_job.env["STUB_LIST"] = issues(
+        (41, "red: a (slsa)", previous(FIRST, 1)),
+        (42, "red: b (slsa)", previous(FIRST, 1)),
+    )
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out == (
+        "red-check: updated #42 (2 red runs); green: closed #41; neither red nor"
+        " green, unchanged: c, d\n"
+    )
+
+
+def test_a_person_s_issue_does_not_stop_the_closing(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An issue that is not a red-check's is passed over, never the end."""
+    per_job.jobs([job(1, "a", "success")])
+    both: list[object] = [
+        *listed((40, "a question", "")),
+        *listed((41, "red: a (slsa)", previous(FIRST, 1))),
+    ]
+    per_job.env["STUB_LIST"] = json.dumps(both)
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    comment = f"Green: {RUN} ran every leg of this job green or skipped."
+    closed = ["issue", "close", "41", "--repo", REPO, "--comment", comment]
+    assert per_job.gh_calls() == [JOBS, LIST, closed]
+
+
+def test_a_finding_the_last_body_showed_is_still_red(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The open issue's hashes are read back: its finding is still red."""
+    finding = standing.Finding("lint:caller", "edtf", "caller-grant")
+    found = stubbed.dir / "findings"
+    records(found, "job.jsonl", finding)
+    before = f"{previous(FIRST, 1)}<!-- findings: {finding.digest} -->"
+    stubbed.env["STUB_LIST"] = issues((42, TITLE, before))
+    argv = stubbed.enter(monkeypatch, findings_dir=found)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    text = body_of(stubbed.gh_calls()[2])
+    assert "#### Still red\n\n- edtf: caller-grant\n" in text
+    assert "#### New in this run" not in text
+
+
+def test_carried_without_lines_or_a_count() -> None:
+    """An earlier body without the lines; one counted none before."""
+    assert standing.carried(standing.Issue(1, "no lines"), RUN) == (
+        "unknown: not in the previous body",
+        1,
+    )
+    assert standing.carried(standing.Issue(1, previous(FIRST, 0)), RUN) == (FIRST, 1)
+
+
+@pytest.mark.parametrize(
+    ("title", "named"),
+    [("red: x (slsa)", "x"), ("red:  (slsa)", None), ("red: (slsa)", None)],
+)
+def test_a_title_names_a_job(title: str, named: str | None) -> None:
+    """A title names a job only with one between its prefix and suffix."""
+    assert standing.titled_job(title, WORKFLOW) == named
+
+
+@pytest.mark.parametrize(
+    ("lines", "shown"),
+    [
+        (["a" * 5999, "b" * 6000], "a" * 5999 + "\n" + "b" * 6000),
+        (["a" * 6000, "b" * 6000], "(1 earlier lines not shown)\n" + "b" * 6000),
+    ],
+)
+def test_output_of_twelve_thousand_is_whole(lines: list[str], shown: str) -> None:
+    """12,000 characters, line breaks counted, are kept; one more is not."""
+    assert standing.ending(lines) == shown
+
+
+def test_a_tail_of_four_thousand_is_whole() -> None:
+    """4,000 characters exactly are kept whole."""
+    lines = ["x" * 1999, "y" * 2000]
+    assert standing.last_lines(lines) == standing.Excerpt(
+        "x" * 1999 + "\n" + "y" * 2000
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "fence"),
+    [("plain", "```"), ("a``b", "```"), ("x ````", "`````")],
+)
+def test_the_fence_outruns_every_run(text: str, fence: str) -> None:
+    """At least three backticks, and one more than the longest run."""
+    assert standing.fenced(text) == f"{fence}text\n{text}\n{fence}"
+
+
+@pytest.mark.parametrize(
+    ("lines", "cut"),
+    [
+        (
+            ["##[group]Run x", "##[error]boom"],
+            standing.Excerpt("boom", "x"),
+        ),
+        (
+            ["##[group]Run x", "out", "##[error]e"],
+            standing.Excerpt("out\ne", "x"),
+        ),
+        (
+            ["##[group]Run x", "##[endgroup]", "out", "##[error]e"],
+            standing.Excerpt("out\ne", "x"),
+        ),
+        (
+            [
+                "##[group]Run x",
+                "x",
+                "##[endgroup]",
+                "a",
+                "##[error]Process completed with exit code 1.",
+                "Process completed with exit code 1.",
+                "b",
+            ],
+            standing.Excerpt("a\nProcess completed with exit code 1.\nb", "x"),
+        ),
+        (
+            ["##[error]boom", "##[group]Run later"],
+            standing.Excerpt("##[error]boom\n##[group]Run later"),
+        ),
+    ],
+)
+def test_the_step_is_read_from_its_markers(
+    lines: list[str], cut: standing.Excerpt
+) -> None:
+    """The markers' edges: a group with no command, none, one ending at once."""
+    assert standing.tail(logged(*lines)) == cut
+
+
+def test_a_findings_file_that_cannot_be_read_is_counted(
+    findings_body: FindingsBody,
+) -> None:
+    """A file that cannot be read counts once; later files are still read."""
+    records(findings_body.dir, "a.jsonl", DENY)
+    with (findings_body.dir / "a.jsonl").open("a") as out:
+        out.write("\nnot json\n\n")
+    records(findings_body.dir, "a.jsonl", SPELL)
+    (findings_body.dir / "b.jsonl").mkdir()
+    records(findings_body.dir, "c.jsonl", LOOSE)
+    assert standing.read_findings(findings_body.dir) == standing.Findings(
+        (DENY, SPELL, LOOSE),
+        (
+            "a.jsonl:3: Expecting value: line 1 column 1 (char 0)",
+            "b.jsonl: Is a directory",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        ("[1]", "the record is not an object"),
+        (
+            '{"v": true, "task": "t", "subject": "", "message": "m", "detail": []}',
+            "v is not an integer",
+        ),
+        (
+            '{"v": 1, "task": 1, "subject": "", "message": "m", "detail": []}',
+            "task is not a string",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": 2, "message": "m", "detail": []}',
+            "subject is not a string",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": "", "message": 3, "detail": []}',
+            "message is not a string",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": "", "message": "m", "detail": {}}',
+            "detail is not a list",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": "", "message": "m", "detail": ["a", 4]}',
+            "detail 1 is not a string",
+        ),
+    ],
+)
+def test_a_line_that_is_not_a_record_says_why(
+    findings_body: FindingsBody, line: str, why: str
+) -> None:
+    """Each field a line gets wrong is named with its file and line."""
+    findings_body.dir.mkdir()
+    (findings_body.dir / "a.jsonl").write_text(f"{line}\n")
+    assert standing.read_findings(findings_body.dir) == standing.Findings(
+        (), (f"a.jsonl:1: {why}",)
+    )
+
+
+def test_a_log_that_is_not_utf8_is_shown_replaced(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bytes that are not UTF-8 are shown as U+FFFD, never fatal."""
+    (stubbed.logs / "2.log").write_bytes(b"\xff boom\n")
+    argv = stubbed.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert "```text\n� boom\n```" in body_of(stubbed.gh_calls()[-1])
+
+
+@pytest.mark.parametrize(
+    ("given", "api"),
+    [
+        (None, "https://api.github.com"),
+        ("https://ghe.example/api/v3/", "https://ghe.example/api/v3"),
+        ("https://ghe.example/X/", "https://ghe.example/X"),
+    ],
+)
+def test_the_log_is_asked_of_the_api(
+    monkeypatch: pytest.MonkeyPatch, given: str | None, api: str
+) -> None:
+    """GITHUB_API_URL, or api.github.com; its headers; a failure named."""
+    asked: list[urllib.request.Request] = []
+
+    def refused(request: urllib.request.Request, timeout: int) -> None:
+        asked.append(request)
+        assert timeout == standing.LOG_TIMEOUT
+        raise OSError("down")
+
+    if given is None:
+        monkeypatch.delenv("GITHUB_API_URL", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_API_URL", given)
+    monkeypatch.setenv("GH_TOKEN", BEARER)
+    monkeypatch.setattr(typed_std, "urlopen", refused)
+    path = f"repos/{REPO}/actions/jobs/7/logs"
+    with pytest.raises(standing.StandingIssueError) as failed:
+        standing.job_log(REPO, 7)
+    assert str(failed.value) == f"GET {path} failed: down"
+    [request] = asked
+    assert request.full_url == f"{api}/{path}"
+    assert dict(request.header_items()) == {
+        "Accept": "application/vnd.github+json",
+        "X-github-api-version": "2022-11-28",
+        "Authorization": f"Bearer {BEARER}",
+    }
+    assert request.unredirected_hdrs == {"Authorization": f"Bearer {BEARER}"}
+
+
+OWN = standing.Finding("lint:a", "x.py", "first\nline", ("d1", "d2"))
+KNOWN = standing.Finding("lint:a", "", "second", ("d3",))
+STRAY = standing.Finding("audit:b", "", "loose")
+LISTING = standing.Listing(
+    (
+        standing.Listed(OWN, new=True),
+        standing.Listed(KNOWN, new=False),
+        standing.Listed(STRAY, new=True, outside=True),
+    ),
+    frozenset({"lint:a", "audit:b"}),
+    ("a.jsonl:2: v is 2, not 1", "b.jsonl: <Is a directory>"),
+)
+
+
+def test_a_body_with_every_part() -> None:
+    """Each part of a body, in order, with a tail and two details cut."""
+    entries = [
+        red_job(1, standing.Excerpt("out", "step", frozenset({"lint:a"}))),
+    ]
+    text = standing.compose(red_of(1), entries, LISTING, standing.Cut(1, 2, 0))
+    limit = "the body would pass 60,000 characters."
+    hashes = f"{OWN.digest} {KNOWN.digest} {STRAY.digest}"
+    assert (
+        text
+        == f"""\
+The job **job** of slsa on main ended
+its latest run with 1 of its 1 leg red. Every
+red run replaces this body; the next run with every leg of this
+job green or skipped closes this issue.
+
+- Latest red run: {RUN}
+- Red since: {FIRST}
+- Red runs: 2
+
+Log tails dropped for the last 1 excerpt(s): {limit}
+
+Detail dropped for the last 2 finding(s): {limit}
+
+## Findings
+
+2 line(s) of the findings files were not a record and are not counted.
+
+- a.jsonl:2: v is 2, not 1
+- b.jsonl: &lt;Is a directory&gt;
+
+### lint:a (2)
+
+#### New in this run
+
+- x.py: first line
+
+  <details><summary>detail</summary>
+
+  ```text
+  d1
+  d2
+  ```
+
+  </details>
+
+#### Still red
+
+- second
+
+{standing.OUTSIDE}
+
+### audit:b (1)
+
+#### New in this run
+
+- loose
+
+## Red legs
+
+### job 1
+
+- [job 1]({RUN}/job/1): failure
+
+Its findings are above, under <code>lint:a</code>.
+
+<details><summary>log tail</summary>
+
+_Log tail dropped: {limit}_
+
+</details>
+
+<!-- findings: {hashes} -->"""
+    )
+
+
+def test_a_body_that_cuts_findings_says_so() -> None:
+    """Findings cut from the end, their hashes with them, and said so."""
+    entries = [red_job(1, standing.Excerpt("out", "step"))]
+    text = standing.compose(red_of(1), entries, LISTING, standing.Cut(0, 1, 1))
+    limit = "the body would pass 60,000 characters."
+    assert text.split("\n## Findings\n")[0].splitlines()[9:] == [
+        f"Detail dropped for the last 1 finding(s): {limit}",
+        "",
+        f"The last 1 finding(s) are not shown: {limit}",
+    ]
+    assert "  d3\n" in text
+    assert "loose" not in text
+    assert text.splitlines()[-1] == f"<!-- findings: {OWN.digest} {KNOWN.digest} -->"
+
+
+def test_a_body_that_cuts_reasons_says_so() -> None:
+    """The reasons cut from the end, said after the head the body keeps."""
+    entries = [red_job(1, standing.Excerpt("out", "step"))]
+    whole = standing.compose(red_of(1), entries, LISTING, standing.Cut())
+    text = standing.compose(red_of(1), entries, LISTING, standing.Cut(reasons=1))
+    limit = "the body would pass 60,000 characters."
+    head = text.split("\n## Findings\n")[0].splitlines()
+    assert head[:9] == whole.splitlines()[:9]
+    assert head[9:] == [
+        f"Reasons dropped for the last 1 line(s) that are not a record: {limit}",
+    ]
+
+
+def test_the_seen_hashes_are_the_last_findings_line_s() -> None:
+    """Only the hashes, and only the previous body's last findings line's."""
+    body = "<!-- findings: 0a 0b -->\ntext\n<!-- findings: 1a 1b -->\n"
+    assert standing.seen_hashes(standing.Issue(1, body)) == frozenset({"1a", "1b"})
+
+
+def test_every_finding_outside_the_job_is_said() -> None:
+    """No finding of this job's own: the section says so first."""
+    listing = standing.Listing(
+        (standing.Listed(STRAY, new=False, outside=True),), frozenset(), ()
+    )
+    assert (
+        standing.findings_section(listing, 1, 0, 0)
+        == f"""\
+## Findings
+
+_This job's failing steps recorded no finding._
+
+{standing.OUTSIDE}
+
+### audit:b (1)
+
+#### Still red
+
+- loose
+"""
+    )
+
+
+def legs(count: int, tail: standing.Excerpt | None) -> standing.Legs:
+    """Group `count` red legs over one excerpt.
+
+    Returns:
+        The group.
+
+    """
+    return standing.Legs(
+        tuple(red_job(n, tail).job for n in range(1, count + 1)), tail, None
+    )
+
+
+def test_legs_with_their_findings_and_a_silent_step() -> None:
+    """Three legs: `Their` findings, both tasks named, nothing printed."""
+    tail = standing.Excerpt("", "a step", frozenset({"t1", "t2"}))
+    assert (
+        standing.legs_entry(legs(3, tail), drop=False, recorded=frozenset({"t1", "t2"}))
+        == f"""\
+### job 1 and 2 more legs
+
+- [job 1]({RUN}/job/1): failure
+- [job 2]({RUN}/job/2): failure
+- [job 3]({RUN}/job/3): failure
+
+Their findings are above, under <code>t1</code>, <code>t2</code>.
+
+<details><summary>failing step: <code>a step</code></summary>
+
+```text
+(the step printed nothing)
+```
+
+</details>
+"""
+    )
+
+
+def test_legs_without_a_finding_or_a_log() -> None:
+    """Two legs, an empty log, findings read but none recorded."""
+    assert (
+        standing.legs_entry(
+            legs(2, standing.Excerpt("")), drop=False, recorded=frozenset()
+        )
+        == f"""\
+### job 1 and 1 more leg
+
+- [job 1]({RUN}/job/1): failure
+- [job 2]({RUN}/job/2): failure
+
+_No finding was recorded._
+
+<details><summary>log tail</summary>
+
+```text
+(the log is empty)
+```
+
+</details>
+"""
+    )
+
+
+def test_a_body_of_sixty_thousand_is_over_the_limit() -> None:
+    """60,000 characters exactly drop the tail; one fewer keeps it."""
+    base = len(red([entry(1, "x")]))
+    under = red([entry(1, "x" * (standing.BODY_LIMIT - base))])
+    assert len(under) == standing.BODY_LIMIT - 1
+    at = red([entry(1, "x" * (standing.BODY_LIMIT - base + 1))])
+    assert "_Log tail dropped" in at
+    assert len(at) < standing.BODY_LIMIT
+
+
+def test_legs_alone_past_the_limit_cut_no_findings() -> None:
+    """Every tail dropped and still over: no finding is said to be cut."""
+    entries = [
+        standing.Entry(red_job(n, None).job, None, f"unread {n}") for n in range(600)
+    ]
+    text = red(entries)
+    assert "Log tails dropped for the last 600 excerpt(s)" in text
+    assert "Detail dropped" not in text
+    assert "are not shown" not in text
+    assert "Reasons dropped" not in text
+
+
+def test_details_are_cut_only_as_far_as_needed(
+    findings_body: FindingsBody,
+) -> None:
+    """Some details dropped, the fewest that fit; the rest kept."""
+    many = [standing.Finding("lint:t", f"f{n}", "m", ("d" * 600,)) for n in range(100)]
+    records(findings_body.dir, "a.jsonl", *many)
+    entries = [red_job(1, None)]
+    text = findings_body.red(entries)
+    match = re.search(r"Detail dropped for the last (\d+) finding\(s\)", text)
+    if match is None:
+        pytest.fail("the dropped details are not counted")
+    cut = int(typed_std.required(match, 1))
+    assert 0 < cut < len(many)
+    assert len(text) < standing.BODY_LIMIT
+    assert text.count("<summary>detail</summary>") == len(many) - cut
+    found = standing.listing(
+        standing.read_findings(findings_body.dir),
+        frozenset(),
+        frozenset(),
+        frozenset(),
+    )
+    fewer = standing.compose(red_of(1), entries, found, standing.Cut(1, cut - 1))
+    assert len(fewer) >= standing.BODY_LIMIT
+
+
+def test_five_thousand_bad_lines_stay_under_the_limit(
+    findings_body: FindingsBody,
+) -> None:
+    """5,000 lines that are not records: the count whole, reasons cut."""
+    records(findings_body.dir, "a.jsonl", DENY)
+    with (findings_body.dir / "a.jsonl").open("a") as out:
+        out.writelines(f"not a record {n}\n" for n in range(MANY))
+    entries = [red_job(1, None)]
+    text = findings_body.red(entries)
+    assert len(text) < standing.BODY_LIMIT
+    assert (
+        f"{MANY} line(s) of the findings files were not a record and are not counted."
+        in text
+    )
+    match = re.search(
+        r"Reasons dropped for the last (\d+) line\(s\) that are not a record", text
+    )
+    if match is None:
+        pytest.fail("the dropped reasons are not counted")
+    dropped = int(typed_std.required(match, 1))
+    shown = text.count("\n- a.jsonl:")
+    assert shown + dropped == MANY
+    assert shown > 0
+    assert "- a.jsonl:2: Expecting value" in text
+    assert "- chrono@0.4.45: RUSTSEC-2026-0543 is undecided" in text
+    assert "Detail dropped" not in text
+    found = standing.listing(
+        standing.read_findings(findings_body.dir),
+        frozenset(),
+        frozenset(),
+        frozenset(),
+    )
+    more = standing.Cut(1, reasons=dropped - 1)
+    assert len(standing.compose(red_of(1), entries, found, more)) >= (
+        standing.BODY_LIMIT
+    )
+
+
+def test_two_open_is_the_one_refusal() -> None:
+    """Two open issues with the title: a kind of the refusal, its exact words."""
+    found = [standing.Issue(n, "", TITLE, frozenset()) for n in (41, 42)]
+    with pytest.raises(findings.RefusedError) as refused:
+        standing.one(found, TITLE)
+    assert type(refused.value) is standing.StandingIssueError
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        f"2 open issues are titled exactly '{TITLE}' (#41, #42): close all but one",
+        "",
+        1,
+    )
+
+
+def test_no_repository_is_refused_before_any_call(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No GITHUB_REPOSITORY: the refusal ends EXIT_ERROR and nothing is asked."""
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    monkeypatch.setattr(sys, "argv", [TASK])
+    argv = ["--workflow", WORKFLOW, "--run-id", RUN_ID, "--ref", "refs/heads/main"]
+    with pytest.raises(findings.RefusedError) as refused:
+        standing.main(argv)
+    assert (str(refused.value), refused.value.status) == (
+        "GITHUB_REPOSITORY is not set",
+        standing.EXIT_ERROR,
+    )
+    assert capfd.readouterr() == ("", "")

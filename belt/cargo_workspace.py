@@ -66,13 +66,15 @@ def workspace(
     ]
     done = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE)
     if done.returncode != 0:
-        msg = f"{' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg, status=done.returncode)
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+        )
     try:
         document = decoded.load_json(done.stdout)
     except decoded.UndecodableError as bad:
-        msg = "cargo metadata did not give JSON"
-        raise findings.RefusedError(msg, [str(bad)]) from bad
+        raise findings.RefusedError(
+            "cargo metadata did not give JSON", [str(bad)]
+        ) from bad
     if not decoded.is_object(document):
         raise findings.RefusedError(NOT_AN_OBJECT)
     return document

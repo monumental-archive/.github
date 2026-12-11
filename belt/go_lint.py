@@ -10,13 +10,12 @@ checkout produced (#572).
 
 In order, for the lint:
 
-  the task file's skip, no go.mod tracked; belt/go_modules.py's red,
-  no go;
-  golangci-lint missing is red: the belt pins it;
-  no tracked .golangci.yml is red: without it golangci-lint runs its
-  five default linters, not the org's `default: all`; both are said
-  before red, and either keeps every module from running, since a run
-  needs the linter and the org's config to judge by;
+  no go.mod tracked is the skip; belt/go_modules.py's red, no go;
+  golangci-lint missing is refused: the belt pins it;
+  no tracked .golangci.yml is refused: without it golangci-lint runs
+  its five default linters, not the org's `default: all`; both are
+  refused together, and either keeps every module from running, since
+  a run needs the linter and the org's config to judge by;
   each module's `golangci-lint run`, every red module named, then red
   once;
   green counts the modules.
@@ -41,6 +40,7 @@ import shutil
 import subprocess
 
 from belt import findings, go_modules, tracked
+from belt.skipped import skipped
 
 CONFIG = ".golangci.yml"
 DEFAULTS = (
@@ -102,20 +102,24 @@ def lint(directories: list[str], env: dict[str, str]) -> int:
     Returns:
         0 all clean, 1 with a finding.
 
+    Raises:
+        ExceptionGroup: the linter or its config is missing, one
+            `findings.RefusedError` for each, before any module runs.
+
     """
-    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+    missing: list[findings.RefusedError] = []
     if shutil.which("golangci-lint") is None:
-        findings.finding("", "golangci-lint missing from the belt")
-        red = True
+        missing.append(findings.RefusedError("golangci-lint missing from the belt"))
     if not tracked.has(CONFIG):
-        findings.finding(
-            "",
-            f"Go is tracked but no {CONFIG} is — copy scaffold/{CONFIG} (#392)",
-            [DEFAULTS],
+        missing.append(
+            findings.RefusedError(
+                f"Go is tracked but no {CONFIG} is — copy scaffold/{CONFIG} (#392)",
+                [DEFAULTS],
+            )
         )
-        red = True
-    if red:
-        return 1
+    if missing:
+        raise ExceptionGroup("lint:go cannot run", missing)
+    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     for directory in directories:
         if golangci(directory, env, "run"):
             findings.finding(
@@ -145,8 +149,8 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    status, directories = go_modules.found()
-    if status:
-        return status
+    directories = go_modules.found()
+    if not directories:
+        return skipped("no go.mod tracked")
     env = {**os.environ, "GOLANGCI_LINT_CACHE": cache()}
     return fix(directories, env) if args.fix else lint(directories, env)

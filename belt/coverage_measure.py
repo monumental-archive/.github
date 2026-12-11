@@ -151,7 +151,7 @@ JS_FILES = (
 # The second line of every refusal of a measurement that read nothing.
 READS_NOTHING = "measurement that reads nothing must not become a floor"
 NO_TEST = "no suite ran under mise"
-MEASURED_START = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+MEASURED_START = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
 LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 # What --ignore-filename-regex reads specially: cargo-llvm-cov reads it in
 # Rust's regex syntax, and each is escaped to match itself.
@@ -184,8 +184,9 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
         env=env,
     )
     if done.returncode != 0:
-        msg = f"{' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg, status=done.returncode)
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+        )
 
 
 def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
@@ -202,8 +203,9 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
     """
     done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
-        msg = f"{' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg, status=done.returncode)
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+        )
     return done.stdout
 
 
@@ -230,19 +232,14 @@ def test_task() -> bool:
 
     The belt's one task query (belt/mise_tasks.py, #2360) is read-only,
     not a nested `mise run`, which is the #82 race. A mise that cannot
-    answer is red in its own words, never read as "no test task".
+    answer is refused in its own words (belt/mise_tasks.py), never
+    read as "no test task".
 
     Returns:
         True when mise lists the task.
 
-    Raises:
-        findings.RefusedError: mise is missing or could not list the tree's tasks.
-
     """
-    try:
-        return "test" in mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
-        raise findings.RefusedError(str(err)) from err
+    return "test" in mise_tasks.tasks()
 
 
 def number(value: object) -> str:
@@ -286,8 +283,7 @@ def report_document(source: bytes, name: str) -> object:
     try:
         return decoded.load_json(source)
     except decoded.UndecodableError as err:
-        msg = f"{name} could not be read: {err}"
-        raise findings.RefusedError(msg) from err
+        raise findings.RefusedError(f"{name} could not be read: {err}") from err
 
 
 def json_file(path: Path, name: str) -> object:
@@ -418,17 +414,14 @@ def pgrx_surface() -> Surface:
         raise findings.RefusedError(rust_task.NO_CARGO)
     document = cargo_workspace.workspace()
     crates = gate_surface.surface(document)
-    try:
-        surface = Surface(
-            workspace_root=decoded.as_str(
-                document.get("workspace_root"), "cargo metadata's workspace_root"
-            ),
-            target_directory=decoded.as_str(
-                document.get("target_directory"), "cargo metadata's target_directory"
-            ),
-        )
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(str(err)) from err
+    surface = Surface(
+        workspace_root=decoded.as_str(
+            document.get("workspace_root"), "cargo metadata's workspace_root"
+        ),
+        target_directory=decoded.as_str(
+            document.get("target_directory"), "cargo metadata's target_directory"
+        ),
+    )
     majors: set[int] = set()
     for crate in crates:
         if crate.kind != "pgrx":
@@ -457,9 +450,8 @@ def llvm_tools(toolchain: str | None) -> None:
     if rust_task.has(rust_task.installed_components(toolchain), "llvm-tools"):
         return
     if toolchain is None:
-        msg = "llvm-tools component missing — declare it with the"
         raise findings.RefusedError(
-            msg,
+            "llvm-tools component missing — declare it with the",
             [
                 (
                     'rust pin in mise.toml: rust = { version = "1.xx.x", components ='
@@ -468,9 +460,8 @@ def llvm_tools(toolchain: str | None) -> None:
                 LLVM_WHEN,
             ],
         )
-    msg = f"llvm-tools component missing on {toolchain} — declare it with"
     raise findings.RefusedError(
-        msg,
+        f"llvm-tools component missing on {toolchain} — declare it with",
         [
             "the nightly's pin in mise.toml:",
             f'  {{ version = "{toolchain}", components = "rust-src,llvm-tools" }}',
@@ -503,9 +494,8 @@ def rust_surface(toolchain: str | None = None) -> Surface:
     """
     exclude = os.environ.get("COVERAGE_EXCLUDE")
     if exclude:
-        msg = f"COVERAGE_EXCLUDE is set ({exclude}) — it is removed (#1653):"
         raise findings.RefusedError(
-            msg,
+            f"COVERAGE_EXCLUDE is set ({exclude}) — it is removed (#1653):",
             [
                 (
                     "the rust leg measures what the test task's own command builds, so"
@@ -636,15 +626,15 @@ def go_leg(leg: Leg) -> list[str]:
 
     """
     if shutil.which("go") is None:
-        msg = "go.mod present but go missing — pin go in mise.toml"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            "go.mod present but go missing — pin go in mise.toml"
+        )
     profile = leg.out / "coverage.txt"
     if test_task():
         counters = None if leg.run is None else leg.run / "go"
         if counters is None or not any(counters.glob("covcounters.*")):
-            msg = "the test task ran no measured Go — its test command runs"
             raise findings.RefusedError(
-                msg,
+                "the test task ran no measured Go — its test command runs",
                 [f"through {MEASURED_START} measured (#1651), or {NO_TEST}"],
             )
         to_stderr([
@@ -678,8 +668,9 @@ def go_leg(leg: Leg) -> list[str]:
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
     if not totals or not totals[0]:
-        msg = "could not read a total from the Go profile — a"
-        raise findings.RefusedError(msg, [READS_NOTHING])
+        raise findings.RefusedError(
+            "could not read a total from the Go profile — a", [READS_NOTHING]
+        )
     return [f"go {totals[0]}"]
 
 
@@ -776,9 +767,8 @@ def rust_leg(leg: Leg) -> list[str]:
     elif rust.export is not None:
         to_stderr(rust.report(lcov), rust.env)
     else:
-        msg = "the test task ran no measured Rust — its test command runs"
         raise findings.RefusedError(
-            msg,
+            "the test task ran no measured Rust — its test command runs",
             [f"through {MEASURED_START} measured (#1653), or {NO_TEST}"],
         )
     # The number is read out of lcov.info, the report Codecov receives
@@ -786,8 +776,9 @@ def rust_leg(leg: Leg) -> list[str]:
     # upload.
     pct = lcov_percent(lcov)
     if not pct:
-        msg = "could not read a total from the Rust report — a"
-        raise findings.RefusedError(msg, [READS_NOTHING])
+        raise findings.RefusedError(
+            "could not read a total from the Rust report — a", [READS_NOTHING]
+        )
     # The legs the gate holds elsewhere, named so a reader of this run
     # sees the extension is measured, not missing.
     for major in rust.surface.majors:
@@ -841,9 +832,8 @@ def rust_branches_leg() -> list[str]:
     """
     toolchain = os.environ.get("FUZZ_TOOLCHAIN")
     if not toolchain:
-        msg = "FUZZ_TOOLCHAIN is not declared — Rust branch coverage needs a nightly"
         raise findings.RefusedError(
-            msg,
+            "FUZZ_TOOLCHAIN is not declared — Rust branch coverage needs a nightly",
             [
                 (
                     "(cargo llvm-cov --branch passes -Z flags stable refuses). Declare"
@@ -859,9 +849,8 @@ def rust_branches_leg() -> list[str]:
         )
     installed = quiet(["rustup", "toolchain", "list"]).splitlines()
     if not any(line.startswith(toolchain) for line in installed):
-        msg = f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed"
         raise findings.RefusedError(
-            msg,
+            f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
             [
                 (
                     "it rides the rust pin in mise.toml so it installs before tasks"
@@ -875,11 +864,12 @@ def rust_branches_leg() -> list[str]:
         compiler = gate_cache_key.directory_digest(
             gate_cache_key.rustc_verbose(nightly)
         )
-    except (OSError, ValueError) as err:
+    except OSError as err:
         raise findings.RefusedError(str(err)) from err
     if not surface.target_directory:
-        msg = "cargo metadata named no target_directory — nowhere to measure Rust into"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            "cargo metadata named no target_directory — nowhere to measure Rust into"
+        )
     excludes = [word for name in surface.names for word in ("--exclude", name)]
     target = f"{surface.target_directory}/llvm-cov-target-{compiler}"
     report = read(
@@ -904,9 +894,8 @@ def rust_branches_leg() -> list[str]:
     # without --branch), so a zero count is the shape of a run that
     # measured no branches rather than one that covered none.
     if not count or not pct or count == "0":
-        msg = f"the Rust report counted no branches (count '{count or 'absent'}') — a"
         raise findings.RefusedError(
-            msg,
+            f"the Rust report counted no branches (count '{count or 'absent'}') — a",
             [READS_NOTHING],
         )
     return [f"rust-branches {pct}"]
@@ -940,11 +929,9 @@ def py_report(python: str, *args: str) -> None:
     )
     if missing is None:
         say(out)
-        msg = f"{' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg)
-    msg = f"coverage recorded '{missing}', which no file in the tree matches —"
+        raise findings.RefusedError(f"{' '.join(argv)} exited {done.returncode}")
     raise findings.RefusedError(
-        msg,
+        f"coverage recorded '{missing}', which no file in the tree matches —",
         [
             (
                 "a test ran a Python child under measurement from a directory other"
@@ -997,9 +984,8 @@ def python_leg(leg: Leg) -> list[str]:
     try:
         to_stderr([python, "-m", "coverage", "combine", "--keep", rc, "--quiet"])
     except findings.RefusedError as err:
-        msg = "the test task ran no measured Python — a measurement"
         raise findings.RefusedError(
-            msg,
+            "the test task ran no measured Python — a measurement",
             ["that reads nothing must not become a floor"],
         ) from err
     summary = leg.out / "coverage.json"  # pragma: no mutate -- only coverage reads it
@@ -1009,8 +995,9 @@ def python_leg(leg: Leg) -> list[str]:
     lines = number(at(totals, "percent_statements_covered"))
     branches = number(at(totals, "percent_branches_covered"))
     if not lines or not branches:
-        msg = "could not read a total from the Python report — a"
-        raise findings.RefusedError(msg, [READS_NOTHING])
+        raise findings.RefusedError(
+            "could not read a total from the Python report — a", [READS_NOTHING]
+        )
     # The report Codecov receives is rendered from this measurement's own
     # data, so the badge and the floor read one run (#707's law).
     py_report(python, "xml", rc, "--quiet", "-o", str(leg.out / "coverage.xml"))
@@ -1037,20 +1024,19 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     """
     provider = runner.removeprefix("vitest ")
     if provider == "none":
-        msg = "vitest runs the suite but the lockfile pins no coverage provider —"
         raise findings.RefusedError(
-            msg,
+            "vitest runs the suite but the lockfile pins no coverage provider —",
             [
                 "add @vitest/coverage-v8 to devDependencies at vitest's own version",
                 "(the belt pins no provider: the repository's lockfile owns it, #1357)",
             ],
         )
     if provider == "both":
-        msg = (
-            "the lockfile pins both @vitest/coverage-v8 and @vitest/coverage-istanbul —"
-        )
         raise findings.RefusedError(
-            msg,
+            (
+                "the lockfile pins both @vitest/coverage-v8 and"
+                " @vitest/coverage-istanbul —"
+            ),
             ["the leg does not choose between them; keep the one the suite uses"],
         )
     ts_dir = None if leg.run is None else leg.run / "typescript"
@@ -1072,18 +1058,16 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     # report, and the figure would be the others' alone.
     silent = [str(task) for task in found if task not in tasks]
     if silent:
-        msg = "the vitest task directories below left no coverage-summary.json —"
         raise findings.RefusedError(
-            msg,
+            "the vitest task directories below left no coverage-summary.json —",
             [
                 *silent,
                 "every vitest task's report is the figure's, so one missing is red",
             ],
         )
     if any(not (task / "lcov.info").is_file() for task in tasks):
-        msg = "the vitest run wrote a summary and no lcov.info — the"
         raise findings.RefusedError(
-            msg,
+            "the vitest run wrote a summary and no lcov.info — the",
             ["upload is the measured run's own report"],
         )
     # The upload is this run's own lcov (#707's law), under a name of its
@@ -1102,8 +1086,9 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     branches = number(at(summary, "total", "branches", "pct"))
     # A total over nothing reads "Unknown", not a number.
     if not TS_FIGURE.fullmatch(lines) or not TS_FIGURE.fullmatch(branches):
-        msg = "could not read a total from the vitest report — a"
-        raise findings.RefusedError(msg, [READS_NOTHING])
+        raise findings.RefusedError(
+            "could not read a total from the vitest report — a", [READS_NOTHING]
+        )
     return [f"typescript {lines}", f"typescript-branches {branches}"]
 
 
@@ -1200,8 +1185,9 @@ def upload(leg: Leg) -> list[str]:
             "",
             frozenset({coverage_floor.GATE_JOB}),
         )
-        msg = "no leg was measured — a check that reads nothing must not pass"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            "no leg was measured — a check that reads nothing must not pass"
+        )
     # The leg lines themselves, beside the reports (#1622): the gate keeps
     # them for the release job, which derives the floor from this
     # measurement instead of measuring the same commit again.
@@ -1224,8 +1210,9 @@ def upload(leg: Leg) -> list[str]:
             ),
         ]
     if not files:
-        msg = "the legs measured wrote no report — nothing for the badge to upload"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            "the legs measured wrote no report — nothing for the badge to upload"
+        )
     return [*measured, f"{label}: upload {','.join(files)}"]
 
 

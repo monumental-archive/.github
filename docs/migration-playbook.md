@@ -37,7 +37,7 @@ a fresh session **started in the target repo's checkout**.
 - [ ] Attach the org security configuration of the repo's visibility
       (transfers do **not** inherit the new-repo default): Settings →
       Advanced Security, or the API attach call in `security/README.md`.
-- [ ] `mise exec -- sh -c '"${ORG_PYTHON}" -I belt repo-baseline apply'`
+- [ ] `mise exec -- sh -c '"${ORG_PYTHON}" -I . repo-baseline apply'`
       (from the `.github` checkout — settings, immutable OIDC sub
       claim, the `publish` environment where the canonical entry
       `publish.yml` exists, and the `merge-queue` ruleset on a public

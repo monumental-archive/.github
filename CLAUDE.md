@@ -47,8 +47,9 @@ shared lives here and nowhere else. Five layers:
    `rumdl.toml`, `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`,
    `shellcheckrc` —
    plus the shell helpers tasks call. The belt's Python is one package,
-   `belt/` at the tree root, run one way,
-   `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"
+   `belt/` at the tree root, run one way, the tree itself the
+   application (its top-level `__main__.py`, #2743),
+   `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
    <command>` (#2189), and tested in process by pytest under `tests/`
    (#2177). Those configs are DELIVERED, never
    copied: `ORG_BELT_DIR` is stated by whatever put the belt in place
@@ -149,7 +150,11 @@ shared lives here and nowhere else. Five layers:
   accordingly.
 - **The gate is deterministic.** Nothing network-dependent (vulnerability
   feeds, link liveness, schema catalogs, zizmor online audits) belongs in
-  `ci` — those are `audit:*` tasks or the scheduled workflow.
+  `ci` — those are `audit:*` tasks or the scheduled workflow. One
+  exception, by name (#2727): a release commit in the merge queue is
+  triaged against the advisory feed, because that merge is the
+  release's commitment point. Every other commit, and every
+  pull-request run, stays deterministic.
 
 ## Conventions
 
@@ -214,16 +219,20 @@ are referenced as
 ## Testing
 
 `mise run ci` locally runs exactly what CI runs — same tasks, same
-tools, same versions, from the same lockfile, with one exception:
-Python mutation's gate half, `test:python-mutants`, is a job of its
-own that `ci` does not collect (#2698). The one other difference is
+tools, same versions, from the same lockfile. The one difference is
 where: CI runs the gate as three legs, `ci:lint`, `ci:test` and
 `ci:properties` (#1740), each split and sharded across runners as
 the repository's tasks and `shards.toml` say (#2160), and a pgrx
 extension's suite on one machine per Postgres major (#1148); locally
 `ci` runs the three legs together, ignoring the file, and the same
-script runs those majors side by side. Shared-workflow changes are
-exercised by this repo's own `gate.yml` on every PR, and the release
+script runs those majors side by side. Two exceptions are the
+workflow's, jobs `ci` the task never reaches: the gate's release
+triage (#2727), which runs `audit:deny` and `audit:go-vulns` on a
+release commit in the merge queue, and Python mutation's gate half,
+`test:python-mutants` (#2698), from the state the default branch
+kept, since a clone's first run is the whole package from nothing.
+Shared-workflow changes are exercised by this repo's own `gate.yml`
+on every PR, and the release
 half by the canon releasing itself. That is the proof for most
 changes: no repository waits on a lab run to move its pin.
 

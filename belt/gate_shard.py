@@ -51,7 +51,10 @@ integer from 1 to the canon's ceiling; anything else, an unknown key, a
 task that does not exist, or a count above 1 on a task whose command has
 no ADAPTER is red by name. Every row of a shard gets ORG_SHARD=k/n, the
 one variable every adapter reads (belt/shard.py), and reports what it
-ran; `union` holds the reports to each task's whole population.
+ran; `union` holds the reports to each task's whole population, and
+holds every shard that ran units to the time report its runner writes
+beside its report (belt/shard_times.py's FORMATS): a shard dealt
+nothing runs `true` and owes none.
 `plan mutants|deep-tests` names each language's shards 1..n too, the
 names the legs read through belt/shard.py (#2199).
 
@@ -90,6 +93,7 @@ from belt import (
     decoded,
     embedded_shell,
     findings,
+    launcher,
     mise_tasks,
     shard,
     shard_times,
@@ -118,7 +122,7 @@ STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
 # (test:python-properties: `prop_*.py` at any depth; the TypeScript
 # leg's own PROPERTY_FILES, `*.prop.test.{ts,tsx,mts,cts}`). The plan
 # gives the task no row where the tree tracks none: it would skip clean
-# there. tests/test_gate_shard.py holds the Python row to its task's
+# there. tests/repo/test_gate_shard.py holds the Python row to its task's
 # guard.
 APPLIES = {
     "test:python-properties": ("prop_*.py",),
@@ -156,15 +160,6 @@ class Counts:
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
-class PlanError(ValueError):
-    """The plan cannot be laid out; each line names one defect."""
-
-    def __init__(self, lines: list[str]) -> None:
-        """Keep the defects."""
-        super().__init__("\n".join(lines))
-        self.lines = lines
-
-
 def load(path: Path = TABLE) -> Costs:
     """Read the canon's defaults.
 
@@ -172,7 +167,8 @@ def load(path: Path = TABLE) -> Costs:
         Its shard defaults and ceiling.
 
     Raises:
-        ValueError: a field is missing, or not the type it must be.
+        findings.RefusedError: a field is missing, or not the type it
+            must be.
 
     """
     doc = decoded.load_toml(path.read_bytes())
@@ -186,15 +182,15 @@ def load(path: Path = TABLE) -> Costs:
             n: decoded.as_int(table.get(n), f"shards.{leg}.{n}") for n in names
         }
         if set(table) - set(names):
-            msg = f"shards.{leg}: unknown {sorted(set(table) - set(names))}"
-            raise ValueError(msg)
+            raise findings.RefusedError(
+                f"shards.{leg}: unknown {sorted(set(table) - set(names))}"
+            )
     counts = [lint_shards, *(n for t in languages.values() for n in t.values())]
     if min(counts) < 1 or max(counts) > ceiling or ceiling > MATRIX_LIMIT:
-        msg = (
+        raise findings.RefusedError(
             "shards: every count from 1 to the ceiling, and the ceiling at"
             f" most {MATRIX_LIMIT}"
         )
-        raise ValueError(msg)
     return Costs(lint_shards, ceiling, languages)
 
 
@@ -245,7 +241,8 @@ def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
         Its counts.
 
     Raises:
-        PlanError: a key the file may not hold, or a count that is not one.
+        ExceptionGroup: a refusal for each key the file may not hold, and
+            each count that is not one.
 
     """
     red: list[str] = []
@@ -269,7 +266,9 @@ def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
                     " share there, so every shard would run all of it"
                 )
     if red:
-        raise PlanError(red)
+        raise ExceptionGroup(
+            f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
+        )
     return Counts(lint, tasks, languages)
 
 
@@ -280,15 +279,16 @@ def read_counts(files: list[str], root: Path, ceiling: int) -> Counts:
         Its counts, or none where the tree tracks no file.
 
     Raises:
-        PlanError: the file does not decode, or holds a defect.
+        findings.RefusedError: the file does not read or decode; a file
+            that holds defects is counts_of's group.
 
     """
     if FILE not in files:
         return Counts()
     try:
         doc = decoded.load_toml((root / FILE).read_bytes())
-    except (OSError, ValueError) as err:
-        raise PlanError([f"{FILE}: {err}"]) from err
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(str(err), subject=FILE) from err
     return counts_of(doc, ceiling)
 
 
@@ -498,11 +498,11 @@ ADAPTERS: tuple[tuple[str, Callable[[str], bool]], ...] = (
     ),
     (
         "python-properties",
-        lambda line: re.search(r'\bbelt"? python-properties\b', line) is not None,
+        lambda line: "python-properties" in launcher.launched(line),
     ),
     (
         "typescript-properties",
-        lambda line: re.search(r'/belt"\s+typescript-properties\b', line) is not None,
+        lambda line: "typescript-properties" in launcher.launched(line),
     ),
     (
         "vitest",
@@ -582,7 +582,8 @@ def plan(
         The rows, lint first, then test, then properties.
 
     Raises:
-        PlanError: a defect in the repository's file or its task graph.
+        ExceptionGroup: a refusal for each defect in the task graph; the
+            repository's file is read_counts' refusal.
 
     """
     counts = read_counts(files, root, costs.ceiling)
@@ -629,7 +630,9 @@ def plan(
             f" {MATRIX_LIMIT} in one matrix"
         )
     if red:
-        raise PlanError(red)
+        raise ExceptionGroup(
+            "the plan holds defects", [findings.RefusedError(line) for line in red]
+        )
     return rows
 
 
@@ -754,17 +757,21 @@ def run_row(leg: str, task: str, at: int, of: int) -> int:
     tree has one) and `test:pgrx`.
 
     Returns:
-        mise's exit status, or 1 when the plan and mise disagree.
+        mise's exit status.
+
+    Raises:
+        ExceptionGroup: a refusal for each way the plan and mise disagree.
 
     """
     others: list[list[str]] = []
     if at == 1 and task == first_task(leg):
         every = mise_tasks.tasks()
         red = held(leg, every)
-        for line in red:
-            findings.finding("", line)
         if red:
-            return 1
+            raise ExceptionGroup(
+                "the plan and mise disagree",
+                [findings.RefusedError(line) for line in red],
+            )
         if leg == "test":
             others = [["build"], ["test:pgrx"]] if "build" in every else [["test:pgrx"]]
     start, _ = STARTS[leg]
@@ -820,11 +827,7 @@ def rust_export(task: str) -> int:
     done = subprocess.run(["mise", "env", "--json"], stdout=subprocess.PIPE)
     if done.returncode != 0:
         return done.returncode
-    try:
-        answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err))
-        return 1
+    answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
     given = {k: v for k, v in answer.items() if isinstance(v, str)}
     with coverage_run.overriding(given):
         return coverage_measure.main([task, "rust-export"])
@@ -897,39 +900,67 @@ def print_plan(leg: str | None) -> int:
     """Print a plan for GITHUB_OUTPUT: a per-language leg's, else the matrix.
 
     Returns:
-        0, or 1 after naming every defect.
+        0.
 
     """
-    try:
-        said = language_lines(leg) if leg else matrix_lines()
-    except PlanError as err:
-        for line in err.lines:
-            findings.finding("", line)
-        return 1
+    said = language_lines(leg) if leg else matrix_lines()
     for line in said:
         print(line)
     return 0
 
 
-def union(directory: str) -> int:
-    """Hold every row's shard reports to the plan's tasks.
+def untimed(directory: Path) -> list[str]:
+    """Name every shard that ran units and left its runner no time report.
 
     Returns:
-        0 when every sharded task's union is its whole population.
+        One line per such shard: its task, shard and runner.
 
     """
-    try:
-        rows = plan(load(), tracked(), Path.cwd())
-    except PlanError as err:
-        for line in err.lines:
-            findings.finding("", line)
-        return 1
+    red: list[str] = []
+    for path in sorted(directory.rglob(f"*{shard.RAN}")):
+        doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+        runner = decoded.as_str(doc.get("runner"), f"{path}: runner")
+        ran = decoded.as_array(doc.get("ran"), f"{path}: ran")
+        if runner not in shard_times.FORMATS or not ran:
+            continue
+        suffix = shard_times.FORMATS[runner][0]
+        if not path.with_name(path.name.removesuffix(shard.RAN) + suffix).is_file():
+            task = decoded.as_str(doc.get("task"), f"{path}: task")
+            k = decoded.as_int(doc.get("shard"), f"{path}: shard")
+            n = decoded.as_int(doc.get("of"), f"{path}: of")
+            red.append(
+                f"{task}: shard {k} of {n} ran {runner} and left no time"
+                f" report ({suffix}) beside its report"
+            )
+    return red
+
+
+def union(directory: str) -> int:
+    """Hold every row's shard reports to the plan's tasks, and to their times.
+
+    Returns:
+        0 when every sharded task's union is its whole population and
+        every shard that ran units left its time report.
+
+    Raises:
+        ExceptionGroup: a refusal for each shard that left no time
+            report, then the union's own.
+
+    """
+    rows = plan(load(), tracked(), Path.cwd())
     planned = {str(r["task"]): int(str(r["of"])) for r in rows if r["leg"] != "lint"}
-    return shard.main([
-        "union",
-        directory,
-        *(f"{t}={n}" for t, n in sorted(planned.items())),
-    ])
+    unreported = [findings.RefusedError(line) for line in untimed(Path(directory))]
+    try:
+        shard.main([
+            "union",
+            directory,
+            *(f"{t}={n}" for t, n in sorted(planned.items())),
+        ])
+    except ExceptionGroup as group:
+        raise ExceptionGroup("the shards' reports", [*unreported, group]) from None
+    if unreported:
+        raise ExceptionGroup("the shards' reports", unreported)
+    return 0
 
 
 class Args(argparse.Namespace):
@@ -949,6 +980,9 @@ def main(argv: list[str]) -> int:
 
     Returns:
         The exit status: mise's for `run`, 2 for a malformed command line.
+
+    Raises:
+        findings.RefusedError: `run` or `deal` with no mise on PATH.
 
     """
     parser = argparse.ArgumentParser(
@@ -986,15 +1020,10 @@ def main(argv: list[str]) -> int:
     if args.mode == "run" and args.at > args.of:
         parser.error(f"shard {args.at} is past {args.of}")
     if shutil.which("mise") is None:
-        print("gate_shard: mise is not on PATH", file=sys.stderr)
-        return 1
-    try:
-        if args.mode == "run":
-            return run(args.leg, args.task, args.at, args.of)
-        dealt = hands(args.of)
-    except mise_tasks.MiseUnanswerableError as err:
-        findings.finding("", str(err))
-        return 1
+        raise findings.RefusedError("mise is not on PATH")
+    if args.mode == "run":
+        return run(args.leg, args.task, args.at, args.of)
+    dealt = hands(args.of)
     for k, hand in enumerate(dealt, 1):
         print(f"lint {k}/{args.of}: {' '.join(hand)}")
     return 0

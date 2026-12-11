@@ -127,7 +127,7 @@ unless the run was cancelled, and the report job downloads every
 job's into one directory (#1933), which it gives the action as
 `findings:`. Every job, not only those that run a belt task, so no
 way of writing a record falls outside the set;
-`tests/test_findings_handoff.py` holds each job to it. A job that calls
+`tests/repo/test_findings_handoff.py` holds each job to it. A job that calls
 a reusable workflow has no steps of its own and uploads nothing.
 
 A record that cannot be appended is said in one more line on stderr

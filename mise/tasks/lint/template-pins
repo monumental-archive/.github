@@ -1,11 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections templates
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:template-pins: no workflow-templates/, skipped"
-  exit 0
-}
-owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
-repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" template-pins "${owner}/${repo}" \
-  "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" template-pins

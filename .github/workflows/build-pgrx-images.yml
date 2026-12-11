@@ -122,7 +122,7 @@ jobs:
           UNTRUSTED_MAJORS: ${{ inputs.pg-majors }}
         # One derivation and its tests (#1385).
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" matrix pgrx-images -- "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix pgrx-images -- "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
   image:
     name: Assemble and prove the pg${{ matrix.pg }} artifact image
     needs: plan
@@ -153,11 +153,11 @@ jobs:
         # installed where a script only had to be checked out.
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: jq github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -173,7 +173,7 @@ jobs:
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" pgrx-images stage --pg "${PG}" \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pgrx-images stage --pg "${PG}" \
             --version "${UNTRUSTED_VERSION}" --crate-dir "${UNTRUSTED_CRATE_DIR}"
       - name: Resolve the image name
         id: name
@@ -200,11 +200,11 @@ jobs:
         # emulation is involved and the native-hardware rule is not in
         # play. The buildx floor, labels and index annotations from the
         # facts, the push and its digest check are belt/release/registry.py
-        # (#1382), tested by tests/release/test_registry.py. The tag NAME rides
+        # (#1382), tested by tests/unit/release/test_registry.py. The tag NAME rides
         # along in the record, applied only post-gate by tag-images.yml,
         # so the step that names the tag is the step that records it.
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" registry push --image "${IMAGE}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry push --image "${IMAGE}"
           --file .org-canon/docker/pgrx-artifact.Dockerfile --context .
           --digests /tmp/digests --pg "${PG}"
           --platform linux/amd64,linux/arm64
@@ -222,7 +222,7 @@ jobs:
         env:
           IMAGE: ${{ steps.name.outputs.image }}
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" pgrx-images prove
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pgrx-images prove
           --image "${IMAGE}" --record "/tmp/digests/pg${PG}.json"
           --pg "${PG}" --canon .org-canon
           --staged staged/amd64/image/share/extension
@@ -273,11 +273,11 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: jq github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

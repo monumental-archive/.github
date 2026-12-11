@@ -10,7 +10,7 @@
 #   for    install dependencies: needed whenever one of these is
 #   run    the commands the tool puts on PATH, where not its key's name
 #
-# The rows are derived, not remembered: tests/test_gate_tools.py reads
+# The rows are derived, not remembered: tests/repo/test_gate_tools.py reads
 # every gate task, the belt scripts it runs and the functions BASH_ENV
 # delivers that it calls (#2391), and fails when a task calls a tool
 # missing here, or one whose `when` misses a pathspec the task's guard
@@ -88,29 +88,12 @@ when = []
 
 [tools.jq]
 # The finding writer (findings.sh) encodes each record with it (#1934).
-# The callers reach jq through the functions BASH_ENV delivers:
-# org_finding, org_finding_annotated, and org_tracked_has, which reports
-# through them (#2391).
-tasks = [
-  "commits:check",
-  "coverage:check",
-  "lint:belt-link",
-  "lint:biome-domains",
-  "lint:codecov-yml",
-  "lint:editorconfig",
-  "lint:fuzz-build",
-  "lint:gate-surface",
-  "lint:licence",
-  "lint:markdown",
-  "lint:plan-producers",
-  "lint:policy-load",
-  "lint:python",
-  "lint:release-stub",
-  "lint:reuse",
-  "lint:scaffold-assembly",
-  "lint:version-mirrors",
-  "lint:workspace-inherit",
-]
+# No gate task calls it since #2706 made each task file one command, and
+# no gate step past the install does: the canon action calls
+# org_finding_annotated before it, and reaches the runner's jq. It stays
+# installed in every repository, so any later step that calls it gets
+# the pinned one (#390).
+tasks = []
 
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
@@ -184,14 +167,21 @@ tasks = [
 run = ["tsc"]
 
 [tools."aqua:taiki-e/cargo-llvm-cov"]
-# coverage:check's guard is a committed floor AND a root Cargo.toml,
-# go.mod, tracked *.py (#1331) or a root package.json (#1357); the row
-# takes the wider half, and the guard cannot say which leg a tree's
-# language needs. test:pgrx measures a pgrx extension with it where a
+# coverage:check's guard is a committed floor (#2706); the languages
+# it measures are a root Cargo.toml, go.mod, tracked *.py (#1331) or a
+# root package.json (#1357), and the guard cannot say which leg a
+# tree's language needs, so the row names both. test:pgrx measures a pgrx extension with it where a
 # floor is committed (#1656); an extension can sit in a member, so the
 # row also installs it for a tracked member manifest.
 tasks = ["coverage:check", "test:pgrx"]
-when = ["*.py", "*/Cargo.toml", "Cargo.toml", "go.mod", "package.json"]
+when = [
+  "*.py",
+  "*/Cargo.toml",
+  ".coverage-floor",
+  "Cargo.toml",
+  "go.mod",
+  "package.json",
+]
 
 [tools."aqua:EmbarkStudios/cargo-deny"]
 tasks = ["lint:deny", "lint:scaffold-assembly"]
@@ -231,6 +221,7 @@ when = [
   "*.py",
   "*.pyi",
   "*prop_*.py",
+  ".coverage-floor",
   "Cargo.toml",
   "go.mod",
   "package.json",
@@ -249,6 +240,7 @@ tasks = [
   "lint:audit-scheduled",
   "lint:badges",
   "lint:bash-portability",
+  "lint:belt-link",
   "lint:bestpractices",
   "lint:biome",
   "lint:biome-domains",
@@ -256,14 +248,17 @@ tasks = [
   "lint:caller-permissions",
   "lint:capability-boundary",
   "lint:citation",
+  "lint:codecov-yml",
   "lint:commits",
   "lint:cold-attested",
   "lint:coverage-exclusions",
   "lint:dco",
   "lint:deny",
+  "lint:editorconfig",
   "lint:exec-bits",
   "lint:from-digests",
   "lint:fuzz-build",
+  "lint:gitleaks",
   "lint:licence",
   "lint:gate-stub",
   "lint:gate-surface",
@@ -288,6 +283,7 @@ tasks = [
   "lint:release-phases",
   "lint:release-planned",
   "lint:release-stub",
+  "lint:reuse",
   "lint:runner-pin",
   "lint:rust",
   "lint:rust-properties",
@@ -302,14 +298,18 @@ tasks = [
   "lint:toml",
   "lint:toolbelt-lock",
   "lint:tracks",
+  "lint:trivy",
   "lint:tsc-flags",
   "lint:tsconfig-dials",
   "lint:types",
   "lint:typescript-properties",
+  "lint:typos",
   "lint:vendored",
+  "lint:version-mirrors",
   "lint:vex-one-per-merge",
   "lint:workflow-shell",
   "lint:workspace-inherit",
+  "lint:yaml",
   "lint:zizmor",
   "test:pgrx",
   "test:python-properties",
@@ -371,7 +371,7 @@ when = ["*/Cargo.toml", "Cargo.toml", "scaffold/"]
 # `measured cargo nextest run`, which the scan of its own tasks finds
 # as a call of `cargo-nextest`, the binary's name (#2717).
 # The canon's suite runs it on a planted workspace
-# (tests/test_shard_runner.py), a call no scan can see, so the canon
+# (tests/unit/test_shard_runner.py), a call no scan can see, so the canon
 # installs it.
 tasks = []
 when = ["scaffold/"]

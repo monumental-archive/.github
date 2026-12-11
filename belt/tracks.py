@@ -18,7 +18,8 @@ halves, run in this process, so neither half runs the other (#82,
   tracked security/identity.toml, a skip; an input the render reads
   untracked, red by name, never a skip; a render that fails, red; a
   document that differs from its render, its unified diff on stdout
-  and red.
+  and red. Each red is a `findings.RefusedError`, written by the
+  launcher (#2706).
 
 A table is an array of tables; a cell is its row's field, a string as
 written, any other value as compact JSON, a missing one `null`.
@@ -43,8 +44,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from belt import decoded, findings, tracked
+from belt.skipped import skipped
 
-EXIT_RED = 1
 # The canon's identity: the tree that tracks it is the canon (#738).
 IDENTITY = "security/identity.toml"
 LEVELS = "slsa/levels.toml"
@@ -99,8 +100,13 @@ TABLES = (
 INPUTS = (LEVELS, REQUIREMENTS, *(table.doc for table in TABLES))
 
 
-class RenderError(ValueError):
-    """The data cannot be rendered: unreadable, not TOML, or misshapen."""
+class RenderError(findings.RefusedError):
+    """The data cannot be rendered: unreadable, not TOML, or misshapen.
+
+    Its subject is the file the render read. A kind of refusal of its
+    own (#2706), because the fixer catches it and says it at 0, and the
+    lint catches it and says only that the render failed.
+    """
 
 
 def cell(value: object) -> str:
@@ -138,13 +144,15 @@ def rows(table: Table, data: dict[str, object]) -> list[str]:
     """
     entries = data.get(table.key)
     if not isinstance(entries, list):
-        msg = f"{table.source}: [[{table.key}]] is not an array of tables"
-        raise RenderError(msg)
+        raise RenderError(
+            f"[[{table.key}]] is not an array of tables", subject=table.source
+        )
     lines = [row(list(table.columns)), row(["---"] * len(table.columns))]
     for entry in entries:
         if not isinstance(entry, dict):
-            msg = f"{table.source}: a {table.key} entry is not a table"
-            raise RenderError(msg)
+            raise RenderError(
+                f"a {table.key} entry is not a table", subject=table.source
+            )
         lines.append(row([cell(entry.get(field)) for field in table.fields]))
     return lines
 
@@ -189,8 +197,7 @@ def read(path: str) -> bytes:
     try:
         return Path(path).read_bytes()
     except OSError as error:
-        msg = f"{path}: {error}"
-        raise RenderError(msg) from error
+        raise RenderError(str(error), subject=path) from error
 
 
 def document(path: str) -> str:
@@ -206,8 +213,7 @@ def document(path: str) -> str:
     try:
         return decoded.load_text(read(path))
     except decoded.UndecodableError as error:
-        msg = f"{path}: {error}"
-        raise RenderError(msg) from error
+        raise RenderError(str(error), subject=path) from error
 
 
 def render() -> dict[str, str]:
@@ -225,8 +231,7 @@ def render() -> dict[str, str]:
         try:
             data[source] = decoded.load_toml(read(source))
         except decoded.UndecodableError as error:
-            msg = f"{source}: {error}"
-            raise RenderError(msg) from error
+            raise RenderError(str(error), subject=source) from error
     out: dict[str, str] = {}
     for table in TABLES:
         out[table.doc] = spliced(
@@ -243,12 +248,13 @@ def fix() -> int:
 
     """
     if not (tracked.has(LEVELS) and tracked.has(REQUIREMENTS)):
-        print("fix:tracks: no track data, skipped")
-        return 0
+        return skipped("no track data")
     try:
         rendered = render()
     except RenderError as error:
-        print(f"fix:tracks: the render failed, nothing written: {error}")
+        print(
+            f"fix:tracks: the render failed, nothing written: {error.subject}: {error}"
+        )
         return 0
     for doc, text in rendered.items():
         Path(doc).write_text(text)
@@ -260,26 +266,27 @@ def lint() -> int:
     """Compare every document with its render, on the canon only.
 
     Returns:
-        0 on a skip or no drift, EXIT_RED on a missing input, a failed
-        render or a drifted table.
+        0 on a skip or no drift.
+
+    Raises:
+        findings.RefusedError: an input is missing, the render failed,
+            or a table drifted.
 
     """
     if not tracked.has(IDENTITY):
-        print(f"lint:tracks: no tracked {IDENTITY}, not the canon, skipped")
-        return 0
+        return skipped(f"no tracked {IDENTITY}, not the canon")
     missing = "".join(f" {each}" for each in INPUTS if not tracked.has(each))
     if missing:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"on the canon, and input(s) this render reads are missing:{missing}",
             ["a canon-only check reds on a missing input, never skips (#738)."],
         )
-        return EXIT_RED
     try:
         rendered = render()
-    except RenderError:
-        findings.finding("", "the render itself failed — run fix:tracks for the error")
-        return EXIT_RED
+    except RenderError as error:
+        raise findings.RefusedError(
+            "the render itself failed — run fix:tracks for the error"
+        ) from error
     diff = [
         line
         for doc, text in rendered.items()
@@ -294,12 +301,10 @@ def lint() -> int:
     sys.stdout.writelines(diff)
     sys.stdout.flush()
     if diff:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "a rendered table drifted from slsa/*.toml — edit the",
             ["data and run fix:tracks; the table cells are render output (#349 S2)"],
         )
-        return EXIT_RED
     print("lint:tracks: ok")
     return 0
 

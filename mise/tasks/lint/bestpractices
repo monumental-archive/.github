@@ -1,9 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_tracked_read files ':!vendor/**' ".bestpractices.json" "*/.bestpractices.json" ".project.d/bestpractices.json"
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:bestpractices: no .bestpractices.json, skipped"
-  exit 0
-}
-# The key form, size and stub checks are belt/bestpractices_lint.py (#2191).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" bestpractices-lint "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" bestpractices-lint

@@ -13,20 +13,20 @@ There is no second query: `mise tasks info <name>` exits 1 both for a
 task that does not exist and for a mise that could not answer, so a
 caller reading its status read a broken mise as "no such task". Here a
 mise that cannot answer, or answers with something that is not a task
-listing, raises `MiseUnanswerableError`, never an empty mapping; a
-caller that keeps a finding of its own catches it, and every other
-caller ends red.
+listing, is refused (`findings.RefusedError`, #2706), never an empty
+mapping; a caller that keeps a finding of its own catches it, and every
+other caller ends red, the launcher writing it.
 
 The module starts no process but mise, so importing it charges a gate
-task no other tool (tests/test_gate_tools.py). Stdlib only, besides
-belt/decoded.py.
+task no other tool (tests/repo/test_gate_tools.py). Stdlib only, besides
+belt/decoded.py and belt/findings.py.
 """
 
 import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import decoded
+from belt import decoded, findings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -39,10 +39,6 @@ SPELLED = "mise tasks ls --hidden --json"
 type Task = dict[str, object]
 
 
-class MiseUnanswerableError(RuntimeError):
-    """mise could not say which tasks the tree defines."""
-
-
 def decode(listing: bytes) -> dict[str, Task]:
     """Read mise's task listing.
 
@@ -50,7 +46,7 @@ def decode(listing: bytes) -> dict[str, Task]:
         Every task by name.
 
     Raises:
-        MiseUnanswerableError: the listing is not an array of tasks,
+        findings.RefusedError: the listing is not an array of tasks,
             each named.
 
     """
@@ -59,8 +55,9 @@ def decode(listing: bytes) -> dict[str, Task]:
         listed = [decoded.as_object(entry, "a task") for entry in entries]
         return {decoded.as_str(t.get("name"), "a task's name"): t for t in listed}
     except decoded.UndecodableError as err:
-        msg = f"'{SPELLED}' printed no task listing: {err}"
-        raise MiseUnanswerableError(msg) from err
+        raise findings.RefusedError(
+            f"'{SPELLED}' printed no task listing: {err}"
+        ) from err
 
 
 def tasks(
@@ -72,7 +69,7 @@ def tasks(
         Every task by name, hidden ones included.
 
     Raises:
-        MiseUnanswerableError: mise is not on PATH, or exited non-zero,
+        findings.RefusedError: mise is not on PATH, or exited non-zero,
             with its own words.
 
     """
@@ -84,10 +81,11 @@ def tasks(
             capture_output=True,
         )
     except FileNotFoundError as err:
-        msg = f"mise is not on PATH, so '{SPELLED}' cannot say which tasks exist"
-        raise MiseUnanswerableError(msg) from err
+        raise findings.RefusedError(
+            f"mise is not on PATH, so '{SPELLED}' cannot say which tasks exist"
+        ) from err
     if done.returncode:
+        failed = f"'{SPELLED}' failed (exit {done.returncode})"
         said = os.fsdecode(done.stderr).strip()
-        msg = f"'{SPELLED}' failed (exit {done.returncode})"
-        raise MiseUnanswerableError(f"{msg}: {said}" if said else msg)
+        raise findings.RefusedError(f"{failed}: {said}" if said else failed)
     return decode(done.stdout)

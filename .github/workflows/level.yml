@@ -76,7 +76,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       - name: Check this repository against the canon roster
@@ -146,7 +146,7 @@ jobs:
       - name: Publish to this repository's levels branch
         env:
           GH_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" levels-publish --investigate "${investigate}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" levels-publish --investigate "${investigate}"'
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ !cancelled() }}

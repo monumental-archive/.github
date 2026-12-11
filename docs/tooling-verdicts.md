@@ -44,7 +44,7 @@ honestly blocked on.
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
 | biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"`, nursery included, domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Four stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Seven nursery rules are off (2026-12-06, biome 2.6.9, four #2562, one #2564, one #2570): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
-| ruff (`aqua:astral-sh/ruff`) | Python lint + format in the gate (`lint:python`) at `select = ["ALL"]` + preview |
+| ruff (`aqua:astral-sh/ruff`) | Python lint + format in the gate (`lint:python`) at `select = ["ALL"]` + named preview rules |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
@@ -59,7 +59,7 @@ honestly blocked on.
 | cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own. Defaults, no retries |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
-| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (one weekly job in `repo-mutants.yml`, every mutant from nothing) and the gate's `test:python-mutants` (ci.yml's `gate (python mutants)`, mutmut's incremental run from the base's kept `mutants/`, judging what a pull request changed, #2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771) |
+| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (one weekly job in `repo-mutants.yml`, every mutant from nothing) and the gate's `test:python-mutants` (ci.yml's `gate (python mutants)`, mutmut's incremental run from the base's kept `mutants/`, judging what a pull request changed, #2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires the file — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) tracks that language's mutation file above and a `.coverage-floor`, red by name otherwise; file names only, nothing opened; what each file holds stays its leg's business |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
@@ -907,8 +907,9 @@ and differ only by the audits that need the API.
 honours `# zizmor: ignore[<audit>]` without checking that it ignores
 anything: measured on 1.33.1, a step writing no environment file
 passed with `# zizmor: ignore[github-env]` and no word about it. So
-`lint:zizmor` runs `belt zizmor-ignores` after zizmor, over the same
-files: zizmor again with `--no-ignores --format=json`, and each audit a
+`lint:zizmor` is `belt zizmor-ignores` (#2706): after zizmor's own run
+it runs zizmor again over the same files, with `--no-ignores
+--format=json`, and each audit a
 comment names with no finding of that audit spanning the comment's line
 is a finding (`belt/zizmor_ignores.py`). A zizmor configuration file is
 refused by name, since an ignore there has no line to be checked
@@ -1013,7 +1014,7 @@ workflow and action files by hand, line by line from indentation, and
 each hand reader was a guess at the grammar patched shape by shape
 (#1352, #1396, #1431, #1837). Measured 2026-11-20 at `cfcffe29` against
 a real parser over the canon's 49 workflows, 181 jobs and 562 steps:
-`tests/release/test_job_installs.py`'s `steps()` missed no real step, and
+`tests/repo/release/test_job_installs.py`'s `steps()` missed no real step, and
 returned 184 things that were not steps, in 50 jobs (every entry of a
 `needs:` list sits at a step's indent), and 13 single-quoted `run:`
 values with their quotes on. #1837 was a 40-line step body no law read,
@@ -1209,11 +1210,44 @@ dropped Python because the canon's own count fell from three files to
 two would have to re-adopt it for the first adopter who writes one.
 
 `ALL` in ruff means every *stable* rule; preview rules are excluded from
-it by design, so `preview = true` is what makes ALL mean all — the same
-call as biome's nursery, and mitigated the same way. Ruff is pre-1.0 and
-its **minor versions may change lint results deliberately** (rules
-promoted to stable, behaviour changed), which the pinned-plus-Renovate
-path turns into a red bump PR.
+it by design. `preview = true` alone took every preview rule ruff
+shipped, the day a bump shipped it, and the pinned-plus-Renovate path
+did not make that a red bump PR: a rule that found nothing on arrival
+arrived green, and the belt's Python was then written to whatever
+arrived (#2746). Measured 2026-12-10 over the ruff versions on one
+machine (`ruff rule --all --output-format json`, each binary):
+
+| Step | Preview rules added | Promoted to stable |
+|---|---|---|
+| 0.15.22 to 0.16.1 | 0 | 12 |
+| 0.16.1 to 0.16.2 | 0 | 0 |
+| 0.16.2 to 0.16.3 | 1 | 0 |
+| 0.16.3 to 0.17.2 | 3 | 3 |
+| 0.17.2 to 0.17.4 | 2 | 0 |
+| 0.17.4 to 0.17.5 | 3 | 0 |
+| 0.17.5 to 0.17.6 | 0 | 0 |
+
+Nine arrived, in four of the seven steps, patch releases among them;
+nobody chose one. So **a preview rule is on only when it is named**:
+`explicit-preview-rules = true`, and an `extend-select` naming, by
+rule name and sorted, the 140 of ruff 0.17.6's 145 preview rules that
+were on, generated once from that listing. `preview = true` and
+`select = ["ALL"]` stay. A bump adds no preview rule: one arrives
+when ruff promotes it to stable, through `ALL`, or when a change
+names it with its page read and probed. One ruff removes or renames
+is an unknown selector, and the bump is red by name. A rule's name in
+the list is its record that it was read and stays; there is no entry
+here for each. The 140 pages were read in full and each candidate
+probed: `no-self-use` fires on a pytest test method in a class, and
+the tree has no test class; `reimplemented-starmap`'s own page says
+`starmap` is the slower form since Python 3.12, and the tree's two
+sites are a form a reviewer could choose; the twelve
+`suspicious-*-import` rules are audit prompts like `S404`, with no
+site in the tree that meets one; `compare-to-empty-string` keeps the
+scope of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10).
+`tests/unit/test_ruff_config.py` plants an autouse fixture, red by name.
+Ruff is pre-1.0 and its **minor versions may change lint results
+deliberately** (rules promoted to stable, behaviour changed).
 
 The measurement that justifies `lint:python` demanding a tracked config:
 the same script yields **48 findings under `ALL` and zero under ruff's
@@ -1222,7 +1256,7 @@ weaker gate — it gets a green one that looked at almost nothing. Unlike
 biome, a nested ruff config is harmless: ruff's config
 discovery is hierarchical by design, so it needs no `.stub` rename.
 
-Three settings are not preferences:
+The settings below are not preferences:
 
 - **The formatter-incompatible ignore list** (`W191`, `E111`, `E114`,
   `E117`, `D206`, `D300`, `Q000`–`Q004`, `COM812`, `COM819`, `ISC002`) is
@@ -1232,7 +1266,9 @@ Three settings are not preferences:
   `D203`/`D213` join them for a narrower reason: ruff *already* disables
   each as one half of a mutually-exclusive pair, so naming them changes
   no enforcement and only silences two warnings printed on every gate run
-  forever.
+  forever. Three of the list (`E111`, `E114`, `E117`) are preview
+  rules, and since #2746 they are off by not being named rather than
+  by an entry in `ignore`, which for an unselected rule does nothing.
 
 - **`CPY001` is off**, and the reasoning previously on record for the
   wider policy was weak. "A header travels wrongly when the file is
@@ -1261,7 +1297,7 @@ Three settings are not preferences:
   a comment left behind is itself red (`unused-noqa`), so there is
   no state between "rules on" and "comments gone". The shell rules
   stay on — `shell=True` (`S602`, `S604`, `S605`) is a finding code
-  can pass — and `tests/test_ruff_config.py` plants a red row for
+  can pass — and `tests/unit/test_ruff_config.py` plants a red row for
   `S602` by rule name, and a clean row for each rule the config
   turns off: a helper passing a constant and a given path, an
   `os.execve`, and a tool started by its bare name (`S607`, below).
@@ -1272,7 +1308,9 @@ Three settings are not preferences:
   dropped signals (three merge-queue drops; 21 of 400 local runs left
   the command running). `measured` ends in `os.execvpe` and
   `go-test-exec` in `os.execvp`; the planted file's clean row covers
-  the call.
+  the call. `S404` is a preview rule: since #2746 it is off by not
+  being named, with no entry in `ignore`, and the clean row still
+  holds the import.
 
 - **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
   made the belt write code that changes nothing, at about 460 sites;
@@ -1300,6 +1338,8 @@ Three settings are not preferences:
   an audit prompt; `random` is the tool for a value that is not a
   secret. No rule was added to keep the old spellings out: each one
   that returned would be two survivors on the mutation leg.
+  `PLW1514` is a preview rule: since #2746 it is off by not being
+  named, with no entry in `ignore`.
 
 - **`PLC1901` is off for test and property files** (#2602, decided
   2026-12-07). `compare-to-empty-string` asks for `not out` in place
@@ -1316,17 +1356,135 @@ Three settings are not preferences:
   `== None`, long lines) were fixed in the code. The ignore joins
   `S101` in `[lint.per-file-ignores]` for `test_*.py` and
   `prop_*.py`, and the rule stays on for every other file;
-  `tests/test_ruff_config.py` plants a clean row in a test file and
-  a red row, by rule name, in any other.
+  `tests/unit/test_ruff_config.py` plants a clean row in a test file and
+  a red row, by rule name, in any other. It is a preview rule, named.
 
-- **`target-version = "py39"` is a fact, not an aspiration.** The belt
-  does not pin Python, so the script runs on whatever `python3` a machine
-  has, and this repo's own maintainer machine resolves macOS's 3.9.6.
-  Naming a higher target would let the pyupgrade rules rewrite the script
-  into syntax that machine cannot execute. Measured at standup: findings
-  are identical from py39 to py314 with zero UP diagnostics at any of
-  them, so the conservative floor costs nothing today and is insurance
-  against the first rewrite that would.
+- **`S101` is off under every `tests/` directory** (#2706, the
+  closing pull request). The helpers a suite's two halves share moved
+  out of the test files into `tests/support/<subject>.py`, and four of
+  them assert as the rows they came from do. S101 is written for
+  production code that `python -O` would strip an assert from; nothing
+  under `tests/` is production code or run that way, the reason it was
+  already off for `test_*.py` and `prop_*.py`. `tests/unit/
+  test_ruff_config.py` holds an assert in a planted `tests/helper.py`
+  clean and the same assert outside `tests/` red. ruff matches a
+  directory's glob on the resolved path (measured on 0.17.6: a file
+  reached through macOS's `/var` link is not matched), so the rows plant
+  under the resolved temporary directory.
+
+- **`E402` is off for `conftest.py`** (#2706, the closing pull
+  request). The helpers in `tests/support/` assert as the rows they
+  came from did, and pytest rewrites a module's asserts, so that a
+  failing one shows its values, only for a test module, a conftest, or
+  a package named to `pytest.register_assert_rewrite` before its first
+  import. pytest's documentation (its plugin-writing how-to,
+  "Assertion Rewriting") places that call in the root conftest; the
+  conftest then imports the package, so `module-import-not-at-top-
+  of-file` reds the import after it, and ruff's allowances for E402
+  (`sys.path`, `os.environ`, `pytest.importorskip`) do not name it.
+  The two `__init__` modules cannot hold the call either
+  (`non-empty-init-module`). `tests/unit/test_ruff_config.py` holds an
+  import after the call clean in a `conftest.py` and red in any other
+  file; `tests/unit/test_conftest.py` holds a failing helper assert
+  showing its values.
+
+- **`PLR2004` is off for test and property files** (#2706, the
+  owner's word 2026-12-10). `magic-value-comparison` refuses `== 4`
+  in an assertion, and its remedy is a module constant holding one
+  small number: measured 2026-12-10, a test file written as pytest,
+  Hypothesis and functools document was refused for exactly that
+  under ruff 0.17.6, and 167 module constants in test files held one
+  small number each. A test asserts the exact outcome, and the
+  literal is the expected value; a constant stays where it names
+  something a reader needs named (`support.USAGE`, a tool's exit
+  status). It joins `S101` and `PLC1901` for `test_*.py` and
+  `prop_*.py`, for the same reason as `PLC1901`, and stays on
+  everywhere else; `tests/repo/test_python_types.py` holds a test file
+  with `== 4` clean and an autouse fixture red. `pytest-fixture-autouse`
+  stays on: what a test depends on is in its signature.
+
+- **mypy's `disallow_any_expr` and `disallow_any_decorated` are off
+  for the test package** (#2706, the owner's word 2026-12-10), one
+  override in `mise/mypy.ini`, `[mypy-tests.*]`. `@pytest.fixture`,
+  `@functools.cache` and Hypothesis's `@given` are typed `Any` by
+  their own stubs. Measured 2026-12-10 under mypy 2.4.1, a test file
+  written as the three libraries document: 4 errors under the config
+  as it was (every one of those decorators), 1 without
+  `disallow_any_expr`, 0 without both. The remedy the two flags ask
+  for was a re-typed wrapper of each library's own decorator
+  (`belt/testing/typed_pytest.py`, `typed_hypothesis.py`,
+  `typed_functools.py`), imported by every test file in every
+  repository, and the belt's tree put on every pytest, mypy and
+  mutmut path so they could import it. Belt code keeps both flags:
+  they are what sends every JSON and TOML read through
+  `belt/decoded.py`, and with the override a package module holding
+  `int(json.loads(text)["n"])` is still refused, `Expression has type
+  "Any"`. `tests/repo/test_python_types.py` holds both answers on the
+  real mypy.
+
+- **`warn_unused_configs` is off** (#2706, the owner's word
+  2026-12-10), with the override above. A config delivered to every
+  repository holds a section some runs never use: measured on mypy
+  2.4.1, a run with no `tests.*` module prints `mise/mypy.ini: note:
+  unused section(s): [mypy-tests.*]` and exits 0, and
+  `belt/python_types.py` reds every line naming the config, so
+  `lint:python-types` was red on the canon's own belt population
+  (223 files, no test module) and in every repository whose run holds
+  none. The load check stays whole: excusing that one note in it was
+  rejected.
+
+- **A one-line docstring owes no sections** (#2746, decided
+  2026-12-10): `[lint.pydoclint] ignore-one-line-docstrings = true`,
+  ruff's own setting ("Skip docstrings which fit on a single line")
+  and the default of pydoclint, which the `DOC` rules port.
+  `docstring-missing-returns` (`DOC201`, preview) fired on
+  `"""Return a doubled."""`, a docstring that already says what is
+  returned. Measured on `38a5e4c0`, ruff 0.17.6, every tracked Python
+  file's syntax tree (555 files): 3,663 `Returns:` sections, 2,928
+  distinct; most are documentation, and 1,040 are three words or
+  fewer ("Its bytes.", "Its exit status."), 817 in test files and 223
+  in belt code. 3,064 of the 3,663 follow a one-line summary with no
+  other prose. The same config over code as its authors write it
+  (pytest 9.2.0 `_pytest`, Hypothesis 6.170.17 and ten modules of
+  Python 3.15.2's standard library, 105,037 lines) gave 1,069
+  `DOC201`. The setting covers every `DOC` rule and has no per-rule
+  form; a docstring of more than one line still owes `Returns:` and
+  `Raises:`. `DOC201` stays on: most of its sections are
+  documentation. `tests/unit/test_ruff_config.py` plants a clean row for
+  a one-line docstring and a red row, by rule name, for each of
+  `docstring-missing-returns` and `docstring-missing-exception`.
+
+- **`TRY003`, `EM101`, `EM102` and `EM103` are off** (#2746, decided
+  2026-12-10): a raise carries its words. `raise-vanilla-args`
+  (`TRY003`) asks for the message to be defined in the exception
+  class, one class per message, which #2706 decides against (one
+  refusal, the words at the raise); probed, it fires on
+  `raise findings.RefusedError(f"{path} is not tracked by git here", subject=path)`
+  and is silent on the same message bound to `msg` first, which does
+  nothing the rule asks. `raw-string-in-exception`,
+  `f-string-in-exception` and `dot-format-in-exception` (`EM101`,
+  `EM102`, `EM103`) share one page, whose only reason is a message
+  printed twice in a traceback, and whose remedy is `msg = ...` then
+  `raise X(msg)`; a belt refusal is written by the launcher as a
+  finding and reaches no traceback. The tree held 511 `msg =` lines
+  (472 in belt code, 39 in tests); the code over 105,037 lines above
+  gave 826 `TRY003`, 567 `EM102`, 284 `EM101` and 13 `EM103`. The
+  code is not rewritten here: every `msg =` still passes, and
+  #2706's slices take up the freed form in the files they hold. No
+  rule keeps `msg =` out. `tests/unit/test_ruff_config.py` plants a raise
+  with a literal and one with an f-string, clean. With these four the
+  enabled set fell from 931 coded rules to 927, the difference these
+  four and nothing else.
+
+- **`target-version = "py314"` is a fact, not an aspiration.** It is
+  the interpreter the belt pins (#82): mise pins Python, and every
+  caller runs inside a mise task, so `python3` resolves to the pinned
+  build on every machine and in CI alike. It may not name a newer
+  Python than the pin, because the pyupgrade rules rewrite code into
+  whatever it names; a lower target stays legal for a repository that
+  publishes a library for older interpreters. It was `py39` while the
+  belt ran on ambient `python3` (macOS's 3.9.6), and rose with the
+  pin at zero finding cost.
 
 **`T201` is off** — `print` is the belt's Python CLI's output mechanism,
 not a debugging leftover, and the rule exists to catch strays in library
@@ -1624,7 +1782,7 @@ biome lint --write src    # the rule at its default, on the .js form
 ```
 
 with the 2026-11-26 flags file, which did not yet name the flag.
-`tests/test_import_extensions.py` keeps the fixture in the suite: the
+`tests/repo/test_import_extensions.py` keeps the fixture in the suite: the
 `.ts` form clean in `lint:biome` and `lint:types`, the `.js` form red
 in `lint:biome` naming the rule.
 
@@ -2397,8 +2555,9 @@ Proven by running 2.4.1:
   clippy rule: a group fails closed, an enable-list fails open). On
   top of it, every boolean `--strict` leaves at its lax value
   (`disallow_any_expr`, `_explicit`, `_decorated`, `_unimported`,
-  `warn_unreachable`, `strict_equality_for_none`,
-  `warn_unused_configs`), and every error code `mypy.errorcodes`
+  `warn_unreachable`, `strict_equality_for_none`, and
+  `warn_unused_configs` until #2706 turned it off with the
+  `[mypy-tests.*]` override), and every error code `mypy.errorcodes`
   marks off by default (13). No Python version: mypy takes the
   interpreter's, asserted to be the belt's pin.
 - **A missing config refuses (exit 2), but an unknown key and an
@@ -2423,7 +2582,7 @@ Proven by running 2.4.1:
   is imported by it. A file reaching a sibling root names
   it from its own `__file__` with a `sys.path` entry, which holds under
   every runner and inside mutmut's copy; a law row in
-  `tests/test_helper_imports.py` refuses a load by path. mypy follows
+  `tests/repo/test_helper_imports.py` refuses a load by path. mypy follows
   neither a script's own directory nor that entry, so
   `belt/python_types.py` passes the roots as `MYPYPATH`, derived from
   the tracked files by `belt/python_roots.py` and never listed in the
@@ -2444,6 +2603,17 @@ Proven by running 2.4.1:
   no package named: one run against the venv let a command import
   `pytest` green (#2229). With no pytest installed, every file is on
   `python3`.
+- **The standard library's `Any` takes no flag off** (#2746,
+  probed 2026-12-10, mypy 2.4.1, the delivered config). A regular
+  expression's group where it is used (`str | Any`),
+  `sys.stdin.read()` and `urlopen`'s answer are each refused, and
+  none is without `disallow_any_expr`. That flag is what refuses an
+  unvalidated `json.loads` where it is first read (#1604), and mypy
+  has no narrower switch. `belt/typed_std.py` is its cost in belt
+  code: 59 calls (`required` 39, `group` 6, `request` 6, `urlopen` 6,
+  `stdin_text` 1, `stdin_bytes` 1), each returning the honest type or
+  refusing by name, and it stays (#2706, section D). No other flag
+  beyond `strict` has a measured site.
 
 **`given`, typed by the belt** (ruled on #1604). Hypothesis types
 `given(...)` as returning `Callable[..., None]`, so on every property
@@ -2500,7 +2670,7 @@ branch figure either (gobco's condition figure, below, answers that
 half since #1546). The leg
 (`belt mutants-go`, `belt/mutants_go.py`) runs on the
 Monday cron, never in `ci` and never on a pull request, because the run
-repeats the suite once per mutant; `tests/test_task_contract.py` holds
+repeats the suite once per mutant; `tests/repo/test_task_contract.py` holds
 `ci` to reaching no audit task.
 
 *Three candidates, measured on stele* (`9a4923d`, Go 1.27.4, the real
@@ -2538,7 +2708,7 @@ rewrites the working tree in place, one mutant at a time — a job killed
 mid-run leaves a mutated file behind.
 
 *What the leg does for gomu, each measured from its v0.3.0 source and
-held by a stub row* (`tests/test_mutants_go.py`; no row runs gomu):
+held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
 
 - **Adoption is a tracked root `.gomuignore` with no pattern.** gomu
   has no config file; `.gomuignore` is the one file it reads. A pattern
@@ -3116,7 +3286,7 @@ path without aqua, and the belt's first use of it. Like biome and
 golangci-lint this tool is **unprovable in the canon** (no Rust
 tracked; `lint:machete` skips clean here) and is exercised first in a
 consumer; only the task's file list is held here, by planted rows that
-run the real tool (`tests/test_machete.py`, #2008). *Reopen:* an
+run the real tool (`tests/unit/test_machete.py`, #2008). *Reopen:* an
 aqua-registry package appearing (move the pin), or machete growing a
 no-write metadata mode (reconsider precision).
 
@@ -3349,7 +3519,7 @@ mutmut judges it.
 (#2177, overruling the "stdlib only (#364)" rule, which cited a bash
 standup that never weighed a Python test framework). The belt's Python
 is one package, `belt/`, run one way,
-`"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" <command>`
+`"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`
 (#2189), every command's arguments read by
 argparse. Its tests are one root, `tests/`, run in process by pytest
 under the belt's `mise/pytest.toml` (`-c`, maximum strictness, every
@@ -3378,31 +3548,55 @@ and mutation, and that command's code is tested in process too
   belt package sits in. `measured` appends it after the command's own,
   floor or none, so a repository's `test` names only its own
   arguments and its test files import the belt's typed `fixture`.
-  mutmut's run takes the config alone and the tree at the END of its
-  process's path: pytest's `pythonpath` goes to the head, ahead of
-  `mutants/`, and in the canon would let every mutant live.
+  mutmut's runs take the config alone, through `PYTEST_ADDOPTS`, and
+  nothing on their path (#2706): pytest's `pythonpath` goes to the
+  head, ahead of `mutants/`, and in the canon would let every mutant
+  live.
 - **Mutation.** mutmut mutates a copy of `belt/` (`setup.cfg`'s
   `[mutmut]`), keeps its own map of which tests reach each function
   from one baseline run, and judges each mutant by those alone, so the
   per-file map cosmic-ray needed is gone too. A mutant no test reaches
-  in process (`no tests`) is red by name. `mutants/` is the one tree
-  the suite runs in (#2696, replacing #2199's two): the leg copies the
-  tracked tree into it (`also_copy`), since the package reads the
-  files beside it from where it sits, and writes a `.git` naming the
-  repository's git directory, so the suite, which names its tree by
-  asking git (`tests/support.py` `CANON`), names the copy. A row that
-  starts the belt as a child carries `belt_child` and is left out.
+  in process (`no tests`) is red by name. Since #2706 mutmut is given
+  the suite it is designed for, and reads the repository's own
+  configuration, by its three routes (mutmut 3.10.0, its README).
+  First, its `[mutmut]` section names the unit suite,
+  `pytest_add_cli_args_test_selection = tests/unit/`, whose rows import
+  the package and call it, and `also_copy`, the tracked top-level paths
+  those rows read beside it (`.github/`, `docker/`, `mise/`,
+  `release/`, `security/`); the repository rows
+  under `tests/repo/` are copied and never run. Second,
+  `PYTEST_ADDOPTS`, pytest's own variable, carries the belt's `-c
+  mise/pytest.toml` after a caller's value, since the belt's place
+  differs per machine and no repository's file can name it. Third, its
+  two xdist keys, `pytest_add_cli_args_stats_run` and
+  `pytest_add_cli_args_clean_run` (`-n auto`), with one warning filter:
+  mutmut loads its own xdist plugin after importing it
+  (`mutmut/runners/harness.py`), pytest warns that it cannot rewrite
+  that module's asserts, and `filterwarnings = error` stops the pass.
+  The filter names that message for that module on those two passes
+  only, and goes with the bump to a mutmut that no longer raises it.
+  Probed 2026-12-10 on a scratch repository of this shape (#2706): a
+  unit row killed its mutants in the copy, the repository row was
+  copied and never run, a second run with nothing changed re-ran no
+  mutant, and the two passes with no filter stopped on the warning.
+  Gone with it: the bootstrap that rewrote mutmut's private
+  configuration, the leg's `mutants/.git`, its `-m "not belt_child"`
+  and the computed `also_copy` (#2696, #2199). The `belt_child` marks
+  go with the rows #2706's slices move, and its last slice deletes the
+  marker's registration and `support.source`, the reader of git's
+  index for a source file's text.
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The config's ignores
-  for test and property files are S101, pytest's bare `assert`, and
-  PLC1901, whose `not out` would weaken an exact assertion (#2602).
+  for test and property files are S101, pytest's bare `assert`,
+  PLC1901, whose `not out` would weaken an exact assertion (#2602),
+  and PLR2004, whose constant would hide the expected value (#2706).
   Each fixture is typed `belt.testing.typed_pytest.fixture`, never
   wrapped.
 
 Removed with the flat shape: the belt's own runner
 (`unittest_guarded.py`), the start-up hook (`startup_hook.py`), the
 cosmic-ray leg and its map, and `hermetic.py`'s subprocess fixtures
-(now `tests/support.py` and the conftest's environment, which every
+(now `tests/support/shared.py` and the conftest's environment, which every
 test runs in).
 
 *Reopen:* a test that needs belt Python in a child to observe what it
@@ -3443,7 +3637,7 @@ sidecars (Renovate's mise step writes none); `uv run --project …
 so one helper returning it is the one way).
 
 **Amended 2026-12-09 (#2698): one weekly run, and the gate judges
-what a pull request changed.** mutmut 3.9.0 is designed for one
+what a pull request changed.** mutmut 3.10.0 is designed for one
 `mutmut run` in one directory: `mutants/` remembers what was judged,
 and between runs only the mutants of functions whose source changed,
 or whose tests changed, are run again. The leg was run from nothing,
@@ -3487,7 +3681,7 @@ devDependencies beside its runner plugin, the way its test runner is;
 the leg runs `node_modules/.bin/stryker`.
 
 What the leg does, each measured on 10.1.1 and held by a stub row
-(`tests/test_mutants_typescript.py`; no row runs StrykerJS):
+(`tests/unit/test_mutants_typescript.py`; no row runs StrykerJS):
 
 - **Adoption is a tracked root `stryker.config.json`.** It names the
   paths to mutate, so a repository adopts its service-free code first.
@@ -3737,7 +3931,7 @@ passes (#708, #694): for GENERATED files, a reason per entry,
 (`disable_noqa_except`), which uses the one-line escape as a list, the
 same few words excused at every site.
 **Four SQL files in the canon** — `release/pgrx/upgrade-snapshot.sql`
-and the three `tests/release/testdata/lab_pg--*.sql` — are handed to
+and the three `tests/testdata/release/lab_pg--*.sql` — are handed to
 sqlfluff by `lint:sql` here under the delivered config; it lints two,
 and skips the two pgrx transcripts `.sqlfluffignore` names. The rule
 set's breadth is still exercised first in monumental-archive-db.
@@ -4220,8 +4414,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   adopted — and the line it draws is:
   - **In the gate, deterministically:** every pure decision. The
     predecessor search over a recorded forge listing
-    (`tests/release/test_generate_pgrx_upgrade.py`, including the three tag
-    histories an import can arrive with); the derive-notes input
+    (`tests/unit/release/test_generate_pgrx_upgrade.py`, including the
+    three tag histories an import can arrive with); the derive-notes input
     contract and `belt prepare-release`'s own tree refusals
     (`test_prepare_release.py`); the upgrade-script generator's whole
     statement-classification table and its psql-guard arithmetic
@@ -4404,7 +4598,26 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   `belt plpgsql-coverage collect <conninfo>` before it stops each
   database; the leg then calls `totals` on the reports the teardowns
   wrote. A report written is the leg's answer; the leg searches no
-  file. **Amended 2026-11-28 (#2163): every test database, merged.**
+  file. **Amended 2026-12-10 (#2169): branches merge too, exactly.**
+  plpgsql_check 2.12.0 added `plpgsql_profiler_function_branches_tb`
+  (okbob/plpgsql_check#232, from the org's request #231), one row per
+  branch: `stmtid`, `branch_num`, `branch_kind` and `exec_count`; the
+  org's database image installs 2.12.1. Each report now records every
+  function's branch rows, and `totals` merges them as it merges
+  statements: by signature, it sums `exec_count` by `stmtid` and
+  `branch_num`, and a branch is covered when its sum is above zero.
+  `plpgsql-branches` is taken branches over all branches, exact over
+  any number of databases, so the leg is held to its floor in every
+  run and `not-held` is gone, from the reader and from
+  `coverage_floor.py` alike. Measured on the pinned image: the rows are
+  exactly the branches `plpgsql_coverage_branches` counts (an IF's
+  then, each elsif and its else, implicit or written; a CASE's whens
+  and its else; a loop's body; a block and each exception handler),
+  and a function with no branch has no row. So the one-database figure
+  is a count too, not statement-weighted, and the reader no longer
+  asks for either fraction; the statement figure was already
+  executed over all statements. **Amended 2026-11-28 (#2163): every
+  test database, merged.**
   The first build read one report per run, and each teardown's
   `collect` replaced the last, so a suite with a database per test
   file was measured on whichever teardown ran last, and every function
@@ -4418,7 +4631,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   ran it. A signature whose body differs between databases is refused
   by name. After the merge, a function none of whose statements ran in
   any database is red by name, whatever the total (the owner's ruling
-  of 2026-11-27). Branches do not merge: two probes on the pinned
+  of 2026-11-27). Branches did not merge then (#2169 since merges
+  them): two probes on the pinned
   2.10.16 measured that `plpgsql_profiler_function_statements_tb`
   carries `parent_stmtid` and `block_num` but no `parent_note`, so an
   `IF … ELSE` and an `IF … ELSIF` with its implicit else give
@@ -4426,15 +4640,11 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   needs `exec_count_cond_err`, which no column returns; and that the
   shared profile is keyed by `db_oid`, so it never unions across
   databases, even template clones with identical oid, xmin and ctid.
-  No release through v2.11.1 exposes branch membership. So with one
-  report the branch leg is held as below; with more than one it prints
-  `plpgsql-branches not-held`, names why (#2169, which holds it again
-  once plpgsql_check exposes branch membership) and prints the highest
-  fraction one database read per function as a lower bound;
-  `coverage:check` holds nothing against it, and the derivation
-  carries its own line (#2143) as it stands and keeps it in the
-  `legs:` record. Only `plpgsql-branches` may report `not-held`; any
-  other leg's is refused as a malformed measurement. Rejected:
+  No release through v2.11.1 exposed branch membership. So with one
+  report the branch leg was held as below; with more than one it
+  printed `plpgsql-branches not-held` and the highest fraction one
+  database read per function as a lower bound, and `coverage:check`
+  held nothing against it, until #2169. Rejected:
   that highest fraction as the enforced figure (it undercounts whenever
   two databases took different branches), a branch derivation from
   the statement tree, the shared profile, holding the leg red until
@@ -4501,14 +4711,14 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   error and reds the leg; it is never dropped from the total.
   `plpgsql` is exact: executed statements over all statements, the
   statements being the extension's own denominator, the rows of
-  `plpgsql_profiler_function_statements_tb`. `plpgsql-branches` is
-  **statement-weighted**: the extension returns each function's branch
-  fraction without the branch count behind it, so each fraction is
-  weighted by its function's statement count. A branch-free function
-  (fraction 1 with no `IF`, `CASE` or loop) reads 1 whether or not it
-  ran and is left out of the branch total; one whose only branches are
-  exception handlers, all taken, is read the same way and left out,
-  which never raises the total. The leg's log lists every function's
+  `plpgsql_profiler_function_statements_tb`. `plpgsql-branches` was
+  **statement-weighted** until #2169: the extension returned each
+  function's branch fraction without the branch count behind it, so
+  each fraction was weighted by its function's statement count. A
+  branch-free function (fraction 1 with no `IF`, `CASE` or loop) read
+  1 whether or not it ran and was left out of the branch total; one
+  whose only branches were exception handlers, all taken, was read the
+  same way and left out. The leg's log lists every function's
   figures beside the totals, so the totals can be checked by hand.
   The two legs have no upload format (plpgsql_check numbers lines
   within a function, not a file): the report step names them and never
@@ -4520,7 +4730,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   variables. The python leg reads the same run, so a `test` task whose
   suite sits in a depend now has that depend measured for Python too,
   where it used to run the task's own `run` alone.
-  *Reopen the weighting:* plpgsql_check exposing its branch counts.
+  *Reopen the weighting:* plpgsql_check exposing its branch counts,
+  which 2.12.0 did; #2169 replaced the weighting with the count.
   **The static check (#1605) rides the same report.** In the same
   teardown call and session, the helper asks
   `plpgsql_check_function_tb` about every listed function (a trigger

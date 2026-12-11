@@ -95,7 +95,7 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the rust-crate class" \
             rust >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -105,13 +105,13 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.2
+          version: 2026.12.3
           # No tool cache anywhere downstream of a signature: a poisoned
           # cache would be signed along with everything else.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: jq github:monumental-archive/stele ${{ steps.pins.outputs.install }}
 
       - name: Resolve the exclusion flags
@@ -156,7 +156,7 @@ jobs:
         # a second, unverified run that must rewrite every verified crate
         # byte for byte (#1273), and the set is then cut to what crates.io
         # receives (#1310). belt/release/package_crates.py, which says why.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" package-crates'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" package-crates'
       - name: Compute the subject manifest
         id: hash
         run: |

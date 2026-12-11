@@ -73,7 +73,7 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the wasm-npm class" \
             node >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -83,11 +83,11 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: ${{ steps.pins.outputs.install }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -101,5 +101,5 @@ jobs:
         # reasons are in the helper, where its tests run (#1383).
         env:
           PACKAGE: ${{ inputs.package }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" publish-npm "${PACKAGE}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" publish-npm "${PACKAGE}"'
 ...

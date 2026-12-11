@@ -182,11 +182,11 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: jq github:monumental-archive/stele
 
       # `stele derive facts` (stele#40): the continuous archetype has no
@@ -308,17 +308,17 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the release's advisory triage" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: >-
             jq github:monumental-archive/stele trivy
             aqua:google/osv-scanner aqua:EmbarkStudios/cargo-deny
@@ -341,7 +341,7 @@ jobs:
         # that will not parse cannot be judged. trivy stamps the
         # document name with the reference it was given, so the product
         # id IS the digest a consumer pulls — derived, never composed.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" inventory-digests'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" inventory-digests'
       - name: Derive this publish's VEX and gate on undecided advisories
         id: vex
         # The release path's leg, unchanged in policy and in tool
@@ -513,11 +513,11 @@ jobs:
         # cache in a job that holds the decision's signing identity.
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: jq github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -698,7 +698,7 @@ jobs:
   sign:
     name: Sign image
     needs: assemble
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       image-name: ${{ needs.assemble.outputs.image }}
       image-digest: ${{ needs.assemble.outputs.digest }}

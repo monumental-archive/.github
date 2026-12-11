@@ -11,32 +11,33 @@ the first thing ever to ask for `macos-x64`, after the tag was minted
 
 Usage:
 
-    belt lock-platforms < workflow-paths
+    belt lock-platforms
 
 The config is the first of mise/config.toml, mise.toml and .mise.toml
-present in the working directory, and the lock the mise.lock beside
-it; neither present is a skip, said so (#1911).
+tracked in the working directory, and the lock the mise.lock beside
+it; neither tracked is a skip, said so (#1911).
 
-The workflows, NUL-separated on stdin (`org_tracked`, #1986), are the
-repository's tracked ones; the jobs among them that call the canon's publish.yml are the
-publish stub. The declared
+The workflows are the repository's tracked ones, read in process
+(belt/selections.py); the jobs among them that call the canon's
+publish.yml are the publish stub. The declared
 targets are read, never guessed: the stub's own `binary-targets:` /
 `go-targets:` when it sets them, else the default the canon's
 publish.yml declares for that input, PUBLISH in the package's own tree.
 
 Exit 0 with one summary line on stdout when nothing is missing, or when
 the stub declares no binary class (a skip, said so). Exit 1 with the
-missing entries and the resolve command on stderr. Exit 2 when the
-declaration cannot be read as written — a block scalar, an expression,
-an unknown target — because a target list this cannot read is not one
-it may pass.
+missing entries and the resolve command on stderr. Refused, ending 2,
+when the declaration cannot be read as written — a block scalar, an
+expression, an unknown target — because a target list this cannot read
+is not one it may pass; and so when the config or the lock cannot be.
 """
 
 import argparse
 import pathlib
 import re
+from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, selections
 from belt.decoded import (
     UndecodableError,
     as_object,
@@ -45,8 +46,12 @@ from belt.decoded import (
     load_text,
     load_toml,
 )
-from belt.tracked import has, stdin_paths
+from belt.skipped import skipped
+from belt.tracked import has
 from belt.tree import ROOT
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 NAME = "lint:lock-platforms"
 # The canon's publish workflow, whose inputs declare the default targets.
@@ -91,10 +96,14 @@ Rows = list[tuple[str | None, list[str] | None]]
 
 # Where a mise config may sit, in the order mise's own task looked.
 CONFIGS = ("mise/config.toml", "mise.toml", ".mise.toml")
-
-
-class UnreadableError(ValueError):
-    """A declaration this check cannot read as a plain scalar."""
+# A refusal's status: a target list or a file this cannot read.
+EXIT_UNREADABLE = 2
+# What a target declaration this cannot read is refused with, and its remedy.
+TARGETS = "cannot read the declared release targets"
+DECLARE = (
+    "declare them as one plain line, e.g. binary-targets: a,b — a target",
+    "list this cannot read is not one it may pass",
+)
 
 
 def scalar(raw: str, where: str) -> str:
@@ -104,7 +113,8 @@ def scalar(raw: str, where: str) -> str:
         The bare value.
 
     Raises:
-        UnreadableError: the value is a block, flow or expression form.
+        findings.RefusedError: the value is a block, flow or expression
+            form.
 
     """
     value = COMMENT.sub("", raw).strip()
@@ -112,8 +122,12 @@ def scalar(raw: str, where: str) -> str:
     if quoted:
         value = value[1:-1]
     if not value or value[0] in {">", "|", "[", "{", "&", "*"} or "${{" in value:
-        msg = f"{where}: {raw.strip()!r} is not a plain comma-separated scalar"
-        raise UnreadableError(msg)
+        raise findings.RefusedError(
+            f"{TARGETS} — {where}: {raw.strip()!r} is not a plain"
+            " comma-separated scalar",
+            DECLARE,
+            status=EXIT_UNREADABLE,
+        )
     return value
 
 
@@ -215,7 +229,8 @@ def canon_defaults(path: pathlib.Path) -> dict[str, str]:
         input name -> its default.
 
     Raises:
-        UnreadableError: an input is absent or carries no plain default.
+        findings.RefusedError: an input is absent or carries no plain
+            default.
 
     """
     lines = load_text(path.read_bytes()).splitlines()
@@ -225,8 +240,11 @@ def canon_defaults(path: pathlib.Path) -> dict[str, str]:
     for name in CLASS_INPUT.values():
         spec = under(lines, inputs, name)
         if "default" not in spec:
-            msg = f"{path}: no default declared for input {name}"
-            raise UnreadableError(msg)
+            raise findings.RefusedError(
+                f"{TARGETS} — {path}: no default declared for input {name}",
+                DECLARE,
+                status=EXIT_UNREADABLE,
+            )
         out[name] = scalar(spec["default"][2], f"{path} {name} default")
     return out
 
@@ -240,8 +258,8 @@ def targets_of(
         (platform key, target, source) for every declared target.
 
     Raises:
-        UnreadableError: a declaration is not a plain scalar, or names a
-            target no runner platform is known for.
+        findings.RefusedError: a declaration is not a plain scalar, or
+            names a target no runner platform is known for.
 
     """
     classes = (
@@ -261,8 +279,12 @@ def targets_of(
         for target in filter(None, (t.strip() for t in raw.split(","))):
             key = TARGET_PLATFORM[name].get(target)
             if key is None:
-                msg = f"{wf}: {cls} target {target!r} has no known runner platform"
-                raise UnreadableError(msg)
+                raise findings.RefusedError(
+                    f"{TARGETS} — {wf}: {cls} target {target!r} has no known"
+                    " runner platform",
+                    DECLARE,
+                    status=EXIT_UNREADABLE,
+                )
             out.append((key, target, f"{wf} ({cls}: {origin})"))
     return out
 
@@ -386,34 +408,32 @@ def report(
     findings.finding("", f"{lock} lacks platforms the release builds on:", detail)
 
 
-def read_documents(
-    config: pathlib.Path, lock: pathlib.Path
-) -> tuple[dict[str, Rows], list[tuple[str, str, set[str]]]] | None:
-    """Read the mise config and its lock, or refuse the one that cannot be.
+def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
+    """Read the mise config or its lock, or refuse it by name.
 
     Returns:
-        The configured tools and the lock's entries, or None having said
-        on stderr which file was refused and why.
+        What `read` reads of it.
+
+    Raises:
+        findings.RefusedError: `decoded` refused the file, ending
+            EXIT_UNREADABLE.
 
     """
-    path = config
     try:
-        tools = configured(config)
-        path = lock
-        return tools, lock_entries(lock)
+        return read(path)
     except UndecodableError as err:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"cannot read {path} — {err}",
             ["a file this cannot read is not one it may pass"],
-        )
-        return None
+            status=EXIT_UNREADABLE,
+        ) from err
 
 
-def located(name: str) -> tuple[pathlib.Path, pathlib.Path] | None:
+def located() -> tuple[pathlib.Path, pathlib.Path] | None:
     """Find the tree's mise config and the lock beside it.
 
-    `name` heads the skip line: lint:toolbelt-lock finds the same pair.
+    lint:toolbelt-lock finds the same pair, and skips the same way, under
+    its own task's name.
 
     Returns:
         The config and its lock, or None having said on stdout which is
@@ -425,11 +445,11 @@ def located(name: str) -> tuple[pathlib.Path, pathlib.Path] | None:
     here = pathlib.Path.cwd()
     config = next((c for c in CONFIGS if has(c, root=here)), None)
     if config is None:
-        print(f"{name}: no mise config, skipped")
+        skipped("no mise config")
         return None
     lock = pathlib.Path(config).parent / "mise.lock"
     if not has(str(lock), root=here):
-        print(f"{name}: no {lock}, skipped")
+        skipped(f"no {lock}")
         return None
     return pathlib.Path(config), lock
 
@@ -439,19 +459,19 @@ def covered(
 ) -> int:
     """Hold the lock's configured entries to the declared platforms.
 
+    The config or the lock that cannot be read is refused
+    (`readable`).
+
     Returns:
-        0 when every entry covers them, 1 when one does not, 2 when the
-        config or the lock cannot be read.
+        0 when every entry covers them, 1 when one does not.
 
     """
     # Only what the leg installs: a lock entry for a tool the config no
     # longer names is stale and never installed — edtf v1.3.0's lock
     # carried nine such entries without macos-x64, and the leg named only
     # the two configured ones.
-    documents = read_documents(config, lock)
-    if documents is None:
-        return 2
-    tools, locked = documents
+    tools = readable(config, configured)
+    locked = readable(lock, lock_entries)
     entries = [e for e in locked if e[0] in tools]
     missing: dict[str, list[tuple[str, str]]] = {}
     for tool, version, keys in entries:
@@ -476,30 +496,16 @@ def main(argv: list[str]) -> int:
 
     """
     argparse.ArgumentParser(prog="belt lock-platforms").parse_args(argv)
-    # The listing is read whole first, so the writer is never cut off by
-    # a skip below.
-    workflows = [pathlib.Path(path) for path in stdin_paths()]
-    found = located(NAME)
+    found = located()
     if found is None:
         return 0
     config, lock = found
-    try:
-        platforms, stubs = declared(workflows, canon_defaults(PUBLISH))
-    except UnreadableError as err:
-        findings.finding(
-            "",
-            f"cannot read the declared release targets — {err}",
-            [
-                "declare them as one plain line, e.g. binary-targets: a,b — a target",
-                "list this cannot read is not one it may pass",
-            ],
-        )
-        return 2
+    # The workflows are the tree's too, asked of git there (#2013).
+    listed = selections.selected("workflows", root=pathlib.Path.cwd())
+    workflows = [pathlib.Path(path) for path in listed]
+    platforms, stubs = declared(workflows, canon_defaults(PUBLISH))
     if not stubs:
-        print(f"{NAME}: no publish stub, skipped")
-        return 0
+        return skipped("no publish stub")
     if not platforms:
-        read = ", ".join(sorted(set(stubs)))
-        print(f"{NAME}: {read} declares no binary class, skipped")
-        return 0
+        return skipped(f"{', '.join(sorted(set(stubs)))} declares no binary class")
     return covered(config, lock, platforms)

@@ -16,9 +16,10 @@ designed to write, beside the shard's report of what it ran
              (`python-properties`) is the same report.
     nextest  the JUnit report of a profile: each testcase's `classname`
              (the binary id) and `name`, as `<binary> <test>`.
-    vitest   the belt's plugin (mise/vitest-shards.mjs): each file's
+    vitest   the repository's own reporter, at ORG_SHARD_DURATIONS
+             (belt/shard_runner.py's protocol): each file's
              milliseconds; the TypeScript property runner's
-             (`typescript-properties`) is the same plugin's.
+             (`typescript-properties`) is the same reporter's.
     go test  this module's reader: each package's summary line, `ok`
              or `FAIL`, and its seconds; `(cached)` records nothing.
 
@@ -167,7 +168,7 @@ def nextest_report(source: bytes) -> Times:
 
 
 def vitest_report(source: bytes) -> Times:
-    """Read the belt's vitest plugin's report.
+    """Read the vitest durations report (belt/shard_runner.py's protocol).
 
     Returns:
         Each file's seconds.

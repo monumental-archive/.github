@@ -1,0 +1,134 @@
+"""bestpractices_owner.py's ownership verdict, on inputs nobody wrote down.
+
+The properties of `test_bestpractices_owner.py`'s fixed rows (#1548),
+over generated repository URLs and issuer answers:
+
+- Invariance (V): an entry naming the wearer under any of the folds
+  the comparison ignores (case, surrounding whitespace, one trailing
+  slash, one trailing `.git`) belongs to it; an entry naming another
+  owner or another repository does not.
+- Refusal (R): whatever bytes the issuer answers, `verdict` answers
+  with its own verdict (None or a message) and never raises.
+
+Run by `test:python-properties` under the belt's Hypothesis profile;
+the ordinary suite (`mise run test`) never imports this file.
+"""
+
+import json
+
+import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
+
+from belt import bestpractices_owner as bo
+
+# An owner or repository name as GitHub spells them: no dot at the end,
+# so a generated name never ends in `.git` itself.
+PART = st.from_regex(r"[A-Za-z0-9][A-Za-z0-9_-]{0,12}", fullmatch=True)
+FOLD = st.sampled_from(["", "/", ".git", ".git/"])
+SPACE = st.sampled_from(["", " ", "\t", "\n"])
+
+SCALAR = st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=20)
+
+
+def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
+    """Wrap values in an array or an object.
+
+    Returns:
+        The strategy one level deeper.
+
+    """
+    return st.lists(inner, max_size=4) | st.dictionaries(
+        st.text(max_size=10), inner, max_size=4
+    )
+
+
+JSON = st.recursive(SCALAR, nested, max_leaves=12)
+
+
+def dumped(value: object) -> bytes:
+    """Serialise a value as JSON.
+
+    Returns:
+        The document.
+
+    """
+    return json.dumps(value).encode()
+
+
+def url(owner: str, repo: str) -> str:
+    """Spell a repository's https URL.
+
+    Returns:
+        The URL.
+
+    """
+    return f"https://github.com/{owner}/{repo}"
+
+
+def draw_spelling(draw: st.DrawFn) -> tuple[str, str]:
+    """Draw a wearer and the wearer under the folds the comparison ignores.
+
+    Returns:
+        The wearer's URL, and the same URL case-flipped, padded with
+        whitespace and given one trailing slash or `.git`.
+
+    """
+    wearer = url(draw(PART), draw(PART))
+    flips = draw(st.lists(st.booleans(), min_size=len(wearer), max_size=len(wearer)))
+    flipped = "".join(
+        c.swapcase() if flip else c for c, flip in zip(wearer, flips, strict=True)
+    )
+    return wearer, draw(SPACE) + flipped + draw(FOLD) + draw(SPACE)
+
+
+def draw_stranger(draw: st.DrawFn) -> tuple[str, str]:
+    """Draw a wearer and a URL naming another owner or repository.
+
+    Returns:
+        The wearer's URL and the other URL, with a trailing fold.
+
+    """
+    owner, repo, other = draw(PART), draw(PART), draw(PART)
+    if draw(st.booleans()):
+        if other.lower() == owner.lower():
+            other += "x"
+        named = url(other, repo)
+    else:
+        if other.lower() == repo.lower():
+            other += "x"
+        named = url(owner, other)
+    return url(owner, repo), named + draw(FOLD)
+
+
+spelling = st.composite(draw_spelling)
+stranger = st.composite(draw_stranger)
+
+
+# The verdict follows the repository, not its spelling.
+@given(spelling())
+@example(("https://github.com/Owner/repo", " https://GITHUB.com/owner/REPO.git/\n"))
+def test_a_fold_of_the_wearer_belongs(drawn: tuple[str, str]) -> None:
+    """Case, whitespace, one slash and one `.git` change nothing."""
+    wearer, named = drawn
+    assert bo.finding(bo.Entry.of({"id": 1, "repo_url": named}), wearer) is None
+
+
+@given(stranger())
+def test_another_repository_does_not(drawn: tuple[str, str]) -> None:
+    """A different owner or name, however spelt, is a finding."""
+    wearer, named = drawn
+    found = bo.finding(bo.Entry.of({"id": 7, "repo_url": named}), wearer)
+    if found is None:
+        pytest.fail("another repository's URL was not a finding")
+    assert "project 7" in found
+
+
+# Any answer from the issuer is judged, never a traceback.
+@given(st.one_of(JSON.map(dumped), st.binary(max_size=80)), PART)
+@example(b'{"repo_url": 5}', "x")
+@example(b"[]", "x")
+def test_verdict_answers_any_answer(answer: bytes, repo: str) -> None:
+    """None, or its own non-empty message."""
+    said = bo.verdict(answer, url("o", repo))
+    assert said is None or said.strip()

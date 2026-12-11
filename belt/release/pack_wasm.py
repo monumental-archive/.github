@@ -36,10 +36,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-class RefusedError(Exception):
-    """The pack is refused; the message says why."""
-
-
 def npm(cwd: Path, *args: str) -> str:
     """Run npm in a directory; npm exiting non-zero raises, having said why.
 
@@ -99,24 +95,25 @@ def check(manifest: Manifest, version: str, caller: str) -> None:
     """Refuse a package that names another repository or another version.
 
     Raises:
-        RefusedError: the repository or the version is not the release's.
+        findings.RefusedError: the repository or the version is not the release's.
 
     """
     repo_url = manifest.repository
     want = f"https://github.com/{caller}"
     norm = repo_url.removeprefix("git+").removesuffix(".git")
     if norm != want:
-        msg = (
+        raise findings.RefusedError(
             f"package.json repository is '{repo_url}', npm provenance requires"
             f" '{want}' — set repository = \"{want}\" in the crate's Cargo.toml"
             " (canon: [workspace.package] repository with repository.workspace ="
-            " true)"
+            " true)",
+            annotate=True,
         )
-        raise RefusedError(msg)
     said = manifest.version
     if said != version:
-        msg = f"package.json says {said}, tag says {version}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"package.json says {said}, tag says {version}", annotate=True
+        )
 
 
 def read_manifest(path: Path) -> Manifest:
@@ -129,17 +126,17 @@ def read_manifest(path: Path) -> Manifest:
         Its name, version and repository, rendered as `jq -r` prints them.
 
     Raises:
-        RefusedError: it is not JSON, or not a JSON object.
+        findings.RefusedError: it is not JSON, or not a JSON object.
 
     """
     try:
         doc = decoded.load_json(path.read_bytes())
     except decoded.UndecodableError as err:
-        msg = f"{path} is not JSON: {err}"
-        raise RefusedError(msg) from err
+        raise findings.RefusedError(
+            f"{path} is not JSON: {err}", annotate=True
+        ) from err
     if not decoded.is_object(doc):
-        msg = f"{path} is not a JSON object"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"{path} is not a JSON object", annotate=True)
     return Manifest(
         name=raw(doc.get("name")),
         version=raw(doc.get("version")),
@@ -154,7 +151,7 @@ def pack(env: Mapping[str, str]) -> list[str]:
         The lines for $GITHUB_OUTPUT.
 
     Raises:
-        RefusedError: package.json is not a JSON object, a check failed,
+        findings.RefusedError: package.json is not a JSON object, a check failed,
             or npm packed nothing.
 
     """
@@ -167,8 +164,7 @@ def pack(env: Mapping[str, str]) -> list[str]:
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball
     if not packed.is_file() or packed.stat().st_size == 0:
-        msg = "npm pack produced nothing"
-        raise RefusedError(msg)
+        raise findings.RefusedError("npm pack produced nothing", annotate=True)
     line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {tarball}"
     print(line)
     # registry-subjects: one tarball, one leg, the same digest the signer
@@ -195,9 +191,6 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     try:
         outputs = pack(os.environ)
-    except RefusedError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
     except subprocess.CalledProcessError as e:
         return e.returncode
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:

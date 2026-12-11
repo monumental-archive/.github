@@ -1,0 +1,324 @@
+"""Table tests for lint:citation, belt/citation_check.py (#1911, #2706).
+
+Each row plants a tracked tree, stands in it, and calls the command's
+`main` in this process, ended as the launcher ends it, asserting the
+exit status and every line of the message: with no CITATION.cff, a
+tracked workflow requesting DOI minting (red, each named) or none (a
+named skip, a request only in a comment included); a CITATION.cff with
+no REUSE.toml; one that agrees with its render or drifts from it; a
+render refused; and a workflow that is not UTF-8. The workflows read
+are the tracked ones the command selects itself, as the task once
+handed them (#2706). The sources here are a small REUSE.toml of the
+row's own, rendered by belt/citation.py; the canon's own render is
+tests/repo/test_citation_check.py's.
+
+GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
+"""
+
+import subprocess
+import tempfile
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import citation, citation_check, findings, launcher
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from tests.support import shared as support
+
+# The task that runs the helper, whose name its findings carry (#1934).
+TASK = "lint:citation"
+MINT = "jobs:\n  r:\n    with:\n      mint-doi: true\n"
+SKIPPED = "lint:citation: no CITATION.cff and no mint-doi request, skipped\n"
+REUSE = (
+    "version = 1\n"
+    'SPDX-PackageSupplier = "A Maintainer <a@example.invalid>"\n'
+    'SPDX-PackageDownloadLocation = "https://github.com/monumental-archive/demo"\n'
+    '[[annotations]]\npath = "**"\nSPDX-License-Identifier = "0BSD"\n'
+)
+NO_SOURCE = (
+    "lint:citation: CITATION.cff exists but REUSE.toml (its source of truth) does not\n"
+)
+DRIFT = (
+    "lint:citation: CITATION.cff drifted from its sources — edit"
+    " REUSE.toml (or the human fields) and run fix:citation\n"
+)
+
+
+@pytest.fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+class Tree:
+    """A planted repository the row stands in."""
+
+    def __init__(
+        self, root: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Make `root` a repository, and stand in it: the command asks git."""
+        self.root = root
+        self.env = env(root / ".home")
+        self.git("init", "-q")
+        monkeypatch.chdir(root)
+
+    def git(self, *args: str) -> None:
+        """Run git in the tree."""
+        subprocess.run(["git", *args], cwd=self.root, env=self.env, check=True)
+
+    def plant(self, files: dict[str, str | bytes], *, tracked: bool = True) -> None:
+        """Write the files, and track them unless told not."""
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(text, bytes):
+                path.write_bytes(text)
+            else:
+                path.write_text(text)
+        if tracked:
+            self.git("add", "--", *files)
+
+    def rendered(self) -> str:
+        """Plant the sources and track the citation they render.
+
+        Returns:
+            The render's text.
+
+        """
+        self.plant({"REUSE.toml": REUSE})
+        text = citation.derive().text
+        self.plant({"CITATION.cff": text})
+        return text
+
+
+@pytest.fixture
+def tree(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> Tree:
+    """Give each row its own repository.
+
+    Returns:
+        The row's tree.
+
+    """
+    return Tree(tmp_path, env, monkeypatch)
+
+
+def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    """Run the command as the launcher ends it.
+
+    Returns:
+        Its status, stdout and stderr.
+
+    """
+    status = launcher.ended(lambda: citation_check.main([]))
+    out, err = capfd.readouterr()
+    return status, out, err
+
+
+# With no CITATION.cff: the tracked workflows are read (#2706).
+def test_an_untracked_minting_workflow_is_skipped_by_name(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No workflow tracked, a minting one untracked: skipped (fails before)."""
+    tree.plant({".github/workflows/loose.yml": MINT}, tracked=False)
+    assert run(capfd) == (0, SKIPPED, "")
+
+
+@pytest.mark.parametrize("name", ["workflow-templates/a.yml", ".github/a.yml", "a.yml"])
+def test_a_minting_file_that_is_no_workflow_is_skipped(
+    name: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Only `.github/workflows/*.y*ml` is a workflow (fails before)."""
+    tree.plant({name: MINT})
+    assert run(capfd) == (0, SKIPPED, "")
+
+
+@pytest.mark.parametrize(
+    "text", ["on: push\n", "# mint-doi: true\n", "x: 1 # mint-doi: true\n"]
+)
+def test_no_minting_request_is_skipped(
+    text: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No request, or one only in a comment: skipped by name."""
+    tree.plant({".github/workflows/wf.yml": text})
+    assert run(capfd) == (0, SKIPPED, "")
+
+
+def test_minting_without_a_citation_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each workflow requesting a DOI named, in order, then the remedy."""
+    tree.plant({
+        ".github/workflows/a.yml": MINT,
+        ".github/workflows/b.yml": "on: push\n",
+        ".github/workflows/c.yaml": "mint-doi:\ttrue",
+    })
+    assert run(capfd) == (
+        1,
+        "",
+        (
+            "lint:citation: mint-doi: true with no CITATION.cff — a citable repo"
+            " carries its citation (#316 finding 6):\n"
+            "  .github/workflows/a.yml\n"
+            "  .github/workflows/c.yaml\n"
+            "  run fix:citation (REUSE.toml is the source), commit the render\n"
+        ),
+    )
+
+
+def test_a_request_after_a_comment_line_is_named(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each line is judged alone, so a comment above hides nothing."""
+    tree.plant({".github/workflows/a.yml": "# release\n" + MINT})
+    status, out, err = run(capfd)
+    assert (status, out) == (1, "")
+    assert err.splitlines()[1] == "  .github/workflows/a.yml"
+
+
+def test_not_utf8_is_an_error(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+    """A workflow that is not UTF-8 is refused by name, exit 2."""
+    tree.plant({".github/workflows/bad.yml": b"on: \xff\n"})
+    assert run(capfd) == (
+        2,
+        "",
+        f"{TASK}: .github/workflows/bad.yml: not UTF-8: byte 4 cannot be decoded\n",
+    )
+
+
+def test_a_workflow_that_cannot_be_opened_is_an_error(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tracked workflow gone from disk is refused by name, exit 2."""
+    gone = ".github/workflows/gone.yml"
+    tree.plant({gone: MINT})
+    (tree.root / gone).unlink()
+    assert run(capfd) == (
+        2,
+        "",
+        f"{TASK}: {gone}: [Errno 2] No such file or directory: '{gone}'\n",
+    )
+
+
+def test_the_read_error_is_refused_with_its_file_as_subject(tree: Tree) -> None:
+    """The loader's words, the workflow its subject, exit 2 (fails before)."""
+    tree.plant({".github/workflows/bad.yml": b"\xff"})
+    with pytest.raises(findings.RefusedError) as refused:
+        citation_check.uncited([".github/workflows/bad.yml"])
+    assert (
+        refused.value.subject,
+        str(refused.value),
+        refused.value.status,
+    ) == (".github/workflows/bad.yml", "not UTF-8: byte 0 cannot be decoded", 2)
+
+
+# With a CITATION.cff: its sources, and its render.
+def test_an_untracked_citation_is_no_citation(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """CITATION.cff on disk and not in git: the tree has none (#2013)."""
+    tree.plant({"CITATION.cff": "x\n"}, tracked=False)
+    tree.plant({".github/workflows/wf.yml": "on: push\n"})
+    assert run(capfd) == (0, SKIPPED, "")
+
+
+@pytest.mark.parametrize(
+    "untracked", [{}, {"REUSE.toml": REUSE}], ids=["none", "untracked"]
+)
+def test_no_reuse_is_red(
+    untracked: dict[str, str | bytes], tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A citation with no source, or one git does not track: red, by name."""
+    tree.plant({"CITATION.cff": "x\n"})
+    tree.plant(untracked, tracked=False)
+    assert run(capfd) == (1, "", NO_SOURCE)
+
+
+def test_agreeing_citation_is_ok(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+    """A citation that is its sources' render: ok."""
+    tree.rendered()
+    assert run(capfd) == (0, "lint:citation: CITATION.cff agrees with REUSE.toml\n", "")
+
+
+def test_drift_is_red_with_its_diff(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The diff on stdout, the finding on stderr, no render left behind."""
+    scratch = tmp_path_factory.mktemp("scratch")
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    text = tree.rendered()
+    tree.plant({"CITATION.cff": text.replace("license: 0BSD", "license: MIT")})
+    status, out, err = run(capfd)
+    diff = out.splitlines()
+    assert (status, err) == (1, DRIFT)
+    assert diff[0].split("\t")[0] == "--- CITATION.cff"
+    assert "-license: MIT" in diff
+    assert "+license: 0BSD" in diff
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_failed_render_is_its_own_refusal(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The render refuses: its message, its status, no verdict, no diff."""
+    tree.plant({"REUSE.toml": "x = 1\n", "CITATION.cff": "x\n"})
+    assert run(capfd) == (
+        1,
+        "",
+        (
+            "lint:citation: REUSE.toml declares no licence expression — fill"
+            " it first (lint:licence)\n"
+        ),
+    )
+
+
+def test_a_reuse_that_does_not_parse_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """REUSE.toml that is not TOML: the reader's refusal, red."""
+    tree.plant({"REUSE.toml": "[[annotations]\n", "CITATION.cff": "x\n"})
+    status, out, err = run(capfd)
+    assert (status, out) == (1, "")
+    assert err.startswith("lint:citation: REUSE.toml does not parse: "), err
+
+
+def test_the_absence_of_a_source_is_a_refusal(tree: Tree) -> None:
+    """Its words, no subject, status 1 (fails before)."""
+    tree.plant({"CITATION.cff": "x\n"})
+    with pytest.raises(findings.RefusedError) as refused:
+        citation_check.main([])
+    assert (refused.value.subject, str(refused.value), refused.value.status) == (
+        "",
+        NO_SOURCE.removeprefix("lint:citation: ").removesuffix("\n"),
+        1,
+    )
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command reads its own workflows: a file named is argparse's error."""
+    with pytest.raises(SystemExit) as ended:
+        citation_check.main(["a.yml"])
+    assert ended.value.code == 2
+    assert capfd.readouterr().err.splitlines()[-1] == (
+        "belt citation-check: error: unrecognized arguments: a.yml"
+    )
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its description."""
+    with pytest.raises(SystemExit) as ended:
+        citation_check.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith(
+        "usage: belt citation-check [-h] Check the tree's citation against its sources "
+    ), said

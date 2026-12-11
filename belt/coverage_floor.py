@@ -25,12 +25,13 @@ the gate stayed green. A file still in that shape (a bare floor line)
 is refused by name, with the command that rewrites it; it is never
 read as "every leg at that floor".
 
-Two entry points, one definition:
+Two directions, one definition, each called in its caller's process:
 
-  read   `coverage:check` asks for the floors to enforce. The file's own
-         record is checked first: a floor that disagrees with the
-         derivation it claims is refused as DRIFT, never repaired, on the
-         reasoning that a floor found wrong is evidence the machinery was
+  load   `coverage:check` (`load`, `hold`), the Monday audits (`audited`) and
+         `test:pgrx` read the floors to enforce. The file's own record
+         is checked first: a floor that disagrees with the derivation it
+         claims is refused as DRIFT, never repaired, on the reasoning
+         that a floor found wrong is evidence the machinery was
          bypassed.
   derive the release path (`belt derive-coverage-floor`) and its
          write-mode sibling `coverage:adopt` hand over a fresh
@@ -44,7 +45,7 @@ Rust branch coverage, measured on a nightly, and `go-branches` (#1546),
 gobco's Go condition coverage. Their lines are the same shape as every
 other leg's, under the same band and the same law. They are not in the
 `legs:` record the gate demands, because `coverage:check` never
-measures them: the Monday audit reads them (`read --leg <leg>`);
+measures them: the Monday audit holds them (`audited`);
 `coverage:adopt` writes them; the release path, which measures neither,
 carries them through unchanged.
 
@@ -55,16 +56,6 @@ nightly search (#1897) compares two measurements of one commit and
 proposes what a corpus lacks; the floor holds no fuzz figure. A
 `fuzz-*` line, record or `dropped:`/`legs:` entry still in a file is
 refused by name, with the lines to delete.
-
-A leg can report that this run cannot measure it exactly:
-`<leg> not-held` in place of its percentage, where an owner's ruling
-allows that leg to (NOT_HELD_LEGS; today only `plpgsql-branches` over
-more than one test database, which plpgsql_check cannot merge: #2163,
-#2169). Any other leg's `not-held` is refused as a malformed line.
-`hold` holds nothing against an allowed one and counts it as reported,
-so a recorded leg is not red for being unmeasurable; `derive` keeps it in the
-`legs:` record and cuts no floor from it, so its floor is left as it
-stands, never lowered by a figure that was never taken.
 
 Opt-in is unchanged: a repository with no `.coverage-floor` owes nothing
 and skips clean in both directions. The belt offers the mechanism; the
@@ -77,9 +68,13 @@ import json
 import re
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings
+from belt.skipped import skipped
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 NAME = "coverage-floor"
 DEFAULT_PATH = Path(".coverage-floor")
@@ -144,14 +139,6 @@ SHARED_LEFT = (
 )
 
 LEG_FIELDS = 2
-# A leg this run reports and cannot measure exactly (#2163).
-NOT_HELD = "not-held"
-# The legs allowed to report it, each by an owner's ruling: today one,
-# `plpgsql-branches` over more than one test database, which
-# plpgsql_check cannot merge (#2163; held again by #2169). Any other
-# leg's `not-held` is refused like a malformed measurement, so no
-# measurement line can opt a leg out of its floor.
-NOT_HELD_LEGS = frozenset({"plpgsql-branches"})
 
 
 def apart(leg: str) -> bool:
@@ -174,7 +161,6 @@ def apart(leg: str) -> bool:
 # is the gate job's, which never measures it, and red by name.
 GATE_JOB = "gate"
 PGRX_LEG = re.compile(r"pgrx-pg([1-9][0-9]*)")
-PGRX_JOB = re.compile(r"pgrx:([1-9][0-9]*)")
 # A Postgres major as the plan spells one: digits, no leading zero.
 MAJOR = re.compile(r"[1-9][0-9]*")
 
@@ -220,7 +206,7 @@ NEEDS = {
     "python": (
         "the python leg needs tracked *.py and a `test` task whose test "
         'command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured'
+        ' "${ORG_CANON_DIR:?}" measured'
     ),
     "typescript": (
         "the typescript leg needs a root package.json whose lockfile pins "
@@ -229,7 +215,7 @@ NEEDS = {
     "plpgsql": (
         "the plpgsql leg needs a test command run through "
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}/belt" measured and its teardown to call '
+        ' "${ORG_CANON_DIR:?}" measured and its teardown to call '
         "belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set"
     ),
 }
@@ -679,36 +665,12 @@ def legs(text: str) -> tuple[list[tuple[str, Decimal]], list[str]]:
         if not line:
             continue
         parts = line.split()
-        if len(parts) == LEG_FIELDS and parts[1] == NOT_HELD:
-            if parts[0] not in NOT_HELD_LEGS:
-                problems.append(
-                    f"measurement {line!r} is not `<leg> <percent>`: only"
-                    f" {', '.join(sorted(NOT_HELD_LEGS))} may report"
-                    f" `{NOT_HELD}` (#2163)"
-                )
-            continue
         figure = percent(parts[1]) if len(parts) == LEG_FIELDS else None
         if figure is None:
             problems.append(f"measurement {line!r} is not `<leg> <percent>`")
             continue
         measured.append((parts[0], figure))
     return measured, problems
-
-
-def unheld(text: str) -> list[str]:
-    """Name the legs a measurement reported as not held (#2163).
-
-    Returns:
-        Each leg printed `<leg> not-held`, in order.
-
-    """
-    return [
-        parts[0]
-        for parts in (raw.split() for raw in text.splitlines())
-        if len(parts) == LEG_FIELDS
-        and parts[1] == NOT_HELD
-        and parts[0] in NOT_HELD_LEGS
-    ]
 
 
 def render(
@@ -791,27 +753,38 @@ def floor_of(path: Path, leg: str) -> Decimal | None:
     return held.floor if held else None
 
 
-def read(path: Path, leg: str | None = None) -> int:
-    """Print the floors `coverage:check` (or, for a leg, the audit) enforces.
+def audited(leg: str, measure: Callable[[], list[str]]) -> int:
+    """Hold a leg read off the gate to its floor: the Monday audit's one form.
+
+    `audit:coverage-branches` (#1359) and `audit:coverage-go-branches`
+    (#1546) are this, each with its leg and its measurement, behind the
+    command's own guard on its language's manifest. A floor with no line
+    for the leg skips before anything is measured; a floor that does
+    not hold to its law refuses through `load`.
 
     Returns:
-        0 with a `<leg> <floor>` line per gate leg on stdout (or, for a
-        leg asked for, its floor), 0 with an empty stdout when the
-        repository has adopted no floor (or no line for the leg asked
-        for). A file that does not hold to the derived-state law refuses
-        through `load`.
+        0 when the leg holds its floor, or the audit does not apply.
+
+    Raises:
+        findings.RefusedError: the measurement printed no figure for the
+            leg, or one below its floor.
 
     """
-    if leg is not None:
-        floor = floor_of(path, leg)
-        if floor is not None:
-            print(floor)
-        return 0
-    record = load(path)
-    if record is None:
-        return 0
-    for name in record.legs:
-        print(f"{name} {record.floors[name].floor}")
+    floor = floor_of(DEFAULT_PATH, leg)
+    if floor is None:
+        return skipped(f"no {leg} line in {DEFAULT_PATH}")
+    words = [word for line in measure() for word in line.split()]
+    figure = number(words[1]) if len(words) > 1 and words[0] == leg else None
+    if figure is None:
+        raise findings.RefusedError(
+            f"the measurement printed no {leg} figure — a check that reads"
+            " nothing must not pass"
+        )
+    if figure < floor:
+        raise findings.RefusedError(
+            f"{words[1]}% is below its derived floor {floor}%", subject=leg
+        )
+    print(f"{findings.task_name()}: {leg} holds its floor {floor} ({words[1]}%)")
     return 0
 
 
@@ -860,15 +833,14 @@ def rederived(held: Held) -> Held:
 
 
 def carried(
-    record: Record, measured: dict[str, Decimal], unheld: list[str]
+    record: Record, measured: dict[str, Decimal]
 ) -> tuple[dict[str, Held], list[str]]:
     """Choose what each leg's line is written from.
 
     A fresh figure that raises (or keeps) the leg's floor is written; one
     within the band keeps the record the leg states, its measurement or
     its reset, so the line never falls; a SEPARATE leg this run did not
-    measure, and a leg it reported as not held (#2163), is carried as it
-    stands, and a dropped leg leaves the file.
+    measure is carried as it stands, and a dropped leg leaves the file.
 
     Returns:
         Leg name to its floor, the gate's legs in the order measured, and
@@ -892,10 +864,6 @@ def carried(
                 f"{leg} {old.floor} held (measured {new.measured}, "
                 f"within the {BAND}-point band)",
             )
-    for leg in unheld:
-        if leg in record.floors and leg not in measured:
-            floors[leg] = rederived(record.floors[leg])
-            said.append(f"{leg} {floors[leg].floor} carried (not held this run)")
     for leg in SEPARATE:
         if leg in record.floors and leg not in measured:
             floors[leg] = rederived(record.floors[leg])
@@ -909,7 +877,6 @@ def write(
     provenance: str,
     *,
     adopt: bool,
-    unheld: list[str] | None = None,
 ) -> int:
     """Re-derive every leg's floor from a fresh measurement.
 
@@ -918,9 +885,7 @@ def write(
     refuses the derivation unless a `dropped:` line names it; a SEPARATE
     leg the file already holds and this run did not measure is carried
     through as it stands, so a release measuring on stable keeps the
-    nightly's figure. `unheld` names the legs this run reported as not
-    held (#2163): each counts as reported, and its line is carried as it
-    stands, never re-derived or dropped.
+    nightly's figure.
 
     Returns:
         0 when the file was written or the repository owes nothing, and 1
@@ -962,11 +927,11 @@ def write(
         return 0
 
     rising = ratchet(record, measured, path)
-    kept_legs = record_holds(record, [*measured, *(unheld or [])], path)
+    kept_legs = record_holds(record, list(measured), path)
     if not rising or not kept_legs:
         return 1
 
-    floors, said = carried(record, measured, unheld or [])
+    floors, said = carried(record, measured)
     # The provenance is the derivation that last wrote a leg's record
     # from its own measurement; one that held every leg within the band
     # keeps the file's.
@@ -1029,9 +994,7 @@ def derive(path: Path, source: str, provenance: str, *, adopt: bool) -> int:
             "nothing must not write a floor",
         )
         return 1
-    # Reported but not measured exactly: its line is carried as it
-    # stands and the record keeps demanding it (#2163).
-    return write(path, dict(every), provenance, adopt=adopt, unheld=unheld(source))
+    return write(path, dict(every), provenance, adopt=adopt)
 
 
 def gate_legs(path: Path) -> tuple[str, ...]:
@@ -1047,18 +1010,6 @@ def gate_legs(path: Path) -> tuple[str, ...]:
     return record.legs if record else ()
 
 
-def recorded_legs(path: Path) -> int:
-    """Print the gate-measured legs the record names, one per line.
-
-    Returns:
-        0, with nothing printed when there is no floor.
-
-    """
-    for leg in gate_legs(path):
-        print(leg)
-    return 0
-
-
 def owner(leg: str) -> str:
     """Name the one job that measures a leg (#1875).
 
@@ -1068,22 +1019,6 @@ def owner(leg: str) -> str:
     """
     pgrx = PGRX_LEG.fullmatch(leg)
     return f"pgrx:{pgrx.group(1)}" if pgrx else GATE_JOB
-
-
-def job_of(text: str) -> str:
-    """Read a job as `hold --job` names it: `gate` or `pgrx:NN`.
-
-    Returns:
-        The job.
-
-    Raises:
-        argparse.ArgumentTypeError: any other spelling.
-
-    """
-    if text == GATE_JOB or PGRX_JOB.fullmatch(text):
-        return text
-    msg = f"{text!r} is not a job: `{GATE_JOB}` or `pgrx:<major>`"
-    raise argparse.ArgumentTypeError(msg)
 
 
 def unaccounted(record: Record, legs: list[str]) -> list[str]:
@@ -1167,20 +1102,6 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
             red.append(f"{leg}: {pct}% is below its derived floor {held.floor}%")
             continue
         print(f"{label}: {leg} leg holds its floor {held.floor} ({pct}%)")
-    for leg in unheld(source):
-        # Reported, so not missing; not measured exactly, so not held,
-        # and its floor is left as it stands (#2163).
-        stands = record.floors.get(leg)
-        print(
-            f"{label}: {leg} leg not held: this run cannot measure it exactly"
-            " (the measurement says why); "
-            + (
-                "it has no floor of its own yet"
-                if stands is None
-                else f"its floor {stands.floor} stands"
-            ),
-        )
-        names.append(leg)
     owned = [leg for leg in recorded(record) if owner(leg) in jobs and leg not in names]
     red += unaccounted(record, owned)
     if red:
@@ -1206,11 +1127,11 @@ def planned_majors(text: str) -> list[str]:
     majors: list[str] = []
     for item in value:
         if not isinstance(item, str):
-            msg = f"{json.dumps(item)} is not a string"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(f"{json.dumps(item)} is not a string")
         if not MAJOR.fullmatch(item):
-            msg = f"{json.dumps(item)} is not a canonical major"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(
+                f"{json.dumps(item)} is not a canonical major"
+            )
         majors.append(item)
     return majors
 
@@ -1223,58 +1144,70 @@ def planned(path: Path, majors_json: str) -> int:
     made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880).
     Run by the `plan` job, before any leg starts, so a recorded leg no
     job will measure is red once, by name, rather than judged by no one.
-    Majors that do not decode and a floor file refused are each said
-    before red.
+    Majors that do not decode and a floor file refused are each said,
+    in that order, as one group (#2706).
 
     Returns:
-        0 when every recorded leg has a planned owner (and when there is
-        no floor or no record), else 1; 1 for majors that do not decode.
+        0 when every recorded leg has a planned owner, and when there is
+        no floor.
+
+    Raises:
+        ExceptionGroup: of findings.RefusedError, one per refusal: the
+            majors that do not decode, the floor refused, or each
+            recorded leg no planned job owns.
 
     """
+    # Both are read, whichever refuses, so the one group says each.
+    refused: list[findings.RefusedError] = []
+    majors: list[str] = []
+    record: Record | None = None
     try:
-        majors: list[str] | None = planned_majors(majors_json)
+        majors = planned_majors(majors_json)
     except decoded.UndecodableError as exc:
-        findings.finding(
-            "",
-            f"the planned majors '{majors_json}' are not a JSON array "
-            f"of canonical major strings: {exc}",
+        refused.append(
+            findings.RefusedError(
+                f"the planned majors '{majors_json}' are not a JSON array "
+                f"of canonical major strings: {exc}"
+            )
         )
-        majors = None
-    record = load(path)
-    if majors is None:
-        return 1
+    try:
+        record = load(path)
+    except findings.RefusedError as unread:
+        refused.append(unread)
+    if refused:
+        raise ExceptionGroup("the plan refused", refused)
     if record is None:
         return 0
     jobs = {GATE_JOB} | {f"pgrx:{major}" for major in majors}
     listed = ",".join(majors) or "none"
     orphaned = [
-        leg
-        for leg in record.legs
-        if owner(leg) not in jobs and leg not in record.dropped
-    ]
-    for leg in orphaned:
-        findings.finding(
-            "",
+        findings.RefusedError(
             f"the floor records {leg}, measured by the {owner(leg)} "
             f"job, and this run plans none (planned majors: {listed})",
             [needs(leg).removeprefix("  ")],
         )
-    return 1 if orphaned else 0
+        for leg in record.legs
+        if owner(leg) not in jobs and leg not in record.dropped
+    ]
+    if orphaned:
+        raise ExceptionGroup("the plan owns no job for a recorded leg", orphaned)
+    return 0
 
 
 class Args(argparse.Namespace):
-    """One subcommand's arguments, each typed as parsed."""
+    """The subcommand's arguments, each typed as parsed."""
 
     path: Path
     command: str
-    leg: str | None
-    label: str
-    job: list[str]
     majors_json: str
 
 
 def main(argv: list[str]) -> int:
-    """Run one subcommand over the repository's floor file.
+    """Run the subcommand over the repository's floor file.
+
+    The floor's other readers (`coverage:check`, the Monday audits,
+    `test:pgrx`, the release) call this module in their own process;
+    only the gate's `plan` step starts it (#2706).
 
     Returns:
         A process exit status.
@@ -1285,28 +1218,6 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--path", type=Path, default=DEFAULT_PATH)
     sub = parser.add_subparsers(dest="command", required=True)
-    reader = sub.add_parser(
-        "read", help="print each gate leg's floor to enforce, refusing drift"
-    )
-    reader.add_argument(
-        "--leg",
-        choices=SEPARATE,
-        help="print the floor of a leg read off the gate (empty when it has none)",
-    )
-    sub.add_parser("legs", help="print the legs the floor's record names")
-    holder = sub.add_parser(
-        "hold",
-        help="hold `<leg> <percent>` lines on stdin to the floor and its record",
-    )
-    holder.add_argument("--label", required=True)
-    holder.add_argument(
-        "--job",
-        type=job_of,
-        action="append",
-        required=True,
-        help="a job the caller is (`gate` or `pgrx:<major>`): the recorded "
-        "legs it owns are the ones it must report",
-    )
     plan = sub.add_parser(
         "planned",
         help="hold the floor's recorded legs to the jobs this run plans",
@@ -1320,11 +1231,4 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    if args.command == "read":
-        return read(args.path, args.leg)
-    if args.command == "legs":
-        return recorded_legs(args.path)
-    if args.command == "hold":
-        hold(args.path, args.label, typed_std.stdin_text(), frozenset(args.job))
-        return 0
     return planned(args.path, args.majors_json)

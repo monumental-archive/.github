@@ -9,13 +9,11 @@ files and never listed:
 - every directory holding a tracked `.py` or `.pyi` that is not inside
   a package is a root;
 - a package (a directory with a tracked `__init__.py`) contributes the
-  parent of its topmost package directory;
-- the tree the belt package sits in is added last, so `belt` resolves
-  for the modules it delivers (`belt.testing.typed_hypothesis`), unless
-  it is one of those roots already.
+  parent of its topmost package directory.
 
-The repository's top directory is mypy's base already and is not
-repeated, nor is the belt's tree when it is that directory. Two
+No root is the belt's: a repository's Python imports none of it
+(#2706). The repository's top directory is mypy's base already and is
+not repeated. Two
 tracked files that would be one module under these roots are named
 as a clash, which belt python-types refuses: mypy would stop on them
 ("Duplicate module"), and an import of that name would reach whichever
@@ -23,7 +21,6 @@ root came first. A `.pyi` beside its own `.py` is that module's stub,
 not a second module.
 """
 
-import os
 from pathlib import PurePosixPath
 
 
@@ -54,12 +51,12 @@ def module_of(path: PurePosixPath, root: PurePosixPath) -> str:
     return ".".join(parts)
 
 
-def roots(files: list[str], belt: str) -> tuple[list[str], list[str]]:
+def roots(files: list[str]) -> tuple[list[str], list[str]]:
     """Derive the roots and any clashes.
 
     Returns:
-        The roots in first-seen order with the belt last, and one line
-        per module name two files would share.
+        The roots in first-seen order, and one line per module name two
+        files would share.
 
     """
     tracked = frozenset(files)
@@ -79,9 +76,4 @@ def roots(files: list[str], belt: str) -> tuple[list[str], list[str]]:
         for module, stems in sorted(owners.items())
         if len(stems) > 1
     ]
-    # The belt's tree is mypy's base already in the canon, whose top is
-    # the working directory, or one of the roots.
-    known = {os.path.realpath(r) for r in [".", *found]}
-    if os.path.realpath(belt) not in known:
-        found.append(belt)
     return found, clashes

@@ -135,7 +135,7 @@ jobs:
           UNTRUSTED_TARGETS: ${{ inputs.targets }}
         # One derivation, its runner table and its tests (#1385).
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" matrix targets go-binary -- \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix targets go-binary -- \
             "${UNTRUSTED_TARGETS}" >> "${GITHUB_OUTPUT}"
   build:
     name: Build and smoke ${{ matrix.target }}
@@ -179,7 +179,7 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the go-binary class" \
             go >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -188,12 +188,12 @@ jobs:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path, the installer
           # included).
-          version: 2026.12.2
+          version: 2026.12.3
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Assert the toolchain and the leg
@@ -238,7 +238,7 @@ jobs:
         # action lists it in the clone's info/exclude, so go never sees
         # it as a change (#1944). belt/release/build_go_commands.py.
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" build-go-commands
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" build-go-commands
       - name: Refuse a binary whose stamp is not the released commit
         # Go embeds the module list and the VCS facts in every binary —
         # the artifact-carries-its-inventory property this class rests on
@@ -247,7 +247,7 @@ jobs:
         # action keeps its own link out of what git calls the tree
         # (#1944). belt/release/check_go_stamps.py (#1371).
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" check-go-stamps
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" check-go-stamps
       - name: Smoke the binaries
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
         env:
@@ -315,11 +315,11 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -316,7 +316,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333).
           install_args: jq github:monumental-archive/stele
@@ -402,11 +402,11 @@ jobs:
         # whose output every image build consumes.
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: jq github:monumental-archive/stele
 
       # `stele derive facts` (stele#40): the whole fact set from a NAMED
@@ -423,7 +423,7 @@ jobs:
           VERSION: ${{ needs.guard.outputs.version }}
           IMAGE_TITLE: ${{ inputs.image-title }}
           IMAGE_DESCRIPTION: ${{ inputs.image-description }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-release facts'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-release facts'
   # The release SBOM, class-shaped: binary-derived for go-binary (read
   # out of the shipped bytes by stele, docs in stele's binary-sbom.md),
   # lock-derived where a Cargo.lock or go.mod is tracked, GitHub's
@@ -494,7 +494,7 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "the release's advisory triage" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -502,11 +502,11 @@ jobs:
         # ships with the release.
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: >-
             jq github:monumental-archive/stele aqua:google/osv-scanner
             aqua:EmbarkStudios/cargo-deny
@@ -525,7 +525,7 @@ jobs:
         # basename, and a flat extraction would silently overwrite one
         # leg with another. One reader, belt/release/unpack_go_legs.py.
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" unpack-go-legs >> "${GITHUB_ENV}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" unpack-go-legs >> "${GITHUB_ENV}"
       - name: Fetch the inventory plans the build legs emitted
         if: >-
           ${{ contains(inputs.classes, 'rust-crate') ||
@@ -618,7 +618,7 @@ jobs:
           SBOM_BASENAME: ${{ inputs.sbom-basename }}
         # The ecosystems, the document id and the release view's product
         # are the policies' (stele#397, #1372); the helper has the rest.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-release vex'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-release vex'
       - name: Triage the tagged lock against the advisory feed
         # Dependency L2's own wording — triage all known vulnerabilities
         # BEFORE release — enforced against the release rather than the
@@ -642,7 +642,8 @@ jobs:
         # no warn path — the belt task guards its own applicability (no
         # go.mod skips clean; go.mod without go or govulncheck is a loud
         # failure, never a vacuous green). Network-bound (vuln.go.dev),
-        # fine on the release path, never in the ci gate.
+        # fine on the release path; in the ci gate only on a release
+        # commit in the merge queue, where it runs first (#2727).
         run: mise run audit:go-vulns
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -787,7 +788,7 @@ jobs:
     name: Sign image
     needs: assemble-oci
     if: ${{ !cancelled() && needs.assemble-oci.result == 'success' && contains(inputs.classes, 'oci-image') && !inputs.dry-run }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       image-name: ${{ needs.assemble-oci.outputs.image }}
       image-digest: ${{ needs.assemble-oci.outputs.digest }}
@@ -858,7 +859,7 @@ jobs:
     name: Sign
     needs: verify
     if: ${{ !cancelled() && needs.verify.result == 'success' && contains(inputs.classes, 'rust-crate') }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       subjects: ${{ needs.verify.outputs.subjects }}
       bundle-artifact: attestations-crates.intoto.jsonl
@@ -953,7 +954,7 @@ jobs:
     # The Sigstore entry is append-only — an irreversible step, so it
     # sits downstream of the bit-for-bit proof (#118).
     if: ${{ !cancelled() && needs.commit-point.result == 'success' && contains(inputs.classes, 'rust-binary') }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       subjects: ${{ needs.build-binary.outputs.subjects }}
       bundle-artifact: attestations-binaries.intoto.jsonl
@@ -1006,7 +1007,7 @@ jobs:
     # The Sigstore entry is append-only — an irreversible step, so it
     # sits downstream of the bit-for-bit proof (#118).
     if: ${{ !cancelled() && needs.commit-point.result == 'success' && contains(inputs.classes, 'go-binary') }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       subjects: ${{ needs.build-go.outputs.subjects }}
       bundle-artifact: attestations-go-binaries.intoto.jsonl
@@ -1052,7 +1053,7 @@ jobs:
       - build-source
       - commit-point
     if: ${{ !cancelled() && needs.commit-point.result == 'success' && contains(inputs.classes, 'source-archive') }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       subjects: ${{ needs.build-source.outputs.subjects }}
       bundle-artifact: attestations-source.intoto.jsonl
@@ -1135,7 +1136,7 @@ jobs:
     name: Sign wasm package
     needs: verify-wasm
     if: ${{ !cancelled() && needs.verify-wasm.result == 'success' && contains(inputs.classes, 'wasm-npm') }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       subjects: ${{ needs.verify-wasm.outputs.subjects }}
       bundle-artifact: attestations-npm.intoto.jsonl
@@ -1207,7 +1208,7 @@ jobs:
       - build-extension
       - commit-point
     if: ${{ !cancelled() && needs.commit-point.result == 'success' && contains(inputs.classes, 'pgrx-extension') }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       subjects: ${{ needs.build-extension.outputs.subjects }}
       bundle-artifact: attestations-extensions.intoto.jsonl
@@ -1310,7 +1311,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.build-extension-images.outputs.images) }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       image-name: ${{ matrix.image }}
       image-digest: ${{ matrix.digest }}
@@ -1396,11 +1397,11 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: github:monumental-archive/stele
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ contains(inputs.classes, 'oci-image') && !inputs.dry-run }}
@@ -1555,11 +1556,11 @@ jobs:
         # cache in a job that holds the decision's signing identity.
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2068,5 +2069,5 @@ jobs:
             npm=${{ needs.publish-wasm.result }}
             ghcr.io (extension images)=${{ needs.tag-extension-images.result }}
             ghcr.io (image)=${{ needs.tag-image.result }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" record-draft'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" record-draft'
 ...

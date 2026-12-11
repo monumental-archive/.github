@@ -1,0 +1,46 @@
+"""Every scheduled workflow ends with a `report` job (#1887).
+
+The set is computed from the files, never listed: every workflow in
+.github/workflows/ with a `schedule:` trigger, and every reusable
+workflow that a scheduled workflow calls, from .github/workflows/
+(`./.github/workflows/<file>`) or from a stub in workflow-templates/
+(`<owner>/.github/.github/workflows/<file>@<sha>`). A scheduled
+workflow whose every job is such a call is a stub: the job lives in
+the workflow it calls. One with a job of its own carries the job
+itself, so a stub that also has one (self-records.yml) holds both, and
+a self-contained template (scorecard.yml) carries it as the canon's own
+copy does.
+
+Each one's last job is `report`, its `needs:` names every other job,
+it runs `if: ${{ always() }}` and holds the two grants. Each scheduled
+stub grants the same two at its calling job: in a reusable workflow
+the caller's grant is the ceiling. A planted workflow with no `report`
+job, and one whose `needs:` misses a job, are each red by message.
+These rows read the canon's own tree; the planted rows, and the set
+and the checks they share, are tests/unit/test_report_job.py's.
+"""
+
+from __future__ import annotations
+
+from tests.repo import support as repo_support
+from tests.support.report_job import TEMPLATES, population, problems
+
+CANON = repo_support.CANON
+
+
+# The canon's own tree.
+def test_every_scheduled_workflow_reports() -> None:
+    """Every workflow the set computes ends with `report`; every stub grants."""
+    assert problems(CANON) == []
+
+
+def test_the_set_is_not_empty() -> None:
+    """The computation reaches direct workflows and the stubs' callees."""
+    targets, stubs = population(CANON)
+    names = {p.name for p in targets}
+    assert "slsa.yml" in names
+    assert "repo-records.yml" in names
+    assert "self-records.yml" in names
+    assert "self-deep-tests.yml" not in names
+    assert (CANON / TEMPLATES / "records.yml", "records") in stubs
+    assert CANON / TEMPLATES / "scorecard.yml" in targets

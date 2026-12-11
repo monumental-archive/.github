@@ -151,10 +151,6 @@ from typing import NamedTuple
 from belt import cargo_workspace, decoded, findings, workflow_command
 
 
-class RefusedError(Exception):
-    """A refusal; the message is the finding."""
-
-
 class Package(NamedTuple):
     """A workspace member, and the bin targets it ships."""
 
@@ -201,7 +197,7 @@ def packages() -> list[Package]:
         Each package, as cargo lists them.
 
     Raises:
-        RefusedError: the metadata is not the shape cargo prints, by
+        findings.RefusedError: the metadata is not the shape cargo prints, by
             the reader's reason (#1676).
 
     """
@@ -214,8 +210,7 @@ def packages() -> list[Package]:
             )
         ]
     except decoded.UndecodableError as err:
-        msg = f"cargo metadata: {err}"
-        raise RefusedError(msg) from err
+        raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
 
 
 def scope(
@@ -243,19 +238,21 @@ def stage(covered: list[Package], target: str, stage_dir: Path) -> int:
         How many were staged.
 
     Raises:
-        RefusedError: nothing to ship, or a binary was not produced.
+        findings.RefusedError: nothing to ship, or a binary was not produced.
 
     """
     names = sorted({b for p in covered for b in p.bins})
     if not names:
-        msg = "no bin targets in scope — nothing to ship"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            "no bin targets in scope — nothing to ship", annotate=True
+        )
     stage_dir.mkdir(parents=True, exist_ok=True)
     for b in names:
         src = Path("target") / target / "release" / b
         if not os.access(src, os.X_OK):
-            msg = f"expected binary {src} was not produced"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"expected binary {src} was not produced", annotate=True
+            )
         shutil.copyfile(src, stage_dir / b)
         (stage_dir / b).chmod(0o755)
     return len(names)
@@ -269,7 +266,7 @@ def inventory(environ: dict[str, str]) -> Inventory | None:
         empty, as on the repro legs, which prove bytes.
 
     Raises:
-        RefusedError: a class with no document prefix.
+        findings.RefusedError: a class with no document prefix.
 
     """
     klass = environ.get("PLAN_CLASS")
@@ -277,8 +274,10 @@ def inventory(environ: dict[str, str]) -> Inventory | None:
         return None
     prefix = environ.get("PLAN_DOC_PREFIX")
     if not prefix:
-        msg = "PLAN_CLASS is set but PLAN_DOC_PREFIX is not — a plan names a document"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            "PLAN_CLASS is set but PLAN_DOC_PREFIX is not — a plan names a document",
+            annotate=True,
+        )
     return Inventory(klass, prefix, environ.get("PLAN_ARTIFACT_SUFFIX"))
 
 
@@ -311,17 +310,15 @@ def compile_and_stage(environ: dict[str, str]) -> None:
     """Install the target, build it reproducibly, stage it and plan it.
 
     Raises:
-        RefusedError: an input is missing, or the build shipped nothing.
+        findings.RefusedError: an input is missing, or the build shipped nothing.
 
     """
     target = environ.get("TARGET")
     if not target:
-        msg = "TARGET is unset"
-        raise RefusedError(msg)
+        raise findings.RefusedError("TARGET is unset", annotate=True)
     stage_dir = environ.get("STAGE_DIR")
     if not stage_dir:
-        msg = "STAGE_DIR is unset"
-        raise RefusedError(msg)
+        raise findings.RefusedError("STAGE_DIR is unset", annotate=True)
     asked = inventory(environ)
     flags, covered = scope(
         packages(), environ.get("PACKAGE"), environ.get("EXCLUDE", "")
@@ -395,7 +392,4 @@ def main(argv: list[str]) -> int:
         compile_and_stage(dict(os.environ))
     except subprocess.CalledProcessError as failed:
         return failed.returncode
-    except RefusedError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
     return 0

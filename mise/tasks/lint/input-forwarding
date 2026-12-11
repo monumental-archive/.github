@@ -1,5 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# The walk, its skips and its messages: belt/input_forwarding.py.
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" input-forwarding ${files[@]+"${files[@]}"}
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" input-forwarding

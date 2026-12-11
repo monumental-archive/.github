@@ -12,7 +12,7 @@
 #   floor  a leg that must also be recorded in the tracked
 #          .coverage-floor, read through coverage_floor.py's parser
 #
-# The rows are derived, not remembered: tests/test_audit_legs.py reads
+# The rows are derived, not remembered: tests/repo/test_audit_legs.py reads
 # each job's `mise run audit:*` tasks and the belt scripts they run, and
 # fails when a row's `when` misses a pathspec a task's guard tests, when
 # a job whose task is guarded carries no `if:`, or when a row conditions
@@ -45,6 +45,11 @@ when = ["mise.lock", "*/mise.lock"]
 
 [repo-dependencies.lock-idempotent]
 when = ["mise.lock", "*/mise.lock"]
+
+[repo-dependencies.propose-lock]
+# Runs no task, so no `when`: it proposes the locks the lock-idempotent
+# job handed over (#2728), and its `if:` waits only on that job having
+# run.
 
 [repo-deep-tests.fuzz]
 # audit:fuzz on fuzz/, audit:go-fuzz on a go.mod: one job runs both.
@@ -83,7 +88,8 @@ when = ["Cargo.lock", "*/Cargo.lock"]
 when = ["Cargo.toml", "*/Cargo.toml"]
 
 [repo-records.links]
-# audit:links has no skip exit: it runs everywhere.
+# audit:links skips on a tree tracking no markdown.
+when = ["*.md", "*.markdown"]
 
 [repo-records.bestpractices]
 when = [".bestpractices.json"]

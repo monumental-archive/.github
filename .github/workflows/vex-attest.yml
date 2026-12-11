@@ -111,11 +111,11 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       # What changed, and the push/recover mode, are facts about the CI
@@ -154,7 +154,7 @@ jobs:
           # The decisions to sign, as stele's arguments (belt vex-decisions,
           # #1660, #2191); the stele call stays here, where the
           # population-read law reads it (#1602).
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" vex-decisions --before "${BEFORE}" --store "${REPO}" "${RUNNER_TEMP}/argv"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" vex-decisions --before "${BEFORE}" --store "${REPO}" "${RUNNER_TEMP}/argv"
           args=()
           while IFS= read -r -d '' arg; do args+=("${arg}"); done < "${RUNNER_TEMP}/argv"
           ((${#args[@]})) || exit 0
@@ -180,7 +180,7 @@ jobs:
       # rest — base-attest.yml's rule, for the same reason.
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@37239757e3025df8de98fe34447fcbe61ac32e4c # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@5405f68b14c657cb7d8a0da50b5b2b3d176fbe63 # main
     with:
       subjects: ${{ matrix.subjects }}
       predicate-type: https://openvex.dev/ns/v0.2.0

@@ -34,10 +34,6 @@ if TYPE_CHECKING:
 from belt import findings, workflow_command
 
 
-class RefusedError(Exception):
-    """The archive is refused; the message says why."""
-
-
 def git(*args: str) -> bytes:
     """Run git in the checkout; a failing git ends the step with its status.
 
@@ -68,7 +64,7 @@ def build(env: Mapping[str, str]) -> str:
         The notice line for the step's log.
 
     Raises:
-        RefusedError: the builds differ, or the archive is too short.
+        findings.RefusedError: the builds differ, or the archive is too short.
 
     """
     version = env["VERSION"]
@@ -81,14 +77,16 @@ def build(env: Mapping[str, str]) -> str:
     with TemporaryDirectory() as tmp:
         b = archive(base, version, Path(tmp) / f"{base}.check.tar.gz")
     if a != b:
-        msg = f"source archive is not deterministic ({a} vs {b})"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"source archive is not deterministic ({a} vs {b})", annotate=True
+        )
     with tarfile.open(shipped) as tar:
         count = len(tar.getmembers())
     tracked = len(git("ls-files").splitlines())
     if 2 * count <= tracked:
-        msg = f"archive lists {count} entries for {tracked} tracked files"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"archive lists {count} entries for {tracked} tracked files", annotate=True
+        )
     return f"{base}.tar.gz: {count} entries, digest {a}"
 
 
@@ -104,9 +102,6 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     try:
         workflow_command.notice(build(os.environ))
-    except RefusedError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
     except subprocess.CalledProcessError as e:
         return e.returncode
     return 0

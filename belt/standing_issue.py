@@ -123,7 +123,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, launcher, typed_std
 
 EXIT_ERROR = 2
 LABEL = "red-check"
@@ -155,11 +155,6 @@ TASK_PREFIX = re.compile(r"^\[([^\]\s]+)\] ")
 # A script a failing step's name runs: a record written outside mise
 # carries its file name as its task (#1890 item 1).
 SCRIPT = re.compile(r"([^\s/\"';&|()]+\.(?:py|sh))(?=$|[\s\"';&|)])")
-# A belt command a failing step's name runs (#2177): the launcher names
-# the finding writer's task after the command.
-LAUNCHED = re.compile(
-    r"(?:^|[\s/\"'])belt[\"']?\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?=$|[\s\"';&|)])"
-)
 # One final ` (…)` of a listed job name: a matrix leg's values (#1966).
 LEG = re.compile(r" \([^()]*\)$")
 # The last line of a body written from findings: each one's hash.
@@ -169,8 +164,12 @@ RECORD_KEYS = frozenset({"v", "task", "subject", "message", "detail"})
 RECORD_VERSION = 1
 
 
-class StandingIssueError(Exception):
-    """A read or write that could not complete; nothing more is filed."""
+class StandingIssueError(findings.RefusedError):
+    """A read or write that could not complete; nothing more is filed.
+
+    A kind of refusal (#2706): `read_tail` tells it apart, a log it
+    could not read named in the body, and `main` ends on it.
+    """
 
 
 @dataclass(frozen=True)
@@ -279,8 +278,7 @@ def gh(*args: str) -> bytes:
     if proc.returncode != 0:
         verb = " ".join(args[:2])
         detail = proc.stderr.decode().strip() or "no output"
-        msg = f"gh {verb} failed (exit {proc.returncode}): {detail}"
-        raise StandingIssueError(msg)
+        raise StandingIssueError(f"gh {verb} failed (exit {proc.returncode}): {detail}")
     return proc.stdout
 
 
@@ -315,8 +313,9 @@ def every_open(repo: str) -> list[Issue]:
             )
         ]
     except decoded.UndecodableError as err:
-        msg = f"gh issue list answered something that is not a list of issues: {err}"
-        raise StandingIssueError(msg) from err
+        raise StandingIssueError(
+            f"gh issue list answered something that is not a list of issues: {err}"
+        ) from err
 
 
 def labelled(item: object, at: int) -> Issue:
@@ -370,9 +369,10 @@ def one(found: list[Issue], title: str) -> Issue | None:
     """
     if len(found) > 1:
         numbers = ", ".join(f"#{i.number}" for i in found)
-        msg = f"{len(found)} open issues are titled exactly {title!r} ({numbers})"
-        msg += ": close all but one"
-        raise StandingIssueError(msg)
+        raise StandingIssueError(
+            f"{len(found)} open issues are titled exactly {title!r} ({numbers}):"
+            " close all but one"
+        )
     return found[0] if found else None
 
 
@@ -412,8 +412,9 @@ def jobs(repo: str, run_id: str) -> list[Job]:
                 )
             )
     except decoded.UndecodableError as err:
-        msg = f"the run's job list is not a list of jobs: {err}"
-        raise StandingIssueError(msg) from err
+        raise StandingIssueError(
+            f"the run's job list is not a list of jobs: {err}"
+        ) from err
     return found
 
 
@@ -524,8 +525,8 @@ def step_tasks(step: str, output: list[str]) -> frozenset[str]:
         runs, and each task named in a `[<task>] ` prefix of its output.
 
     """
-    named: set[str] = set()
-    for pattern in (RUN_TASK, SCRIPT, LAUNCHED):
+    named = set(launcher.launched(step))
+    for pattern in (RUN_TASK, SCRIPT):
         named.update(typed_std.required(match, 1) for match in pattern.finditer(step))
     for line in output:
         prefixed = TASK_PREFIX.match(line)
@@ -560,8 +561,7 @@ def job_log(repo: str, job_id: int) -> str:
     api = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
     path = f"repos/{repo}/actions/jobs/{job_id}/logs"
     if not token:
-        msg = f"GET {path}: GH_TOKEN is not set"
-        raise StandingIssueError(msg)
+        raise StandingIssueError(f"GET {path}: GH_TOKEN is not set")
     try:
         request = typed_std.request(
             f"{api}/{path}",
@@ -579,11 +579,9 @@ def job_log(repo: str, job_id: int) -> str:
             return answer.read().decode(errors="replace")
     except urllib.error.HTTPError as err:
         err.close()
-        msg = f"GET {path} answered HTTP {err.code}"
-        raise StandingIssueError(msg) from err
+        raise StandingIssueError(f"GET {path} answered HTTP {err.code}") from err
     except (OSError, typed_std.NotAResponseError) as err:
-        msg = f"GET {path} failed: {err}"
-        raise StandingIssueError(msg) from err
+        raise StandingIssueError(f"GET {path} failed: {err}") from err
 
 
 def read_tail(repo: str, job: Job) -> Entry:
@@ -613,12 +611,10 @@ def record(line: bytes) -> Finding:
     item = decoded.as_object(decoded.load_json(line), "the record")
     if set(item) != RECORD_KEYS:
         keys, wanted = ", ".join(sorted(item)), ", ".join(sorted(RECORD_KEYS))
-        msg = f"the record's keys are {keys}, not {wanted}"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"the record's keys are {keys}, not {wanted}")
     version = decoded.as_int(item["v"], "v")
     if version != RECORD_VERSION:
-        msg = f"v is {version}, not {RECORD_VERSION}"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"v is {version}, not {RECORD_VERSION}")
     detail = decoded.as_array(item["detail"], "detail")
     return Finding(
         decoded.as_str(item["task"], "task"),
@@ -1269,8 +1265,11 @@ def main(argv: list[str]) -> int:
     """Report one scheduled run in an issue per red job.
 
     Returns:
-        0 when kept or nothing was to change, EXIT_ERROR when a read or
-        write failed.
+        0 when kept or nothing was to change.
+
+    Raises:
+        findings.RefusedError: GITHUB_REPOSITORY is not set, or a read
+            or write failed and nothing was filed, ending EXIT_ERROR.
 
     """
     parser = argparse.ArgumentParser(
@@ -1287,8 +1286,7 @@ def main(argv: list[str]) -> int:
     )
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
-        findings.finding("", "GITHUB_REPOSITORY is not set")
-        return EXIT_ERROR
+        raise findings.RefusedError("GITHUB_REPOSITORY is not set", status=EXIT_ERROR)
     server = os.environ.get("GITHUB_SERVER_URL") or "https://github.com"
     run_url = f"{server}/{repo}/actions/runs/{args.run_id}"
     try:
@@ -1299,7 +1297,8 @@ def main(argv: list[str]) -> int:
             return 0
         done = report(repo, args, run_url)
     except StandingIssueError as err:
-        findings.finding("", f"{err}; nothing was filed")
-        return EXIT_ERROR
+        raise findings.RefusedError(
+            f"{err}; nothing was filed", status=EXIT_ERROR
+        ) from err
     print(f"red-check: {done}")
     return 0

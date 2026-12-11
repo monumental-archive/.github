@@ -52,7 +52,7 @@
 # No inputs, by design — zero caller-controlled expansion.
 # One secret: the gate's atlas-token, exported as ATLAS_TOKEN on every
 # step that runs the suite, as ci.yml's gate step does (#1927;
-# tests/test_audit_legs.py holds the three to each other).
+# tests/repo/test_audit_legs.py holds the three to each other).
 ---
 name: repo-mutants
 
@@ -112,13 +112,13 @@ jobs:
       # 1..n, in its job's and its artifact's names alike (#2199).
       - name: Plan each language's shards
         id: shards
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
 
       # mutmut's own section, read from the tracked file (#2177): a
       # setup.cfg tracked for anything else adopts nothing.
       - name: Python adopts with mutmut's own configuration, tracked at the root
         id: python
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutants-python adopted >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-python adopted >> "${GITHUB_OUTPUT}"'
 
       - name: Rust adopts with a tracked .cargo/mutants.toml
         id: rust
@@ -186,7 +186,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The belt pins cargo-mutants `lazy`, so the bare install above —
@@ -251,7 +251,7 @@ jobs:
       - name: State the totals across shards
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutation-totals "${SUMMARIES}" rust'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" rust'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -295,7 +295,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The belt pins gomu `lazy`, so the bare install above — and every
@@ -359,7 +359,7 @@ jobs:
       - name: State the totals across shards
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutation-totals "${SUMMARIES}" go'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" go'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -408,14 +408,14 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The name ci.yml's gate restores by: the pytest environment's key,
       # then the commit (belt/mutants_python.py `state`).
       - name: Name the state
         id: state
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutants-python state >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-python state >> "${GITHUB_OUTPUT}"'
 
       - name: Mutate the package from nothing, and name every unexplained survivor
         env:
@@ -482,7 +482,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The caller's own dependencies, StrykerJS among them, from its own
@@ -552,7 +552,7 @@ jobs:
       - name: State the totals across shards
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutation-totals "${SUMMARIES}" typescript'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" typescript'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

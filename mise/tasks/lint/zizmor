@@ -1,12 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# The files the other action lints read, from the one selection (#1448):
-# every action definition wherever it lives, not only .github/actions/.
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections actions
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:zizmor: no workflows or actions, skipped"
-  exit 0
-}
-printf '%s\0' "${files[@]}" | xargs -0 zizmor --offline --persona=auditor
-# Every `# zizmor: ignore[...]` must still suppress a finding (#2370).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" zizmor-ignores "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" zizmor-ignores

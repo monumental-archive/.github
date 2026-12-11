@@ -1,0 +1,901 @@
+"""lint:python-types runs mypy on the belt's terms (#1604, #2706).
+
+Each `typed` row plants a git tree and a belt directory (the canon's
+`mise/` and `belt/`, linked), names it the command's `MISE`, then calls
+`belt python-types` in this process from the tree. The STUB rows put a
+`mypy` on PATH that records its arguments and prints and exits as the
+row says: they hold the command's wiring, which mypy cannot see. The
+REAL rows run the belt's pinned mypy over planted files, for what the
+delivered config makes mypy refuse; they run where that mypy is
+installed and skip where the gate disables it: a tree with no tracked
+`.py` or `.pyi`, by its gate-tools row.
+
+The last rows run the real mypy and ruff, under the delivered
+`mise/mypy.ini` and `mise/ruff.toml`, on a test file as its libraries
+write it: one that takes `pytest.fixture`, Hypothesis's `given` and
+`functools.cache` from their own libraries is clean, and a package
+module beside it holding a loose `json.loads` is still refused, the
+test package's override reaching no belt code; a test file asserting
+`== 4` is clean, and one with an autouse fixture is refused by that
+rule's name. The command's own rows, the seams and the roots are
+tests/unit/test_python_types.py's.
+"""
+
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
+
+import pytest
+
+from belt import findings, launcher, pytest_env, python_types
+from tests.repo import support as repo_support
+from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+# The task that runs the command, whose name its findings carry (#1934).
+TASK = "lint:python-types"
+
+
+@pytest.fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+BELT = repo_support.MISE
+LABEL = TASK
+# What the seam guard says of every type-ignore comment, coded or bare.
+IGNORED = "`# type: ignore` hides a finding; type the code instead"
+
+# The line the stub ends each run's arguments with, so a row reads how
+# many times mypy was asked and with what.
+RUN_END = "--end-of-run--"
+
+STUB = """\
+#!/usr/bin/env bash
+if [[ ${1:-} == --version ]]; then
+  [[ -z ${STUB_NO_VERSION:-} ]] || exit 1
+  echo "${STUB_VERSION_LINE:-mypy ${STUB_VERSION} (compiled: yes)}"
+  exit "${STUB_VERSION_RC:-0}"
+fi
+{
+  printf '%s\\n' "$@"
+  echo "${RUN_END}"
+} >> "${STUB_LOG}"
+out=${STUB_OUT:-}
+[[ -z ${out} ]] || printf '%s\\n' "${out//@CFG@/$2}"
+exit "${STUB_RC:-0}"
+"""
+
+
+# The belt's mypy pin, read as the command reads it.
+PIN = python_types.pinned(BELT)
+
+
+def real_mypy() -> bool:
+    """Say whether this machine has the belt's pinned mypy.
+
+    Returns:
+        True when the mypy on PATH names the pin.
+
+    """
+    if support.optional_tool("mypy") is None:
+        return False
+    done = subprocess.run(["mypy", "--version"], capture_output=True, text=True)
+    return done.stdout.split()[1:2] == [PIN]
+
+
+# Each looked up once, at import, as the skip decorators they replace did.
+MYPY = real_mypy()
+# What a refused stand-in environment prints.
+REFUSED = "the pytest environment cannot be built from its lock:"
+
+
+@dataclass(frozen=True)
+class Run:
+    """What one run of the command left: status, output, each mypy run's args."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+    runs: list[list[str]]
+
+
+class Running(TypedDict, total=False):
+    """What a row plants around its files, each with its default."""
+
+    missing: tuple[str, ...]
+    stub: dict[str, str] | None
+    refused: bool
+    bare: bool
+
+
+class Typed(Protocol):
+    """The `typed` fixture: run the command over planted files."""
+
+    def __call__(self, files: dict[str, str], **options: Unpack[Running]) -> Run:
+        """Plant the files and run the command."""
+        ...
+
+
+@dataclass(frozen=True)
+class Planted:
+    """A planted tree, the belt a run reads, and what its environment adds."""
+
+    tree: Path
+    belt: Path
+    log: Path
+    overrides: dict[str, str]
+
+
+def plant(
+    root: Path,
+    files: dict[str, str],
+    *,
+    belt: Path,
+    env: support.Env,
+    **options: Unpack[Running],
+) -> Planted:
+    """Plant a tracked tree under `root`, for a run that reads `belt`.
+
+    `files` are written and tracked. With `bare`, PATH is one empty
+    directory. With `stub`, a stub mypy leads PATH and `stub` is its
+    environment; without, PATH is the suite's.
+
+    Returns:
+        The tree, the belt, the stub's log, and the overrides a run's
+        environment takes.
+
+    """
+    tree = root / "repo"
+    tree.mkdir()
+    for name, text in files.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text)
+    overrides = {"ORG_PYTHON": sys.executable}
+    environ = env(**overrides)
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=tree, env=environ, check=True)
+    log = root / "stub.log"
+    if options.get("bare"):
+        overrides["PATH"] = support.git_only(root / "bin")
+    stub = options.get("stub")
+    if stub is not None:
+        bindir = root / "bin"
+        bindir.mkdir()
+        (bindir / "mypy").write_text(STUB)
+        (bindir / "mypy").chmod(0o755)
+        overrides["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
+        overrides |= {
+            "STUB_LOG": str(log),
+            "STUB_VERSION": PIN,
+            "RUN_END": RUN_END,
+            **stub,
+        }
+    return Planted(tree, belt, log, overrides)
+
+
+def ran(planted: Planted, returncode: int, stdout: str, stderr: str) -> Run:
+    """Read what a run left, the belt's path written `<belt>`.
+
+    Returns:
+        The status, both streams and each mypy run's arguments.
+
+    """
+    belt_dir = str(planted.belt)
+    logged = planted.log.read_text() if planted.log.exists() else ""
+    runs: list[list[str]] = [[]]
+    for line in logged.replace(belt_dir, "<belt>").splitlines():
+        if line == RUN_END:
+            runs.append([])
+        else:
+            runs[-1].append(line)
+    return Run(
+        returncode=returncode,
+        stdout=stdout.replace(belt_dir, "<belt>"),
+        stderr=stderr.replace(belt_dir, "<belt>"),
+        runs=runs[:-1],
+    )
+
+
+@pytest.fixture
+def typed(
+    belt: repo_support.Belt,
+    env: support.Env,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Typed:
+    """Give a row the command, called in process from a planted tree.
+
+    The belt the command reads is a planted one, the whole belt less
+    the files `missing` names. The pytest environment is the suite's
+    own interpreter, which runs in it; with `refused`, it is refused,
+    its words printed.
+
+    Returns:
+        The runner: `typed(files, stub={...})`.
+
+    """
+
+    def call(files: dict[str, str], **options: Unpack[Running]) -> Run:
+        def python(_label: str) -> str:
+            if options.get("refused"):
+                raise findings.RefusedError(REFUSED)
+            return sys.executable
+
+        monkeypatch.setattr(pytest_env, "python", python)
+        belt_dir = belt(tmp_path / "belt")
+        for name in options.get("missing", ()):
+            (belt_dir / name).unlink()
+        monkeypatch.setattr(python_types, "MISE", belt_dir)
+        planted = plant(tmp_path, files, belt=belt_dir, env=env, **options)
+        for name, value in planted.overrides.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.chdir(planted.tree)
+        status = launcher.ended(lambda: python_types.main([]))
+        out, err = capfd.readouterr()
+        return ran(planted, status, out, err)
+
+    return call
+
+
+CLEAN = {"a.py": "X: int = 1\n"}
+
+
+# The command's own decisions, with a stub mypy.
+def test_a_vendored_file_is_not_checked(typed: Typed) -> None:
+    """A file under `vendor/` is not the repository's: not asked of mypy."""
+    done = typed({**CLEAN, "vendor/lib.py": "X = f(\n"}, stub={})
+    assert done.returncode == 0, done.stderr
+    [args] = done.runs
+    assert args[4:] == ["a.py"]
+
+
+def test_a_stub_file_is_checked(typed: Typed) -> None:
+    """A tracked `.pyi` is Python too."""
+    done = typed({"a.pyi": "X: int\n"}, stub={})
+    assert done.returncode == 0, done.stderr
+    [args] = done.runs
+    assert args[4:] == ["a.pyi"]
+
+
+def test_no_mypy_is_red(typed: Typed) -> None:
+    """Python tracked and no mypy on PATH: red by name, with the fix."""
+    done = typed(CLEAN, bare=True)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == (
+        f"{LABEL}: Python tracked but mypy is missing — the belt pins"
+        " pipx:mypy; run: mise install\n"
+    )
+
+
+def test_a_refused_pytest_environment_is_red(typed: Typed) -> None:
+    """The environment mypy would read cannot be built: red, no mypy run."""
+    done = typed(CLEAN, stub={}, refused=True)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == f"{LABEL}: {REFUSED}\n"
+    assert done.runs == []
+
+
+def test_a_mypy_that_is_not_the_pin_is_red(typed: Typed) -> None:
+    """A stale install is named with the pin, before it checks anything."""
+    done = typed(CLEAN, stub={"STUB_VERSION": "0.0.1"})
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: mypy 0.0.1 is running but the belt pins '{PIN}'\n"
+        "  reinstall: mise install -f pipx:mypy\n"
+    )
+    assert done.runs == []
+
+
+def test_a_mypy_that_names_no_version_is_red(typed: Typed) -> None:
+    """`mypy --version` failing is a mypy that is not the pin."""
+    done = typed(CLEAN, stub={"STUB_NO_VERSION": "1"})
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: mypy unknown is running but the belt pins '{PIN}'\n"
+        "  reinstall: mise install -f pipx:mypy\n"
+    )
+    assert done.runs == []
+
+
+@pytest.mark.parametrize(
+    ("stub", "named"),
+    [
+        pytest.param({"STUB_VERSION_LINE": "mypy"}, "unknown", id="no version word"),
+        pytest.param(
+            {"STUB_VERSION_LINE": "mypy 0.0.1"}, "0.0.1", id="two words, the second"
+        ),
+        pytest.param({"STUB_VERSION_RC": "1"}, "unknown", id="a failing --version"),
+    ],
+)
+def test_the_version_is_the_second_word_of_a_clean_answer(
+    typed: Typed, stub: dict[str, str], named: str
+) -> None:
+    """`mypy --version` names its version second, and only when it exits 0."""
+    done = typed(CLEAN, stub=stub)
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: mypy {named} is running but the belt pins '{PIN}'\n"
+        "  reinstall: mise install -f pipx:mypy\n"
+    )
+
+
+def test_a_version_of_two_words_is_the_pin(typed: Typed) -> None:
+    """`mypy <pin>` with nothing after it is the pin."""
+    done = typed(CLEAN, stub={"STUB_VERSION_LINE": f"mypy {PIN}"})
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_the_belt_config_is_the_one_passed(typed: Typed) -> None:
+    """The stub gets --config-file <belt>/mypy.ini and every tracked file."""
+    done = typed({**CLEAN, "mypy.ini": "[mypy]\nignore_errors = True\n"}, stub={})
+    assert done.returncode == 0, done.stderr
+    [args] = done.runs
+    assert args[:2] == ["--config-file", "<belt>/mypy.ini"]
+    assert args[4:] == ["a.py"]
+    assert f"{LABEL}: 1 file(s) clean under mypy {PIN}\n" == done.stdout
+
+
+def test_the_variable_is_not_read(
+    typed: Typed, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The belt is the package's own tree, whatever ORG_BELT_DIR names (#2650).
+
+    Both variables name an empty directory; the command reads the belt
+    the row planted, its pin and its mypy.ini.
+    """
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
+    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
+    done = typed(CLEAN, stub={})
+    assert (done.returncode, done.stderr) == (0, "")
+    [args] = done.runs
+    assert args[:2] == ["--config-file", "<belt>/mypy.ini"]
+
+
+def test_a_finding_is_red(typed: Typed) -> None:
+    """The task exits as mypy did, with its output kept."""
+    out = 'a.py:1: error: Expression has type "Any"  [misc]'
+    done = typed(CLEAN, stub={"STUB_OUT": out, "STUB_RC": "1"})
+    assert done.returncode == 1
+    assert out + "\n" in done.stdout
+    assert f"{LABEL}: mypy exited 1;" in done.stderr
+
+
+@pytest.mark.parametrize("out", ["a.py:1: note: X", "a.py:1: note:  "])
+def test_mypy_s_output_is_kept_less_its_last_newline(typed: Typed, out: str) -> None:
+    """Every character mypy printed, then one newline of the command's own."""
+    done = typed(CLEAN, stub={"STUB_OUT": out, "STUB_RC": "1"})
+    assert done.stdout == f"{out}\n"
+
+
+def test_mypy_s_output_is_out_before_the_findings(
+    typed: Typed, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The findings say "above": mypy's output is flushed before them."""
+    out = flushed()
+    line = 'a.py:1: error: Expression has type "Any"  [misc]'
+    done = typed(CLEAN, stub={"STUB_OUT": line, "STUB_RC": "1"})
+    assert done.returncode == 1
+    assert out.at == [f"{line}\n"]
+
+
+# The two populations (#2229): each its own mypy, on its own interpreter.
+def test_each_population_is_its_own_run(typed: Typed) -> None:
+    """A command on `python3`, then a test on the venv's interpreter."""
+    files = {**CLEAN, "test_a.py": "X: int = 1\n"}
+    done = typed(files, stub={})
+    assert done.returncode == 0, done.stderr
+    [command, test] = done.runs
+    assert command[2:] == ["--python-executable", "python3", "a.py"]
+    assert test[2] == "--python-executable"
+    assert test[3] != "python3"
+    assert test[4:] == ["test_a.py"]
+    assert f"{LABEL}: 2 file(s) clean under mypy {PIN}\n" in done.stdout
+
+
+@pytest.mark.parametrize("name", ["a.py", "test_a.py"], ids=["python3", "venv"])
+def test_one_population_is_one_run(name: str, typed: Typed) -> None:
+    """A tree whose files are all one population's runs mypy once."""
+    done = typed({name: "X: int = 1\n"}, stub={})
+    assert done.returncode == 0, done.stderr
+    [args] = done.runs
+    assert args[4:] == [name]
+
+
+def test_either_run_red_is_red(typed: Typed) -> None:
+    """Both runs' findings print, and a red second run reds the task."""
+    out = 'a.py:1: error: Expression has type "Any"  [misc]'
+    files = {**CLEAN, "test_a.py": "X: int = 1\n"}
+    done = typed(files, stub={"STUB_OUT": out, "STUB_RC": "1"})
+    assert done.returncode == 1
+    [command, test] = done.runs
+    assert (command[4:], test[4:]) == (["a.py"], ["test_a.py"])
+    assert done.stdout == f"{out}\n{out}\n"
+    exited = f"{LABEL}: mypy exited 1; findings above"
+    assert [e for e in done.stderr.splitlines() if e.startswith(exited)] == [
+        f"{exited}, fixed in the code, never by lowering a level"
+    ] * len(done.runs)
+
+
+def test_a_config_mypy_could_not_load_is_red(typed: Typed) -> None:
+    """A warning about the config is red, though mypy exits 0."""
+    out = "@CFG@: [mypy]: Unrecognized option: stirct = True"
+    done = typed(CLEAN, stub={"STUB_OUT": out})
+    assert done.returncode == 1
+    assert "<belt>/mypy.ini: [mypy]: Unrecognized option" in done.stdout
+    assert f"{LABEL}: mypy did not load <belt>/mypy.ini cleanly (above)" in done.stderr
+
+
+def test_a_bare_ignore_is_red(typed: Typed) -> None:
+    """`# type: ignore` with no code is named, even at the module's top."""
+    done = typed({"a.py": "# type: ignore\nX: int = 1\n"}, stub={})
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: these lower the org's level for their own file:\n"
+        f"  a.py:1: {IGNORED}\n"
+    )
+
+
+def test_an_inline_config_is_red(typed: Typed) -> None:
+    """A `# mypy:` comment lowering its file's level is named."""
+    done = typed({"a.py": "# mypy: ignore-errors\nX: int = 1\n"}, stub={})
+    assert done.returncode == 1
+    assert (
+        "  a.py:1: an inline `# mypy:` comment sets options for its file\n"
+        in done.stderr
+    )
+
+
+def test_no_type_check_is_red(typed: Typed) -> None:
+    """`typing.no_type_check`, imported or by attribute, is named."""
+    text = "import typing\n\n\n@typing.no_type_check\ndef f(x):\n    return x\n"
+    done = typed({"a.py": text}, stub={})
+    assert done.returncode == 1
+    assert "  a.py:4: `no_type_check` skips type checking\n" in done.stderr
+
+
+def test_markers_in_strings_are_not_seams(typed: Typed) -> None:
+    """The same text inside a string is not a finding."""
+    text = 'S = "# type: ignore  # mypy: ignore-errors  no_type_check"\n'
+    done = typed({"a.py": text}, stub={})
+    assert done.returncode == 0, done.stderr
+
+
+def test_two_files_that_are_one_module_are_red_by_name(typed: Typed) -> None:
+    """Two roots each holding helper.py: named, and mypy never asked."""
+    files = {"a/helper.py": "X = 1\n", "b/helper.py": "X = 2\n"}
+    done = typed(files, stub={})
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == (
+        f"{LABEL}: these tracked files would be one module, so an import"
+        " of that name reaches only one of them:\n"
+        "  helper: a/helper, b/helper\n"
+        f"{LABEL}: rename one of each pair above so every module name is"
+        " one file's\n"
+    )
+    assert done.runs == []
+
+
+def test_a_coded_ignore_is_red(typed: Typed) -> None:
+    """`# type: ignore[<code>]` hides its finding too (owner, #1604)."""
+    done = typed({"a.py": "f(1)  # type: ignore[arg-type]\n"}, stub={})
+    assert done.returncode == 1
+    assert f"  a.py:1: {IGNORED}\n" in done.stderr
+
+
+# What the delivered config makes the pinned mypy refuse.
+@pytest.fixture
+def _set_up_test_the_config() -> None:
+    """Skip the row where the belt's pinned mypy is not installed."""
+    if not MYPY:
+        pytest.skip("the belt's pinned mypy is not installed here")
+
+
+@pytest.mark.usefixtures("_set_up_test_the_config")
+def test_the_delivered_config_missing_is_mypys_refusal(typed: Typed) -> None:
+    """No mypy.ini in the belt: mypy names the file and exits 2, red."""
+    done = typed(CLEAN, missing=("mypy.ini",))
+    assert done.returncode == 1
+    assert "mypy: error: Cannot find config file '<belt>/mypy.ini'" in done.stdout
+    assert f"{LABEL}: mypy exited 2; findings above" in done.stderr
+
+
+@pytest.mark.usefixtures("_set_up_test_the_config")
+def test_the_config_a_finding_is_red(typed: Typed) -> None:
+    """An unvalidated json value is refused where it is read."""
+    text = "import json\n\n\ndef f(s: str) -> int:\n    return len(json.loads(s))\n"
+    done = typed({"a.py": text})
+    assert done.returncode == 1
+    assert 'a.py:5: error: Expression has type "Any"  [misc]' in done.stdout
+
+
+@pytest.mark.usefixtures("_set_up_test_the_config")
+def test_an_untyped_fixture_builder_is_red(typed: Typed) -> None:
+    """A test's data builder with no signature reds the gate (#1604).
+
+    The shape #1604 ran down: a function that builds test data with
+    no signature. It fails before the rename, with no such task.
+    """
+    text = "def build(name):\n    return {'name': name}\n"
+    done = typed({"test_a.py": text})
+    assert done.returncode == 1
+    assert (
+        "test_a.py:1: error: Function is missing a type annotation  [no-untyped-def]"
+    ) in done.stdout
+    assert f"{LABEL}: mypy exited 1" in done.stderr
+
+
+@pytest.mark.usefixtures("_set_up_test_the_config")
+def test_an_unused_suppression_is_red(typed: Typed) -> None:
+    """A coded ignore that suppresses nothing is mypy's unused-ignore."""
+    done = typed({"a.py": "X: int = 1  # type: ignore[misc]\n"})
+    assert done.returncode == 1
+    assert (
+        'a.py:1: error: Unused "type: ignore" comment  [unused-ignore]' in done.stdout
+    )
+
+
+@pytest.mark.usefixtures("_set_up_test_the_config")
+def test_a_used_coded_suppression_is_red(typed: Typed) -> None:
+    """No escape is left: mypy is satisfied, and the seam guard reds it."""
+    done = typed({"a.py": 'X: int = "s"  # type: ignore[assignment]\n'})
+    assert done.returncode == 1
+    assert "a.py:1: error" not in done.stdout
+    assert f"  a.py:1: {IGNORED}\n" in done.stderr
+
+
+@pytest.mark.usefixtures("_set_up_test_the_config")
+def test_a_neighbour_and_a_sibling_root_are_imported_typed(typed: Typed) -> None:
+    """Both imports are read from the derived roots (#1634).
+
+    `test_x.py` imports a helper beside it, and one in a sibling root
+    named from its own `__file__`; each is typed, so a wrong use of
+    either is a finding, not an untyped `Any`.
+    """
+    files = {
+        "lib/helper.py": "NAME: str = 'x'\n",
+        "tools/shared.py": "COUNT: int = 1\n",
+        "lib/test_x.py": (
+            "import sys\n"
+            "from pathlib import Path\n\n"
+            "import helper\n\n"
+            "sys.path.append(str(support.CANON"
+            ' / "tools"))\n\n'
+            "import shared\n\n"
+            "A: int = helper.NAME\n"
+            "B: str = shared.COUNT\n"
+        ),
+    }
+    done = typed(files)
+    assert done.returncode == 1
+    assert "import-not-found" not in done.stdout
+    wrong = "error: Incompatible types in assignment (expression has type"
+    assert f'lib/test_x.py:10: {wrong} "str", variable has type "int")' in done.stdout
+    assert f'lib/test_x.py:11: {wrong} "int", variable has type "str")' in done.stdout
+
+
+@pytest.mark.usefixtures("_set_up_test_the_config")
+def test_a_repository_config_does_not_outrank_the_belt(typed: Typed) -> None:
+    """mypy.ini and pyproject.toml saying ignore_errors change nothing."""
+    files = {
+        "a.py": 'X: int = "s"\n',
+        "mypy.ini": "[mypy]\nignore_errors = True\n",
+        "pyproject.toml": "[tool.mypy]\nignore_errors = true\n",
+    }
+    done = typed(files)
+    assert done.returncode == 1
+    assert "a.py:1: error: Incompatible types in assignment" in done.stdout
+
+
+PROPERTY = """\
+\"\"\"A property.\"\"\"
+
+from hypothesis import given
+from hypothesis import strategies as st
+
+
+class Holds:
+    \"\"\"Doubling.\"\"\"
+
+    @given(st.integers(), st.data())
+    def test_double(self, n: int, data: st.DataObject) -> None:
+        \"\"\"Even.\"\"\"
+        assert (2 * n + 2 * data.draw(st.integers())) % 2 == 0
+"""
+
+
+# A test file as pytest and Hypothesis document it, in the test
+# package, under the delivered config and its `[mypy-tests.*]` (#2706).
+TESTS = {"tests/__init__.py": '"""The tests."""\n'}
+
+
+@pytest.fixture
+def _real_mypy() -> None:
+    """Skip the row where the pinned mypy is absent."""
+    if not MYPY:
+        pytest.skip("the belt's pinned mypy is not installed here")
+
+
+@pytest.mark.usefixtures("_real_mypy")
+def test_a_property_is_clean(typed: Typed) -> None:
+    """Hypothesis's `given` on a method: no finding on it or the test (#2706)."""
+    done = typed({**TESTS, "tests/prop_a.py": PROPERTY})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"{LABEL}: 2 file(s) clean under mypy" in done.stdout
+
+
+@pytest.mark.usefixtures("_real_mypy")
+def test_the_body_is_still_checked(typed: Typed) -> None:
+    """An `int` parameter used as a `str` is red."""
+    text = PROPERTY.replace("% 2 == 0\n", "% 2 == 0\n        n.upper()\n")
+    assert text != PROPERTY
+    done = typed({**TESTS, "tests/prop_a.py": text})
+    assert done.returncode == 1
+    assert 'error: "int" has no attribute "upper"  [attr-defined]' in done.stdout
+
+
+PYTEST_IMPORT = "import pytest\n"
+NOT_FOUND = (
+    'error: Cannot find implementation or library stub for module named "pytest"'
+    "  [import-not-found]"
+)
+
+
+@pytest.mark.usefixtures("_real_mypy")
+def test_a_command_that_imports_pytest_is_red(typed: Typed) -> None:
+    """A module no test path names runs on `python3`, where pytest is not (#2229).
+
+    It fails before the split, where every file was read on the venv.
+    """
+    done = typed({"tool.py": PYTEST_IMPORT})
+    assert done.returncode == 1
+    assert f"tool.py:1: {NOT_FOUND}" in done.stdout
+    assert f"{LABEL}: mypy exited 1" in done.stderr
+
+
+@pytest.mark.usefixtures("_real_mypy")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "test_a.py",
+        "suite/conftest.py",
+        "suite/deeper/helper.py",
+        "pkg/testing/tool.py",
+    ],
+    ids=["a test", "a conftest", "beside a conftest", "a testing package"],
+)
+def test_a_tests_own_file_imports_pytest_clean(name: str, typed: Typed) -> None:
+    """Each venv path form imports pytest clean, on the venv's interpreter."""
+    files = {
+        name: PYTEST_IMPORT,
+        "suite/conftest.py": PYTEST_IMPORT,
+        "pkg/testing/__init__.py": "",
+    }
+    done = typed(files)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert NOT_FOUND not in done.stdout
+
+
+MODULE_PROPERTY = """\
+\"\"\"A property on a module function.\"\"\"
+
+from hypothesis import given
+from hypothesis import strategies as st
+
+
+@given(st.integers(), st.text())
+def test_pair(n: int, s: str) -> None:
+    \"\"\"Both kept.\"\"\"
+    assert (n, s) == (n, s)
+"""
+
+
+@pytest.mark.usefixtures("_real_mypy")
+def test_given_on_a_module_function_is_clean(typed: Typed) -> None:
+    """Hypothesis's `given` on a module function, no `self`, is clean (#2706)."""
+    done = typed({**TESTS, "tests/prop_a.py": MODULE_PROPERTY})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"{LABEL}: 2 file(s) clean under mypy" in done.stdout
+
+
+FIXTURES = """\
+\"\"\"Fixtures.\"\"\"
+
+from collections.abc import Iterator
+
+import pytest
+
+
+@pytest.fixture
+def word() -> str:
+    \"\"\"A word.\"\"\"
+    return "a"
+
+
+@pytest.fixture(params=["a", "b"])
+def letter(request: pytest.FixtureRequest, word: str) -> str:
+    \"\"\"Each letter in turn, after a word.\"\"\"
+    return str(request.param) + word
+
+
+@pytest.fixture
+def words() -> Iterator[list[str]]:
+    \"\"\"Words, torn down after.\"\"\"
+    yield ["a"]
+
+
+class TestShared:
+    \"\"\"A class's rows.\"\"\"
+
+    @pytest.fixture(scope="class")
+    def shared(self) -> int:
+        \"\"\"Shared by the class.\"\"\"
+        return 1
+
+    def test_word(self, word: str) -> None:
+        \"\"\"Holds.\"\"\"
+        assert word
+"""
+
+
+@pytest.mark.usefixtures("_real_mypy")
+def test_pytest_s_fixture_is_clean(typed: Typed) -> None:
+    """pytest.fixture bare, generator, class-scoped and parametrized: no finding."""
+    done = typed({**TESTS, "tests/test_a.py": FIXTURES})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"{LABEL}: 2 file(s) clean under mypy" in done.stdout
+
+
+DOCUMENTED = '''"""A test file written as pytest, Hypothesis and functools document."""
+
+import functools
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+
+@functools.cache
+def four() -> int:
+    """Four, once."""
+    return 4
+
+
+@pytest.fixture
+def two() -> int:
+    """Two."""
+    return 2
+
+
+def test_two_and_two(two: int) -> None:
+    """Four."""
+    assert two + two == four()
+
+
+@given(st.integers())
+def test_zero_adds_nothing(n: int) -> None:
+    """Zero is the sum's identity."""
+    assert n + 0 == n
+'''
+LOOSE = '''"""A package module that reads a document loosely."""
+
+import json
+
+
+def count(text: str) -> int:
+    """Read the count."""
+    return int(json.loads(text)["n"])
+'''
+AUTOUSE = '''"""A test file whose fixture no test asked for."""
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def quiet() -> None:
+    """Hold every test."""
+
+
+def test_four() -> None:
+    """Four."""
+    assert 2 + 2 == 4
+'''
+
+
+def documented_tree(root: Path) -> Path:
+    """Plant a package and a test package, each with one module.
+
+    Returns:
+        The tree's root.
+
+    """
+    for package, name, text in (
+        ("tests", "test_doc.py", DOCUMENTED),
+        ("pkg", "m.py", LOOSE),
+    ):
+        (root / package).mkdir(parents=True)
+        (root / package / "__init__.py").write_text(f'"""The {package} package."""\n')
+        (root / package / name).write_text(text)
+    return root
+
+
+def test_mypy_holds_the_package_and_frees_the_test_file(tmp_path: Path) -> None:
+    """The documented test file clean; the loose read refused, `Any` by name."""
+    root = documented_tree(tmp_path / "tree")
+    venv = pytest_env.python("lint:python-types")
+    done = subprocess.run(
+        [
+            "mypy",
+            "--config-file",
+            str(repo_support.MISE / "mypy.ini"),
+            "--python-executable",
+            venv,
+            "tests/test_doc.py",
+            "pkg/m.py",
+        ],
+        cwd=root,
+        env=repo_support.environment(),
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout) == (
+        1,
+        (
+            'pkg/m.py:8: error: Expression has type "Any"  [misc]\n'
+            "Found 1 error in 1 file (checked 2 source files)\n"
+        ),
+    )
+
+
+def test_ruff_frees_a_literal_in_an_assertion(tmp_path: Path) -> None:
+    """`== 4` against the literal it expects: clean in a test file."""
+    (tmp_path / "__init__.py").write_text('"""A test package."""\n')
+    test = tmp_path / "test_doc.py"
+    test.write_text(DOCUMENTED)
+    done = subprocess.run(
+        ["ruff", "check", "--config", str(repo_support.MISE / "ruff.toml"), str(test)],
+        env=repo_support.environment(),
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout) == (0, "All checks passed!\n")
+
+
+def test_ruff_refuses_an_autouse_fixture(tmp_path: Path) -> None:
+    """What a test depends on is in its signature: the rule by its name."""
+    (tmp_path / "__init__.py").write_text('"""A test package."""\n')
+    test = tmp_path / "test_autouse.py"
+    test.write_text(AUTOUSE)
+    done = subprocess.run(
+        [
+            "ruff",
+            "check",
+            "--config",
+            str(repo_support.MISE / "ruff.toml"),
+            "--output-format",
+            "concise",
+            str(test),
+        ],
+        env=repo_support.environment(),
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout) == (
+        1,
+        (
+            f"{test}:6:17: pytest-fixture-autouse: Avoid using `autouse=True`"
+            " in `pytest.fixture` decorators\nFound 1 error.\n"
+        ),
+    )

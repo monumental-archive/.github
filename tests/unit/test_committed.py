@@ -1,0 +1,493 @@
+"""Table tests for `belt commits`, the commit canon (#55, #576, #2191).
+
+committed's own default type list omits `build`, `ci` and `revert`, and
+the release notes group all three, so a config that leaves the list
+unstated rejects at the gate exactly the commits the release machinery
+expects: a correct `ci:` commit went red in two repositories in one
+session. The list is stated in the delivered mise/committed.toml. The
+types are read from GROUPS in belt/release/notes.py, the one statement
+of what the notes map, so a type added there and not here goes red by
+name.
+
+Every row calls the command's `main` in this process, ended as the
+launcher ends it, and committed runs for real on the composed config:
+one message file (`message`, commits:check, the file
+ORG_COMMIT_MSG_FILE names and refused when it names none), and the
+branch rows (lint:commits) in
+a scratch repository with an origin/main: no origin/main, a pull
+request's synthetic merge commit, a plain branch, and the merge queue's
+squash subjects, the entry's own from the base its event file names,
+a bot's not judged (#2454). The scope rows compose ORG_COMMIT_SCOPES, and one that
+is not a scope is refused by name.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import commits, launcher
+from belt.release import notes
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from tests.support import shared as support
+
+TASK = "lint:commits"
+
+
+@pytest.fixture
+def _task(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every row as the task does, with no scopes and no event."""
+    as_task(TASK)
+    monkeypatch.delenv("ORG_COMMIT_SCOPES", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("ORG_COMMIT_MSG_FILE", raising=False)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+def mapped_types() -> list[str]:
+    """Read the commit types the release notes convention maps.
+
+    Returns:
+        Each type once, scope dropped, in the order the convention
+        states them.
+
+    """
+    types: list[str] = []
+    for pair in notes.GROUPS.split(","):
+        kind = re.sub(r"\(.*\)", "", pair.split("=")[0])
+        if kind and kind not in types:
+            types.append(kind)
+    return types
+
+
+def check(subject: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    """Run `belt commits message` on a one-line commit message.
+
+    Returns:
+        The command's status.
+
+    """
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(subject + "\n")
+    monkeypatch.setenv("ORG_COMMIT_MSG_FILE", str(message))
+    return launcher.ended(lambda: commits.main(["message"]))
+
+
+def git(repo: Path, *args: str, env: support.Env) -> str:
+    """Run git in a scratch repository with no user config.
+
+    Returns:
+        Its stdout, stripped.
+
+    """
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        env=env(
+            str(repo.parent / "home"),
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@example.invalid",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@example.invalid",
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def commit(
+    repo: Path, message: str, *, env: support.Env, author: str | None = None
+) -> str:
+    """Make an empty commit, by `author` when one is given.
+
+    Returns:
+        Its sha.
+
+    """
+    by = [f"--author={author}"] if author else []
+    git(repo, "commit", "-q", "--allow-empty", *by, "-m", message, env=env)
+    return git(repo, "rev-parse", "HEAD", env=env)
+
+
+def queued_onto(base: str, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the row as a merge group whose event file names `base`."""
+    queued: dict[str, str] = {
+        "base_sha": base,
+        "head_sha": "0" * 40,
+        "head_ref": f"refs/heads/gh-readonly-queue/main/pr-7-{base}",
+    }
+    event: dict[str, object] = {"merge_group": queued}
+    path = repo.parent / "event.json"
+    path.write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Path:
+    """Give a row a repository whose origin/main is its first commit.
+
+    Returns:
+        The repository, the working directory.
+
+    """
+    (tmp_path / "home").mkdir()
+    tree = tmp_path / "repo"
+    tree.mkdir()
+    git(tree, "init", "-q", "-b", "main", env=env)
+    base = commit(tree, "chore: start", env=env)
+    git(tree, "update-ref", "refs/remotes/origin/main", base, env=env)
+    monkeypatch.chdir(tree)
+    return tree
+
+
+# A type the notes group is a type the gate passes (#55).
+def test_the_convention_maps_the_three_the_default_omits() -> None:
+    """The reader finds build, ci and revert, so the rows below run."""
+    assert {"build", "ci", "revert"} <= set(mapped_types())
+
+
+@pytest.mark.parametrize("kind", mapped_types())
+def test_every_mapped_type_passes_the_gate(
+    kind: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each mapped type, as a whole subject, is accepted by committed."""
+    status = check(f"{kind}: carry the thing", tmp_path, monkeypatch)
+    out, err = capfd.readouterr()
+    assert f"Disallowed type `{kind}`" not in out + err
+    assert status == 0, out + err
+
+
+def test_an_unmapped_type_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The list is a list: a type nobody maps stays red, by name."""
+    status = check("bogus: carry the thing", tmp_path, monkeypatch)
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert "error Disallowed type `bogus` used" in out + err
+
+
+# ORG_COMMIT_SCOPES, composed onto the delivered rules.
+def test_no_scopes_composes_the_rules_alone() -> None:
+    """A repository that restricts no scopes gets the rules unchanged."""
+    assert commits.composed("style = 1\n", "") == "style = 1\n"
+
+
+def test_scopes_are_trimmed_and_blanks_dropped() -> None:
+    """Each comma-separated token is one quoted entry; blanks are none."""
+    assert commits.composed("style = 1\n", " derive, ,emit-x ,") == (
+        "style = 1\n"
+        "\n"
+        "# Composed from ORG_COMMIT_SCOPES; declared in this repo's mise.toml.\n"
+        "allowed_scopes = [\n"
+        '  "derive",\n'
+        '  "emit-x",\n'
+        "]\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject", "status"),
+    [("feat(derive): carry the thing", 0), ("feat(emit): carry the thing", 1)],
+)
+def test_a_declared_scope_list_is_enforced(
+    subject: str,
+    status: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A scope the repository declared passes; any other is refused."""
+    monkeypatch.setenv("ORG_COMMIT_SCOPES", "derive,verify")
+    assert check(subject, tmp_path, monkeypatch) == status
+    out, err = capfd.readouterr()
+    assert ("Disallowed scope `emit`" in out + err) == bool(status), out + err
+
+
+@pytest.mark.parametrize("token", ['emit"', "Emit", "-emit", "a]b"])
+def test_a_token_that_is_not_a_scope_is_refused(
+    token: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A stray quote, bracket or capital fails the task, never the TOML."""
+    monkeypatch.setenv("ORG_COMMIT_SCOPES", f"derive,{token}")
+    assert check("feat(derive): carry the thing", tmp_path, monkeypatch) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err == (
+        f'{TASK}: ORG_COMMIT_SCOPES holds "{token}", which is not a scope\n'
+        '  expected a comma-separated list of lowercase names, e.g. "derive,emit"\n'
+    )
+
+
+# commits:check: the message ORG_COMMIT_MSG_FILE names, or a refusal.
+@pytest.mark.parametrize("named", [None, "", "absent", "a-directory"])
+def test_no_message_file_is_refused_before_the_rules(
+    named: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Unset, empty, or naming no file: refused by name, committed never run.
+
+    The scopes are not read first: a bad token beside it is not said.
+    """
+    (tmp_path / "a-directory").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ORG_COMMIT_SCOPES", "Not A Scope")
+    if named is not None:
+        monkeypatch.setenv("ORG_COMMIT_MSG_FILE", named)
+    assert launcher.ended(lambda: commits.main(["message"])) == 1
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: set ORG_COMMIT_MSG_FILE to a commit-message file\n",
+    )
+
+
+# lint:commits: the branch's range.
+def test_no_origin_main_skips(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """With nothing to diverge from, the lint skips by name."""
+    (tmp_path / "home").mkdir()
+    tree = tmp_path / "repo"
+    tree.mkdir()
+    git(tree, "init", "-q", "-b", "main", env=env)
+    commit(tree, "bogus: carry the thing", env=env)
+    monkeypatch.chdir(tree)
+    assert launcher.ended(lambda: commits.main([])) == 0
+    assert capfd.readouterr() == ("lint:commits: no origin/main, skipped\n", "")
+
+
+@pytest.mark.parametrize(
+    ("subject", "status"),
+    [("feat: carry the thing", 0), ("bogus: carry the thing", 1)],
+)
+def test_a_branch_is_its_own_commits(
+    subject: str,
+    status: int,
+    repo: Path,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """On a plain branch the range is origin/main..HEAD."""
+    commit(repo, subject, env=env)
+    assert launcher.ended(lambda: commits.main([])) == status
+    out, err = capfd.readouterr()
+    assert ("Disallowed type `bogus`" in out + err) == bool(status), out + err
+
+
+@pytest.mark.parametrize(
+    ("subject", "status"),
+    [("feat: carry the thing", 0), ("bogus: carry the thing", 1)],
+)
+def test_a_pull_request_merge_is_judged_by_its_second_parent(
+    subject: str,
+    status: int,
+    repo: Path,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """GitHub's synthetic merge is not the PR's: its head is HEAD^2."""
+    base = git(repo, "rev-parse", "HEAD", env=env)
+    git(repo, "checkout", "-q", "-b", "pr", env=env)
+    commit(repo, subject, env=env)
+    git(repo, "checkout", "-q", "--detach", base, env=env)
+    git(repo, "merge", "-q", "--no-ff", "-m", "Merge pr into main", "pr", env=env)
+    assert launcher.ended(lambda: commits.main([])) == status
+    out, err = capfd.readouterr()
+    assert "Merge pr" not in out + err
+    assert ("Disallowed type `bogus`" in out + err) == bool(status), out + err
+
+
+def test_the_queue_holds_each_squash_subject_alone(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A squash body is the PR description, never this lint's to judge."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, "feat: carry the thing (#7)\n\nNot A Conventional Body.", env=env)
+    commit(repo, "fix: mend the thing (#8)\n\n" + "x " * 60, env=env)
+    assert launcher.ended(lambda: commits.main([])) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:commits: 2 queued squash subject(s) hold the canon,"
+            " 0 bot-authored not judged\n"
+        ),
+        "",
+    )
+
+
+def test_a_queued_subject_off_the_canon_is_red(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The entry's own subject, by a person, off the canon reds the queue."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, "bogus: carry the thing (#7)", env=env)
+    assert launcher.ended(lambda: commits.main([])) == 1
+    out, err = capfd.readouterr()
+    assert "Disallowed type `bogus`" in out + err
+    assert "hold the canon" not in out + err
+
+
+# monumental-archive#542: Renovate's squash subject, 86 columns.
+BOT = "renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>"
+BOT_SUBJECT = (
+    "chore(deps): update ghcr.io/monumental-archive/monumental-archive-db"
+    " to ac040ab (#542)"
+)
+
+
+def test_the_queue_does_not_judge_a_bot_authored_subject(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A bot's subject merges at any length, in the queue too (#2454)."""
+    assert len(BOT_SUBJECT) == 86
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, BOT_SUBJECT, env=env, author=BOT)
+    assert launcher.ended(lambda: commits.main([])) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:commits: 0 queued squash subject(s) hold the canon,"
+            " 1 bot-authored not judged\n"
+        ),
+        "",
+    )
+
+
+def test_each_queued_commit_is_judged_by_its_own_author(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A bot's commit at the tip does not pass a person's below it."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, "bogus: carry the thing (#7)", env=env)
+    commit(repo, BOT_SUBJECT, env=env, author=BOT)
+    assert launcher.ended(lambda: commits.main([])) == 1
+    out, err = capfd.readouterr()
+    assert "Disallowed type `bogus`" in out + err
+    assert "hold the canon" not in out + err
+
+
+def test_a_bot_below_a_person_is_counted_apart(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A person's commit at the tip does not judge the bot's below it."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, BOT_SUBJECT, env=env, author=BOT)
+    commit(repo, "feat: carry the thing (#8)", env=env)
+    assert launcher.ended(lambda: commits.main([])) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:commits: 1 queued squash subject(s) hold the canon,"
+            " 1 bot-authored not judged\n"
+        ),
+        "",
+    )
+
+
+def test_a_queue_entry_is_judged_on_its_own_commit(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The entry ahead is the base, judged in its own run (#2454)."""
+    ahead = commit(repo, "bogus: carry the thing (#7)", env=env)
+    queued_onto(ahead, repo, monkeypatch)
+    commit(repo, "feat: carry the thing (#8)", env=env)
+    assert launcher.ended(lambda: commits.main([])) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:commits: 1 queued squash subject(s) hold the canon,"
+            " 0 bot-authored not judged\n"
+        ),
+        "",
+    )
+
+
+def test_a_base_missing_from_the_checkout_is_red(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A base the checkout does not hold is red, as queue-head says it."""
+    absent = "0" * 40
+    queued_onto(absent, repo, monkeypatch)
+    commit(repo, "feat: carry the thing (#8)", env=env)
+    assert launcher.ended(lambda: commits.main([])) == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: the merge group's base commit '{absent}' is not in the"
+            " checkout, so the group is unverified\n"
+        ),
+    )
+
+
+def test_a_path_named_origin_main_is_no_origin_main(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A file at origin/main is not the ref: the lint still skips (#1872)."""
+    (tmp_path / "home").mkdir()
+    tree = tmp_path / "repo"
+    (tree / "origin").mkdir(parents=True)
+    git(tree, "init", "-q", "-b", "main", env=env)
+    commit(tree, "bogus: carry the thing", env=env)
+    (tree / "origin" / "main").write_text("")
+    monkeypatch.chdir(tree)
+    assert launcher.ended(lambda: commits.main([])) == 0
+    assert capfd.readouterr() == ("lint:commits: no origin/main, skipped\n", "")
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog, its description, and its one mode (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        commits.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said == (
+        "usage: belt commits [-h] {message} ..."
+        " Hold commits to the org's commit canon (committed)"
+        " positional arguments: {message}"
+        " message check the one message ORG_COMMIT_MSG_FILE names"
+        " options: -h, --help show this help message and exit"
+    ), said

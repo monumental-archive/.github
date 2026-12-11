@@ -29,14 +29,16 @@ with no cast, so no helper writes its own reader.
   default opener or the one a caller hands in (one that never
   redirects). Redirects, proxies and `HTTPError` stay urllib's.
 
-Stdlib only; a module of the belt package, imported as `from belt
-import typed_std` (#2177).
+Stdlib and the refusal (`belt/findings.py`) only; a module of the belt
+package, imported as `from belt import typed_std` (#2177).
 """
 
 import io
 import sys
 import urllib.request
 from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
+
+from belt import findings
 
 if TYPE_CHECKING:
     import re
@@ -54,8 +56,12 @@ class NoStdinError(RuntimeError):
     """The process was started with no standard input to read."""
 
 
-class NotAResponseError(TypeError):
-    """An opener answered something that is not an HTTP response."""
+class NotAResponseError(findings.RefusedError):
+    """An opener answered something that is not an HTTP response.
+
+    A refusal (#2706): its catchers act on it, and one that lets it go
+    is ended by the launcher with its words as one finding.
+    """
 
 
 class NotHttpError(NotAResponseError):
@@ -111,8 +117,7 @@ def request(
         return urllib.request.Request(
             f"http://{rest}", data=data, headers=given, method=method
         )
-    msg = f"{url} is not an http or https URL"
-    raise NotHttpError(msg)
+    raise NotHttpError(f"{url} is not an http or https URL")
 
 
 def urlopen(
@@ -133,10 +138,9 @@ def urlopen(
     chosen = urllib.request.build_opener() if opener is None else opener
     answer: object = chosen.open(request, timeout=timeout)
     if not isinstance(answer, Response):
-        msg = (
+        raise NotAResponseError(
             f"{request.full_url} answered {type(answer).__name__}, not an HTTP response"
         )
-        raise NotAResponseError(msg)
     return answer
 
 
@@ -166,11 +170,10 @@ def required(match: re.Match[str], group: int | str = 0) -> str:
     """
     start, end = match.span(group)
     if start < 0:
-        msg = (
+        raise AbsentGroupError(
             f"group {group!r} of {match.re.pattern!r} did not take part:"
             " the pattern does not guarantee it"
         )
-        raise AbsentGroupError(msg)
     return match.string[start:end]
 
 

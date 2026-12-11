@@ -52,10 +52,6 @@ STAGE = re.compile(r".*\s[Aa][Ss]\s+([A-Za-z0-9_.-]+)")
 PLATFORM = "--platform="
 
 
-class RefusedError(Exception):
-    """The file cannot be read for its bases; the message says why."""
-
-
 def words(line: str) -> list[str]:
     """Split a line on blanks, as the shell reader's word split did.
 
@@ -73,18 +69,18 @@ def bases(path: str) -> list[str]:
         Each external reference, in file order.
 
     Raises:
-        RefusedError: the path cannot be read, or a FROM line names no
-            image.
+        findings.RefusedError: the path cannot be read, or a FROM line
+            names no image; EXIT_REFUSED.
 
     """
     try:
         text = Path(path).read_text(errors="surrogateescape")
     except OSError:
-        msg = (
+        raise findings.RefusedError(
             f"{path} is not readable — a missing Dockerfile is a refusal,"
-            " never an empty base list"
-        )
-        raise RefusedError(msg) from None
+            " never an empty base list",
+            status=EXIT_REFUSED,
+        ) from None
     lines = [line for line in text.split("\n") if FROM_LINE.match(line)]
     stages = {found.group(1) for line in lines if (found := STAGE.match(line))}
     refs: list[str] = []
@@ -93,8 +89,9 @@ def bases(path: str) -> list[str]:
         if said and said[0].startswith(PLATFORM):
             said = said[1:]
         if not said:
-            msg = f"{path}: a FROM line names no image: {line}"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"{path}: a FROM line names no image: {line}", status=EXIT_REFUSED
+            )
         ref = said[0]
         if ref.lower() == "scratch" or ref in stages:
             continue
@@ -111,8 +108,10 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Print the external bases of one Dockerfile, one per line.
 
+    A refusal ends the command at the launcher, with EXIT_REFUSED.
+
     Returns:
-        0, or EXIT_REFUSED on a refusal; argparse's 2 on a usage error.
+        0; argparse's 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -124,11 +123,6 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    try:
-        refs = bases(args.dockerfile)
-    except RefusedError as err:
-        findings.finding("", str(err))
-        return EXIT_REFUSED
-    for ref in refs:
+    for ref in bases(args.dockerfile):
         print(ref, flush=True)
     return 0

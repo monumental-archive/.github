@@ -215,7 +215,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333).
           install_args: github:monumental-archive/stele
@@ -248,7 +248,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          "${ORG_PYTHON}" -I belt certificate-issues \
+          "${ORG_PYTHON}" -I . certificate-issues \
             --report "${RUNNER_TEMP}/report.json" --run-url "${RUN_URL}"
 
       # unattested-path: the save half of the checkpoint restore
@@ -292,7 +292,7 @@ jobs:
           CODE: ${{ steps.stele.outputs.code }}
           SAVED: ${{ steps.save.outcome == 'success' }}
         run: |
-          "${ORG_PYTHON}" -I belt verdict --exit-code "${CODE}" \
+          "${ORG_PYTHON}" -I . verdict --exit-code "${CODE}" \
             --report "${RUNNER_TEMP}/report.json" --saved "${SAVED}"
 
       # This job's findings records, for the report job (#1933).
@@ -362,7 +362,7 @@ jobs:
         env:
           KEPT: ${{ needs.start.outputs.kept }}
         run: |
-          "${ORG_PYTHON}" -I belt gain --start run-start.json \
+          "${ORG_PYTHON}" -I . gain --start run-start.json \
             --start-kept "${KEPT}" --checkpoint checkpoint.json \
             --reports "${RUNNER_TEMP}/reports" --legs 14
 

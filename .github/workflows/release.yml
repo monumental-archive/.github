@@ -98,7 +98,7 @@ jobs:
       - name: Install the tools the tag step runs, and nothing else
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           # No tool cache in a job that tags a release (cache poisoning):
           # everything downstream of this tag gets signed.
           cache: false
@@ -112,7 +112,7 @@ jobs:
           # tools `belt tag-release` runs are installed: `stele` derives
           # the plan, `gitsign` signs the tag. git and gh are the runner's,
           # and the belt's Python the canon action's.
-          # `tests/release/test_job_installs.py` holds this list to the
+          # `tests/repo/release/test_job_installs.py` holds this list to the
           # command's calls.
           install_args: github:monumental-archive/stele aqua:sigstore/gitsign
 
@@ -137,7 +137,7 @@ jobs:
           git config user.email "tag-mint[bot]@users.noreply.github.com"
           git remote set-url origin \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" tag-release
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" tag-release
   release-pr:
     name: Maintain the Release PR
     # The release-published leg closes seam 5 of #358: this job runs on
@@ -200,14 +200,14 @@ jobs:
         # the coverage floor below runs the caller's own test suite.
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       - name: Prepare the release
         # No token: `belt prepare-release` derives the plan from the local
         # history and writes the tree it names, reaching no forge.
         id: prepare
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" prepare-release'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" prepare-release'
 
       - name: Derive and prove pgrx upgrade scripts
         # Upgrade SQL is a build product, never authored (#132): derived
@@ -227,7 +227,7 @@ jobs:
           VERSION: ${{ steps.prepare.outputs.version }}
           PREV_MANIFEST: ${{ steps.prepare.outputs.current }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" generate-pgrx-upgrade \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" generate-pgrx-upgrade \
             --repo "${GITHUB_REPOSITORY}" --version "${VERSION}" \
             --prev-manifest "${PREV_MANIFEST}"
 
@@ -252,7 +252,7 @@ jobs:
           # Read-only: this repository's artifact listing, one run, and
           # one artifact download (`actions: read` above).
           GH_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-coverage-floor'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-coverage-floor'
 
       - name: Mint the Release-PR token
         # Minted on both paths. A range of nothing but chore/ci/docs
@@ -283,7 +283,7 @@ jobs:
           # measurement of the tree the plan describes. Everything else
           # the commit carries is the plan's own file list (stele#155).
           EXTRA_FILES: ${{ steps.upgrade.outputs.files }} ${{ steps.floor.outputs.files }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" release-pr open'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-pr open'
 
       - name: Close a Release PR left with nothing to release
         # Merging a Release PR is the commitment point, and its title
@@ -297,5 +297,5 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           RELEASE_BRANCH: ${{ steps.prepare.outputs.branch }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" release-pr close'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-pr close'
 ...

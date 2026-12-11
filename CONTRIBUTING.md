@@ -32,10 +32,13 @@ executable form:
    `lefthook run post-checkout`, run in that clone, is its remedy.
 
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes on
-   your machine, it passes in CI. The one exception is Python mutation
-   (`test:python-mutants`): CI runs it as a job of its own, from the
-   state the default branch kept, and `ci` does not collect it, since
-   a clone's first run is the whole package from nothing.
+   your machine, it passes in CI. Two exceptions are jobs of the
+   workflow's that `ci` the task never reaches. Python mutation
+   (`test:python-mutants`) runs as a job of its own, from the state
+   the default branch kept, since a clone's first run is the whole
+   package from nothing (#2698). On a release commit in the merge
+   queue the gate also triages the lock against the advisory feed
+   (#2727).
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
@@ -153,10 +156,12 @@ holds, in every repository, for every change.
 - **A rule is turned off on evidence.** Before a rule is turned off,
   or a finding is called a false positive, it is checked against the
   compiler and the tool's own documentation, and the org's own config
-  is the first suspect. When two rules refuse each other's fix, the
-  one whose remedy is the other's finding is turned off. A
-  suppression that moves with the code it covers, at the same or a
-  narrower scope and with its reason, is not a new one.
+  is the first suspect. An unstable rule (ruff's preview) is on only
+  when it is named, after its own page is read and its remedy probed;
+  a stable rule is on with its group. When two rules refuse each
+  other's fix, the one whose remedy is the other's finding is turned
+  off. A suppression that moves with the code it covers, at the same
+  or a narrower scope and with its reason, is not a new one.
 - **The class, not the instance.** Every defect has a cause that
   produced it: a shape, a missing invariant, a tool used two ways, a
   tool that does not fit. A fix removes that cause, so that the whole
@@ -219,8 +224,8 @@ own work and adds the task that runs it to its row.
 
 | # | Property | What breaks without it | Mechanism | Issue |
 |---|---|---|---|---|
-| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; Python's in the gate too | Python: `audit:mutants` weekly and `test:python-mutants` in the gate (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]`) [#1354] [#2177] [#2698], Rust: `audit:mutants` (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355], Go: `audit:mutants` (gomu; adopt with an empty root `.gomuignore`) [#1356], TypeScript [#1358] |
-| 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged [#2163], branches held over one database [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
+| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; Python's in the gate too | Python: `audit:mutants` weekly and `test:python-mutants` in the gate (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706] [#2698], Rust: `audit:mutants` (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355], Go: `audit:mutants` (gomu; adopt with an empty root `.gomuignore`) [#1356], TypeScript [#1358] |
+| 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
 | 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]) |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
 | 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate already runs on Linux and the Mac | this section |
@@ -255,12 +260,25 @@ Belt Python is tested in the process that runs the tests, and only
 there ([#2177]): a test imports the module and calls its functions,
 or its `main(argv)` with pytest's `capsys` and `monkeypatch` where the
 command line is the unit. A test starts a process to test what is
-not belt Python: git, stele, a shell task body, a tool. A row that
-starts the belt in that process carries the `belt_child` marker, and
-the mutation run leaves it out: mutmut links a row to a mutant only
-through calls in the row's own process. One row,
-`tests/test_launcher.py`, runs the launcher itself, for what only a
-real process shows: dispatch, `-I` and the exit status.
+not belt Python: git, stele, a shell task body, a tool.
+
+A repository's tests are two suites, by what a row is about
+([#2706]). A **unit row**'s subject is the package: it imports a
+module and calls it, may start a process that is not the package (git
+on a tree the row made, a tool), and reads the files delivered beside
+the package through the package. A **repository row**'s subject is
+the repository as a tree: a task file run as mise runs it, a planted
+tree, a tool run on the package's source, a law read from a tracked
+file's text, and every row that starts the package's Python as a
+child, such as the one that runs the launcher itself, for what only a
+real process shows: dispatch, `-I` and the exit status. The one test
+for a row: it is a repository row if and only if it needs something
+only the repository suite provides. In the canon the two are
+`tests/unit/` and `tests/repo/`: a directory, unlike a marker, scopes
+the fixtures, so a unit row cannot reach the tree. mutmut's selection
+is the unit suite, named in the repository's `[mutmut]`: mutmut runs
+its tests in a copy of the package, and links a row to a mutant only
+through calls in the row's own process. Both suites run in the gate.
 
 Coverage and mutation see only what runs in the test's process:
 mutmut's map is one baseline run's, and a function only a child
@@ -269,6 +287,7 @@ red. An in-process row also skips an interpreter start, 0.06 s on the
 runner ([#1766]), and its failure names the function.
 
 [#1766]: https://github.com/monumental-archive/.github/issues/1766
+[#2706]: https://github.com/monumental-archive/.github/issues/2706
 
 ### A copied fixture keeps its source's licence
 
@@ -349,12 +368,12 @@ red on any identifier a `REUSE.toml` names without its
 ### Coverage comes from the one test run
 
 The suite runs once per gate, and coverage is measured in that run
-(#1667). A repository's `test` task runs its test command through the
-belt's `measured`:
+(#1667). A repository's `test` task (its file, `mise-tasks/test`) runs
+its test command through the belt's `measured`, the belt started as the
+tree it is delivered in (#2743):
 
-```toml
-[tasks.test]
-run = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured pytest'
+```bash
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured pytest
 ```
 
 With a `.coverage-floor` in the tree, `measured` adds the measurement
@@ -370,7 +389,7 @@ is red by name.
 A Go suite runs the same way, with the repository's own flags:
 
 ```bash
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured go test -race ./...
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured go test -race ./...
 ```
 
 Every `go test` the command starts is measured (#1651), so the
@@ -402,7 +421,11 @@ survivor elsewhere in the package. Anything
 that is random (the random half of property testing), needs a
 second toolchain (Rust branch coverage) or re-runs the suite at
 several times its cost (Go condition coverage) runs on the Monday
-audit, never on a pull request.
+audit, never on a pull request. One exception reads the network, by
+name (#2727): a release commit in the merge queue is triaged against
+the advisory feed, because that merge is the release's commitment
+point. Every other commit, and every pull-request run, stays
+deterministic.
 
 ### Every defect issue carries the regression line
 

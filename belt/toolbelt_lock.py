@@ -26,7 +26,8 @@ Exit 0 with one summary line on stdout when every pinned tool has a
 lock entry, or on a skip. Exit 1 with a finding when one has none, or
 when the config pins no tool at all: a check that checked nothing does
 not pass. Exit 2 when the config or the lock is not TOML, or its
-`tools` is not a table; when both are, each is named.
+`tools` is not a table: a refusal naming the file, and when both are,
+the two refusals together, each named (#2706).
 """
 
 import argparse
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
     import pathlib
 
 NAME = "lint:toolbelt-lock"
+EXIT_ERROR = 2
 
 
 def tools_of(path: pathlib.Path) -> list[str]:
@@ -48,9 +50,20 @@ def tools_of(path: pathlib.Path) -> list[str]:
     Returns:
         The keys of the document's `tools` table.
 
+    Raises:
+        findings.RefusedError: the file is not TOML, or its `tools` is not
+            a table, the loader's words beside its name; status EXIT_ERROR.
+
     """
-    doc = load_toml(path.read_bytes())
-    return list(as_object(doc.get("tools", {}), "tools"))
+    try:
+        doc = load_toml(path.read_bytes())
+        return list(as_object(doc.get("tools", {}), "tools"))
+    except UndecodableError as err:
+        raise findings.RefusedError(
+            f"cannot read {path} — {err}",
+            ["a file this cannot read is not one it may pass"],
+            status=EXIT_ERROR,
+        ) from err
 
 
 def main(argv: list[str]) -> int:
@@ -59,27 +72,28 @@ def main(argv: list[str]) -> int:
     Returns:
         The exit status.
 
+    Raises:
+        ExceptionGroup: the config, the lock, or both, cannot be read:
+            each one's refusal, in that order.
+
     """
     argparse.ArgumentParser(
         prog="belt toolbelt-lock",
         description="Every pinned tool has a locked entry (mise config vs mise.lock)",
     ).parse_args(argv)
-    found = located(NAME)
+    found = located()
     if found is None:
         return 0
     config, lock = found
     tools: dict[pathlib.Path, list[str]] = {}
+    unread: list[findings.RefusedError] = []
     for path in (config, lock):
         try:
             tools[path] = tools_of(path)
-        except UndecodableError as err:
-            findings.finding(
-                "",
-                f"cannot read {path} — {err}",
-                ["a file this cannot read is not one it may pass"],
-            )
-    if config not in tools or lock not in tools:
-        return 2
+        except findings.RefusedError as refused:
+            unread.append(refused)
+    if unread:
+        raise ExceptionGroup("the config or the lock cannot be read", unread)
     pinned = tools[config]
     locked = set(tools[lock])
     if not pinned:

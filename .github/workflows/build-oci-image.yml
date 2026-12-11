@@ -245,7 +245,7 @@ jobs:
         with:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path).
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # Only what this job's steps call (#1333): stele. The FROM
           # parse is the belt's Python, which the canon action installs.
@@ -262,7 +262,7 @@ jobs:
         # verify-release.yml does.
         run: |
           set -euo pipefail
-          refs=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" dockerfile-bases \
+          refs=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" dockerfile-bases \
             "${UNTRUSTED_CONTEXT}/${UNTRUSTED_DOCKERFILE}")
           args=()
           while IFS= read -r ref; do
@@ -348,7 +348,7 @@ jobs:
         if: ${{ inputs.prepare != '' || inputs.binary-crate != '' }}
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "every class that ships a Rust binary" \
             rust cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -361,12 +361,12 @@ jobs:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path, the installer
           # included).
-          version: 2026.12.2
+          version: 2026.12.3
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
-          # tests/release/test_job_installs.py holds the list to the calls.
+          # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Materialise build artifacts into the context (prepare)
@@ -451,7 +451,7 @@ jobs:
              | if length != 1 then error("binary-crate resolves to \(length) packages") else .[0] end' \
             <<< "${meta}")
           export PACKAGE
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" rust-build
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build
       - name: Stage the plan under its artifact's name
         # The artifact carries its own name (#2178): publish.yml merges
         # every sbom-plan-* flat and reads sbom-plan-*/plan.json, so the
@@ -557,9 +557,9 @@ jobs:
         # poison. The push, its determinism set (#118), the digest check
         # and the per-arch record (a file, because a matrix job's outputs
         # overwrite one another) are belt/release/registry.py (#1382), tested
-        # by tests/release/test_registry.py.
+        # by tests/unit/release/test_registry.py.
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" registry push --image "${IMAGE}"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry push --image "${IMAGE}"
           --file "${UNTRUSTED_CONTEXT}/${UNTRUSTED_DOCKERFILE}"
           --context "${UNTRUSTED_CONTEXT}" --digests /tmp/digests
           --arch "${ARCH}"

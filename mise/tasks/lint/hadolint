@@ -1,10 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections dockerfiles
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:hadolint: no Dockerfile tracked, skipped"
-  exit 0
-}
-printf '%s\0' "${files[@]}" | xargs -0 hadolint --failure-threshold style --disable-ignore-pragma --no-color
-count=$(printf '%s\0' "${files[@]}" | tr -cd '\0' | wc -c | tr -d " ")
-echo "lint:hadolint: ${count} Dockerfile(s) clean at style threshold"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" hadolint

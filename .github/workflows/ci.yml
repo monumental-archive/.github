@@ -71,8 +71,8 @@ permissions:
 # there, saved back under the new key, carried every version ever used
 # forward (#1285, #1330), so the default branch takes an exact hit or
 # builds clean. Off it, nothing restored is ever saved, so nothing
-# carried over is written back. tests/release/test_gate_caches.py holds each
-# cache step in ci.yml to this.
+# carried over is written back. tests/repo/release/test_gate_caches.py
+# holds each cache step in ci.yml to this.
 env:
   ORG_GATE_CACHE_SAVE: >-
     ${{ github.event_name == 'push'
@@ -142,6 +142,7 @@ jobs:
       split: ${{ steps.shards.outputs.split }}
       test-split: ${{ steps.shards.outputs.test-split }}
       shard-times: ${{ steps.shard-times.outputs.cache-matched-key }}
+      release: ${{ steps.release.outputs.release }}
       python-mutants: ${{ steps.python-mutants.outputs.adopted }}
     steps:
       - name: Check out caller repository
@@ -158,7 +159,7 @@ jobs:
           set -euo pipefail
           # The canon's one writer of workflow commands (#1660).
           . .org-canon/mise/workflow-command.sh
-          majors=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" pgrx-plan)
+          majors=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pgrx-plan)
           echo "majors=${majors}" >> "${GITHUB_OUTPUT}"
           org_notice "pgrx legs planned: ${majors}"
           # Every leg the floor records has its owning job planned
@@ -167,8 +168,16 @@ jobs:
           # a recorded leg no job will measure is red here, by name. The
           # majors go as the plan wrote them, JSON for the helper's one
           # decoder to read: no shell takes them apart (#1880).
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor planned \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" coverage-floor planned \
             --majors-json "${majors}"
+
+      # Whether the head is a release commit (#2727): the trailer
+      # lint:release-planned reads, read by the same helper. In a merge
+      # group it is the release commit as it will land, which the
+      # `release-triage` job below triages.
+      - name: Say whether the head is a release commit
+        id: release
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-planned planned >> "${GITHUB_OUTPUT}"'
 
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
@@ -177,13 +186,13 @@ jobs:
       # how; a defect in the file is red here, by name.
       - name: Plan the gate's shards
         id: shards
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard plan >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"'
 
       # Whether the Python mutation gate runs (#2698): mutmut's own
       # section, read from the tracked file, as repo-mutants.yml reads it.
       - name: Python adopts mutation with mutmut's own configuration
         id: python-mutants
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutants-python adopted >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-python adopted >> "${GITHUB_OUTPUT}"'
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push
@@ -297,7 +306,7 @@ jobs:
         if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
         env:
           ORG_QUEUE_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" queue-head'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" queue-head'
 
       # The Rust toolchains live INSIDE the directory the tool cache
       # below restores (#1165). mise installs rust through rustup, and
@@ -320,14 +329,14 @@ jobs:
       # installed all 34 belt tools in every repository, then 29 of 74
       # lints skipped on stele. mise/gate-tools.toml says when each tool
       # is needed — derived from the tasks and held to them by
-      # tests/test_gate_tools.py — and the helper disables the rest
+      # tests/repo/test_gate_tools.py — and the helper disables the rest
       # (MISE_DISABLE_TOOLS): not installed, not auto-installed by
       # `mise run`, not on PATH, so a lint that needs one reds by name.
       # The caller's own config installs exactly as it did, and no tool
       # it pins is ever disabled. Local runs are unchanged: nothing sets
       # it there.
       - name: Leave out the belt tools this tree does not need
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-tools disable'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-tools disable'
 
       # The tool cache's name (#1406): the key jdx/mise-action v5.2.7
       # rendered when it restored and saved this cache itself, reproduced
@@ -354,7 +363,7 @@ jobs:
         id: tool-key
         env:
           ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key tool mise-v2 .org-canon'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits caches exactly
@@ -406,7 +415,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # unattested-path: the write half of the tool cache restored
@@ -494,7 +503,7 @@ jobs:
         if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
         env:
           ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
 
       # unattested-path: same standing as the Go caches above — this
       # gate signs and publishes nothing, cargo checks every registry
@@ -604,7 +613,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         # The composition, the title's own-reference refusal (#800) and
         # the CRLF body (#880): belt/squash_message.py (#1386).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" squash-message'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" squash-message'
       # (no blank line above: lint:shell-embedded captures trailing
       # blanks into the run: block and shfmt refuses them)
 
@@ -647,7 +656,7 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
@@ -814,14 +823,14 @@ jobs:
       # toolchains and four Postgres majors it never ran. The caller's
       # config decides the versions, the canon decides which tools
       # (#1333): the first Rust, cargo-pgrx, and the one Postgres entry
-      # at this leg's major. tests/release/test_job_installs.py holds the list
-      # to the calls of belt/pgrx_test.py and belt/pgrx_env.py.
+      # at this leg's major. tests/repo/release/test_job_installs.py holds
+      # the list to the calls of belt/pgrx_test.py and belt/pgrx_env.py.
       - name: Read the caller's pinned build inputs
         id: pins
         env:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
             --input-of "every pgrx leg of the gate" \
             --major "postgresql-binaries=${ORG_PGRX_MAJOR}" \
             rust cargo-pgrx >> "${GITHUB_OUTPUT}"
@@ -832,8 +841,8 @@ jobs:
       # pin bump names a new cache while the prefix still finds the last
       # one and installs only what moved. ORG_TOOL_INSTALL is the
       # install step's install_args, word for word
-      # (tests/release/test_gate_caches.py). Move `v1` when the cache's
-      # CONTENTS must change and its key would not (#1165).
+      # (tests/repo/release/test_gate_caches.py). Move `v1` when the
+      # cache's CONTENTS must change and its key would not (#1165).
       - name: Name the tool cache
         id: tool-key
         env:
@@ -841,7 +850,7 @@ jobs:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
           ORG_TOOL_INSTALL: jq aqua:taiki-e/cargo-llvm-cov ${{ steps.pins.outputs.install }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
             .org-canon --install "${ORG_TOOL_INSTALL}"
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the tool cache
@@ -862,7 +871,7 @@ jobs:
       - name: Install mise and the leg's tools
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
           # belt tools by the belt's keys, then the caller's inputs.
           # cargo-llvm-cov: a repository with a floor measures its
@@ -887,7 +896,7 @@ jobs:
         id: rustc
         env:
           ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the cargo cache
@@ -1003,13 +1012,13 @@ jobs:
       # The gate job's tool selection and cache name, so this job
       # restores the entry the gate's test leg saved (#1406, #1410).
       - name: Leave out the belt tools this tree does not need
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-tools disable'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-tools disable'
 
       - name: Name the tool cache
         id: tool-key
         env:
           ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key tool mise-v2 .org-canon'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
 
       # unattested-path: the gate's tool cache, on the gate job's
       # standing (#1406): this job signs and publishes nothing, restores
@@ -1026,7 +1035,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # unattested-path: the write half of the restore above, on its
@@ -1050,7 +1059,7 @@ jobs:
       - name: Every shard's share is its task's whole population
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard union "${REPORTS}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard union "${REPORTS}"'
 
       # unattested-path: the times, kept (#2664): on a push to the
       # default branch, this run's times laid over the newest entry, a
@@ -1072,7 +1081,7 @@ jobs:
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
           TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" shard-times merge "${REPORTS}" "${TIMES}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" shard-times merge "${REPORTS}" "${TIMES}"'
 
       # unattested-path: the write half of the restore above, on its
       # standing (#1406).
@@ -1098,7 +1107,7 @@ jobs:
         env:
           ROWS: ${{ runner.temp }}/coverage-rows
           RUN: ${{ runner.temp }}/coverage-run
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" coverage-merge "${ROWS}" "${RUN}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" coverage-merge "${ROWS}" "${RUN}"'
 
       - name: Judge the floor over every row
         if: ${{ needs.plan.outputs.test-split == 'true' }}
@@ -1129,6 +1138,70 @@ jobs:
           path: ${{ runner.temp }}/coverage-reports/coverage-figures.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  # A RELEASE COMMIT IS TRIAGED BEFORE IT LANDS (#2727). The release's
+  # dependency triage ran only after the tag (publish.yml's `sbom` job,
+  # #211), so an advisory or a yank already true when the Release PR
+  # merged burned a version: edtf v2.0.2, a yanked serde, refused after
+  # its tag was minted. Merging the Release PR is the commitment point,
+  # and the merge group is the release commit as it will land, so the
+  # same two tasks run here, on a merge group whose head is a release
+  # commit, and nowhere else. It is the one exception to "the gate is
+  # deterministic" (CLAUDE.md): it reads the advisory feeds, and a feed
+  # that cannot be reached is red, and the Release PR is queued again.
+  # Red, the queue removes the Release PR: no release commit lands and
+  # no tag is minted. The publish-time triage stays the last word.
+  #
+  # It installs as the `sbom` job does, uncached, the list held to the
+  # tasks' calls by tests/repo/release/test_job_installs.py. It mints
+  # nothing and holds only the job's read token; both tasks skip clean
+  # where no Cargo.lock or go.mod is tracked.
+  release-triage:
+    name: gate (release triage)
+    needs: plan
+    if: ${{ github.event_name == 'merge_group' && needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # The list is the whole install: no `mise run` installs the rest
+      # (#1412).
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Read the caller's pinned build inputs
+        # The caller's config decides the versions; the canon decides
+        # which tools (#1333). One reader, belt/release/caller_pins.py.
+        id: pins
+        run: |
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+            --input-of "the release triage in the merge queue" \
+            --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
+      - name: Install mise and the triage's tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.3
+          cache: false
+          install_args: >-
+            github:monumental-archive/stele aqua:EmbarkStudios/cargo-deny
+            ${{ steps.pins.outputs.install }}
+
+      - name: Triage the release commit's lock against the advisory feed
+        run: mise run audit:deny
+
+      - name: Triage the release commit's Go module graph against the advisory feed
+        run: mise run audit:go-vulns
 
   # WHAT A CHANGE DID TO PYTHON'S MUTANTS (#2698). mutmut keeps what it
   # judged in `mutants/` and, between runs, re-tests only the functions
@@ -1173,12 +1246,12 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       - name: Name the base's state
         id: state
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" mutants-python state >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-python state >> "${GITHUB_OUTPUT}"'
 
       # unattested-path: mutmut's state, written only by the default
       # branch (below, and the weekly run), read here, where nothing is
@@ -1219,6 +1292,7 @@ jobs:
       - gate
       - pgrx
       - coverage
+      - release-triage
       - python-mutants
     if: ${{ always() }}
     runs-on: ubuntu-26.04
@@ -1226,28 +1300,30 @@ jobs:
     steps:
       - name: Every part of the gate passed
         env:
-          PLAN: ${{ needs.plan.result }}
-          GATE: ${{ needs.gate.result }}
-          PGRX: ${{ needs.pgrx.result }}
+          # One job per line, `name=result`, with `=false` appended where
+          # a skip is not a failure: the coverage job where no leg was
+          # split, the release triage where it is not due (#2727), the
+          # Python mutation gate where the tree does not adopt it (#2698).
+          # A job added later is one line here and no shell.
+          RESULTS: |-
+            plan=${{ needs.plan.result }}
+            gate=${{ needs.gate.result }}
+            pgrx legs=${{ needs.pgrx.result }}
+            coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
+            release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
+              && needs.plan.outputs.release == 'true' }}
+            python mutants=${{ needs.python-mutants.result }}=${{ needs.plan.outputs.python-mutants }}
           MAJORS: ${{ needs.plan.outputs.majors }}
-          COVERAGE: ${{ needs.coverage.result }}
-          SPLIT: ${{ needs.plan.outputs.split }}
-          # The Python mutation gate's result where the tree adopts it;
-          # where it does not, the job is skipped by design and counts as
-          # passed.
-          MUTANTS: >-
-            ${{ needs.plan.outputs.python-mutants == 'true'
-            && needs.python-mutants.result || 'success' }}
-        # Prints what the jobs above computed, one name/result pair at a
-        # time; the pgrx legs may be skipped only when none were planned,
-        # and the coverage job only when no leg was split.
-        # Every branch is a row in tests/test_gate_verdict.py (#1386).
+        # Reads what the jobs above computed, one job at a time: a job
+        # passes when it succeeded, or was skipped where its third field
+        # says a skip is not a failure; the pgrx legs may be skipped only
+        # when none were planned.
+        # Every branch is a row in tests/repo/test_gate_verdict.py (#1386).
         run: |
           set -euo pipefail
           status=0
-          for pair in "plan=${PLAN}" "gate=${GATE}" "pgrx legs=${PGRX}" "coverage=${COVERAGE}" "python mutants=${MUTANTS}"; do
-            name=${pair%%=*} result=${pair#*=}
-            [[ ${result} != success && "${name} ${result} ${SPLIT}" != "coverage skipped false" ]] || continue
+          while IFS='=' read -r name result due; do
+            [[ ${result} != success && "${result} ${due}" != "skipped false" ]] || continue
             if [[ ${name} == "pgrx legs" && ${result} == skipped ]]; then
               [[ ${MAJORS} != "[]" ]] || continue
               # No canon tree in this job: one printf, whose format is a literal
@@ -1257,7 +1333,7 @@ jobs:
               printf '::error::a job the gate needs did not succeed\n  job %q: %q\n' "${name}" "${result}"
             fi
             status=1
-          done
+          done <<< "${RESULTS}"
           [[ ${status} -eq 0 ]] || exit 1
           printf 'ci: plan, gate and every pgrx leg (%q) passed\n' "${MAJORS}"
   # The badge feed, never the gate: uploads the coverage reports the
@@ -1270,7 +1346,7 @@ jobs:
   # needs a tool it lacked hung it for its 30 minutes on every push to
   # main. Now it installs nothing and runs no task: the number the
   # badge shows is the number the gate enforced, from one run.
-  # tests/release/test_job_installs.py holds it to that.
+  # tests/repo/release/test_job_installs.py holds it to that.
   #
   # IT READS NO JOB OUTPUT (#1740). The gate is a matrix, and a matrix
   # job has one set of outputs for all its legs, so no output could say

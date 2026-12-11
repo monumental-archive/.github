@@ -36,7 +36,6 @@ from belt import (
     coverage_measure,
     coverage_run,
     findings,
-    go_toolchain,
     mise_tasks,
     tracked,
 )
@@ -45,7 +44,7 @@ LABEL = "coverage:adopt"
 NO_TEST = "no test task — adoption measures the repository's own test run;"
 REMEDY = (
     'define one whose test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}"'
-    ' -I "${ORG_CANON_DIR:?}/belt" measured'
+    ' -I "${ORG_CANON_DIR:?}" measured'
 )
 NOTHING = (
     f"{LABEL}: no measurable language (go.mod, Cargo.toml, tracked *.py with a"
@@ -73,7 +72,7 @@ def start() -> int:
     """
     try:
         defined = "test" in mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
+    except findings.RefusedError as err:
         findings.finding("", str(err))
         return 1
     if not defined:
@@ -95,8 +94,7 @@ def legs() -> list[str] | None:
         The `<leg> <percent>` lines, in the order the floor takes them;
         None when the tree has no measurable language, after saying so.
 
-    Raises:
-        findings.RefusedError: the go-branches measurement was refused.
+    A refused go-branches measurement ends the step at the launcher.
 
     """
     with coverage_run.overriding({"ORG_COVERAGE_DISCOVER": "1"}):
@@ -111,10 +109,7 @@ def legs() -> list[str] | None:
         else:
             print(NO_NIGHTLY)
     if tracked.has("go.mod"):
-        try:
-            out.append(coverage_go_branches.measure())
-        except go_toolchain.RefusedError as refused:
-            raise findings.RefusedError(refused.message, refused.detail) from refused
+        out.append(coverage_go_branches.measure())
     return out
 
 

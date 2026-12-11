@@ -113,7 +113,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from belt import decoded, findings, go_toolchain, shard
-from belt.go_toolchain import RefusedError, Toolchain, run_tool
+from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.tracked import has, tracked
 from belt.typed_std import required
 
@@ -406,13 +406,13 @@ def listing(root: Path, tools: Toolchain) -> list[Package]:
         Each package with its directory and Go files.
 
     Raises:
-        RefusedError: `go list` failed.
+        GoRefusedError: `go list` failed.
 
     """
     done = run_tool([tools.go, "list", "-f", LISTING, "./..."], tools.env, root)
     if done.returncode != 0:
         msg = f"go list exited {done.returncode}"
-        raise RefusedError(msg)
+        raise GoRefusedError(msg)
     packages = []
     for line in sorted(done.stdout.splitlines()):
         fields = line.split("\t")
@@ -460,7 +460,7 @@ def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -
         The run's output.
 
     Raises:
-        RefusedError: the suite fails before any mutant, its output shown.
+        GoRefusedError: the suite fails before any mutant, its output shown.
 
     """
     done = subprocess.run(
@@ -481,7 +481,7 @@ def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -
     if done.returncode != 0:
         sys.stderr.write(done.stdout)
         msg = f"the suite fails before any mutant (go test exited {done.returncode})"
-        raise RefusedError(msg)
+        raise GoRefusedError(msg)
     return done.stdout
 
 
@@ -802,8 +802,8 @@ def run(root: Path, named: tuple[int, int]) -> int:
     try:
         with tempfile.TemporaryDirectory() as scratch:
             return mutated(root, named, Path(scratch))
-    except RefusedError as bad:
-        findings.finding(LANGUAGE, bad.message, bad.detail)
+    except GoRefusedError as bad:
+        findings.finding(LANGUAGE, str(bad), bad.detail)
         return EXIT_RED
 
 
@@ -820,7 +820,7 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    except shard.ShardError as bad:
+    except findings.RefusedError as bad:
         findings.finding("", str(bad))
         return EXIT_RED
     return run(Path.cwd().resolve(), named or (1, 1))

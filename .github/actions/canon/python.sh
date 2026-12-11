@@ -2,7 +2,7 @@
 # Install the belt's Python and export its path as ORG_PYTHON (#1543),
 # and the canon tree as ORG_CANON_DIR (#2191): the two names a step
 # starts the belt with, the one way every task does,
-# `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" <command>`.
+# `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" <command>`.
 #
 # The canon action's last step. Every workflow step that runs a tracked
 # helper runs `"${ORG_PYTHON}" <helper.py>`, so the helpers run under

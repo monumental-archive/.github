@@ -1,0 +1,65 @@
+{
+  "profiler": "on",
+  "preload": "pg_stat_statements,pgaudit,plpgsql,plpgsql_check",
+  "functions": [
+    {
+      "function": "kind(integer)",
+      "statement_count": 15,
+      "ran": [1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 13, 15],
+      "branches": [
+        {
+          "stmtid": 2,
+          "branch_num": 1,
+          "exec_count": 1
+        },
+        {
+          "stmtid": 2,
+          "branch_num": 2,
+          "exec_count": 1
+        },
+        {
+          "stmtid": 2,
+          "branch_num": 3,
+          "exec_count": 0
+        },
+        {
+          "stmtid": 5,
+          "branch_num": 1,
+          "exec_count": 1
+        },
+        {
+          "stmtid": 5,
+          "branch_num": 2,
+          "exec_count": 0
+        },
+        {
+          "stmtid": 5,
+          "branch_num": 3,
+          "exec_count": 0
+        },
+        {
+          "stmtid": 8,
+          "branch_num": 1,
+          "exec_count": 1
+        },
+        {
+          "stmtid": 10,
+          "branch_num": 1,
+          "exec_count": 0
+        },
+        {
+          "stmtid": 12,
+          "branch_num": 1,
+          "exec_count": 2
+        },
+        {
+          "stmtid": 12,
+          "branch_num": 2,
+          "exec_count": 0
+        }
+      ],
+      "findings": [],
+      "source": "\nDECLARE\n  r text := 'z';\nBEGIN\n  IF n > 0 THEN\n    r := 'p';\n  ELSIF n < 0 THEN\n    r := 'n';\n  END IF;\n  CASE n\n    WHEN 1 THEN r := r || '1';\n    WHEN 2 THEN r := r || '2';\n    ELSE NULL;\n  END CASE;\n  FOR i IN 1..n LOOP\n    r := r || 'x';\n  END LOOP;\n  WHILE n > 5 LOOP\n    r := r || 'w';\n  END LOOP;\n  BEGIN\n    PERFORM 1 / (n - 3);\n  EXCEPTION WHEN division_by_zero THEN\n    r := r || 'd';\n  END;\n  RETURN r;\nEND\n"
+    }
+  ]
+}

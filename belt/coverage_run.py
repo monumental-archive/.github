@@ -161,11 +161,13 @@ def rust_env(label: str) -> dict[str, str]:
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=subject) from err
     if not target:
-        msg = "cargo metadata named no target_directory — nowhere to measure Rust into"
-        raise findings.RefusedError(msg, subject=subject)
+        raise findings.RefusedError(
+            "cargo metadata named no target_directory — nowhere to measure Rust into",
+            subject=subject,
+        )
     try:
         compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
-    except (OSError, ValueError) as err:
+    except OSError as err:
         raise findings.RefusedError(str(err)) from err
     derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}"}
     shown = subprocess.run(
@@ -175,8 +177,9 @@ def rust_env(label: str) -> dict[str, str]:
         env=os.environ | derived,
     )
     if shown.returncode != 0:
-        msg = f"{' '.join(SHOW_ENV)} exited {shown.returncode}"
-        raise findings.RefusedError(msg, status=shown.returncode)
+        raise findings.RefusedError(
+            f"{' '.join(SHOW_ENV)} exited {shown.returncode}", status=shown.returncode
+        )
     return derived | exports(shown.stdout)
 
 

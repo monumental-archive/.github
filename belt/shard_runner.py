@@ -13,15 +13,21 @@ records (ORG_SHARD_REPORTS), it also asks the runner for each unit's
 time, in the report the runner is designed to write
 (belt/shard_times.py reads each). Four runners, each in its own terms:
 
-    vitest    the population is vitest's own `list --filesOnly`, with
-              the run's own arguments; the share is written to a file
-              ORG_SHARD_SHARE names, which the belt's plugin
-              (mise/vitest-shards.mjs) keeps in place of vitest's own
-              `--shard=k/n` slice, and ORG_SHARD_DURATIONS names where
-              the plugin writes each file's time. The report's `ran` is
-              vitest's own `list --filesOnly --shard=k/n` with the share
-              set, so a tree whose config does not load the plugin runs
-              vitest's own slices and the union check reds it by name.
+    vitest    the population is vitest's own `list --filesOnly
+              --json`, with the run's own arguments, each file named
+              relative to the run's root (the working directory) and
+              a file two projects list once; the run is handed
+              `--shard=k/n` and the protocol below, which the
+              repository's own config keeps: a sequencer
+              (`sequence.sequencer`, a class extending vitest's
+              `BaseSequencer`) that runs the share in place of vitest's
+              own slice, and a reporter (`reporters`) that writes the
+              durations. The adapter lists `list --filesOnly --json
+              --shard=k/n` with the share set, and a listing that is not
+              the share is red by name before anything runs: vitest did
+              not keep it. The JSON listing, not the text one, because
+              with `test.projects` vitest leads each text line with
+              `[<project>] ` (#2739).
     nextest   the population is `cargo nextest list`'s matching tests,
               by binary id, then test name; the run is handed one exact
               filterset per test of its share, `-E 'binary_id(=<b>) &
@@ -47,6 +53,15 @@ time, in the report the runner is designed to write
               go`). A shard holding none runs `true` (a bare `go test`
               would test `.`).
 
+THE VITEST PROTOCOL, here and nowhere else:
+
+    ORG_SHARD_SHARE      a file holding this shard's share, one file to
+                         a line, each relative to the run's root, no
+                         trailing newline; on every sharded run.
+    ORG_SHARD_DURATIONS  where the reporter writes `{file:
+                         milliseconds}`, as JSON; only where the row
+                         records.
+
 A command with none of the four goes unchanged: `measured` also runs
 a task's setup lines, and the belt's property runners take their share
 from the same deal themselves (`shard.dealt`). The plan refuses a
@@ -65,6 +80,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -152,17 +168,13 @@ COUNTED = re.compile(r"(.+\.py): [0-9]+")
 PYTHON_M_PYTEST = 3
 # The interpreters a `<python> -m pytest` run may start with.
 PYTHONS = re.compile(r"python(3(\.[0-9]+)?)?")
-# What the belt's vitest plugin reads (mise/vitest-shards.mjs).
+# The vitest protocol's variables (the module's docstring).
 SHARE = "ORG_SHARD_SHARE"
 DURATIONS = "ORG_SHARD_DURATIONS"
 
 
 # The profile the nextest adapter's tool config names.
 PROFILE = "org"
-
-
-class NoAdapterError(Exception):
-    """A runner's listing failed, so its share cannot be named."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +188,21 @@ class Handed:
     reader: Path | None = None
 
 
+def handing(runner: str, files: Sequence[str]) -> dict[str, str]:
+    """Write a vitest run's share in the protocol's form, for its sequencer.
+
+    One file to a line, no trailing newline, beside the shard's report
+    where the row records, else in a scratch directory.
+
+    Returns:
+        What the run's environment gains: SHARE, naming the file.
+
+    """
+    share = shard.recording(runner, ".share") or Path(tempfile.mkdtemp()) / "share"
+    share.write_text("\n".join(files))
+    return {SHARE: str(share)}
+
+
 def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
     """Run a listing command for its standard output.
 
@@ -185,28 +212,30 @@ def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
         Its output.
 
     Raises:
-        NoAdapterError: it failed, naming the command.
+        findings.RefusedError: it failed, naming the command.
 
     """
     done = subprocess.run(argv, capture_output=True, env=os.environ | (env or {}))
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
         sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
-        msg = (
+        raise findings.RefusedError(
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"
         )
-        raise NoAdapterError(msg)
     return done.stdout
 
 
 def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
-    """Give a vitest run its share, through the belt's plugin.
+    """Give a vitest run its share, through the repository's sequencer.
 
     Returns:
-        The run with `--shard=k/n`, the share's file and the durations'
-        named in its environment where the row records; None when it is
-        not a vitest run.
+        The run with `--shard=k/n` and the share's file named in its
+        environment, and the durations' where the row records; None when
+        it is not a vitest run.
+
+    Raises:
+        findings.RefusedError: vitest's sharded listing is not the share.
 
     """
     at = next((i for i, w in enumerate(command) if Path(w).name == "vitest"), None)
@@ -218,20 +247,52 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
     if rest and rest[0] == "run":
         rest = rest[1:]
     head = list(command[: at + 1])
-    listing = [*head, "list", "--filesOnly", *rest]
-    every = run_out(listing).decode().splitlines()
-    env: dict[str, str] = {}
-    share = shard.recording("vitest", ".share.json")
-    if share is not None:
-        share.write_text(json.dumps(shard.dealt(every, k, n)))
-        env[SHARE] = str(share)
+    listing = [*head, "list", "--filesOnly", "--json", *rest]
+    every = vitest_files(run_out(listing))
+    mine = shard.dealt(every, k, n)
+    env = handing("vitest", mine)
     durations = shard.recording("vitest", ".vitest.json")
     if durations is not None:
         env[DURATIONS] = str(durations)
     sliced = [*listing, f"--shard={k}/{n}"]
-    mine = run_out(sliced, env).decode().splitlines()
+    kept = vitest_files(run_out(sliced, env))
+    differ = sorted(set(kept) ^ set(mine))
+    if differ:
+        raise findings.RefusedError(
+            "vitest did not keep the share it was handed (its config names no"
+            f" sequencer that reads {SHARE}); the files that differ:"
+            f" {', '.join(differ)}"
+        )
     shard.report("vitest", " ".join(rest), every, mine)
     return Handed([*head, "run", *rest, f"--shard={k}/{n}"], env)
+
+
+def vitest_files(listing: bytes) -> list[str]:
+    """Read `vitest list --filesOnly --json`: each file, by its root-relative path.
+
+    Returns:
+        Each file once, relative to the run's root (the working
+        directory), sorted: a file two projects list is one unit.
+
+    Raises:
+        findings.RefusedError: the listing is not vitest's, naming what is
+            wrong.
+
+    """
+    root = Path.cwd().resolve()
+    files: set[str] = set()
+    try:
+        entries = decoded.as_array(decoded.load_json(listing), "the listing")
+        for index, entry in enumerate(entries):
+            where = f"listing[{index}]"
+            file = decoded.as_object(entry, where).get("file")
+            path = Path(decoded.as_str(file, f"{where}.file")).resolve()
+            files.add(path.relative_to(root, walk_up=True).as_posix())
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`vitest list --filesOnly --json` is not vitest's listing: {err}"
+        ) from err
+    return sorted(files)
 
 
 def nextest(command: Sequence[str], k: int, n: int) -> Handed | None:
@@ -469,8 +530,11 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Print the command with this shard's share, NUL-separated.
 
+    A malformed shard, or a runner's share that could not be listed
+    or was not kept, is refused where it is found, status 1.
+
     Returns:
-        0, 1 when a runner's share could not be listed, 2 for a bad command line.
+        0, or 2 for a bad command line.
 
     """
     parser = argparse.ArgumentParser(
@@ -489,10 +553,6 @@ def main(argv: list[str]) -> int:
     )
     command = args.command
     named = shard.read()
-    try:
-        out = command if named is None else share(command, *named).command
-    except NoAdapterError as err:
-        findings.finding("", str(err))
-        return 1
+    out = command if named is None else share(command, *named).command
     sys.stdout.write("".join(f"{w}\0" for w in out))
     return 0

@@ -10,6 +10,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.0](https://github.com/monumental-archive/.github/compare/v1.82.2...v1.83.0) - 2026-12-10
+
+### Added
+
+- triage a release commit in the merge queue ([#2748](https://github.com/monumental-archive/.github/pull/2748))
+- propose a drifted mise.lock as a pull request ([#2752](https://github.com/monumental-archive/.github/pull/2752))
+
+### Fixed
+
+- update pipx:sqlfluff to 4.6.0 ([#2750](https://github.com/monumental-archive/.github/pull/2750))
+- name the preview rules and free the inline raise ([#2753](https://github.com/monumental-archive/.github/pull/2753))
+- start the belt as the tree, its launcher at the top ([#2751](https://github.com/monumental-archive/.github/pull/2751))
+
+### Testing
+
+- list beside the planted repository, never its .git ([#2756](https://github.com/monumental-archive/.github/pull/2756))
+
+### Dependencies
+
+- update monumental-archive-db to 6756e3e ([#2749](https://github.com/monumental-archive/.github/pull/2749))
+
+## [1.82.2](https://github.com/monumental-archive/.github/compare/v1.82.1...v1.82.2) - 2026-12-10
+
+### Fixed
+
+- update first-party canon ([#2721](https://github.com/monumental-archive/.github/pull/2721))
+- update aqua:astral-sh/uv to 0.13.12 ([#2722](https://github.com/monumental-archive/.github/pull/2722))
+- update cargo-semver-checks to v0.52.0 ([#2725](https://github.com/monumental-archive/.github/pull/2725))
+- update mutmut to ==3.10.0 ([#2730](https://github.com/monumental-archive/.github/pull/2730))
+- update shellcheck to 0.12.0 ([#2731](https://github.com/monumental-archive/.github/pull/2731))
+- merge plpgsql branches across databases ([#2733](https://github.com/monumental-archive/.github/pull/2733))
+- update aqua:embarkstudios/cargo-deny to 0.22.3 ([#2734](https://github.com/monumental-archive/.github/pull/2734))
+- update github:biomejs/biome to 2.6.10 ([#2735](https://github.com/monumental-archive/.github/pull/2735))
+- hold vitest to its share, every shard to its times ([#2737](https://github.com/monumental-archive/.github/pull/2737))
+- hand a shard its share through the sequencer ([#2738](https://github.com/monumental-archive/.github/pull/2738))
+- read vitest's JSON listing for the share ([#2740](https://github.com/monumental-archive/.github/pull/2740))
+
+### Dependencies
+
+- update monumental-archive-db to b28af97 ([#2729](https://github.com/monumental-archive/.github/pull/2729))
+
 ## [1.82.1](https://github.com/monumental-archive/.github/compare/v1.82.0...v1.82.1) - 2026-12-08
 
 ### Fixed

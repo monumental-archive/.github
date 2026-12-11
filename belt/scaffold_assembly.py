@@ -9,8 +9,7 @@ speaks. #758 is why: a repository built verbatim from the stubs
 deadlocked its own fixer against its own checker while every canon
 gate stayed green.
 
-  the task's file skips a tree that tracks no scaffold/ (not the
-  canon) before it starts this;
+  a tree that tracks no scaffold/ is not the canon, and is skipped;
   every tracked file under scaffold/ is a stub at the path it takes in
   a new repository, a trailing `.stub` stripped (#2189), unless
   DECLINED names it; a stub added to scaffold/ is assembled with no
@@ -24,14 +23,16 @@ gate stayed green.
   inner mise resolves its own lockfile and an inherited GIT_DIR cannot
   point a git at the calling repository. Every task runs and the
   failures are collected, so one red cannot hide the rest; a task that
-  spoke is a finding carrying the last twenty lines it said.
+  spoke is a finding carrying the last twenty lines it said, written
+  as it ends. Every red is a `findings.RefusedError`, written by the
+  launcher (#2706).
 
 Usage:
   belt scaffold-assembly
 
 Run from the canon's top (the task's `dir`): it reads scaffold/,
 LICENSE, workflow-templates/ci.yml and mise/config.toml there. Exit 0
-on an all-green run, 1 on a finding, 2 on a usage error.
+on an all-green run or a skip, 1 on a finding, 2 on a usage error.
 Stdlib only, and git and mise on PATH.
 """
 
@@ -45,8 +46,8 @@ import tempfile
 from pathlib import Path
 
 from belt import findings, mise_tasks, tracked
+from belt.skipped import skipped
 
-EXIT_RED = 1
 SCAFFOLD = "scaffold/"
 STUB = ".stub"
 # The belt under test is this commit's, not the one the machine wears:
@@ -182,12 +183,14 @@ def probe(tree: Path, canon: Path) -> None:
         dest.write_bytes(data)
 
 
-def assemble(stubs: list[str], tree: Path) -> int | None:
+def assemble(stubs: list[str], tree: Path) -> int:
     """Copy each stub DECLINED does not name to its path in `tree`.
 
     Returns:
-        How many were assembled; None, after the finding, when a tracked
-        stub cannot be read.
+        How many were assembled.
+
+    Raises:
+        findings.RefusedError: a tracked stub cannot be read.
 
     """
     count = 0
@@ -199,9 +202,10 @@ def assemble(stubs: list[str], tree: Path) -> int | None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
             shutil.copy(each, dest)
-        except OSError:
-            findings.finding("", f"{each} is tracked but unreadable here")
-            return None
+        except OSError as err:
+            raise findings.RefusedError(
+                f"{each} is tracked but unreadable here"
+            ) from err
         count += 1
     return count
 
@@ -217,11 +221,11 @@ def clean() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in SCRUBBED} | IDENTITY
 
 
-def commit(tree: Path) -> bool:
+def commit(tree: Path) -> None:
     """Commit `tree` once, as a repository of its own.
 
-    Returns:
-        Whether it was committed; False after the finding.
+    Raises:
+        findings.RefusedError: a git step failed.
 
     """
     env = clean()
@@ -231,9 +235,7 @@ def commit(tree: Path) -> bool:
         ["git", "commit", "-q", "--no-gpg-sign", "-m", COMMIT, "-m", SIGNOFF],
     ):
         if subprocess.run(argv, cwd=tree, env=env).returncode:
-            findings.finding("", "the scratch repository could not be committed")
-            return False
-    return True
+            raise findings.RefusedError("the scratch repository could not be committed")
 
 
 class Inner:
@@ -256,7 +258,7 @@ class Inner:
         """
         return sorted(mise_tasks.tasks(cwd=self.tree, env=self.env))
 
-    def run(self, task: str) -> bool:
+    def run(self, task: str) -> None:
         """Run one task in the assembled repository.
 
         nested-mise: running the assembled repository's OWN gate is what
@@ -266,9 +268,9 @@ class Inner:
         structurally: GIT_* scrubbed and the belt pinned, so the inner
         mise resolves its own lockfile in the scratch tree. Keep both.
 
-        Returns:
-            Whether it passed; False after the finding, which carries the
-            last SPOKE_LINES lines it said, mise's warnings left out.
+        Raises:
+            findings.RefusedError: it failed; the finding carries the
+                last SPOKE_LINES lines it said, mise's warnings left out.
 
         """
         done = subprocess.run(
@@ -279,12 +281,30 @@ class Inner:
             stderr=subprocess.STDOUT,
         )
         if not done.returncode:
-            return True
+            return
         lines = done.stdout.decode(errors="replace").splitlines()
         said = [x for x in lines if not x.startswith("mise WARN")]
         detail = [f"  {line}" for line in said[-SPOKE_LINES:]]
-        findings.finding("", f"{task} spoke:", detail)
-        return False
+        raise findings.RefusedError(f"{task} spoke:", detail)
+
+    def green(self, tasks: list[str]) -> bool:
+        """Run every task, writing each that spoke as it ends.
+
+        One red cannot hide the rest, and a task that spoke is said
+        while the next one runs.
+
+        Returns:
+            Whether every task passed.
+
+        """
+        passed = True
+        for task in tasks:
+            try:
+                self.run(task)
+            except findings.RefusedError as spoke:
+                spoke.write()
+                passed = False
+        return passed
 
 
 def report(count: int) -> None:
@@ -298,12 +318,15 @@ def report(count: int) -> None:
     print(REPORT, end="", flush=True)
 
 
-def gate(inner: Inner, names: list[str]) -> tuple[int, int] | None:
+def gate(inner: Inner, names: list[str]) -> tuple[int, int]:
     """Run the fixers, then the gate tasks, collecting every red.
 
     Returns:
-        How many fixers and gate tasks ran, all green; None after the
-        finding.
+        How many fixers and gate tasks ran, all green.
+
+    Raises:
+        findings.RefusedError: the belt named no fixer or no gate task,
+            or one spoke.
 
     """
     fixers = [name for name in names if name.startswith("fix:")]
@@ -311,19 +334,19 @@ def gate(inner: Inner, names: list[str]) -> tuple[int, int] | None:
     # A run that enumerated nothing and reported success would be this
     # check announcing that it checked nothing: the belt has both.
     if not fixers:
-        findings.finding("", "the belt named no fix:* tasks inside the assembled repo")
-        return None
-    fixed = [inner.run(task) for task in fixers]
-    if not all(fixed):
-        findings.finding("", "a fixer failed on a repository built from scaffold/")
-        return None
+        raise findings.RefusedError(
+            "the belt named no fix:* tasks inside the assembled repo"
+        )
+    if not inner.green(fixers):
+        raise findings.RefusedError(
+            "a fixer failed on a repository built from scaffold/"
+        )
     if not gates:
-        findings.finding("", "the belt named no lint:* tasks inside the assembled repo")
-        return None
-    gated = [inner.run(task) for task in gates]
-    if not all(gated):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
+            "the belt named no lint:* tasks inside the assembled repo"
+        )
+    if not inner.green(gates):
+        raise findings.RefusedError(
             "a repository built from scaffold/ fails the org's gate",
             [
                 (
@@ -333,43 +356,36 @@ def gate(inner: Inner, names: list[str]) -> tuple[int, int] | None:
                 "is judging a stub; read what it said before changing anything",
             ],
         )
-        return None
     return len(fixers), len(gates)
 
 
 def main(argv: list[str]) -> int:
     """Assemble scaffold/ into a scratch repository and run its gate.
 
+    A stub, the commit, mise's listing or an inner task that fails is
+    refused where it fails, and the launcher writes it.
+
     Returns:
-        0 on an all-green run, EXIT_RED on a finding;
-        argparse's 2 on a usage error.
+        0 on an all-green run or a skip; argparse's 2 on a usage error.
 
     """
     argparse.ArgumentParser(
         prog="belt scaffold-assembly",
         description="A repository built from scaffold/ survives the org's own gate",
     ).parse_args(argv)
-    task = findings.task_name()
     stubs = tracked.tracked(SCAFFOLD)
+    if not stubs:
+        return skipped("no tracked scaffold/, not the canon")
+    task = findings.task_name()
     canon = Path.cwd()
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch)
         count = assemble(stubs, tree)
-        if count is None:
-            return EXIT_RED
         probe(tree, canon)
-        if not commit(tree):
-            return EXIT_RED
+        commit(tree)
         report(count)
         inner = Inner(tree, canon / BELT)
-        try:
-            names = inner.tasks()
-        except mise_tasks.MiseUnanswerableError as err:
-            findings.finding("", str(err))
-            return EXIT_RED
-        ran = gate(inner, names)
-        if ran is None:
-            return EXIT_RED
-    fixers, gates = ran
+        names = inner.tasks()
+        fixers, gates = gate(inner, names)
     print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")
     return 0

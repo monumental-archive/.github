@@ -46,7 +46,7 @@ and the repository's own pin would go with it (the name rule is
         (belt/gate_cache_key.py), printing the reasons. Nothing disabled
         writes nothing.
 
-The table test (`tests/test_gate_tools.py`) holds the table to the tasks:
+The table test (`tests/repo/test_gate_tools.py`) holds the table to the tasks:
 every tool a gate task calls has a row, under a condition no narrower
 than that task's guard.
 """
@@ -173,8 +173,7 @@ def _strings(row: dict[str, object], field: str, where: str) -> tuple[str, ...] 
         return None
     value = row[field]
     if not decoded.is_strings(value):
-        msg = f"{where}.{field} is not a list of strings"
-        raise decoded.UndecodableError(msg)
+        raise decoded.UndecodableError(f"{where}.{field} is not a list of strings")
     return tuple(value)
 
 
@@ -204,8 +203,8 @@ def load_table(path: Path = TABLE) -> dict[str, Row]:
         Belt key to its row: `tasks`, optional `when`, `for`, `run`.
 
     Raises:
-        UndecodableError: the file is not TOML, or a row has the wrong
-            shape; the text names the file and the field.
+        findings.RefusedError: the file is not TOML, or a row has the
+            wrong shape; its subject is the file, its text the field.
 
     """
     try:
@@ -213,8 +212,54 @@ def load_table(path: Path = TABLE) -> dict[str, Row]:
         tools = decoded.as_object(doc.get("tools"), "[tools]")
         return {key: row_of(key, value) for key, value in tools.items()}
     except decoded.UndecodableError as err:
-        msg = f"{path}: {err}"
-        raise decoded.UndecodableError(msg) from None
+        raise findings.RefusedError(
+            str(err), subject=str(path), annotate=True
+        ) from None
+
+
+def belt_tools(config: Path) -> dict[str, object]:
+    """Read the belt config's [tools].
+
+    Returns:
+        Each pinned key to its pin.
+
+    Raises:
+        findings.RefusedError: the file is not TOML, or [tools] is not a
+            table; the text names the file.
+
+    """
+    try:
+        return decoded.as_object(
+            decoded.load_toml(config.read_bytes()).get("tools"), f"{config}: [tools]"
+        )
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(str(err), annotate=True) from None
+
+
+def read(table: Path, config: Path) -> tuple[dict[str, Row], dict[str, object]]:
+    """Read the table and the belt's config apart, so one run names both (#2500).
+
+    Returns:
+        The table, and the belt's [tools].
+
+    Raises:
+        ExceptionGroup: one refusal for each that did not read.
+
+    """
+    refused: list[findings.RefusedError] = []
+    rows: dict[str, Row] | None = None
+    pins: dict[str, object] | None = None
+    try:
+        rows = load_table(table)
+    except findings.RefusedError as err:
+        refused.append(err)
+    try:
+        pins = belt_tools(config)
+    except findings.RefusedError as err:
+        refused.append(err)
+    if rows is None or pins is None:
+        raise ExceptionGroup("the table and the belt's config", refused)
+    return rows, pins
 
 
 def commands(key: str, row: Row) -> list[str]:
@@ -340,8 +385,12 @@ def main(argv: list[str]) -> int:
     """Name the belt tools this tree needs, or disable the rest.
 
     Returns:
-        0, or 1 when the table names a key the belt does not pin, or the
-        table or the belt's config cannot be read.
+        0.
+
+    Raises:
+        ExceptionGroup: the table or the belt's config cannot be read,
+            or the table and the belt do not name the same keys; one
+            annotated refusal for each.
 
     """
     parser = argparse.ArgumentParser(prog="belt gate-tools")
@@ -352,35 +401,20 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    config = args.table.parent / "config.toml"
-    # The table and the belt's config are read apart, so one run names
-    # what is wrong with each (#2500); each is None when it did not read.
-    table: dict[str, Row] | None
-    belt: dict[str, object] | None
-    try:
-        table = load_table(args.table)
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err), annotate=True)
-        table = None
-    try:
-        belt = decoded.as_object(
-            decoded.load_toml(config.read_bytes()).get("tools"), f"{config}: [tools]"
-        )
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err), annotate=True)
-        belt = None
-    if table is None or belt is None:
-        return 1
+    table, belt = read(args.table, args.table.parent / "config.toml")
     unknown = sorted(set(belt) ^ set(table))
     if unknown:
-        for key in unknown:
-            findings.finding(
-                "",
-                f"{key} is in one of mise/config.toml's"
-                " [tools] and mise/gate-tools.toml but not the other",
-                annotate=True,
-            )
-        return 1
+        raise ExceptionGroup(
+            "the table and the belt name different tools",
+            [
+                findings.RefusedError(
+                    f"{key} is in one of mise/config.toml's"
+                    " [tools] and mise/gate-tools.toml but not the other",
+                    annotate=True,
+                )
+                for key in unknown
+            ],
+        )
     tracked = git_tracked(root=args.root)
     reasons = needed(
         table,

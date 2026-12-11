@@ -15,7 +15,7 @@ so, and this module is the only code that reads one: `parse` takes the
 variable's name (ORG_SHARD by default), so a refusal names the variable
 that was read, and `read` reads ORG_SHARD. A bash caller asks
 `belt shard name <VARIABLE>`, which prints `k n` (`1 1` when the
-variable is unset or empty), or the finding and exit 2 when it is
+variable is unset or empty), or refuses with exit 2 when it is
 malformed. A tool that counts shards some
 other way (cargo-mutants from 0) is handed its own terms at the one
 place the caller gives it the shard.
@@ -72,10 +72,6 @@ RAN = ".ran.json"
 FORM = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 
 
-class ShardError(ValueError):
-    """A shard's variable is set and is not k/n with 1 <= k <= n."""
-
-
 def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
     """Read a shard's name, as the variable `variable` holds it.
 
@@ -83,7 +79,7 @@ def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
         (k, n), or None for an empty name.
 
     Raises:
-        ShardError: the name is not k/n with 1 <= k <= n.
+        findings.RefusedError: the name is not k/n with 1 <= k <= n.
 
     """
     text = raw.strip()
@@ -91,8 +87,9 @@ def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
         return None
     found = FORM.fullmatch(text)
     if found is None or int(found[1]) > int(found[2]):
-        msg = f"{variable}={raw!r} is not a shard (k/n, 1 <= k <= n)"
-        raise ShardError(msg)
+        raise findings.RefusedError(
+            f"{variable}={raw!r} is not a shard (k/n, 1 <= k <= n)"
+        )
     return int(found[1]), int(found[2])
 
 
@@ -100,17 +97,11 @@ def read() -> tuple[int, int] | None:
     """Read this process's shard from ORG_SHARD.
 
     Returns:
-        (k, n), or None when the run is not sharded (unset, empty or 1/1).
-
-    Raises:
-        SystemExit: the variable is malformed, after the finding.
+        (k, n), or None when the run is not sharded (unset, empty or 1/1);
+        a malformed variable is `parse`'s refusal.
 
     """
-    try:
-        named = parse(os.environ.get(VARIABLE, ""))
-    except ShardError as err:
-        findings.finding("", str(err))
-        raise SystemExit(1) from err
+    named = parse(os.environ.get(VARIABLE, ""))
     return None if named is None or named == (1, 1) else named
 
 
@@ -340,8 +331,7 @@ def planned(text: str) -> tuple[str, int]:
     """
     task, _, shards = text.rpartition("=")
     if not task or not shards.isdecimal() or int(shards) < 1:
-        msg = f"{text!r} is not <task>=<shards>"
-        raise argparse.ArgumentTypeError(msg)
+        raise argparse.ArgumentTypeError(f"{text!r} is not <task>=<shards>")
     return task, int(shards)
 
 
@@ -358,15 +348,16 @@ def name(variable: str) -> int:
     """Print the shard a variable names, `k n`, for a bash caller.
 
     Returns:
-        0, printing `1 1` when the variable is unset or empty; 2 after
-        the finding when it is malformed.
+        0, printing `1 1` when the variable is unset or empty.
+
+    Raises:
+        findings.RefusedError: the variable is malformed, a usage error.
 
     """
     try:
         named = parse(os.environ.get(variable, ""), variable)
-    except ShardError as err:
-        findings.finding("", str(err))
-        return 2
+    except findings.RefusedError as err:
+        raise findings.RefusedError(str(err), status=2) from err
     k, n = named or (1, 1)
     print(f"{k} {n}")
     return 0
@@ -376,9 +367,11 @@ def main(argv: list[str]) -> int:
     """Check the union of every shard's report, or read a shard's name.
 
     Returns:
-        0 when every planned task's shards are its whole population (or
-        the name is read), 1 when not, 2 for a malformed command line or
-        a malformed name.
+        0 when every planned task's shards are its whole population, or
+        the name is read; 2 for a malformed command line.
+
+    Raises:
+        ExceptionGroup: a refusal per defect of the union, each status 1.
 
     """
     parser = argparse.ArgumentParser(
@@ -399,10 +392,11 @@ def main(argv: list[str]) -> int:
         return name(args.variable)
     directory, counts = args.directory, dict(args.counts)
     red = union(load(Path(directory)), counts)
-    for line in red:
-        findings.finding("", line)
     if red:
-        return 1
+        raise ExceptionGroup(
+            "a shard's share is not its population",
+            [findings.RefusedError(line) for line in red],
+        )
     sharded = sorted(t for t, n in counts.items() if n > 1)
     named = ", ".join(sharded) or "none sharded"
     print(f"shard: every shard's share is its whole population: {named}")

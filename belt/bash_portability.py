@@ -24,7 +24,14 @@ empty lines dropped). Either half red is exit 1; else one line with
 the number of workflows and shell files.
 
 Usage:
-  belt bash-portability --workflows WORKFLOW... --scripts SCRIPT...
+  belt bash-portability
+
+reads the tracked workflows (belt/selections.py) and the tracked shell
+files, as `shfmt --find` names them among every tracked file outside
+vendor/ (a list is handed to it, as `xargs` hands one: given none it
+walks the directory). shfmt's own words are not shown, and a status it
+ends with that is not 0 is the command's, as the task's shell ended
+with it. With neither a workflow nor a shell file it says it skipped.
 
 Each file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
 a finding, 2 on a usage or read error. Stdlib only.
@@ -33,15 +40,20 @@ a finding, 2 on a usage or read error. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-from belt import decoded, exit_trap, findings
+from belt import decoded, exit_trap, findings, selections, tool_run
+from belt.skipped import skipped
+from belt.tracked import tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# The three lists, split by two separators.
+# What names the shell files among a list of files.
+FIND = ["shfmt", "--find"]
 # POSIX [[:space:]] within one line.
 SPACE = r"[ \t\r\f\v]"
 COMMENT = re.compile(rf"{SPACE}*#")
@@ -90,14 +102,15 @@ def read(path: Path) -> str:
         Its text, each undecodable byte a lone surrogate.
 
     Raises:
-        ValueError: the file cannot be read.
+        findings.RefusedError: the file cannot be read.
 
     """
     try:
         return path.read_bytes().decode(errors="surrogateescape")
     except OSError as err:
-        msg = f"{path}: cannot be read: {err}"
-        raise ValueError(msg) from err
+        raise findings.RefusedError(
+            f"cannot be read: {err}", subject=str(path), status=EXIT_ERROR
+        ) from err
 
 
 def byte(value: int) -> str:
@@ -181,8 +194,11 @@ def traps(names: list[str]) -> int:
     here first.
 
     Returns:
-        exit_trap.py's status, after its report; EXIT_ERROR after the
-        finding that names a file it cannot read.
+        exit_trap.py's status, after its report.
+
+    Raises:
+        findings.RefusedError: a file it cannot read, by name where it
+            is a regular file this reads first.
 
     """
     for name in names:
@@ -192,52 +208,62 @@ def traps(names: list[str]) -> int:
         try:
             decoded.load_text(path.read_bytes())
         except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"{name}: {err}")
-            return EXIT_ERROR
+            raise findings.RefusedError(
+                str(err), subject=name, status=EXIT_ERROR
+            ) from err
     try:
         return exit_trap.main(names)
     except (OSError, decoded.UndecodableError) as err:
-        findings.finding("", f"belt/exit_trap.py cannot read a file: {err}")
-        return EXIT_ERROR
+        raise findings.RefusedError(
+            f"belt/exit_trap.py cannot read a file: {err}", status=EXIT_ERROR
+        ) from err
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
+def shell_files(files: list[str]) -> tuple[list[str], int]:
+    """Name the shell files among some files, as `shfmt --find` names them.
 
-    workflows: list[str]
-    scripts: list[str]
+    The files are handed to shfmt as `xargs` hands them, in as many
+    invocations as the argument limit needs; none is no invocation.
+    shfmt's words on standard error are not shown.
+
+    Returns:
+        The names it printed, in its order, and the worst status it
+        ended with.
+
+    """
+    names: list[str] = []
+    worst = 0
+    for batch in tool_run.batches(FIND, files, tool_run.capacity()):
+        done = subprocess.run([*FIND, *batch], capture_output=True)
+        names += [os.fsdecode(line) for line in done.stdout.split(b"\n") if line]
+        worst = max(worst, tool_run.status(done.returncode))
+    return names, worst
 
 
 def main(argv: list[str]) -> int:
-    """Check the workflows and shell files, then their EXIT traps.
+    """Check the tracked workflows and shell files, then their EXIT traps.
 
     Returns:
-        0 when clean, EXIT_RED on a finding, EXIT_ERROR on a usage or
-        read error.
+        0 when clean, or there is nothing to check; EXIT_RED on a
+        finding; shfmt's status when it could not name the shell files.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt bash-portability",
-        description="Check the workflows and shell files, then their EXIT traps",
+        description=(
+            "Check the tracked workflows and shell files, then their EXIT traps"
+        ),
     )
-    parser.add_argument(
-        "--workflows", nargs="*", default=list[str](), metavar="WORKFLOW"
-    )
-    parser.add_argument("--scripts", nargs="*", default=list[str](), metavar="SCRIPT")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
-    flows, scripts = args.workflows, args.scripts
+    parser.parse_args(argv)
+    scripts, status = shell_files(tracked(":!vendor/**"))
+    if status:
+        return status
+    flows = selections.selected("workflows")
+    if not (flows or scripts):
+        return skipped("nothing to check")
     files = flows + scripts
-    try:
-        found = "".join(hits(n, read(Path(n))) for n in files if Path(n).is_file())
-    except ValueError as err:
-        findings.finding("", str(err))
-        return EXIT_ERROR
+    found = "".join(hits(n, read(Path(n))) for n in files if Path(n).is_file())
     trapped = traps(scripts)
-    if trapped == EXIT_ERROR:
-        return EXIT_ERROR
     if found:
         findings.finding(
             "", "bash 4+ syntax found (macOS ships 3.2):", [*detail(found), *TAIL]

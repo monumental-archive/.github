@@ -1,9 +1,9 @@
 # The database the PL/pgSQL coverage leg's own tests run on (#2163),
 # digest-pinned: the org's database image, which carries plpgsql_check's
 # files and loads it only where a test start preloads it (#2106). The
-# rows in tests/test_plpgsql_coverage.py that need a real Postgres start
-# this image with the profiler on; every other row answers from a stub
-# psql. The gate pulls it, an approved cost (#2163, 2026-11-28).
+# rows in tests/repo/test_plpgsql_coverage.py start this image with the
+# profiler on; every row in tests/unit/test_plpgsql_coverage.py answers
+# from a stub psql. The gate pulls it, an approved cost (#2163, 2026-11-28).
 #
 # Renovate's custom manager in renovate.json keeps tag AND digest
 # current together, as it does for docker/pgrx-base-images.toml. The
@@ -16,4 +16,4 @@
 # preset.
 
 # renovate: plpgsql-coverage-image
-image = "ghcr.io/monumental-archive/monumental-archive-db:latest@sha256:0a408c4212fb8cf0053b1042bb08918c82ce3620c39790925e5242c12ae4d00e"
+image = "ghcr.io/monumental-archive/monumental-archive-db:latest@sha256:d32a32ae684ac43e14f7235d2f26cb66644e25b4ac4c08fb915941637ad23386"

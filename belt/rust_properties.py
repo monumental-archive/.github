@@ -28,9 +28,8 @@ The scheduled run never pushes.
 
 The lock files read are every tracked `Cargo.lock` outside a vendor/
 directory, with tomllib (through `decoded`): a `[[package]]` named
-`proptest` is a lock of it. The task file skips clean before this
-command where no `Cargo.lock` is tracked; this command skips clean
-where none locks proptest.
+`proptest` is a lock of it. The command skips clean where none locks
+proptest, no `Cargo.lock` tracked among those.
 
     belt rust-properties lint    red on a proptest below 1.7.0
     belt rust-properties audit   `mise run test` at a drawn seed
@@ -49,6 +48,7 @@ import subprocess
 from pathlib import Path
 
 from belt import decoded, findings, mise_tasks, selections
+from belt.skipped import skipped
 
 EXIT_USAGE = 2
 NAME = "proptest"
@@ -180,13 +180,15 @@ def lint(label: str, pins: list[tuple[str, str]]) -> int:
     """Red each proptest below 1.7.0; name each pin that reads the seed.
 
     Returns:
-        1 when one is below, else 0.
+        0, every pin reading the seed.
+
+    Raises:
+        findings.RefusedError: a pin is below 1.7.0, each named.
 
     """
     low = [f"{n}: {NAME} {v} is below 1.7.0" for n, v in pins if below_minimum(v)]
     if low:
-        findings.finding("", SLOW, [*low, UPDATE])
-        return 1
+        raise findings.RefusedError(SLOW, [*low, UPDATE])
     for name, version in pins:
         print(f"{label}: {name}: {NAME} {version}, reads the belt's seed")
     return 0
@@ -205,7 +207,7 @@ def defines_test_task(pins: list[tuple[str, str]]) -> bool:
     """
     try:
         defined = "test" in mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
+    except findings.RefusedError as err:
         findings.finding("", str(err))
         return False
     if not defined:
@@ -296,8 +298,8 @@ def main(argv: list[str]) -> int:
         findings.finding("", "a tracked Cargo.lock could not be read:", unreadable)
         red = 1
     if not pins:
-        if not red:
-            print(f"{label}: no tracked Cargo.lock locks proptest, skipped")
-        return red
+        if red:
+            return red
+        return skipped("no tracked Cargo.lock locks proptest")
     status = lint(label, pins) if args.profile == "lint" else audit(label, pins)
     return status or red

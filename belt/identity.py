@@ -12,21 +12,35 @@ field means (the share-the-definition rule).
 
 Fails closed with the field named: an identity the reader cannot
 produce is a refusal, never a default or a silent skip (#568). The
-refusal is a finding, and the status is 1.
+refusal is `IdentityError`, a kind of `findings.RefusedError`: the
+launcher writes it as the finding, and the status is 1 (#2706).
+A command that needs the canon's `owner/repo` reads `repository()`.
+A command that runs in the canon alone asks `is_canon()`: a tree that
+tracks the declaration is the canon (#738), asked of git, never the
+directory (#2013).
 """
 
 import argparse
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, tracked
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-class IdentityError(Exception):
-    """The declaration cannot produce a field; the text says why."""
+# The declaration's place in a canon tree.
+DECLARATION = "security/identity.toml"
+
+
+class IdentityError(findings.RefusedError):
+    """The declaration cannot produce a field; the text says why.
+
+    A kind of the one refusal (#2706): uncaught, it is the launcher's
+    finding; a command that goes on without the identity catches it by
+    this name.
+    """
 
 
 def declaration(canon: Path | None = None) -> Path:
@@ -37,7 +51,7 @@ def declaration(canon: Path | None = None) -> Path:
         tree is handed in.
 
     """
-    return (ROOT if canon is None else canon) / "security" / "identity.toml"
+    return (ROOT if canon is None else canon) / DECLARATION
 
 
 def field(name: str, canon: Path | None = None) -> str:
@@ -55,24 +69,43 @@ def field(name: str, canon: Path | None = None) -> str:
     try:
         text = path.read_bytes()
     except FileNotFoundError:
-        msg = (
+        raise IdentityError(
             f"{path} missing — a tree carrying the belt owes the identity"
             " declaration (#579)"
-        )
-        raise IdentityError(msg) from None
+        ) from None
     try:
         table = decoded.load_toml(text)
     except decoded.UndecodableError as err:
-        msg = f"{path} is not TOML: {err}"
-        raise IdentityError(msg) from None
+        raise IdentityError(f"{path} is not TOML: {err}") from None
     value = table.get(name)
     if not isinstance(value, str) or not value:
-        msg = (
+        raise IdentityError(
             f"field '{name}' missing from {path} — declare it; a task never"
             " defaults an identity (#579)"
         )
-        raise IdentityError(msg)
     return value
+
+
+def repository(canon: Path | None = None) -> str:
+    """Name the canon's repository, from its `owner` and `repo` fields.
+
+    A field that cannot be read is `field`'s refusal, as `field` says it.
+
+    Returns:
+        `<owner>/<repo>`, each half a declared, non-empty string.
+
+    """
+    return f"{field('owner', canon)}/{field('repo', canon)}"
+
+
+def is_canon() -> bool:
+    """Say whether the working directory's tree is the canon (#738).
+
+    Returns:
+        True when git tracks the declaration there.
+
+    """
+    return tracked.has(DECLARATION)
 
 
 class Args(argparse.Namespace):
@@ -85,7 +118,7 @@ def main(argv: list[str]) -> int:
     """Print one field of the declaration.
 
     Returns:
-        0 with the value on stdout; 1 with a finding when it cannot.
+        0 with the value on stdout; `field`'s refusal when it cannot.
 
     """
     parser = argparse.ArgumentParser(
@@ -96,10 +129,5 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    try:
-        value = field(args.field)
-    except IdentityError as err:
-        findings.finding("", str(err))
-        return 1
-    print(value)
+    print(field(args.field))
     return 0

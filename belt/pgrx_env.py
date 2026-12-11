@@ -118,11 +118,9 @@ def captured(argv: list[str], env: Mapping[str, str]) -> bytes:
     try:
         done = subprocess.run(argv, env=env, stdout=subprocess.PIPE)
     except FileNotFoundError as err:
-        msg = f"{argv[0]} is not on PATH"
-        raise findings.RefusedError(msg) from err
+        raise findings.RefusedError(f"{argv[0]} is not on PATH") from err
     if done.returncode != 0:
-        msg = f"{' '.join(argv)} exited {done.returncode}"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(f"{' '.join(argv)} exited {done.returncode}")
     return done.stdout
 
 
@@ -218,8 +216,9 @@ def listing(package: str, env: Mapping[str, str]) -> list[pgrx_postgres.Entry]:
     try:
         entries = pgrx_postgres.entries(decoded.load_json(listed))
     except decoded.UndecodableError as bad:
-        msg = f"`mise ls {package}` did not give JSON"
-        raise findings.RefusedError(msg, [str(bad)]) from bad
+        raise findings.RefusedError(
+            f"`mise ls {package}` did not give JSON", [str(bad)]
+        ) from bad
     return [entry for entry in entries if entry.active and entry.installed]
 
 
@@ -295,11 +294,11 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
     common = where / "source" / "common" / "unicode" / "utypes.h"
     i18n = where / "source" / "i18n" / "unicode" / "ucol.h"
     if not common.is_file() or not i18n.is_file():
-        msg = (
+        raise findings.RefusedError(
             f"ICU {last.version} at {where} carries no headers under"
-            " source/common and source/i18n"
+            " source/common and source/i18n",
+            [SOURCE_ARCHIVE],
         )
-        raise findings.RefusedError(msg, [SOURCE_ARCHIVE])
     return where
 
 
@@ -513,8 +512,7 @@ def account(env: Mapping[str, str]) -> dict[str, object]:
     """
     path = env.get("PATH", "")
     if shutil.which("cargo", path=path) is None:
-        msg = f"cargo is not on PATH ({path})"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(f"cargo is not on PATH ({path})")
     return cargo_workspace.workspace(env=env)
 
 
@@ -533,8 +531,7 @@ def cargo_target(env: Mapping[str, str]) -> str:
     if not target:
         value = account(env).get("target_directory")
         if not isinstance(value, str) or not value:
-            msg = "cargo metadata reported no target_directory"
-            raise findings.RefusedError(msg)
+            raise findings.RefusedError("cargo metadata reported no target_directory")
         target = value
     return target if target.startswith("/") else f"{Path.cwd()}/{target}"
 
@@ -588,8 +585,9 @@ def make_home(home: Path) -> None:
     if not publish(made, home):
         remove(made)
     if not home.is_dir():
-        msg = f"could not publish {made.name} as {home}: no directory holds the name"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            f"could not publish {made.name} as {home}: no directory holds the name"
+        )
 
 
 def make_clone(source: str, holder: Path) -> Path:
@@ -627,8 +625,9 @@ def make_clone(source: str, holder: Path) -> Path:
             argv = ["cp", "-Rp", "--reflink=auto", f"{source}/.", str(made)]
         if subprocess.run(argv).returncode != 0:
             remove(made)
-            msg = f"could not clone the pinned Postgres {source} to {made}"
-            raise findings.RefusedError(msg)
+            raise findings.RefusedError(
+                f"could not clone the pinned Postgres {source} to {made}"
+            )
         if publish(made, dest):
             for entry in sorted(holder.iterdir()):
                 kept = entry == dest or entry.name.startswith(f"{dest.name}.")
@@ -637,11 +636,10 @@ def make_clone(source: str, holder: Path) -> Path:
         else:
             remove(made)
     if not os.access(dest / "bin" / "pg_config", os.X_OK):
-        msg = (
+        raise findings.RefusedError(
             f"{dest} holds no bin/pg_config"
             " — remove it, and the next task clones it again"
         )
-        raise findings.RefusedError(msg)
     return dest
 
 
@@ -697,8 +695,7 @@ def postgres(major: str, env: Mapping[str, str]) -> dict[str, str]:
         make_home(cache / "pgrx-home")
         clone = make_clone(source, cache / "pgrx-postgres" / key / f"pg{major}")
     except OSError as err:
-        msg = f"pg{major}: {err}"
-        raise findings.RefusedError(msg) from err
+        raise findings.RefusedError(f"pg{major}: {err}") from err
     return {
         "PGRX_PG_CONFIG_PATH": f"{clone}/bin/pg_config",
         "PGRX_HOME": str(cache / "pgrx-home"),
@@ -834,8 +831,7 @@ def provision(env: Mapping[str, str]) -> str | None:
     try:
         packages = read_metadata(document)
     except decoded.UndecodableError as bad:
-        msg = f"cargo metadata: {bad}"
-        raise findings.RefusedError(msg) from bad
+        raise findings.RefusedError(f"cargo metadata: {bad}") from bad
     majors: list[int] = []
     defaults: list[str] = []
     for crate in gate_surface.surface(document):
@@ -848,11 +844,11 @@ def provision(env: Mapping[str, str]) -> str | None:
     if not majors:
         return None
     if len(defaults) > 1:
-        msg = (
+        raise findings.RefusedError(
             "the workspace's extensions default to different majors:"
-            f" {', '.join(defaults)}"
+            f" {', '.join(defaults)}",
+            [UNIFIED],
         )
-        raise findings.RefusedError(msg, [UNIFIED])
     sdk(env)
     listed = captured(["mise", "ls", POSTGRES, "--json"], env)
     pgrx_postgres.resolved(",".join(map(str, majors)), listed)

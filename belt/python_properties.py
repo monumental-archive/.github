@@ -10,10 +10,10 @@ using `@given` (#2177); a repository's own `test` task never collects
 them, so its ordinary suites run without Hypothesis. The gate half
 also holds that line: a tracked Python file that is not a property
 file and imports Hypothesis (belt/hypothesis_imports.py) is red by
-name. The belt's runner and its typed `given` are the two other files
-that may. That a property takes the belt's typed `given`, not
-Hypothesis's own, is `lint:python-types`'s: the belt's mypy reds
-Hypothesis's `given` on every property it decorates (#1604).
+name. The belt's runner's plugin is the one other file that may. A
+property takes Hypothesis's own `given`: the belt's mypy reads the
+test package without the two flags that refused it (#2706,
+mise/mypy.ini).
 
 THE INTERPRETER IS THE BELT'S PYTEST ENVIRONMENT'S, built from its
 lock on the belt's pin, Hypothesis in it (belt/pytest_env.py, #2498).
@@ -27,8 +27,7 @@ the environment (#1631, #2160).
 
     belt python-properties gate|audit
 
-The task file skips clean before it when no `*prop_*.py` is tracked;
-this skips clean, by name, when none of those is named `prop_*.py`.
+Skips clean, by name, when no tracked file is named `prop_*.py`.
 Exits 1 with a refusal, else the runner's status.
 """
 
@@ -38,22 +37,17 @@ import subprocess
 from pathlib import PurePosixPath
 
 from belt import findings, hypothesis_imports, pytest_env, selections, tracked
-from belt.tree import PACKAGE
+from belt.skipped import skipped
+from belt.tree import ROOT
 
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
 # git's default pathspec lets `*` cross a slash, so this lists every
 # `*prop_*.py` at any depth; `properties` keeps the ones whose NAME
 # starts prop_.
 PROPERTIES = (":!vendor/**", "*prop_*.py")
-# The belt's own files that import Hypothesis and are no property file:
-# the runner's plugin and the typed `given`.
-EXEMPT = frozenset({
-    "belt/testing/property_profiles.py",
-    "belt/testing/typed_hypothesis.py",
-})
-# The launcher the runner is started through, on the venv's interpreter:
-# the package's own directory (belt/tree.py).
-BELT = PACKAGE
+# The belt's own file that imports Hypothesis and is no property file:
+# the runner's plugin.
+EXEMPT = frozenset({"belt/testing/property_profiles.py"})
 RUNNER = "property-runner"
 REMEDY = (
     "property tests live in prop_*.py, so the ordinary suites run with"
@@ -97,8 +91,11 @@ def main(argv: list[str]) -> int:
     """Find the property files, hold the line, and run them on the venv.
 
     Returns:
-        0 when skipped or every property held; 1 with a refusal or a
-        failed run.
+        0 when skipped or every property held; the runner's status.
+
+    Raises:
+        findings.RefusedError: a file that is not a property file
+            imports Hypothesis, each named.
 
     """
     parser = argparse.ArgumentParser(
@@ -115,18 +112,15 @@ def main(argv: list[str]) -> int:
     os.environ.setdefault("MISE_TASK_NAME", label)
     files = [f for f in tracked.tracked(*PROPERTIES) if is_property(f)]
     if not files:
-        print(f"{label}: no prop_*.py tracked, skipped")
-        return 0
+        return skipped("no prop_*.py tracked")
     if args.profile == "gate":
         leaked = leaks()
         if leaked:
-            findings.finding(
-                "",
+            raise findings.RefusedError(
                 "these import Hypothesis (or cannot be read) but are not"
                 " prop_*.py files:",
                 [*leaked, REMEDY],
             )
-            return 1
     venv = pytest_env.python(label)
-    runner = [venv, "-I", str(BELT), RUNNER, args.profile, *files]
+    runner = [venv, "-I", str(ROOT), RUNNER, args.profile, *files]
     return subprocess.run(runner).returncode

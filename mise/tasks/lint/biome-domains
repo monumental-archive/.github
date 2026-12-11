@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-org_tracked_has mise/biome-domains.tsv || {
-  echo "lint:biome-domains: the domain table is delivered, not tracked here, skipped"
-  exit 0
-}
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" biome-domains \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" biome-domains \
   mise/biome-domains.tsv mise/biome-nursery-domains.tsv mise/biome-org.json

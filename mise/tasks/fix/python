@@ -1,9 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections python
-[[ -n ${files[0]+set} ]] || {
-  echo "fix:python: no Python tracked, skipped"
-  exit 0
-}
-printf '%s\0' "${files[@]}" | xargs -0 ruff check --config "${ORG_BELT_DIR:?}/ruff.toml" --fix --exit-zero
-printf '%s\0' "${files[@]}" | xargs -0 ruff format --config "${ORG_BELT_DIR}/ruff.toml"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" python-fix

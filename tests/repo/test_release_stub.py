@@ -1,0 +1,352 @@
+"""lint:release-stub against the canon's own stubs (#742, #858, #2191).
+
+The judgment is belt/release_stub.py. Every row but two calls its
+`main` in this process, in a planted repository, the canon's identity
+the canon's own, and asserts the exit status and the whole of stdout
+and stderr: one row per message, and one per way a stub is read (a
+call in a comment, a call to the other stub's workflow, a tag instead
+of a SHA, another owner). The rows plant the canon's own orchestrators
+and its workflow templates, the stubs a versioned repository copies,
+so neither can drift from the lint. One row runs the task's own file,
+a green tree end to end.
+The rows on planted text alone are tests/unit/test_release_stub.py's.
+"""
+
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import release_stub, tracked
+from tests.repo import support as repo_support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from tests.support import shared as support
+
+TASK = "lint:release-stub"
+RELEASE = ".github/workflows/release.yml"
+PUBLISH = ".github/workflows/publish.yml"
+CANON = "monumental-archive/.github"
+SHA = "8dbf48380cd738d173b6f2aa99565b2bcb5a08ee"
+TEMPLATES = repo_support.CANON / "workflow-templates"
+FLOWS = repo_support.CANON / ".github" / "workflows"
+STUB_RELEASE = (TEMPLATES / "release.yml").read_text()
+STUB_PUBLISH = (TEMPLATES / "publish.yml").read_text()
+CANON_RELEASE = (FLOWS / "release.yml").read_text()
+CANON_PUBLISH = (FLOWS / "publish.yml").read_text()
+OK = ["lint:release-stub: ok"]
+STUBS_REMEDY = (
+    f"  copy scaffold/ from {CANON}; the publish.yml filename is load-bearing"
+)
+CHANGELOG_REMEDY = (
+    f"  copy scaffold/CHANGELOG.md from {CANON};"
+    " the release path derives its notes into it"
+)
+NO_CHANGELOG = [
+    "lint:release-stub: versioned repo with no tracked root CHANGELOG.md",
+    CHANGELOG_REMEDY,
+]
+BROKEN = "lint:release-stub: versioned repo with broken release stubs:"
+UNANSWERED = (
+    rf"^git could not say whether {re.escape(RELEASE)} is tracked \(exit 128\):"
+    " fatal: not a git repository"
+)
+
+
+def broken(*faults: str) -> list[str]:
+    """Build the broken-stubs finding.
+
+    Returns:
+        Its stderr lines.
+
+    """
+    return [f"{BROKEN} {' '.join(faults)}", STUBS_REMEDY]
+
+
+def caller(uses: str) -> str:
+    """Return a caller stub whose one job calls `uses`.
+
+    Returns:
+        The planted workflow text.
+
+    """
+    return f"on:\n  push:\njobs:\n  release:\n    uses: {uses}\n"
+
+
+@pytest.fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+@dataclass(frozen=True)
+class Tree:
+    """A planted repository; the lint's verdict on it."""
+
+    root: Path
+    track: support.Track
+    run_task: Callable[[Path], subprocess.CompletedProcess[str]]
+    capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch
+
+    def plant(self, name: str, text: str) -> None:
+        """Write one file, untracked until `judged` or `task` tracks the tree."""
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def versioned(self) -> None:
+        """Plant the archetype as a repository copies it: both stubs, a changelog."""
+        self.plant(RELEASE, STUB_RELEASE)
+        self.plant(PUBLISH, STUB_PUBLISH)
+        self.plant("CHANGELOG.md", "# Changelog\n")
+
+    def task(self) -> subprocess.CompletedProcess[str]:
+        """Track the tree, then run the task's own file in it.
+
+        Returns:
+            The finished process.
+
+        """
+        self.track(self.root)
+        return self.run_task(self.root)
+
+    def stubs(self) -> tuple[list[str], list[str]]:
+        """Track the tree, then judge its two stubs alone.
+
+        Returns:
+            What `broken` names: the broken stubs, then yq's refusals.
+
+        """
+        self.track(self.root)
+        self.monkeypatch.chdir(self.root)
+        return release_stub.broken(CANON)
+
+    def judged(
+        self, argv: list[str] | None = None, *, tracked: bool = True
+    ) -> tuple[int, list[str], list[str]]:
+        """Call the command in the planted tree, tracked unless told not.
+
+        Returns:
+            Its status, then its stdout and stderr lines.
+
+        """
+        if tracked:
+            self.track(self.root)
+        self.monkeypatch.chdir(self.root)
+        status = release_stub.main(argv or [])
+        out, err = self.capfd.readouterr()
+        return status, out.splitlines(), err.splitlines()
+
+
+@pytest.fixture
+def run_task(
+    env: support.Env, task_run: repo_support.TaskRunner
+) -> Callable[[Path], subprocess.CompletedProcess[str]]:
+    """Give a row the task's own file, run as mise runs it in a tree.
+
+    Returns:
+        The runner.
+
+    """
+    environ = env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
+
+    def run(root: Path) -> subprocess.CompletedProcess[str]:
+        as_mise = task_run(TASK)
+        return subprocess.run(
+            as_mise.argv,
+            cwd=root,
+            env=environ | as_mise.env,
+            capture_output=True,
+            text=True,
+        )
+
+    return run
+
+
+@pytest.fixture
+def tree(
+    tmp_path: Path,
+    track: support.Track,
+    run_task: Callable[[Path], subprocess.CompletedProcess[str]],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Tree:
+    """Give each row its own tree.
+
+    Returns:
+        The row's tree.
+
+    """
+    return Tree(
+        root=tmp_path,
+        track=track,
+        run_task=run_task,
+        capfd=capfd,
+        monkeypatch=monkeypatch,
+    )
+
+
+# The task's own file.
+def test_a_versioned_repo_is_green_through_the_task(tree: Tree) -> None:
+    """The task hands the tree to the command, which passes the templates."""
+    tree.versioned()
+    done = tree.task()
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == OK
+    assert done.stderr == ""
+
+
+# The shapes the lint passes.
+@pytest.mark.parametrize(
+    ("release", "publish"),
+    [
+        pytest.param(STUB_RELEASE, STUB_PUBLISH, id="the workflow templates"),
+        pytest.param(CANON_RELEASE, CANON_PUBLISH, id="the canon's orchestrators"),
+        pytest.param(
+            caller(f"{CANON}/.github/workflows/release.yml@{SHA} # v1.0.0"),
+            "on: push\njobs:\n  other:\n    runs-on: x\n"
+            f"  publish:\n    uses: {CANON}/.github/workflows/publish.yml@{SHA}\n",
+            id="the call in a later job",
+        ),
+    ],
+)
+def test_intact_stubs_pass(tree: Tree, release: str, publish: str) -> None:
+    """Each shape the lint accepts is clean."""
+    tree.plant(RELEASE, release)
+    tree.plant(PUBLISH, publish)
+    tree.plant("CHANGELOG.md", "# Changelog\n")
+    status, out, err = tree.judged()
+    assert status == 0, "\n".join(err)
+    assert out == OK
+    assert err == []
+
+
+# One row per fault a stub can carry.
+@pytest.mark.parametrize(
+    ("publish", "fault"),
+    [
+        pytest.param(None, "missing", id="no publish.yml"),
+        pytest.param(
+            caller(f"{CANON}/.github/workflows/publish.yml@v1.79.2"),
+            "no pinned org uses",
+            id="a tag, not a SHA",
+        ),
+        pytest.param(
+            caller(f"{CANON}/.github/workflows/publish.yml@{SHA[:39]}"),
+            "no pinned org uses",
+            id="a short SHA",
+        ),
+        pytest.param(
+            caller(f"{CANON}/.github/workflows/release.yml@{SHA}"),
+            "no pinned org uses",
+            id="the other stub's workflow",
+        ),
+        pytest.param(
+            caller(f"someone/.github/.github/workflows/publish.yml@{SHA}"),
+            "no pinned org uses",
+            id="another owner's workflow",
+        ),
+        pytest.param(
+            caller(f"monumental-archiveX.github/.github/workflows/publish.yml@{SHA}"),
+            "no pinned org uses",
+            id="the canon's dot read as any character",
+        ),
+        pytest.param(
+            "on: push\njobs:\n  publish:\n    runs-on: x\n"
+            f"    # uses: {CANON}/.github/workflows/publish.yml@{SHA}\n",
+            "no pinned org uses",
+            id="the call only in a comment",
+        ),
+        pytest.param(
+            caller(f"./.github/workflows/publish.yml # {SHA}"),
+            "no pinned org uses",
+            id="a local call",
+        ),
+        pytest.param("on: push\n", "no pinned org uses", id="no jobs"),
+    ],
+)
+def test_a_broken_publish_stub_is_red(
+    tree: Tree, publish: str | None, fault: str
+) -> None:
+    """A publish.yml missing, or calling no pinned canon publish.yml, is named."""
+    tree.versioned()
+    if publish is None:
+        (tree.root / PUBLISH).unlink()
+    else:
+        tree.plant(PUBLISH, publish)
+    status, out, err = tree.judged()
+    assert status == 1
+    assert out == []
+    assert err == broken(f"{PUBLISH}({fault})")
+
+
+def test_an_orchestrator_release_stub_does_not_end_the_judging(tree: Tree) -> None:
+    """The canon's own release.yml is not judged; publish.yml after it is."""
+    tree.plant(RELEASE, CANON_RELEASE)
+    assert tree.stubs() == ([f"{PUBLISH}(missing)"], [])
+
+
+def test_an_untracked_stub_is_missing(tree: Tree) -> None:
+    """A publish.yml on disk that git does not track is no stub."""
+    tree.plant(RELEASE, STUB_RELEASE)
+    tree.plant("CHANGELOG.md", "# Changelog\n")
+    tree.track(tree.root)
+    tree.plant(PUBLISH, STUB_PUBLISH)
+    status, out, err = tree.judged(tracked=False)
+    assert status == 1
+    assert out == []
+    assert err == broken(f"{PUBLISH}(missing)")
+
+
+# The changelog.
+@pytest.mark.parametrize("on_disk", [False, True], ids=["absent", "untracked"])
+def test_no_tracked_changelog_is_red(tree: Tree, *, on_disk: bool) -> None:
+    """A CHANGELOG.md absent, or on disk and untracked, is named."""
+    tree.plant(RELEASE, STUB_RELEASE)
+    tree.plant(PUBLISH, STUB_PUBLISH)
+    tree.track(tree.root)
+    if on_disk:
+        tree.plant("CHANGELOG.md", "# Changelog\n")
+    status, out, err = tree.judged(tracked=False)
+    assert status == 1
+    assert out == []
+    assert err == NO_CHANGELOG
+
+
+def test_broken_stubs_and_no_changelog_are_two_findings(tree: Tree) -> None:
+    """Both faults are named, the stubs first."""
+    tree.plant(RELEASE, STUB_RELEASE)
+    status, out, err = tree.judged()
+    assert status == 1
+    assert out == []
+    assert err == [*broken(f"{PUBLISH}(missing)"), *NO_CHANGELOG]
+
+
+# What the command cannot read.
+def test_a_stub_yq_cannot_read_is_an_error(tree: Tree) -> None:
+    """A tracked stub yq refuses is named, exit 2, never read as uncalled."""
+    tree.versioned()
+    tree.plant(PUBLISH, "on: [\n")
+    status, out, err = tree.judged()
+    assert status == 2
+    assert out == []
+    assert err, "no refusal printed"
+    assert err[0].startswith(f"lint:release-stub: {PUBLISH}: "), err
+
+
+def test_git_that_cannot_answer_is_an_error(tree: Tree) -> None:
+    """Outside a repository git cannot say what is tracked: the one error."""
+    tree.versioned()
+    with pytest.raises(tracked.GitUnanswerableError, match=UNANSWERED):
+        tree.judged(tracked=False)
+    assert tree.capfd.readouterr() == ("", "")

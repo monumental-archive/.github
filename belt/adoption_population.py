@@ -69,14 +69,14 @@ thing that is the canon's: which house workflows a member owes.
 A member the document does not say enough about is refused by name,
 never defaulted: an absent `visibility` is not public and an absent
 `releaseTags` is not untagged (stele prints neither as "could not
-see"). The table tests in test_adoption_population.py reach shapes the
-live org does not contain.
+see"). The table tests in tests/unit/test_adoption_population.py reach
+shapes the live org does not contain.
 """
 
 from dataclasses import dataclass
 from typing import Self
 
-from belt import decoded
+from belt import decoded, findings
 
 # The population document's epoch this reader was written against
 # (stele docs/population.md). A different one is refused, never read
@@ -101,10 +101,6 @@ RELEASE = ("release.yml", "self-release.yml")
 PUBLISH = ("publish.yml", "self-publish.yml")
 
 
-class RefusalError(Exception):
-    """A population document this tool will not derive obligations from."""
-
-
 @dataclass(frozen=True)
 class Member:
     """The four fields of a member every obligation reads."""
@@ -122,36 +118,35 @@ class Member:
             The member.
 
         Raises:
-            RefusalError: a field is absent or of the wrong type, named.
+            findings.RefusedError: a field is absent or of the wrong type, named.
 
         """
         if not decoded.is_object(item):
-            msg = f"{where} is not an object"
-            raise RefusalError(msg)
+            raise findings.RefusedError(f"{where} is not an object")
         repo = item.get("repo")
         if not isinstance(repo, str) or not repo:
-            msg = f"{where}.repo is absent or not a non-empty string"
-            raise RefusalError(msg)
+            raise findings.RefusedError(
+                f"{where}.repo is absent or not a non-empty string"
+            )
         tracks = item.get("tracks")
         if not decoded.is_strings(tracks):
-            msg = f"{where} ({repo}).tracks is not a list of strings"
-            raise RefusalError(msg)
+            raise findings.RefusedError(
+                f"{where} ({repo}).tracks is not a list of strings"
+            )
         # Visibility decides what is structurally possible, so an absent
         # one is refused rather than assumed either way.
         visibility = item.get("visibility")
         if not isinstance(visibility, str):
-            msg = (
+            raise findings.RefusedError(
                 f"{where} ({repo}).visibility is absent — the forge listing was"
                 " not read, so whether scorecard can run there is unknown"
             )
-            raise RefusalError(msg)
         tagged = item.get("releaseTags")
         if not isinstance(tagged, bool):
-            msg = (
+            raise findings.RefusedError(
                 f"{where} ({repo}).releaseTags is absent — the policy declares no"
                 " tags section, so whether it has released is unknown"
             )
-            raise RefusalError(msg)
         return cls(repo, tuple(tracks), visibility, tagged)
 
 
@@ -171,17 +166,16 @@ def reconciled(doc: dict[str, object], key: str) -> list[str]:
         Its repository names.
 
     Raises:
-        RefusalError: the reconciliation or the direction is not there.
+        findings.RefusedError: the reconciliation or the direction is not there.
 
     """
     reconciliation = doc.get("reconciliation")
     names = reconciliation.get(key) if decoded.is_object(reconciliation) else None
     if not decoded.is_strings(names):
-        msg = (
+        raise findings.RefusedError(
             f"population document reconciliation.{key} is absent or not a list"
             " of strings"
         )
-        raise RefusalError(msg)
     return names
 
 
@@ -197,36 +191,33 @@ def load(document: bytes) -> Population:
         The population, its members in the document's order.
 
     Raises:
-        RefusalError: the document cannot be read, is another epoch, or
+        findings.RefusedError: the document cannot be read, is another epoch, or
             a member lacks a field the obligations read.
 
     """
     try:
         doc = decoded.load_json(document)
     except decoded.UndecodableError as exc:
-        msg = f"population document is not JSON — {exc}"
-        raise RefusalError(msg) from exc
+        raise findings.RefusedError(f"population document is not JSON — {exc}") from exc
     if not decoded.is_object(doc):
-        msg = "population document is not a JSON object"
-        raise RefusalError(msg)
+        raise findings.RefusedError("population document is not a JSON object")
     if doc.get("schema") != SCHEMA:
-        msg = (
+        raise findings.RefusedError(
             f"population document schema is {doc.get('schema')!r}, this reader"
             f" reads {SCHEMA} — move the reader with the stele pin"
         )
-        raise RefusalError(msg)
     members = doc.get("members")
     if not decoded.is_array(members):
-        msg = "population document members is absent or not a list"
-        raise RefusalError(msg)
+        raise findings.RefusedError(
+            "population document members is absent or not a list"
+        )
     undeclared = reconciled(doc, "undeclared")
     unlisted = reconciled(doc, "unlisted")
     if not members and not undeclared and not unlisted:
-        msg = (
+        raise findings.RefusedError(
             "population document has no members — a walk over nobody passes"
             " by covering nothing (#290 f7)"
         )
-        raise RefusalError(msg)
     return Population(
         [Member.of(item, f"members[{i}]") for i, item in enumerate(members)],
         undeclared,

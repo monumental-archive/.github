@@ -9,32 +9,27 @@ properties (belt/testing/property_runner.py).
 - `-c`: the belt's one pytest configuration, `mise/pytest.toml`,
   delivered (#2177), so pytest reads no other config file;
 - `--rootdir`: the working directory, the repository's top, so every
-  test is named from there;
-- `-o pythonpath=`: the tree the belt package sits in, so a
-  repository's test file imports the belt's typed helpers with one line
-  (`from belt.testing.typed_pytest import fixture`). pytest puts it at
-  the HEAD of the path, which is why mutmut's run takes the config and
-  not this list: there the tree goes to the end of the path instead,
-  behind the mutated copy (mutants_python.py's bootstrap).
+  test is named from there.
+
+Nothing of the belt's tree goes on pytest's path: a repository's tests
+import pytest, Hypothesis and functools as those document, never the
+belt (#2706). The property runner alone names the tree, for its own
+plugin (belt/testing/property_runner.py).
 """
 
 from pathlib import Path
 
-from belt.tree import MISE, ROOT
+from belt.tree import MISE
 
 # The belt's one pytest configuration, delivered (#2177).
 CONFIG = MISE / "pytest.toml"
 
 
 def arguments() -> list[str]:
-    """Name the configuration, the root and the tree, as pytest's options.
+    """Name the configuration and the root, as pytest's options.
 
     Returns:
-        `-c <config> --rootdir <working directory> -o pythonpath=<tree>`.
+        `-c <config> --rootdir <working directory>`.
 
     """
-    return [
-        *("-c", str(CONFIG)),
-        *("--rootdir", str(Path.cwd())),
-        *("-o", f"pythonpath={ROOT}"),
-    ]
+    return [*("-c", str(CONFIG)), *("--rootdir", str(Path.cwd()))]

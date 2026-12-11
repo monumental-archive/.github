@@ -1,0 +1,25 @@
+{
+  "profiler": "on",
+  "preload": "pg_stat_statements,pgaudit,plpgsql,plpgsql_check",
+  "functions": [
+    {
+      "function": "sign(integer)",
+      "statement_count": 4,
+      "ran": [1, 2, 4],
+      "branches": [
+        {
+          "stmtid": 2,
+          "branch_num": 1,
+          "exec_count": 0
+        },
+        {
+          "stmtid": 2,
+          "branch_num": 2,
+          "exec_count": 1
+        }
+      ],
+      "findings": [],
+      "source": "\nBEGIN\n  IF n > 0 THEN\n    RETURN 1;\n  ELSE\n    RETURN -1;\n  END IF;\nEND\n"
+    }
+  ]
+}

@@ -1,0 +1,229 @@
+"""Table tests for installer_pinned.py, lint:installer-pinned's command (#1911).
+
+Each row plants workflows in a tree it tracks and calls the command's
+`main` in this process, as the launcher ends it, asserting the exit
+status and every line: each way a workflow holds (no mise-action step,
+as many pins as steps, more pins than steps, a step only in a comment),
+each way it falls short (no pin, fewer pins than steps, a pin only in
+a comment), a file that is not UTF-8 and one tracked but gone, each a
+refusal naming it. The command reads the tracked workflows itself
+(#2706): a tree with none says it skipped, and a workflow git does
+not track is not judged. And the usage error and the help.
+
+GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
+"""
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import findings, installer_pinned, launcher
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from tests.support import shared as support
+
+# The task that runs the command, whose name its findings carry (#1934).
+TASK = "lint:installer-pinned"
+STEP = "      - uses: jdx/mise-action@0123456789abcdef0123456789abcdef01234567\n"
+PIN = "        with:\n          version: 2026.11.3\n"
+
+
+def red(*short: str) -> list[str]:
+    """Build the red message naming each short workflow with its counts.
+
+    Returns:
+        Its lines.
+
+    """
+    named = "".join(f" {s}" for s in short)
+    return [
+        f"lint:installer-pinned: mise-action without a mise version pin:{named}",
+        "  the installer is a build input — an unpinned mise delivers",
+        "  same-day releases straight into attested builds (v0.18.2 darwin leg)",
+    ]
+
+
+class Pinned:
+    """A tracked tree of workflows; the installer pin's verdict on it."""
+
+    def __init__(self, tmp_path: Path, track: support.Track) -> None:
+        """Make an empty workflows directory."""
+        self.tree = tmp_path
+        self.track = track
+        (self.tree / ".github" / "workflows").mkdir(parents=True)
+
+    def plant(self, name: str, text: str | bytes) -> str:
+        """Write one workflow, untracked until `run`.
+
+        Returns:
+            Its path from the tree's top.
+
+        """
+        rel = f".github/workflows/{name}"
+        path = self.tree / rel
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text)
+        return rel
+
+    def run(self, capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+        """Track the tree, and run the command in it as the launcher ends it.
+
+        Returns:
+            The status, stdout and stderr.
+
+        """
+        self.track(self.tree)
+        status = launcher.ended(lambda: installer_pinned.main([]))
+        out, err = capfd.readouterr()
+        return status, out, err
+
+
+@pytest.fixture
+def pinned(
+    tmp_path: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Pinned:
+    """Give each row its own tree, stood in as the task.
+
+    Returns:
+        The row's Pinned.
+
+    """
+    as_task(TASK)
+    monkeypatch.chdir(tmp_path)
+    return Pinned(tmp_path, track)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("on: push\n", id="no step"),
+        pytest.param(STEP + PIN, id="pinned"),
+        pytest.param(
+            "uses:\tjdx/mise-action@v3\nversion:\t2026.1.1", id="tabs, no final newline"
+        ),
+        pytest.param(STEP + PIN + PIN, id="spare pins"),
+        pytest.param("# uses: jdx/mise-action@v3\n", id="step in a comment"),
+        pytest.param("x: 1 # uses: jdx/mise-action@v3\n", id="step after a hash"),
+    ],
+)
+def test_holding_workflows_are_ok(
+    text: str, pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No step, a pin per step, spare pins, a step in a comment: ok."""
+    pinned.plant("wf.yml", text)
+    assert pinned.run(capfd) == (0, "lint:installer-pinned: ok\n", "")
+
+
+def test_shortfalls_are_red_with_counts(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No pin, too few, a pin in prose or short: each named, in git's order."""
+    bare = pinned.plant("bare.yml", STEP)
+    pinned.plant("clean.yml", STEP + PIN)
+    few = pinned.plant("few.yml", STEP + PIN + STEP)
+    prose = pinned.plant("prose.yml", STEP + "  # version: 2026.11.3\n")
+    short = pinned.plant("short.yml", STEP + "version: 2026.1\n")
+    status, out, err = pinned.run(capfd)
+    want = red(
+        f"{bare}(1 steps, 0 version pins)",
+        f"{few}(2 steps, 1 version pins)",
+        f"{prose}(1 steps, 0 version pins)",
+        f"{short}(1 steps, 0 version pins)",
+    )
+    assert (status, out, err.splitlines()) == (1, "", want)
+
+
+def test_no_tracked_workflow_is_skipped_by_name(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow git does not track: the command says it skipped (#2706)."""
+    pinned.track(pinned.tree)
+    pinned.plant("loose.yml", STEP)
+    assert installer_pinned.main([]) == 0
+    assert capfd.readouterr() == ("lint:installer-pinned: no workflows, skipped\n", "")
+
+
+def test_only_the_tracked_workflows_are_judged(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An untracked short workflow beside a tracked one is not named (#2706)."""
+    bad = pinned.plant("bad.yaml", STEP)
+    pinned.track(pinned.tree)
+    pinned.plant("loose.yml", STEP)
+    status = launcher.ended(lambda: installer_pinned.main([]))
+    _out, err = capfd.readouterr()
+    assert (status, err.splitlines()) == (1, red(f"{bad}(1 steps, 0 version pins)"))
+
+
+def test_not_utf8_is_refused_by_name(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow that is not UTF-8 is a refusal naming it, status 2."""
+    rel = pinned.plant("bad.yml", b"on: \xff\n")
+    pinned.track(pinned.tree)
+    with pytest.raises(findings.RefusedError) as refused:
+        installer_pinned.main([])
+    error = refused.value
+    assert (str(error), error.subject, error.status) == (
+        "not UTF-8: byte 4 cannot be decoded",
+        rel,
+        2,
+    )
+    assert pinned.run(capfd) == (
+        2,
+        "",
+        f"{TASK}: {rel}: not UTF-8: byte 4 cannot be decoded\n",
+    )
+
+
+def test_a_tracked_workflow_that_is_gone_is_refused_by_name(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Tracked, then removed from the tree: the read's own words, status 2."""
+    rel = pinned.plant("gone.yml", STEP)
+    pinned.track(pinned.tree)
+    (pinned.tree / rel).unlink()
+    status = launcher.ended(lambda: installer_pinned.main([]))
+    assert (status, capfd.readouterr()) == (
+        2,
+        ("", f"{TASK}: {rel}: [Errno 2] No such file or directory: '{rel}'\n"),
+    )
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes no argument: argparse's exit 2 and its error."""
+    with pytest.raises(SystemExit) as ended:
+        installer_pinned.main(["a.yml"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines() == [
+        "usage: belt installer-pinned [-h]",
+        "belt installer-pinned: error: unrecognized arguments: a.yml",
+    ]
+
+
+def test_the_help_is_argparses(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        installer_pinned.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt installer-pinned [-h]\n\n"
+            "Judge every tracked workflow\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

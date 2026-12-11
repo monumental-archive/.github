@@ -49,7 +49,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       - name: Reconcile the belt's allowlist with the live org setting
@@ -90,7 +90,7 @@ jobs:
         id: mise
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       - name: Mint the audit App's read token
@@ -167,7 +167,7 @@ jobs:
           # 2026-08-12), so the org-packages visibility check carries its own
           # minimal classic PAT: read:packages, nothing else.
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" repo-baseline check'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" repo-baseline check'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -198,7 +198,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       - name: Enumerate the population against the required stub set

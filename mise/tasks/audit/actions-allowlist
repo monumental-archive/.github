@@ -1,12 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# The identity guard is the whole guard here (#738): the two things
-# compared are the live org setting and the belt's own enforcement
-# copy, so this leg has no tree input of its own to red on.
-org_tracked_has security/identity.toml || {
-  echo "audit:actions-allowlist: no tracked security/identity.toml, not the canon, skipped"
-  exit 0
-}
-canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
-# The read, the comparison and their messages: belt/actions_allowed.py.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" actions-allowed audit --owner "${canon_owner}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" actions-allowed audit

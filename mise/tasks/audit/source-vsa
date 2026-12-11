@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-org_tracked_has security/identity.toml || {
-  echo "audit:source-vsa: no tracked security/identity.toml, not the canon, skipped"
-  exit 0
-}
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" stele-findings assert chains -- \
-  --org "${GITHUB_REPOSITORY_OWNER:?audit:source-vsa walks an org the environment names (#579) — Actions sets it; a local run exports it}" \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
+  --needs slsa/assert-policy.json --needs slsa/verify-policy.json chains -- \
   --policy slsa/assert-policy.json \
   --verify-policy slsa/verify-policy.json

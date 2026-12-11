@@ -1,0 +1,504 @@
+"""Table tests for fix:citation's render, belt/citation.py (#316, #2191).
+
+Each row plants a repository, stands in it, calls the command's `main`
+in this process and asserts its status and every line it prints. Each
+absent field says which, never a mute exit 1 (#911); the licence is
+the one the badge shield states (#1589); the human and stamped fields
+of a committed CITATION.cff are kept, and the canon's own stamped file
+renders unchanged (#327): that row reads the canon's tree, and is
+tests/repo/test_citation.py's.
+
+GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
+"""
+
+import datetime as dt
+import subprocess
+import time
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import citation, decoded
+from tests.support import shared as support
+from tests.support.citation import DATE, Repo, run
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+# The task that runs the command, whose name its findings carry (#1934).
+TASK = "fix:citation"
+
+
+@pytest.fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+LICENCE = '[[annotations]]\npath = "**"\nSPDX-License-Identifier = "0BSD"\n'
+SUPPLIER = 'SPDX-PackageSupplier = "A Maintainer <a@example.invalid>"\n'
+LOCATION = (
+    'SPDX-PackageDownloadLocation = "https://github.com/monumental-archive/demo"\n'
+)
+# Top-level keys come before the first table.
+SOURCES = "version = 1\n" + SUPPLIER + LOCATION + LICENCE
+HEADER = [
+    "# Derived file (#316): fix:citation renders licence, authors and",
+    "# repository-code from REUSE.toml; the release pipeline stamps",
+    "# version and date-released; title and the concept-DOI identifier",
+    "# are the two human fields, preserved on regeneration.",
+    "# lint:citation reddens hand drift. Edit REUSE.toml, not this.",
+    "cff-version: 1.2.0",
+    "message: If you use this software, please cite it using these metadata.",
+]
+
+
+DEFAULTS = {
+    "title": "demo",
+    "family": "Maintainer",
+    "given": "A",
+    "licence": "0BSD",
+    "version": "0.0.0",
+    "released": DATE,
+}
+
+
+def rendered(**fields: str) -> list[str]:
+    """Write the lines a render of these fields is, DEFAULTS for the rest.
+
+    Returns:
+        The file's lines, with no concept DOI.
+
+    """
+    f = DEFAULTS | fields
+    return [
+        *HEADER,
+        f"title: {f['title']}",
+        "type: software",
+        "authors:",
+        f"  - family-names: {f['family']}",
+        f"    given-names: {f['given']}",
+        "repository-code: https://github.com/monumental-archive/demo",
+        f"license: {f['licence']}",
+        f"version: {f['version']}",
+        f"date-released: {f['released']}",
+    ]
+
+
+@pytest.fixture
+def repo(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> Repo:
+    """Give each row its own repository.
+
+    Returns:
+        The row's Repo.
+
+    """
+    return Repo(tmp_path, env, monkeypatch)
+
+
+def refused(capfd: pytest.CaptureFixture[str], repo: Repo, *want: str) -> None:
+    """Assert the fixer says these lines at 0 and writes nothing (#2496)."""
+    assert run(capfd) == (0, list(want), [])
+    assert not (repo.root / "CITATION.cff").exists()
+
+
+def ok_line(licence: str = "0BSD", person: str = "A Maintainer") -> list[str]:
+    """Write the line a render prints.
+
+    Returns:
+        It, alone.
+
+    """
+    return [f"{TASK}: rendered CITATION.cff (licence {licence}, author {person})"]
+
+
+# No source: a named skip.
+def test_no_reuse_is_skipped(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
+    """Nothing to derive from: said, exit 0, nothing written."""
+    assert run(capfd) == (0, [f"{TASK}: no REUSE.toml, nothing to derive from"], [])
+    assert not (repo.root / "CITATION.cff").exists()
+
+
+def test_an_untracked_reuse_is_no_source(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """REUSE.toml on disk and not in git: the tree has none (#2013)."""
+    (repo.root / "REUSE.toml").write_text(SOURCES)
+    assert run(capfd) == (0, [f"{TASK}: no REUSE.toml, nothing to derive from"], [])
+
+
+# A missing field is a sentence, not a mute exit 1 (#911).
+def test_a_reuse_that_does_not_parse_is_named(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """REUSE.toml that is not TOML: said, not rendered."""
+    repo.plant({"REUSE.toml": "x = \n"})
+    status, out, err = run(capfd)
+    assert (status, out) == (1, [])
+    assert err[0].startswith(f"{TASK}: REUSE.toml does not parse: "), err
+
+
+def test_no_licence_expression_is_named(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No licence identifier at all: the licence guard speaks."""
+    repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION})
+    refused(
+        capfd,
+        repo,
+        f"{TASK}: REUSE.toml declares no licence expression"
+        " — fill it first (lint:licence)",
+    )
+
+
+def test_the_stubs_placeholder_is_no_licence(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The scaffold's `<SPDX expression>` is not filled in."""
+    stub = LICENCE.replace("0BSD", "<SPDX expression>")
+    repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION + stub})
+    refused(
+        capfd,
+        repo,
+        f"{TASK}: REUSE.toml declares no licence expression"
+        " — fill it first (lint:licence)",
+    )
+
+
+def test_no_supplier_is_named(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
+    """No SPDX-PackageSupplier: the author guard speaks."""
+    repo.plant({"REUSE.toml": "version = 1\n" + LOCATION + LICENCE})
+    refused(
+        capfd,
+        repo,
+        f"{TASK}: REUSE.toml carries no SPDX-PackageSupplier"
+        " — the citation needs an author",
+    )
+
+
+def test_a_supplier_that_is_not_a_string_is_none(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A supplier that is not a string names no author."""
+    reuse = "version = 1\nSPDX-PackageSupplier = 1\n" + LOCATION + LICENCE
+    repo.plant({"REUSE.toml": reuse})
+    refused(
+        capfd,
+        repo,
+        f"{TASK}: REUSE.toml carries no SPDX-PackageSupplier"
+        " — the citation needs an author",
+    )
+
+
+def test_no_download_location_is_named(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No SPDX-PackageDownloadLocation: the repository guard speaks."""
+    repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LICENCE})
+    refused(capfd, repo, f"{TASK}: REUSE.toml carries no SPDX-PackageDownloadLocation")
+
+
+# The render.
+def test_all_three_fields_render(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
+    """Every field present, no committed citation: the defaults."""
+    repo.plant({"REUSE.toml": SOURCES})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+def test_with_no_commit_the_date_is_today(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No commit to read a date from: today's, in UTC."""
+    repo.plant({"REUSE.toml": SOURCES}, commit=False)
+    today = dt.datetime.now(dt.UTC).date().isoformat()
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered(released=today)
+
+
+def test_a_one_word_name_is_both_names(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A supplier of one word is the family and the given name."""
+    one = SUPPLIER.replace("A Maintainer", "Mononym")
+    repo.plant({"REUSE.toml": "version = 1\n" + one + LOCATION + LICENCE})
+    assert run(capfd) == (0, ok_line(person="Mononym"), [])
+    assert repo.cff() == rendered(family="Mononym", given="Mononym")
+
+
+def test_the_last_word_is_the_family_name(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Every word before the last is the given name."""
+    three = SUPPLIER.replace("A Maintainer", "Ada B Lovelace")
+    repo.plant({"REUSE.toml": "version = 1\n" + three + LOCATION + LICENCE})
+    assert run(capfd) == (0, ok_line(person="Ada B Lovelace"), [])
+    assert repo.cff() == rendered(family="Lovelace", given="Ada B")
+
+
+def test_the_committed_fields_are_kept(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Title, version, a quoted date and the concept DOI carry over."""
+    committed = (
+        "title: Demo Title\n"
+        "version: 1.2.3\n"
+        'date-released: "2025-05-06"\n'
+        "license: MIT\n"
+        "identifiers:\n"
+        "  - type: doi\n"
+        "    value: 10.5281/zenodo.1\n"
+    )
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": committed})
+    assert run(capfd) == (0, ok_line(), [])
+    want = rendered(title="Demo Title", version="1.2.3", released="2025-05-06")
+    assert repo.cff() == [
+        *want,
+        "identifiers:",
+        "  - type: doi",
+        "    value: 10.5281/zenodo.1",
+        "    description: The concept DOI of the software.",
+    ]
+
+
+def test_a_committed_file_with_crlf_line_ends_keeps_its_fields(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A file whose lines end in CRLF keeps its fields, no CR carried over."""
+    committed = (
+        "title: Demo Title\r\n"
+        "version: 1.2.3\r\n"
+        "date-released: 2025-05-06\r\n"
+        "identifiers:\r\n"
+        "  - type: doi\r\n"
+        "    value: 10.5281/zenodo.1\r\n"
+    )
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": committed})
+    assert run(capfd) == (0, ok_line(), [])
+    want = rendered(title="Demo Title", version="1.2.3", released="2025-05-06")
+    assert repo.cff() == [
+        *want,
+        "identifiers:",
+        "  - type: doi",
+        "    value: 10.5281/zenodo.1",
+        "    description: The concept DOI of the software.",
+    ]
+
+
+def test_a_committed_file_that_is_not_utf8_is_refused_by_the_loader(
+    repo: Repo,
+) -> None:
+    """The loader's refusal ends the command; nothing is written over it."""
+    repo.plant({"REUSE.toml": SOURCES})
+    (repo.root / "CITATION.cff").write_bytes(b"title: \xff\n")
+    repo.git("add", "--", "CITATION.cff")
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^not UTF-8: byte 7 cannot be decoded$"
+    ):
+        citation.main([])
+    assert (repo.root / "CITATION.cff").read_bytes() == b"title: \xff\n"
+
+
+def test_an_annotation_that_does_not_decode_is_red(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A licence identifier of the wrong shape: the reader's refusal, red."""
+    shape = '[[annotations]]\npath = "**"\nSPDX-License-Identifier = 1\n'
+    repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION + shape})
+    status, out, err = run(capfd)
+    assert (status, out) == (1, [])
+    assert err == [
+        (
+            f"{TASK}: REUSE.toml: annotations[0].SPDX-License-Identifier is not a"
+            " string or a list of strings"
+        )
+    ]
+    assert not (repo.root / "CITATION.cff").exists()
+
+
+def test_a_committed_file_stating_nothing_keeps_the_defaults(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Empty human fields, a value before `identifiers:`: the defaults."""
+    committed = "title: \nversion: \ndate-released: soon\nvalue: 10.5281/x\n"
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": committed})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+def test_an_untracked_citation_keeps_nothing(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """CITATION.cff on disk and not in git is not the tree's (#2013)."""
+    repo.plant({"REUSE.toml": SOURCES})
+    (repo.root / "CITATION.cff").write_text("title: Loose\n")
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+# Two annotations: the project's own, and a copied fixture's (#1589).
+TWO = (
+    SOURCES
+    + '\n[[annotations]]\npath = "fixture.crate"\n'
+    + 'SPDX-License-Identifier = "MIT OR Apache-2.0"\n'
+)
+
+
+# The citation states the licence the badge shield states (#1589).
+def test_the_declared_expression_is_the_citations(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """With a `licence` line, the citation carries that expression."""
+    repo.plant({"REUSE.toml": TWO, ".badge-states": "licence 0BSD\n"})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+def test_the_other_declared_expression_is_the_citations(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The line decides, not the order of the annotations."""
+    expression = "MIT OR Apache-2.0"
+    repo.plant({"REUSE.toml": TWO, ".badge-states": f"licence {expression}\n"})
+    assert run(capfd) == (0, ok_line(licence=expression), [])
+    assert repo.cff() == rendered(licence=expression)
+
+
+def test_several_without_a_declaration_are_refused(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No line: refused, naming the line to add, as the badges do."""
+    repo.plant({"REUSE.toml": TWO})
+    refused(
+        capfd,
+        repo,
+        f"{TASK}: REUSE.toml names several licence expressions:",
+        "  0BSD",
+        "  MIT OR Apache-2.0",
+        "  say which is the project's in .badge-states: 'licence <SPDX expression>'",
+    )
+
+
+def test_a_declaration_reuse_does_not_name_is_red(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A licence no file is under is not the project's."""
+    repo.plant({"REUSE.toml": TWO, ".badge-states": "licence MIT\n"})
+    refused(
+        capfd,
+        repo,
+        f"{TASK}: .badge-states declares licence MIT,"
+        " and REUSE.toml names no such expression:",
+        "  0BSD",
+        "  MIT OR Apache-2.0",
+    )
+
+
+def test_a_declaration_is_held_with_one_expression_too(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """One expression and a line that contradicts it: red, not ignored."""
+    repo.plant({"REUSE.toml": SOURCES, ".badge-states": "licence MIT\n"})
+    refused(
+        capfd,
+        repo,
+        f"{TASK}: .badge-states declares licence MIT,"
+        " and REUSE.toml names no such expression:",
+        "  0BSD",
+    )
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes none."""
+    with pytest.raises(SystemExit) as exit_info:
+        citation.main(["extra"])
+    assert exit_info.value.code == support.USAGE
+    assert "unrecognized arguments: extra" in capfd.readouterr().err
+
+
+# The render byte-matches what a release stamped (#327).
+
+
+# The leg's survivors, killed in this process (#1872).
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its description."""
+    with pytest.raises(SystemExit) as exit_info:
+        citation.main(["--help"])
+    assert exit_info.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith(
+        "usage: belt citation [-h] Render CITATION.cff from REUSE.toml "
+    ), said
+
+
+@pytest.mark.usefixtures("repo")
+@pytest.mark.parametrize("zone", ["Etc/GMT-14", "Etc/GMT+12"])
+def test_today_is_utcs_whatever_the_local_zone(
+    zone: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """26 hours apart, so one zone's date is not UTC's at any hour."""
+    with monkeypatch.context() as local:
+        local.setenv("TZ", zone)
+        time.tzset()
+        try:
+            got = citation.last_commit_date()
+            today = dt.datetime.now(dt.UTC).date().isoformat()
+        finally:
+            local.undo()
+            time.tzset()
+    assert got == today
+
+
+def test_a_committed_file_without_the_human_fields_keeps_the_defaults(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No `title:` or `version:` line: the defaults, nothing invented."""
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "license: MIT\n"})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+def test_a_concept_doi_opening_its_list_item_is_kept(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """`  - value: …`: the value is the line's last word, not its second."""
+    committed = "identifiers:\n  - value: 10.5281/zenodo.1\n    type: doi\n"
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": committed})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == [
+        *rendered(),
+        "identifiers:",
+        "  - type: doi",
+        "    value: 10.5281/zenodo.1",
+        "    description: The concept DOI of the software.",
+    ]
+
+
+def test_the_author_ends_at_the_first_address(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A supplier naming two addresses is still the name before both."""
+    two = SUPPLIER.replace(">", "> <b@example.invalid>")
+    repo.plant({"REUSE.toml": "version = 1\n" + two + LOCATION + LICENCE})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+def test_a_git_dir_naming_another_repository_moves_nothing(
+    capfd: pytest.CaptureFixture[str],
+    repo: Repo,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hook's GIT_DIR naming another repository moves nothing (#2013)."""
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "title: Kept\n"})
+    other = tmp_path_factory.mktemp("other")
+    subprocess.run(["git", "init", "-q"], cwd=other, env=repo.env, check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    today = dt.datetime.now(dt.UTC).date().isoformat()
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered(title="Kept", released=today)

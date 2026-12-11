@@ -1,8 +1,8 @@
 """Read what a Python helper runs, exactly, from its syntax tree (#2037).
 
 Two laws ask what a belt or release helper runs: the release job
-installs (tests/release/test_job_installs.py, #1333) and the gate's install
-table (tests/test_gate_tools.py, #1410). The first holds a list to
+installs (tests/repo/release/test_job_installs.py, #1333) and the gate's install
+table (tests/repo/test_gate_tools.py, #1410). The first holds a list to
 cover its calls; the second is held equal to its callers, so a reader
 that guesses is red there in both directions. Both read a helper here,
 and nothing here guesses: a helper names what it runs in shapes that

@@ -25,8 +25,12 @@ Network: the org listing and each run through `gh`, each repository's
 tags through `git ls-remote`. A tag listing that fails reads as no
 tags, so its citations red by name.
 
+A tree that tracks no `security/identity.toml` is not the canon, and
+the audit skips there by name.
+
 Usage: belt citations, in the canon's top, with GITHUB_REPOSITORY_OWNER
-set. Exit 0 with one summary line, 1 with every finding. Stdlib only.
+set. Exit 0 with one summary line or the skip, 1 with every finding.
+Stdlib only.
 """
 
 from __future__ import annotations
@@ -40,8 +44,9 @@ from pathlib import Path
 from typing import Protocol
 
 from belt import findings, tracked
+from belt.skipped import skipped
 
-EXIT_RED = 1
+IDENTITY = "security/identity.toml"
 VERSION = r"v[0-9]+\.[0-9]+\.[0-9]+"
 TAG_REF = re.compile(r"refs/tags/(v[0-9][0-9.]*)$")
 OWNER_UNSET = (
@@ -166,24 +171,24 @@ def cited_runs(texts: list[str], owner: str) -> list[str]:
     return sorted({m.group(0) for text in texts for m in run.finditer(text)})
 
 
-def documents(top: Path) -> list[str] | None:
-    """Read docs/ from git, saying what is missing when it is.
+def documents(top: Path) -> list[str]:
+    """Read docs/ from git.
 
     Returns:
-        The tracked markdown under docs/, or None after the finding.
+        The tracked markdown under docs/.
+
+    Raises:
+        findings.RefusedError: docs/ is missing, or holds no markdown.
 
     """
     if not tracked.tracked("docs", root=top):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "on the canon, and the input this leg walks is missing: docs/",
             ["a canon-only audit reds on a missing input, never skips (#738)."],
         )
-        return None
     docs = tracked.tracked("docs/*.md", root=top)
     if not docs:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "on the canon, and docs/ holds no tracked markdown —",
             [
                 (
@@ -192,7 +197,6 @@ def documents(top: Path) -> list[str] | None:
                 ),
             ],
         )
-        return None
     return docs
 
 
@@ -221,58 +225,69 @@ def unresolved(
     return fail, len(pairs), len(runs)
 
 
-def connect(net: Reads | None) -> tuple[Reads, str] | None:
-    """Reach the org the environment names.
+def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
+    """Read docs/ and reach the org the environment names.
+
+    Every input that is missing is said, all at once (#2706): docs/,
+    `gh`, the owner.
 
     Returns:
-        The reads and the owner, or None after the finding.
+        The tracked markdown under docs/, the reads and the owner.
+
+    Raises:
+        ExceptionGroup: of a findings.RefusedError per missing input.
 
     """
+    refused: list[findings.RefusedError] = []
+    docs: list[str] = []
+    try:
+        docs = documents(top)
+    except findings.RefusedError as missing:
+        refused.append(missing)
     if net is None:
         if shutil.which("gh") is None:
-            findings.finding("", "gh missing")
-        else:
-            net = Network()
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+            refused.append(findings.RefusedError("gh missing"))
+        net = Network()
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
-        findings.finding("", OWNER_UNSET)
-    if net is None or not owner:
-        return None
-    return net, owner
+        refused.append(findings.RefusedError(OWNER_UNSET))
+    if refused:
+        raise ExceptionGroup("audit:citations cannot start", refused)
+    return docs, net, owner
 
 
 def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) -> int:
     """Resolve docs/'s citations.
 
     Returns:
-        0 when every citation resolves, EXIT_RED otherwise.
+        0 when every citation resolves, or off the canon.
+
+    Raises:
+        findings.RefusedError: the org cannot be walked, or a citation
+            resolves to nothing.
 
     """
     argparse.ArgumentParser(
         prog="belt citations", description="Resolve docs/'s citations"
     ).parse_args(argv)
     top = top or Path.cwd()
-    docs = documents(top)
-    reached = connect(net)
-    if docs is None or reached is None:
-        return EXIT_RED
-    net, owner = reached
+    if not tracked.has(IDENTITY, root=top):
+        return skipped(f"no tracked {IDENTITY}, not the canon")
+    docs, net, owner = started(top, net)
     repos = net.org_repos(owner)
     if repos is None:
-        findings.finding("", "could not enumerate org repos — nothing was resolved")
-        return EXIT_RED
+        raise findings.RefusedError(
+            "could not enumerate org repos — nothing was resolved"
+        )
     if not repos:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the org listing named zero repositories — the walk is",
             ["broken, not the docs, and nothing was resolved"],
         )
-        return EXIT_RED
     texts = [(top / d).read_text(errors="replace") for d in docs]
     fail, releases, runs = unresolved(net, owner, repos, texts)
     if fail:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "citations that resolve to nothing:",
             [
                 *fail,
@@ -280,7 +295,6 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
                 "or the record, never leave them disagreeing (#349 finding 2)",
             ],
         )
-        return EXIT_RED
     print(
         f"audit:citations: {len(docs)} doc(s) walked, {releases} org release"
         f" citation(s) and {runs} run URL(s) all resolve"

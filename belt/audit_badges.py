@@ -3,8 +3,9 @@ r"""Re-check every README shield in the org against its issuer.
     belt audit-badges
 
 The walk of `audit:badges` (#1633, under #1544; a package command since
-#2191). The task keeps the canon-only guard and calls this; it runs in
-the canon's checkout with GITHUB_REPOSITORY_OWNER and the belt's env.
+#2191), and its canon-only guard (#2706): a tree that tracks no
+security/identity.toml is not the canon and skips. It runs in the
+canon's checkout with GITHUB_REPOSITORY_OWNER and the belt's env.
 
 A badge is a fact computed by somebody else's service, earned once and
 then trusted forever, exactly the claim shape this org refuses
@@ -69,6 +70,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 from belt import bestpractices_owner, decoded, findings, identity, tracked
+from belt.skipped import skipped
 from belt.typed_std import required
 
 if TYPE_CHECKING:
@@ -1156,38 +1158,42 @@ def main(argv: list[str]) -> int:
     """Run the walk in the canon's checkout.
 
     Returns:
-        The process exit status.
+        The process exit status; 0 with the skip line outside the canon.
+
+    An identity declaration that names no shield is `identity`'s refusal.
+
+    Raises:
+        ExceptionGroup: an input is missing, one refusal for each.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt audit-badges", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     # The walk needs all three of its inputs, and none needs another,
     # so every one missing is said before the walk is refused (#2500).
     # The ratcheted floors are this leg's own data, and the task's guard
     # no longer stands in for them (#738).
-    floors = tracked.has(FLOORS)
-    if not floors:
-        findings.finding(
-            "",
-            f"on the canon, and the input this leg reads is missing: {FLOORS}",
-            ["a canon-only audit reds on a missing input, never skips (#738)."],
+    missing: list[findings.RefusedError] = []
+    if not tracked.has(FLOORS):
+        missing.append(
+            findings.RefusedError(
+                f"on the canon, and the input this leg reads is missing: {FLOORS}",
+                ["a canon-only audit reds on a missing input, never skips (#738)."],
+            )
         )
-    gh_found = shutil.which("gh") is not None
-    if not gh_found:
-        findings.finding("", "gh missing")
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    if shutil.which("gh") is None:
+        missing.append(findings.RefusedError("gh missing"))
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
-        findings.finding(
-            "",
-            "GITHUB_REPOSITORY_OWNER: audit:badges walks an org the environment"
-            " names (#579) — Actions sets it; a local run exports it",
+        missing.append(
+            findings.RefusedError(
+                "GITHUB_REPOSITORY_OWNER: audit:badges walks an org the environment"
+                " names (#579) — Actions sets it; a local run exports it"
+            )
         )
-    if not (floors and gh_found and owner):
-        return 1
-    try:
-        return walk(owner)
-    except identity.IdentityError as err:
-        findings.finding("", str(err))
-        return 1
+    if missing:
+        raise ExceptionGroup("the walk's inputs", missing)
+    return walk(owner)
