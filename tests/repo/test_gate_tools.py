@@ -1367,31 +1367,33 @@ def test_the_belt_helpers_that_run_no_belt_script() -> None:
     assert first_call(REAL, adoption, ["cargo-mutants", "mutmut"]) is None
 
 
+def test_jq_is_installed_in_every_repository() -> None:
+    """No gate task calls jq, and the gate still installs the pinned one (#390).
+
+    Its row carries no `when`: an empty `when` would read as "no gate
+    task calls it" and leave jq out of the gate's belt.
+    """
+    table = gate_tools.load_table()
+    assert table["jq"] == gate_tools.Row()
+    reasons = gate_tools.needed(table, [], "", set())
+    assert reasons["jq"] == "needed: every repository"
+
+
 def test_jq_the_gate_calls_is_a_pinned_belt_tool() -> None:
     """Jq was a gate dependency that was never pinned (#390).
 
-    The runner image happens to carry a jq, so nothing reddened: a
-    call to a command no [tools] key provides is invisible to the
-    derivation above, which only looks for the tools the belt has.
-    So the callers are found by the command's own name.
+    The runner image happens to carry a jq, so nothing reddened. Since
+    #2706 no gate task and no gate step past the install calls it, and
+    the gate still installs it (test_jq_is_installed_in_every_repository):
+    the one key that provides jq is a pinned belt tool.
     """
-    tasks = belt_tasks(REAL)
-    callers = [
-        name
-        for name in gate_tasks(REAL, tasks)
-        if first_call(REAL, expand(REAL, body(REAL, tasks[name]), set()), ["jq"])
-        is not None
-    ]
-    none: list[str] = []
-    assert none != callers
     table = gate_tools.load_table()
     providers = [
         key
         for key in belt_tools(REAL)
         if "jq" in gate_tools.commands(key, table.get(key, gate_tools.Row()))
     ]
-    jq: list[str] = ["jq"]
-    assert jq == providers, f"gate tasks call jq: {callers}"
+    assert providers == ["jq"]
 
 
 def git_tree(files: dict[str, str], *, env: support.Env) -> Path:
