@@ -60,13 +60,21 @@ def key(label: str) -> str:
     """Name the environment by what decides it: its lock and its Python.
 
     Returns:
-        A digest of the lock's bytes and the suite Python's version;
-        `suite_python`'s refusal where there is no python3.
+        A digest of the lock's bytes and the suite Python's version.
+
+    Raises:
+        findings.RefusedError: python3 is missing, or cannot say its
+            version, labelled for the caller and carrying its own words.
 
     """
-    version = subprocess.run(
-        [suite_python(label), "--version"], capture_output=True, text=True, check=True
-    ).stdout
+    suite = suite_python(label)
+    done = subprocess.run([suite, "--version"], capture_output=True, text=True)
+    if done.returncode:
+        msg = f"{suite} cannot say its version, so the environment has no key:"
+        raise findings.RefusedError(
+            msg, done.stderr.splitlines(), subject=findings.leg(label)
+        )
+    version = done.stdout
     digest = hashlib.sha256((MISE / PROJECT / "uv.lock").read_bytes())
     digest.update(version.encode())
     return digest.hexdigest()

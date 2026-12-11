@@ -254,3 +254,25 @@ def test_no_python3_names_no_key(
         f"{TASK}: python3 missing — the pytest environment is built on"
         " the belt's python pin; run: mise install\n"
     )
+
+
+def test_a_python3_that_cannot_say_its_version_names_no_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A `python3` that exits non-zero (mise's shim, unconfigured): its words."""
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    stub = bins / "python3"
+    stub.write_text("#!/bin/sh\necho 'mise ERROR no python configured' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bins))
+    with pytest.raises(findings.RefusedError) as refused:
+        pytest_env.key(LABEL)
+    refused.value.write()
+    assert capfd.readouterr().err == (
+        f"{TASK}: {stub} cannot say its version, so the environment has no"
+        " key:\n"
+        "  mise ERROR no python configured\n"
+    )

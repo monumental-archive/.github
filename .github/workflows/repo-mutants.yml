@@ -385,8 +385,8 @@ jobs:
     # not a cost (owner, 2026-12-08); no timeout of its own, GitHub's
     # six hours, set from its first runs. Its `mutants/` is saved, as
     # a push to the default branch saves the gate's: a state judged
-    # whole, which the gate may restore as the newest under its
-    # environment.
+    # whole, which the gate restores as the newest under its base or
+    # its environment.
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -395,8 +395,6 @@ jobs:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # origin/main: the state's name carries the base the leg reads.
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -412,7 +410,9 @@ jobs:
           cache: false
 
       # The name ci.yml's gate restores by: the pytest environment's key,
-      # then the commit (belt/mutants_python.py `state`).
+      # then the commit (belt/mutants_python.py `state`). A scheduled
+      # run's base is the commit it checked out, so the default depth
+      # holds it.
       - name: Name the state
         id: state
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-python state >> "${GITHUB_OUTPUT}"'
@@ -427,12 +427,20 @@ jobs:
       # gate, which builds and signs nothing. A scheduled run is the
       # default branch's, so every ref may read it; a stale state costs
       # re-tests, and keeps no verdict past this run's next week.
+      #
+      # A cache is immutable, and the push that made this commit main's
+      # tip has already saved `<environment>-<commit>`, so the key ends
+      # with the run's id, unique to the run (actions/cache's "Update a
+      # cache"). It still starts with the commit, so the gate's restore
+      # by a base's key reaches it, and of the two the newest is
+      # restored: this one, judged whole.
       - name: Keep the state judged whole
         if: ${{ !cancelled() }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: mutants
-          key: mutants-python-${{ steps.state.outputs.environment }}-${{ github.sha }}
+          key: >-
+            mutants-python-${{ steps.state.outputs.environment }}-${{ github.sha }}-${{ github.run_id }}
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

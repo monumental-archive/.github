@@ -1218,8 +1218,10 @@ jobs:
   # the same environment. Nothing restored, the leg builds the base's
   # state first. A push to the default branch saves the state it ends
   # with, whatever its verdict, under its own commit, the base of the
-  # next change; nothing else saves. The weekly run (repo-mutants.yml)
-  # saves the state it judged whole, and re-judges what this keeps.
+  # next change; nothing else in this workflow saves. The weekly run
+  # (repo-mutants.yml) saves the state it judged whole under the same
+  # commit's name and its run's id, so a restore by that base finds the
+  # newer of the two, the whole one; it re-judges what this keeps.
   python-mutants:
     name: gate (python mutants)
     needs: plan
