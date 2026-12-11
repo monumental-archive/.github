@@ -3,7 +3,8 @@
 Every row builds a real repository in a temporary directory, commits
 into it, and asks the classifier what it sees: the classifier's input
 is git history, so a hand-written diff would test a parser of a format
-git never produces.
+git never produces. A refusal (a shallow clone, a git that cannot
+read) is ended as the launcher ends it (#2706).
 """
 
 import os
@@ -15,16 +16,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import findings, launcher
 from belt import regression_count as rc
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests import support
-
-# The helper's status when it cannot count.
-REFUSED = 2
 
 # A git with no user or system config: no signing hook, no template,
 # no default branch preference leaks in from the machine running this.
@@ -35,7 +33,7 @@ REFUSED = 2
 TASK = "audit:regression-tests"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -145,7 +143,7 @@ class RepoCase:
         assert got[0] == want, f"{subject!r}: {got}"
 
 
-@fixture
+@pytest.fixture
 def repo_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> RepoCase:
@@ -405,7 +403,7 @@ class Report(RepoCase):
     """The printed lists, the ratio, and the job summary."""
 
 
-@fixture
+@pytest.fixture
 def report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Report:
     """Give each row its own Report.
 
@@ -491,9 +489,9 @@ def test_shallow_clone_is_refused(
         report.repo.commit(f"fix: {i}", {f"{i}.py": "1\n"})
     with tempfile.TemporaryDirectory() as tmp:
         run_git(tmp, "clone", "--quiet", "--depth=1", f"file://{report.repo.root}", ".")
-        status = rc.main(["--repo", tmp])
+        status = launcher.ended(lambda: rc.main(["--repo", tmp]))
         err = capfd.readouterr().err
-    assert status == REFUSED
+    assert status == 2
     assert err == (
         f"{TASK}: the clone is shallow, so the window is cut short and the"
         " ratio would be a guess; fetch full history\n"
@@ -501,15 +499,58 @@ def test_shallow_clone_is_refused(
 
 
 @pytest.mark.usefixtures("report")
-def test_not_a_repository(capfd: pytest.CaptureFixture[str]) -> None:
-    """A directory git cannot read is an error, not "no fixes"."""
+def test_a_directory_that_is_no_repository_is_skipped(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A directory that is no git repository: the task's skip, not "no fixes"."""
     with tempfile.TemporaryDirectory() as tmp:
-        status = rc.main(["--repo", tmp])
-        err = capfd.readouterr().err
-    assert status == REFUSED
-    assert err.startswith(
-        f"{TASK}: git rev-parse --is-shallow-repository: fatal: not a git repository"
+        status = launcher.ended(lambda: rc.main(["--repo", tmp]))
+        said = capfd.readouterr()
+    assert (status, *said) == (0, f"{TASK}: not a git repository, skipped\n", "")
+
+
+@pytest.mark.usefixtures("report")
+def test_a_git_that_cannot_answer_is_a_refusal_at_2() -> None:
+    """The words git said, no subject, the status that measured nothing."""
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        pytest.raises(rc.GitError) as caught,
+    ):
+        rc.git(pathlib.Path(tmp), "rev-parse", "HEAD")
+    refused = caught.value
+    assert isinstance(refused, findings.RefusedError)
+    assert (str(refused), refused.subject, refused.status) == (
+        (
+            "git rev-parse HEAD: fatal: not a git repository (or any of the"
+            " parent directories): .git"
+        ),
+        "",
+        2,
     )
+
+
+def test_a_branch_git_cannot_walk_is_ended_at_2(
+    report: Report, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tip that names no commit: git's words as the one finding, status 2."""
+    status = launcher.ended(
+        lambda: rc.main(["--repo", str(report.repo.root), "--rev", "nowhere"])
+    )
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    assert err.startswith(f"{TASK}: git log -z ")
+    assert "fatal: bad revision 'nowhere'" in err
+
+
+def test_the_summary_is_the_runner_s_when_none_is_named(
+    report: Report, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With no --summary, the job summary the runner names is appended to."""
+    report.repo.commit("fix: a", {"a.py": "1\n"})
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert rc.main(["--repo", str(report.repo.root)]) == 0
+    assert summary.read_text().startswith("## Regression tests\n")
 
 
 @pytest.mark.parametrize(
@@ -828,5 +869,5 @@ def test_help_names_the_command_and_its_options(
         "  --since SINCE      window start, any git date\n"
         "  --until UNTIL      window end, any git date\n"
         "  --recent RECENT    the summary lists fixes since this\n"
-        "  --summary SUMMARY  append markdown here\n"
+        "  --summary SUMMARY  append markdown here (default: $GITHUB_STEP_SUMMARY)\n"
     )
