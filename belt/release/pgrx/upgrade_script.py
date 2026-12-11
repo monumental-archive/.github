@@ -24,7 +24,6 @@ from belt import decoded, findings, workflow_command
 if TYPE_CHECKING:
     from pathlib import Path
 
-EXIT_REFUSED = 1
 
 DOLLAR = re.compile(r"\$[A-Za-z0-9_]*\$")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -516,30 +515,52 @@ def derive(prev_text: str, new_text: str, release: Release) -> Diff:
     return diff
 
 
-def accepted(diff: Diff, release: Release, *, declared: bool) -> bool:
-    """Judge what the diff could not derive.
-
-    Without a sql/next-data.sql each is a finding; with one, each is a
-    warning that the fragment is assumed to handle it.
+def underived(release: Release) -> str:
+    """Say which upgrade a refusal leaves underived.
 
     Returns:
-        Whether the derivation goes on.
+        The line each of the derivation's refusals carries.
+
+    """
+    return (
+        f"no upgrade script derived for {release.ext} {release.prev_v} ->"
+        f" {release.new_v}"
+    )
+
+
+def accept(diff: Diff, release: Release, *, declared: bool) -> None:
+    """Judge what the diff could not derive.
+
+    Without a sql/next-data.sql each is a refusal; with one, each is a
+    warning that the fragment is assumed to handle it.
+
+    Raises:
+        ExceptionGroup: one refusal per underivable change, in order,
+            each naming the extension and the upgrade it leaves
+            underived.
 
     """
     if diff.failures and not declared:
-        for failure in diff.failures:
-            findings.finding(release.ext, failure, annotate=True)
-        return False
+        raise ExceptionGroup(
+            "changes the generator cannot derive",
+            [
+                findings.RefusedError(
+                    failure, [underived(release)], subject=release.ext, annotate=True
+                )
+                for failure in diff.failures
+            ],
+        )
     for failure in diff.failures:
         workflow_command.warning(
             f"{release.ext}: {failure} — assuming sql/next-data.sql handles it;"
             " the round-trip proof decides",
             stream=sys.stderr,
         )
-    return True
 
 
-def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None) -> int:
+def write(
+    release: Release, prev: Path, new: Path, out: Path, data: Path | None
+) -> None:
     """Derive the upgrade script from the two schemas and write it to `out`.
 
     Underivable changes end it, unless `data` is the author's
@@ -547,10 +568,13 @@ def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None)
     cannot derive is handled there. The declaration is not trusted: the
     round-trip proof compares the upgraded catalog against a fresh
     install either way, so a fragment that does not close the gap still
-    fails the Release PR.
+    fails the Release PR. The changes it cannot derive are `accept`'s
+    group of refusals.
 
-    Returns:
-        0 written, 1 refused, each refusal said.
+    Raises:
+        findings.RefusedError: a schema the generator cannot read or a
+            guard it cannot write, its words with the upgrade it leaves
+            underived, which only this release knows.
 
     """
     prev_text = decoded.load_text(prev.read_bytes())
@@ -558,11 +582,9 @@ def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None)
     fragment = decoded.load_text(data.read_bytes()).strip() if data else ""
     try:
         diff = derive(prev_text, new_text, release)
-        if not accepted(diff, release, declared=data is not None):
-            return EXIT_REFUSED
+        # A group of refusals passes this catch: each already says it.
+        accept(diff, release, declared=data is not None)
         text = render(release, diff, fragment)
     except findings.RefusedError as refused:
-        findings.finding("", str(refused))
-        return EXIT_REFUSED
+        raise findings.RefusedError(str(refused), [underived(release)]) from refused
     out.write_text(text)
-    return 0

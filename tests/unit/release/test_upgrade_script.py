@@ -159,6 +159,10 @@ def derive(
     return run
 
 
+# The line each refusal carries: the upgrade it leaves underived.
+UNDERIVED = "  no upgrade script derived for lab_pg 0.27.0 -> 0.28.1\n"
+
+
 def refused(*messages: str) -> Derived:
     """Name a refusal: these findings, each annotated, and no script.
 
@@ -166,18 +170,20 @@ def refused(*messages: str) -> Derived:
         What the derivation answers.
 
     """
-    lines = "".join(f"::error::generate-pgrx-upgrade: lab_pg: {m}\n" for m in messages)
+    lines = "".join(
+        f"::error::generate-pgrx-upgrade: lab_pg: {m}\n{UNDERIVED}" for m in messages
+    )
     return Derived(1, "", lines, "")
 
 
-def stopped(message: str) -> Derived:
-    """Name a derivation stopped by a RefusedError, and no script.
+def stopped(message: str, underived: str = UNDERIVED) -> Derived:
+    """Name a derivation stopped by one refusal, and no script.
 
     Returns:
         What the derivation answers.
 
     """
-    return Derived(1, "", f"generate-pgrx-upgrade: {message}\n", "")
+    return Derived(1, "", f"generate-pgrx-upgrade: {message}\n{underived}", "")
 
 
 def written(*lines: str) -> Derived:
@@ -296,8 +302,26 @@ def test_one_character_more_refuses_with_the_arithmetic(derive: Derive) -> None:
         f"the psql guard would exceed 80 columns: {GUARD_FIXED} + len('{name}')"
         f" = {GUARD_COLUMNS + 1} > {GUARD_COLUMNS}. The guard must stay one line"
         " (only \\echo lines are ignored by the extension loader), so shorten"
-        " the extension name or re-shape the guard in this script."
+        " the extension name or re-shape the guard in this script.",
+        UNDERIVED.replace("lab_pg", name),
     )
+
+
+def test_an_underivable_change_raises_one_refusal_each() -> None:
+    """Two changes are a group of two, each naming the upgrade left underived."""
+    release = upgrade_script.Release("lab_pg", "0.27.0", "0.28.1")
+    diff = upgrade_script.Diff(failures=["first", "second"])
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
+        upgrade_script.accept(diff, release, declared=False)
+    underived = ("no upgrade script derived for lab_pg 0.27.0 -> 0.28.1",)
+    assert [
+        (str(e), e.detail, e.subject, e.status, e.annotate)
+        for e in raised.value.exceptions
+        if isinstance(e, findings.RefusedError)  # the group holds no nested group
+    ] == [
+        ("first", underived, "lab_pg", 1, True),
+        ("second", underived, "lab_pg", 1, True),
+    ]
 
 
 def test_a_name_the_guard_cannot_carry_raises_its_refusal() -> None:
@@ -667,10 +691,12 @@ def floor_block(version: str = "0.27.0") -> str:
 PREV_REFUSED = (
     "generate-pgrx-upgrade: previous schema lab_pg--0.27.0.sql uses the reserved"
     " $pgrx_floor$ tag other than as its one leading floor block\n"
+    f"{UNDERIVED}"
 )
 NEW_REFUSED = (
     "generate-pgrx-upgrade: candidate schema lab_pg--0.28.1.sql carries the reserved"
     " $pgrx_floor$ tag; the floor block is packaging, never schema\n"
+    f"{UNDERIVED}"
 )
 BLOCK = floor_block()
 THE_TAG_ANYWHERE_ELSE_IS_REFUSED_BY_NAME_ROWS = [

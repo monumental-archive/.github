@@ -1236,16 +1236,13 @@ def test_no_candidate_schema_is_refused_by_name(rig: Rig) -> None:
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_refused_derivation_stops_before_the_proof(rig: Rig) -> None:
-    """The generator's refusal is the run's, and no proof runs."""
+    """The generator's refusal is the run's, naming the upgrade; no proof runs."""
     run = played(rig, new_schema=REAL_SCHEMA + "SELECT $pgrx_floor$ x $pgrx_floor$;\n")
     assert run.result.returncode == 1
-    assert (
-        "generate-pgrx-upgrade: candidate schema lab_pg--0.29.0.sql carries the"
-        " reserved $pgrx_floor$ tag"
-    ) in run.result.stderr
     assert run.result.stderr.endswith(
-        "generate-pgrx-upgrade: no upgrade script derived for lab_pg 0.28.1 ->"
-        " 0.29.0: the generator refused it (above)\n"
+        "generate-pgrx-upgrade: candidate schema lab_pg--0.29.0.sql carries the"
+        " reserved $pgrx_floor$ tag; the floor block is packaging, never schema\n"
+        "  no upgrade script derived for lab_pg 0.28.1 -> 0.29.0\n"
     )
     assert len(run.calls) == 1
     assert run.placed is None
