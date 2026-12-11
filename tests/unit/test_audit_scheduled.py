@@ -1,6 +1,6 @@
 """belt/audit_scheduled.py in process, lint:audit-scheduled's helper (#1911).
 
-This file holds the in-process half. tests/test_audit_scheduled_task.py
+This file holds the in-process half. tests/repo/test_audit_scheduled_task.py
 runs the task's own body for the named schedulers and the collecting
 caller. These rows hold the rest of the helper, a row per branch, each
 asserting its message: zero belt audit tasks, a name that is a prefix

@@ -8,8 +8,8 @@ canon's own gate: for every task `ci` reaches, they read the task body
 and every belt script it runs, find each belt tool it calls, find the
 guard it skips on, and fail when the table lacks the tool or gives it a
 condition narrower than the guard. The reading follows
-`tests/release/test_job_installs.py` (#1333), which holds release jobs to the
-tools their steps call.
+`tests/repo/release/test_job_installs.py` (#1333), which holds release jobs
+to the tools their steps call.
 
 A call is a tool's command at command position (line start, after a
 separator, behind `xargs` or the belt's `measured`), with quoted
