@@ -1477,7 +1477,6 @@ def main(argv: list[str]) -> int:
     files, none = selected(args)
     if not files:
         if args.write and (args.ceiling or args.task_ceiling):
-            # A fixer of a debt file says it has nothing to fix.
             print(f"{findings.task_name()}: {none}, nothing to fix")
             return 0
         return skipped(none)
