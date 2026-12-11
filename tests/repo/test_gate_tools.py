@@ -44,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -51,16 +52,12 @@ import pytest
 
 from belt import decoded, gate_tools, python_runs, selections, typed_std
 from belt.release import caller_pins
-from belt.testing.typed_functools import cache
-from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked as git_tracked
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-# Where the planted runs body first calls hadolint, after its setup.
-HADOLINT_AT = 3
 
 CANON = support.CANON
 # A workflow step runs the command outside mise, so its findings carry
@@ -441,12 +438,15 @@ def first_skip(lines: list[tuple[str, str]]) -> int | None:
 
 
 class Guarded(NamedTuple):
-    """A body's guard: its pathspecs, and the first line it holds."""
+    """A body's guard: its pathspecs, the first line it holds, what runs first."""
 
     paths: set[str]
     # The first index into the expanded lines whose calls run only past
     # the guard; None for a body that never skips.
     after: int | None
+    # The tools a command starts before its own guard, which run on
+    # every tree although its line is past the shell (#2706).
+    started: frozenset[str] = frozenset()
 
 
 def guard(tree: Tree, text: str, lines: list[tuple[str, str]]) -> Guarded:
@@ -454,10 +454,12 @@ def guard(tree: Tree, text: str, lines: list[tuple[str, str]]) -> Guarded:
 
     A task whose file is one command skips in the command: its `main`
     tests the tracked files and returns `skipped(...)`, read by
-    `support.python_guard`. Every line from that command's on is the
-    command's own, so each runs past its guard. A body of more than one
-    command is read by its shell alone: a command's skip ends the
-    command, never the lines after it.
+    `support.python_guard`, following the calls on the way into the
+    belt's own modules. Every line from that command's on is the
+    command's own, so each runs past its guard, but for the tools the
+    command starts before it. A body of more than one command is read
+    by its shell alone: a command's skip ends the command, never the
+    lines after it.
 
     Returns:
         The guard; no pathspecs and no line where the body never skips.
@@ -469,11 +471,26 @@ def guard(tree: Tree, text: str, lines: list[tuple[str, str]]) -> Guarded:
     if len(commands(text)) == 1:
         for at, (kind, _) in enumerate(lines):
             if kind.startswith("py:"):
-                paths = support.python_guard(_source(tree, kind[3:]))
-                if paths is not None:
-                    return Guarded(set(paths), at)
+                read = support.python_guard(
+                    _source(tree, kind[3:]), lambda name: module_text(tree, name)
+                )
+                if read is not None:
+                    return Guarded(set(read.paths), at, read.started)
                 break
     return Guarded(set(), None)
+
+
+def module_text(tree: Tree, dotted: str) -> str | None:
+    """Read a belt module of the tree by its dotted name, as `_source` reads it.
+
+    Returns:
+        Its text; None for a name that is no module file of the tree.
+
+    """
+    path = tree.package.joinpath(*dotted.split(".")[1:]).with_suffix(".py")
+    if not path.is_file():
+        return None
+    return _source(tree, path.relative_to(tree.package).as_posix())
 
 
 def commands(text: str) -> list[str]:
@@ -633,7 +650,8 @@ def derivation(
                 at = len(lines)
             if at is None:
                 continue
-            if guarded.after is None or at < guarded.after or not guarded.paths:
+            first = at < (guarded.after or 0) or bool(set(cmds) & guarded.started)
+            if guarded.after is None or first or not guarded.paths:
                 out[key].append((name, "always"))
             else:
                 out[key].append((name, " ".join(sorted(guarded.paths))))
@@ -852,64 +870,226 @@ def test_a_body_of_two_commands_is_read_by_its_shell(tmp_path: Path) -> None:
     assert guard(tree, text, expand(tree, text, set())) == Guarded(set(), None)
 
 
+# What a holder module and a never-returning helper say, for the rows
+# that follow a call into another belt module (#2706).
+HOLDER = """from belt import tracked
+from belt.skipped import skipped
+
+
+def audited(leg, manifest, measure):
+    if not tracked.has(manifest):
+        return skipped(f"no {manifest}")
+    return measure()
+"""
+NEVER = """from typing import Never
+
+
+def unknown(name: str, why: str) -> Never:
+    raise SystemExit(why)
+"""
+STARTER = """import subprocess
+
+
+def version() -> str:
+    return subprocess.run(["yq", "--version"], check=True).stdout
+"""
+MODULES = {
+    "belt.coverage_floor": HOLDER,
+    "belt.fuzz_search": NEVER,
+    "belt.yq_version": STARTER,
+}
+SKIPS = '        return skipped("none")\n'
+FUZZ = (
+    "        named = os.environ.get('FUZZ_TARGET')\n"
+    "        if not named:\n"
+    '            return skipped("no fuzz/")\n'
+    "        fuzz_search.unknown(named, 'not here')\n"
+)
+
+
 @pytest.mark.parametrize(
-    ("main", "want"),
+    ("source", "paths", "started"),
     [
         pytest.param(
             'X = ("a.yml", "*.yaml")\ndef main(argv):\n'
-            "    if not tracked.tracked(selections.VENDOR, *X):\n"
-            '        return skipped("none")\n',
+            "    if not tracked.tracked(selections.VENDOR, *X):\n" + SKIPS,
             {"a.yml", "*.yaml"},
+            set(),
             id="a constant, starred, its exclusion left out",
         ),
         pytest.param(
-            "def main(argv):\n"
-            "    argparse.ArgumentParser(prog='x').parse_args(argv)\n"
-            '    if not tracked.has("security/identity.toml"):\n'
-            '        return skipped("not the canon")\n',
+            "def main(argv):\n    if not identity.is_canon():\n" + SKIPS,
             {"security/identity.toml"},
-            id="argument parsing first, then has",
+            set(),
+            id="the canon's own declaration",
         ),
         pytest.param(
-            "def main(argv):\n    if not tracked.tracked():\n"
-            '        return skipped("none")\n',
+            "def main(argv):\n    if not tracked.tracked():\n" + SKIPS,
             {"*"},
+            set(),
             id="every file",
         ),
         pytest.param(
-            "def main(argv):\n    if not tracked.has(argv[0]):\n"
-            '        return skipped("none")\n',
+            "def main(argv):\n    if not tracked.has(argv[0]):\n" + SKIPS,
             {"*"},
+            set(),
             id="a pathspec computed at run time",
         ),
         pytest.param(
-            "def main(argv):\n    if not selections.selected(argv[0]):\n"
-            '        return skipped("none")\n',
+            "def main(argv):\n    if not selections.selected(argv[0]):\n" + SKIPS,
             {"*"},
+            set(),
             id="a selection computed at run time",
         ),
         pytest.param(
-            "def main(argv):\n    if not is_repository():\n"
-            '        return skipped("none")\n',
-            None,
+            "def main(argv):\n    if not is_repository():\n" + SKIPS,
+            set(),
+            set(),
             id="a guard that reads no tracked file",
         ),
         pytest.param(
-            'def main(argv):\n    if argv:\n        print("x")\n'
-            '        return skipped("none")\n',
-            None,
-            id="a skip that is not the whole branch",
+            "def main(argv):\n"
+            "    argparse.ArgumentParser(description=__doc__.splitlines()[0])"
+            ".parse_args(argv)\n"
+            '    if not tracked.has("release.yml"):\n' + SKIPS,
+            {"release.yml"},
+            set(),
+            id="slice 6: a description from __doc__",
         ),
-        pytest.param("def main(argv):\n    return 0\n", None, id="no skip"),
-        pytest.param("X = 1\n", None, id="no main"),
+        pytest.param(
+            "def main(argv):\n"
+            "    args = parser.parse_args(argv, namespace=Args())\n"
+            "    os.environ.setdefault('X', '1')\n"
+            "    print(findings.task_name())\n"
+            '    if not tracked.has("release.yml"):\n' + SKIPS,
+            {"release.yml"},
+            set(),
+            id="slice 10: a namespace, the environment, the task's name",
+        ),
+        pytest.param(
+            "def main(argv):\n"
+            "    args, rest = parser.parse_known_args(argv)\n"
+            '    workflows = selections.selected("workflows")\n'
+            "    if not workflows:\n" + SKIPS,
+            {".github/workflows/*.y*ml"},
+            set(),
+            id="slice 2: parse_known_args, then a selection",
+        ),
+        pytest.param(
+            'TASK_SHELL = ("*mise-tasks/*", "*mise/tasks/*")\n'
+            "def selected(mode):\n"
+            '    if mode == "tasks":\n'
+            "        return tracked.tracked(*TASK_SHELL)\n"
+            '    if mode == "all":\n'
+            '        return selections.selected("actions")'
+            ' + selections.selected("templates")\n'
+            '    return selections.selected("actions")\n'
+            "def main(argv):\n"
+            "    files = selected(argv[0])\n"
+            "    if not files:\n"
+            "        if fix:\n"
+            '            print("fixed nothing")\n'
+            "            return 0\n" + SKIPS,
+            {
+                "*mise-tasks/*",
+                "*mise/tasks/*",
+                *selections.SELECTIONS["actions"],
+                *selections.SELECTIONS["templates"],
+            },
+            set(),
+            id="slice 2: a same-module helper choosing by mode, a fixer's branch",
+        ),
+        pytest.param(
+            'def main(argv):\n    if not Path(".coverage-floor").is_file():\n' + SKIPS,
+            {".coverage-floor"},
+            set(),
+            id="slice 8: a literal path's existence",
+        ),
+        pytest.param(
+            "from belt import coverage_floor\n"
+            "def main(argv):\n"
+            '    return coverage_floor.audited(LEG, "Cargo.toml", measure)\n',
+            {"Cargo.toml"},
+            set(),
+            id="slice 8: a guard in a belt module, its pathspec handed in",
+        ),
+        pytest.param(
+            "from belt import fuzz_search\n"
+            "def main(argv):\n"
+            '    if not tracked.has("fuzz/Cargo.toml"):\n' + FUZZ,
+            {"fuzz/Cargo.toml"},
+            set(),
+            id="slice 9: rust fuzz, a skip or a Never call",
+        ),
+        pytest.param(
+            "from belt import fuzz_search\n"
+            "def main(argv):\n"
+            '    modules = selections.selected("go-modules")\n'
+            "    if not modules:\n" + FUZZ,
+            {"go.mod", "*/go.mod"},
+            set(),
+            id="slice 9: go fuzz, the same shape on a selection",
+        ),
+        pytest.param(
+            "def main(argv):\n"
+            '    files = [f for f in tracked.tracked("*.py") if is_property(f)]\n'
+            "    if not files:\n" + SKIPS,
+            {"*.py"},
+            set(),
+            id="slice 10: a filter over the tracked files",
+        ),
+        pytest.param(
+            "def run(args):\n"
+            '    if not tracked.has("Cargo.toml"):\n' + SKIPS + "    return 0\n"
+            "def main(argv):\n    return run(argv)\n",
+            {"Cargo.toml"},
+            set(),
+            id="slice 10: the guard in a helper main calls",
+        ),
+        pytest.param(
+            "def main(argv):\n"
+            '    locks = tracked.tracked("Cargo.lock", "*/Cargo.lock")\n'
+            '    if not any("pgrx" in Path(f).read_text() for f in locks):\n' + SKIPS,
+            {"Cargo.lock", "*/Cargo.lock"},
+            set(),
+            id="slice 10: a guard on a lockfile's content",
+        ),
+        pytest.param(
+            "import subprocess\n"
+            "def main(argv):\n"
+            '    subprocess.run(["hadolint", "--version"])\n'
+            '    if not tracked.has("Dockerfile"):\n' + SKIPS,
+            {"Dockerfile"},
+            {"hadolint"},
+            id="a tool started before the guard",
+        ),
+        pytest.param(
+            "from belt import yq_version\n"
+            "def main(argv):\n"
+            "    yq_version.version()\n"
+            '    if not tracked.has("a.yml"):\n' + SKIPS,
+            {"a.yml"},
+            {"yq"},
+            id="a tool a belt module starts before the guard",
+        ),
+        pytest.param(
+            "def main(argv):\n    if argv:\n        print(argv)\n"
+            + SKIPS.replace("        ", "    ", 1),
+            None,
+            None,
+            id="a branch that may fall through",
+        ),
+        pytest.param("def main(argv):\n    return 0\n", None, None, id="no skip"),
+        pytest.param("X = 1\n", None, None, id="no main"),
     ],
 )
 def test_a_commands_guard_is_read_by_its_shape(
-    main: str, want: set[str] | None
+    source: str, paths: set[str] | None, started: set[str] | None
 ) -> None:
-    """Each shape `support.python_guard` reads, or refuses to read (#2706)."""
-    got = support.python_guard(main)
-    assert (None if got is None else set(got)) == want
+    """Each shape `support.python_guard` reads, or finds no guard in (#2706)."""
+    got = support.python_guard(source, MODULES.get)
+    want = None if paths is None else (paths, started)
+    assert (None if got is None else (set(got.paths), set(got.started))) == want
 
 
 def test_a_planted_task_call_is_named() -> None:
@@ -1110,7 +1290,7 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" runs',
         set(),
     )
-    assert first_call(tree, runs, ["hadolint"]) == HADOLINT_AT
+    assert first_call(tree, runs, ["hadolint"]) == 3
     assert first_call(tree, runs, ["shfmt"]) is None
 
 
@@ -1471,7 +1651,7 @@ class Refusals:
         return table
 
 
-@fixture
+@pytest.fixture
 def refusals(tmp_path: Path) -> Refusals:
     """Give each row its own Refusals.
 

@@ -62,13 +62,12 @@ import shutil
 import time
 from dataclasses import dataclass
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, identity
 from belt.release import forge
 from belt.release.record_draft import MARKER
 from belt.skipped import skipped
 
 TASK = "audit:drafts"
-IDENTITY = "security/identity.toml"
 # The org's staleness grace (#310 finding 1), in seconds.
 GRACE = 86400
 DAY = 86400
@@ -416,8 +415,8 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt audit-drafts", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if not tracked.has(IDENTITY):
-        return skipped(f"no tracked {IDENTITY}, not the canon")
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     missing: list[findings.RefusedError] = []
     if shutil.which("gh") is None:
         missing.append(findings.RefusedError("gh missing"))

@@ -13,11 +13,11 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded
 from belt import security_config as sc
-from belt.testing.typed_hypothesis import given
 
 SCALAR: st.SearchStrategy[object] = (
     st.none() | st.booleans() | st.integers() | st.text(max_size=8)

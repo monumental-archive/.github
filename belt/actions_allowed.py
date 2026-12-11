@@ -44,7 +44,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, identity, selections, tracked
+from belt import decoded, findings, identity, selections
 from belt.skipped import skipped
 
 GITHUB_OWNED = ("actions/*", "github/*")
@@ -293,6 +293,6 @@ def main(argv: list[str]) -> int:
         if not files:
             return skipped("no workflows or actions")
         return lint(identity.field("owner"), files)
-    if not tracked.has("security/identity.toml"):
-        return skipped("no tracked security/identity.toml, not the canon")
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     return audit(identity.field("owner"))

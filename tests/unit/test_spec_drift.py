@@ -4,9 +4,10 @@ A row per branch, each asserting its message: an input missing, the
 mappings missing beside a moved page (both said), the page unreachable,
 a page with no requirement rows, the matrix moved, a pinned id neither
 mapped nor declined, a mapped id the pin lacks, both together, a
-mapping that is not well formed, and agreement. Two rows
-run the task's file: its guard skips a tree with no identity, and on a
-canon tree it starts the command, which reds on the missing inputs.
+mapping that is not well formed, and agreement; and off the canon, a
+tree with no identity, the skip. Each row ends the command as the
+launcher ends it: every red is a refusal, those of one run together
+(#2706). The task's file is tests/repo/test_spec_drift.py's.
 
 The planted tree is a git repository (the `track` fixture), because the
 command asks git whether its inputs are tracked. The page is served
@@ -15,7 +16,6 @@ page has, one `<tr id>` row per requirement with a `<td>✓` per level.
 """
 
 import functools
-import subprocess
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -23,18 +23,15 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import launcher, spec_drift, typed_std
-from belt.testing.typed_pytest import fixture
+from belt import findings, launcher, spec_drift, typed_std
+from tests import support
 
 if TYPE_CHECKING:
     import urllib.request
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests import support
-
 TASK = "audit:spec-drift"
-USAGE = 2  # argparse's status for a command line it refuses
 PAGE = """\
 <html><body><table>
 <tr><th>Requirement</th><th>L1</th><th>L2</th></tr>
@@ -71,7 +68,7 @@ UNCOVERED = [
 STALE = ["  an anchor was renamed or removed; re-map against the live page"]
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -141,7 +138,7 @@ class Planted:
         return status, err.splitlines(), out
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -476,52 +473,47 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     """The command takes no argument: argparse's usage error."""
     with pytest.raises(SystemExit) as cm:
         spec_drift.main(["x"])
-    assert cm.value.code == USAGE
+    assert cm.value.code == support.USAGE
     assert "unrecognized arguments: x" in capfd.readouterr().err
 
 
-def test_the_task_skips_a_tree_with_no_identity(
+def test_a_tree_with_no_identity_is_skipped(
     tmp_path: Path,
-    env: support.Env,
-    task_run: support.TaskRunner,
     track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Off the canon the task's guard skips clean, before the belt starts."""
+    """Off the canon the command skips clean, and fetches nothing."""
     (tmp_path / "README.md").write_text("x\n")
     track(tmp_path)
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tmp_path,
-        env=env(ORG_FINDINGS="") | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout) == (
+    monkeypatch.setattr(spec_drift, "PAGE", "http://127.0.0.1:9/page.html")
+    monkeypatch.chdir(tmp_path)
+    status = launcher.ended(lambda: spec_drift.main([]))
+    assert (status, *capfd.readouterr()) == (
         0,
         f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n",
-    ), done.stderr
-
-
-@pytest.mark.belt_child
-def test_the_task_runs_the_command(
-    planted: Planted, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """On a canon tree the task's file starts the command, before any fetch."""
-    (planted.tree / spec_drift.MATRIX).unlink()
-    planted.track(planted.tree)
-    as_mise = task_run(TASK)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=planted.tree,
-        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
-        capture_output=True,
-        text=True,
+        "",
     )
-    assert (done.returncode, done.stderr.splitlines()[0]) == (
+
+
+def test_a_page_with_no_rows_is_a_refusal(planted: Planted) -> None:
+    """The comparison itself: a refusal of no subject, status 1."""
+    planted.serve("<html></html>\n")
+    with pytest.raises(findings.RefusedError) as caught:
+        spec_drift.compared()
+    refused = caught.value
+    assert (str(refused), refused.subject, refused.status, refused.detail) == (
+        "extracted zero requirement rows — the page shape changed;",
+        "",
         1,
-        (
-            f"{TASK}: on the canon, and input(s) this leg reads are missing:"
-            f" {spec_drift.MATRIX}"
-        ),
-    ), done.stderr
+        ("that is itself drift: re-derive the extraction and re-map (#349 S2)",),
+    )
+
+
+def test_each_coverage_defect_is_a_refusal_of_its_own() -> None:
+    """An unmapped id and a stale one: two refusals, in that order."""
+    refused = list(spec_drift.coverage(["a 1", "b 2"], ["b", "c"]))
+    assert [(str(r), r.subject, r.status) for r in refused] == [
+        ("spec requirement(s) neither mapped nor declined: a", "", 1),
+        ("mapping names id(s) the spec does not have: c", "", 1),
+    ]

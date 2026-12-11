@@ -77,7 +77,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "audit:badges"
-IDENTITY = "security/identity.toml"
 FLOORS = "security/scorecard-floors.txt"
 AUDIT_WEEK = 604800
 # An hour's grace covers a Codecov upload still in flight.
@@ -1161,17 +1160,18 @@ def main(argv: list[str]) -> int:
     Returns:
         The process exit status; 0 with the skip line outside the canon.
 
+    An identity declaration that names no shield is `identity`'s refusal.
+
     Raises:
         ExceptionGroup: an input is missing, one refusal for each.
-        findings.RefusedError: the identity declaration names no shield.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt audit-badges", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    if not tracked.has(IDENTITY):
-        return skipped(f"no tracked {IDENTITY}, not the canon")
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     # The walk needs all three of its inputs, and none needs another,
     # so every one missing is said before the walk is refused (#2500).
     # The ratcheted floors are this leg's own data, and the task's guard
@@ -1196,7 +1196,4 @@ def main(argv: list[str]) -> int:
         )
     if missing:
         raise ExceptionGroup("the walk's inputs", missing)
-    try:
-        return walk(owner)
-    except identity.IdentityError as err:
-        raise findings.RefusedError(str(err)) from err
+    return walk(owner)

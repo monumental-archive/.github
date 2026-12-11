@@ -35,7 +35,6 @@ from belt import adoption_population, decoded, findings, identity, tracked
 from belt.skipped import skipped
 
 TASK = "audit:adoption"
-IDENTITY = "security/identity.toml"
 ROSTER = "slsa/assert-policy.json"
 OPTOUT = "security/adoption-optout.txt"
 # `stele derive population`'s statuses: 0 the roster and the listing
@@ -269,24 +268,19 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when every member carries what it owes, else 1; 0 with the
-        skip line outside the canon.
-
-    Raises:
-        findings.RefusedError: the canon's repository cannot be named.
+        skip line outside the canon. A canon repository the identity
+        cannot name is its refusal.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt audit-adoption", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    if not tracked.has(IDENTITY):
-        return skipped(f"no tracked {IDENTITY}, not the canon")
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     owner = preconditions()
     pop = derive(owner)
-    try:
-        canon = identity.field("repo")
-    except identity.IdentityError as err:
-        raise findings.RefusedError(str(err)) from err
+    canon = identity.field("repo")
     rows = (
         decoded.load_text(Path(OPTOUT).read_bytes()).splitlines()
         if tracked.has(OPTOUT)
