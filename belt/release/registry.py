@@ -4,7 +4,7 @@ One helper for the registry plumbing four workflows wrote out in bash
 (#1382): the buildx floor, labels and index annotations from the image
 facts, a push by digest, the index's assembly and upload, and tagging a
 gated digest. Each operation is a function here and a subcommand below;
-`tests/release/test_registry.py` runs them against a stub `docker` and a
+`tests/unit/release/test_registry.py` runs them against a stub `docker` and a
 local fake registry.
 
 - `push` (build-oci-image.yml, one leg per architecture; and
@@ -90,10 +90,6 @@ OUTPUT = (
 )
 
 
-class RefusedError(Exception):
-    """A refusal: printed as one error workflow command, exit 1."""
-
-
 class Args(argparse.Namespace):
     """The flags every subcommand's parser may set, typed as parsed."""
 
@@ -125,13 +121,12 @@ class Registry:
             Its value.
 
         Raises:
-            RefusedError: it is not set.
+            findings.RefusedError: it is not set.
 
         """
         value = self.env.get(name)
         if value is None:
-            msg = f"{name} is not set"
-            raise RefusedError(msg)
+            raise findings.RefusedError(f"{name} is not set", annotate=True)
         return value
 
     def run(
@@ -143,15 +138,16 @@ class Registry:
             The finished command.
 
         Raises:
-            RefusedError: the command exited non-zero.
+            findings.RefusedError: the command exited non-zero.
 
         """
         done = subprocess.run(
             ["docker", *args], input=stdin, stdout=stdout, env=self.env
         )
         if done.returncode != 0:
-            msg = f"docker {' '.join(args[:3])} exited {done.returncode}"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"docker {' '.join(args[:3])} exited {done.returncode}", annotate=True
+            )
         return done
 
     def docker(self, *args: str, stdin: bytes | None = None) -> bytes:
@@ -191,7 +187,7 @@ class Registry:
             The body and the response's Content-Type, "" when it names none.
 
         Raises:
-            RefusedError: no answer, an answer that is not 2xx, or one that
+            findings.RefusedError: no answer, an answer that is not 2xx, or one that
                 is not an HTTP response.
 
         """
@@ -203,14 +199,16 @@ class Registry:
                 )
                 return resp.read(), ctype or ""
         except typed_std.NotAResponseError as e:
-            raise RefusedError(str(e)) from None
+            raise findings.RefusedError(str(e), annotate=True) from None
         except urllib.error.HTTPError as e:
             e.close()
-            msg = f"{method} {url} answered {e.code}"
-            raise RefusedError(msg) from None
+            raise findings.RefusedError(
+                f"{method} {url} answered {e.code}", annotate=True
+            ) from None
         except urllib.error.URLError as e:
-            msg = f"{method} {url}: {e.reason}"
-            raise RefusedError(msg) from None
+            raise findings.RefusedError(
+                f"{method} {url}: {e.reason}", annotate=True
+            ) from None
 
     def token(self, name: str) -> str:
         """Exchange the Actions token for a pull+push token on one package.
@@ -222,7 +220,7 @@ class Registry:
             The bearer token.
 
         Raises:
-            RefusedError: the endpoint answered no token.
+            findings.RefusedError: the endpoint answered no token.
 
         """
         basic = f"{self.need('GITHUB_ACTOR')}:{self.need('GH_TOKEN')}"
@@ -238,11 +236,13 @@ class Registry:
             answer = decoded.as_object(decoded.load_json(body), "the answer")
             token = decoded.as_str(answer.get("token"), "its token")
         except decoded.UndecodableError as e:
-            msg = f"the token endpoint answered no token for {name}: {e}"
-            raise RefusedError(msg) from None
+            raise findings.RefusedError(
+                f"the token endpoint answered no token for {name}: {e}", annotate=True
+            ) from None
         if not token:
-            msg = f"the token endpoint answered an empty token for {name}"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"the token endpoint answered an empty token for {name}", annotate=True
+            )
         return token
 
     def resolve(self, ref: str) -> str:
@@ -252,7 +252,7 @@ class Registry:
             The digest buildx reads back.
 
         Raises:
-            RefusedError: buildx read back no digest.
+            findings.RefusedError: buildx read back no digest.
 
         """
         out = self.docker(
@@ -262,8 +262,9 @@ class Registry:
             manifest = decoded.as_object(decoded.load_json(out), "the manifest")
             digest = decoded.as_str(manifest.get("digest"), "its digest")
         except decoded.UndecodableError as e:
-            msg = f"buildx read no digest for {ref}: {e}"
-            raise RefusedError(msg) from None
+            raise findings.RefusedError(
+                f"buildx read no digest for {ref}: {e}", annotate=True
+            ) from None
         return digest
 
 
@@ -315,7 +316,7 @@ def buildx_floor(version_output: str) -> None:
     the release (`github.com/docker/buildx v0.36.0 <commit>`).
 
     Raises:
-        RefusedError: buildx below the floor, or no version to read.
+        findings.RefusedError: buildx below the floor, or no version to read.
 
     """
     line = version_output.partition("\n")[0]
@@ -327,8 +328,10 @@ def buildx_floor(version_output: str) -> None:
     )
     if have is None or have < BUILDX_FLOOR:
         shown = f"{have[0]}.{have[1]}" if have else "unknown"
-        msg = f"buildx {shown} < 0.12: index annotations would be dropped silently"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"buildx {shown} < 0.12: index annotations would be dropped silently",
+            annotate=True,
+        )
 
 
 def facts_pairs(facts: str) -> list[str]:
@@ -344,14 +347,15 @@ def facts_pairs(facts: str) -> list[str]:
         One `key=value` per fact.
 
     Raises:
-        RefusedError: the facts are not a JSON object, with the reason.
+        findings.RefusedError: the facts are not a JSON object, with the reason.
 
     """
     try:
         parsed = decoded.as_object(decoded.load_json(facts.encode()), "the map")
     except decoded.UndecodableError as e:
-        msg = f"FACTS could not be read: {e}"
-        raise RefusedError(msg) from None
+        raise findings.RefusedError(
+            f"FACTS could not be read: {e}", annotate=True
+        ) from None
     return [
         f"{k}={v if isinstance(v, str) else json.dumps(v, separators=(',', ':'))}"
         for k, v in parsed.items()
@@ -385,7 +389,7 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
         The digest.
 
     Raises:
-        RefusedError: no well-formed digest, `refusal` and the reason.
+        findings.RefusedError: no well-formed digest, `refusal` and the reason.
 
     """
     try:
@@ -394,11 +398,11 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
             meta.get("containerimage.digest"), "containerimage.digest"
         )
     except (OSError, decoded.UndecodableError) as e:
-        msg = f"{refusal}: {e}"
-        raise RefusedError(msg) from None
+        raise findings.RefusedError(f"{refusal}: {e}", annotate=True) from None
     if not DIGEST.fullmatch(digest):
-        msg = f"{refusal}: {digest} is not sha256:<64 lowercase hex>"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"{refusal}: {digest} is not sha256:<64 lowercase hex>", annotate=True
+        )
     return digest
 
 
@@ -469,18 +473,20 @@ def read_arch_digests(digests: Path, arches: list[str]) -> list[str]:
         The digests, in `arches` order.
 
     Raises:
-        RefusedError: a digest is missing or malformed.
+        findings.RefusedError: a digest is missing or malformed.
 
     """
-    missing = "a per-architecture digest is missing; refusing to tag a partial image"
     out = []
     for arch in arches:
         try:
             d = decoded.load_text((digests / arch).read_bytes()).rstrip("\n")
         except OSError:
-            raise RefusedError(missing) from None
+            d = ""
         if not DIGEST.fullmatch(d):
-            raise RefusedError(missing)
+            raise findings.RefusedError(
+                "a per-architecture digest is missing; refusing to tag a partial image",
+                annotate=True,
+            )
         out.append(d)
     return out
 
@@ -497,25 +503,27 @@ def index_bytes(dry_run: bytes) -> bytes:
         The manifest bytes, an OCI image index's.
 
     Raises:
-        RefusedError: no trailing newline, or not an OCI image index.
+        findings.RefusedError: no trailing newline, or not an OCI image index.
 
     """
     if not dry_run.endswith(b"\n"):
-        msg = (
+        raise findings.RefusedError(
             "imagetools --dry-run output does not end in a newline;"
-            " refusing to guess the manifest bytes"
+            " refusing to guess the manifest bytes",
+            annotate=True,
         )
-        raise RefusedError(msg)
     body = dry_run[:-1]
     try:
         index = decoded.as_object(decoded.load_json(body), "the index")
         ctype = decoded.as_str(index.get("mediaType"), "its mediaType")
     except decoded.UndecodableError as e:
-        msg = f"the assembled index is not an OCI image index: {e}"
-        raise RefusedError(msg) from None
+        raise findings.RefusedError(
+            f"the assembled index is not an OCI image index: {e}", annotate=True
+        ) from None
     if ctype != OCI_INDEX:
-        msg = f"the assembled index is '{ctype}', not an OCI image index"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"the assembled index is '{ctype}', not an OCI image index", annotate=True
+        )
     return body
 
 
@@ -537,7 +545,7 @@ def assemble(reg: Registry, args: Args) -> int:
         0.
 
     Raises:
-        RefusedError: the registry answered another digest, or none.
+        findings.RefusedError: the registry answered another digest, or none.
 
     """
     buildx_floor(reg.docker("buildx", "version").decode())
@@ -557,8 +565,10 @@ def assemble(reg: Registry, args: Args) -> int:
     Repository(reg, image).put(index, body, OCI_INDEX)
     answered = reg.resolve(f"{image}@{index}")
     if answered != index:
-        msg = f"the registry answered {answered} for the index pushed as {index}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            f"the registry answered {answered} for the index pushed as {index}",
+            annotate=True,
+        )
     images = [{"image": image, "tag": args.tag, "digest": index}]
     # registry-subjects: one index, one leg. The class varies nothing
     # above the per-architecture builds folded here, so the target is the
@@ -591,7 +601,7 @@ def gated(entry: object) -> tuple[str, str, str]:
         Its image, tag and digest.
 
     Raises:
-        RefusedError: a field that fails its whitelist.
+        findings.RefusedError: a field that fails its whitelist.
 
     """
     fields = decoded.as_object(entry, "an entry")
@@ -599,14 +609,13 @@ def gated(entry: object) -> tuple[str, str, str]:
     name_tag = decoded.as_str(fields.get("tag"), "its tag")
     digest = decoded.as_str(fields.get("digest"), "its digest")
     if not IMAGE_REF.fullmatch(image):
-        msg = "not a lowercase ghcr.io reference"
-        raise RefusedError(msg)
+        raise findings.RefusedError("not a lowercase ghcr.io reference", annotate=True)
     if not TAG.fullmatch(name_tag):
-        msg = "implausible tag"
-        raise RefusedError(msg)
+        raise findings.RefusedError("implausible tag", annotate=True)
     if not DIGEST.fullmatch(digest):
-        msg = "digest is not sha256:<64 lowercase hex>"
-        raise RefusedError(msg)
+        raise findings.RefusedError(
+            "digest is not sha256:<64 lowercase hex>", annotate=True
+        )
     return image, name_tag, digest
 
 
@@ -617,7 +626,7 @@ def parse_images(raw: str) -> list[tuple[str, str, str]]:
         (image, tag, digest) per entry.
 
     Raises:
-        RefusedError: not an array of entries, none, or an entry that
+        findings.RefusedError: not an array of entries, none, or an entry that
             `gated` refuses, with the reason.
 
     """
@@ -625,11 +634,11 @@ def parse_images(raw: str) -> list[tuple[str, str, str]]:
         entries = decoded.as_array(decoded.load_json(raw.encode()), "the input")
         triples = [gated(e) for e in entries]
     except decoded.UndecodableError as e:
-        msg = f"UNTRUSTED_IMAGES could not be read: {e}"
-        raise RefusedError(msg) from None
+        raise findings.RefusedError(
+            f"UNTRUSTED_IMAGES could not be read: {e}", annotate=True
+        ) from None
     if not triples:
-        msg = "UNTRUSTED_IMAGES names no image"
-        raise RefusedError(msg)
+        raise findings.RefusedError("UNTRUSTED_IMAGES names no image", annotate=True)
     return triples
 
 
@@ -646,7 +655,7 @@ def tag(reg: Registry, _args: Args) -> int:
         0.
 
     Raises:
-        RefusedError: a tag that resolves to another digest.
+        findings.RefusedError: a tag that resolves to another digest.
 
     """
     for image, name_tag, digest in parse_images(reg.need("UNTRUSTED_IMAGES")):
@@ -657,8 +666,10 @@ def tag(reg: Registry, _args: Args) -> int:
         # the index the repro gate compared.
         resolved = reg.resolve(f"{image}:{name_tag}")
         if resolved != digest:
-            msg = f"{image}:{name_tag} resolves to {resolved}, gated {digest}"
-            raise RefusedError(msg)
+            raise findings.RefusedError(
+                f"{image}:{name_tag} resolves to {resolved}, gated {digest}",
+                annotate=True,
+            )
         workflow_command.notice(f"{image}:{name_tag} -> {digest}")
     return 0
 
@@ -714,7 +725,9 @@ def main(
     passed only by the tests.
 
     Returns:
-        The exit status: 0 done, 1 refused.
+        The exit status: 0 done. A refusal is an annotated
+        `findings.RefusedError`, raised where it is found, which the
+        launcher writes and ends 1.
 
     """
     p = parser()
@@ -725,8 +738,4 @@ def main(
     if args.command == "push" and args.pg is not None and not args.tag:
         p.error("push --pg needs --tag")
     reg = Registry(os.environ if env is None else env, origin)
-    try:
-        return args.run(reg, args)
-    except RefusedError as e:
-        findings.finding("", str(e), annotate=True)
-    return 1
+    return args.run(reg, args)

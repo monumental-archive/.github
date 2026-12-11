@@ -211,8 +211,9 @@ def resolved(majors: str, listed: bytes) -> list[Path]:
     try:
         document = load_json(listed)
     except UndecodableError as bad:
-        msg = f"`mise ls {PACKAGE}` did not give JSON"
-        raise findings.RefusedError(msg, [str(bad)]) from bad
+        raise findings.RefusedError(
+            f"`mise ls {PACKAGE}` did not give JSON", [str(bad)]
+        ) from bad
     try:
         listing = entries(document)
     except UndecodableError as bad:
@@ -220,11 +221,11 @@ def resolved(majors: str, listed: bytes) -> list[Path]:
 
     wanted = [int(m) for m in majors.split(",") if digits(m.strip())]
     if not wanted:
-        msg = f"{majors!r} names no Postgres major"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(f"{majors!r} names no Postgres major")
 
     configs, found = plan(wanted, listing)
     if found:
-        msg = "the crate declares a major this repository does not pin"
-        raise findings.RefusedError(msg, found)
+        raise findings.RefusedError(
+            "the crate declares a major this repository does not pin", found
+        )
     return configs

@@ -2280,8 +2280,9 @@ dir = "{{cwd}}"
 # --no-default-features, where their lint expectations do not fire and
 # `-D warnings` turns each one into an error.
 #
-# The body after its guard is belt/pg_clippy.py (#1911), on the plumbing
-# lint:rust and fix:rust share in belt/rust_lint.py.
+# The task is belt/pg_clippy.py, one command, its guard included
+# (#1911, #2706), on the plumbing lint:rust and fix:rust share in
+# belt/rust_lint.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/pg-clippy"
 
 [tasks."lint:pg-schema"]

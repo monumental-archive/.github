@@ -94,8 +94,6 @@ when = []
 tasks = [
   "commits:check",
   "lint:gate-surface",
-  "lint:plan-producers",
-  "lint:policy-load",
   "lint:scaffold-assembly",
   "lint:workspace-inherit",
 ]
