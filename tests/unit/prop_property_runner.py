@@ -19,19 +19,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import findings, tree
 from belt.testing import property_runner
-from belt.testing.typed_hypothesis import given
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-GATE = "test:python-properties"
-AUDIT = "audit:python-properties"
 
 
 def said(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -98,11 +94,11 @@ def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) 
     argv = property_runner.arguments("gate", names, seed=None, count=count, report=None)
     assert argv[:6] == [
         "-c",
-        str(support.MISE / "pytest.toml"),
+        str(tree.MISE / "pytest.toml"),
         "--rootdir",
         str(Path.cwd()),
         "-o",
-        f"pythonpath={support.CANON}",
+        f"pythonpath={tree.ROOT}",
     ]
     assert argv[6:8] == ["-p", property_runner.PLUGIN]
     assert "--hypothesis-profile=gate" in argv

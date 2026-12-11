@@ -19,11 +19,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import gate_surface as gs
-from belt.testing.typed_hypothesis import given
 
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 FEATURE = st.one_of(
@@ -55,14 +54,14 @@ def test_majors_are_the_pg_features(
     declared: dict[str, list[str]] = {
         f: [] for f in data.draw(st.permutations(features))
     }
-    pkg: dict[str, object] = {
+    pkg = {
         "features": declared,
         "dependencies": [{"name": n} for n in data.draw(st.permutations(names))],
     }
     expected = sorted(
         int(f[2:]) for f in features if f[2:].isdecimal() and f.startswith("pg")
     )
-    assert gs.majors(gs.package(pkg)) == (expected if pgrx else list[int]())
+    assert gs.majors(gs.package(pkg)) == (expected if pgrx else [])
 
 
 def draw_stub(draw: st.DrawFn) -> tuple[str, dict[str, str]]:
@@ -144,9 +143,7 @@ def test_published_does_not_depend_on_spelling(
         assert not one & set(excluded)
 
 
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.text(max_size=8)
-)
+SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=8)
 
 
 def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
@@ -156,15 +153,13 @@ def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
         The strategy one level deeper.
 
     """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
-    objects: st.SearchStrategy[object] = st.dictionaries(
+    return st.lists(inner, max_size=3) | st.dictionaries(
         st.text(max_size=8), inner, max_size=3
     )
-    return arrays | objects
 
 
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=10)
-PACKAGE: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
+JSON = st.recursive(SCALAR, nested, max_leaves=10)
+PACKAGE = st.fixed_dictionaries(
     {},
     optional={
         "id": st.one_of(NAME, JSON),
@@ -177,7 +172,7 @@ PACKAGE: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
         "manifest_path": st.one_of(st.just("/ws/a/Cargo.toml"), JSON),
     },
 )
-METADATA: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
+METADATA = st.fixed_dictionaries(
     {},
     optional={
         "workspace_root": st.one_of(st.just("/ws"), JSON),
@@ -187,16 +182,13 @@ METADATA: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
 )
 
 
-DOCUMENT: st.SearchStrategy[dict[str, object]] = st.one_of(
-    st.dictionaries(st.text(), JSON), METADATA
-)
-# A package that is not an object.
-NUMBER_PACKAGE: dict[str, object] = {"packages": [1], "workspace_members": []}
+DOCUMENT = st.one_of(st.dictionaries(st.text(), JSON), METADATA)
 
 
-# Any metadata object: the surface, never a crash.
+# Any metadata object, a package that is not an object among them: the
+# surface, never a crash.
 @given(DOCUMENT)
-@example(NUMBER_PACKAGE)
+@example({"packages": [1], "workspace_members": []})
 def test_surface_answers_any_document(doc: dict[str, object]) -> None:
     """Crates, each named, whatever the object holds."""
     crates = gs.surface(doc)

@@ -20,10 +20,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import mutants_go as mg
-from belt.testing.typed_hypothesis import given
 
 # A Go module's file paths: no `:` (module zips refuse one), no spaces.
 SEGMENT = st.from_regex(r"[a-z][a-z0-9_.-]{0,6}", fullmatch=True)
@@ -140,6 +140,5 @@ def test_three_classes(
     verdict = mg.Verdict()
     mutant = mg.Mutant(file=f"/r/{path}", line=line, column=1, kind=kind)
     mg.class_survivor(shard, verdict, mutant, "site")
-    named, unnamed = ["site"], list[str]()
-    assert verdict.not_covered == (named if how == "uncovered" else unnamed)
-    assert verdict.survived == (named if how == "survived" else unnamed)
+    assert verdict.not_covered == (["site"] if how == "uncovered" else [])
+    assert verdict.survived == (["site"] if how == "survived" else [])

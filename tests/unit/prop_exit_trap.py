@@ -14,11 +14,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import exit_trap as et
-from belt.testing.typed_hypothesis import given
 
 # A cleanup command: anything a single-quoted trap may carry.
 CLEANUP = st.from_regex(r'[a-z][a-z0-9 /"$._{}-]{0,20}', fullmatch=True)
@@ -71,7 +70,7 @@ def judged(lines: list[str]) -> list[str]:
 def test_guarded_is_clean(drawn: tuple[list[str], int, int]) -> None:
     """No finding."""
     lines, _, _ = drawn
-    assert judged(lines) == list[str](), lines
+    assert judged(lines) == [], lines
 
 
 @given(script())

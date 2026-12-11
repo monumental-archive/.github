@@ -22,11 +22,10 @@ import tempfile
 from itertools import starmap
 from pathlib import Path
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import hypothesis_imports as hi
-from belt.testing.typed_hypothesis import given
 
 IMPORTERS = [
     "import hypothesis",
@@ -68,15 +67,12 @@ STATEMENT = st.tuples(
     st.sampled_from(["top", "def", "try"]),
 )
 
-# A relative import of a sibling named hypothesis, and one only quoted.
-RELATIVE_IMPORT: list[tuple[str, str]] = [("from . import hypothesis", "top")]
-QUOTED_IMPORT: list[tuple[str, str]] = [("x = 'import hypothesis'", "def")]
 
-
-# An importer is a statement, wherever it sits.
+# An importer is a statement, wherever it sits: never a relative import
+# of a sibling named hypothesis, nor one only quoted.
 @given(st.lists(STATEMENT, max_size=6))
-@example(RELATIVE_IMPORT)
-@example(QUOTED_IMPORT)
+@example([("from . import hypothesis", "top")])
+@example([("x = 'import hypothesis'", "def")])
 def test_importer_exactly_when_a_statement_imports(
     statements: list[tuple[str, str]],
 ) -> None:

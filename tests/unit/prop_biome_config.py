@@ -24,21 +24,18 @@ import copy
 import json
 import posixpath
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import biome_config as bc
 from belt import decoded
-from belt.testing.typed_hypothesis import given
 
 DOMAINS = bc.Domains(
     identity={"react": ["react", "react-dom"], "vue": ["vue"], "qwik": []},
     org=["project", "types", "test"],
 )
 DOMAIN = st.sampled_from([*DOMAINS.identity, *DOMAINS.org, "nope"])
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.text(max_size=6)
-)
+SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=6)
 
 
 def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
@@ -48,18 +45,13 @@ def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
         The strategy one level deeper.
 
     """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
-    objects: st.SearchStrategy[object] = st.dictionaries(
+    return st.lists(inner, max_size=3) | st.dictionaries(
         st.text(max_size=6), inner, max_size=3
     )
-    return arrays | objects
 
 
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=10)
-VALUE: st.SearchStrategy[object] = st.one_of(st.just("all"), JSON)
-# A linter that is a list, and domains that are a string.
-LINTER_LIST: dict[str, object] = {"linter": []}
-DOMAINS_STRING: dict[str, object] = {"linter": {"domains": "x"}}
+JSON = st.recursive(SCALAR, nested, max_leaves=10)
+VALUE = st.one_of(st.just("all"), JSON)
 CLAIMED = st.sets(st.sampled_from(sorted(DOMAINS.identity)))
 RULE = st.from_regex(r"use[A-Z][a-z]{1,6}", fullmatch=True)
 NURSERY = st.dictionaries(RULE, st.sampled_from([*DOMAINS.identity, *DOMAINS.org, "-"]))
@@ -97,7 +89,7 @@ admissible = st.composite(draw_admissible)
 def test_admissible_has_no_problem(document: dict[str, object]) -> None:
     """Identity domains at "all", any order: nothing to say."""
     problems = bc.declaration(document, DOMAINS.identity)[1]
-    assert problems == list[str]()
+    assert problems == []
 
 
 @given(admissible(), DOMAIN, VALUE)
@@ -111,9 +103,10 @@ def test_anything_more_is_a_problem(
     assert (problems == []) == allowed, problems
 
 
+# A linter that is a list, and domains that are a string.
 @given(JSON)
-@example(LINTER_LIST)
-@example(DOMAINS_STRING)
+@example({"linter": []})
+@example({"linter": {"domains": "x"}})
 def test_any_json_is_judged(document: object) -> None:
     """A list of problems, never a traceback."""
     assert isinstance(bc.declaration(document, DOMAINS.identity)[1], list)
