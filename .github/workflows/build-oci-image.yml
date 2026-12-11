@@ -557,7 +557,7 @@ jobs:
         # poison. The push, its determinism set (#118), the digest check
         # and the per-arch record (a file, because a matrix job's outputs
         # overwrite one another) are belt/release/registry.py (#1382), tested
-        # by tests/release/test_registry.py.
+        # by tests/unit/release/test_registry.py.
         run: >-
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry push --image "${IMAGE}"
           --file "${UNTRUSTED_CONTEXT}/${UNTRUSTED_DOCKERFILE}"

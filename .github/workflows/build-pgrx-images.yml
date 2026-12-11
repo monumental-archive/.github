@@ -200,7 +200,7 @@ jobs:
         # emulation is involved and the native-hardware rule is not in
         # play. The buildx floor, labels and index annotations from the
         # facts, the push and its digest check are belt/release/registry.py
-        # (#1382), tested by tests/release/test_registry.py. The tag NAME rides
+        # (#1382), tested by tests/unit/release/test_registry.py. The tag NAME rides
         # along in the record, applied only post-gate by tag-images.yml,
         # so the step that names the tag is the step that records it.
         run: >-

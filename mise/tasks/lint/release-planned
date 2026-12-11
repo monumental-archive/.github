@@ -1,4 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# The trailer's read and its judgment are belt/release_planned.py (#2191, #2727).
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" release-planned
