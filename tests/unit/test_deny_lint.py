@@ -8,7 +8,8 @@ once per root, against the `deny.toml` beside that root's manifest,
 past a red root.
 
 Each row runs the command the task starts (belt/deny_lint.py or
-belt/deny_audit.py) in this process, in a planted git tree with two
+belt/deny_audit.py) in this process, ended as the launcher ends it,
+in a planted git tree with two
 roots: `Cargo.toml`, and `fuzz/Cargo.toml` as its own workspace, each
 with its lock and its deny.toml. cargo, cargo-deny and stele are stubs
 that log their arguments: cargo answers `locate-project` by path; the
@@ -28,8 +29,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import deny_audit, deny_lint
-from belt.testing.typed_pytest import fixture
+from belt import deny_audit, deny_lint, findings, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -213,7 +213,7 @@ class Planted:
             self.monkeypatch.setenv(name, value)
         command = deny_lint.main if task == "lint:deny" else deny_audit.main
         self.capfd.readouterr()
-        status = command([])
+        status = launcher.ended(lambda: command([]))
         out, err = self.capfd.readouterr()
         return subprocess.CompletedProcess([], status, out, err)
 
@@ -247,7 +247,7 @@ class Planted:
         return done, calls
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     env: support.Env,
@@ -409,6 +409,49 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
             f"{task}: Cargo.lock present but cargo missing — pin rust in mise.toml\n"
         )
         assert list[str]() == calls
+
+
+@pytest.mark.parametrize("task", ["lint:deny", "audit:deny"])
+def test_no_lock_tracked_is_the_task_s_skip(planted: Planted, task: str) -> None:
+    """No Cargo.lock tracked: the task's skip line, before cargo is looked for."""
+    (planted.bin / "cargo").unlink()
+    done, calls = planted.run_task(task, {"README.md": "# planted\n"})
+    assert (done.returncode, done.stdout, done.stderr) == (
+        0,
+        f"{task}: no Cargo.lock tracked, skipped\n",
+        "",
+    )
+    assert list[str]() == calls
+
+
+def test_no_cargo_raises_the_refusal(planted: Planted) -> None:
+    """lint:deny's missing cargo is one refusal, its words and status 1."""
+    (planted.bin / "cargo").unlink()
+    planted.plant(TREE)
+    planted.monkeypatch.chdir(planted.root)
+    planted.monkeypatch.setenv("PATH", str(planted.bin))
+    with pytest.raises(findings.RefusedError) as refused:
+        deny_lint.main([])
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "Cargo.lock present but cargo missing — pin rust in mise.toml",
+        "",
+        1,
+    )
+
+
+def test_a_root_with_no_policy_raises_the_refusal_on_its_directory(
+    planted: Planted,
+) -> None:
+    """lint_root on a root whose deny.toml is not tracked: refused, on `fuzz`."""
+    planted.plant({k: v for k, v in TREE.items() if k != "fuzz/deny.toml"})
+    planted.monkeypatch.chdir(planted.root)
+    with pytest.raises(findings.RefusedError) as refused:
+        deny_lint.lint_root("fuzz/Cargo.toml")
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        "Cargo.lock present but no deny.toml — copy scaffold/deny.toml from the canon",
+        "fuzz",
+        1,
+    )
 
 
 def test_no_stele_is_red_by_name(planted: Planted) -> None:

@@ -18,12 +18,11 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import pytest
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded
 from belt import deny_skips as ds
-from belt.testing.typed_hypothesis import given
 
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 VERSION = st.one_of(st.just(""), st.from_regex(r"@[0-9]\.[0-9]{1,2}", fullmatch=True))

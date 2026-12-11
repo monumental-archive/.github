@@ -2,7 +2,8 @@
 
 Each row plants a git tree and, on a PATH of its own, a `go` and a
 `golangci-lint` that log their directory, cache and arguments and exit
-as the row says; it stands in the tree and calls the command's `main`.
+as the row says; it stands in the tree and calls the command's `main`, ended as the
+launcher ends it.
 Each branch's message is asserted whole, and each run's directory and
 cache read back from the log.
 """
@@ -13,8 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import go_lint
-from belt.testing.typed_pytest import fixture
+from belt import findings, go_lint, launcher
 from tests import support
 
 if TYPE_CHECKING:
@@ -83,7 +83,7 @@ class Tree:
         return text.replace(top, ".").splitlines()
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path,
     env: support.Env,
@@ -124,7 +124,7 @@ def judged(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str
         Its status, standard output and standard error.
 
     """
-    status = go_lint.main(list(argv))
+    status = launcher.ended(lambda: go_lint.main(list(argv)))
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -207,6 +207,62 @@ def test_no_linter_and_no_config_are_both_said(
     tree.track("go.mod")
     missing = "lint:go: golangci-lint missing from the belt\n"
     assert judged(capfd) == (1, "", missing + NO_CONFIG)
+
+
+def test_the_missing_linter_and_config_raise_one_refusal_each(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A group of the two refusals, in that order, before any module runs."""
+    (tree.bin / "golangci-lint").unlink()
+    subprocess.run(
+        ["git", "rm", "-q", "--cached", ".golangci.yml"],
+        cwd=tree.dir,
+        env=tree.env,
+        check=True,
+    )
+    tree.track("go.mod")
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as group:
+        go_lint.main([])
+    assert [
+        (str(each), each.detail, each.subject, each.status)
+        for each in group.value.exceptions
+        if isinstance(each, findings.RefusedError)
+    ] == [
+        ("golangci-lint missing from the belt", (), "", 1),
+        (
+            (
+                "Go is tracked but no .golangci.yml is — copy"
+                " scaffold/.golangci.yml (#392)"
+            ),
+            (go_lint.DEFAULTS,),
+            "",
+            1,
+        ),
+    ]
+    assert len(group.value.exceptions) == 2
+    assert tree.runs() == []
+    capfd.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("task", "argv"), [("lint:go", []), ("fix:go", ["--fix"])], ids=["lint", "fix"]
+)
+def test_no_go_mod_is_the_task_s_skip(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+    task: str,
+    argv: list[str],
+) -> None:
+    """No go.mod tracked (a vendored one is not the repository's): the skip.
+
+    Said before go is looked for, and nothing runs.
+    """
+    (tree.bin / "go").unlink()
+    tree.track("vendor/x/go.mod")
+    as_task(task)
+    assert judged(capfd, *argv) == (0, f"{task}: no go.mod tracked, skipped\n", "")
+    assert tree.runs() == []
 
 
 def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
