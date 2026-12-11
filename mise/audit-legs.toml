@@ -88,7 +88,8 @@ when = ["Cargo.lock", "*/Cargo.lock"]
 when = ["Cargo.toml", "*/Cargo.toml"]
 
 [repo-records.links]
-# audit:links has no skip exit: it runs everywhere.
+# audit:links skips on a tree tracking no markdown.
+when = ["*.md", "*.markdown"]
 
 [repo-records.bestpractices]
 when = [".bestpractices.json"]
