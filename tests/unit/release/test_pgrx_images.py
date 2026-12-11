@@ -158,14 +158,13 @@ def assert_staged(staged: Path) -> None:
         found = sorted(
             str(p.relative_to(image)) for p in image.rglob("*") if not p.is_dir()
         )
-        want: list[str] = [
+        assert found == [
             "lib/edtf.so",
             "lib/edtf_postgres.so",
             "share/extension/edtf.control",
             "share/extension/edtf_postgres--1.2.3.sql",
             "share/extension/edtf_postgres.control",
         ]
-        assert want == found
         so = image / "lib" / "edtf_postgres.so"
         assert stat.S_IMODE(so.stat().st_mode) == EXECUTABLE
         assert (image / "lib" / "edtf.so").is_symlink()

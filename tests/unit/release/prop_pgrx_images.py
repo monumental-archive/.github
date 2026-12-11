@@ -104,14 +104,12 @@ def test_parses_back(segments: list[str], version: str, pg: str, arch: str) -> N
     if found is None:
         pytest.fail(name)
     # Every group is required, so the default is never used.
-    groups: dict[str, str] = found.groupdict("")
-    want: dict[str, str] = {
+    assert found.groupdict("") == {
         "name": segments[-1].replace("-", "_"),
         "version": version,
         "pg": pg,
         "arch": arch,
     }
-    assert groups == want
 
 
 # R: any base-image table is read or refused by name.

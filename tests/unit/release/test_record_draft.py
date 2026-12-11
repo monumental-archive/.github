@@ -117,8 +117,7 @@ class Recorder:
         if is_draft is None:
             view.unlink(missing_ok=True)
             return
-        answer: dict[str, object] = {"isDraft": is_draft, "body": body}
-        view.write_text(json.dumps(answer))
+        view.write_text(json.dumps({"isDraft": is_draft, "body": body}))
 
     def run(self, **inputs: str) -> tuple[int, str, str]:
         """Record with these inputs, as the release step sets them.

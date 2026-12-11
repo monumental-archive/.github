@@ -279,13 +279,12 @@ def test_below_18_runs_the_copy_recipe_only(proof: Proof) -> None:
         r" --tag consumer-proof:pg17 \S+$",
         calls[0],
     )
-    want: list[str] = [
+    assert built == [
         f"FROM {PINNED} AS ext",
         f"FROM {build_image('17')}",
         "COPY --from=ext /lib/ /usr/lib/postgresql/17/lib/",
         "COPY --from=ext /share/extension/ /usr/share/postgresql/17/extension/",
     ]
-    assert want == built
     docker_dir = (CANON / "docker").resolve()
     assert (
         f"run --rm -v {docker_dir}:/proof:ro {WRITER_MOUNT} consumer-proof:pg17"
@@ -306,12 +305,11 @@ def test_18_adds_the_path_recipe(proof: Proof) -> None:
         r" --tag consumer-path-proof:pg18 \S+$",
         calls[2],
     )
-    want: list[str] = [
+    assert built[4:] == [
         f"FROM {PINNED} AS ext",
         f"FROM {build_image('18')}",
         "COPY --from=ext / /extensions/ext/",
     ]
-    assert want == built[4:]
     docker_dir = (CANON / "docker").resolve()
     assert (
         f"run --rm --user postgres -v {docker_dir}:/proof:ro {WRITER_MOUNT}"
@@ -349,7 +347,7 @@ def test_a_major_with_no_build_image_builds_nothing(proof: Proof) -> None:
         "::error::pgrx-images: pg13 has no build image in"
         f" {CANON / 'docker' / 'pgrx-base-images.toml'}\n"
     )
-    assert list[str]() == lines
+    assert lines == []
 
 
 @pytest.mark.parametrize(
@@ -369,7 +367,7 @@ def test_a_record_without_a_digest_builds_nothing(proof: Proof, record: str) -> 
         " digest (@sha256:); the consumer proof builds only from pinned"
         " references\n"
     )
-    assert list[str]() == lines
+    assert lines == []
 
 
 @pytest.mark.parametrize("record", ["[]\n", "not json\n"])
@@ -380,7 +378,7 @@ def test_a_record_that_is_not_an_object_builds_nothing(
     status, _out, err, lines = proof.prove("18", record=record)
     assert status == 1
     assert err.startswith("::error::pgrx-images: ")
-    assert list[str]() == lines
+    assert lines == []
 
 
 def test_an_array_record_names_the_record(proof: Proof) -> None:
@@ -404,13 +402,13 @@ def test_a_staged_tree_without_one_extension_builds_nothing(proof: Proof) -> Non
     status, _out, err, lines = proof.prove("17")
     assert status == 1
     assert "holds no extension control file" in err
-    assert list[str]() == lines
+    assert lines == []
     (proof.staged / "a.control").write_text("")
     (proof.staged / "b.control").write_text("")
     status, _out, err, lines = proof.prove("17")
     assert status == 1
     assert "holds 2 extension control files (a, b)" in err
-    assert list[str]() == lines
+    assert lines == []
 
 
 COPY_PROOF = CANON / "docker" / "pgrx-copy-proof.sh"
@@ -478,8 +476,9 @@ def test_copy_proof_creates_the_shipped_extension(copy_proof: CopyProof) -> None
         ["bash", str(COPY_PROOF), "edtf_postgres"], copy_proof.root, copy_proof.env
     )
     assert result.returncode == 0, result.stderr
-    want: list[str] = ["-c CREATE EXTENSION edtf_postgres;"]
-    assert want == copy_proof.log.read_text().splitlines()
+    assert copy_proof.log.read_text().splitlines() == [
+        "-c CREATE EXTENSION edtf_postgres;"
+    ]
     assert result.stdout == "created extension edtf_postgres from the COPY recipe\n"
 
 

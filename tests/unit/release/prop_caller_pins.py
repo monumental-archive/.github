@@ -230,7 +230,7 @@ def first(pin: Pin) -> str:
 @given(st.lists(PINNED, min_size=1, max_size=4, unique_by=first))
 def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
     """Every tool, named in any order, answers with its own pin."""
-    tools: dict[str, object] = {key: value for _, key, _, value in pins}
+    tools = {key: value for _, key, _, value in pins}
     config = toml_document({"tools": tools})
     names = [name for name, _, _, _ in pins]
     stdout, stderr = io.StringIO(), io.StringIO()

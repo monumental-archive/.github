@@ -246,7 +246,7 @@ def test_every_missing_pin_is_named(
     )
     out, err = capfd.readouterr()
     assert (code, out) == (1, "")
-    want: list[str] = [
+    assert err.splitlines() == [
         (
             "::error::caller-pins: rust missing — pin rust in this"
             " repository's mise"
@@ -260,7 +260,6 @@ def test_every_missing_pin_is_named(
             " that ships a Rust binary"
         ),
     ]
-    assert want == err.splitlines()
 
 
 def test_an_empty_version_is_missing(
@@ -319,8 +318,7 @@ def test_tools_that_is_not_a_table(
             " that ships a Rust binary under [tools]\n"
         ),
     )
-    none: set[str] = set()
-    assert none == caller_pins.pinned_names(Path.cwd())
+    assert caller_pins.pinned_names(Path.cwd()) == set()
 
 
 @pytest.mark.parametrize("name", [".mise.toml", "mise/config.toml"])

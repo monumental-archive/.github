@@ -427,11 +427,10 @@ def test_each_wrong_shape_is_refused_by_name(
         ('[smoke]\n"16" = 16\n', f"smoke.16 in {NAME} is not a reference"),
         ("floor = false\n", f"[floor] in {NAME} is not a table"),
     ):
-        modes: tuple[tuple[str, ...], ...] = (
+        for argv in (
             ("pgrx-extension", "16"),
             ("base-images",),
-        )
-        for argv in modes:
+        ):
             refused(
                 (argv[0], rows_state.mapping(text), *argv[1:]),
                 f"::error::matrix: {said}",
@@ -502,8 +501,7 @@ def test_requested_majors_a_duplicate_is_refused() -> None:
 
 def test_a_clean_list_is_returned_in_order() -> None:
     """The order requested is the order returned."""
-    majors: list[str] = ["18", "14", "16"]
-    assert matrix.requested_majors("18,14,16") == majors
+    assert matrix.requested_majors("18,14,16") == ["18", "14", "16"]
 
 
 @pytest.mark.parametrize(

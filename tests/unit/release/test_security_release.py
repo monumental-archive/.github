@@ -358,12 +358,11 @@ def test_an_affected_release_that_main_remedies_releases(repo: Repo) -> None:
     """The real report against the real main: twenty remedied, a yes."""
     status, out, err = repo.run()
     assert status == 0, err
-    want: dict[str, str] = {
+    assert repo.outputs() == {
         "merge": "true",
         "pr": "274",
         "reason": "stele@v0.20.0 is affected and main remedies it",
     }
-    assert repo.outputs() == want
     # All twenty findings of the real report are remedied by the real
     # main, and the report says which.
     assert out.startswith("security-release: releasing would remedy:\n")

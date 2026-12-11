@@ -331,10 +331,9 @@ def test_draft_uploads_and_publishes(
     calls = attach_and_publish.calls()
     assert status == 0, out + err
     assert out == f"::notice::published {TAG}\n"
-    want: list[str] = ["release view", "release upload", "release edit"]
-    assert subcommands(calls) == want
+    assert subcommands(calls) == ["release view", "release upload", "release edit"]
     assert calls[0] == VIEW
-    upload: list[str] = [
+    assert calls[1] == [
         "release",
         "upload",
         TAG,
@@ -346,9 +345,7 @@ def test_draft_uploads_and_publishes(
         "--repo",
         REPO,
     ]
-    assert calls[1] == upload
-    edit: list[str] = ["release", "edit", TAG, "--draft=false", "--repo", REPO]
-    assert calls[2] == edit
+    assert calls[2] == ["release", "edit", TAG, "--draft=false", "--repo", REPO]
 
 
 def test_rehearsal_stays_a_draft_and_records_it(
@@ -439,14 +436,18 @@ def test_every_differing_build_subject_is_named(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Two subjects differ: both are named, in the manifest's order."""
-    both: dict[str, object] = {
-        "entries": [
-            {"name": "tool-1.2.3-linux.tar.gz", "type": "build-subject"},
-            {"name": "sbom.spdx.json", "type": "build-subject"},
-        ]
-    }
     published = REBUILT.replace("aaaa", "ffff").replace("bbbb", "eeee")
-    attach_and_publish.enter(monkeypatch, "false", published=published, manifest=both)
+    attach_and_publish.enter(
+        monkeypatch,
+        "false",
+        published=published,
+        manifest={
+            "entries": [
+                {"name": "tool-1.2.3-linux.tar.gz", "type": "build-subject"},
+                {"name": "sbom.spdx.json", "type": "build-subject"},
+            ]
+        },
+    )
     status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
@@ -463,10 +464,14 @@ def test_a_name_that_is_not_a_string_is_read_as_jq_prints_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`jq -r` prints the number 7 as `7`, the asset the list names."""
-    numbered: dict[str, object] = {"entries": [{"name": 7, "type": "build-subject"}]}
     listed = REBUILT + "dddd  7\n"
     (attach_and_publish.work / "dist" / "checksums.txt").write_text(listed)
-    attach_and_publish.enter(monkeypatch, "false", published=listed, manifest=numbered)
+    attach_and_publish.enter(
+        monkeypatch,
+        "false",
+        published=listed,
+        manifest={"entries": [{"name": 7, "type": "build-subject"}]},
+    )
     status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
