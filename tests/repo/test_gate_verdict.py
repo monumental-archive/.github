@@ -39,12 +39,12 @@ def step_script() -> str:
     lines = WORKFLOW.read_text().splitlines()
     starts = [i for i, line in enumerate(lines) if line.strip() == STEP]
     if len(starts) != 1:
-        msg = f"expected one {STEP!r} in {WORKFLOW}, found {len(starts)}"
-        raise AssertionError(msg)
+        raise AssertionError(
+            f"expected one {STEP!r} in {WORKFLOW}, found {len(starts)}"
+        )
     runs = [i for i in range(starts[0] + 1, len(lines)) if lines[i].strip() == "run: |"]
     if not runs:
-        msg = f"no 'run: |' under {STEP!r}"
-        raise AssertionError(msg)
+        raise AssertionError(f"no 'run: |' under {STEP!r}")
     key = lines[runs[0]]
     key_indent = len(key) - len(key.lstrip())
     block: list[str] = []
@@ -55,8 +55,7 @@ def step_script() -> str:
     while block and not block[-1].strip():
         block.pop()
     if not block:
-        msg = f"empty run block under {STEP!r}"
-        raise AssertionError(msg)
+        raise AssertionError(f"empty run block under {STEP!r}")
     indent = len(block[0]) - len(block[0].lstrip())
     return "\n".join(line[indent:] for line in block) + "\n"
 

@@ -20,7 +20,6 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 HERE = support.MISE
@@ -93,7 +92,7 @@ class SourceAttestResolve:
         )
 
 
-@fixture
+@pytest.fixture
 def source_attest_resolve(tmp_path: Path, env: support.Env) -> SourceAttestResolve:
     """Give each row its own SourceAttestResolve.
 
@@ -302,7 +301,7 @@ class SourceAttestChain:
         return [block.split("\n") for block in text.split("\n\n") if block.strip()]
 
 
-@fixture
+@pytest.fixture
 def source_attest_chain(tmp_path: Path, env: support.Env) -> SourceAttestChain:
     """Give each row its own SourceAttestChain.
 

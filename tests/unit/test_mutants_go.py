@@ -38,20 +38,17 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, go_toolchain, mutants_go
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The gomu runs a leg over the planted module makes.
-GOMU_RUNS = 2
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "audit:mutants"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -358,7 +355,7 @@ class Planted:
         return [line for line in lines if line.startswith(prefix)]
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     env: support.Env,
@@ -401,8 +398,7 @@ def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> No
         "  record an equivalent mutant at its site instead:"
         " //mutants:equivalent <type> <reason>\n"
     )
-    none: list[str] = []
-    assert planted.calls("gomu") == none
+    assert planted.calls("gomu") == []
 
 
 def test_a_pattern_in_a_nested_gomuignore_is_red_by_name(planted: Planted) -> None:
@@ -412,8 +408,7 @@ def test_a_pattern_in_a_nested_gomuignore_is_red_by_name(planted: Planted) -> No
     got = planted.run_leg()
     assert got.returncode == 1
     assert f"{LABEL}: pattern in a/.gomuignore:1: a.go\n" in got.stderr
-    none: list[str] = []
-    assert planted.calls("gomu") == none
+    assert planted.calls("gomu") == []
 
 
 def test_clean_run_is_green_with_the_summary(planted: Planted) -> None:
@@ -626,8 +621,7 @@ def test_a_red_baseline_is_red_before_any_mutant(planted: Planted) -> None:
         "FAIL\texample.com/p/a\n"
         f"{LABEL}: the suite fails before any mutant (go test exited 1)\n"
     )
-    none: list[str] = []
-    assert planted.calls("gomu") == none
+    assert planted.calls("gomu") == []
 
 
 class Records(Planted):
@@ -639,7 +633,7 @@ class Records(Planted):
         self.report("b", ("KILLED", 4, "arithmetic"))
 
 
-@fixture
+@pytest.fixture
 def records(
     tmp_path: Path,
     env: support.Env,
@@ -819,7 +813,7 @@ def test_a_mise_shim_is_resolved_to_the_binary(planted: Planted) -> None:
     planted.env["PLANT_REAL_GOMU"] = f"{planted.shims}/gomu"
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
-    assert len(planted.calls("gomu run")) == GOMU_RUNS
+    assert len(planted.calls("gomu run")) == 2
 
 
 def test_a_gomu_built_with_an_older_go_is_refused(planted: Planted) -> None:
@@ -836,8 +830,7 @@ def test_a_gomu_built_with_an_older_go_is_refused(planted: Planted) -> None:
         "  rebuild it with the repository's go:\n"
         "    mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
-    none: list[str] = []
-    assert planted.calls("gomu") == none
+    assert planted.calls("gomu") == []
 
 
 def test_a_gomu_built_with_the_same_go_runs(planted: Planted) -> None:
@@ -862,7 +855,7 @@ def test_a_long_build_report_is_read_to_the_end(planted: Planted) -> None:
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
     assert not got.stderr
-    assert len(planted.calls("gomu run")) == GOMU_RUNS
+    assert len(planted.calls("gomu run")) == 2
 
 
 def test_nothing_gomu_writes_lands_in_the_tree(planted: Planted) -> None:
@@ -893,8 +886,8 @@ def test_each_gomu_run_is_in_the_legs_own_scratch_directory(
     )
     scratch = Path(profile).resolve().parent
     runs = [Path(line.removeprefix("cwd ")) for line in planted.calls("cwd")]
-    assert [run.parent for run in runs] == [scratch] * GOMU_RUNS
-    assert len(set(runs)) == GOMU_RUNS
+    assert [run.parent for run in runs] == [scratch] * 2
+    assert len(set(runs)) == 2
 
 
 def test_a_path_is_spelled_from_the_root() -> None:
@@ -973,8 +966,7 @@ def test_a_failing_go_list_is_red_before_any_mutant(planted: Planted) -> None:
     assert got.returncode == 1
     assert not got.stdout
     assert got.stderr == f"{LABEL}: go list exited 1\n"
-    none: list[str] = []
-    assert planted.calls("gomu") == none
+    assert planted.calls("gomu") == []
 
 
 def isolated(planted: Planted, *names: str) -> str:

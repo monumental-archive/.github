@@ -22,7 +22,6 @@ import pytest
 from belt import findings, pg_snapshots
 from belt.pg_snapshots import Snapshot
 from belt.rust_task import NO_CARGO
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -107,7 +106,7 @@ class Planted:
         self.metadata.write_text(json.dumps(document))
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> Planted:
@@ -123,7 +122,7 @@ def planted(
 type Derived = Callable[[], tuple[int, list[Snapshot], str, str]]
 
 
-@fixture
+@pytest.fixture
 def derived(capfd: pytest.CaptureFixture[str]) -> Derived:
     """Give a row the derivation and what it printed.
 

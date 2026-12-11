@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import levels_publish
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -28,8 +27,6 @@ COMMAND = "levels-publish"
 REPO = "org/repo"
 URL = f"https://x-access-token:{support.FAKE_CREDENTIAL}@github.com/{REPO}.git"
 CELL = "build.json"
-# git's own status for a push it could not make.
-GIT_FATAL = 128
 
 
 class LevelsPublish:
@@ -102,7 +99,7 @@ class LevelsPublish:
         ).stdout
 
 
-@fixture
+@pytest.fixture
 def levels(tmp_path: Path, env: support.Env) -> LevelsPublish:
     """Give each row its own LevelsPublish.
 
@@ -175,7 +172,7 @@ def test_a_failed_push_ends_with_gits_status(
     with pytest.raises(SystemExit) as ended:
         levels_publish.main(["--investigate", "4"])
     _, err = capfd.readouterr()
-    assert ended.value.code == GIT_FATAL
+    assert ended.value.code == support.GIT_FATAL
     assert "does not appear to be a git repository" in err
     assert "::error::" not in err
 

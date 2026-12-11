@@ -5,14 +5,14 @@ Each row calls `measured.main` in this process, in a planted tree, with
 environment the command would have been run with. What exec itself
 guarantees (the launched process is the command, its status and its
 signal, and a call beside another in one run) is read from the
-launcher run in a child, the one way a task starts it.
+launcher run in a child, the one way a task starts it, in
+tests/repo/test_measured.py.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -32,7 +32,6 @@ from belt import (
     pytest_env,
     shard_runner,
 )
-from belt.testing.typed_pytest import fixture
 from belt.tree import MISE, ROOT
 from tests import support
 
@@ -41,33 +40,12 @@ if TYPE_CHECKING:
 
 # A status the command exits with, for measured to pass back.
 CHILD_STATUS = 7
-# A pytest run makes this many calls; each asks for the environment.
-CALLS = 2
-# A shell's status for a command it cannot find.
-NOT_FOUND = 127
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
 
 TASK = "test"
-# The belt's Python running the belt: the one way a task starts it.
-LAUNCHER = [sys.executable, "-I", str(support.CANON), "measured"]
 # The environment's interpreter the stand-in answers.
 VENV = "/venv/bin/python"
-# A test file in a repository that is not the canon, importing the
-# belt's typed fixture and nothing else of the belt's (#2401).
-TYPED_TESTS = """import pytest
-
-from belt.testing.typed_pytest import fixture
-
-
-@fixture
-def word() -> str:
-    return "a"
-
-
-{mark}def test_the_fixture_is_typed(word: str) -> None:
-    assert word == "a"
-"""
 
 
 def belt_arguments() -> list[str]:
@@ -85,7 +63,7 @@ def belt_arguments() -> list[str]:
     ]
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the test task does, recording no finding."""
     as_task(TASK)
@@ -178,7 +156,7 @@ def reached(argv: list[str]) -> ExecdError:
     return caught.value
 
 
-@fixture
+@pytest.fixture
 def row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Measured:
     """Give each row its own tree.
 
@@ -253,7 +231,9 @@ def test_a_command_not_found_is_a_shells_127(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """No such command on PATH: 127, as a shell's `exec`, with the reason."""
-    assert launcher.ended(lambda: measured.main(["no-such-command"])) == NOT_FOUND
+    assert (
+        launcher.ended(lambda: measured.main(["no-such-command"])) == support.NOT_FOUND
+    )
     assert capsys.readouterr().err == (
         "measured: no-such-command: No such file or directory\n"
     )
@@ -269,18 +249,6 @@ def test_a_command_on_path_that_cannot_run_is_a_shells_126(
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     assert launcher.ended(lambda: measured.main(["suite"])) == NOT_EXECUTABLE
     assert capsys.readouterr().err == "measured: suite: Permission denied\n"
-
-
-@pytest.mark.belt_child
-def test_a_command_is_found_on_its_environments_path(row: Measured) -> None:
-    """Run as its own: the program is the one the command's PATH names."""
-    tree = row.plant(floor=False)
-    bins = row.tmp / "bin"
-    bins.mkdir()
-    (bins / "suite").write_text("#!/bin/sh\necho the suite\n")
-    (bins / "suite").chmod(0o755)
-    done = launched(tree, ["suite"], PATH=f"{bins}{os.pathsep}{os.environ['PATH']}")
-    assert (done.returncode, done.stdout) == (0, "the suite\n"), done.stderr
 
 
 @pytest.mark.parametrize(
@@ -305,76 +273,6 @@ def test_a_command_exec_refuses_is_a_shells_status(
     monkeypatch.setattr(os, "execvpe", refused)
     assert launcher.ended(lambda: measured.main(["/gone/command"])) == status
     assert capsys.readouterr().err == f"measured: /gone/command: {error.strerror}\n"
-
-
-def launched(
-    tree: Path, argv: list[str], **env: str
-) -> subprocess.CompletedProcess[str]:
-    """Run the launcher in a child, in `tree`.
-
-    Returns:
-        The finished process, text mode.
-
-    """
-    return subprocess.run(
-        [*LAUNCHER, *argv],
-        cwd=tree,
-        env=support.environment(**env),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-
-
-@pytest.mark.belt_child
-def test_the_exit_status_is_the_commands(row: Measured) -> None:
-    """Run as its own: the status comes back unchanged."""
-    tree = row.plant(floor=False)
-    done = launched(tree, ["sh", "-c", f"exit {CHILD_STATUS}"])
-    assert done.returncode == CHILD_STATUS, done.stderr
-
-
-@pytest.mark.belt_child
-def test_a_signal_is_the_commands(row: Measured) -> None:
-    """A command killed by a signal is reported killed by that signal."""
-    tree = row.plant(floor=False)
-    done = launched(tree, ["sh", "-c", "kill -TERM $$"])
-    assert done.returncode == -signal.SIGTERM, done.stderr
-
-
-@pytest.mark.belt_child
-def test_the_launched_process_is_the_command(row: Measured) -> None:
-    """Exec, not a child: the pid the command prints is the launcher's."""
-    tree = row.plant(floor=False)
-    call = subprocess.Popen(
-        [*LAUNCHER, "sh", "-c", "echo $$"],
-        cwd=tree,
-        env=support.environment(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    out, err = call.communicate(timeout=60)
-    assert (call.returncode, out) == (0, f"{call.pid}\n"), err
-
-
-@pytest.mark.belt_child
-def test_it_starts_from_an_sh_line(row: Measured) -> None:
-    """Named from an `sh -c` line, as a task with `shell = "sh -c"` does."""
-    tree = row.plant()
-    line = (
-        " ".join(f"'{word}'" for word in LAUNCHER)
-        + " sh -c 'printf %s \"$PYTHONPATH\"'"
-    )
-    done = subprocess.run(
-        ["sh", "-c", line],
-        cwd=tree,
-        env=support.environment(ORG_COVERAGE_RUN=str(row.run_dir), PYTHONPATH="src"),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert (done.returncode, done.stdout) == (0, "src"), done.stderr
 
 
 # A shard first (#2160): the runner is handed its share.
@@ -423,8 +321,9 @@ def test_a_share_that_cannot_be_listed_runs_nothing(
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
 
     def share(_command: list[str], _k: int, _n: int) -> shard_runner.Handed:
-        msg = "`vitest list` failed (exit 1), so the share cannot be listed"
-        raise shard_runner.NoAdapterError(msg)
+        raise shard_runner.NoAdapterError(
+            "`vitest list` failed (exit 1), so the share cannot be listed"
+        )
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     assert launcher.ended(lambda: measured.main(["vitest", "run"])) == 1
@@ -504,36 +403,6 @@ def test_a_command_naming_its_own_config_is_given_the_belts_last(
     assert reached(argv).argv == [VENV, "-m", "pytest", *own, *belt_arguments()]
 
 
-@pytest.mark.belt_child
-@pytest.mark.parametrize(
-    ("mark", "status", "said"),
-    [
-        ("", 0, "1 passed"),
-        (
-            "@pytest.mark.unregistered\n",
-            support.USAGE,
-            "'unregistered' not found in `markers` configuration option",
-        ),
-    ],
-    ids=["green", "an unregistered marker"],
-)
-def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
-    row: Measured, mark: str, status: int, said: str
-) -> None:
-    """The real pytest, no `-c` named: the fixture imports, the belt's config reads.
-
-    The belt's `pytest.toml` registers no marker and is strict, so an
-    unregistered one is pytest's usage error (exit 2): the config read
-    is the belt's.
-    """
-    tree = row.plant(floor=False)
-    (tree / "tests").mkdir()
-    (tree / "tests" / "test_typed.py").write_text(TYPED_TESTS.format(mark=mark))
-    done = launched(tree, ["pytest", "tests"])
-    assert done.returncode == status, done.stdout + done.stderr
-    assert said in done.stdout
-
-
 @pytest.mark.parametrize(
     "argv",
     [
@@ -582,7 +451,7 @@ def test_the_rc_file_is_written_once_per_run(row: Measured) -> None:
     rc.write_text(rc.read_text() + "# the first call's\n")
     reached(["pytest"])
     assert rc.read_text().endswith("# the first call's\n")
-    assert len(row.checked) == CALLS
+    assert len(row.checked) == 2
 
 
 def test_a_call_beside_the_first_writes_the_rc_file_too(row: Measured) -> None:
@@ -897,8 +766,6 @@ esac
 # (#1877), under the `stable` toolchain they set.
 STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
-# What a row expects when the stand-in cargo was never called.
-NO_CALLS: list[str] = []
 RUST_REFUSAL = (
     "which would measure Rust a second way or replace the measurement's own"
     " (#1653)\n"
@@ -956,7 +823,7 @@ class Rust:
         return launcher.ended(lambda: measured.main(argv))
 
 
-@fixture
+@pytest.fixture
 def rust(row: Measured, rustc: support.Rustc) -> Rust:
     """Give each Rust row its tree and stubs.
 
@@ -988,10 +855,9 @@ def test_old_profiles_are_cleaned_once_per_run(rust: Rust) -> None:
             shutil.rmtree(rust.row.tmp / "run")
         rust.call(["true"], run_name)
     cleaned = [c for c in rust.calls() if c.startswith("llvm-cov clean")]
-    twice: list[str] = [
-        f"llvm-cov clean --workspace | CARGO_TARGET_DIR={rust.target}"
-    ] * 2
-    assert twice == cleaned
+    assert (
+        cleaned == [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={rust.target}"] * 2
+    )
 
 
 def test_the_build_directory_is_claimed_for_this_run(rust: Rust) -> None:
@@ -1024,7 +890,7 @@ def test_a_directory_another_live_run_holds_is_refused(
         " wait for it to finish\n"
     )
     started = [c for c in rust.calls() if c.startswith(("llvm-cov clean", "test"))]
-    assert started == NO_CALLS
+    assert started == []
     assert f"{other}\n" == (rust.target / ".org-coverage-owner").read_text()
 
 
@@ -1070,42 +936,6 @@ def test_the_clean_runs_in_this_process(
     assert seen == [(rust.target, str(rust.target))]
     assert not [c for c in rust.calls() if c.startswith("llvm-cov clean")]
     assert (rust.row.tmp / "run" / "rust").is_dir()
-
-
-@pytest.mark.belt_child
-def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
-    """Two calls in one run, side by side: both build after the clean (#2061).
-
-    Two processes, as two test commands of one run are: the launcher in
-    each, the second waiting on the first one's lock.
-    """
-    environ = support.environment(
-        ORG_COVERAGE_RUN=str(rust.row.tmp / "run"),
-        PATH=os.environ["PATH"],
-        STUB_LOG=str(rust.log),
-        STUB_CLEAN_SECONDS="1",
-        RUSTUP_TOOLCHAIN="stable",
-    )
-    calls = [
-        subprocess.Popen(
-            [*LAUNCHER, "sh", "-c", f"cargo test --{name}"],
-            cwd=rust.tree,
-            env=environ,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        for name in ("first", "second")
-    ]
-    for call in calls:
-        _, err = call.communicate(timeout=60)
-        assert call.wait() == 0, err
-    lines = [ln.split(" | ")[0] for ln in rust.calls()]
-    cleans = [ln for ln in lines if ln.startswith("llvm-cov clean")]
-    assert len(cleans) == 1, lines
-    ended = lines.index("clean ended")
-    for name in ("first", "second"):
-        assert lines.index(f"test --{name}") > ended, lines
 
 
 def test_two_compilers_measure_into_two_directories(
@@ -1198,7 +1028,7 @@ def test_a_task_that_measures_itself_is_refused(
         rust.row.monkeypatch.setenv(name, value)
     assert rust.refused(argv) == 1
     assert capsys.readouterr().err == f"{TASK}: {named}, {RUST_REFUSAL}"
-    assert rust.calls() == NO_CALLS
+    assert rust.calls() == []
 
 
 @pytest.mark.parametrize(
@@ -1223,7 +1053,7 @@ LOCK = (
 VITEST_RUN = ["pnpm", "exec", "vitest", "run"]
 
 
-@fixture
+@pytest.fixture
 def vitest_tree(row: Measured) -> Measured:
     """Plant a floored pnpm vitest tree, in a run.
 
@@ -1239,7 +1069,7 @@ def vitest_tree(row: Measured) -> Measured:
 def test_the_run_carries_the_flags_and_the_run_directory(vitest_tree: Measured) -> None:
     """`pnpm exec vitest run` gains the five flags, reports in the run."""
     run_dir = vitest_tree.run_dir
-    want: list[str] = [
+    assert reached(VITEST_RUN).argv == [
         *VITEST_RUN,
         "--coverage.enabled=true",
         "--coverage.provider=v8",
@@ -1247,7 +1077,6 @@ def test_the_run_carries_the_flags_and_the_run_directory(vitest_tree: Measured) 
         "--coverage.reporter=lcov",
         f"--coverage.reportsDirectory={run_dir}/typescript/{TASK}",
     ]
-    assert want == reached(VITEST_RUN).argv
     assert (run_dir / "typescript" / TASK).is_dir()
 
 
@@ -1278,8 +1107,6 @@ def test_a_coverage_flag_of_its_own_is_refused(
 # files, so the merged total is their sum.
 TS_A = "SF:a.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n"
 TS_B = "SF:b.ts\nDA:1,1\nend_of_record\n"
-TS_LINES = 4
-TS_COVERED = 3
 
 
 def reports_directory(argv: list[str]) -> Path:
@@ -1312,13 +1139,12 @@ def test_two_vitest_tasks_in_one_run_are_one_figure(
         assert directory == typescript / measured.task_directory(task)
         assert directory.is_dir()
         (directory / "lcov.info").write_text(text)
-    want: list[str] = ["test%3Aa", "test%3Ab"]
-    assert want == sorted(p.name for p in typescript.iterdir())
+    assert sorted(p.name for p in typescript.iterdir()) == ["test%3Aa", "test%3Ab"]
     data = coverage_merge.merged_files(sorted(typescript.glob("*/lcov.info")))
     total = decoded.as_object(coverage_merge.summary(data).get("total"), "total")
     lines = decoded.as_object(total.get("lines"), "lines")
-    assert lines.get("total") == TS_LINES
-    assert lines.get("covered") == TS_COVERED
+    assert lines.get("total") == 4
+    assert lines.get("covered") == 3
 
 
 def test_a_second_run_in_one_task_is_refused(
@@ -1405,95 +1231,3 @@ def test_the_vitest_tree_is_read_from_the_root(
     monkeypatch.chdir(vitest_tree.tree / "pkg")
     assert "--coverage.enabled=true" in reached(VITEST_RUN).argv
     assert Path.cwd() == vitest_tree.tree / "pkg"
-
-
-# A SHARDED `go test`'s READER (#2664): `measured` starts it beside go and
-# becomes go; go's output passes through it to `measured`'s own standard
-# output. A stand-in `go` lists two packages and prints the output a real
-# `go test` printed (tests/testdata/SOURCE.md), then, where STUB_WAIT is
-# set, its pid, and waits to be signalled.
-GO_OUTPUT = support.CANON / "tests" / "testdata" / "shard-times" / "go-1.27.4-test.txt"
-GO = f"""#!{sys.executable}
-import os, sys, time
-args = sys.argv[1:]
-if args[0] == "list":
-    print("ex/a\\nex/b")
-elif args[0] == "test":
-    with open({str(GO_OUTPUT)!r}, "rb") as recorded:
-        sys.stdout.buffer.write(recorded.read())
-    sys.stdout.flush()
-    if os.environ.get("STUB_WAIT"):
-        print(f"pid {{os.getpid()}}", flush=True)
-        time.sleep(60)
-"""
-
-
-def sharded_go(row: Measured) -> dict[str, str]:
-    """Plant a tree and a stand-in `go`, as shard 1/2 of a recording row.
-
-    Returns:
-        The environment the launcher runs under.
-
-    """
-    row.plant(floor=False)
-    stubs = row.tmp / "bin"
-    stubs.mkdir()
-    (stubs / "go").write_text(GO)
-    (stubs / "go").chmod(0o755)
-    return {
-        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
-        "ORG_SHARD": "1/2",
-        "ORG_SHARD_TASK": "test:go",
-        "ORG_SHARD_REPORTS": str(row.tmp / "reports"),
-    }
-
-
-def go_times(row: Measured) -> object:
-    """Read the reader's file, beside the shard's report.
-
-    Returns:
-        Its document.
-
-    """
-    (path,) = (row.tmp / "reports").glob("*.go.json")
-    return decoded.load_json(path.read_bytes())
-
-
-@pytest.mark.belt_child
-def test_a_sharded_go_tests_output_is_gos_byte_for_byte(row: Measured) -> None:
-    """Through the reader, unchanged; its file names each summary line."""
-    env = sharded_go(row)
-    done = subprocess.run(
-        [*LAUNCHER, "go", "test", "./..."],
-        cwd=row.tree,
-        env=support.environment(**env),
-        capture_output=True,
-        timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == GO_OUTPUT.read_bytes()
-    assert go_times(row) == {"ex/a": None, "ex/b": 0.552}
-
-
-@pytest.mark.belt_child
-def test_a_signal_reaches_go_test_not_the_reader(row: Measured) -> None:
-    """SIGTERM to `measured`'s process: go dies of it; the reader reads on."""
-    env = sharded_go(row) | {"STUB_WAIT": "1"}
-    with subprocess.Popen(
-        [*LAUNCHER, "go", "test", "./..."],
-        cwd=row.tree,
-        env=support.environment(**env),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    ) as call:
-        assert call.stdout is not None
-        said = b""
-        while not said.endswith(f"pid {call.pid}\n".encode()):
-            line = call.stdout.readline()
-            assert line, said
-            said += line
-        call.send_signal(signal.SIGTERM)
-        assert call.wait(timeout=60) == -signal.SIGTERM
-        assert call.stdout.read() == b""
-    assert said == GO_OUTPUT.read_bytes() + f"pid {call.pid}\n".encode()
-    assert go_times(row) == {"ex/a": None, "ex/b": 0.552}

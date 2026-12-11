@@ -1,7 +1,7 @@
 """Table tests for lint:gate-stub, belt/gate_stub.py (#1911, #2706).
 
-tests/test_gate_stub_task.py holds the concurrency requirement and the
-skip through the task's own file, on the canon's real stub and gate.
+tests/repo/test_gate_stub_task.py holds the concurrency requirement
+through the task's own file, on the canon's real stub and gate.
 These rows call the command in process, standing in a tree of their
 own whose workflows git tracks, with the canon's identity planted as
 the package's tree, a row per branch, each asserting its message: no

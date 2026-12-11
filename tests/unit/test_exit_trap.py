@@ -25,7 +25,6 @@ import pytest
 
 from belt import decoded
 from belt import exit_trap as et
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -38,7 +37,7 @@ EXPLICIT = 3
 TASK = "lint:bash-portability"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -95,7 +94,7 @@ class Plant(Protocol):
         ...
 
 
-@fixture
+@pytest.fixture
 def plant(tmp_path: Path) -> Plant:
     """Plant named files for the lint, the way the task lists them.
 
@@ -174,8 +173,7 @@ def test_unguarded_trap_reds_both_ways(
     status = et.main(paths)
     lines, shaped = said(capfd.readouterr().err, paths)
     assert (status, shaped) == (1, True)
-    want: list[str] = [f"a.sh:4: {NOT_GUARDED}", f"a.sh:5: {NOT_MARKED}"]
-    assert lines == want
+    assert lines == [f"a.sh:4: {NOT_GUARDED}", f"a.sh:5: {NOT_MARKED}"]
 
 
 def test_guarded_without_the_mark_reds(
@@ -189,8 +187,7 @@ def test_guarded_without_the_mark_reds(
     status = et.main(paths)
     lines, shaped = said(capfd.readouterr().err, paths)
     assert (status, shaped) == (1, True)
-    want: list[str] = [f"a.sh:5: {NOT_MARKED}"]
-    assert lines == want
+    assert lines == [f"a.sh:5: {NOT_MARKED}"]
 
 
 def test_mark_not_last_reds(capfd: pytest.CaptureFixture[str], plant: Plant) -> None:
@@ -199,8 +196,7 @@ def test_mark_not_last_reds(capfd: pytest.CaptureFixture[str], plant: Plant) -> 
     status = et.main(paths)
     lines, shaped = said(capfd.readouterr().err, paths)
     assert (status, shaped) == (1, True)
-    want: list[str] = [f"a.sh:5: {NOT_MARKED}"]
-    assert lines == want
+    assert lines == [f"a.sh:5: {NOT_MARKED}"]
 
 
 def test_guard_on_a_combined_signal_list_reds(
@@ -214,8 +210,7 @@ def test_guard_on_a_combined_signal_list_reds(
     status = et.main(paths)
     lines, shaped = said(capfd.readouterr().err, paths)
     assert (status, shaped) == (1, True)
-    want: list[str] = [f"a.sh:3: {NOT_GUARDED}"]
-    assert lines == want
+    assert lines == [f"a.sh:3: {NOT_GUARDED}"]
 
 
 def test_guarded_and_marked_is_clean(
@@ -276,8 +271,7 @@ def test_bare_trap_under_sh_reds_as_unguarded(
     status = et.main(paths)
     lines, shaped = said(capfd.readouterr().err, paths)
     assert (status, shaped) == (1, True)
-    want: list[str] = [f"a.sh:3: {NOT_GUARDED}"]
-    assert lines == want
+    assert lines == [f"a.sh:3: {NOT_GUARDED}"]
 
 
 def test_a_task_file_takes_either_form(
@@ -321,7 +315,7 @@ def run_bash(*body: str, shell: str = str(BASH), shebang: str = "") -> int:
 
 
 # The defect, then the guard, on the shell that has the defect.
-@fixture
+@pytest.fixture
 def _set_up_test_pattern() -> None:
     """Skip every row unless /bin/bash is the shell with the defect."""
     if not IS_32:

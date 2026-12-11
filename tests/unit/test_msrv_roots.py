@@ -26,19 +26,14 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import gate_surface, msrv_lint
-from belt.testing.typed_pytest import fixture
+import pytest
+
+from belt import gate_surface, msrv_lint, tree
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
-
-# The planted tree's roots, each checked.
-ROOTS = 2
-
-BELT = support.MISE
 TASK = "lint:msrv"
 FUZZ = "fuzz/Cargo.toml"
 
@@ -132,7 +127,7 @@ class TwoRoots:
             "PATH": f"{bins}:{environ['PATH']}",
             "ORG_FINDINGS": "",
             "MISE_TASK_NAME": TASK,
-            "BASH_ENV": str(BELT / "findings.sh"),
+            "BASH_ENV": str(tree.MISE / "findings.sh"),
             "PLANT_LOG": str(self.log),
             "PLANT_DIR": str(self.plants),
         }
@@ -180,7 +175,7 @@ class TwoRoots:
         return [line for line in logged if line.startswith("cargo check ")]
 
 
-@fixture
+@pytest.fixture
 def two_roots(tmp_path: Path, env: support.Env) -> TwoRoots:
     """Give each row its own TwoRoots.
 
@@ -249,6 +244,6 @@ def test_a_red_second_root_leaves_the_first_roots_check_run(
         " -p app@0.1.0 {1.85.0}"
     )
     assert first == two_roots.checks()[0]
-    assert len(two_roots.checks()) == ROOTS
+    assert len(two_roots.checks()) == 2
     failed = f"{TASK}: {FUZZ}: app-fuzz@0.1.0 failed to compile at 1.85.0,"
     assert failed in err.splitlines()
