@@ -3,11 +3,14 @@
 Rows for `belt/workflow_command.py`: what it writes for a message that
 carries a newline, a CR or a `%`, and for each property; and the row
 #1660 names, a helper that quoted outside text into a refusal printing
-it as ONE line. The law that keeps it the one writer reads the canon's
-tree, and is tests/repo/test_workflow_command.py's.
+it as ONE line; and the law's reader, `command_strings`, on each shape
+it must find. The law, which keeps it the one writer, reads the
+canon's tree, and is tests/repo/test_workflow_command.py's.
 """
 
+import ast
 import io
+import re
 import sys
 from typing import TYPE_CHECKING, Protocol
 
@@ -21,6 +24,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests import support
+
+
+# Any workflow command: `::` and a command name, then `::` or the space
+# before properties. A name not yet used is refused without a list.
+COMMAND = re.compile(r"::[A-Za-z][A-Za-z0-9_-]*(::| )")
 
 
 class Annotation(Protocol):
@@ -38,6 +46,39 @@ class Annotation(Protocol):
     ) -> None:
         """Print the annotation."""
         ...
+
+
+def command_strings(source: str) -> list[int]:
+    """Find the lines holding a string that begins a workflow command.
+
+    Returns:
+        The line of each plain literal, or f-string whose literal head,
+        that begins a workflow command.
+
+    """
+    tree = ast.parse(source)
+    # An f-string's literal pieces are read through the f-string: only
+    # its head begins the printed text.
+    inner = {
+        id(part)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.JoinedStr)
+        for part in node.values
+    }
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and id(node) not in inner:
+            if isinstance(node.value, str) and COMMAND.match(node.value):
+                lines.add(node.lineno)
+        elif isinstance(node, ast.JoinedStr) and node.values:
+            first = node.values[0]
+            if (
+                isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+                and COMMAND.match(first.value)
+            ):
+                lines.add(node.lineno)
+    return sorted(lines)
 
 
 # What the writer prints, one line each time.
@@ -173,3 +214,40 @@ def test_the_refusal_is_one_line(
         f"::error::pgrx_images.py: missing {tmp_path}/c-1-pga%0A::error::b"
         "-linux-amd64.tar.gz — the extension build did not produce this cell\n"
     )
+
+
+# The law's reader finds a command however it is written.
+def test_the_law_sees_each_shape() -> None:
+    """A literal, an f-string head and a concatenation are each found."""
+    source = (
+        'print("::error::x")\n'
+        'say(f"::warning::{y}")\n'
+        'm = ("::notice::a" " b")\n'
+        'n = "a ::error:: in the middle"\n'
+        'o = f"{z}::error::"\n'
+    )
+    assert command_strings(source) == [1, 2, 3]
+
+
+def test_any_command_name_is_refused_by_line() -> None:
+    """add-mask, group, debug and set-output, each on its own line."""
+    source = (
+        'say(f"::add-mask::{token}")\n'
+        'say("::group::log")\n'
+        'print("::debug::x")\n'
+        'print(f"::set-output name=x::{v}")\n'
+        'say("::endgroup::")\n'
+    )
+    assert command_strings(source) == [1, 2, 3, 4, 5]
+
+
+def test_double_colons_mid_text_are_allowed() -> None:
+    """`::` that does not begin a command name is no command."""
+    source = (
+        'a = "std::vec::Vec"\n'
+        'b = "a ::error:: x"\n'
+        'c = ":: spaced"\n'
+        'd = "::9digit::x"\n'
+        'e = f"{x}::group::"\n'
+    )
+    assert command_strings(source) == []
