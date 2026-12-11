@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -62,18 +63,13 @@ def main(argv: list[str]) -> int:
     workflows = selections.selected("workflows")
     if not workflows:
         return skipped("no workflows")
+    if shutil.which("actionlint") is None:
+        raise findings.RefusedError("actionlint is not on PATH", status=EXIT_ERROR)
     with tempfile.TemporaryDirectory() as src:
         (Path(src) / ".org-canon").symlink_to(ROOT)
         opts = f"{os.environ.get('SHELLCHECK_OPTS', '')} --source-path={src}"
         command = ["actionlint", "-color", "-ignore", SELF_REF, "-ignore", RUNNER]
-        try:
-            red = tool_run.over(
-                command, workflows, os.environ | {"SHELLCHECK_OPTS": opts}
-            )
-        except FileNotFoundError:
-            raise findings.RefusedError(
-                "actionlint is not on PATH", status=EXIT_ERROR
-            ) from None
+        red = tool_run.over(command, workflows, os.environ | {"SHELLCHECK_OPTS": opts})
     if red:
         raise findings.RefusedError(
             "actionlint findings above — fixed by hand; fix:actions only re-pins"
