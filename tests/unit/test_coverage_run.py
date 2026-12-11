@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_run, findings, gate_cache_key, launcher
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -26,7 +25,7 @@ TASK = "coverage:check"
 STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the reading task does, recording no finding."""
     as_task(TASK)
@@ -170,7 +169,7 @@ esac
 """
 
 
-@fixture
+@pytest.fixture
 def stubs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rustc: support.Rustc
 ) -> Path:

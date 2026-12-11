@@ -67,9 +67,13 @@ import json
 import re
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, tracked, typed_std
+from belt.skipped import skipped
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 NAME = "coverage-floor"
 DEFAULT_PATH = Path(".coverage-floor")
@@ -749,6 +753,44 @@ def floor_of(path: Path, leg: str) -> Decimal | None:
     return held.floor if held else None
 
 
+def audited(leg: str, manifest: str, measure: Callable[[], list[str]]) -> int:
+    """Hold a leg read off the gate to its floor: the Monday audit's one form.
+
+    `audit:coverage-branches` (#1359) and `audit:coverage-go-branches`
+    (#1546) are this, each with its leg, the manifest its language needs
+    and its measurement. A tree that does not track the manifest, or
+    whose floor has no line for the leg, skips before anything is
+    measured; a floor that does not hold to its law refuses through
+    `load`.
+
+    Returns:
+        0 when the leg holds its floor, or the audit does not apply.
+
+    Raises:
+        findings.RefusedError: the measurement printed no figure for the
+            leg, or one below its floor.
+
+    """
+    if not tracked.has(manifest):
+        return skipped(f"no {manifest}")
+    floor = floor_of(DEFAULT_PATH, leg)
+    if floor is None:
+        return skipped(f"no {leg} line in {DEFAULT_PATH}")
+    words = [word for line in measure() for word in line.split()]
+    figure = number(words[1]) if len(words) > 1 and words[0] == leg else None
+    if figure is None:
+        raise findings.RefusedError(
+            f"the measurement printed no {leg} figure — a check that reads"
+            " nothing must not pass"
+        )
+    if figure < floor:
+        raise findings.RefusedError(
+            f"{words[1]}% is below its derived floor {floor}%", subject=leg
+        )
+    print(f"{findings.task_name()}: {leg} holds its floor {floor} ({words[1]}%)")
+    return 0
+
+
 def read(path: Path, leg: str | None = None) -> int:
     """Print the floors `coverage:check` (or, for a leg, the audit) enforces.
 
@@ -1030,8 +1072,9 @@ def job_of(text: str) -> str:
     """
     if text == GATE_JOB or PGRX_JOB.fullmatch(text):
         return text
-    msg = f"{text!r} is not a job: `{GATE_JOB}` or `pgrx:<major>`"
-    raise argparse.ArgumentTypeError(msg)
+    raise argparse.ArgumentTypeError(
+        f"{text!r} is not a job: `{GATE_JOB}` or `pgrx:<major>`"
+    )
 
 
 def unaccounted(record: Record, legs: list[str]) -> list[str]:
@@ -1140,11 +1183,11 @@ def planned_majors(text: str) -> list[str]:
     majors: list[str] = []
     for item in value:
         if not isinstance(item, str):
-            msg = f"{json.dumps(item)} is not a string"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(f"{json.dumps(item)} is not a string")
         if not MAJOR.fullmatch(item):
-            msg = f"{json.dumps(item)} is not a canonical major"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(
+                f"{json.dumps(item)} is not a canonical major"
+            )
         majors.append(item)
     return majors
 
@@ -1157,43 +1200,54 @@ def planned(path: Path, majors_json: str) -> int:
     made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880).
     Run by the `plan` job, before any leg starts, so a recorded leg no
     job will measure is red once, by name, rather than judged by no one.
-    Majors that do not decode and a floor file refused are each said
-    before red.
+    Majors that do not decode and a floor file refused are each said,
+    in that order, as one group (#2706).
 
     Returns:
-        0 when every recorded leg has a planned owner (and when there is
-        no floor or no record), else 1; 1 for majors that do not decode.
+        0 when every recorded leg has a planned owner, and when there is
+        no floor.
+
+    Raises:
+        ExceptionGroup: of findings.RefusedError, one per refusal: the
+            majors that do not decode, the floor refused, or each
+            recorded leg no planned job owns.
 
     """
+    # Both are read, whichever refuses, so the one group says each.
+    refused: list[findings.RefusedError] = []
+    majors: list[str] = []
+    record: Record | None = None
     try:
-        majors: list[str] | None = planned_majors(majors_json)
+        majors = planned_majors(majors_json)
     except decoded.UndecodableError as exc:
-        findings.finding(
-            "",
-            f"the planned majors '{majors_json}' are not a JSON array "
-            f"of canonical major strings: {exc}",
+        refused.append(
+            findings.RefusedError(
+                f"the planned majors '{majors_json}' are not a JSON array "
+                f"of canonical major strings: {exc}"
+            )
         )
-        majors = None
-    record = load(path)
-    if majors is None:
-        return 1
+    try:
+        record = load(path)
+    except findings.RefusedError as unread:
+        refused.append(unread)
+    if refused:
+        raise ExceptionGroup("the plan refused", refused)
     if record is None:
         return 0
     jobs = {GATE_JOB} | {f"pgrx:{major}" for major in majors}
     listed = ",".join(majors) or "none"
     orphaned = [
-        leg
-        for leg in record.legs
-        if owner(leg) not in jobs and leg not in record.dropped
-    ]
-    for leg in orphaned:
-        findings.finding(
-            "",
+        findings.RefusedError(
             f"the floor records {leg}, measured by the {owner(leg)} "
             f"job, and this run plans none (planned majors: {listed})",
             [needs(leg).removeprefix("  ")],
         )
-    return 1 if orphaned else 0
+        for leg in record.legs
+        if owner(leg) not in jobs and leg not in record.dropped
+    ]
+    if orphaned:
+        raise ExceptionGroup("the plan owns no job for a recorded leg", orphaned)
+    return 0
 
 
 class Args(argparse.Namespace):

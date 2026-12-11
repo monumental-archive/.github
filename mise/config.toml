@@ -4124,8 +4124,8 @@ dir = "{{cwd}}"
 # through coverage_floor.py, so a hand-typed line is refused as drift
 # here exactly as the gate's legs are in the gate. Reopen: `--branch` on
 # stable, when this becomes one flag on the gate's leg
-# (docs/tooling-verdicts.md). The body is `belt coverage-branches`
-# behind the task's Cargo.toml guard (#2191).
+# (docs/tooling-verdicts.md). The task's file is `belt coverage-branches`
+# alone (#2706), which skips a tree that tracks no Cargo.toml.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/coverage-branches"
 
 [tasks."audit:coverage-go-branches"]
@@ -4137,8 +4137,11 @@ dir = "{{cwd}}"
 # call. Held here, on the Monday cron, because it costs 6.15 times
 # `go test` (measured on stele) where the gate's budget is a fifth. The
 # floor is the `go-branches` line coverage:adopt derived, read through
-# coverage_floor.py, so a hand-typed line is refused as drift. Reopen:
-# Go gaining branch coverage of its own (docs/tooling-verdicts.md).
+# coverage_floor.py, so a hand-typed line is refused as drift. The
+# task's file is `belt coverage-go-branches` alone (#2706), which skips
+# a tree that tracks no go.mod or whose floor has no go-branches line.
+# Reopen: Go gaining branch coverage of its own
+# (docs/tooling-verdicts.md).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/coverage-go-branches"
 
 [tasks."audit:go-fuzz"]

@@ -194,10 +194,6 @@ SUBCOMMANDS = frozenset({
 })
 
 
-class RefusedError(Exception):
-    """The command sets what the measurement sets: refused by name."""
-
-
 def measured_run(
     provider: str, directory: str, command: Sequence[str]
 ) -> list[str] | None:
@@ -213,7 +209,8 @@ def measured_run(
         not a vitest run and goes unchanged.
 
     Raises:
-        RefusedError: the run carries a `--coverage` argument of its own.
+        findings.RefusedError: the run carries a `--coverage` argument of
+            its own.
 
     """
     at = next(
@@ -228,12 +225,11 @@ def measured_run(
         rest = ["run", *rest]
     own = next((word for word in rest if word.startswith("--coverage")), None)
     if own is not None:
-        msg = (
+        raise findings.RefusedError(
             f"{own} is on the vitest run, which would measure TypeScript a"
             " second way or replace the measurement's own (#2105); drop it:"
             " the typescript leg sets vitest's coverage flags on the measured run"
         )
-        raise RefusedError(msg)
     # The repository's own vitest config decides what is in the suite and
     # in the report (`coverage.include`: vitest counts only files a test
     # loaded unless it is set). The leg sets only what makes the number
@@ -250,15 +246,6 @@ def measured_run(
     ]
 
 
-class UnreadError(findings.RefusedError):
-    """One of the tree's files did not read: its finding, subject the path."""
-
-    def __init__(self, path: str, reason: str) -> None:
-        """Keep the path that failed as the finding's subject, beside why."""
-        super().__init__(reason, subject=path)
-        self.path = path
-
-
 def loaded[T](path: str, decode: Callable[[bytes], T]) -> T:
     """Read one of the tree's files and decode it.
 
@@ -266,13 +253,14 @@ def loaded[T](path: str, decode: Callable[[bytes], T]) -> T:
         What `decode` makes of its bytes.
 
     Raises:
-        UnreadError: the file did not read or decode, naming it.
+        findings.RefusedError: the file did not read or decode, its
+            subject the path.
 
     """
     try:
         return decode(Path(path).read_bytes())
     except (OSError, decoded.UndecodableError) as err:
-        raise UnreadError(path, str(err)) from err
+        raise findings.RefusedError(str(err), subject=path) from err
 
 
 def runner(tracked: Sequence[str]) -> str | None:

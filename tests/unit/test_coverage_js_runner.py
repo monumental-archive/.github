@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_js_runner as cj
-from belt.testing.typed_pytest import fixture
+from belt import findings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 TASK = "coverage:check"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -64,7 +64,7 @@ class Tree:
         monkeypatch.chdir(tmp)
 
 
-@fixture
+@pytest.fixture
 def tree_state(tmp_path: Path) -> Tree:
     """Give each row its own Tree.
 
@@ -89,7 +89,7 @@ def test_an_unreadable_package_json_is_refused(
 ) -> None:
     """Broken JSON is refused, named, never read as no runner."""
     tree_state.enter(monkeypatch, {"package.json": "{"})
-    with pytest.raises(cj.UnreadError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         cj.runner(["package.json"])
     refused.value.write()
     out, err = capfd.readouterr()
@@ -102,7 +102,7 @@ def test_a_tracked_package_json_that_is_gone_is_named(
 ) -> None:
     """The read's own error, under package.json."""
     tree_state.enter(monkeypatch, {})
-    with pytest.raises(cj.UnreadError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         cj.runner(["package.json"])
     refused.value.write()
     assert capfd.readouterr() == (
@@ -117,7 +117,7 @@ def test_a_lockfile_that_is_not_utf8_is_refused_by_name(
     """The loader's refusal names the lockfile it read."""
     tree_state.enter(monkeypatch, {"package.json": "{}"})
     Path("pnpm-lock.yaml").write_bytes(b"lockfileVersion: \xff\n")
-    with pytest.raises(cj.UnreadError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         cj.runner(["package.json", "pnpm-lock.yaml"])
     refused.value.write()
     assert capfd.readouterr() == (
@@ -132,7 +132,7 @@ def test_a_lockfile_that_does_not_read_is_its_own_finding(
     """The finding's subject is the lockfile, not package.json (#2667)."""
     tree_state.enter(monkeypatch, {"package.json": "{}"})
     Path("package-lock.json").mkdir()
-    with pytest.raises(cj.UnreadError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         cj.runner(["package.json", "package-lock.json"])
     refused.value.write()
     assert capfd.readouterr() == (
@@ -245,10 +245,11 @@ def test_what_is_not_a_run_is_unchanged(command: list[str]) -> None:
 
 def test_a_coverage_flag_of_its_own_is_refused() -> None:
     """The leg owns the coverage flags: refused, named."""
-    with pytest.raises(cj.RefusedError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         cj.measured_run(
             "v8", "/run/typescript", ["vitest", "run", "--coverage.enabled=false"]
         )
+    assert (refused.value.subject, refused.value.status) == ("", 1)
     assert str(refused.value) == (
         "--coverage.enabled=false is on the vitest run, which would"
         " measure TypeScript a second way or replace the measurement's own"

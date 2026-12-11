@@ -1,4 +1,4 @@
-"""Table tests for `belt coverage-measure` and `belt coverage-branches` (#2191).
+"""Table tests for `belt coverage-measure` (#2191).
 
 The rows that measure a whole planted tree live with the tasks they
 serve (test_coverage_tasks.py, test_coverage_go_rust.py,
@@ -19,9 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import (
-    coverage_branches,
     coverage_floor,
-    coverage_js_runner,
     coverage_measure,
     coverage_run,
     decoded,
@@ -34,7 +32,6 @@ from belt import (
     rust_task,
     tracked,
 )
-from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -124,7 +121,7 @@ class Row:
         return status, out, err
 
 
-@fixture
+@pytest.fixture
 def row(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -889,58 +886,6 @@ def test_the_task_name_is_put_back(row: Row) -> None:
     assert "MISE_TASK_NAME" not in os.environ
 
 
-# coverage-branches: the audit's own refusal.
-
-
-class Refusing:
-    """Stand in for a function that raises one error, whatever was asked."""
-
-    def __init__(self, error: Exception) -> None:
-        """Hold the error."""
-        self.error = error
-
-    def __call__(self, *_args: object, **_kwargs: object) -> object:
-        """Raise the error held."""
-        raise self.error
-
-
-def test_a_measurement_with_no_figure_is_refused(
-    row: Row, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The leg printed nothing: a check that reads nothing must not pass."""
-    monkeypatch.setattr(coverage_floor, "floor_of", Answer(Decimal("70.0")))
-    monkeypatch.setattr(coverage_measure, "lines", Answer([]))
-    monkeypatch.setenv("MISE_TASK_NAME", "audit:coverage-branches")
-    row.capfd.readouterr()
-    assert launcher.ended(lambda: coverage_branches.main([])) == 1
-    assert row.capfd.readouterr().err == (
-        "audit:coverage-branches: the measurement printed no rust-branches"
-        " figure — a check that reads nothing must not pass\n"
-    )
-
-
-def test_a_failed_measurement_is_its_status(
-    row: Row, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The measurement's own refusal is the audit's: its words and status."""
-    failed = 4
-    monkeypatch.setattr(coverage_floor, "floor_of", Answer(Decimal("70.0")))
-    refusal = findings.RefusedError(PLANTED, status=failed)
-    monkeypatch.setattr(coverage_measure, "lines", Refusing(refusal))
-    row.capfd.readouterr()
-    assert launcher.ended(lambda: coverage_branches.main([])) == failed
-    assert row.capfd.readouterr() == ("", f"{refusal.task}: {PLANTED}\n")
-
-
-def test_a_floor_that_cannot_be_read_is_red(row: Row) -> None:
-    """The floor's own refusal ends the audit before measuring."""
-    refusal = findings.RefusedError(PLANTED)
-    row.monkeypatch.setattr(coverage_floor, "floor_of", Refusing(refusal))
-    with pytest.raises(findings.RefusedError) as refused:
-        coverage_branches.main([])
-    assert refused.value is refusal
-
-
 # The tools' runners: what each reads, what each keeps off stdout.
 
 
@@ -1687,8 +1632,9 @@ def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) 
     (row.tree / "package.json").write_text("{")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
-    with pytest.raises(coverage_js_runner.UnreadError):
+    with pytest.raises(findings.RefusedError) as refused:
         coverage_measure.tree_facts()
+    assert refused.value.subject == "package.json"
 
 
 # The command line: its defaults and its help.
@@ -1711,7 +1657,7 @@ def test_the_help_names_the_command_and_its_label(
     """`--help`: the command, the module's first line, the label's meaning."""
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.setenv("PYTHON_COLORS", "0")
-    selectors = "{all,reports,probe,pgrx,pgrx-majors,rust-branches,rust-export}"
+    selectors = "{all,reports,probe,pgrx,pgrx-majors,rust-branches,rust-export,check}"
     with pytest.raises(SystemExit) as ended:
         coverage_measure.main(["--help"])
     assert ended.value.code == 0
@@ -1772,3 +1718,81 @@ def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
     status, out, err = row.main()
     assert (status, out) == (0, "")
     assert err.startswith(f"{LABEL}: typescript: the test run measured no TypeScript")
+
+
+# `check`: coverage:check's one command (#2706). The measurement is a
+# stand-in for `upload`, so each row asserts what the check decides of
+# the floor and of the lines it was handed.
+GO_FLOOR = coverage_floor.render({"go": coverage_floor.fresh(Decimal("92.0"))}, "v1")
+UPLOAD = f"{LABEL}: upload /reports/coverage.txt"
+
+
+class Uploads:
+    """Stand in for `upload`: count the calls, answer the row's lines."""
+
+    def __init__(self, *lines: str) -> None:
+        """Hold the lines."""
+        self.lines = list(lines)
+        self.calls = 0
+
+    def __call__(self, _leg: coverage_measure.Leg) -> list[str]:
+        """Answer the lines.
+
+        Returns:
+            The row's lines.
+
+        """
+        self.calls += 1
+        return self.lines
+
+
+def checked(row: Row, floor: str | None, *lines: str) -> tuple[int, str, str, int]:
+    """Plant `floor` (none for None), measure `lines`, and run `check`.
+
+    Returns:
+        The status, the two streams, and how many measurements ran.
+
+    """
+    if floor is not None:
+        (row.tree / ".coverage-floor").write_text(floor)
+    uploads = Uploads(*lines)
+    row.monkeypatch.setattr(coverage_measure, "upload", uploads)
+    status, out, err = row.main("check")
+    return status, out, err, uploads.calls
+
+
+def test_check_with_no_floor_skips_unmeasured(row: Row) -> None:
+    """No .coverage-floor: coverage:check's skip line, nothing measured."""
+    assert checked(row, None, "go 95.0", UPLOAD) == (
+        0,
+        f"{LABEL}: no .coverage-floor, skipped\n",
+        "",
+        0,
+    )
+
+
+def test_check_refuses_a_floor_off_its_record_unmeasured(row: Row) -> None:
+    """A floor that does not hold to its law is red before anything runs."""
+    status, out, err, calls = checked(row, "go 90.0\n", "go 95.0", UPLOAD)
+    assert (status, out, calls) == (1, "", 0)
+    assert err.startswith(f"{LABEL}: .coverage-floor states no band."), err
+
+
+def test_check_holds_each_leg_and_prints_the_upload_last(row: Row) -> None:
+    """Each leg's line is the floor's to say; the leg lines are not printed."""
+    assert checked(row, GO_FLOOR, "go 95.0", UPLOAD) == (
+        0,
+        f"{LABEL}: go leg holds its floor 90 (95.0%)\n{UPLOAD}\n",
+        "",
+        1,
+    )
+
+
+def test_check_below_the_floor_is_red_and_uploads_nothing(row: Row) -> None:
+    """A leg under its floor is red by name, and no upload line is printed."""
+    assert checked(row, GO_FLOOR, "go 89.9", UPLOAD) == (
+        1,
+        "",
+        f"{LABEL}: go: 89.9% is below its derived floor 90%\n",
+        1,
+    )

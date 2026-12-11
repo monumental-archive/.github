@@ -5,12 +5,12 @@ has no block for the path not taken, so the statement figure
 `belt coverage-measure`'s `go` leg prints cannot see it. gobco counts each
 condition, every operand of `&&` and `||` included, taken both ways.
 
-Prints `go-branches <percent>` on stdout and nothing else; every tool's
-own output goes to stderr, so a caller may read stdout as data. The
-figure is held as a floor of its own, the `go-branches` line of
-.coverage-floor, under the same law as `rust-branches`:
-audit:coverage-go-branches holds it on the Monday cron and
-coverage:adopt derives it (belt/coverage_adopt.py calls `measured` in
+`measure` takes the `go-branches <percent>` line; every tool's own
+output goes to stderr. The figure is held as a floor of its own, the
+`go-branches` line of .coverage-floor, under the same law as `rust-branches`:
+audit:coverage-go-branches, which is this command (#2706), holds it on
+the Monday cron through coverage_floor.py's `audited`, and
+coverage:adopt derives it (belt/coverage_adopt.py calls `measure` in
 process). Never the gate: it re-runs the suite instrumented, one package
 at a time, at 6.15 times `go test` (measured on stele).
 
@@ -19,12 +19,14 @@ that the gate's tool derivation (#1410), which reads every call in the
 scripts a gate task runs, sees gobco called by the audit task alone (#1546's
 ruling).
 
-Both callers measure only where go.mod is tracked, and skip before it.
+Both callers measure only where go.mod is tracked, and skip before it;
+the audit skips too where the floor has no go-branches line.
 
 Usage:
   belt coverage-go-branches           (in the repository, from its root)
 
-Exit 0 with the figure on stdout, 1 with a finding.
+Exit 0 when the figure holds its floor or the audit does not apply; a
+refusal is the launcher's to write.
 """
 
 import argparse
@@ -32,12 +34,13 @@ import re
 import sys
 from pathlib import Path
 
-from belt import findings, go_toolchain
-from belt.go_toolchain import RefusedError, run_tool
+from belt import coverage_floor, findings, go_toolchain
+from belt.go_toolchain import run_tool
 
 GOBCO = "go:github.com/rillig/gobco"
 # The third word of gobco's `Condition coverage:` line.
 COUNT = re.compile(r"([0-9]+)/([0-9]+)")
+LEG = "go-branches"
 NOTHING_READ = "measurement that reads nothing must not become a floor"
 
 
@@ -75,7 +78,7 @@ def count(where: str, report: str) -> tuple[int, int]:
         The conditions taken both ways, and all of them.
 
     Raises:
-        RefusedError: the report holds no count, or more than one.
+        findings.RefusedError: the report holds no count, or more than one.
 
     """
     read = [
@@ -85,8 +88,9 @@ def count(where: str, report: str) -> tuple[int, int]:
     ]
     found = COUNT.fullmatch(read[0][0]) if len(read) == 1 and read[0] else None
     if found is None:
-        msg = f"gobco printed no condition count in {where} — a"
-        raise RefusedError(msg, [NOTHING_READ])
+        raise findings.RefusedError(
+            f"gobco printed no condition count in {where} — a", [NOTHING_READ]
+        )
     return int(found[1]), int(found[2])
 
 
@@ -105,16 +109,17 @@ def measure() -> str:
         The `go-branches <percent>` line.
 
     Raises:
-        RefusedError: the toolchain is refused, `go list` failed, a
-            package's suite fails under gobco, or nothing was counted.
+        findings.RefusedError: `go list` failed, a package's suite fails
+            under gobco, or nothing was counted.
+
+    A refused toolchain raises go_toolchain.py's own refusal.
 
     """
     tools = toolchain()
     go, gobco, env = tools.go, tools.binary, tools.env
     listed = run_tool([go, "list", "-f", "{{.Dir}}", "./..."], env)
     if listed.returncode:
-        msg = f"go list exited {listed.returncode}"
-        raise RefusedError(msg)
+        raise findings.RefusedError(f"go list exited {listed.returncode}")
     here = f"{Path.cwd()}/"
     covered = total = 0
     for directory in listed.stdout.splitlines():
@@ -122,44 +127,49 @@ def measure() -> str:
         done = run_tool([gobco], env, Path(directory))
         sys.stderr.write(done.stdout)
         if done.returncode:
-            msg = f"gobco failed in {where} — a suite that does not pass"
-            raise RefusedError(msg, ["under measurement cannot measure a floor"])
+            raise findings.RefusedError(
+                f"gobco failed in {where} — a suite that does not pass",
+                ["under measurement cannot measure a floor"],
+            )
         taken, conditions = count(where, done.stdout)
         covered += taken
         total += conditions
     # 0 of 0 is the shape of a run that measured no conditions, never 0%.
     if not total:
-        msg = "gobco counted no conditions in any package — a"
-        raise RefusedError(msg, [NOTHING_READ])
-    return f"go-branches {covered * 100 / total:.16g}"
+        raise findings.RefusedError(
+            "gobco counted no conditions in any package — a", [NOTHING_READ]
+        )
+    return f"{LEG} {covered * 100 / total:.16g}"
 
 
-def measured() -> str | None:
-    """Measure, or say why not as the task's finding.
+def figure() -> list[str]:
+    """Measure, a refused toolchain as the finding it carries.
+
+    go_toolchain.py's refusal is not yet `findings.RefusedError`, so it
+    is raised as one here with its words (#2706).
 
     Returns:
-        The `go-branches <percent>` line; None after a finding.
+        The `go-branches <percent>` line.
+
+    Raises:
+        findings.RefusedError: the measurement was refused.
 
     """
     try:
-        return measure()
-    except RefusedError as refused:
-        findings.finding("", refused.message, refused.detail)
-        return None
+        return [measure()]
+    except go_toolchain.RefusedError as refused:
+        raise findings.RefusedError(refused.message, refused.detail) from refused
 
 
 def main(argv: list[str]) -> int:
-    """Print the tree's `go-branches` figure.
+    """Hold the tree's `go-branches` figure to its floor.
 
     Returns:
-        The command's status.
+        0 when it holds or the audit does not apply; a refusal ends the
+        command at the launcher.
 
     """
     argparse.ArgumentParser(
         prog="belt coverage-go-branches", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    line = measured()
-    if line is None:
-        return 1
-    print(line)
-    return 0
+    return coverage_floor.audited(LEG, "go.mod", figure)

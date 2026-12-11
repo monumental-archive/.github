@@ -3,16 +3,14 @@
 One row per marker the lint refuses, each asserting the finding's
 file, line and rule, not just the status. Then where a marker does NOT
 count: quoted in a string literal it is text (Python by tokenizing,
-the other languages by removing quoted text from the line first), and a
-tracked `vendor/` tree is never read. The task rows run the body
-decoded from the belt's config in a scratch repository, every git call
-with a scrubbed environment (#857). The last row is the canon itself.
+the other languages by removing quoted text from the line first), a
+file git does not track and a tracked `vendor/` tree are never read,
+and a tree with none of the languages skips. The task's file is the
+one command (#2706), so each row calls its `main` in this process, in
+a repository the row makes and tracks. The canon's own row is
+tests/repo/test_coverage_exclusions.py's.
 """
 
-import io
-import os
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,17 +18,17 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_exclusions as ce
-from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests import support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:coverage-exclusions"
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -38,10 +36,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 pytestmark = pytest.mark.usefixtures("_task")
 
-
-_HERE = support.MISE
-# No user or system git config reaches a fixture repository.
-GIT_CONFIG = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 # The markers are assembled, never written whole, so this file's own
 # comments and strings stay outside the lint's reach by construction.
@@ -77,47 +71,53 @@ QUOTED = [
 ]
 
 
-def listed(
-    monkeypatch: pytest.MonkeyPatch,
-    root: Path,
-    *paths: str,
-) -> None:
-    """List `paths` on the helper's stdin, from `root` (#1696)."""
-    monkeypatch.chdir(root)
-    monkeypatch.setattr(
-        sys, "stdin", io.StringIO("".join(f"{path}\0" for path in paths))
-    )
-
-
 class Markers:
-    """The helper over one planted file at a time."""
+    """The lint over a repository the row plants, from its top."""
 
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+    ) -> None:
+        """Give the row's repositories one home, removed after it."""
         self.tmp = tmp_path
+        self.monkeypatch = monkeypatch
+        self.track = track
 
     def plant(self, name: str, body: str) -> Path:
-        """Write one file into a scratch directory.
+        """Make a repository tracking one file, and stand in it.
 
         Returns:
-            The directory.
+            The repository.
 
         """
-        tmp = tempfile.mkdtemp(dir=self.tmp)
-        root = Path(tmp)
-        (root / name).write_text(body)
+        return self.repo({name: body})
+
+    def repo(self, files: dict[str, str]) -> Path:
+        """Make a repository tracking `files`, and stand in it.
+
+        Returns:
+            The repository.
+
+        """
+        root = Path(tempfile.mkdtemp(dir=self.tmp))
+        for name, body in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(body)
+        self.track(root)
+        self.monkeypatch.chdir(root)
         return root
 
 
-@fixture
-def markers(tmp_path: Path) -> Markers:
+@pytest.fixture
+def markers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+) -> Markers:
     """Give each row its own Markers.
 
     Returns:
         The row's Markers.
 
     """
-    return Markers(tmp_path)
+    return Markers(tmp_path, monkeypatch, track)
 
 
 @pytest.mark.parametrize(
@@ -127,11 +127,10 @@ def test_each_marker_is_red_by_file_line_and_rule(
     row: tuple[str, str, str],
     markers: Markers,
     capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every marker of every measured language is a finding, located."""
     name, body, rule = row
-    listed(monkeypatch, markers.plant(name, body), name)
+    markers.plant(name, body)
     status = ce.main([])
     err = capfd.readouterr().err
     assert status == 1, err
@@ -151,10 +150,9 @@ def test_a_quoted_marker_is_text_not_an_exclusion(
     name: str,
     body: str,
     capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A marker inside a string literal is not a finding, in any language."""
-    listed(monkeypatch, markers.plant(name, body), name)
+    markers.plant(name, body)
     status = ce.main([])
     err = capfd.readouterr().err
     assert status == 0, err
@@ -162,141 +160,62 @@ def test_a_quoted_marker_is_text_not_an_exclusion(
 
 
 def test_other_languages_are_not_read(
-    markers: Markers, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    markers: Markers, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A marker in a file of a language the belt does not measure passes."""
-    listed(monkeypatch, markers.plant("notes.md", f"{PRAGMA} cover\n"), "notes.md")
+    markers.repo({"notes.md": f"{PRAGMA} cover\n", "a.py": "x = 1\n"})
     status = ce.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == "lint:coverage-exclusions: 1 file(s), no coverage exclusions\n"
 
 
-class Task:
-    """The task body, in a scratch repository."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.make_env = env
-        self.tmp = tmp_path
-
-    def repo(self, files: dict[str, str]) -> Path:
-        """Make a repository tracking `files`.
-
-        Returns:
-            Its path.
-
-        """
-        tmp = tempfile.mkdtemp(dir=self.tmp)
-        root = Path(tmp)
-        for name, body in files.items():
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(body)
-        for args in (["init", "-q"], ["add", "."]):
-            subprocess.run(
-                ["git", *args], cwd=root, env=self.make_env(**GIT_CONFIG), check=True
-            )
-        return root
-
-
-@fixture
-def task(tmp_path: Path, env: support.Env) -> Task:
-    """Give each row its own Task.
-
-    Returns:
-        The row's Task.
-
-    """
-    return Task(tmp_path, env=env)
-
-
-def run_task(
-    root: Path, *, env: support.Env, task_run: support.TaskRunner
-) -> subprocess.CompletedProcess[str]:
-    """Run the body under the interpreter mise uses.
-
-    Returns:
-        The finished process.
-
-    """
-    as_mise = task_run("lint:coverage-exclusions")
-    return subprocess.run(
-        as_mise.argv,
-        cwd=root,
-        env=env(ORG_BELT_DIR=str(_HERE), **GIT_CONFIG) | as_mise.env,
-        capture_output=True,
-        text=True,
-    )
-
-
 def test_no_measured_language_skips_clean_by_name(
-    task: Task, env: support.Env, task_run: support.TaskRunner
+    markers: Markers, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tree with none of the languages says so and exits 0."""
-    r = run_task(
-        task.repo({"README.md": f"{PRAGMA} cover\n"}), env=env, task_run=task_run
+    """A tree with none of the languages says so and exits 0 (#2706)."""
+    markers.repo({"README.md": f"{PRAGMA} cover\n"})
+    assert ce.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:coverage-exclusions: no Python, Rust, Go, TypeScript or "
+            "JavaScript tracked, skipped\n"
+        ),
+        "",
     )
-    assert r.returncode == 0, r.stderr
-    assert (
-        "lint:coverage-exclusions: no Python, Rust, Go, TypeScript or "
-        "JavaScript tracked, skipped"
-    ) in r.stdout
 
 
-@pytest.mark.belt_child
 def test_a_tracked_marker_is_red(
-    task: Task, env: support.Env, task_run: support.TaskRunner
+    markers: Markers, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The body hands tracked source to the helper."""
-    r = run_task(
-        task.repo({"src/a.py": f"x = 1  {PRAGMA} cover\n"}), env=env, task_run=task_run
-    )
-    assert r.returncode == 1, r.stderr
-    assert "src/a.py:1: python: pragma no cover" in r.stderr
+    """Tracked source in a subdirectory is read (#2706)."""
+    markers.repo({"src/a.py": f"x = 1  {PRAGMA} cover\n"})
+    assert ce.main([]) == 1
+    assert f"{TASK}: src/a.py:1: python: pragma no cover\n" in capfd.readouterr().err
 
 
-@pytest.mark.belt_child
-def test_vendor_is_not_read(
-    task: Task, env: support.Env, task_run: support.TaskRunner
+def test_vendor_and_untracked_files_are_not_read(
+    markers: Markers, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A marker under vendor/ is outside the lint; the rest is read."""
-    r = run_task(
-        task.repo({
-            "vendor/x/a.py": f"x = 1  {PRAGMA} cover\n",
-            "src/b.py": "y = 2\n",
-        }),
-        env=env,
-        task_run=task_run,
+    """A marker under vendor/, or in a file git does not track, is outside it."""
+    root = markers.repo({
+        "vendor/x/a.py": f"x = 1  {PRAGMA} cover\n",
+        "src/b.py": "y = 2\n",
+    })
+    (root / "c.py").write_text(f"x = 1  {PRAGMA} cover\n")
+    assert ce.main([]) == 0
+    assert capfd.readouterr() == (
+        "lint:coverage-exclusions: 1 file(s), no coverage exclusions\n",
+        "",
     )
-    assert r.returncode == 0, r.stderr
-    assert "1 file(s), no coverage exclusions" in r.stdout
-
-
-# The canon holds its own rule.
-def test_the_canon_carries_no_coverage_exclusion(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every tracked source file in this repository is clean.
-
-    The row that fails before #1522: seven `_SPEC is None` guards
-    carried a coverage pragma.
-    """
-    root = _HERE.parent
-    listing = support.tracked(
-        root, ":!vendor/**", "*.py", "*.rs", "*.go", "*.ts", "*.js", **GIT_CONFIG
-    )
-    listed(monkeypatch, root, *listing)
-    status = ce.main([])
-    err = capfd.readouterr().err
-    assert status == 0, err
 
 
 # The leg's survivors, killed in this process (#1872).
 def test_a_finding_names_the_standard_in_full(
-    markers: Markers, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    markers: Markers, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The finding, the count, and the standard's words, nothing else."""
-    listed(monkeypatch, markers.plant("a.py", f"x = 1  {PRAGMA} cover\n"), "a.py")
+    markers.plant("a.py", f"x = 1  {PRAGMA} cover\n")
     assert ce.main([]) == 1
     assert capfd.readouterr() == (
         "",
@@ -323,23 +242,21 @@ def test_a_marker_read_line_by_line_is_located(
     row: tuple[str, str, str],
     markers: Markers,
     capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each is found on its own line, in its own file."""
     name, body, rule = row
-    listed(monkeypatch, markers.plant(name, body), name)
+    markers.plant(name, body)
     assert ce.main([]) == 1
     line = len(body.splitlines())
     assert f"{TASK}: {name}:{line}: {rule}\n" in capfd.readouterr().err
 
 
 def test_a_file_not_utf8_is_still_read(
-    markers: Markers, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    markers: Markers, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A byte that is not UTF-8 is replaced, and the marker beside it found."""
     root = markers.plant("a.rs", "")
     (root / "a.rs").write_bytes(b"// \xff\n#[coverage(off)]\nfn f() {}\n")
-    listed(monkeypatch, root, "a.rs")
     assert ce.main([]) == 1
     assert f"{TASK}: a.rs:2: rust: coverage(off)\n" in capfd.readouterr().err
 
@@ -351,5 +268,5 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     assert ended.value.code == 0
     said = " ".join(capfd.readouterr().out.split())
     assert said.startswith(
-        "usage: belt coverage-exclusions [-h] Scan the paths on stdin and report "
+        "usage: belt coverage-exclusions [-h] Scan the tracked source and report "
     ), said

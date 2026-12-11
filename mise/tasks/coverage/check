@@ -1,16 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-floor=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-floor read) || exit 1
-tracked=$(org_tracked '*.py' | tr '\0' '\n' && "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-floor legs) || tracked=""
-if [[ -z ${floor} ]] || { ! org_tracked_has Cargo.toml && ! org_tracked_has go.mod && [[ -z ${tracked} ]] && ! org_tracked_has package.json; }; then
-  if [[ -z ${floor} ]]; then
-    echo "coverage:check: no .coverage-floor, skipped"
-  else
-    echo "coverage:check: no measurable language (go.mod, Cargo.toml, tracked *.py with a test task, package.json with vitest, or a floor recording its legs), skipped"
-  fi
-  exit 0
-fi
-legs=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-measure coverage:check reports) || exit 1
-upload=${legs##*$'\n'} legs=${legs%$'\n'*}
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-floor hold --label coverage:check --job gate <<< "${legs}" || exit 1
-echo "${upload}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-measure coverage:check check

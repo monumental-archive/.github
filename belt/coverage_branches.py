@@ -6,62 +6,34 @@ leg on the repository's dated nightly; `coverage:adopt` writes that
 line. Off the gate: branch instrumentation needs a nightly, and the gate
 runs none.
 
-The task file keeps its guard (a tracked Cargo.toml) and then starts
-this. A floor with no `rust-branches` line skips clean; a measurement
-that printed no figure, or a figure below the floor, is red by name; a
-measurement that failed is its own status (#2444).
+The task's file is this command (#2706), held by coverage_floor.py's
+`audited`: a tree that tracks no Cargo.toml, or whose floor has no
+`rust-branches` line, skips clean; a measurement that printed no
+figure, or a figure below the floor, is red by name; a measurement that
+failed is its own status (#2444).
 """
 
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal, InvalidOperation
 
-from belt import coverage_floor, coverage_measure, findings
+from belt import coverage_floor, coverage_measure
 
 TASK = "audit:coverage-branches"
 LEG = "rust-branches"
-
-
-def figure(text: str) -> Decimal | None:
-    """Read a percentage as a number.
-
-    Returns:
-        The number, or None when the text is not one.
-
-    """
-    try:
-        return Decimal(text)
-    except InvalidOperation:
-        return None
 
 
 def main(argv: list[str]) -> int:
     """Measure the rust-branches leg and hold it to its floor.
 
     Returns:
-        0 when it holds or there is no line to hold, else 1.
+        0 when it holds or the audit does not apply; a refusal ends the
+        command at the launcher.
 
     """
     argparse.ArgumentParser(
         prog="belt coverage-branches", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    floor = coverage_floor.floor_of(coverage_floor.DEFAULT_PATH, LEG)
-    if floor is None:
-        print(f"{TASK}: no {LEG} line in .coverage-floor, skipped")
-        return 0
-    measured = coverage_measure.lines(TASK, LEG)
-    words = [word for line in measured for word in line.split()]
-    pct = figure(words[1]) if len(words) > 1 and words[0] == LEG else None
-    if pct is None:
-        findings.finding(
-            "",
-            f"the measurement printed no {LEG} figure — a check that reads"
-            " nothing must not pass",
-        )
-        return 1
-    if pct < floor:
-        findings.finding(LEG, f"{words[1]}% is below its derived floor {floor}%")
-        return 1
-    print(f"{TASK}: {LEG} holds its floor {floor} ({words[1]}%)")
-    return 0
+    return coverage_floor.audited(
+        LEG, "Cargo.toml", lambda: coverage_measure.lines(TASK, LEG)
+    )

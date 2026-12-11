@@ -16,11 +16,10 @@ the ordinary suite (`mise run test`) never imports this file.
 import tempfile
 from pathlib import Path
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_exclusions as ce
-from belt.testing.typed_hypothesis import given
 
 
 def draw_python_marker(draw: st.DrawFn) -> str:

@@ -332,8 +332,12 @@ class ReadError(Exception):
 PSQL = ("psql",)
 
 
-class NotAReportError(Exception):
-    """The report file does not decode to a coverage report."""
+class NotAReportError(findings.RefusedError):
+    """The report file does not decode to a coverage report.
+
+    A kind of the refusal (#2706): `read_reports` and `gather` tell it
+    apart, and one nobody catches is a finding, never a traceback.
+    """
 
 
 def psql(client: tuple[str, ...], conninfo: str) -> bytes:
@@ -530,38 +534,35 @@ def encode(report: Report | Failed) -> str:
     return json.dumps(document, indent=2) + "\n"
 
 
-def collect(conninfo: str, client: tuple[str, ...]) -> int:
+def collect(conninfo: str, client: tuple[str, ...]) -> None:
     """Write the report the teardown owes, beside every other database's.
 
     The file is created exclusively under a fresh name in the directory
     ORG_PLPGSQL_COVERAGE names, so two teardowns running at once write
     two reports and neither replaces the other (#2163).
 
-    Returns:
-        0 once the report is written; 1 when there is nowhere to write it.
+    Raises:
+        findings.RefusedError: there is nowhere to write it.
 
     """
     target = os.environ.get(ENV)
     if not target:
-        findings.finding(
-            "", f"{ENV} is not set — the leg sets it; call collect only then"
+        raise findings.RefusedError(
+            f"{ENV} is not set — the leg sets it; call collect only then"
         )
-        return 1
     text = encode(gather(client, conninfo))
     directory = Path(target)
     try:
         directory.mkdir(parents=True, exist_ok=True)
-    except FileExistsError:
-        findings.finding(
-            "", f"{ENV} names {target}, which is not a directory of reports"
-        )
-        return 1
+    except FileExistsError as err:
+        raise findings.RefusedError(
+            f"{ENV} names {target}, which is not a directory of reports"
+        ) from err
     handle, _ = tempfile.mkstemp(
         prefix=REPORT_PREFIX, suffix=REPORT_SUFFIX, dir=directory
     )
     with os.fdopen(handle, "w") as report:
         report.write(text)
-    return 0
 
 
 def text_field(document: dict[str, object], key: str, where: str) -> str:
@@ -576,8 +577,7 @@ def text_field(document: dict[str, object], key: str, where: str) -> str:
     """
     value = document.get(key)
     if not isinstance(value, str):
-        msg = f"{where}: '{key}' is not a string"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: '{key}' is not a string")
     return value
 
 
@@ -593,8 +593,7 @@ def count_field(document: dict[str, object], key: str, where: str) -> int:
     """
     value = document.get(key)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        msg = f"{where}: '{key}' is not a count"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: '{key}' is not a count")
     return value
 
 
@@ -611,12 +610,10 @@ def decode_suppression(value: object, where: str) -> Suppression:
     entry = as_object(value, where)
     line = entry.get("line")
     if isinstance(line, bool) or not isinstance(line, int) or line < 1:
-        msg = f"{where}: 'line' is not a line number"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'line' is not a line number")
     reason = entry.get("reason")
     if reason is not None and not isinstance(reason, str):
-        msg = f"{where}: 'reason' is not a string"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'reason' is not a string")
     return Suppression(line, text_field(entry, "options", where), reason)
 
 
@@ -633,8 +630,7 @@ def decode_finding(value: object, where: str) -> Finding:
     entry = as_object(value, where)
     line = entry.get("line")
     if line is not None and (isinstance(line, bool) or not isinstance(line, int)):
-        msg = f"{where}: 'line' is not a line number"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'line' is not a line number")
     return Finding(
         line, text_field(entry, "level", where), text_field(entry, "message", where)
     )
@@ -687,8 +683,9 @@ def decode_function(value: object, where: str) -> Reading | Unreadable:
     # Every id the reading names is one of the statements it counted.
     named = [*reading.ran, *(b.stmtid for b in reading.branches)]
     if any(i > reading.statement_count for i in named):
-        msg = f"{where}: 'ran' or 'branches' names a statement past 'statement_count'"
-        raise NotAReportError(msg)
+        raise NotAReportError(
+            f"{where}: 'ran' or 'branches' names a statement past 'statement_count'"
+        )
     return reading
 
 
@@ -707,12 +704,10 @@ def ran_field(document: dict[str, object], where: str) -> tuple[int, ...]:
     if ids is None or any(
         isinstance(i, bool) or not isinstance(i, int) or i < 1 for i in ids
     ):
-        msg = f"{where}: 'ran' is not a list of statement ids"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'ran' is not a list of statement ids")
     found = tuple(i for i in ids if isinstance(i, int))
     if list(found) != sorted(set(found)):
-        msg = f"{where}: 'ran' is not a list of statement ids"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'ran' is not a list of statement ids")
     return found
 
 
@@ -733,8 +728,7 @@ def decode_branch(value: object, where: str) -> Branch:
         exec_count=count_field(entry, "exec_count", where),
     )
     if not branch.stmtid or not branch.branch_num:
-        msg = f"{where}: 'stmtid' and 'branch_num' count from 1"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'stmtid' and 'branch_num' count from 1")
     return branch
 
 
@@ -755,8 +749,7 @@ def branches_field(entry: dict[str, object], where: str) -> tuple[Branch, ...]:
     )
     keys = [(b.stmtid, b.branch_num) for b in found]
     if keys != sorted(set(keys)):
-        msg = f"{where}: 'branches' is not a list of distinct branches"
-        raise NotAReportError(msg)
+        raise NotAReportError(f"{where}: 'branches' is not a list of distinct branches")
     return found
 
 
@@ -773,8 +766,7 @@ def decode(source: bytes) -> Report | Failed:
     try:
         decoded = load_json(source)
     except UndecodableError as exc:
-        msg = f"not JSON ({exc})"
-        raise NotAReportError(msg) from exc
+        raise NotAReportError(f"not JSON ({exc})") from exc
     # A wrong shape the shared readers refuse is this report's refusal.
     try:
         document = as_object(decoded, "the document")
@@ -1016,8 +1008,9 @@ def read_reports(paths: list[Path]) -> list[Report | Failed]:
     if len(bad) == 1:
         raise findings.RefusedError(bad[0], subject=LEG)
     if bad:
-        msg = f"{len(bad)} reports are not coverage reports"
-        raise findings.RefusedError(msg, bad, subject=LEG)
+        raise findings.RefusedError(
+            f"{len(bad)} reports are not coverage reports", bad, subject=LEG
+        )
     return decoded
 
 
@@ -1107,11 +1100,13 @@ def leg_lines(label: str, report_path: str) -> list[str]:
     """
     paths = reports_at(Path(report_path))
     if not paths:
-        msg = (
-            "the test task wrote no report — its teardown"
-            f" must call belt plpgsql-coverage collect while {ENV} is set"
+        raise findings.RefusedError(
+            (
+                "the test task wrote no report — its teardown"
+                f" must call belt plpgsql-coverage collect while {ENV} is set"
+            ),
+            subject=LEG,
         )
-        raise findings.RefusedError(msg, subject=LEG)
     decoded = read_reports(paths)
     reports = [r for r in decoded if isinstance(r, Report)]
     for line in once(x for r in reports for x in suppressed_lines(label, r)):
@@ -1120,8 +1115,11 @@ def leg_lines(label: str, report_path: str) -> list[str]:
     if len(lines) == 1:
         raise findings.RefusedError(lines[0], subject=LEG)
     if lines:
-        msg = f"the reports are not a measurement, for {len(lines)} reasons"
-        raise findings.RefusedError(msg, lines, subject=LEG)
+        raise findings.RefusedError(
+            f"the reports are not a measurement, for {len(lines)} reasons",
+            lines,
+            subject=LEG,
+        )
     if not merged:
         print(
             f"{label}: plpgsql: the database holds no PL/pgSQL function",
@@ -1151,7 +1149,7 @@ def main(argv: list[str]) -> int:
     """Dispatch a subcommand.
 
     Returns:
-        collect's status, or 0 once totals has printed (a refusal is
+        0 once collect has written or totals has printed (a refusal is
         raised to the launcher); argparse's 2 on a usage error.
 
     """
@@ -1174,4 +1172,5 @@ def main(argv: list[str]) -> int:
     if args.mode == "totals":
         totals(args.label, args.report)
         return 0
-    return collect(args.conninfo, tuple(args.client) or PSQL)
+    collect(args.conninfo, tuple(args.client) or PSQL)
+    return 0
