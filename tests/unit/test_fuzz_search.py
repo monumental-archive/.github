@@ -279,6 +279,10 @@ func FuzzLoad(f *testing.F) {
 
 SEEDS = "internal/policy/testdata/fuzz/FuzzLoad"
 
+# The one finding a git that cannot answer ends a command with (#2453),
+# up to git's own words.
+GIT_GONE = "audit:go-fuzz: git could not list the tracked files (exit 128): fatal: "
+
 # The second line of every finding about a figure that read nothing.
 READS_NOTHING = "  measurement that reads nothing must not decide what the search keeps"
 
@@ -1157,16 +1161,13 @@ def test_a_root_package_target_is_searched_as_itself(search_case: SearchCase) ->
 def test_the_seeds_git_cannot_list_before_the_passes_are_named(
     search_case: SearchCase,
 ) -> None:
-    """Git gone before the target is prepared: its corpus step is named."""
+    """Git gone before the target is prepared: git's words end the run (#2013)."""
     search_case.go()
     search_case.env["STUB_BREAK_GIT"] = "list -f"
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
-    assert result.stderr.endswith(
-        "audit:go-fuzz: failing target(s):"
-        " example.com/x/internal/policy.FuzzLoad(corpus)\n"
-        "  each failed with no input staged; the output above says why\n"
-    )
+    assert result.stderr.startswith(GIT_GONE), result.stderr
+    assert result.stderr.count("\n") == 1, result.stderr
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
 
 
@@ -1643,12 +1644,13 @@ def test_a_go_cache_go_cannot_name_ends_the_run(search_case: SearchCase) -> None
 
 
 def test_git_failing_mid_run_ends_it(search_case: SearchCase) -> None:
-    """Seeds git cannot list after the passes: red, with git's own words."""
+    """Seeds git cannot list after the passes: red, git's words its one finding."""
     search_case.go()
     search_case.env["STUB_BREAK_GIT"] = "test -race"
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
-    assert "failing target(s)" not in result.stderr
+    assert result.stderr.startswith(GIT_GONE), result.stderr
+    assert result.stderr.count("\n") == 1, result.stderr
     assert not any(c.startswith("test -count=1") for c in search_case.log("go"))
 
 

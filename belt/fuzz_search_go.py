@@ -68,18 +68,20 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
     return [] if done.returncode != 0 else [s for s in done.stdout.splitlines() if s]
 
 
-def untracked(seeds: str) -> list[str] | None:
+def untracked(seeds: str) -> list[str]:
     """List the untracked files among a target's seeds.
 
+    What is on disk under `seeds`, a link as a file, less what git
+    tracks there. git is asked through `tracked.tracked`, so a git that
+    cannot answer raises its one error and ends the task (#2013, #2453).
+
     Returns:
-        Their paths from the repository root; None when git fails.
+        Their paths from the repository root, sorted.
 
     """
-    done = subprocess.run(
-        ["git", "ls-files", "-z", "-o", "--", f"{seeds}/"],
-        capture_output=True,
-    )
-    return tracked.split(done.stdout) if done.returncode == 0 else None
+    known = set(tracked.tracked(f"{seeds}/"))
+    files = (p for p in Path(seeds).rglob("*") if p.is_symlink() or not p.is_dir())
+    return sorted(p.as_posix() for p in files if p.as_posix() not in known)
 
 
 class Target:
@@ -154,9 +156,6 @@ class Search:
         """
         where = f"{target.package}.{target.name}"
         before = untracked(target.seeds)
-        if before is None:
-            self.failed.append(f"{where}(corpus)")
-            return None
         if subprocess.run(["go", "clean", "-fuzzcache"], cwd=target.module).returncode:
             self.failed.append(f"{where}(cache)")
             return None
@@ -174,8 +173,8 @@ class Search:
         The seeds placed for it are removed however the search ends.
 
         Returns:
-            False when git could not list the seeds or go name its
-            cache, which ends the run; else True.
+            False when go could not name its fuzz cache, which ends the
+            run; else True.
 
         """
         self.ran += 1
@@ -195,8 +194,7 @@ class Search:
         `known` are the files among the seeds before the passes ran.
 
         Returns:
-            False when git could not list the seeds or go name its
-            cache; else True.
+            False when go could not name its fuzz cache; else True.
 
         """
         # Each pass, and the measurement, writes to a log named after it.
@@ -208,8 +206,6 @@ class Search:
             if not target.fuzz(self.half, logs[mode], race=mode == "race")
         ]
         crashes = self.crashes(target, known, logs["plain"], logs["race"])
-        if crashes is None:
-            return False
         # A failed pass that staged no input is named by the closing finding.
         if not crashes:
             self.failed += passes
@@ -250,9 +246,7 @@ class Search:
         )
         return True
 
-    def crashes(
-        self, target: Target, known: list[str], plain: Path, race: Path
-    ) -> int | None:
+    def crashes(self, target: Target, known: list[str], plain: Path, race: Path) -> int:
         """Stage each failing input Go wrote among the seeds, each a finding.
 
         Staged as crash-<name> and moved out of the tree, where it would
@@ -260,12 +254,10 @@ class Search:
         (#2120). A file in `known` was there before the passes.
 
         Returns:
-            How many were staged; None when git cannot list the seeds.
+            How many were staged.
 
         """
         others = untracked(target.seeds)
-        if others is None:
-            return None
         staged = 0
         where = f" (from {target.module})" if target.module != "." else ""
         for file in others:
