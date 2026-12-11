@@ -9,7 +9,7 @@ generated evidence manifests:
   anything (null, false and "" print nothing, as does a first entry
   that is not an object).
 - R: on any JSON document and any bytes, it answers or refuses by name
-  (`StepError`); it never dies with anything else.
+  (`findings.RefusedError`); it never dies with anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -18,12 +18,11 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 from typing import TYPE_CHECKING
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt.release import repro_resolve as resolve
-from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random
@@ -120,10 +119,10 @@ def test_any_bytes(manifest: bytes) -> None:
 
 
 def read_bytes(manifest: bytes) -> None:
-    """Hold one manifest's reading to a bool or a StepError."""
+    """Hold one manifest's reading to a bool or the refusal."""
     try:
         typed = resolve.types_its_entries(manifest)
-    except resolve.StepError as refused:
+    except findings.RefusedError as refused:
         said = str(refused)
     else:
         assert isinstance(typed, bool)

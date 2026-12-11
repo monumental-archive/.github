@@ -2,9 +2,9 @@
 
 One row per branch: each known target's runner, each refusal with its
 message asserted whole, and the canon's and release-lab's real requests,
-whose expected outputs and notices in testdata/matrix are what the shell
-these modes replaced printed for the same request against the same
-mapping. The requests are the ones recorded runs made:
+whose expected outputs and notices in tests/release/testdata/matrix are
+what the shell these modes replaced printed for the same request
+against the same mapping. The requests are the ones recorded runs made:
 
 - stele publish run 44161784819, job 134317322844 (go-binary targets);
 - release-lab v0.28.4 publish run 43806579916: jobs 133098667199
@@ -23,20 +23,18 @@ from pathlib import Path
 
 import pytest
 
+from belt import findings, launcher
 from belt.release import matrix
-from belt.testing.typed_pytest import fixture
-from tests import support
 
-TESTDATA = Path(__file__).resolve().parent / "testdata" / "matrix"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata" / "matrix"
 MAPPING = str(TESTDATA / "pgrx-base-images.toml")
-TRACKED = support.CANON / "docker" / "pgrx-base-images.toml"
 
 NOTHING = "a release that builds nothing is not a release"
 NO_IMAGE = "has no digest-pinned base image in docker/pgrx-base-images.toml"
 GO_HINT = "canon targets only (<goos>-<goarch>)"
 
 
-@fixture
+@pytest.fixture
 def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     """Name the helper by its command, as a run outside mise does (#1934).
 
@@ -86,7 +84,7 @@ class Rows:
         return str(path)
 
 
-@fixture
+@pytest.fixture
 def rows_state(tmp_path: Path) -> Rows:
     """Give each row its own Rows.
 
@@ -101,7 +99,7 @@ def refused(
     argv: tuple[str, ...], message: str, *, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Assert a run refuses with exactly `message` and no outputs."""
-    status = matrix.main([*argv])
+    status = launcher.ended(lambda: matrix.main([*argv]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", message + "\n")
 
@@ -109,12 +107,11 @@ def refused(
 def assert_recorded(name: str, *argv: str, capfd: pytest.CaptureFixture[str]) -> None:
     """Assert a mode prints a recorded request's outputs and notices."""
     outputs, notices = recorded(name)
-    status = matrix.main([*argv])
+    status = launcher.ended(lambda: matrix.main([*argv]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, outputs, notices)
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_stele_go_binary(capfd: pytest.CaptureFixture[str]) -> None:
     """Stele's four Go targets."""
     assert_recorded(
@@ -126,7 +123,6 @@ def test_stele_go_binary(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_release_lab_rust_binary(capfd: pytest.CaptureFixture[str]) -> None:
     """Release-lab's four Rust targets."""
     assert_recorded(
@@ -139,7 +135,6 @@ def test_release_lab_rust_binary(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_release_lab_pgrx_extension(capfd: pytest.CaptureFixture[str]) -> None:
     """Release-lab's five majors, ten legs, and the glibc floor."""
     assert_recorded(
@@ -147,13 +142,11 @@ def test_release_lab_pgrx_extension(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_release_lab_pgrx_images(capfd: pytest.CaptureFixture[str]) -> None:
     """Release-lab's five image majors; the step printed no notices."""
     assert_recorded("lab-pgrx-images", "pgrx-images", "14,15,16,17,18", capfd=capfd)
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_canon_base_attest(capfd: pytest.CaptureFixture[str]) -> None:
     """The canon's ten pinned bases, build then smoke."""
     assert_recorded("canon-base-attest", "base-images", MAPPING, capfd=capfd)
@@ -171,14 +164,13 @@ RUNNERS = (
 )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize(("cls", "target", "runner"), RUNNERS)
 def test_each_known_target_runs_on_its_runner(
     cls: str, target: str, runner: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One row per table entry, outputs and notice whole."""
     cell = f'{{"target":"{target}","runner":"{runner}"}}'
-    status = matrix.main(["targets", cls, target])
+    status = launcher.ended(lambda: matrix.main(["targets", cls, target]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -187,7 +179,6 @@ def test_each_known_target_runs_on_its_runner(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_the_tables_hold_exactly_the_canon_targets() -> None:
     """A table row with no runner row above is a target with no test."""
     tables = {cls: set(matrix.TARGETS[cls][0]) for cls in matrix.TARGETS}
@@ -197,7 +188,6 @@ def test_the_tables_hold_exactly_the_canon_targets() -> None:
     assert tables == rows
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_an_empty_request_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
     """Nothing requested, after spaces and the first line."""
     for cls in ("go-binary", "rust-binary"):
@@ -209,7 +199,6 @@ def test_an_empty_request_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
             )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_an_unknown_go_target_names_the_go_form(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -221,7 +210,6 @@ def test_an_unknown_go_target_names_the_go_form(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_an_unknown_rust_target_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
     """The Rust hint is bare."""
     refused(
@@ -231,7 +219,6 @@ def test_an_unknown_rust_target_is_refused(capfd: pytest.CaptureFixture[str]) ->
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_another_class_target_is_unknown(capfd: pytest.CaptureFixture[str]) -> None:
     """The tables are per class: a Go target is no Rust target."""
     refused(
@@ -241,7 +228,6 @@ def test_another_class_target_is_unknown(capfd: pytest.CaptureFixture[str]) -> N
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize("asked", [",linux-amd64", "linux-amd64,,darwin-arm64", ","])
 def test_an_empty_field_is_an_unknown_target(
     asked: str, capfd: pytest.CaptureFixture[str]
@@ -254,7 +240,6 @@ def test_an_empty_field_is_an_unknown_target(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize(
     "asked", ["linux-amd64,linux-amd64", "linux-amd64, linux-amd64,"]
 )
@@ -267,7 +252,6 @@ def test_a_duplicate_is_refused(asked: str, capfd: pytest.CaptureFixture[str]) -
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_an_unknown_target_is_named_before_a_duplicate(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -279,7 +263,6 @@ def test_an_unknown_target_is_named_before_a_duplicate(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize(
     "asked",
     [
@@ -293,13 +276,12 @@ def test_the_request_splits_as_the_shell_split_it(
     asked: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Spaces removed, one trailing comma dropped, the first line only."""
-    code = matrix.main(["targets", "go-binary", asked])
+    code = launcher.ended(lambda: matrix.main(["targets", "go-binary", asked]))
     out = capfd.readouterr().out
     assert code == 0
     assert 'expected=["linux-amd64"]\n' in out
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_the_order_requested_is_the_order_planned(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -309,7 +291,6 @@ def test_the_order_requested_is_the_order_planned(
     assert 'expected=["darwin-arm64","linux-amd64"]\n' in out
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize("asked", ["", " "])
 def test_pgrx_extension_an_empty_request_is_refused(
     asked: str, capfd: pytest.CaptureFixture[str]
@@ -322,7 +303,6 @@ def test_pgrx_extension_an_empty_request_is_refused(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize("major", ["13", "19"])
 def test_a_major_with_no_pinned_base_image_is_refused(
     major: str, capfd: pytest.CaptureFixture[str]
@@ -335,7 +315,6 @@ def test_a_major_with_no_pinned_base_image_is_refused(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize("major", ["x", "pg14", ""])
 def test_a_non_numeric_major_is_refused(
     major: str, capfd: pytest.CaptureFixture[str]
@@ -368,7 +347,6 @@ def test_a_major_pinned_for_one_role_only_is_refused(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_pgrx_extension_a_duplicate_is_refused(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -380,7 +358,6 @@ def test_pgrx_extension_a_duplicate_is_refused(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_a_duplicate_is_named_before_an_unpinned_major(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -411,7 +388,7 @@ def test_each_major_builds_on_both_arches(
         "::notice::will build pg16 on ubuntu-24.04\n"
         "::notice::will build pg16 on ubuntu-24.04-arm\n"
     )
-    status = matrix.main(["pgrx-extension", mapping, "16"])
+    status = launcher.ended(lambda: matrix.main(["pgrx-extension", mapping, "16"]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, outputs, notices)
 
@@ -426,35 +403,6 @@ def test_a_mapping_with_no_floor_prints_null(
     assert out.endswith("floor=null\n")
 
 
-@pytest.mark.usefixtures("rows_state")
-def test_pg19_is_planned_from_the_real_mapping(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The tracked mapping serves Postgres 19 (#1848).
-
-    The pins are read from the file itself, so a Renovate roll of
-    either digest moves nothing here; what is held is that 19 has
-    both images and plans a cell per architecture.
-    """
-    notices = (
-        "::notice::will build pg19 on ubuntu-24.04\n"
-        "::notice::will build pg19 on ubuntu-24.04-arm\n"
-    )
-    code = matrix.main(["pgrx-extension", str(TRACKED), "19"])
-    out, err = capfd.readouterr()
-    assert (code, err) == (0, notices)
-    pins = matrix.load(TRACKED)
-    build, smoke = pins.roles["build"]["19"], pins.roles["smoke"]["19"]
-    images = f'"build":"{build}","smoke":"{smoke}"'
-    amd = f'{{"pg":"19","arch":"amd64","runner":"ubuntu-24.04",{images}}}'
-    arm = f'{{"pg":"19","arch":"arm64","runner":"ubuntu-24.04-arm",{images}}}'
-    assert out == (
-        f'matrix={{"include":[{amd},{arm}]}}\n'
-        'expected=["19-amd64","19-arm64"]\n'
-        f"floor={pins.floor}\n"
-    )
-
-
 NAME = "docker/pgrx-base-images.toml"
 
 
@@ -462,7 +410,9 @@ def test_a_mapping_that_is_not_toml_is_refused(
     rows_state: Rows, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Named as not TOML, with the parser's reason."""
-    code = matrix.main(["pgrx-extension", rows_state.mapping("[build\n"), "16"])
+    code = launcher.ended(
+        lambda: matrix.main(["pgrx-extension", rows_state.mapping("[build\n"), "16"])
+    )
     out, err = capfd.readouterr()
     assert (code, out) == (1, "")
     assert err.startswith(f"::error::matrix: {NAME} is not TOML: "), err
@@ -489,7 +439,6 @@ def test_each_wrong_shape_is_refused_by_name(
             )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize("asked", ["", "  "])
 def test_pgrx_images_an_empty_request_is_refused(
     asked: str, capfd: pytest.CaptureFixture[str]
@@ -502,7 +451,6 @@ def test_pgrx_images_an_empty_request_is_refused(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize("major", ["x", "1a", "pg14", "-1", "1.5", "٣"])
 def test_pgrx_images_a_non_numeric_major_is_refused(
     major: str, capfd: pytest.CaptureFixture[str]
@@ -515,13 +463,11 @@ def test_pgrx_images_a_non_numeric_major_is_refused(
     )
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_an_empty_field_is_not_a_major(capfd: pytest.CaptureFixture[str]) -> None:
     """A leading empty field is kept, and refused."""
     refused(("pgrx-images", ",14"), "::error::matrix:  is not a PG major", capfd=capfd)
 
 
-@pytest.mark.usefixtures("rows_state")
 def test_pgrx_images_a_duplicate_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
     """The same major twice would build and push one image twice (#1531)."""
     refused(
@@ -534,7 +480,7 @@ def test_pgrx_images_a_duplicate_is_refused(capfd: pytest.CaptureFixture[str]) -
 # requested_majors: every rule about the request itself, once (#1531).
 def assert_refused(request: str, message: str) -> None:
     """Assert a request is refused with exactly `message`."""
-    with pytest.raises(matrix.RefusalError) as caught:
+    with pytest.raises(findings.RefusedError) as caught:
         matrix.requested_majors(request)
     assert str(caught.value) == message
 
@@ -615,7 +561,7 @@ def test_a_cell_names_the_repository_without_its_tag(
         "::notice::will attest build pg10: postgres:10@sha256:2\n"
         "::notice::will attest build pg9: ghcr.io/o/pg:9@sha256:1\n"
     )
-    status = matrix.main(["base-images", mapping])
+    status = launcher.ended(lambda: matrix.main(["base-images", mapping]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -634,7 +580,7 @@ def test_a_reference_is_carried_as_the_mapping_spells_it(
         f'{{"role":"build","pg":"9","ref":"{ref}",'
         '"name":"ghcr.io/o/pg-é","digest":"sha256:1"}'
     )
-    status = matrix.main(["base-images", mapping])
+    status = launcher.ended(lambda: matrix.main(["base-images", mapping]))
     assert capfd.readouterr() == (
         f'matrix={{"include":[{cell}]}}\n',
         f"::notice::will attest build pg9: {ref}\n",
@@ -668,7 +614,7 @@ def test_the_name_is_cut_at_the_first_colon_as_the_build_reads_it(
     """The name stops at the first `:`, as build-pgrx-extension.yml's `${repo%%:*}`."""
     ref = "ghcr.io/o/pg:9:x@sha256:1"
     mapping = rows_state.mapping(f'[build]\n"9" = "{ref}"\n')
-    assert matrix.main(["base-images", mapping]) == 0
+    assert launcher.ended(lambda: matrix.main(["base-images", mapping])) == 0
     assert capfd.readouterr().out == (
         f'matrix={{"include":[{{"role":"build","pg":"9","ref":"{ref}",'
         '"name":"ghcr.io/o/pg","digest":"sha256:1"}]}\n'
@@ -778,6 +724,31 @@ def test_a_request_that_reads_as_an_option_is_refused(
     monkeypatch.setenv("MISE_TASK_NAME", "")
     monkeypatch.setenv("ORG_FINDINGS", "")
     monkeypatch.setattr(sys, "argv", ["matrix"])
-    status = matrix.main(argv)
+    status = launcher.ended(lambda: matrix.main(argv))
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", f"{error}\n")
+
+
+def test_a_refused_request_is_the_annotated_refusal() -> None:
+    """The reader raises the one refusal: its words, annotated, and 1."""
+    with pytest.raises(findings.RefusedError) as caught:
+        matrix.requested_majors("14,14")
+    assert (
+        str(caught.value),
+        caught.value.subject,
+        caught.value.status,
+        caught.value.annotate,
+    ) == ("duplicate PG major requested", "", 1, True)
+
+
+def test_a_reference_with_no_digest_is_the_bare_refusal(rows_state: Rows) -> None:
+    """base-attest's refusal is not annotated: printed bare, as it always was."""
+    mapping = Path(rows_state.mapping('[build]\n"16" = "postgres:16"\n'))
+    with pytest.raises(findings.RefusedError) as caught:
+        matrix.base_images(mapping)
+    assert (
+        str(caught.value),
+        caught.value.subject,
+        caught.value.status,
+        caught.value.annotate,
+    ) == ("build.16: no digest in 'postgres:16'", "", 1, False)

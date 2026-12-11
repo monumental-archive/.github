@@ -10,7 +10,7 @@ The properties of `test_attach_publish.py`'s fixed rows (#1556):
   renames the rest on upload), so every name the converge step can ask
   about is one of them.
 - R: `digests` answers on any text at all; `build_subjects` answers or
-  refuses by name (`StepError`) on any JSON document and any text.
+  refuses by name (`findings.RefusedError`) on any JSON document and any text.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -21,11 +21,11 @@ import os
 import tempfile
 from pathlib import Path
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt.release import attach_publish as attach
-from belt.testing.typed_hypothesis import given
 
 DIGEST = st.from_regex(r"[0-9a-f]{64}", fullmatch=True)
 NAME = st.from_regex(r"[A-Za-z0-9._+-]{1,24}", fullmatch=True)
@@ -120,11 +120,11 @@ def test_build_subjects_on_any_text(text: str) -> None:
 
 
 def read_manifest(text: str) -> None:
-    """Hold one manifest's reading to an answer or a StepError."""
+    """Hold one manifest's reading to an answer or the refusal."""
     path = written(text)
     try:
         names = attach.build_subjects(path)
-    except attach.StepError as refused:
+    except findings.RefusedError as refused:
         said = str(refused)
     else:
         assert isinstance(names, list)

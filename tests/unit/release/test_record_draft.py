@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import findings, launcher
 from belt.release import record_draft
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -129,7 +129,7 @@ class Recorder:
         """
         for name, value in inputs.items():
             self.monkeypatch.setenv(name, value)
-        status = record_draft.main([])
+        status = launcher.ended(lambda: record_draft.main([]))
         out, err = self.capfd.readouterr()
         return status, out, err
 
@@ -144,7 +144,7 @@ class Recorder:
         return posted.read_text() if posted.exists() else ""
 
 
-@fixture
+@pytest.fixture
 def recorder(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -160,7 +160,7 @@ def recorder(
     return Recorder(tmp_path, monkeypatch, capfd, env)
 
 
-@fixture
+@pytest.fixture
 def far_from_utc() -> Iterator[None]:
     """Put the machine's zone fourteen hours from UTC for the row.
 
@@ -530,3 +530,20 @@ def test_a_cancelled_upload_may_be_partly_published(recorder: Recorder) -> None:
     assert (
         SOME_PUBLIC_HEAD + "- npm: may be partly published\n" + SOME_PUBLIC_TAIL
     ) in posted
+
+
+def test_a_result_github_does_not_report_is_refused_on_registries() -> None:
+    """The reader raises the one refusal: its words, REGISTRIES and 1."""
+    draft = record_draft.Draft(
+        repo="o/r", tag="v1.0.0", kind="burn", run_url="u", registries="npm=neutral"
+    )
+    with pytest.raises(findings.RefusedError) as refused:
+        record_draft.became_public(draft)
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
+        (
+            "npm has job result 'neutral', not success, failure, cancelled,"
+            " skipped or empty"
+        ),
+        "REGISTRIES",
+        1,
+    )

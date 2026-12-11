@@ -22,17 +22,17 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import findings, launcher
 from belt.release import attach_publish
-from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests import support
+
 # The status the failing gh stub exits with.
 GH_FAILED = 4
 
-HERE = support.RELEASE
 COMMAND = "attach-publish"
 TAG = "v1.2.3"
 REPO = "example/project"
@@ -169,7 +169,7 @@ class AttachAndPublish:
         return [line.split("\0")[:-1] for line in lines]
 
 
-@fixture
+@pytest.fixture
 def attach_and_publish(tmp_path: Path, env: support.Env) -> AttachAndPublish:
     """Give each row its own AttachAndPublish.
 
@@ -188,7 +188,7 @@ def test_identical_published_release_converges(
     """#316, #586: a resume converges on the build subjects alone."""
     resigned = REBUILT.replace("cccc", "dddd")  # a fresh signature
     attach_and_publish.enter(monkeypatch, "false", published=resigned, manifest=TYPED)
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     calls = attach_and_publish.calls()
     assert status == 0, out + err
@@ -212,7 +212,7 @@ def test_untyped_release_with_identical_checksums_converges(
 ) -> None:
     """A schema-1 release converges on its whole set, uploading nothing (#330)."""
     attach_and_publish.enter(monkeypatch, "false", manifest={"schema": 1})
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     calls = attach_and_publish.calls()
     assert status == 0, out + err
@@ -228,7 +228,7 @@ def test_checksums_differ_without_typing(
     """No manifest: any differing asset refuses the resume."""
     resigned = REBUILT.replace("cccc", "dddd")
     attach_and_publish.enter(monkeypatch, "false", published=resigned)
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     calls = attach_and_publish.calls()
     assert status == 1, out + err
@@ -253,7 +253,7 @@ def test_typed_build_subjects_differ(
     attach_and_publish.enter(
         monkeypatch, "false", published=rebuilt_other, manifest=TYPED
     )
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == (
@@ -272,7 +272,7 @@ def test_typed_build_subject_missing_from_the_release(
     """A build subject the published list lacks is a difference."""
     partial = "bbbb  sbom.spdx.json\ncccc  attestations.intoto.jsonl\n"
     attach_and_publish.enter(monkeypatch, "false", published=partial, manifest=TYPED)
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert "differ from the published bytes: tool-1.2.3" in err
@@ -286,7 +286,7 @@ def test_manifest_that_is_not_json(
     """A manifest that cannot be read refuses rather than guessing."""
     (attach_and_publish.fixtures / "evidence-manifest.json").write_text("{")
     attach_and_publish.enter(monkeypatch, "false")
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err.startswith(
@@ -308,7 +308,7 @@ def test_manifest_whose_entries_are_not_a_list(
         '{"entries": true}'
     )
     attach_and_publish.enter(monkeypatch, "false")
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == (
@@ -326,7 +326,7 @@ def test_draft_uploads_and_publishes(
     """A draft takes every asset but a dotfile, then is published."""
     (attach_and_publish.work / "dist" / ".DS_Store").write_text("")
     attach_and_publish.enter(monkeypatch, "true")
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     calls = attach_and_publish.calls()
     assert status == 0, out + err
@@ -358,7 +358,7 @@ def test_rehearsal_stays_a_draft_and_records_it(
 ) -> None:
     """#597: a rehearsal uploads, keeps the draft, and says why."""
     attach_and_publish.enter(monkeypatch, "true", dry_run="true")
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     calls = attach_and_publish.calls()
     assert status == 0, out + err
@@ -395,7 +395,7 @@ def test_a_failing_gh_fails_the_step(
     draft, subcommand, calls = failing
     attach_and_publish.enter(monkeypatch, draft)
     monkeypatch.setenv("STUB_FAIL", subcommand)
-    assert attach_publish.main([]) == GH_FAILED
+    assert launcher.ended(lambda: attach_publish.main([])) == GH_FAILED
     assert capfd.readouterr() == ("", "")
     made = subcommands(attach_and_publish.calls())
     assert (len(made), made[-1]) == (calls, subcommand)
@@ -409,7 +409,7 @@ def test_a_rehearsal_whose_record_fails_fails_the_step(
     """The recorder's status is the step's, and no warning claims the draft."""
     attach_and_publish.enter(monkeypatch, "true", dry_run="true")
     monkeypatch.setenv("STUB_UNREADABLE", "1")
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert not out
@@ -425,7 +425,7 @@ def test_a_manifest_that_is_not_an_object(
 ) -> None:
     """A JSON array types nothing: refused by name."""
     attach_and_publish.enter(monkeypatch, "false", manifest=[])
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == (
@@ -447,7 +447,7 @@ def test_every_differing_build_subject_is_named(
     }
     published = REBUILT.replace("aaaa", "ffff").replace("bbbb", "eeee")
     attach_and_publish.enter(monkeypatch, "false", published=published, manifest=both)
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == (
@@ -467,7 +467,7 @@ def test_a_name_that_is_not_a_string_is_read_as_jq_prints_it(
     listed = REBUILT + "dddd  7\n"
     (attach_and_publish.work / "dist" / "checksums.txt").write_text(listed)
     attach_and_publish.enter(monkeypatch, "false", published=listed, manifest=numbered)
-    status = attach_publish.main([])
+    status = launcher.ended(lambda: attach_publish.main([]))
     out, err = capfd.readouterr()
     assert status == 0, out + err
     assert "converging" in out
@@ -499,3 +499,17 @@ def test_the_help_names_the_command(
         ),
         "",
     )
+
+
+def test_a_manifest_that_is_not_an_object_raises_the_refusal(tmp_path: Path) -> None:
+    """The reader raises the one refusal: its words, annotated, and 1."""
+    manifest = tmp_path / "published-manifest.json"
+    manifest.write_text("[]")
+    with pytest.raises(findings.RefusedError) as refused:
+        attach_publish.build_subjects(manifest)
+    assert (
+        str(refused.value),
+        refused.value.subject,
+        refused.value.status,
+        refused.value.annotate,
+    ) == (f"{manifest} is not a JSON object", "", 1, True)

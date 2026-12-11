@@ -24,12 +24,11 @@ import tempfile
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import caller_pins
-from belt.testing.typed_hypothesis import given
 
 INPUT_OF = "a generated job"
 NAME = st.from_regex(r"[a-z][a-z0-9-]{0,12}", fullmatch=True)
@@ -242,7 +241,9 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
         redirect_stderr(stderr),
     ):
         Path("mise.toml").write_text(config)
-        code = caller_pins.main(["install", "--input-of", INPUT_OF, *names])
+        code = launcher.ended(
+            lambda: caller_pins.main(["install", "--input-of", INPUT_OF, *names])
+        )
     out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, err) == (0, ""), config
     want = " ".join(f"{key}@{version}" for _, key, version, _ in pins)
@@ -256,7 +257,9 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
         redirect_stderr(stderr),
     ):
         Path("mise.toml").write_text(config)
-        code = caller_pins.main(["env", "--input-of", INPUT_OF, *pairs])
+        code = launcher.ended(
+            lambda: caller_pins.main(["env", "--input-of", INPUT_OF, *pairs])
+        )
     out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, err) == (0, ""), config
     want = "".join(f"V{i}={version}\n" for i, (_, _, version, _) in enumerate(pins))
@@ -286,7 +289,7 @@ def test_answers_or_refuses(
         redirect_stderr(stderr),
     ):
         Path("mise.toml").write_text(config)
-        code = caller_pins.main(argv)
+        code = launcher.ended(lambda: caller_pins.main(argv))
     out, err = stdout.getvalue(), stderr.getvalue()
     if code == 0:
         assert out.startswith("install="), out
