@@ -399,23 +399,21 @@ def test_an_excluded_member_is_packaged_hashed_and_planned(
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    cargo: list[str] = [
+    assert [
         f"package --workspace --locked --exclude {UNCOMPILABLE}",
         "package --workspace --locked --no-verify",
-    ]
-    assert cargo == run.cargo
+    ] == run.cargo
     assert run.packaged == ALL
     assert (
         "".join(f"{digest(m)}  {m}-{VERSION}.crate\n" for m in sorted(MEMBERS))
         == run.manifest()
     )
-    entry: dict[str, object] = {
+    assert {
         "class": "rust-crate",
         "doc": f"sbom-cargo-{UNCOMPILABLE}-crate",
         "artifact": f"{UNCOMPILABLE}-crate",
         "params": {"cargoPackage": UNCOMPILABLE},
-    }
-    assert entry in run.plan
+    } in run.plan
     assert len(MEMBERS) == len(run.plan)
 
 
@@ -461,8 +459,7 @@ def test_a_verified_run_that_wrote_nothing_is_refused(
         run.stderr
         == "::error::package-crates: cargo package wrote no crate to verify\n"
     )
-    cargo: list[str] = [f"package --workspace --locked{flags}"]
-    assert cargo == run.cargo
+    assert [f"package --workspace --locked{flags}"] == run.cargo
     assert not run.outputs
 
 
@@ -490,8 +487,7 @@ def test_one_verified_run_and_every_crate_hashed(
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.cargo == ONE_RUN
-    packaged: list[str] = sorted(f"{m}-{VERSION}.crate" for m in compiles)
-    assert packaged == run.packaged
+    assert sorted(f"{m}-{VERSION}.crate" for m in compiles) == run.packaged
     assert (
         "".join(f"{digest(m)}  {m}-{VERSION}.crate\n" for m in sorted(compiles))
         == run.manifest()
@@ -523,24 +519,20 @@ def test_a_publish_false_member_leaves_every_subject_list(
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.cargo == ONE_RUN
-    said: list[str] = [
+    assert [
         (
             f"edtf-internal-{VERSION}.crate is not published to crates.io"
             " (publish key); not a release subject"
         )
-    ]
-    assert said == subject_lines(run.stdout)
+    ] == subject_lines(run.stdout)
     ships = ("edtf-cli", "edtf-core")
-    packaged: list[str] = [f"{m}-{VERSION}.crate" for m in ships]
-    assert packaged == run.packaged
+    assert [f"{m}-{VERSION}.crate" for m in ships] == run.packaged
     assert (
         "".join(f"{digest(m)}  {m}-{VERSION}.crate\n" for m in ships) == run.manifest()
     )
-    planned: list[object] = [
+    assert list(ships) == [
         decoded.as_object(x["params"], "params")["cargoPackage"] for x in run.plan
     ]
-    shipped: list[object] = list(ships)
-    assert shipped == planned
 
 
 def test_another_registry_only_is_not_a_subject(
@@ -553,15 +545,13 @@ def test_another_registry_only_is_not_a_subject(
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    packaged: list[str] = [f"edtf-core-{VERSION}.crate"]
-    assert packaged == run.packaged
-    said: list[str] = [
+    assert [f"edtf-core-{VERSION}.crate"] == run.packaged
+    assert [
         (
             f"edtf-mirror-{VERSION}.crate is not published to crates.io"
             " (publish key); not a release subject"
         )
-    ]
-    assert said == subject_lines(run.stdout)
+    ] == subject_lines(run.stdout)
 
 
 def test_an_excluded_publish_false_member_is_removed_too(
@@ -572,11 +562,10 @@ def test_an_excluded_publish_false_member_is_removed_too(
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    packaged: list[str] = [
+    assert [
         f"edtf-cli-{VERSION}.crate",
         f"edtf-core-{VERSION}.crate",
-    ]
-    assert packaged == run.packaged
+    ] == run.packaged
     assert UNCOMPILABLE not in run.manifest()
 
 

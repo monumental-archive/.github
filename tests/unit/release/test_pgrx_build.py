@@ -58,16 +58,6 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
 pytestmark = pytest.mark.usefixtures("_outside_mise")
 
 
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings, in order.
-
-    """
-    return list(items)
-
-
 def run(
     argv: list[str],
     env: dict[str, str],
@@ -219,9 +209,7 @@ def test_no_script_for_the_version_is_not_an_error(floor_block: FloorBlock) -> N
         script.unlink()
     result = floor_block.floor()
     assert result.returncode == 0, result.stderr
-    none: list[Path] = []
-    left: list[Path] = list(floor_block.extdir.glob("*.sql"))
-    assert none == left
+    assert list(floor_block.extdir.glob("*.sql")) == []
 
 
 # --------------------------------------------------------------------
@@ -884,17 +872,14 @@ def test_smoke_without_a_script_creates_the_extension_only(
     """Package in, CREATE EXTENSION as postgres, nothing else."""
     result = container_scripts.script("smoke.sh")
     assert result.returncode == 0, result.stderr
-    assert (
-        strings(
-            ("cp -a /pkgroot/usr/lib/postgresql/18/lib/. /usr/lib/postgresql/18/lib/"),
-            (
-                "cp -a /pkgroot/usr/share/postgresql/18/extension/."
-                " /usr/share/postgresql/18/extension/"
-            ),
-            "su postgres -s /bin/bash /pgrx/smoke-cluster.sh",
-        )
-        == container_scripts.logged()
-    )
+    assert container_scripts.logged() == [
+        "cp -a /pkgroot/usr/lib/postgresql/18/lib/. /usr/lib/postgresql/18/lib/",
+        (
+            "cp -a /pkgroot/usr/share/postgresql/18/extension/."
+            " /usr/share/postgresql/18/extension/"
+        ),
+        "su postgres -s /bin/bash /pgrx/smoke-cluster.sh",
+    ]
 
 
 def test_smoke_refuses_a_script_that_is_not_executable(
@@ -927,17 +912,14 @@ def test_upgrade_creates_at_prev_then_updates_over_the_new_package(
     assert result.returncode == 0, result.stderr
     lib = "/usr/lib/postgresql/18/lib"
     ext = "/usr/share/postgresql/18/extension"
-    assert (
-        strings(
-            f"cp -a /prev{lib}/. {lib}/",
-            f"cp -a /prev{ext}/. {ext}/",
-            "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh create",
-            f"cp -a /new{lib}/. {lib}/",
-            f"cp -a /new{ext}/. {ext}/",
-            "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh update",
-        )
-        == container_scripts.logged()
-    )
+    assert [
+        f"cp -a /prev{lib}/. {lib}/",
+        f"cp -a /prev{ext}/. {ext}/",
+        "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh create",
+        f"cp -a /new{lib}/. {lib}/",
+        f"cp -a /new{ext}/. {ext}/",
+        "su postgres -s /bin/bash /pgrx/upgrade-cluster.sh update",
+    ] == container_scripts.logged()
 
 
 def test_update_reads_the_new_version_back(container_scripts: ContainerScripts) -> None:
@@ -945,16 +927,10 @@ def test_update_reads_the_new_version_back(container_scripts: ContainerScripts) 
     result = container_scripts.script("upgrade-cluster.sh", "update")
     assert result.returncode == 0, result.stderr
     assert result.stdout == "upgraded 1.1.0 -> 1.2.0\n"
-    assert (
-        strings(
-            "psql -c ALTER EXTENSION demo_ext UPDATE TO '1.2.0';",
-            (
-                "psql -tA -c SELECT extversion FROM pg_extension"
-                " WHERE extname = 'demo_ext';"
-            ),
-        )
-        == container_scripts.logged()
-    )
+    assert container_scripts.logged() == [
+        "psql -c ALTER EXTENSION demo_ext UPDATE TO '1.2.0';",
+        "psql -tA -c SELECT extversion FROM pg_extension WHERE extname = 'demo_ext';",
+    ]
 
 
 def test_update_refuses_any_other_version(container_scripts: ContainerScripts) -> None:

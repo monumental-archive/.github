@@ -552,8 +552,7 @@ def test_planted_breaches_are_named() -> None:
         ),
     ]
     for _label, (old, new), message in rows:
-        want: list[str] = [message]
-        assert want == leg_cache_findings(plant(old, new))
+        assert [message] == leg_cache_findings(plant(old, new))
 
 
 # THE CARGO CACHES NAME THEIR COMPILER (#1864). `target` is what the
@@ -709,14 +708,12 @@ def test_every_workflow_conforms(path: Path) -> None:
 
 def test_the_gate_and_pgrx_hold_the_cargo_caches() -> None:
     """The surface today: one restore in each of two jobs."""
-    held: set[str] = {
+    assert {"gate", "pgrx"} == {
         job_id
         for job_id, job in workflow_yaml.jobs(parsed(real())).items()
         for s in workflow_yaml.steps(job)
         if holds_cargo(s)
     }
-    want: set[str] = {"gate", "pgrx"}
-    assert want == held
 
 
 def test_compiler_planted_breaches_are_named() -> None:
@@ -782,8 +779,7 @@ def test_compiler_planted_breaches_are_named() -> None:
         ),
     ]
     for _label, (old, new), message in rows:
-        want: list[str] = [message]
-        assert want == compiler_findings(plant(old, new))
+        assert [message] == compiler_findings(plant(old, new))
 
 
 def test_a_digest_read_before_the_install_is_named() -> None:
@@ -799,8 +795,9 @@ def test_a_digest_read_before_the_install_is_named() -> None:
     install = "      - name: Install mise and the leg's tools\n"
     text = plant(step, "")
     text = text.replace(install, step + install, 1)
-    want: list[str] = ["ci.yml: pgrx: the rustc digest is read before the install"]
-    assert want == compiler_findings(text)
+    assert compiler_findings(text) == [
+        "ci.yml: pgrx: the rustc digest is read before the install"
+    ]
 
 
 def install_key_findings(text: str) -> list[str]:
@@ -861,14 +858,13 @@ def test_a_list_the_key_does_not_carry_is_named() -> None:
         f"          install_args: {listed} {pins}",
         f"          install_args: {listed} typos {pins}",
     )
-    want: list[str] = [
+    assert [
         (
             f"pgrx: the cache key digests '{listed} {pins}'"
             " and the job installs"
             f" '{listed} typos {pins}'"
         )
-    ]
-    assert want == install_key_findings(text)
+    ] == install_key_findings(text)
 
 
 # THE SHARD TIMES (#2664), on a standing of their own.

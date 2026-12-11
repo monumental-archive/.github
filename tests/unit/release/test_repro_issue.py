@@ -113,8 +113,7 @@ class FileAnIssue:
         out, err = said
         assert status == 0, out + err
         args = args_file.read_text().split("\0")[:-1]
-        create: list[str] = ["issue", "create", "--repo", "monumental-archive/lab"]
-        assert args[:4] == create
+        assert args[:4] == ["issue", "create", "--repo", "monumental-archive/lab"]
         assert args[4] == "--title"
         assert args[6] == "--body"
         # `gh issue create --repo <repo> --title <title> --body <body>`.

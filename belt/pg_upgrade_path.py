@@ -66,8 +66,9 @@ TASK = "lint:pg-upgrade-path"
 # The derived record, at the repository root beside `.coverage-floor`
 # and for the same reason (#652, #825). The name is also written by
 # `belt generate-pgrx-upgrade`; the end-to-end row in
-# tests/release/test_generate_pgrx_upgrade.py derives a tree and lints
-# it, so a rename on one side reds rather than silently reading nothing.
+# tests/unit/release/test_generate_pgrx_upgrade.py derives a tree and
+# lints it, so a rename on one side reds rather than silently reading
+# nothing.
 RECORD = ".pgrx-installable"
 
 

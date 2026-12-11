@@ -36,16 +36,6 @@ cat > /dev/null || true
 """
 
 
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings, in order.
-
-    """
-    return list(items)
-
-
 class Script:
     """A scratch directory, stub tools, and the script run in it."""
 
@@ -272,13 +262,16 @@ def test_the_build_mounts_the_canon_and_the_writer(
     done = build(containers, env)
     assert done.returncode == 0, done.stderr
     (argv,) = containers.calls()
-    assert argv[:3] == strings("docker", "run", "--rm")
+    assert argv[:3] == ["docker", "run", "--rm"]
     mounts(argv)
     assert f"{AUDITABLE}:/usr/local/bin/cargo-auditable:ro" in argv
     assert "VERSION=1.2.3" in argv
-    assert argv[-4:] == strings(
-        "postgres:17@sha256:planted", "bash", "/pgrx/build-root.sh", "/pgrx/build.sh"
-    )
+    assert argv[-4:] == [
+        "postgres:17@sha256:planted",
+        "bash",
+        "/pgrx/build-root.sh",
+        "/pgrx/build.sh",
+    ]
 
 
 def test_no_installed_cargo_auditable_runs_no_container(
@@ -289,8 +282,7 @@ def test_no_installed_cargo_auditable_runs_no_container(
     done = build(containers, env)
     assert (done.returncode, done.stdout) == (1, "")
     assert done.stderr == "mise ERROR cargo-auditable is not a mise bin\n"
-    none: list[list[str]] = []
-    assert containers.calls() == none
+    assert containers.calls() == []
 
 
 def test_the_upgrade_runs_and_says_so(containers: Containers) -> None:
@@ -301,7 +293,7 @@ def test_the_upgrade_runs_and_says_so(containers: Containers) -> None:
     mounts(argv)
     assert "NAME=edtf_pg" in argv
     assert "PREV=1.0.0" in argv
-    assert argv[-3:] == strings("postgres:16@sha256:smoke", "bash", "/pgrx/upgrade.sh")
+    assert argv[-3:] == ["postgres:16@sha256:smoke", "bash", "/pgrx/upgrade.sh"]
     assert done.stdout == "::notice::pg16/amd64: 1.0.0 -> 1.1.0 upgrade executed\n"
 
 
@@ -309,5 +301,4 @@ def test_no_previous_release_skips_clean(containers: Containers) -> None:
     """No version fetched: no container, nothing printed, exit 0."""
     done = containers.upgrade("")
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
-    none: list[list[str]] = []
-    assert containers.calls() == none
+    assert containers.calls() == []

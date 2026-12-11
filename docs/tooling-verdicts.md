@@ -1014,7 +1014,7 @@ workflow and action files by hand, line by line from indentation, and
 each hand reader was a guess at the grammar patched shape by shape
 (#1352, #1396, #1431, #1837). Measured 2026-11-20 at `cfcffe29` against
 a real parser over the canon's 49 workflows, 181 jobs and 562 steps:
-`tests/release/test_job_installs.py`'s `steps()` missed no real step, and
+`tests/repo/release/test_job_installs.py`'s `steps()` missed no real step, and
 returned 184 things that were not steps, in 50 jobs (every entry of a
 `needs:` list sits at a step's indent), and 13 single-quoted `run:`
 values with their quotes on. #1837 was a 40-line step body no law read,
@@ -4356,8 +4356,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   adopted — and the line it draws is:
   - **In the gate, deterministically:** every pure decision. The
     predecessor search over a recorded forge listing
-    (`tests/release/test_generate_pgrx_upgrade.py`, including the three tag
-    histories an import can arrive with); the derive-notes input
+    (`tests/unit/release/test_generate_pgrx_upgrade.py`, including the
+    three tag histories an import can arrive with); the derive-notes input
     contract and `belt prepare-release`'s own tree refusals
     (`test_prepare_release.py`); the upgrade-script generator's whole
     statement-classification table and its psql-guard arithmetic

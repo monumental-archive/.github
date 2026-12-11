@@ -82,7 +82,7 @@ def test_the_release_job_inputs_do_not_reach_a_fixture(
             monkeypatch.setenv(name, value)
         environ = hermetic_env(Path(d), env=env)
     leaked = sorted(set(planted) & set(environ))
-    assert list[str]() == leaked
+    assert leaked == []
 
 
 def test_a_row_still_states_its_own_input(
@@ -218,8 +218,7 @@ def test_a_binaries_release_hands_stele_the_binaries(
     """The binaries directory goes in; the list comes out unchanged."""
     result, argv, root = inventory_step_wiring.run(binaries=True, plans=0, variants="")
     assert result.returncode == 0, result.stdout + result.stderr
-    want: list[str] = ["derive", "inventories"]
-    assert want == argv[:2]
+    assert argv[:2] == ["derive", "inventories"]
     assert str(root / ".bins") == argv[argv.index("--binaries-dir") + 1]
     assert "--variants" not in argv
     assert argv[argv.index("--machinery-version") + 1] == "1.69.1"
@@ -235,8 +234,7 @@ def test_plans_follow_every_flag(inventory_step_wiring: InventoryStepWiring) -> 
         binaries=False, plans=2, variants="16,17"
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    want: list[str] = ["plans/sbom-plan-0/plan.json", "plans/sbom-plan-1/plan.json"]
-    assert want == argv[-2:]
+    assert argv[-2:] == ["plans/sbom-plan-0/plan.json", "plans/sbom-plan-1/plan.json"]
     assert argv[argv.index("--variants") + 1] == "16,17"
     assert "--binaries-dir" not in argv
     assert all(a.startswith("plans/") for a in argv[-2:])

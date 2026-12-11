@@ -225,16 +225,6 @@ CARGO_SUB = re.compile(r"(?<![\w./-])cargo\s+([a-z][\w-]*)")
 PRE_INSTALL = {"caller_pins.py"}
 
 
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings, in order.
-
-    """
-    return list(items)
-
-
 def belt() -> dict[str, object]:
     """Read the belt's config.
 
@@ -958,15 +948,14 @@ def test_every_uncached_install_in_scope_is_held() -> None:
         for job_id, job in documents(path).items()
         if any(uncached(s) for s in mise_steps(job)) and not tool_cache_restored(job)
     )
-    scoped: list[tuple[str, str]] = sorted(IN_SCOPE)
-    assert scoped == found
+    assert sorted(IN_SCOPE) == found
 
 
 def test_every_job_names_its_list() -> None:
     """No job installs the whole config, and none can be empty."""
     for workflow, job_id in IN_SCOPE:
         job = load(workflow)[job_id]
-        assert strings() == whole_config(workflow, job_id, job)
+        assert whole_config(workflow, job_id, job) == []
         if (workflow, job_id) not in WHOLE_CONFIG:
             keys, needed, _ = installs(job)
             assert keys or needed, "an empty list installs all"
@@ -985,10 +974,12 @@ def test_a_second_whole_config_job_is_named() -> None:
     job = load("attach-release.yml")["attach"]
     (step,) = mise_steps(job)
     decoded.as_object(step["with"], "with").pop("install_args")
-    assert strings(
-        "attach-release.yml attach: installs the whole mise config;"
-        " name its tools in install_args (#1333)"
-    ) == whole_config("attach-release.yml", "attach", job)
+    assert whole_config("attach-release.yml", "attach", job) == [
+        (
+            "attach-release.yml attach: installs the whole mise config;"
+            " name its tools in install_args (#1333)"
+        )
+    ]
 
 
 def test_every_gate_install_is_held() -> None:
@@ -996,8 +987,7 @@ def test_every_gate_install_is_held() -> None:
     found = sorted(
         ("ci.yml", job_id) for job_id, job in load("ci.yml").items() if mise_steps(job)
     )
-    gated: list[tuple[str, str]] = sorted([*GATE_LISTS, *GATE_WHOLE])
-    assert gated == found
+    assert sorted([*GATE_LISTS, *GATE_WHOLE]) == found
 
 
 def test_the_gate_lists_are_lists() -> None:
@@ -1018,8 +1008,7 @@ def test_every_belt_key_is_a_belt_key() -> None:
     listed = [j for j in IN_SCOPE if j not in WHOLE_CONFIG]
     for workflow, job_id in [*listed, *GATE_LISTS]:
         keys, _, _ = installs(load(workflow)[job_id])
-        unknown: list[str] = [k for k in keys if k not in known]
-        assert strings() == unknown
+        assert [k for k in keys if k not in known] == []
 
 
 # Each job installs what it calls.
@@ -1030,7 +1019,7 @@ def test_every_job_installs_what_it_calls(
     workflow: str, job_id: str, env: support.Env
 ) -> None:
     """The real jobs against their real steps and scripts."""
-    assert strings() == uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
+    assert uninstalled(workflow, job_id, load(workflow)[job_id], env=env) == []
 
 
 def test_the_tag_job_installs_two_belt_tools() -> None:
@@ -1045,9 +1034,9 @@ def test_the_tag_job_installs_two_belt_tools() -> None:
 def test_a_dropped_install_is_named(env: support.Env) -> None:
     """Planted: the tag job without gitsign, which signs the tag."""
     job = planted_job("release.yml", "tag", " aqua:sigstore/gitsign")
-    assert strings(
+    assert uninstalled("release.yml", "tag", job, env=env) == [
         "release.yml tag: calls aqua:sigstore/gitsign and does not install it"
-    ) == uninstalled("release.yml", "tag", job, env=env)
+    ]
 
 
 def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
@@ -1055,9 +1044,9 @@ def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
     job = planted_job(
         "build-rust-binary.yml", "build", "rust cargo-auditable >>", "rust >>"
     )
-    assert strings(
+    assert uninstalled("build-rust-binary.yml", "build", job, env=env) == [
         "build-rust-binary.yml build: calls cargo-auditable and does not install it"
-    ) == uninstalled("build-rust-binary.yml", "build", job, env=env)
+    ]
 
 
 def test_a_new_call_is_named(env: support.Env) -> None:
@@ -1066,9 +1055,9 @@ def test_a_new_call_is_named(env: support.Env) -> None:
         load("attach-release.yml")["attach"],
         {"name": "Planted", "run": "cosign verify-blob dist/checksums.txt"},
     )
-    assert strings(
+    assert uninstalled("attach-release.yml", "attach", job, env=env) == [
         "attach-release.yml attach: calls aqua:sigstore/cosign and does not install it"
-    ) == uninstalled("attach-release.yml", "attach", job, env=env)
+    ]
 
 
 def test_a_new_indirect_call_is_named(env: support.Env) -> None:
@@ -1077,10 +1066,12 @@ def test_a_new_indirect_call_is_named(env: support.Env) -> None:
         load("attach-release.yml")["attach"],
         {"name": "Planted", "run": "stele derive vex --out dist/x.json"},
     )
-    assert strings(
-        "attach-release.yml attach: calls aqua:google/osv-scanner and does"
-        " not install it"
-    ) == uninstalled("attach-release.yml", "attach", job, env=env)
+    assert uninstalled("attach-release.yml", "attach", job, env=env) == [
+        (
+            "attach-release.yml attach: calls aqua:google/osv-scanner and does"
+            " not install it"
+        )
+    ]
 
 
 def test_a_tool_named_only_in_caller_pins_env_is_not_a_call(
@@ -1097,7 +1088,7 @@ def test_a_tool_named_only_in_caller_pins_env_is_not_a_call(
             ),
         },
     )
-    assert strings() == uninstalled("attach-release.yml", "attach", job, env=env)
+    assert uninstalled("attach-release.yml", "attach", job, env=env) == []
 
 
 def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
@@ -1106,7 +1097,7 @@ def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
         load("attach-release.yml")["attach"],
         {"name": "Planted", "run": "# cosign could verify this one day\ntrue\n"},
     )
-    assert strings() == uninstalled("attach-release.yml", "attach", job, env=env)
+    assert uninstalled("attach-release.yml", "attach", job, env=env) == []
 
 
 # The gate's pgrx legs install what they call (#1408).
@@ -1115,23 +1106,25 @@ def test_every_gate_list_installs_what_it_calls(
     workflow: str, job_id: str, env: support.Env
 ) -> None:
     """The real jobs against belt/pgrx_test.py and belt/pgrx_env.py."""
-    assert strings() == uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
+    assert uninstalled(workflow, job_id, load(workflow)[job_id], env=env) == []
 
 
 @pytest.mark.parametrize(("workflow", "job_id"), GATE_LISTS)
 def test_no_gate_list_is_undone_by_mise_run(workflow: str, job_id: str) -> None:
     """Each listed job that runs a task keeps `mise run` to the list."""
-    assert strings() == auto_installs(workflow, job_id, load(workflow)[job_id])
+    assert auto_installs(workflow, job_id, load(workflow)[job_id]) == []
 
 
 def test_a_leg_that_lets_mise_run_install_is_named() -> None:
     """Planted: the setting gone, `mise run test:pgrx` installs it all."""
     job = load("ci.yml")["pgrx"]
     decoded.as_object(job["env"], "env").pop("MISE_TASK_RUN_AUTO_INSTALL")
-    assert strings(
-        "ci.yml pgrx: runs `mise run`, which installs every tool the"
-        ' config pins unless MISE_TASK_RUN_AUTO_INSTALL is "false"'
-    ) == auto_installs("ci.yml", "pgrx", job)
+    assert auto_installs("ci.yml", "pgrx", job) == [
+        (
+            "ci.yml pgrx: runs `mise run`, which installs every tool the"
+            ' config pins unless MISE_TASK_RUN_AUTO_INSTALL is "false"'
+        )
+    ]
 
 
 def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
@@ -1151,11 +1144,15 @@ def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
     planted = "# Named, never run: coverage:check.\nplanted() { :; }\n"
     root = canon(tmp_path, stubs={"mise/planted-comment.sh": planted})
     monkeypatch.setattr(f"{__name__}.CANON", root)
-    job: Job = {
-        "steps": [{"name": "Planted", "run": '. "${ORG_BELT_DIR}/planted-comment.sh"'}]
-    }
-    nothing: tuple[set[str], set[str]] = (set(), set())
-    assert nothing == calls(job, carries=True, env=env)
+    assert (set(), set()) == calls(
+        {
+            "steps": [
+                {"name": "Planted", "run": '. "${ORG_BELT_DIR}/planted-comment.sh"'}
+            ]
+        },
+        carries=True,
+        env=env,
+    )
 
 
 def test_a_leg_installs_rust_cargo_pgrx_and_its_postgres() -> None:
@@ -1170,9 +1167,9 @@ def test_a_leg_installs_rust_cargo_pgrx_and_its_postgres() -> None:
 def test_a_leg_that_drops_cargo_pgrx_is_named(env: support.Env) -> None:
     """Planted: cargo-pgrx gone from the leg, which runs `cargo pgrx`."""
     job = planted_job("ci.yml", "pgrx", "rust cargo-pgrx >>", "rust >>")
-    assert strings(
+    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
         "ci.yml pgrx: calls cargo-pgrx and does not install it"
-    ) == uninstalled("ci.yml", "pgrx", job, env=env)
+    ]
 
 
 def test_a_leg_that_drops_its_postgres_is_named(env: support.Env) -> None:
@@ -1182,9 +1179,9 @@ def test_a_leg_that_drops_its_postgres_is_named(env: support.Env) -> None:
         "pgrx",
         '            --major "postgresql-binaries=${ORG_PGRX_MAJOR}" \\\n',
     )
-    assert strings(
+    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
         "ci.yml pgrx: calls postgresql-binaries and does not install it"
-    ) == uninstalled("ci.yml", "pgrx", job, env=env)
+    ]
 
 
 def test_a_new_call_in_a_leg_is_named(env: support.Env) -> None:
@@ -1193,9 +1190,9 @@ def test_a_new_call_in_a_leg_is_named(env: support.Env) -> None:
         load("ci.yml")["pgrx"],
         {"name": "Planted", "run": "cargo fuzz build --sanitizer none"},
     )
-    assert strings(
+    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
         "ci.yml pgrx: calls cargo-fuzz and does not install it"
-    ) == uninstalled("ci.yml", "pgrx", job, env=env)
+    ]
 
 
 def test_a_new_belt_call_in_a_leg_is_named(env: support.Env) -> None:
@@ -1203,9 +1200,9 @@ def test_a_new_belt_call_in_a_leg_is_named(env: support.Env) -> None:
     job = appended(
         load("ci.yml")["pgrx"], {"name": "Planted", "run": "typos --format brief"}
     )
-    assert strings("ci.yml pgrx: calls typos and does not install it") == uninstalled(
-        "ci.yml", "pgrx", job, env=env
-    )
+    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
+        "ci.yml pgrx: calls typos and does not install it"
+    ]
 
 
 def measures(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[str]:
@@ -1331,7 +1328,7 @@ def test_the_figures_step_follows_the_gate() -> None:
 def test_the_upload_installs_and_runs_nothing(env: support.Env) -> None:
     """The real job: download, list, hand to Codecov."""
     for workflow, job_id in GATE_NONE:
-        assert strings() == measures(workflow, job_id, load(workflow)[job_id], env=env)
+        assert measures(workflow, job_id, load(workflow)[job_id], env=env) == []
 
 
 def test_the_upload_that_hung_on_main_is_named(env: support.Env) -> None:
@@ -1350,13 +1347,10 @@ def test_the_upload_that_hung_on_main_is_named(env: support.Env) -> None:
         {"name": "Generate the report", "run": "report=$(mise run coverage:check)"},
     )
     found = measures("ci.yml", "coverage-upload", job, env=env)
-    assert (
-        strings(
-            "ci.yml coverage-upload: installs tools with jdx/mise-action",
-            "ci.yml coverage-upload: runs a mise task",
-        )
-        == found[:2]
-    )
+    assert found[:2] == [
+        "ci.yml coverage-upload: installs tools with jdx/mise-action",
+        "ci.yml coverage-upload: runs a mise task",
+    ]
     # Followed into coverage:check and the measurement it runs.
     for tool in ("aqua:taiki-e/cargo-llvm-cov", "aqua:astral-sh/uv", "go"):
         assert f"ci.yml coverage-upload: calls {tool}" in found
@@ -1371,16 +1365,15 @@ def test_a_measuring_call_in_the_upload_is_named(env: support.Env) -> None:
             "run": "cargo llvm-cov --workspace --lcov --output-path lcov.info",
         },
     )
-    assert strings(
+    assert measures("ci.yml", "coverage-upload", job, env=env) == [
         "ci.yml coverage-upload: calls aqua:taiki-e/cargo-llvm-cov",
         "ci.yml coverage-upload: calls rust",
-    ) == measures("ci.yml", "coverage-upload", job, env=env)
+    ]
 
 
 def test_no_gate_job_is_both_listed_and_measureless() -> None:
     """A job is a list, the whole config, or nothing: one of them."""
-    none: set[tuple[str, str]] = set()
-    assert none == set(GATE_NONE) & {*GATE_LISTS, *GATE_WHOLE}
+    assert set() == set(GATE_NONE) & {*GATE_LISTS, *GATE_WHOLE}
 
 
 # The variable a named-list job sets "false" in its own env (#1412).
@@ -1419,7 +1412,7 @@ def test_every_named_list_job_turns_task_auto_install_off(
 ) -> None:
     """Every job in scope that installs a list, the exempt one aside."""
     job = load(workflow)[job_id]
-    assert strings() == task_auto_install(workflow, job_id, job)
+    assert task_auto_install(workflow, job_id, job) == []
 
 
 # The jobs that run the release's dependency triage: after the tag, and
@@ -1432,11 +1425,13 @@ def test_a_job_without_the_setting_is_named(workflow: str, job_id: str) -> None:
     """Planted: a job that runs audit:deny loses the line."""
     job = load(workflow)[job_id]
     decoded.as_object(job["env"], "env").pop(NO_TASK_INSTALL)
-    assert strings(
-        f"{workflow} {job_id}: installs a named list but leaves mise's task"
-        ' auto-install on; set MISE_TASK_RUN_AUTO_INSTALL: "false" in'
-        " the job's env (#1412)"
-    ) == task_auto_install(workflow, job_id, job)
+    assert [
+        (
+            f"{workflow} {job_id}: installs a named list but leaves mise's task"
+            ' auto-install on; set MISE_TASK_RUN_AUTO_INSTALL: "false" in'
+            " the job's env (#1412)"
+        )
+    ] == task_auto_install(workflow, job_id, job)
 
 
 @pytest.mark.parametrize(("workflow", "job_id"), TRIAGES)
@@ -1445,10 +1440,12 @@ def test_a_tool_only_a_task_calls_must_be_listed(
 ) -> None:
     """Planted: cargo-deny is reached only through `mise run audit:deny`."""
     job = planted_job(workflow, job_id, " aqua:EmbarkStudios/cargo-deny")
-    assert strings(
-        f"{workflow} {job_id}: calls aqua:EmbarkStudios/cargo-deny and does not"
-        " install it"
-    ) == uninstalled(workflow, job_id, job, env=env)
+    assert [
+        (
+            f"{workflow} {job_id}: calls aqua:EmbarkStudios/cargo-deny and does not"
+            " install it"
+        )
+    ] == uninstalled(workflow, job_id, job, env=env)
 
 
 # A Python helper is read through its syntax tree alone (#1903).
@@ -1467,8 +1464,8 @@ def test_a_tool_in_a_string_is_not_a_call(
         'print("a ruff check must name it")\n'
         'subprocess.run(["git", "status"], check=True)\n'
     )
-    assert strings() == planted_uninstalled(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch
+    assert (
+        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
     )
 
 
@@ -1482,8 +1479,8 @@ def test_a_function_or_variable_name_is_not_a_call(
         "coverage = 1\n"
         'subprocess.run(["git", "status"], check=True)\n'
     )
-    assert strings() == planted_uninstalled(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch
+    assert (
+        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
     )
 
 
@@ -1516,8 +1513,8 @@ def test_a_script_handed_to_script_is_followed(
     )
     for helper, red in (
         (located, PLANTED_RED),
-        ('import sys\nNEXT = "planted-next.sh"\n', strings()),
-        ('"""Runs planted-next.sh, once."""\n', strings()),
+        ('import sys\nNEXT = "planted-next.sh"\n', []),
+        ('"""Runs planted-next.sh, once."""\n', []),
     ):
         assert red == planted_uninstalled(
             helper,
@@ -1535,7 +1532,7 @@ def test_a_task_in_an_argv_is_followed(
     git = 'subprocess.run(["git", "status"], check=True)\n'
     for helper, red in (
         ('subprocess.run(["mise", "run", "audit:deny"], check=True)\n', DENY_RED),
-        (f'print("run mise run audit:deny by hand")\n{git}', strings()),
+        (f'print("run mise run audit:deny by hand")\n{git}', []),
     ):
         assert red == planted_uninstalled(
             f"import subprocess\n{helper}",
@@ -1626,9 +1623,7 @@ def test_a_local_assignment_message_is_not_a_call(
 ) -> None:
     """`local x="${V:?…}"`, the shape of a sourced library's guard."""
     helper = 'f() {\n  local x="${V:?run: lefthook run post-checkout}"\n}\n'
-    assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch
-    )
+    assert planted_shell(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
 
 
 def test_a_colon_command_message_is_not_a_call(
@@ -1636,9 +1631,7 @@ def test_a_colon_command_message_is_not_a_call(
 ) -> None:
     """`: "${V:?…}"`, a stated-variable guard's shape."""
     helper = ': "${V:?run: lefthook run post-checkout}"\n'
-    assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch
-    )
+    assert planted_shell(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
 
 
 @pytest.mark.parametrize("op", [":?", "?"])
@@ -1647,9 +1640,7 @@ def test_a_sourced_path_message_is_not_a_call(
 ) -> None:
     """`. "${V:?…}/f.sh"`, a sourced helper's shape; `?` alone too."""
     helper = f'. "${{V{op}run: lefthook run post-checkout}}/f.sh"\n'
-    assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch
-    )
+    assert planted_shell(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
 
 
 @pytest.mark.parametrize("sub", ["$(lefthook version)", "`lefthook version`"])
@@ -1704,9 +1695,7 @@ def test_a_remedy_line_names_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A quoted literal assigned or printed is prose."""
-    assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch
-    )
+    assert planted_shell(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
 
 
 def test_the_jq_calls_on_assignment_lines_are_read(env: support.Env) -> None:
@@ -1841,8 +1830,8 @@ def test_a_name_in_a_message_is_not_a_call(
         'print("ruff: not run here")\n'
         'subprocess.run(["git", "status"], check=True)\n'
     )
-    assert strings() == planted_uninstalled(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch
+    assert (
+        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
     )
 
 
@@ -1884,7 +1873,7 @@ def test_no_other_reader_in_release_or_the_workflows() -> None:
         *sorted((root / ".github" / "workflows").glob("*.yml")),
     ]
     found = [ln for p in paths for ln in readers(p, p.read_text(), root)]
-    assert strings() == found
+    assert found == []
 
 
 def test_a_planted_reader_is_named() -> None:
@@ -1894,11 +1883,13 @@ def test_a_planted_reader_is_named() -> None:
         '          tools = t.get("tools", {})\n'
         '          pgrx = tools.get("cargo:cargo-pgrx", "")\n'
     )
-    assert strings(
-        ".github/workflows/build-pgrx-extension.yml: reads a caller's"
-        " mise config itself; read it through belt/release/caller_pins.py"
-        " (#1333)"
-    ) == readers(path, text)
+    assert readers(path, text) == [
+        (
+            ".github/workflows/build-pgrx-extension.yml: reads a caller's"
+            " mise config itself; read it through belt/release/caller_pins.py"
+            " (#1333)"
+        )
+    ]
 
 
 def test_the_pgrx_build_calls_the_reader() -> None:
@@ -2088,8 +2079,9 @@ PLANTED_JOB = """jobs:
 # Every helper a workflow or action starts runs under ORG_PYTHON (#1543).
 def test_every_helper_start_names_org_python(env: support.Env) -> None:
     """The tree: no step starts a tracked helper any other way."""
-    assert strings() == interpreter_findings(
-        workflow_and_action_texts(), tracked_helpers(), env=env
+    assert (
+        interpreter_findings(workflow_and_action_texts(), tracked_helpers(), env=env)
+        == []
     )
 
 
@@ -2110,13 +2102,15 @@ def test_the_runners_python3_is_named(env: support.Env) -> None:
         '          python3 -I "${ORG_CANON_DIR:?}" registry push'
         ' --image "${IMAGE}"\n'
     )
-    assert strings(
-        ".github/workflows/x.yml build: step 'Push the image' starts"
-        " belt registry with the runner's python3; run it as"
-        ' "${ORG_PYTHON}" belt registry (#1543)'
-    ) == interpreter_findings(
+    assert interpreter_findings(
         {".github/workflows/x.yml": text}, {"registry.py"}, env=env
-    )
+    ) == [
+        (
+            ".github/workflows/x.yml build: step 'Push the image' starts"
+            " belt registry with the runner's python3; run it as"
+            ' "${ORG_PYTHON}" belt registry (#1543)'
+        )
+    ]
 
 
 def test_a_start_by_first_line_is_named(env: support.Env) -> None:
@@ -2129,7 +2123,11 @@ def test_a_start_by_first_line_is_named(env: support.Env) -> None:
         "          prev=$(.org-canon/belt/release/pgrx/previous_release.py fetch \\\n"
         '            --tag "${TAG}")\n'
     )
-    assert strings(
+    assert interpreter_findings(
+        {".github/workflows/x.yml": text},
+        {"attach_publish.py", "previous_release.py"},
+        env=env,
+    ) == [
         (
             ".github/workflows/x.yml build: step 'Attach' starts"
             " belt attach-publish by its own first line; run it as"
@@ -2140,11 +2138,7 @@ def test_a_start_by_first_line_is_named(env: support.Env) -> None:
             " belt previous-release by its own first line; run it as"
             ' "${ORG_PYTHON}" belt previous-release (#1543)'
         ),
-    ) == interpreter_findings(
-        {".github/workflows/x.yml": text},
-        {"attach_publish.py", "previous_release.py"},
-        env=env,
-    )
+    ]
 
 
 def test_a_start_in_an_action_is_named(env: support.Env) -> None:
@@ -2154,13 +2148,15 @@ def test_a_start_in_an_action_is_named(env: support.Env) -> None:
         "    - name: Derive\n      shell: bash\n"
         '      run: python3 "${GITHUB_ACTION_PATH}/derive.py"\n'
     )
-    assert strings(
-        ".github/actions/x/action.yml runs: step 'Derive' starts"
-        " derive.py with the runner's python3; run it as"
-        ' "${ORG_PYTHON}" derive.py (#1543)'
-    ) == interpreter_findings(
+    assert interpreter_findings(
         {".github/actions/x/action.yml": text}, {"derive.py"}, env=env
-    )
+    ) == [
+        (
+            ".github/actions/x/action.yml runs: step 'Derive' starts"
+            " derive.py with the runner's python3; run it as"
+            ' "${ORG_PYTHON}" derive.py (#1543)'
+        )
+    ]
 
 
 def test_org_python_before_the_canon_action_is_named(env: support.Env) -> None:
@@ -2172,11 +2168,15 @@ def test_org_python_before_the_canon_action_is_named(env: support.Env) -> None:
         "      - name: Resolve the canon tree\n"
         "        uses: $/.github/actions/canon\n"
     )
-    assert strings(
-        ".github/workflows/x.yml plan: step 'Plan' uses ORG_PYTHON and no"
-        " step before it runs $/.github/actions/canon, which exports it"
-        " (#1543)"
-    ) == interpreter_findings({".github/workflows/x.yml": text}, {"matrix.py"}, env=env)
+    assert interpreter_findings(
+        {".github/workflows/x.yml": text}, {"matrix.py"}, env=env
+    ) == [
+        (
+            ".github/workflows/x.yml plan: step 'Plan' uses ORG_PYTHON and no"
+            " step before it runs $/.github/actions/canon, which exports it"
+            " (#1543)"
+        )
+    ]
 
 
 def test_an_argument_an_untracked_file_and_inline_code_are_not_starts(
@@ -2193,8 +2193,11 @@ def test_an_argument_an_untracked_file_and_inline_code_are_not_starts(
         " --helper registry.py\n"
         '          # python3 -I "${ORG_CANON_DIR:?}" registry tag\n'
     )
-    assert strings() == interpreter_findings(
-        {".github/workflows/x.yml": text}, {"registry.py", "gate_tools.py"}, env=env
+    assert (
+        interpreter_findings(
+            {".github/workflows/x.yml": text}, {"registry.py", "gate_tools.py"}, env=env
+        )
+        == []
     )
 
 
@@ -2216,13 +2219,15 @@ def test_a_start_under_a_commented_header_is_named(env: support.Env) -> None:
         "      run: | # zizmor: ignore[github-env]\n"
         '        python3 "${GITHUB_ACTION_PATH}/derive.py"\n'
     )
-    assert strings(
-        ".github/actions/x/action.yml runs: step 'Derive' starts"
-        " derive.py with the runner's python3; run it as"
-        ' "${ORG_PYTHON}" derive.py (#1543)'
-    ) == interpreter_findings(
+    assert interpreter_findings(
         {".github/actions/x/action.yml": text}, {"derive.py"}, env=env
-    )
+    ) == [
+        (
+            ".github/actions/x/action.yml runs: step 'Derive' starts"
+            " derive.py with the runner's python3; run it as"
+            ' "${ORG_PYTHON}" derive.py (#1543)'
+        )
+    ]
 
 
 def population_reads_on_job_token(texts: dict[str, str]) -> list[str]:
@@ -2264,7 +2269,7 @@ def test_no_stele_org_step_reads_on_the_job_token() -> None:
         str(p.relative_to(root)): p.read_text()
         for p in sorted((root / ".github" / "workflows").glob("*.yml"))
     }
-    assert strings() == population_reads_on_job_token(texts)
+    assert population_reads_on_job_token(texts) == []
 
 
 def test_the_scan_reaches_the_population_reads() -> None:
@@ -2312,9 +2317,11 @@ def test_the_job_token_is_named_at_every_level() -> None:
         "        run: |\n          # stele level --org x\n"
         "          gh release list --org-less\n",
     }
-    assert strings(
-        "a.yml: a / Read", "b.yml: b / Read", "c.yml: c / Read"
-    ) == population_reads_on_job_token(texts)
+    assert population_reads_on_job_token(texts) == [
+        "a.yml: a / Read",
+        "b.yml: b / Read",
+        "c.yml: c / Read",
+    ]
 
 
 def mint_step(workflow: str, job_id: str) -> tuple[int, Step]:
@@ -2343,10 +2350,7 @@ VEX_GRANTS = {
 def test_the_vex_attest_mint_names_three_reads() -> None:
     """Contents, metadata and attestations: no review history."""
     _, mint = mint_step("vex-attest.yml", "plan")
-    grants: dict[str, str] = {
-        k: v for k, v in inputs(mint).items() if k.startswith("perm")
-    }
-    assert grants == VEX_GRANTS
+    assert {k: v for k, v in inputs(mint).items() if k.startswith("perm")} == VEX_GRANTS
 
 
 # vex-attest's plan job mints the audit App's read token (#1602).
@@ -2367,9 +2371,9 @@ def test_the_mint_mirrors_the_audit_walks() -> None:
     _, audit = mint_step("slsa.yml", "blast-radius")
     assert field(audit, "uses") == field(mint, "uses")
     keys = ("client-id", "private-key", "owner")
-    audits: dict[str, str | None] = {k: inputs(audit).get(k) for k in keys}
-    mints: dict[str, str | None] = {k: inputs(mint).get(k) for k in keys}
-    assert audits == mints
+    assert {k: inputs(audit).get(k) for k in keys} == {
+        k: inputs(mint).get(k) for k in keys
+    }
 
 
 def test_the_signing_jobs_never_see_the_token() -> None:
@@ -2435,7 +2439,7 @@ def test_every_job_declares_its_secrets_environment() -> None:
         rel: (root / rel).read_text()
         for rel in support.tracked(root, ".github/workflows/*.yml")
     }
-    assert strings() == secrets_outside_environment(texts)
+    assert secrets_outside_environment(texts) == []
 
 
 def test_the_scan_reaches_the_environment_jobs() -> None:
@@ -2473,10 +2477,10 @@ def test_each_form_and_a_wrong_environment_are_read() -> None:
         "d.yml": "jobs:\n  d:\n    environment:\n      name: audit\n" + step + key,
         "e.yml": "jobs:\n  e:\n" + step + "        # secrets.AUDIT_TOKEN\n",
     }
-    assert strings(
+    assert secrets_outside_environment(texts) == [
         "a.yml: a reads AUDIT_TOKEN outside environment audit",
         "b.yml: b reads AUDIT_TOKEN outside environment audit",
-    ) == secrets_outside_environment(texts)
+    ]
 
 
 # The gate keeps coverage:check's reports from outside the tree (#1628).
@@ -2653,14 +2657,13 @@ def planted(old: str, new: str) -> str:
 # The gate is three legs side by side (#1740).
 def test_the_real_gate_conforms() -> None:
     """A matrix of the three, each one-leg step carrying its leg."""
-    assert strings() == leg_findings(ci_text())
+    assert leg_findings(ci_text()) == []
 
 
 def test_one_job_and_no_copies() -> None:
     """One matrix job, not three copied ones."""
     found = workflow_yaml.jobs(parsed(ci_text()))
-    copies: list[str] = [j for j in found if j.startswith("gate-")]
-    assert strings() == copies
+    assert [j for j in found if j.startswith("gate-")] == []
 
 
 def test_planted_breaches_are_named() -> None:
@@ -2781,7 +2784,7 @@ def test_planted_breaches_are_named() -> None:
         ),
     ]
     for _label, (old, new), message in rows:
-        assert strings(message) == leg_findings(planted(old, new))
+        assert [message] == leg_findings(planted(old, new))
 
 
 # A default-branch test compares the ref with the event's own name for
@@ -2859,25 +2862,25 @@ def test_no_workflow_or_template_names_the_branch() -> None:
         for path in paths
         for hit in literal_branches(str(path.relative_to(root)), path.read_text())
     ]
-    assert strings() == found
+    assert found == []
 
 
 def test_a_literal_ref_is_refused_by_line() -> None:
     """The form ci.yml carried at three sites before #1693."""
     text = "jobs:\n" + PUSH % "github.ref == 'refs/heads/main'"
-    assert strings("x.yml:3") == literal_branches("x.yml", text)
+    assert literal_branches("x.yml", text) == ["x.yml:3"]
 
 
 def test_a_literal_ref_name_is_refused() -> None:
     """The short name is the same test."""
     text = "jobs:\n" + PUSH % "github.ref_name == 'main'"
-    assert strings("x.yml:3") == literal_branches("x.yml", text)
+    assert literal_branches("x.yml", text) == ["x.yml:3"]
 
 
 def test_the_literal_first_and_not_equal_are_refused() -> None:
     """Operand order and the operator do not change what is named."""
     text = "jobs:\n" + PUSH % "'refs/heads/trunk' != github.ref"
-    assert strings("x.yml:3") == literal_branches("x.yml", text)
+    assert literal_branches("x.yml", text) == ["x.yml:3"]
 
 
 def test_a_folded_condition_names_the_literal_line() -> None:
@@ -2888,7 +2891,7 @@ def test_a_folded_condition_names_the_literal_line() -> None:
         "      && github.ref == 'refs/heads/main' }}\n"
         "    runs-on: ubuntu-26.04\n"
     )
-    assert strings("x.yml:6") == literal_branches("x.yml", text)
+    assert literal_branches("x.yml", text) == ["x.yml:6"]
 
 
 def test_the_default_branch_form_is_allowed() -> None:
@@ -2896,13 +2899,13 @@ def test_the_default_branch_form_is_allowed() -> None:
     text = "jobs:\n" + PUSH % (
         "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
     )
-    assert strings() == literal_branches("x.yml", text)
+    assert literal_branches("x.yml", text) == []
 
 
 def test_a_tag_literal_is_not_a_branch() -> None:
     """A tag ref is not a default-branch test."""
     text = "jobs:\n" + PUSH % "github.ref != 'refs/tags/v1'"
-    assert strings() == literal_branches("x.yml", text)
+    assert literal_branches("x.yml", text) == []
 
 
 def test_an_identity_string_outside_an_if_is_not_matched() -> None:
@@ -2912,4 +2915,4 @@ def test_an_identity_string_outside_an_if_is_not_matched() -> None:
         "  REF: ${{ github.ref == 'refs/heads/main' }}\n"
         "jobs:\n" + PUSH % "true"
     )
-    assert strings() == literal_branches("x.yml", text)
+    assert literal_branches("x.yml", text) == []

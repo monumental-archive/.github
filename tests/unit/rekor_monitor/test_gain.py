@@ -198,16 +198,12 @@ class Rows:
         records = self.recorded()
         assert len(records) == 1, records
         record = records[0]
-        frame: dict[str, object] = {
-            k: record[k] for k in ("v", "task", "subject", "message")
-        }
-        expected: dict[str, object] = {
+        assert {k: record[k] for k in ("v", "task", "subject", "message")} == {
             "v": 1,
             "task": COMMAND,
             "subject": "",
             "message": MESSAGE,
         }
-        assert frame == expected
         return [
             decoded.as_str(s, "a line")
             for s in decoded.as_array(record["detail"], "detail")
@@ -454,7 +450,7 @@ def test_gaining(
     status = gain.main(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert rows_state.recorded() == list[dict[str, object]]()
+    assert rows_state.recorded() == []
     assert "gain: green: gaining: outstanding 25,905 at the start, 15,905 now" in out
 
 
@@ -467,7 +463,7 @@ def test_caught_up(
     status = gain.main(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert rows_state.recorded() == list[dict[str, object]]()
+    assert rows_state.recorded() == []
     assert "gain: the newest checkpoint: next index 448221522" in out
     assert "gain: green: judged to the head of the log" in out
 
@@ -481,7 +477,7 @@ def test_founded(
     status = gain.main(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert rows_state.recorded() == list[dict[str, object]]()
+    assert rows_state.recorded() == []
     assert (
         "gain: green: advanced to 448196522; no earlier count, this run founded it"
         in out

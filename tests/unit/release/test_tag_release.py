@@ -18,7 +18,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
@@ -26,9 +25,6 @@ from belt import decoded, launcher
 from belt.release import tag_release
 from belt.release.notes import GROUPS, ORDER
 from tests import support
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 COMMAND = "tag-release"
 STELE_SUMMARY_END = "files=\n"
@@ -630,8 +626,7 @@ def test_a_git_read_that_fails_stops_the_step(
 
 def test_version_order_is_numeric() -> None:
     """`sort -V`'s order for release tags: 1.10.0 above 1.9.0."""
-    order: Callable[[str], tuple[int, ...]] = tag_release.version_key
-    assert sorted(["v1.10.0", "v1.9.0", "v1.1.0"], key=order) == [
+    assert sorted(["v1.10.0", "v1.9.0", "v1.1.0"], key=tag_release.version_key) == [
         "v1.1.0",
         "v1.9.0",
         "v1.10.0",

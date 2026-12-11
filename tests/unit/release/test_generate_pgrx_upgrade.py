@@ -15,8 +15,8 @@ The three cases below are distinct and were being conflated:
   true first publish   no upgrade graph - decided before any release
                        call is made
 
-FIXTURES ARE REAL. `testdata/edtf-releases.json` and
-`testdata/stele-releases.json` are `gh api repos/<r>/releases` output,
+FIXTURES ARE REAL. tests/release/testdata's `edtf-releases.json` and
+`stele-releases.json` are `gh api repos/<r>/releases` output,
 captured 2026-08-21, reduced to the fields the script reads
 (tag_name, draft, assets[].name) and pretty-printed by the belt's own
 formatter. No value is edited. A hand-written
@@ -61,23 +61,19 @@ import pytest
 from belt import decoded, launcher, pg_upgrade_path
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
-from belt.testing.typed_pytest import fixture
-from belt.tree import MISE, RELEASE, ROOT
+from belt.tree import MISE, RELEASE
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 # The stub psql's status on an SQL error under ON_ERROR_STOP, psql's
-# own, and the psql calls one proof makes over the two rows.
+# own.
 PSQL_STOPPED = 3
 # The status a row's played chown fails with.
 CHOWN_FAILED = 5
-PROOF_CALLS = 7
 
-CANON = support.CANON
-BASE_IMAGES = ROOT / "docker" / "pgrx-base-images.toml"
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
 # The real git, which the stub git of the failed-listing row hands every
 # other call to.
 GIT = support.tool("git")
@@ -245,7 +241,7 @@ class Rig:
     capfd: pytest.CaptureFixture[str]
 
 
-@fixture
+@pytest.fixture
 def rig(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
@@ -424,8 +420,7 @@ def releases(name: str) -> list[Release]:
         release = decoded.as_object(item, f"a release in {name}")
         draft = release["draft"]
         if not isinstance(draft, bool):
-            msg = f"a draft flag in {name} is not a boolean"
-            raise decoded.UndecodableError(msg)
+            raise decoded.UndecodableError(f"a draft flag in {name} is not a boolean")
         assets = [
             decoded.as_str(decoded.as_object(a, "an asset")["name"], "an asset name")
             for a in decoded.as_array(release["assets"], "assets")
@@ -435,7 +430,7 @@ def releases(name: str) -> list[Release]:
 
 
 # Rows that drive the gh stub, which jq answers; no rows of its own.
-@fixture
+@pytest.fixture
 def _set_up_test_needs_jq() -> None:
     """Skip the row where jq is missing."""
     if not JQ:
@@ -644,8 +639,7 @@ def test_it_names_the_versions_the_forge_carries_newest_first(rig: Rig) -> None:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
         repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
         written = written_record(repo.root)
-    want: list[str] = ["edtf_postgres 1.2.3 1.1.2 1.1.0"]
-    assert want == entries(written)
+    assert entries(written) == ["edtf_postgres 1.2.3 1.1.2 1.1.0"]
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -689,8 +683,7 @@ def test_an_extension_the_forge_carries_nothing_for_is_recorded_empty(
         repo = Repo(d, DEMO, "1.1.0", [("1.0.0", "1.0.1")], rig=rig)
         repo.derive("1.1.0", "1.0.1", "stele-releases.json")
         written = written_record(repo.root)
-    want: list[str] = ["demo_pg"]
-    assert want == entries(written)
+    assert entries(written) == ["demo_pg"]
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -841,10 +834,8 @@ def test_the_new_fixtures_carry_the_shapes_they_are_named_for() -> None:
         for r in releases("release-lab-releases.json")
         if not r.draft and any(a.startswith("lab_pg-0.28.1-pg") for a in r.assets)
     ]
-    want: list[str] = ["v0.28.1"]
-    assert want == carriers, "the v*-scheme predecessor must still be v0.28.1"
-    none: list[Release] = []
-    assert none == releases("signer-releases.json")
+    assert carriers == ["v0.28.1"], "the v*-scheme predecessor must still be v0.28.1"
+    assert releases("signer-releases.json") == []
     tags = [r.tag for r in releases("edtf-releases.json")]
     assert "v1.2.3" not in tags, (
         "edtf's imported scheme is the point: no v1.2.3 release object"
@@ -888,8 +879,7 @@ def test_the_next_release_derives_from_the_newest_installable(rig: Rig) -> None:
     assert "deriving edtf_postgres: 1.3.5 -> 1.3.6" in result.stdout
     assert "release download v1.3.5" in result.stderr
     assert "NOTE:" not in result.stdout
-    want: list[str] = ["edtf_postgres 1.3.5 1.3.4 1.2.3 1.1.2 1.1.0"]
-    assert want == entries(written)
+    assert entries(written) == ["edtf_postgres 1.3.5 1.3.4 1.2.3 1.1.2 1.1.0"]
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -1145,7 +1135,7 @@ def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None
     assert run.result.returncode == 0, run.result.stderr
     image = decoded.as_str(
         decoded.as_object(
-            decoded.load_toml(BASE_IMAGES.read_bytes())["build"], "[build]"
+            decoded.load_toml(generate.BASE_IMAGES.read_bytes())["build"], "[build]"
         )["18"],
         "pg18",
     )
@@ -1185,12 +1175,14 @@ def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None
     assert run.pins == "1.97.1 0.19.2\n"
     # The listing, then the predecessor's tarball of this cell.
     listing = "api repos/monumental-archive/under-test/releases --paginate --jq"
-    assert run.result.gh == strings(
+    assert run.result.gh == [
         f"{listing} {previous_release.LISTING_JQ}",
-        "release download v0.28.1 --repo monumental-archive/under-test"
-        f" --pattern lab_pg-0.28.1-pg18-linux-amd64.tar.gz"
-        f" --output {work}/prev.tar.gz",
-    )
+        (
+            "release download v0.28.1 --repo monumental-archive/under-test"
+            f" --pattern lab_pg-0.28.1-pg18-linux-amd64.tar.gz"
+            f" --output {work}/prev.tar.gz"
+        ),
+    ]
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -1370,14 +1362,13 @@ def test_a_release_with_no_mapped_major_is_refused_by_name(rig: Rig) -> None:
     )
 
 
-WORKFLOW = CANON / ".github" / "workflows" / "build-pgrx-extension.yml"
 # The build's root half and its floor template, out of the workflow
 # since #1380: the tracked scripts the container runs.
-BUILD_ROOT = CANON / "release" / "pgrx" / "build-root.sh"
+BUILD_ROOT = RELEASE / "pgrx" / "build-root.sh"
 # The derivation's proof and its catalog snapshot (#2191).
-PROOF = CANON / "release" / "pgrx" / "upgrade-proof.sh"
-SNAPSHOT = CANON / "release" / "pgrx" / "upgrade-snapshot.sql"
-FLOOR_SQL = CANON / "release" / "pgrx" / "floor.sql.in"
+PROOF = RELEASE / "pgrx" / "upgrade-proof.sh"
+SNAPSHOT = RELEASE / "pgrx" / "upgrade-snapshot.sql"
+FLOOR_SQL = RELEASE / "pgrx" / "floor.sql.in"
 HEADER_PIN = '"postgresql-server-dev-${PG}=${server}"'
 SERVER_UNCHANGED = '[[ ${after} == "${server}" ]] || {'
 DPKG_STUB = """#!/usr/bin/env bash
@@ -1428,7 +1419,7 @@ def run_header_install(
     # Both sites source the canon's writer of findings (#1934), which
     # brings its writer of workflow commands (#1660), before this block;
     # the cut-out block is given it the same way.
-    writer = CANON / "mise" / "findings.sh"
+    writer = MISE / "findings.sh"
     block = f'. "{writer}"\n' + "\n".join(header_install(BUILD_ROOT.read_text()))
     with TemporaryDirectory() as d:
         tmp = Path(d)
@@ -1480,7 +1471,7 @@ def test_the_root_half_pins_the_headers_and_checks_the_server() -> None:
     # The image the remedy names reaches each container: the build
     # leg's docker run is release/pgrx/build-in-container.sh (#1660),
     # the derivation's is asserted by test_pkgroot_and_nothing_else.
-    container = CANON / "release" / "pgrx" / "build-in-container.sh"
+    container = RELEASE / "pgrx" / "build-in-container.sh"
     assert "--env BUILD_IMAGE" in container.read_text()
 
 
@@ -1656,7 +1647,7 @@ def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[st
     )
 
 
-@fixture(scope="module")
+@pytest.fixture(scope="module")
 def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
     """Start a throwaway server on a private socket, no TCP; stop it after.
 
@@ -1673,8 +1664,9 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
     """
     if PG_BIN is None:
         if ON_RUNNER:
-            msg = "the gate's runner carries no /usr/lib/postgresql/*/bin"
-            raise AssertionError(msg)
+            raise AssertionError(
+                "the gate's runner carries no /usr/lib/postgresql/*/bin"
+            )
         pytest.skip("no Postgres on this machine")
     tmp = tmp_path_factory.mktemp("pg")
     data = tmp / "data"
@@ -1884,7 +1876,7 @@ def run_proof(
             STUB_COUNT="2",
             # The writer the real run mounts and names (#1660, #1934),
             # and the name the derivation gives its findings.
-            ORG_FINDINGS_WRITER=str(CANON / "mise" / "findings.sh"),
+            ORG_FINDINGS_WRITER=str(MISE / "findings.sh"),
             MISE_TASK_NAME="generate-pgrx-upgrade",
             env=env,
         )
@@ -1951,7 +1943,7 @@ def test_different_snapshots_fail_with_the_diff(env: support.Env) -> None:
 def test_every_psql_call_stops_on_error(env: support.Env) -> None:
     """No psql in the proof can fail and exit 0."""
     _, calls = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, env=env)
-    assert len(calls) == PROOF_CALLS, calls
+    assert len(calls) == 7, calls
     for call in calls:
         assert call.startswith("-v ON_ERROR_STOP=1 "), call
 
@@ -1963,17 +1955,7 @@ def test_an_unknown_phase_is_refused_by_name(env: support.Env) -> None:
     assert result.stderr == (
         "::error::generate-pgrx-upgrade: unknown phase 'migrate' (create or compare)\n"
     )
-    assert calls == strings()
-
-
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings.
-
-    """
-    return list(items)
+    assert calls == []
 
 
 # What the derivation reads and makes of its own, in process.
@@ -1983,7 +1965,7 @@ def test_a_line_said_reaches_the_log_before_a_child_writes(
     """Each line is flushed as it is said, ahead of a child's own output."""
     out = flushed()
     generate.say("deriving lab_pg")
-    assert out.at == strings("deriving lab_pg\n")
+    assert out.at == ["deriving lab_pg\n"]
 
 
 def test_the_work_tree_holds_the_builds_output_directory() -> None:
@@ -1991,7 +1973,7 @@ def test_the_work_tree_holds_the_builds_output_directory() -> None:
     work = generate.work_dir()
     made = [p.name for p in work.iterdir()]
     shutil.rmtree(work)
-    assert strings("out") == made
+    assert made == ["out"]
 
 
 def table(tmp_path: Path, text: str) -> Path:

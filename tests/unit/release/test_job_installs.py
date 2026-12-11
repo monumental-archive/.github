@@ -28,18 +28,15 @@ def test_an_inline_suppression_is_not_a_call() -> None:
         'subprocess.run(["git", "status"], check=True)'
         "  # ruff: ignore[start-process-with-partial-path]\n"
     )
-    expected: set[str] = {"git", "subprocess"}
-    assert expected == python_code(helper).commands
+    assert {"git", "subprocess"} == python_code(helper).commands
 
 
 def test_a_hash_inside_a_string_is_code() -> None:
     """A `#` in a string literal is not a comment; the argv stays whole."""
     line = 'subprocess.run(["sh", "-c", "echo # not a comment"])  # a comment'
     runs = python_code(f"import subprocess\n{line}\n")
-    run: set[str] = {"sh", "subprocess"}
-    argv: list[str] = ["sh", "-c", "echo # not a comment"]
-    assert run == runs.commands
-    assert argv == runs.tasks
+    assert {"sh", "subprocess"} == runs.commands
+    assert runs.tasks == ["sh", "-c", "echo # not a comment"]
 
 
 def test_an_unreadable_helper_fails_by_name() -> None:
@@ -58,8 +55,7 @@ def test_every_import_form_is_read() -> None:
         'sp.run(["one"])\nsp.check_output(("two", "x"))\n'
         'check_call(args=["three"])\nSpawn("four x")\n'
     )
-    expected: set[str] = {"one", "two", "three", "four"}
-    assert expected == python_runs.calls(ast.parse(helper))
+    assert {"one", "two", "three", "four"} == python_runs.calls(ast.parse(helper))
 
 
 @pytest.mark.parametrize(
