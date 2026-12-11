@@ -322,6 +322,12 @@ ignore-one-line-docstrings = true
 "**/test_*.py" = ["S101", "PLC1901", "PLR2004"]
 "**/prop_*.py" = ["S101", "PLC1901", "PLR2004"]
 "**/tests/**" = ["S101"]
+# E402 is off for conftest.py alone (#2706): pytest's
+# `register_assert_rewrite` must run before the registered package's
+# first import, and pytest documents the call as belonging in the root
+# conftest ("Assertion Rewriting", in pytest's how-to on writing
+# plugins), so a module import follows it. It stays on everywhere else.
+"**/conftest.py" = ["E402"]
 
 [format]
 docstring-code-format = true

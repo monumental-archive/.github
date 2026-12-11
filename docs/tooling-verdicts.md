@@ -1372,6 +1372,22 @@ The settings below are not preferences:
   reached through macOS's `/var` link is not matched), so the rows plant
   under the resolved temporary directory.
 
+- **`E402` is off for `conftest.py`** (#2706, the closing pull
+  request). The helpers in `tests/support/` assert as the rows they
+  came from did, and pytest rewrites a module's asserts, so that a
+  failing one shows its values, only for a test module, a conftest, or
+  a package named to `pytest.register_assert_rewrite` before its first
+  import. pytest's documentation (its plugin-writing how-to,
+  "Assertion Rewriting") places that call in the root conftest; the
+  conftest then imports the package, so `module-import-not-at-top-
+  of-file` reds the import after it, and ruff's allowances for E402
+  (`sys.path`, `os.environ`, `pytest.importorskip`) do not name it.
+  The two `__init__` modules cannot hold the call either
+  (`non-empty-init-module`). `tests/unit/test_ruff_config.py` holds an
+  import after the call clean in a `conftest.py` and red in any other
+  file; `tests/unit/test_conftest.py` holds a failing helper assert
+  showing its values.
+
 - **`PLR2004` is off for test and property files** (#2706, the
   owner's word 2026-12-10). `magic-value-comparison` refuses `== 4`
   in an assertion, and its remedy is a module constant holding one

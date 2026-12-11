@@ -292,6 +292,34 @@ def test_an_assert_outside_the_tests_is_red(env: support.Env) -> None:
     assert "assert: Use of `assert` detected" in done.stdout
 
 
+# A conftest registers a package's asserts before importing it (#2706).
+REGISTERS = '''"""A planted conftest."""
+
+import pytest
+
+pytest.register_assert_rewrite("pkg")
+
+import pkg
+
+ITEMS = pkg.__name__
+'''
+
+
+def test_an_import_after_registering_in_a_conftest_is_clean(
+    env: support.Env,
+) -> None:
+    """E402 is off in `conftest.py`: the import follows the registration."""
+    done = check(REGISTERS, env=env, name="conftest.py")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_an_import_after_code_elsewhere_is_red(env: support.Env) -> None:
+    """E402 stays on everywhere else: the same import is red, by name."""
+    done = check(REGISTERS, env=env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "module-import-not-at-top-of-file" in done.stdout
+
+
 # A raise carries its words; one-line docstrings owe no sections (#2746).
 def test_a_message_at_the_raise_is_clean(env: support.Env) -> None:
     """TRY003, EM101 and EM102 are off: no `msg` before a raise."""

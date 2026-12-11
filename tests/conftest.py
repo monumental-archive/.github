@@ -50,6 +50,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+# The helpers both suites share assert as the rows do (#2706): pytest
+# rewrites a module's asserts only when it is a test module, a conftest
+# or registered before it is imported, so a failing helper assert shows
+# its values only when registered here, first.
+pytest.register_assert_rewrite("tests.support")
+
 from tests.support import shared as support
 
 if TYPE_CHECKING:
