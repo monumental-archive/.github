@@ -3,7 +3,9 @@
 Every row calls the command in process against legs that only say
 they ran: each leg's `main` replaced in its own module. MUTANTS_LEG
 selects one leg; unset, every leg runs; a red leg is named, by
-language, after every leg ran.
+language, after every leg ran. A leg that refuses has its refusals
+written, counts red, and hides no later leg (#2706); a git that cannot
+answer is no refusal, and ends the walk.
 """
 
 from __future__ import annotations
@@ -13,8 +15,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mutants, mutants_go, mutants_python, mutants_rust, mutants_typescript
-from belt.testing.typed_pytest import fixture
+from belt import (
+    findings,
+    mutants,
+    mutants_go,
+    mutants_python,
+    mutants_rust,
+    mutants_typescript,
+    tracked,
+)
 from tests import support
 
 if TYPE_CHECKING:
@@ -47,7 +56,7 @@ def stub(lang: str) -> Callable[[list[str]], int]:
     return main
 
 
-@fixture
+@pytest.fixture
 def planted(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace every leg with its stand-in, and name the task."""
     for lang, module in MODULES.items():
@@ -145,3 +154,63 @@ def test_help_names_the_command_and_what_it_does(
         "",
         "Run audit:mutants' legs; MUTANTS_LEG selects one",
     ]
+
+
+def refusing(monkeypatch: pytest.MonkeyPatch, lang: str, raised: BaseException) -> None:
+    """Make one leg say it ran, then raise."""
+
+    def main(argv: list[str]) -> int:
+        assert argv == []
+        print(f"ran {lang}", flush=True)
+        raise raised
+
+    monkeypatch.setattr(MODULES[lang], "main", main)
+
+
+@pytest.mark.usefixtures("planted")
+def test_a_refusing_leg_is_written_and_hides_no_other(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each refusal of a group is written, the leg is red, the next leg runs."""
+    refusals = ExceptionGroup(
+        "python",
+        [
+            findings.RefusedError("first", subject="python"),
+            findings.RefusedError("second", subject="python"),
+        ],
+    )
+    refusing(monkeypatch, "python", refusals)
+    assert mutants.main([]) == 1
+    said = capfd.readouterr()
+    assert said.out.splitlines() == [f"ran {lang}" for lang in mutants.LEGS]
+    assert said.err.splitlines() == [
+        f"{TASK}: python: first",
+        f"{TASK}: python: second",
+        f"{TASK}: red leg(s): python",
+    ]
+
+
+@pytest.mark.usefixtures("planted")
+def test_a_single_refusal_is_one_finding(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A refusal raised alone is written as one, and the leg is red."""
+    refusing(monkeypatch, "typescript", findings.RefusedError("no", subject="ts"))
+    assert mutants.main([]) == 1
+    assert capfd.readouterr().err.splitlines() == [
+        f"{TASK}: ts: no",
+        f"{TASK}: red leg(s): typescript",
+    ]
+
+
+@pytest.mark.usefixtures("planted")
+def test_a_git_that_cannot_answer_ends_the_walk(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No leg runs after a git that cannot answer (#2013): it is no refusal."""
+    unanswered = tracked.GitUnanswerableError("fatal: not a git repository")
+    refusing(monkeypatch, "go", unanswered)
+    with pytest.raises(tracked.GitUnanswerableError) as raised:
+        mutants.main([])
+    assert raised.value is unanswered
+    assert capfd.readouterr().out.splitlines() == ["ran go"]

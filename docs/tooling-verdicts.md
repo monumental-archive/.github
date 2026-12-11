@@ -3623,7 +3623,7 @@ devDependencies beside its runner plugin, the way its test runner is;
 the leg runs `node_modules/.bin/stryker`.
 
 What the leg does, each measured on 10.1.1 and held by a stub row
-(`tests/test_mutants_typescript.py`; no row runs StrykerJS):
+(`tests/unit/test_mutants_typescript.py`; no row runs StrykerJS):
 
 - **Adoption is a tracked root `stryker.config.json`.** It names the
   paths to mutate, so a repository adopts its service-free code first.

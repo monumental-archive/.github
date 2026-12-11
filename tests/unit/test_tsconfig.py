@@ -5,7 +5,8 @@ every row plants a real tsconfig and reads what the compiler did. tsc
 7.0.2's `--showConfig` exits 0 on a tsconfig it cannot parse and prints
 the keys it could read, so a row here that only checked the exit
 status of that flag would pass before the fix and after it; each
-refusal asserts the compiler's own diagnostic code on the finding.
+refusal asserts the compiler's own diagnostic code on the refusal it
+raises, a `findings.RefusedError` (#2706).
 
 Both directions are held. A config tsc cannot parse is refused, through
 `extends` too; and a fact about the tree rather than the config (a
@@ -14,7 +15,8 @@ package that is not installed) is not, because `lint:types` owns those.
 
 `tsconfig.projects` is held the same way, over a planted tracked tree.
 The callers' rows are their own: tests/test_types_lint.py,
-tests/test_tsconfig_dials.py and tests/test_biome.py.
+tests/unit/test_tsconfig_dials.py and tests/unit/test_biome.py. The
+canon's own scaffold stub is tests/repo/test_tsconfig.py's.
 """
 
 import sys
@@ -22,18 +24,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, tracked, tsconfig
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt import decoded, findings, tracked, tsconfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests import support
+
 # The task the rows report under, as a caller's name reaches the module.
 TASK = "lint:tsconfig-dials"
-
-SCAFFOLD = support.CANON / "scaffold" / "tsconfig.json"
 
 SOURCE = "export const a = 1;\n"
 GOOD = '{"compilerOptions": {"strict": true}, "include": ["src"]}\n'
@@ -90,7 +90,7 @@ ACCEPTED: tuple[tuple[str, str, str], ...] = (
 )
 
 
-@fixture
+@pytest.fixture
 def tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
 ) -> Path:
@@ -112,19 +112,37 @@ def plant(tree: Path, config: str, source: str = SOURCE) -> None:
     (tree / "tsconfig.json").write_text(config)
 
 
-def options(shown: bytes | None) -> dict[str, object]:
+def options(shown: bytes) -> dict[str, object]:
     """Read a resolved document's compiler options.
 
     Returns:
         The `compilerOptions` table tsc printed.
 
     """
-    assert shown is not None
     document = decoded.as_object(decoded.load_json(shown), "resolved")
     return decoded.as_object(document["compilerOptions"], "compilerOptions")
 
 
-# A tsconfig tsc cannot parse is a finding with the compiler's message.
+def refusal() -> findings.RefusedError:
+    """Resolve the tree's tsconfig, expecting tsc to refuse it.
+
+    Returns:
+        The refusal, which says it does not resolve, with no subject and
+        status 1, the caller's to write.
+
+    """
+    with pytest.raises(findings.RefusedError) as raised:
+        tsconfig.resolve("tsconfig.json")
+    refused = raised.value
+    assert (str(refused), refused.subject, refused.status) == (
+        "tsconfig.json does not resolve",
+        "",
+        1,
+    )
+    return refused
+
+
+# A tsconfig tsc cannot parse is refused with the compiler's message.
 @pytest.mark.parametrize(
     ("config", "said"),
     [pytest.param(config, said, id=name) for name, config, said in REFUSED],
@@ -134,13 +152,10 @@ def test_each_malformed_config_is_refused_by_its_diagnostic(
 ) -> None:
     """One row per way `--showConfig` reads a bad config as a good one."""
     plant(tree, config)
-    resolved = tsconfig.resolve("tsconfig.json")
-    out, err = capfd.readouterr()
-    assert (resolved, out) == (None, "")
-    lines = err.splitlines()
-    assert lines[0] == f"{TASK}: tsconfig.json does not resolve"
-    assert lines[1].startswith(f"  {said}"), err
-    assert LIB not in err, "the file list was printed"
+    detail = refusal().detail
+    assert capfd.readouterr() == ("", "")
+    assert detail[0].startswith(said), detail
+    assert all(LIB not in line for line in detail), "the file list was shown"
 
 
 def test_a_malformed_parent_is_named_through_extends(
@@ -151,23 +166,19 @@ def test_a_malformed_parent_is_named_through_extends(
     (tree / "base.json").write_text(
         '{"compilerOptions": {"strict": true, "nonsense": 1}}'
     )
-    resolved = tsconfig.resolve("tsconfig.json")
-    lines = capfd.readouterr().err.splitlines()
-    assert resolved is None
-    assert lines[0] == f"{TASK}: tsconfig.json does not resolve"
-    assert lines[1].startswith("  base.json(1,38): error TS5023:"), lines
+    detail = refusal().detail
+    assert capfd.readouterr() == ("", "")
+    assert detail[0].startswith("base.json(1,38): error TS5023:"), detail
 
 
 def test_a_tsconfig_that_is_not_there_carries_the_reason(
     tree: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """TS5058 is printed on stdout; the finding has it all the same."""
+    """TS5058 is printed on stdout; the refusal has it all the same."""
     assert not (tree / "tsconfig.json").exists()
-    resolved = tsconfig.resolve("tsconfig.json")
-    lines = capfd.readouterr().err.splitlines()
-    assert resolved is None
-    assert lines[0] == f"{TASK}: tsconfig.json does not resolve"
-    assert lines[1].startswith("  error TS5058:"), lines
+    detail = refusal().detail
+    assert capfd.readouterr() == ("", "")
+    assert detail[0].startswith("error TS5058:"), detail
 
 
 # What `lint:types` owns is not the resolver's to refuse.
@@ -184,22 +195,14 @@ def test_each_parsed_config_resolves_whatever_its_tree(
     assert capfd.readouterr() == ("", "")
     assert options(resolved)["strict"] == STRICT
     leftovers = sorted(p.name for p in tree.iterdir())
-    expected: list[str] = ["src", "tsconfig.json"]
-    assert leftovers == expected, "the run left residue"
+    assert leftovers == ["src", "tsconfig.json"], "the run left residue"
 
 
 def test_a_value_inherited_through_extends_is_resolved(tree: Path) -> None:
     """The reason the document is tsc's and not the file's text."""
     plant(tree, '{"extends": "./base.json", "include": ["src"]}')
     (tree / "base.json").write_text('{"compilerOptions": {"types": ["node"]}}')
-    types: list[str] = ["node"]
-    assert options(tsconfig.resolve("tsconfig.json"))["types"] == types
-
-
-def test_the_scaffold_stub_resolves_with_no_source_beside_it(tree: Path) -> None:
-    """The canon tracks the stub alone; its `include` matches nothing."""
-    (tree / "tsconfig.json").write_bytes(SCAFFOLD.read_bytes())
-    assert options(tsconfig.resolve("tsconfig.json"))["strict"] == STRICT
+    assert options(tsconfig.resolve("tsconfig.json"))["types"] == ["node"]
 
 
 # What a refusal shows of tsc's output.
@@ -245,28 +248,29 @@ def test_what_tsc_says_on_either_stream_is_shown(
     )
     (stubs / "tsc").chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs))
-    resolved = tsconfig.resolve("tsconfig.json")
-    assert (resolved, capfd.readouterr()) == (
-        None,
-        (
-            "",
-            f"{TASK}: tsconfig.json does not resolve\n  error TS5024: \ufffd planted\n",
-        ),
-    )
+    assert refusal().detail == ("error TS5024: \ufffd planted",)
+    assert capfd.readouterr() == ("", "")
 
 
 def test_tsc_missing_is_named(
     tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """False, and the finding."""
+    """The refusal, its words, no subject and status 1; nothing said."""
     monkeypatch.setenv("PATH", str(tree))
-    assert not tsconfig.installed()
-    assert capfd.readouterr() == ("", f"{TASK}: tsc missing from the belt\n")
+    with pytest.raises(findings.RefusedError) as raised:
+        tsconfig.require()
+    refused = raised.value
+    assert (str(refused), refused.subject, refused.status) == (
+        "tsc missing from the belt",
+        "",
+        1,
+    )
+    assert capfd.readouterr() == ("", "")
 
 
 def test_tsc_on_path_is_found(capfd: pytest.CaptureFixture[str]) -> None:
-    """True, and nothing said."""
-    assert tsconfig.installed()
+    """No refusal, and nothing said."""
+    tsconfig.require()
     assert capfd.readouterr() == ("", "")
 
 
@@ -292,7 +296,7 @@ def test_a_project_is_a_tracked_tsconfig_at_any_depth(
     track(tree)
     (tree / "untracked").mkdir()
     (tree / "untracked" / "tsconfig.json").write_text("{}")
-    want: list[str] = sorted(name for name, selected in PROJECTS if selected)
+    want = sorted(name for name, selected in PROJECTS if selected)
     assert sorted(tsconfig.projects()) == want
 
 
@@ -300,8 +304,7 @@ def test_a_tree_with_none_selects_nothing(tree: Path, track: support.Track) -> N
     """An empty list, and git's success."""
     (tree / "README").write_text("x")
     track(tree)
-    none: list[str] = []
-    assert tsconfig.projects() == none
+    assert tsconfig.projects() == []
 
 
 def test_a_git_that_cannot_answer_is_the_selection_s_failure(tree: Path) -> None:

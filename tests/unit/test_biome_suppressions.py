@@ -5,16 +5,13 @@ comment shape biome honours (line, block, JSDoc, a block's later line,
 CSS, JSONC, GraphQL), and each place the text is not a suppression (a
 one-line ignore, a string, a template literal, a regex, prose).
 
-`LintBiome` runs the belt's real `lint:biome` over a planted tree: the
-`-all` and `-start`/`-end` plants are red by file, line and remedy, and
-a one-line ignore that suppresses a finding, or the form inside a
-string, is clean. Those rows are the before/after test: before the
-helper, `lint:biome` was green on both red plants.
+The command's rows call `main` in this process, ended as the launcher
+ends it: every refusal is said, the files that are not UTF-8 first.
+The belt's real `lint:biome` over a planted tree is
+tests/repo/test_biome_suppressions.py's.
 """
 
 import io
-import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -23,24 +20,18 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import biome_suppressions as bsup
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt import findings, launcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:biome"
-BELT = support.MISE
-SCAFFOLD = BELT.parent / "scaffold"
-# biome colours its report whatever NO_COLOR says; the rows read words.
-STYLE = re.compile(r"\x1b\[[0-9;]*m")
 
 Found = list[tuple[int, str]]
-NOTHING: Found = []
 
 
-@fixture
+@pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
     """Run every row as the task does, recording no finding."""
     as_task(TASK)
@@ -66,7 +57,7 @@ def test_all_is_found() -> None:
         "// biome-ignore-all lint/suspicious/noDebugger: x\n"
         "/** biome-ignore-all lint/style/noMagicNumbers: y */\n"
     )
-    want: Found = [(1, "biome-ignore-all"), (2, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all"), (2, "biome-ignore-all")]
     assert want == wide("a.ts", text)
 
 
@@ -77,33 +68,33 @@ def test_start_and_end_are_found() -> None:
         "export const a = 1;\n"
         "// biome-ignore-end lint/suspicious/noConsole: x\n"
     )
-    want: Found = [(1, "biome-ignore-start"), (3, "biome-ignore-end")]
+    want = [(1, "biome-ignore-start"), (3, "biome-ignore-end")]
     assert want == wide("a.js", text)
 
 
 def test_a_block_comments_later_line_is_found() -> None:
     """The form past a JSDoc `*` on a later line, which biome honours."""
     text = "const a = 1;\n/*\n * biome-ignore-all lint/x/y: z\n */\n"
-    want: Found = [(3, "biome-ignore-all")]
+    want = [(3, "biome-ignore-all")]
     assert want == wide("a.tsx", text)
 
 
 def test_the_one_line_form_passes() -> None:
     """The one-line form, which biome reports when it suppresses nothing."""
     text = "// biome-ignore lint/suspicious/noDebugger: x\ndebugger;\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_a_longer_word_is_not_the_form() -> None:
     """`biome-ignore-allx` and `biome-ignore-all-y` are not forms."""
     text = "// biome-ignore-allx\n// biome-ignore-all-y\n// biome-ignore-ends\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_prose_that_mentions_the_form_passes() -> None:
     """Mid-sentence, biome does not read it, and neither does this."""
     text = "// never write biome-ignore-all here\n/* see biome-ignore-start */\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 # In JavaScript and TypeScript, a literal's text is not a comment.
@@ -113,13 +104,13 @@ def test_the_form_in_a_string_passes() -> None:
         'const a = "// biome-ignore-all lint/x/y: z";\n'
         "const b = '\\' /* biome-ignore-start */';\n"
     )
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_the_form_in_a_template_literal_passes() -> None:
     """A template's text, across lines, is not a comment."""
     text = "const a = `\n// biome-ignore-all lint/x/y: z\n`;\n"
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_a_template_expression_holds_code_again() -> None:
@@ -129,7 +120,7 @@ def test_a_template_expression_holds_code_again() -> None:
         "// biome-ignore-end x\n`;\n"
         "// biome-ignore-start x\n"
     )
-    want: Found = [(1, "biome-ignore-all"), (4, "biome-ignore-start")]
+    want = [(1, "biome-ignore-all"), (4, "biome-ignore-start")]
     assert want == wide("a.ts", text)
 
 
@@ -140,20 +131,20 @@ def test_the_form_in_a_regex_passes() -> None:
         "const b = /[/]\\/* biome-ignore-start */u;\n"
         "function f() {\n  return /'/u;\n}\n"
     )
-    assert wide("a.ts", text) == NOTHING
+    assert wide("a.ts", text) == []
 
 
 def test_division_is_not_a_regex() -> None:
     """After an operand, `/` divides, so a comment after it counts."""
     text = "const a = (4) / 2; // biome-ignore-all x\nconst b = c / d;\n"
-    want: Found = [(1, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all")]
     assert want == wide("a.ts", text)
 
 
 def test_an_unterminated_string_ends_at_its_line() -> None:
     """A stray quote (JSX text, `don't`) cannot hide the next line."""
     text = "const a = <p>don't</p>;\n// biome-ignore-all x\n"
-    want: Found = [(2, "biome-ignore-all")]
+    want = [(2, "biome-ignore-all")]
     assert want == wide("a.tsx", text)
 
 
@@ -300,14 +291,14 @@ def test_css_block_comment_is_found() -> None:
         "/* biome-ignore-all lint/suspicious/noDuplicateProperties: x */\n"
         'a { content: "/* biome-ignore-start */"; }\n'
     )
-    want: Found = [(1, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all")]
     assert want == wide("a.css", text)
 
 
 def test_css_has_no_line_comment() -> None:
     """`//` in CSS is not a comment: the text after it is code."""
     text = "a { background: url(//x); } // biome-ignore-all x\n"
-    assert wide("a.css", text) == NOTHING
+    assert wide("a.css", text) == []
 
 
 def test_jsonc_comments_are_found() -> None:
@@ -316,7 +307,7 @@ def test_jsonc_comments_are_found() -> None:
         "// biome-ignore-all lint/suspicious/noDuplicateObjectKeys: x\n"
         '{"a": "// biome-ignore-start", /* biome-ignore-end x */ "b": 1}\n'
     )
-    want: Found = [(1, "biome-ignore-all"), (2, "biome-ignore-end")]
+    want = [(1, "biome-ignore-all"), (2, "biome-ignore-end")]
     assert want == wide("a.jsonc", text)
     assert want == wide("a.json", text)
 
@@ -328,23 +319,23 @@ def test_graphql_hash_comment_is_found() -> None:
         'query Q { a(s: "# biome-ignore-start") }\n'
         '"""\n# biome-ignore-end\n"""\n'
     )
-    want: Found = [(1, "biome-ignore-all")]
+    want = [(1, "biome-ignore-all")]
     assert want == wide("a.graphql", text)
     assert want == wide("a.gql", text)
 
 
 def test_an_extension_biome_is_not_handed_is_passed_over() -> None:
     """The task hands biome only the extensions it parses."""
-    assert wide("a.md", "// biome-ignore-all x\n") == NOTHING
+    assert wide("a.md", "// biome-ignore-all x\n") == []
 
 
 def test_only_space_and_stars_open_a_line() -> None:
     """A block's later line opens past space and `*`, and nothing else."""
-    assert wide("a.ts", "/*\nX biome-ignore-all\n*/") == NOTHING
+    assert wide("a.ts", "/*\nX biome-ignore-all\n*/") == []
 
 
 # The command: paths on stdin, findings and remedy on stderr.
-@fixture
+@pytest.fixture
 def listed(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path, str], None]:
     """Stand each row in a tree as the task does, the files named on stdin.
 
@@ -370,7 +361,7 @@ def test_findings_name_each_file_line_and_the_remedy(
         (root / "a.ts").write_text("\n// biome-ignore-all x\n")
         (root / "b.css").write_text("/* biome-ignore-start x */\n")
         listed(root, "a.ts\0\0b.css\0gone.ts\0")
-        status = bsup.main([])
+        status = launcher.ended(lambda: bsup.main([]))
         out, err = capfd.readouterr()
     assert status == 1
     assert not out
@@ -391,7 +382,7 @@ def test_clean_input_prints_nothing(
         root = Path(tmp)
         (root / "a.ts").write_text("// biome-ignore lint/x/y: z\n")
         listed(root, "a.ts\0")
-        status = bsup.main([])
+        status = launcher.ended(lambda: bsup.main([]))
         out, err = capfd.readouterr()
     assert (status, out, err) == (0, "", "")
 
@@ -403,7 +394,7 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "a.ts").write_bytes(b"\xff\n")
         listed(Path(tmp), "a.ts\0")
-        status = bsup.main([])
+        status = launcher.ended(lambda: bsup.main([]))
         _out, err = capfd.readouterr()
     assert status == 1
     assert err == "lint:biome: a.ts: not UTF-8: byte 0 cannot be decoded\n"
@@ -418,7 +409,7 @@ def test_a_file_that_is_not_utf8_does_not_hide_the_next(
         (root / "a.ts").write_bytes(b"\xff\n")
         (root / "b.ts").write_text("// biome-ignore-all x\n")
         listed(root, "a.ts\0b.ts\0")
-        status = bsup.main([])
+        status = launcher.ended(lambda: bsup.main([]))
         err = capfd.readouterr().err
     assert status == 1
     assert "lint:biome: a.ts: not UTF-8: byte 0 cannot be decoded\n" in err
@@ -433,7 +424,7 @@ def test_a_missing_path_is_passed_over(
         root = Path(tmp)
         (root / "a.ts").write_text("// biome-ignore-all x\n")
         listed(root, "gone.ts\0a.ts\0")
-        status = bsup.main([])
+        status = launcher.ended(lambda: bsup.main([]))
         err = capfd.readouterr().err
     assert status == 1
     assert "  a.ts:1: biome-ignore-all\n" in err
@@ -458,128 +449,26 @@ def test_help_says_what_it_checks(
     ]
 
 
-PACKAGE = (
-    '{\n  "name": "fixture",\n  "private": true,\n  "type": "module",\n'
-    '  "engines": {\n    "node": ">=24"\n  }\n}\n'
-)
-ALL = (
-    "/** biome-ignore-all lint/suspicious/noDebugger: planted */\n"
-    "export const PLANT_ALL: number = 0;\n"
-)
-RANGE = (
-    "// biome-ignore-start lint/suspicious/noConsole: planted\n"
-    "export const PLANT_RANGE: number = 1;\n"
-    "// biome-ignore-end lint/suspicious/noConsole: planted\n"
-)
-ONE_LINE = (
-    "export function plantLine(): void {\n"
-    "  // biome-ignore lint/suspicious/noDebugger: planted\n"
-    "  debugger;\n"
-    "}\n"
-)
-IN_STRING = (
-    'export const PLANT_STRING: string = "// biome-ignore-all lint/x/y: planted";\n'
-)
-
-
-def lint_biome(
-    base: Path, source: str, *, env: support.Env
-) -> subprocess.CompletedProcess[str]:
-    """Plant `source` as `src/plant.ts` in a scaffolded tree; run the task.
-
-    Returns:
-        The finished `mise run lint:biome`, its output uncoloured.
-
-    """
-    tree = base / "tree"
-    (tree / "src").mkdir(parents=True)
-    # Installed, for a repository that declares no dependencies.
-    (tree / "node_modules").mkdir()
-    for name, dest in (("mise.toml", "mise.toml"), ("biome.json.stub", "biome.json")):
-        text = (SCAFFOLD / name).read_text()
-        (tree / dest).write_text(text)
-    (tree / "package.json").write_text(PACKAGE)
-    (tree / "src" / "plant.ts").write_text(source)
-    environ = env()
-    for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
-        subprocess.run(argv, cwd=tree, env=environ, check=True)
-    config = base / "config"
-    config.mkdir()
-    scratch = base / "tmp"
-    scratch.mkdir()
-    done = subprocess.run(
-        ["mise", "run", TASK],
-        cwd=tree,
-        env=env(
-            MISE_CONFIG_DIR=str(config),
-            XDG_CONFIG_HOME=str(config),
-            MISE_GLOBAL_CONFIG_FILE=str(BELT / "config.toml"),
-            MISE_TRUSTED_CONFIG_PATHS=f"{base}:{BELT.parent}",
-            MISE_OFFLINE="1",
-            MISE_YES="1",
-            MISE_AUTO_INSTALL="0",
-            MISE_TASK_RUN_AUTO_INSTALL="0",
-            NO_COLOR="1",
-            TMPDIR=str(scratch),
+def test_every_refusal_is_raised_together(tmp_path: Path) -> None:
+    """A file not UTF-8, its name the subject, then the ignores and remedy."""
+    (tmp_path / "a.ts").write_bytes(b"\xff\n")
+    (tmp_path / "b.ts").write_text("// biome-ignore-all x\n")
+    with pytest.RaisesGroup(
+        findings.RefusedError, findings.RefusedError, findings.RefusedError
+    ) as raised:
+        bsup.check([str(tmp_path / "a.ts"), str(tmp_path / "b.ts")])
+    said = [
+        (type(refusal), str(refusal), refusal.subject, refusal.status)
+        for refusal in raised.value.exceptions
+        if isinstance(refusal, findings.RefusedError)
+    ]
+    assert said == [
+        (
+            findings.RefusedError,
+            "not UTF-8: byte 0 cannot be decoded",
+            str(tmp_path / "a.ts"),
+            1,
         ),
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    done.stdout = STYLE.sub("", done.stdout)
-    done.stderr = STYLE.sub("", done.stderr)
-    return done
-
-
-# The belt's real task: the before/after rows of #2137.
-def assert_red(source: str, *where: str, env: support.Env) -> None:
-    """Assert the plant reds the task by file:line and remedy."""
-    with tempfile.TemporaryDirectory() as tmp:
-        done = lint_biome(Path(tmp), source, env=env)
-    out = done.stdout + done.stderr
-    assert done.returncode == 1, out
-    assert bsup.HEAD in out
-    for line in where:
-        assert f"  {line}\n" in out
-    for line in bsup.REMEDY:
-        assert f"  {line}\n" in out
-    assert "lint:biome: clean across" not in out
-
-
-def assert_clean(source: str, *, env: support.Env) -> None:
-    """Assert the plant leaves the task green."""
-    with tempfile.TemporaryDirectory() as tmp:
-        done = lint_biome(Path(tmp), source, env=env)
-    out = done.stdout + done.stderr
-    assert done.returncode == 0, out
-    assert "lint:biome: clean across" in out
-
-
-@pytest.mark.belt_child
-def test_a_file_wide_ignore_is_red(env: support.Env) -> None:
-    """`biome-ignore-all`, which biome never reports unused."""
-    assert_red(ALL, "src/plant.ts:1: biome-ignore-all", env=env)
-
-
-@pytest.mark.belt_child
-def test_a_range_ignore_is_red(env: support.Env) -> None:
-    """`biome-ignore-start` and `-end`, both named."""
-    assert_red(
-        RANGE,
-        "src/plant.ts:1: biome-ignore-start",
-        "src/plant.ts:3: biome-ignore-end",
-        env=env,
-    )
-
-
-@pytest.mark.belt_child
-def test_a_one_line_ignore_is_clean(env: support.Env) -> None:
-    """The form that expires, suppressing the finding it names."""
-    assert_clean(ONE_LINE, env=env)
-
-
-@pytest.mark.belt_child
-def test_the_form_in_a_string_is_clean(env: support.Env) -> None:
-    """Text in a literal is not a suppression."""
-    assert_clean(IN_STRING, env=env)
+        (findings.RefusedError, bsup.HEAD, "", 1),
+        (findings.RefusedError, "suppress one line, or change the config", "", 1),
+    ]
