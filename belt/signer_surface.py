@@ -15,11 +15,12 @@ canon's tracked callers, and reds on three different defects:
 - a declared row whose caller is gone, or no longer requests the type
   (dead capability: #349 finding 6's shape, now a Monday red).
 
-Canon-only: the task's guard skips a tree with no identity
-declaration, so a missing input here is red by name, never a skip
-(#738). A read that fails is said and is red: a leg that cannot read
-the signer must not report agreement or drift. Every disagreement is
-reported before the exit.
+Canon-only: a tree that tracks no identity declaration is not the
+canon, and is skipped; on the canon a missing input is red by name,
+never a skip (#738). A read that fails is said and is red: a leg that
+cannot read the signer must not report agreement or drift. Every input
+that cannot be read is a refusal of its own, all of them together, and
+every disagreement is one refusal's lines (#2706).
 """
 
 import argparse
@@ -29,17 +30,16 @@ import subprocess
 from pathlib import Path
 
 from belt import decoded, findings, identity, tracked, typed_std
+from belt.skipped import skipped
 
 TAG = "audit:signer-surface"
+# The canon's identity: the tree that tracks it is the canon (#738).
+IDENTITY = "security/identity.toml"
 SURFACE = "security/signing-surface.toml"
 
 # The allowlist arms: URL-shaped case patterns, each alone at the head
 # of its line, closed by the case statement's `)`.
 ARM = re.compile(r"^\s+(https://[^)]+)\)", re.MULTILINE)
-
-
-class SurfaceError(Exception):
-    """An input cannot be read; the text says which and why."""
 
 
 def gh_raw(workflow: str) -> str:
@@ -49,7 +49,7 @@ def gh_raw(workflow: str) -> str:
         The file's text.
 
     Raises:
-        SurfaceError: gh could not read it.
+        findings.RefusedError: gh could not read it.
 
     """
     # The last `/.github/` is the workflow's: a repository named `.github`
@@ -67,8 +67,9 @@ def gh_raw(workflow: str) -> str:
         text=True,
     )
     if result.returncode != 0:
-        msg = "could not read the signer's sign.yml — no comparison was made"
-        raise SurfaceError(msg)
+        raise findings.RefusedError(
+            "could not read the signer's sign.yml — no comparison was made"
+        )
     return result.stdout
 
 
@@ -131,21 +132,20 @@ def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
     return fail
 
 
-def judge() -> int:
-    """Read the inputs and reconcile them.
-
-    The declaration and the signer are read independently, so each one
-    that cannot be read (missing, malformed, no gh, no identity, a
-    failed read) is said in the same run before the red.
+def declaration() -> list[tuple[str, str]]:
+    """Read the declaration's rows, tracked on the canon.
 
     Returns:
-        The process exit status.
+        (type, caller) for each `[[surface]]` row, in file order.
+
+    Raises:
+        findings.RefusedError: it is not tracked: on the canon a missing
+            input is red, never a skip (#738); or decoded's refusal of
+            it, naming the row.
 
     """
-    rows: list[tuple[str, str]] | None = None
     if not tracked.has(SURFACE):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"on the canon, and the input this leg reads is missing: {SURFACE}",
             (
                 "the declaration is one half of the reconciliation, so without it",
@@ -153,31 +153,51 @@ def judge() -> int:
                 "reds on a missing input, never skips (#738).",
             ),
         )
-    else:
-        try:
-            rows = declared(Path(SURFACE).read_bytes())
-        except decoded.UndecodableError as err:
-            findings.finding("", str(err))
+    return declared(Path(SURFACE).read_bytes())
+
+
+def judge() -> int:
+    """Read the inputs and reconcile them.
+
+    The declaration and the signer are read independently, so each one
+    that cannot be read (missing, malformed, no gh, no identity, a
+    failed read) is its own refusal, all raised together.
+
+    Returns:
+        0 when the surface, the signer and the callers agree.
+
+    Raises:
+        ExceptionGroup: a `findings.RefusedError` per input that cannot
+            be read.
+        findings.RefusedError: they disagree, each disagreement a line.
+
+    """
+    refused: list[findings.RefusedError] = []
+    rows: list[tuple[str, str]] | None = None
+    try:
+        rows = declaration()
+    except findings.RefusedError as err:
+        refused.append(err)
     gh = shutil.which("gh")
     if gh is None:
-        findings.finding("", "gh missing")
+        refused.append(findings.RefusedError("gh missing"))
     live: set[str] | None = None
     try:
         workflow = identity.field("signer-workflow")
     except identity.IdentityError as err:
-        findings.finding("", str(err))
+        refused.append(findings.RefusedError(str(err)))
     else:
         if gh is not None:
             try:
                 live = allowlist(gh_raw(workflow))
-            except SurfaceError as err:
-                findings.finding("", str(err))
+            except findings.RefusedError as err:
+                refused.append(err)
+    # Each input left unread added its refusal.
     if rows is None or live is None:
-        return 1
+        raise ExceptionGroup("an input cannot be read", refused)
     fail = disagreements(live, rows)
     if fail:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the surface and its callers disagree:",
             (
                 *fail,
@@ -185,7 +205,6 @@ def judge() -> int:
                 "statement and the callers' predicate-type lines (#349 S5)",
             ),
         )
-        return 1
     print(f"{TAG}: {len(rows)} declared type(s), allowlist and callers agree")
     return 0
 
@@ -194,11 +213,12 @@ def main(argv: list[str]) -> int:
     """Reconcile the signer's allowlist, the declaration and its callers.
 
     Returns:
-        0 when they agree; 1 with findings when they do not, or when an
-        input cannot be read.
+        0 when they agree, or off the canon.
 
     """
     argparse.ArgumentParser(
         prog="belt signer-surface", description=__doc__.splitlines()[0]
     ).parse_args(argv)
+    if not tracked.has(IDENTITY):
+        return skipped(f"no tracked {IDENTITY}, not the canon")
     return judge()

@@ -7,7 +7,8 @@ shared workflows and the toolbelt (`.github/workflows/`, `mise/`). The
 task's comment in mise/config.toml has the reasons; this is its logic
 (#1911).
 
-  no canon pin in the templates: skipped, by name;
+  no tracked template (belt/selections.py's), or no canon pin in them:
+  skipped, by name (#2706);
   more than one pinned SHA: red (lint:template-pins should have failed);
   a SHA not in the clone: red (a shallow clone);
   no commit since the pin touching either path: ok;
@@ -21,13 +22,14 @@ task's comment in mise/config.toml has the reasons; this is its logic
   past the last line did.
 
 Usage:
-  belt template-drift OWNER/REPO TEMPLATE...
+  belt template-drift
 
-OWNER/REPO is the canon (security/identity.toml, read by the task).
-Each template is read as UTF-8, strictly, every one judged before the
-exit. Exit 0 with its report, 1 on a finding, 2 on a usage or read
-error or a failed git call. Stdlib only, and git on PATH, run in the
-canon's clone.
+The canon is `identity.repository()` (#579). Each template is read as
+UTF-8, strictly, every one judged before the exit: each that cannot be
+is a refusal, all of them raised together. A failed git call is a
+refusal too. Exit 0 with its report, 1 on a finding, 2 on a usage or
+read error or a failed git call. Stdlib only, and git on PATH, run in
+the canon's clone.
 """
 
 from __future__ import annotations
@@ -38,8 +40,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from belt import findings, typed_std
-from belt.arguments import repository
+from belt import findings, identity, selections, typed_std
+from belt.skipped import skipped
 from belt.template_pins import read
 
 EXIT_RED = 1
@@ -51,10 +53,6 @@ PATHS = (".github/workflows/", "mise/")
 HEX = re.compile(r"[0-9a-f]{40}")
 
 
-class GitError(RuntimeError):
-    """A git call failed: its answer is not an empty one."""
-
-
 def git(*args: str) -> str:
     """Run git in the working directory.
 
@@ -62,13 +60,16 @@ def git(*args: str) -> str:
         Its standard output.
 
     Raises:
-        GitError: git exited non-zero.
+        findings.RefusedError: git exited non-zero, status EXIT_ERROR: its
+            answer is not an empty one.
 
     """
     done = subprocess.run(["git", *args], capture_output=True, text=True)
     if done.returncode != 0:
-        msg = f"git {' '.join(args)} failed ({done.returncode}): {done.stderr.strip()}"
-        raise GitError(msg)
+        raise findings.RefusedError(
+            f"git {' '.join(args)} failed ({done.returncode}): {done.stderr.strip()}",
+            status=EXIT_ERROR,
+        )
     return done.stdout
 
 
@@ -163,52 +164,41 @@ def audit(sha: str, now: int) -> int:
     return EXIT_RED
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    canon: str
-    templates: list[str]
-
-
 def main(argv: list[str], now: int | None = None) -> int:
-    """Audit the templates' canon pin.
+    """Audit the tracked templates' canon pin.
 
     Returns:
-        0 when it holds or is skipped, EXIT_RED on a finding, EXIT_ERROR
-        on a usage or read error or a failed git call.
+        0 when it holds or is skipped, EXIT_RED on a finding; argparse's
+        2 on a usage error.
+
+    Raises:
+        ExceptionGroup: every template that cannot be read, each the
+            `findings.RefusedError` `read` raises.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt template-drift", description="Audit the templates' canon pin"
-    )
-    parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
-    parser.add_argument("templates", nargs="+", metavar="TEMPLATE")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
-    )
+    ).parse_args(argv)
+    templates = selections.selected("templates")
+    if not templates:
+        return skipped("no workflow-templates/")
+    canon = identity.repository()
     texts: list[str] = []
-    unread = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-    for name in args.templates:
+    unread: list[findings.RefusedError] = []
+    for name in templates:
         try:
             texts.append(read(Path(name)))
-        except ValueError as err:
-            findings.finding("", str(err))
-            unread = True
+        except findings.RefusedError as refused:
+            unread.append(refused)
     if unread:
-        return EXIT_ERROR
-    shas = pinned(texts, args.canon)
+        raise ExceptionGroup("templates that cannot be read", unread)
+    shas = pinned(texts, canon)
     if not shas:
-        print("audit:template-pins: no org pins in templates, skipped")
-        return 0
+        return skipped("no org pins in templates")
     if len(shas) > 1:
         findings.finding(
             "",
             "templates pin more than one SHA (lint:template-pins should have failed)",
         )
         return EXIT_RED
-    try:
-        return audit(shas[0], int(time.time()) if now is None else now)
-    except GitError as err:
-        findings.finding("", str(err))
-        return EXIT_ERROR
+    return audit(shas[0], int(time.time()) if now is None else now)

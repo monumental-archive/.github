@@ -134,7 +134,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, TypeGuard, Unpack, override
 
-from belt import decoded, launcher, selections
+from belt import decoded, identity, launcher, selections
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -242,8 +242,9 @@ def belt_modules(source: str, package: Path = PACKAGE) -> list[Path]:
 
 
 # The calls a command's guard reads the tracked files through (#2706):
-# `tracked.tracked`, `tracked.has` and `selections.selected`.
-TRACKED_READS = frozenset({"tracked", "has", "selected"})
+# `tracked.tracked`, `tracked.has`, `selections.selected` and
+# `identity.is_canon`.
+TRACKED_READS = frozenset({"tracked", "has", "selected", "is_canon"})
 # The calls a command may make before its guard that start nothing.
 BEFORE_GUARD = frozenset({
     *TRACKED_READS,
@@ -262,14 +263,16 @@ def python_guard(source: str) -> frozenset[str] | None:
     in `main`, the first statement `if ...: return skipped(...)`. Its
     pathspecs are the ones `main` hands `tracked`, `has` and `selected`
     up to and including that statement, a selection's as
-    belt/selections.py names them, exclusions left out as the shell
+    belt/selections.py names them, `is_canon`'s the identity's
+    declaration (#738), exclusions left out as the shell
     reading leaves them. A reading can only widen: a pathspec computed
     at run time reads as every file, `*`, as does a read with none.
 
     Returns:
         The pathspecs; None when `main` has no skip, or calls anything
-        before it but argument parsing and those reads, which might
-        start a tool before the guard.
+        before it but argument parsing (a statement whose call is
+        `parse_args`, whatever it computes for the parser) and those
+        reads, which might start a tool before the guard.
 
     """
     module = ast.parse(source)
@@ -282,6 +285,8 @@ def python_guard(source: str) -> frozenset[str] | None:
     constants = _constants(module)
     paths: set[str] = set()
     for statement in main.body:
+        if _parses(statement):
+            continue
         guard = statement.test if _skips(statement) else statement
         for call in (n for n in ast.walk(guard) if isinstance(n, ast.Call)):
             name = _called(call)
@@ -326,6 +331,17 @@ def _called(call: ast.Call) -> str:
     return func.id if isinstance(func, ast.Name) else ""
 
 
+def _parses(statement: ast.stmt) -> bool:
+    """Say whether a statement parses the arguments: its call is `parse_args`.
+
+    Returns:
+        True for `parser.parse_args(...)`, bare or assigned.
+
+    """
+    value = statement.value if isinstance(statement, ast.Expr | ast.Assign) else None
+    return isinstance(value, ast.Call) and _called(value) == "parse_args"
+
+
 def _skips(statement: ast.stmt) -> TypeGuard[ast.If]:
     """Say whether a statement is a guard: `if ...: return skipped(...)`.
 
@@ -351,6 +367,8 @@ def _pathspecs(call: ast.Call, name: str, constants: dict[str, object]) -> set[s
         none, or with one computed at run time.
 
     """
+    if name == "is_canon":
+        return {identity.DECLARATION}
     if name == "selected":
         first = call.args[0] if call.args else None
         if isinstance(first, ast.Constant) and first.value in selections.SELECTIONS:

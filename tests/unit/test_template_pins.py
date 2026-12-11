@@ -1,12 +1,12 @@
-"""Table tests for lint:template-pins and belt/template_pins.py (#1887).
+"""Table tests for lint:template-pins, belt/template_pins.py (#1887, #2706).
 
 Each row plants workflow templates in a git tree with tagged commits,
-and asserts the exit status and every line of the message: a pin that
-holds, each way a pin can fail, a clone with no release tag, a template
-that is not UTF-8, a call with no canon, and the help. Two rows run the task's own
-file: the skip when there are no templates,
-and the canon action pin end to end; the rest call the helper's `main`
-in this process, in the planted tree.
+calls the command's `main` in this process, standing in the tree with
+the canon's identity planted as the package's tree, and asserts the
+exit status and every line of the message: no template (the skip), a
+pin that holds, each way a pin can fail, a clone with no release tag,
+the refusals (a template that is not UTF-8, no identity, an argument),
+and the help (#2706).
 
 scorecard.yml is self-contained by design: Scorecard's publish path
 refuses a reusable workflow. Its `report` job needs two canon actions,
@@ -17,15 +17,12 @@ are allowed and held to the same released SHA as every other.
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
-import shutil
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import template_pins
-from belt.testing.typed_pytest import fixture
+from belt import findings, identity, launcher, template_pins
 from tests import support
 
 if TYPE_CHECKING:
@@ -36,17 +33,6 @@ if TYPE_CHECKING:
 TASK = "lint:template-pins"
 
 
-@fixture
-def _task(as_task: Callable[[str], None]) -> None:
-    """Run every row as the task does, recording no finding."""
-    as_task(TASK)
-
-
-pytestmark = pytest.mark.usefixtures("_task")
-
-
-BELT = support.MISE
-CANON_DIR = BELT.parent
 CANON = "monumental-archive/.github"
 ACTION = f"{CANON}/.github/actions/canon"
 STANDING = f"{CANON}/.github/actions/standing-issue"
@@ -104,19 +90,10 @@ def red(*violations: str) -> list[str]:
 class Pins:
     """Planted templates in a tree with a released commit."""
 
-    def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
-    ) -> None:
+    def __init__(self, tree: Path, env: support.Env) -> None:
         """Plant a tree whose first commit is released as v1.0.0."""
-        self.task_run = task_run
-        self.make_env = env
-        self.tree = tmp_path
-        self.env = self.make_env(
-            MISE_TASK_NAME=TASK,
-            ORG_BELT_DIR=str(BELT),
-            ORG_CANON_DIR=str(CANON_DIR),
-            ORG_PYTHON=sys.executable,
-        )
+        self.tree = tree
+        self.env = env()
         self.git("init", "-q")
         self.sha = self.commit("v1.0.0")
         (self.tree / "workflow-templates").mkdir()
@@ -159,70 +136,63 @@ class Pins:
             path.write_text(text)
         self.git("add", "--", name)
 
-    def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Stand in the planted tree as the task's main meets it."""
-        for name, value in self.env.items():
-            monkeypatch.setenv(name, value)
-        monkeypatch.chdir(self.tree)
 
-    def task(self) -> subprocess.CompletedProcess[str]:
-        """Run the task body in the planted tree.
-
-        Returns:
-            The finished process.
-
-        """
-        as_mise = self.task_run("lint:template-pins")
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.tree,
-            env=self.env | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
-
-
-@fixture
-def pins(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Pins:
-    """Give each row its own Pins.
+@pytest.fixture
+def pins(
+    tmp_path_factory: pytest.TempPathFactory,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+) -> Pins:
+    """Give a row a tree to stand in and a canon tree declaring the canon.
 
     Returns:
         The row's Pins.
 
     """
-    return Pins(tmp_path, env=env, task_run=task_run)
+    as_task(TASK)
+    canon = tmp_path_factory.mktemp("canon")
+    (canon / "security").mkdir()
+    (canon / "security" / "identity.toml").write_text(
+        'owner = "monumental-archive"\nrepo = ".github"\n'
+    )
+    monkeypatch.setattr(identity, "ROOT", canon)
+    tree = tmp_path_factory.mktemp("tree")
+    monkeypatch.chdir(tree)
+    return Pins(tree, env)
 
 
-@pytest.mark.belt_child
-def test_no_templates_is_skipped_by_name(pins: Pins) -> None:
-    """No workflow-templates/: the task says it skipped."""
-    shutil.rmtree(pins.tree / "workflow-templates")
-    done = pins.task()
-    assert done.returncode == 0, done.stderr
-    skipped = ["lint:template-pins: no workflow-templates/, skipped"]
-    assert done.stdout.splitlines() == skipped
+def test_no_templates_is_skipped_by_name(
+    pins: Pins, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No tracked workflow template: the task's skip line, 0 (#2706)."""
+    assert pins.tree.is_dir()
+    assert template_pins.main([]) == 0
+    assert capfd.readouterr() == (
+        "lint:template-pins: no workflow-templates/, skipped\n",
+        "",
+    )
 
 
-@pytest.mark.belt_child
-def test_canon_action_pin_passes(pins: Pins) -> None:
+def test_canon_action_pin_passes(pins: Pins, capfd: pytest.CaptureFixture[str]) -> None:
     """The canon action, at a released SHA, is scorecard's one pin."""
     pins.plant(SCORECARD, template(ACTION, pins.sha))
-    done = pins.task()
-    assert done.returncode == 0, done.stderr
+    status = template_pins.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
     expected = (
         "lint:template-pins: 1 pins at one ancestor SHA, scorecard calls no"
         " reusable, released as v1.0.0"
     )
-    assert done.stdout.splitlines() == [expected]
+    assert out.splitlines() == [expected]
 
 
 def test_both_canon_actions_on_one_released_sha_pass(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Scorecard's two canon actions, on one released SHA, pass (#2224)."""
     pins.plant(SCORECARD, report_job(pins.sha, pins.sha))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, SCORECARD])
+    status = template_pins.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     expected = (
@@ -233,13 +203,12 @@ def test_both_canon_actions_on_one_released_sha_pass(
 
 
 def test_canon_actions_on_two_shas_are_red(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Scorecard's two canon actions on two released SHAs are red, both named."""
     newer = pins.commit("v1.1.0")
     pins.plant(SCORECARD, report_job(pins.sha, newer))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, SCORECARD])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     violation = f"(templates disagree, 2 distinct SHAs: {pins.sha} {newer})"
@@ -247,34 +216,28 @@ def test_canon_actions_on_two_shas_are_red(
 
 
 def test_reusable_workflow_pin_is_red(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A reusable workflow pinned in scorecard.yml is red by message."""
     pins.plant(SCORECARD, template(REUSABLE, pins.sha))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, SCORECARD])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     violation = f"{SCORECARD}(pins a reusable workflow: self-contained by design)"
     assert err.splitlines() == red(violation)
 
 
-def test_short_sha_is_red(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_short_sha_is_red(pins: Pins, capfd: pytest.CaptureFixture[str]) -> None:
     """A pin that is not 40 hex is red by message."""
     pins.plant(STUB, template(REUSABLE, pins.sha[:12]))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     violation = f"{STUB}(pin is not a full 40-hex SHA)"
     assert err.splitlines() == red(violation)
 
 
-def test_a_side_branch_is_red(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_side_branch_is_red(pins: Pins, capfd: pytest.CaptureFixture[str]) -> None:
     """A released SHA off HEAD's line, sharing its root, is no ancestor."""
     home = pins.git("branch", "--show-current").strip()
     pins.git("checkout", "-q", "-b", "side")
@@ -282,24 +245,20 @@ def test_a_side_branch_is_red(
     pins.git("checkout", "-q", home)
     pins.commit()
     pins.plant(STUB, template(REUSABLE, side))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     assert err.splitlines() == red(f"{STUB}({side[:8]} not an ancestor of HEAD)")
 
 
-def test_foreign_history_is_red(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_foreign_history_is_red(pins: Pins, capfd: pytest.CaptureFixture[str]) -> None:
     """A SHA HEAD does not contain is red, and names no release."""
     home = pins.git("branch", "--show-current").strip()
     pins.git("checkout", "-q", "--orphan", "other")
     foreign = pins.commit("v9.0.0")
     pins.git("checkout", "-q", home)
     pins.plant(STUB, template(REUSABLE, foreign))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     violation = f"{STUB}({foreign[:8]} not an ancestor of HEAD)"
@@ -307,13 +266,12 @@ def test_foreign_history_is_red(
 
 
 def test_two_templates_on_one_sha_count_every_pin(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow pin and scorecard's action on one released SHA: 2 pins."""
     pins.plant(STUB, template(REUSABLE, pins.sha))
     pins.plant(SCORECARD, template(ACTION, pins.sha))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB, SCORECARD])
+    status = template_pins.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     expected = (
@@ -324,27 +282,25 @@ def test_two_templates_on_one_sha_count_every_pin(
 
 
 def test_a_violation_stands_when_a_later_template_holds(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A short pin in the first template, a clean second: still red."""
     pins.plant(STUB, template(REUSABLE, pins.sha[:12]))
     pins.plant(SCORECARD, template(ACTION, pins.sha))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB, SCORECARD])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     assert err.splitlines() == red(f"{STUB}(pin is not a full 40-hex SHA)")
 
 
 def test_every_pin_of_a_template_is_judged(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A short pin, then an unreleased one: both violations, in order."""
     untagged = pins.commit()
     text = template(REUSABLE, pins.sha[:12]) + f"      - uses: {REUSABLE}@{untagged}\n"
     pins.plant(STUB, text)
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     unreleased = (
@@ -355,28 +311,24 @@ def test_every_pin_of_a_template_is_judged(
 
 
 def test_templates_disagree_is_red(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two templates on two SHAs are red, both named."""
     newer = pins.commit("v1.1.0")
     pins.plant(STUB, template(REUSABLE, pins.sha))
     pins.plant(SCORECARD, template(ACTION, newer))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB, SCORECARD])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     violation = f"(templates disagree, 2 distinct SHAs: {pins.sha} {newer})"
     assert err.splitlines() == red(violation)
 
 
-def test_unreleased_sha_is_red(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_unreleased_sha_is_red(pins: Pins, capfd: pytest.CaptureFixture[str]) -> None:
     """An ancestor no tag names is red: a pin names a release."""
     untagged = pins.commit()
     pins.plant(STUB, template(REUSABLE, untagged))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     violation = (
@@ -387,13 +339,12 @@ def test_unreleased_sha_is_red(
 
 
 def test_a_tag_that_is_not_a_release_names_none(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A pin tagged only `nightly` names no release."""
     marked = pins.commit("nightly")
     pins.plant(STUB, template(REUSABLE, marked))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    status = template_pins.main([])
     err = capfd.readouterr().err
     assert status == 1
     violation = (
@@ -404,14 +355,13 @@ def test_a_tag_that_is_not_a_release_names_none(
 
 
 def test_no_release_tag_skips_the_release_check_by_name(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A clone whose one tag is no release says it skipped the check."""
     pins.git("tag", "-d", "v1.0.0")
     pins.git("tag", "nightly", pins.sha)
     pins.plant(STUB, template(REUSABLE, pins.sha))
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    status = template_pins.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     expected = (
@@ -422,75 +372,72 @@ def test_no_release_tag_skips_the_release_check_by_name(
     assert out.splitlines() == [expected]
 
 
-def test_not_utf8_is_an_error(
-    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A template that is not UTF-8 is refused by name, exit 2."""
+def test_not_utf8_is_the_one_refusal(pins: Pins) -> None:
+    """A template that is not UTF-8: refused, the file its subject, 2 (#2706)."""
     pins.plant(STUB, b"jobs: \xff\n")
-    pins.enter(monkeypatch)
-    status = template_pins.main([CANON, STUB])
+    with pytest.raises(findings.RefusedError) as refused:
+        template_pins.main([])
+    assert str(refused.value) == (
+        "cannot be read as UTF-8: 'utf-8' codec can't decode byte 0xff in"
+        " position 6: invalid start byte"
+    )
+    assert (refused.value.subject, refused.value.status) == (STUB, 2)
+
+
+def test_not_utf8_is_the_launchers_finding(
+    pins: Pins, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Ended as the launcher ends it: refused by name, exit 2."""
+    pins.plant(STUB, b"jobs: \xff\n")
+    assert launcher.ended(lambda: template_pins.main([])) == 2
     err = capfd.readouterr().err
-    assert status == template_pins.EXIT_ERROR
     assert err.startswith(f"lint:template-pins: {STUB}: cannot be read as UTF-8:"), err
 
 
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        pytest.param(
-            [],
-            (
-                "belt template-pins: error: the following arguments are required: "
-                "OWNER/REPO"
-            ),
-            id="nothing",
-        ),
-        pytest.param(
-            ["/repo", STUB],
-            "belt template-pins: error: argument OWNER/REPO: '/repo' is not OWNER/REPO",
-            id='["/repo", STUB]',
-        ),
-        pytest.param(
-            ["owner/", STUB],
-            (
-                "belt template-pins: error: argument OWNER/REPO: 'owner/' is not "
-                "OWNER/REPO"
-            ),
-            id='["owner/", STUB]',
-        ),
-    ],
-)
-def test_no_canon_is_a_usage_error(
-    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
+def test_no_identity_is_the_launchers_finding(
+    pins: Pins,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A usage error: argparse's exit 2 and its error.
+    """The canon is the identity's, never a default: its refusal, exit 1 (#579)."""
+    pins.plant(STUB, template(REUSABLE, pins.sha))
+    monkeypatch.setattr(identity, "ROOT", tmp_path)
+    assert launcher.ended(lambda: template_pins.main([])) == 1
+    declaration = tmp_path / "security" / "identity.toml"
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: {declaration} missing — a tree carrying the belt owes the"
+            " identity declaration (#579)\n"
+        ),
+    )
 
-    No canon, or one missing its owner or repository.
-    """
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command reads its own templates: one named is argparse's exit 2."""
     with pytest.raises(SystemExit) as ended:
-        template_pins.main(argv)
+        template_pins.main([STUB])
     out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt template-pins "), err
-    assert err.splitlines()[-1] == error
+    assert (ended.value.code, out) == (support.USAGE, "")
+    assert err.splitlines() == [
+        "usage: belt template-pins [-h]",
+        f"belt template-pins: error: unrecognized arguments: {STUB}",
+    ]
 
 
-def test_the_help_says_the_command_and_its_arguments(
+def test_the_help_says_the_command(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """--help: the description and each argument, by name."""
+    """--help: the usage and the description."""
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.setenv("PYTHON_COLORS", "0")
     with pytest.raises(SystemExit) as ended:
         template_pins.main(["--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:7] == [
-        "usage: belt template-pins [-h] OWNER/REPO [TEMPLATE ...]",
+    assert out.splitlines()[:3] == [
+        "usage: belt template-pins [-h]",
         "",
         "Check every template's canon pins",
-        "",
-        "positional arguments:",
-        "  OWNER/REPO",
-        "  TEMPLATE",
     ]

@@ -46,7 +46,7 @@ and the repository's own pin would go with it (the name rule is
         (belt/gate_cache_key.py), printing the reasons. Nothing disabled
         writes nothing.
 
-The table test (`tests/test_gate_tools.py`) holds the table to the tasks:
+The table test (`tests/repo/test_gate_tools.py`) holds the table to the tasks:
 every tool a gate task calls has a row, under a condition no narrower
 than that task's guard.
 """
