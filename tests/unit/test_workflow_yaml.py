@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, workflow_yaml
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -111,7 +110,7 @@ class Fixture:
         )
 
 
-@fixture
+@pytest.fixture
 def fixture_state(tmp_path: Path) -> Fixture:
     """Give each row its own Fixture.
 
@@ -177,32 +176,29 @@ def test_every_written_shape_is_read(fixture_state: Fixture) -> None:
 def test_with_is_a_mapping(fixture_state: Fixture) -> None:
     """A step's inputs are nested, in file order."""
     (step,) = [s for s in fixture_state.first() if s.get("name") == "inputs"]
-    want: dict[str, object] = {"path": "one", "key": "two", "run": "echo $x"}
-    assert want == step["with"]
+    assert step["with"] == {"path": "one", "key": "two", "run": "echo $x"}
 
 
 def test_a_step_list_at_its_key_indent_is_read(fixture_state: Fixture) -> None:
     """`- ` flush with `steps:` is the same list."""
     found = workflow_yaml.jobs(workflow_yaml.document(fixture_state.workflow))["flush"]
-    want: list[dict[str, object]] = [
+    assert workflow_yaml.steps(found) == [
         {"name": "at its key's indent", "run": "echo flush"}
     ]
-    assert want == workflow_yaml.steps(found)
 
 
 def test_a_reusable_workflow_caller_has_no_steps(fixture_state: Fixture) -> None:
     """A job that only `uses:` another workflow returns an empty list."""
     found = workflow_yaml.jobs(workflow_yaml.document(fixture_state.workflow))["caller"]
-    assert list[dict[str, object]]() == workflow_yaml.steps(found)
+    assert workflow_yaml.steps(found) == []
 
 
 def test_an_action_reads_through_its_runs(fixture_state: Fixture) -> None:
     """A composite action's steps are `runs.steps`."""
     action = workflow_yaml.document(fixture_state.action)
-    want: list[dict[str, object]] = [
+    assert workflow_yaml.steps(decoded.as_object(action["runs"], "runs")) == [
         {"name": "inside", "shell": "bash", "run": "echo action"}
     ]
-    assert want == workflow_yaml.steps(decoded.as_object(action["runs"], "runs"))
 
 
 # Each block header, commented or not, and the text bash receives from
@@ -237,7 +233,7 @@ class Headers(Fixture):
         return workflow_yaml.steps(job)
 
 
-@fixture
+@pytest.fixture
 def headers(tmp_path: Path) -> Headers:
     """Give each row its own Headers.
 
@@ -257,8 +253,7 @@ def test_each_header_form_opens_a_block(
         "jobs:\n  j:\n    steps:\n      - name: s\n"
         f"        run: {header}\n          a: b\n          echo x\n"
     )
-    steps: list[dict[str, object]] = [{"name": "s", "run": want}]
-    assert steps == found
+    assert found == [{"name": "s", "run": want}]
 
 
 def test_an_input_header_opens_a_block(headers: Headers) -> None:
@@ -267,10 +262,7 @@ def test_an_input_header_opens_a_block(headers: Headers) -> None:
         "jobs:\n  j:\n    steps:\n      - name: s\n        with:\n"
         "          script: | # note\n            a: b\n            echo x\n"
     )
-    want: list[dict[str, object]] = [
-        {"name": "s", "with": {"script": "a: b\necho x\n"}}
-    ]
-    assert want == found
+    assert found == [{"name": "s", "with": {"script": "a: b\necho x\n"}}]
 
 
 def test_a_value_that_is_not_a_header_is_one_line(headers: Headers) -> None:
@@ -278,16 +270,13 @@ def test_a_value_that_is_not_a_header_is_one_line(headers: Headers) -> None:
     found = headers.read(
         "jobs:\n  j:\n    steps:\n      - name: s\n        run: echo a | cat # note\n"
     )
-    want: list[dict[str, object]] = [{"name": "s", "run": "echo a | cat"}]
-    assert want == found
+    assert found == [{"name": "s", "run": "echo a | cat"}]
 
 
 def test_jobs_are_in_file_order(fixture_state: Fixture) -> None:
     """The mapping's order is the file's."""
     found = workflow_yaml.jobs(workflow_yaml.document(fixture_state.workflow))
-    want: list[str] = ["first", "flush", "caller"]
-    order: list[str] = list(found)
-    assert want == order
+    assert list(found) == ["first", "flush", "caller"]
 
 
 def test_on_stays_the_string_on(fixture_state: Fixture) -> None:
@@ -298,8 +287,7 @@ def test_on_stays_the_string_on(fixture_state: Fixture) -> None:
 
 def test_a_file_with_no_jobs_has_none(fixture_state: Fixture) -> None:
     """An action has no `jobs`; reading them is empty, not an error."""
-    none: dict[str, dict[str, object]] = {}
-    assert none == workflow_yaml.jobs(workflow_yaml.document(fixture_state.action))
+    assert workflow_yaml.jobs(workflow_yaml.document(fixture_state.action)) == {}
 
 
 def test_a_file_yq_cannot_parse_is_refused_with_its_message(
@@ -341,7 +329,7 @@ class Runs(Fixture):
         return [(r.text, r.alias) for r in workflow_yaml.runs(path)]
 
 
-@fixture
+@pytest.fixture
 def runs_state(tmp_path: Path) -> Runs:
     """Give each row its own Runs.
 
@@ -420,8 +408,7 @@ def test_an_input_named_run_is_no_command(runs_state: Runs) -> None:
         "      - run: echo step\n"
     )
     texts = [r.text for r in workflow_yaml.runs(inputs)]
-    want: list[str] = ["echo step"]
-    assert want == texts
+    assert texts == ["echo step"]
 
 
 def test_a_run_yaml_reads_as_no_string_is_its_text(runs_state: Runs) -> None:
@@ -431,11 +418,7 @@ def test_a_run_yaml_reads_as_no_string_is_its_text(runs_state: Runs) -> None:
         for r in workflow_yaml.runs(runs_state.workflow)
         if r.name in {"boolean", "number"}
     }
-    want: dict[str | None, tuple[str, str]] = {
-        "boolean": ("true", ""),
-        "number": ("1.10", ""),
-    }
-    assert want == found
+    assert found == {"boolean": ("true", ""), "number": ("1.10", "")}
 
 
 def test_an_alias_of_a_non_string_is_its_anchors_text(runs_state: Runs) -> None:
@@ -443,13 +426,7 @@ def test_an_alias_of_a_non_string_is_its_anchors_text(runs_state: Runs) -> None:
     found = runs_state.read_steps(
         "      - run: &a true\n      - run: *a\n      - run: &b 1.10\n      - run: *b\n"
     )
-    want: list[tuple[str, bool]] = [
-        ("true", False),
-        ("true", True),
-        ("1.10", False),
-        ("1.10", True),
-    ]
-    assert want == found
+    assert found == [("true", False), ("true", True), ("1.10", False), ("1.10", True)]
 
 
 def test_a_null_run_is_no_command(runs_state: Runs) -> None:
@@ -457,8 +434,7 @@ def test_a_null_run_is_no_command(runs_state: Runs) -> None:
     found = runs_state.read_steps(
         "      - run: ~\n      - run: null\n      - run:\n        name: bare\n"
     )
-    want: list[tuple[str, bool]] = [("", False), ("", False), ("", False)]
-    assert want == found
+    assert found == [("", False), ("", False), ("", False)]
 
 
 def test_an_action_run_is_placed(runs_state: Runs) -> None:

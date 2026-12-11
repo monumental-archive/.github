@@ -13,7 +13,7 @@ the runner unescapes it: the message's `%`, CR and LF as `%25`, `%0D`
 and `%0A`; a property's value (`file`, `line`, `title`) also its `:`
 and `,` as `%3A` and `%2C`. One line, flushed. Nothing else in the
 canon's Python prints any workflow command;
-tests/test_workflow_command.py holds that law over the tracked helpers.
+tests/repo/test_workflow_command.py holds that law over the tracked helpers.
 
 Every belt module reaches it the one way, `from belt import
 workflow_command` (#2177).
