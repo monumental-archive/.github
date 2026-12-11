@@ -1,13 +1,14 @@
-"""Table tests for lint:caller-permissions and its helper (#1911).
+"""Table tests for caller_permissions.py, lint:caller-permissions' command (#1911).
 
 Each row plants a git tree and a stub `stele` on PATH that logs its
 arguments, says a line on stderr, prints the row's report and exits
-with the row's status, then asserts the exit status and every line
-printed: the skip when the tree tracks no workflow, an untracked
-workflow (still a skip), a passing join end to end, stele missing,
-stele's FAIL with its findings and the fix, and a call with an argument.
-Three rows run the task's own body, read from
-mise/config.toml; the rest call the helper's `main` in this process.
+with the row's status, then calls the command's `main` in this
+process, as the launcher ends it, and asserts the exit status and
+every line printed: the skip when the tree tracks no workflow and when
+its one workflow is untracked (#2706), stele never run; a pass, stele
+called once on the canon tree the package sits in (belt/tree.py's
+`ROOT`) however many workflows; stele missing, and stele's FAIL with
+its findings, each a refusal; and a call with an argument.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -19,34 +20,18 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import caller_permissions
-from belt.testing.typed_pytest import fixture
+from belt import caller_permissions, findings, launcher
+from belt.tree import ROOT
 from tests import support
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-# The task that runs the helper, whose name its findings carry (#1934).
+# The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:caller-permissions"
-
-
-@fixture
-def _task(as_task: Callable[[str], None]) -> None:
-    """Run every row as the task does, recording no finding."""
-    as_task(TASK)
-
-
-pytestmark = pytest.mark.usefixtures("_task")
-
-
-BELT = support.MISE
-# The real canon, the package's own tree: the call names it, and the
-# stub stele reads no policy.
-CANON = str(support.CANON)
+# The canon tree the package sits in: the call names it, and the stub
+# stele reads no policy.
+CANON = str(ROOT)
 STUB = """\
 import os, sys
 with open(os.environ["STUB_LOG"], "a") as log:
@@ -92,10 +77,8 @@ class Planted:
         request: pytest.FixtureRequest,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
     ) -> None:
         """Plant an empty tree and the stub, which answers PASS."""
-        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.bin = Path(tempfile.mkdtemp())
@@ -107,9 +90,7 @@ class Planted:
         self.doc = self.bin / "doc.json"
         base = self.make_env(
             MISE_TASK_NAME=TASK,
-            ORG_BELT_DIR=str(BELT),
-            ORG_CANON_DIR=CANON,
-            ORG_PYTHON=sys.executable,
+            ORG_FINDINGS="",
             STUB_LOG=str(self.log),
             STUB_DOC=str(self.doc),
         )
@@ -164,37 +145,35 @@ class Planted:
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
 
-    def task(self) -> subprocess.CompletedProcess[str]:
-        """Run the task body in the planted tree.
 
-        Returns:
-            The finished process.
+def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
+    """Run the command in the working directory, as the launcher ends it.
 
-        """
-        as_mise = self.task_run(TASK)
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.tree,
-            env=self.env | as_mise.env,
-            capture_output=True,
-            text=True,
-        )
+    Returns:
+        The status, then stdout's and stderr's lines.
+
+    """
+    status = launcher.ended(lambda: caller_permissions.main([]))
+    out, err = capfd.readouterr()
+    return status, out.splitlines(), err.splitlines()
 
 
-@fixture
+@pytest.fixture
 def planted(
     tmp_path: Path,
     request: pytest.FixtureRequest,
     env: support.Env,
-    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Planted:
-    """Give each row its own Planted.
+    """Give each row its own Planted, stood in as the task.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, request, env=env, task_run=task_run)
+    state = Planted(tmp_path, request, env=env)
+    state.enter(monkeypatch)
+    return state
 
 
 CALL = "\t".join([
@@ -211,49 +190,57 @@ CALL = "\t".join([
 SKIPPED = ["lint:caller-permissions: no workflows, skipped"]
 
 
-@pytest.mark.belt_child
-def test_no_workflows_is_skipped_by_name(planted: Planted) -> None:
-    """No tracked workflow: the task says it skipped, stele never runs."""
-    done = planted.task()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == SKIPPED
+def no_stele(bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put on PATH only git, which the selection runs: no stele."""
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(support.tool("git"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+
+def test_no_workflows_is_skipped_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No tracked workflow: the command says it skipped, stele never runs (#2706)."""
+    assert caller_permissions.main([]) == 0
+    assert capfd.readouterr() == ("\n".join([*SKIPPED, ""]), "")
     assert planted.logged() == []
 
 
-@pytest.mark.belt_child
-def test_an_untracked_workflow_is_no_workflow(planted: Planted) -> None:
-    """A workflow git does not track: still skipped."""
+def test_an_untracked_workflow_is_no_workflow(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow git does not track: still skipped, stele never runs (#2706)."""
     planted.plant("ci.yml", track=False)
-    done = planted.task()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == SKIPPED
+    assert run(capfd) == (0, SKIPPED, [])
+    assert planted.logged() == []
 
 
-@pytest.mark.belt_child
-def test_a_pass_through_the_task(planted: Planted) -> None:
-    """A tracked workflow: the body calls stele on the canon tree, PASS."""
+def test_stele_missing_is_refused(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No stele on PATH: a refusal by name, nothing run."""
     planted.plant("ci.yml")
-    done = planted.task()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == ["lint:caller-permissions: stele: PASS"]
-    assert done.stderr.splitlines() == ["stub stele: walking"]
-    assert planted.logged() == [CALL]
+    no_stele(planted.tree / "bin", monkeypatch)
+    with pytest.raises(findings.RefusedError) as refused:
+        caller_permissions.main([])
+    error = refused.value
+    assert (str(error), error.subject, error.detail, error.status) == (
+        "stele missing from the belt",
+        "",
+        (),
+        1,
+    )
+    assert planted.logged() == []
 
 
-def test_stele_missing_is_red(
+def test_stele_missing_is_red_by_name(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No stele on PATH: red by name, nothing run."""
+    """The launcher writes it, under the task's name."""
     planted.plant("ci.yml")
-    planted.env["PATH"] = str(planted.tree)
-    planted.enter(monkeypatch)
-    status = caller_permissions.main([])
-    out, err = capfd.readouterr()
-    assert status == caller_permissions.EXIT_RED
-    assert out == ""
+    no_stele(planted.tree / "bin", monkeypatch)
     expected = ["lint:caller-permissions: stele missing from the belt"]
-    assert err.splitlines() == expected
-    assert planted.logged() == []
+    assert run(capfd) == (1, [], expected)
 
 
 def test_a_short_grant_is_red_with_the_fix(
@@ -263,10 +250,6 @@ def test_a_short_grant_is_red_with_the_fix(
     planted.plant("ci.yml")
     planted.answer(FAIL, 1)
     planted.enter(monkeypatch)
-    status = caller_permissions.main([])
-    out, err = capfd.readouterr()
-    assert status == caller_permissions.EXIT_RED
-    assert out.splitlines() == ["lint:caller-permissions: stele: FAIL"]
     expected = [
         "stub stele: walking",
         "lint:caller-permissions: .github/workflows/release.yml: caller-grant",
@@ -274,33 +257,29 @@ def test_a_short_grant_is_red_with_the_fix(
         "  actual: absent",
         *FIX,
     ]
-    assert err.splitlines() == expected
+    assert run(capfd) == (1, ["lint:caller-permissions: stele: FAIL"], expected)
     assert planted.logged() == [CALL]
 
 
-def test_a_pass_is_quiet(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_pass_is_quiet(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """A PASS from stele: its report alone, exit 0."""
     planted.plant("ci.yml")
-    planted.enter(monkeypatch)
-    status = caller_permissions.main([])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.splitlines() == ["lint:caller-permissions: stele: PASS"]
+    assert run(capfd) == (
+        0,
+        ["lint:caller-permissions: stele: PASS"],
+        ["stub stele: walking"],
+    )
+    assert planted.logged() == [CALL]
 
 
 def test_every_workflow_is_one_call(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two workflows: one call, judging the tree's callers."""
     planted.plant("ci.yml")
     planted.plant("release.yml")
-    planted.enter(monkeypatch)
-    status = caller_permissions.main([])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.splitlines() == ["lint:caller-permissions: stele: PASS"]
+    status, out, _err = run(capfd)
+    assert (status, out) == (0, ["lint:caller-permissions: stele: PASS"])
     assert planted.logged() == [CALL]
 
 
@@ -316,15 +295,12 @@ def test_help_says_what_it_judges(capfd: pytest.CaptureFixture[str]) -> None:
 
 
 def test_an_argument_is_a_usage_error(
-    planted: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An argument: argparse's exit 2, its usage and error; stele never runs.
 
     The canon is the package's own tree, so nothing is handed one (#2681).
     """
-    planted.enter(monkeypatch)
     with pytest.raises(SystemExit) as ended:
         caller_permissions.main(["x"])
     out, err = capfd.readouterr()

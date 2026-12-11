@@ -5,7 +5,10 @@ size as a hand-written count beside the roster that already names every
 member. Both now reconcile the token's listing against the roster BY
 NAME through this one module, called in process, so a row here covers
 both guards. Each row plants a git tree holding the roster and calls
-`reconcile` in this process.
+`reconcile` in this process, ended as the launcher ends a command: a
+roster that cannot be read is the one refusal (#2706), its finding
+written by `launcher.ended`. The canon's own roster is
+tests/repo/test_roster.py's.
 
 Every row asserts the exact message, not only the exit status (a red
 scored on status alone can pass for the wrong reason), and no message
@@ -19,13 +22,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import roster
-from belt.testing.typed_pytest import fixture
-from tests import support
+from belt import findings, launcher, roster
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    from tests import support
 
 ROSTER = ["alpha", "beta", "gamma"]
 PATH = "assert-policy.json"
@@ -59,7 +62,7 @@ def policy(names: Sequence[object]) -> str:
     return json.dumps(body)
 
 
-@fixture
+@pytest.fixture
 def tree(tmp_path: Path, track: support.Track, as_task: Callable[[str], None]) -> Path:
     """Give each row an empty git tree, findings named for `probe`.
 
@@ -84,7 +87,7 @@ def planted(tree: Path, track: support.Track, text: str = policy(ROSTER)) -> Pat
     return tree
 
 
-@fixture
+@pytest.fixture
 def rostered(tree: Path, track: support.Track) -> Path:
     """Give a row a tree tracking the three-member roster.
 
@@ -98,13 +101,13 @@ def rostered(tree: Path, track: support.Track) -> Path:
 def reconciled(
     tree: Path, listing: list[str], capfd: pytest.CaptureFixture[str]
 ) -> tuple[int, str]:
-    """Reconcile `listing` against the tree's roster.
+    """Reconcile `listing` against the tree's roster, ended as a command is.
 
     Returns:
         The status and what was printed on stderr.
 
     """
-    status = roster.reconcile(listing, tree, PATH)
+    status = launcher.ended(lambda: roster.reconcile(listing, tree, PATH))
     out, err = capfd.readouterr()
     assert not out
     return status, err
@@ -227,12 +230,18 @@ def test_a_tracked_roster_gone_from_disk_is_unreadable(
     assert reconciled(tree, ROSTER, capfd) == (roster.REFUSED, UNREADABLE.format(gone))
 
 
-def test_the_canon_roster_is_the_default(capfd: pytest.CaptureFixture[str]) -> None:
-    """Unnamed, the roster is the canon's slsa/assert-policy.json."""
-    assert roster.ROSTER == "slsa/assert-policy.json"
-    names = roster.members(support.CANON)
-    assert names
-    assert capfd.readouterr() == ("", "")
+def test_an_unreadable_roster_is_the_one_refusal(tree: Path) -> None:
+    """The refusal carries the roster's words, no subject, and REFUSED."""
+    with pytest.raises(findings.RefusedError) as refused:
+        roster.members(tree, PATH)
+    assert str(refused.value) == (
+        "no roster at assert-policy.json — the population is named there, and"
+    )
+    assert (refused.value.subject, refused.value.detail, refused.value.status) == (
+        "",
+        ("without it an unseen repository cannot be told from a clean one.",),
+        roster.REFUSED,
+    )
 
 
 def test_no_message_asks_for_a_number(

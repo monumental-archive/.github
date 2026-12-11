@@ -36,15 +36,6 @@ DIFFERENT = 1
 REFUSED = 2
 
 
-class RosterError(Exception):
-    """The roster cannot be read; the message and detail say why."""
-
-    def __init__(self, message: str, *detail: str) -> None:
-        """Keep the finding's message, and its detail lines beside it."""
-        super().__init__(message)
-        self.detail = detail
-
-
 def members(root: Path, roster: str = ROSTER) -> set[str]:
     """Read the names the roster lists.
 
@@ -52,13 +43,15 @@ def members(root: Path, roster: str = ROSTER) -> set[str]:
         Each `.population.repositories[].repo`.
 
     Raises:
-        RosterError: the roster is untracked, unreadable, or names none.
+        findings.RefusedError: the roster is untracked, unreadable, or
+            names none, ending REFUSED.
 
     """
     if not tracked.has(roster, root):
-        msg = f"no roster at {roster} — the population is named there, and"
-        raise RosterError(
-            msg, "without it an unseen repository cannot be told from a clean one."
+        raise findings.RefusedError(
+            f"no roster at {roster} — the population is named there, and",
+            ["without it an unseen repository cannot be told from a clean one."],
+            status=REFUSED,
         )
     try:
         policy = decoded.as_object(
@@ -71,29 +64,31 @@ def members(root: Path, roster: str = ROSTER) -> set[str]:
             for member in listed
         }
     except (OSError, decoded.UndecodableError) as err:
-        msg = f"{roster} has no readable .population.repositories[].repo: {err}"
-        raise RosterError(msg) from None
+        raise findings.RefusedError(
+            f"{roster} has no readable .population.repositories[].repo: {err}",
+            status=REFUSED,
+        ) from err
     if not names:
-        msg = f"{roster} names no repositories — an empty roster"
-        raise RosterError(msg, "reconciles against nothing.")
+        raise findings.RefusedError(
+            f"{roster} names no repositories — an empty roster",
+            ["reconciles against nothing."],
+            status=REFUSED,
+        )
     return names
 
 
 def reconcile(listing: Iterable[str], root: Path, roster: str = ROSTER) -> int:
     """Compare the token's listing with the roster in `root`, by name.
 
-    A blank name in the listing is no name.
+    A blank name in the listing is no name; a roster that cannot be
+    read is `members`' refusal, ending REFUSED.
 
     Returns:
         EQUAL when the sets are equal; DIFFERENT with every difference
-        named; REFUSED when the roster cannot be read.
+        named.
 
     """
-    try:
-        named = members(root, roster)
-    except RosterError as err:
-        findings.finding("", str(err), err.detail)
-        return REFUSED
+    named = members(root, roster)
     seen = {name for name in listing if name.strip()}
     for repo in sorted(seen - named):
         findings.finding(

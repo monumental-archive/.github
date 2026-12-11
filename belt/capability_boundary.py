@@ -17,10 +17,12 @@ Three line tests, each on one line of the file:
 Scope is per FILE: one marker covers every grant in it.
 
 Usage:
-  belt capability-boundary WORKFLOW...
+  belt capability-boundary
 
-Each workflow is read as UTF-8, strictly. Exit 0 with one line, 1 with
-every unmarked file named, 2 on a usage or read error. Stdlib only.
+The workflows are the tracked ones (belt/selections.py's `workflows`);
+with none, the command says it skipped. Each is read as UTF-8,
+strictly. Exit 0 with one line, 1 with every unmarked file named, 2 on
+a usage or read error, the refusal naming the file. Stdlib only.
 """
 
 from __future__ import annotations
@@ -29,9 +31,9 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, selections
+from belt.skipped import skipped
 
-EXIT_RED = 1
 EXIT_ERROR = 2
 # grep's [[:space:]] within one line. load_text reads a CRLF or a lone CR
 # as a newline, so a line holds no CR.
@@ -66,44 +68,40 @@ def unmarked(text: str) -> bool:
     )
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    workflows: list[str]
-
-
 def main(argv: list[str]) -> int:
-    """Judge every workflow named.
+    """Judge every tracked workflow.
 
     Returns:
-        0 when none breaches the boundary, EXIT_RED when one does,
-        EXIT_ERROR on a usage or read error.
+        0 when none breaches the boundary, or there is none to judge;
+        argparse's 2 on a usage error.
+
+    Raises:
+        findings.RefusedError: a workflow that cannot be read (status
+            EXIT_ERROR, naming it), or workflows that breach the
+            boundary, each named.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt capability-boundary", description="Judge every workflow named"
+        prog="belt capability-boundary", description="Judge every tracked workflow"
     )
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
+    workflows = selections.selected("workflows")
+    if not workflows:
+        return skipped("no workflows")
     bad = ""
-    for name in args.workflows:
-        path = Path(name)
+    for name in workflows:
         try:
-            text = decoded.load_text(path.read_bytes())
+            text = decoded.load_text(Path(name).read_bytes())
         except (OSError, decoded.UndecodableError) as err:
-            findings.finding("", f"{path}: {err}")
-            return EXIT_ERROR
+            raise findings.RefusedError(
+                str(err), subject=name, status=EXIT_ERROR
+            ) from err
         if unmarked(text):
             bad += f" {name}"
     if bad:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "workflow_call workflow holds id-token",
             [f"without a capability-boundary marker:{bad}"],
         )
-        return EXIT_RED
     print("lint:capability-boundary: ok")
     return 0
