@@ -6,12 +6,20 @@ a step executes with nothing red until then. The tasks' comments in
 mise/config.toml have the reasons; security/README.md is the record of
 the same list.
 
-    belt actions-allowed lint --owner OWNER FILE...
-        lint:actions-allowed: judges every `uses:` in the files named
-        (the action lints' one selection, belt/selections.py);
-    belt actions-allowed audit --owner OWNER
+    belt actions-allowed lint
+        lint:actions-allowed: judges every `uses:` in the tracked
+        workflows and actions (the action lints' one selection,
+        belt/selections.py); with none, it says it skipped;
+    belt actions-allowed audit
         audit:actions-allowlist: compares the list with the live org
-        setting, read with `gh api`.
+        setting, read with `gh api`; in a tree that tracks no
+        `security/identity.toml`, not the canon, it says it skipped.
+        That identity guard is the whole guard (#738): the two things
+        compared are the live setting and the belt's own copy, so the
+        audit has no tree input of its own to red on.
+
+Both name the canon owner as the identity declaration does
+(belt/identity.py), read in process.
 
 Both read the one list, `patterns`: the audit once scraped the lint's
 own text for its list, the lint's spelling changed, and the audit died
@@ -24,7 +32,7 @@ github_owned_allowed=true covers the actions/ and github/ owners.
 verified_allowed=false: a Marketplace verification badge is a publisher
 check, not a supply-chain one, and it is not ours to revoke.
 
-Exit 0 with one line, 1 with the finding, 2 on a usage error. Stdlib
+Exit 0 with one line, 1 with the refusals, 2 on a usage error. Stdlib
 only.
 """
 
@@ -36,9 +44,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, identity, selections, tracked
+from belt.skipped import skipped
 
-EXIT_RED = 1
 GITHUB_OWNED = ("actions/*", "github/*")
 # grep's [[:space:]] and [^[:space:]] within one line.
 SPACE = r"[ \t\r\f\v]"
@@ -103,24 +111,28 @@ def lint(owner: str, files: list[str]) -> int:
 
     Local references (`./path`, `$/path`) are the repository's own tree,
     never a third party: the allowlist does not govern them. A file that
-    cannot be read is its own finding, and the files after it are still
+    cannot be read is its own refusal, and the files after it are still
     judged.
 
     Returns:
-        0 when every file is read and every reference is permitted, else
-        EXIT_RED.
+        0 when every file is read and every reference is permitted.
+
+    Raises:
+        ExceptionGroup: one `findings.RefusedError` per file that cannot
+            be read, then one naming every forbidden reference.
 
     """
     allowed = patterns(owner)
-    unreadable = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+    refused: list[findings.RefusedError] = []
     bad = ""
     checked = 0
     for name in files:
         try:
             text = Path(name).read_bytes().decode(errors="surrogateescape")
         except OSError as err:
-            findings.finding("", f"{name}: cannot be read: {err.strerror}")
-            unreadable = True
+            refused.append(
+                findings.RefusedError(f"cannot be read: {err.strerror}", subject=name)
+            )
             continue
         for ref in refs(text):
             if ref.startswith(("./", "$/")):
@@ -129,26 +141,26 @@ def lint(owner: str, files: list[str]) -> int:
             if not permitted(ref, allowed):
                 bad += f" {name}({ref})"
     if bad:
-        findings.finding(
-            "",
-            f"uses: an action the org allowlist forbids:{bad}",
-            [
-                f"allowed: GitHub-owned plus {' '.join(allowed)}",
-                (
-                    "GitHub refuses these at 'Set up job', so nothing goes red"
-                    " until a run dies"
-                ),
-                "widen the org setting deliberately, or use an allowed action",
-            ],
+        refused.append(
+            findings.RefusedError(
+                f"uses: an action the org allowlist forbids:{bad}",
+                [
+                    f"allowed: GitHub-owned plus {' '.join(allowed)}",
+                    (
+                        "GitHub refuses these at 'Set up job', so nothing goes red"
+                        " until a run dies"
+                    ),
+                    "widen the org setting deliberately, or use an allowed action",
+                ],
+            )
         )
-        return EXIT_RED
-    if unreadable:
-        return EXIT_RED
+    if refused:
+        raise ExceptionGroup("lint:actions-allowed", refused)
     print(f"lint:actions-allowed: {checked} action reference(s), all permitted")
     return 0
 
 
-def live_setting(owner: str) -> dict[str, object] | None:
+def live_setting(owner: str) -> dict[str, object]:
     """Read the live org setting.
 
     The read comes first, and a read that fails is its own red, never
@@ -160,38 +172,38 @@ def live_setting(owner: str) -> dict[str, object] | None:
     it.
 
     Returns:
-        The answer, or None after its finding.
+        The answer.
+
+    Raises:
+        findings.RefusedError: gh is missing, the read failed, or the
+            answer is not JSON holding `patterns_allowed`.
 
     """
     if shutil.which("gh") is None:
-        findings.finding("", "gh missing")
-        return None
+        raise findings.RefusedError("gh missing")
     endpoint = f"orgs/{owner}/actions/permissions/selected-actions"
     done = subprocess.run(["gh", "api", endpoint], capture_output=True)
     if done.returncode != 0:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             f"could not read {endpoint}",
             [
                 "no comparison was made — this red is 'unreadable', not 'drifted'.",
                 "The endpoint needs an org-admin-capable token (AUDIT_TOKEN).",
             ],
         )
-        return None
     try:
         live = decoded.load_json(done.stdout)
     except decoded.UndecodableError as err:
-        findings.finding("", f"the answer from {endpoint} could not be read: {err}")
-        return None
+        raise findings.RefusedError(
+            f"the answer from {endpoint} could not be read: {err}"
+        ) from err
     if not decoded.is_object(live) or not decoded.is_strings(
         live.get("patterns_allowed")
     ):
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "the endpoint answered without patterns_allowed"
-            " — refusing to compare against null",
+            " — refusing to compare against null"
         )
-        return None
     return live
 
 
@@ -229,23 +241,22 @@ def audit(owner: str) -> int:
     """Compare the live org allowlist with the belt's list.
 
     Returns:
-        0 when they match, else EXIT_RED.
+        0 when they match.
+
+    Raises:
+        findings.RefusedError: the setting cannot be read, or it differs,
+            every difference named.
 
     """
-    live = live_setting(owner)
-    if live is None:
-        return EXIT_RED
-    fail = drift(live, owner)
+    fail = drift(live_setting(owner), owner)
     if fail:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             fail,
             [
                 "reconcile belt/actions_allowed.py and security/README.md",
                 "with the live setting, or put the live setting back",
             ],
         )
-        return EXIT_RED
     print("audit:actions-allowlist: live org allowlist matches the belt")
     return 0
 
@@ -254,15 +265,14 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     reader: str
-    owner: str
-    files: list[str]
 
 
 def main(argv: list[str]) -> int:
-    """Run the lint or the audit.
+    """Run the lint or the audit, on the canon owner.
 
     Returns:
-        The reader's status; 2 on a usage error.
+        The reader's status; 0 when it does not apply, after its skip
+        line; 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -270,15 +280,19 @@ def main(argv: list[str]) -> int:
         description="Judge uses: against the org Actions allowlist, or audit it",
     )
     readers = parser.add_subparsers(dest="reader", required=True)
-    linting = readers.add_parser("lint", help="judge every uses: in the files named")
-    linting.add_argument("--owner", required=True, help="the canon owner")
-    linting.add_argument("files", nargs="+", metavar="FILE")
-    auditing = readers.add_parser("audit", help="compare with the live org setting")
-    auditing.add_argument("--owner", required=True, help="the canon owner")
+    readers.add_parser(
+        "lint", help="judge every uses: in the tracked workflows and actions"
+    )
+    readers.add_parser("audit", help="compare with the live org setting")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
     if args.reader == "lint":
-        return lint(args.owner, args.files)
-    return audit(args.owner)
+        files = selections.selected("actions")
+        if not files:
+            return skipped("no workflows or actions")
+        return lint(identity.field("owner"), files)
+    if not tracked.has("security/identity.toml"):
+        return skipped("no tracked security/identity.toml, not the canon")
+    return audit(identity.field("owner"))

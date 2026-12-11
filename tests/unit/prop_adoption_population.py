@@ -11,7 +11,8 @@ over generated population documents:
   track, `release` and `publish` exactly when it has released; and the
   order of the members never changes the gaps the walk names.
 - Refusal (R): whatever bytes stele prints, `load` returns a population
-  or raises its own RefusalError, never anything else.
+  or raises the one refusal, `findings.RefusedError`, never anything
+  else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -20,12 +21,11 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 from typing import TYPE_CHECKING, TypedDict
 
-from hypothesis import example
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import adoption_population as ap
-from belt import audit_adoption
-from belt.testing.typed_hypothesis import given
+from belt import audit_adoption, findings
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -163,9 +163,9 @@ def test_member_order_does_not_matter(
     b' "reconciliation": {"undeclared": [], "unlisted": []}}'
 )
 def test_population_or_refusal(printed: bytes) -> None:
-    """A population that names someone, or RefusalError."""
+    """A population that names someone, or the refusal."""
     try:
         pop = ap.load(printed)
-    except ap.RefusalError:
+    except findings.RefusedError:
         return
     assert pop.members or pop.undeclared or pop.unlisted

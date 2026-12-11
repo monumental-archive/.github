@@ -48,7 +48,7 @@
 # No inputs, by design — zero caller-controlled expansion.
 # One secret: the gate's atlas-token, exported as ATLAS_TOKEN on every
 # step that runs the suite, as ci.yml's gate step does (#1927;
-# tests/test_audit_legs.py holds the three to each other).
+# tests/repo/test_audit_legs.py holds the three to each other).
 ---
 name: repo-mutants
 
@@ -184,7 +184,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The belt pins cargo-mutants `lazy`, so the bare install above —
@@ -293,7 +293,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The belt pins gomu `lazy`, so the bare install above — and every
@@ -407,7 +407,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The leg writes its counts for the totals job into the summary
@@ -515,7 +515,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.12.2
+          version: 2026.12.3
           cache: false
 
       # The caller's own dependencies, StrykerJS among them, from its own
