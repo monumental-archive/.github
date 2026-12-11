@@ -47,6 +47,7 @@ from pathlib import Path
 
 from belt import coverage_floor, coverage_measure, decoded, findings
 from belt.release import coverage_figures as figures
+from belt.skipped import skipped
 
 LABEL = figures.LABEL
 NO_FORGE = "no GH_TOKEN or GITHUB_REPOSITORY"
@@ -171,9 +172,8 @@ def derive(version: str) -> int:
     # Opt-in, unchanged and explicit (#652): a repository with no floor
     # has adopted no coverage ratchet and owes nothing.
     if not coverage_floor.DEFAULT_PATH.is_file():
-        print(f"no {coverage_floor.DEFAULT_PATH}, skipped")
         emit("")
-        return 0
+        return skipped(f"no {coverage_floor.DEFAULT_PATH}")
     sha = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         stdout=subprocess.PIPE,

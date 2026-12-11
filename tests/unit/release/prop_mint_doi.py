@@ -59,7 +59,7 @@ def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
 
 JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
 # Two ids, to be reordered.
-TWO_IDS: list[str] = ["MIT", "Apache-2.0"]
+TWO_IDS = ["MIT", "Apache-2.0"]
 
 
 def ids_or_refusal(licence: str) -> list[str] | None:
@@ -150,10 +150,8 @@ def test_order_insensitive(words: list[str], data: st.DataObject | None) -> None
     assert (first is None) == (second is None), (words, moved)
     if first is not None and second is not None:
         sorted_first: list[str] = sorted(first)
-        sorted_second: list[str] = sorted(second)
-        assert sorted_first == sorted_second
-        lowered: list[str] = [w.lower() for w in words]
-        assert first == lowered
+        assert sorted_first == sorted(second)
+        assert first == [w.lower() for w in words]
 
 
 # I and T: compacting twice is compacting once, and reads back.

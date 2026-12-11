@@ -174,7 +174,7 @@ def test_no_findings_files_nothing(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert harness.gh_calls() == list[list[str]]()
+    assert harness.gh_calls() == []
     assert out.strip() == "findings: 0 certificate(s) did not reconcile"
 
 
@@ -197,7 +197,7 @@ def test_one_issue_per_certificate(
     assert heads == pairs
     assert calls[0] == search(448199999)
     assert calls[2] == search(448200001)
-    create: list[str] = [
+    assert calls[1][:6] == [
         "issue",
         "create",
         "--repo",
@@ -205,7 +205,6 @@ def test_one_issue_per_certificate(
         "--title",
         f"{PREFIX} 448199999 did not reconcile (run)",
     ]
-    assert calls[1][:6] == create
     assert calls[3][5] == f"{PREFIX} 448200001 did not reconcile (foreign, chain)"
     text = calls[3][7]
     assert f"- CT index: 448200001 ({LOG})\n" in text
@@ -258,8 +257,7 @@ def test_already_filed_is_not_filed_again(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     out, err = capfd.readouterr()
     assert status == 0, err
-    searched: list[list[str]] = [search(448200001)]
-    assert harness.gh_calls() == searched
+    assert harness.gh_calls() == [search(448200001)]
     assert "findings: CT index 448200001: already filed as #6" in out
 
 
@@ -275,8 +273,7 @@ def test_a_longer_index_is_not_this_one(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
-    create: list[str] = ["issue", "create"]
-    assert harness.gh_calls()[1][:2] == create
+    assert harness.gh_calls()[1][:2] == ["issue", "create"]
 
 
 def test_search_failure_saves_nothing(
@@ -288,8 +285,7 @@ def test_search_failure_saves_nothing(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
-    searched: list[list[str]] = [search(448200001)]
-    assert harness.gh_calls() == searched
+    assert harness.gh_calls() == [search(448200001)]
     assert err.strip() == (
         "certificate-issues:"
         " gh issue list failed (exit 1): HTTP 502: Bad Gateway;"
@@ -323,7 +319,7 @@ def test_no_report(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
-    assert harness.gh_calls() == list[list[str]]()
+    assert harness.gh_calls() == []
     assert err.strip() == (
         "certificate-issues:"
         " stele wrote no report: it refused before judging (its reason"
@@ -428,7 +424,7 @@ def test_subject_not_a_ct_index(
         status = launcher.ended(functools.partial(certificate_issues.main, argv))
         err = capfd.readouterr().err
         assert status == certificate_issues.EXIT_ERROR
-        assert harness.gh_calls() == list[list[str]]()
+        assert harness.gh_calls() == []
         assert err.strip() == f"certificate-issues: {why}; the checkpoint is not saved"
 
 
@@ -440,7 +436,7 @@ def test_no_repository(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
-    assert harness.gh_calls() == list[list[str]]()
+    assert harness.gh_calls() == []
     assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY is not set"
 
 
@@ -487,7 +483,7 @@ def test_findings_that_are_not_a_list(
     harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Findings of another kind, falsy or not: exit 2 by name (#1683)."""
-    values: tuple[object, ...] = ("", 0, dict[str, object](), "ab")
+    values: tuple[object, ...] = ("", 0, {}, "ab")
     for value in values:
         harness.doc["findings"] = value
         argv = harness.enter(monkeypatch)
@@ -632,7 +628,7 @@ def test_repository_unset(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
-    assert harness.gh_calls() == list[list[str]]()
+    assert harness.gh_calls() == []
     assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY is not set"
 
 

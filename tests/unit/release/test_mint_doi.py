@@ -82,6 +82,12 @@ THE TITLE GUARD'S QUESTION is measured too (#1389), in
   run did not print. `size=100` answered the same six (M9);
   `size=1000` answered 400 (M8). No Link or total header was returned.
 
+Every mint renders `testdata/canon-CITATION.cff`, the canon's own
+CITATION.cff recorded at c214fce2, with the row's licence and concept
+(#2706): the rows test mint_doi's logic, not the canon's file, whose own
+row is tests/repo/release/test_mint_doi.py's. The testdata is
+tests/release/testdata/.
+
 `testdata/zenodo-rdm-draft.json` is the body production Zenodo answered
 to `GET /api/records/24249135/draft` with the InvenioRDM media type,
 captured 2026-11-15 in run 43729983384 (#1246: a draft, read back and
@@ -143,13 +149,13 @@ LICENCE_TRIES = 6
 # argparse's exit status for a command line it refuses.
 USAGE = 2
 
-CANON = support.CANON
 # A JSON object as the fake and the helper exchange it.
 Doc = dict[str, object]
-# An empty list, whatever it would hold: requests, writes, entries.
-NOTHING: list[object] = []
 COMMAND = "mint-doi"
-TESTDATA = Path(__file__).resolve().parent / "testdata"
+TESTDATA = Path(__file__).resolve().parents[2] / "release" / "testdata"
+# The canon's CITATION.cff, recorded at c214fce2: the shape every mint
+# renders, with the row's licence and concept.
+CITATION = TESTDATA / "canon-CITATION.cff"
 DRAFT = TESTDATA / "zenodo-rdm-draft.json"
 CANON_LATEST = TESTDATA / "zenodo-canon-latest.json"
 CANON_RDM = TESTDATA / "zenodo-canon-record-rdm.json"
@@ -218,18 +224,8 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
 pytestmark = pytest.mark.usefixtures("_outside_mise", "clock")
 
 
-def strings(*items: str) -> list[str]:
-    """List the given strings, typed as strings for the assertions.
-
-    Returns:
-        The strings, in order.
-
-    """
-    return list(items)
-
-
 def citation(licence: str, concept: str | None = None) -> str:
-    """Render this repository's CITATION.cff with `licence`.
+    """Render the recorded canon CITATION.cff with `licence`.
 
     Args:
         licence: the `license:` line's value.
@@ -242,7 +238,7 @@ def citation(licence: str, concept: str | None = None) -> str:
     """
     out = []
     skipping = False
-    for raw in (CANON / "CITATION.cff").read_text().splitlines():
+    for raw in CITATION.read_text().splitlines():
         line = raw
         if line.startswith("identifiers:") and concept is None:
             skipping = True
@@ -1039,7 +1035,7 @@ def test_the_draft_is_the_collapsed_read_back() -> None:
     assert draft["is_draft"]
     assert not draft["is_published"]
     ids = [r["id"] for r in objects(at(draft, "metadata", "rights"), "rights")]
-    assert ids == strings("mit")
+    assert ids == ["mit"]
 
 
 def test_the_citation_is_a_first_mint() -> None:
@@ -1094,7 +1090,7 @@ def test_the_vocabulary_is_asked_for_the_one_id(
     )
     run = one_id.minting.ran(status, capfd.readouterr())
     asked = [u for m, u, _ in run.requests if "/vocabularies/" in u]
-    assert asked == strings("https://zenodo.org/api/vocabularies/licenses/0bsd")
+    assert asked == ["https://zenodo.org/api/vocabularies/licenses/0bsd"]
 
 
 def test_the_legacy_licence_is_the_id(
@@ -1116,8 +1112,8 @@ def test_no_rdm_request_and_no_sentence(
         lambda: mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
     )
     run = one_id.minting.ran(status, capfd.readouterr())
-    assert run.made("GET", "/api/records/") == NOTHING
-    assert run.made("PUT", "/api/records/") == NOTHING
+    assert run.made("GET", "/api/records/") == []
+    assert run.made("PUT", "/api/records/") == []
     description = decoded.as_str(run.legacy_metadata()["description"], "description")
     assert "Licensed under" not in description
 
@@ -1163,8 +1159,10 @@ def test_the_vocabulary_is_asked_for_each_before_any_deposit(
     )
     run = two_ids.minting.ran(status, capfd.readouterr())
     asked = run.made("GET", "/api/vocabularies/licenses/")
-    ids: list[str] = [run.requests[i][1].rsplit("/", 1)[1] for i in asked]
-    assert ids == strings("mit", "apache-2.0")
+    assert [run.requests[i][1].rsplit("/", 1)[1] for i in asked] == [
+        "mit",
+        "apache-2.0",
+    ]
     create = min(run.made("POST", "/api/deposit/depositions"))
     assert max(asked) < create
 
@@ -1177,7 +1175,7 @@ def test_the_description_quotes_the_expression_exactly(
         lambda: mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
     )
     run = two_ids.minting.ran(status, capfd.readouterr())
-    want: Doc = {
+    assert run.legacy_metadata() == {
         "title": "monumental-archive/edtf",
         "upload_type": "software",
         "description": (
@@ -1188,7 +1186,6 @@ def test_the_description_quotes_the_expression_exactly(
         "access_right": "open",
         "license": "mit",
     }
-    assert run.legacy_metadata() == want
 
 
 def test_the_rights_are_both_ids_and_land_before_the_publish(
@@ -1208,11 +1205,9 @@ def test_the_rights_are_both_ids_and_land_before_the_publish(
     assert run.requests[get][2] == RDM
     assert run.requests[put][2] == RDM
     sent = body_of(run.bodies[put])
-    both: list[object] = [{"id": "mit"}, {"id": "apache-2.0"}]
-    assert at(sent, "metadata", "rights") == both
+    assert at(sent, "metadata", "rights") == [{"id": "mit"}, {"id": "apache-2.0"}]
     keys: set[str] = {"metadata", "files"}
-    sent_keys: set[str] = set(sent)
-    assert sent_keys == keys
+    assert set(sent) == keys
 
 
 def test_the_rest_of_the_draft_is_sent_back_unchanged(
@@ -1313,7 +1308,7 @@ def test_a_rerun_over_a_published_record_with_one_id_is_red(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert SHORT in run.stdout
-    assert run.made("POST", "/api/deposit/depositions") == NOTHING
+    assert run.made("POST", "/api/deposit/depositions") == []
     assert len(run.published_reads()) == 1
 
 
@@ -1328,7 +1323,7 @@ def test_a_rerun_over_a_published_record_with_both_is_green(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "::notice::DOI 10.5281/zenodo.101" in run.stdout
-    assert run.made("POST", "/api/deposit/depositions") == NOTHING
+    assert run.made("POST", "/api/deposit/depositions") == []
     assert len(run.published_reads()) == 1
 
 
@@ -1343,7 +1338,7 @@ def test_one_id_never_reads_the_published_record(
         )
         run = minting.ran(status, capfd.readouterr())
         assert run.returncode == 0, run.stdout
-        assert run.published_reads() == NOTHING
+        assert run.published_reads() == []
 
 
 # Each refusal names its cause and makes no deposit.
@@ -1351,7 +1346,7 @@ def assert_refused(run: Run, message: str) -> None:
     """Assert a red run, its message, and that no deposit was created."""
     assert run.returncode == 1, run.stdout
     assert message in run.stdout
-    assert run.made("POST", "/api/deposit/depositions") == NOTHING
+    assert run.made("POST", "/api/deposit/depositions") == []
 
 
 def test_with_is_refused_by_name(capfd: pytest.CaptureFixture[str], mint: Mint) -> None:
@@ -1430,7 +1425,7 @@ def test_a_read_back_missing_an_id_never_publishes(
         '::error::mint-doi: the draft\'s licences read back as ["mit"], not the'
         ' [{"id":"mit"},{"id":"apache-2.0"}] CITATION.cff states — not publishing'
     ) in run.stdout
-    assert run.made("POST", "/api/deposit/depositions/101/actions/publish") == NOTHING
+    assert run.made("POST", "/api/deposit/depositions/101/actions/publish") == []
 
 
 # ---------------------------------------------------------------------
@@ -1601,7 +1596,7 @@ def test_an_authenticated_read_is_not_followed() -> None:
         with pytest.raises(mint_doi.HttpError) as caught:
             client.get(url)
     assert f"GET {url}: HTTP 301" == str(caught.value)
-    assert [r[1] for r in z.log] == strings(f"{ORIGIN}{DEP}/7")
+    assert [r[1] for r in z.log] == [f"{ORIGIN}{DEP}/7"]
 
 
 # The production captures carry what the later-mint rows lean on.
@@ -1614,7 +1609,7 @@ def test_the_canon_latest_is_its_concepts_published_version() -> None:
     assert rec["submitted"]
     rdm = recorded_object(CANON_RDM)
     ids = [r["id"] for r in objects(at(rdm, "metadata", "rights"), "rights")]
-    assert ids == strings("0bsd")
+    assert ids == ["0bsd"]
 
 
 def test_edtf_latest_is_published_with_both_licences() -> None:
@@ -1626,7 +1621,7 @@ def test_edtf_latest_is_published_with_both_licences() -> None:
     rdm = recorded_object(EDTF_RDM)
     assert rdm["is_published"]
     ids = [r["id"] for r in objects(at(rdm, "metadata", "rights"), "rights")]
-    assert ids == strings("mit", "apache-2.0")
+    assert ids == ["mit", "apache-2.0"]
 
 
 def test_newversion_answers_an_unsubmitted_draft_with_the_old_file() -> None:
@@ -1640,8 +1635,7 @@ def test_newversion_answers_an_unsubmitted_draft_with_the_old_file() -> None:
     files: list[tuple[object, object]] = [
         (f["id"], f["filename"]) for f in objects(draft["files"], "files")
     ]
-    inherited: list[tuple[object, object]] = [(INHERITED, ".github-1.68.4.tar.gz")]
-    assert files == inherited
+    assert files == [(INHERITED, ".github-1.68.4.tar.gz")]
 
 
 def test_the_draft_listing_answers_the_published_record_too() -> None:
@@ -1656,12 +1650,11 @@ def test_the_draft_listing_answers_the_published_record_too() -> None:
 
 def test_the_deleted_draft_is_gone() -> None:
     """C9: after the DELETE, the draft reads as a missing identifier."""
-    gone: Doc = {
+    assert captured("draft-gone") == {
         "status": 404,
         "message": "The persistent identifier does not exist.",
     }
-    assert captured("draft-gone") == gone
-    assert captured_object("draft-after-file-delete")["files"] == NOTHING
+    assert captured_object("draft-after-file-delete")["files"] == []
 
 
 @pytest.mark.parametrize(
@@ -1676,9 +1669,9 @@ def test_only_the_full_title_finds_the_record(name: str, rid: str, title: str) -
 
     C1, the same repo-name query in the capture run, answered `[]` too.
     """
-    assert captured("titles") == NOTHING
-    assert measured("present-github") == NOTHING
-    assert measured("present-edtf") == NOTHING
+    assert captured("titles") == []
+    assert measured("present-github") == []
+    assert measured("present-edtf") == []
     (rec,) = objects(measured(name), name)
     assert (str(rec["id"]), rec["title"]) == (rid, title)
     assert rec["submitted"]
@@ -1703,9 +1696,8 @@ def test_the_canon_converges_on_its_recorded_record(
         f"### DOI minted\n\n- version: `10.5281/zenodo.{CANON_PREV}`\n"
         f"- concept: `10.5281/zenodo.{CANON_CONCEPT}`\n\n{mint_doi.ALREADY}\n"
     )
-    assert run.writes() == NOTHING
-    last: list[tuple[str, str, str]] = [run.requests[-1]]
-    assert run.published_reads(CANON_PREV) == last
+    assert run.writes() == []
+    assert run.published_reads(CANON_PREV) == [run.requests[-1]]
     assert not run.requests[-1][2]
 
 
@@ -1726,7 +1718,7 @@ def test_edtf_converges_after_verifying_both_licences(
     assert run.returncode == 0, run.stdout
     assert f"::notice::DOI 10.5281/zenodo.{EDTF_PREV}" in run.stdout
     assert "this run converged on it (#484)" in run.summary
-    assert run.writes() == NOTHING
+    assert run.writes() == []
     assert ("GET", f"{ORIGIN}/api/records/{EDTF_PREV}", RDM) in run.requests
 
 
@@ -1797,7 +1789,7 @@ def test_newversion_grows_from_the_latest_and_no_title_search(
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     path = f"{DEP}/{CANON_PREV}/actions/newversion"
     assert len(run.made("POST", path)) == 1
-    assert run.made("GET", f"{DEP}?q=title") == NOTHING
+    assert run.made("GET", f"{DEP}?q=title") == []
     assert ("POST", f"{ORIGIN}{DEP}", "") not in run.requests
 
 
@@ -1829,8 +1821,7 @@ def test_the_inherited_file_is_deleted_before_the_upload(
     (put,) = run.made("PUT", f"{BUCKET}/.github-1.68.5.tar.gz")
     assert gone < put
     deletes: list[tuple[str, str, str]] = [r for r in run.requests if r[0] == "DELETE"]
-    only: list[tuple[str, str, str]] = [run.requests[gone]]
-    assert deletes == only
+    assert deletes == [run.requests[gone]]
 
 
 def test_the_new_draft_carries_this_release(
@@ -1865,8 +1856,7 @@ def test_the_creator_is_family_comma_given(
     )
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     meta = run.legacy_metadata(CANON_DRAFT)
-    creators: list[object] = [{"name": "Allen, Carl"}]
-    assert meta["creators"] == creators
+    assert meta["creators"] == [{"name": "Allen, Carl"}]
 
 
 @pytest.mark.usefixtures("a_later_mint")
@@ -1891,8 +1881,7 @@ def test_two_licences_go_on_the_new_draft(
     (publish,) = run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish")
     assert put < publish
     sent = body_of(run.bodies[put])
-    both: list[object] = [{"id": "mit"}, {"id": "apache-2.0"}]
-    assert at(sent, "metadata", "rights") == both
+    assert at(sent, "metadata", "rights") == [{"id": "mit"}, {"id": "apache-2.0"}]
 
 
 # Only an unsubmitted draft under the concept is deleted (C2, C5).
@@ -1908,7 +1897,7 @@ def test_the_published_record_in_the_draft_listing_is_kept(
     assert run.returncode == 0, run.stdout
     assert "deleting stale" not in run.stdout
     deleted = [r[1] for r in run.requests if r[0] == "DELETE"]
-    assert deleted == strings(f"{ORIGIN}{DEP}/{CANON_DRAFT}/files/{INHERITED}")
+    assert deleted == [f"{ORIGIN}{DEP}/{CANON_DRAFT}/files/{INHERITED}"]
 
 
 def test_a_stale_draft_is_deleted_before_newversion(
@@ -1950,10 +1939,10 @@ def test_both_together_delete_only_the_draft(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     deleted = [r[1] for r in run.requests if r[0] == "DELETE"]
-    assert deleted == strings(
+    assert deleted == [
         f"{ORIGIN}{DEP}/{CANON_DRAFT}",
         f"{ORIGIN}{DEP}/{CANON_DRAFT}/files/{INHERITED}",
-    )
+    ]
     touched: list[str] = [u for u in deleted if CANON_PREV in u]
     assert not touched
 
@@ -1978,8 +1967,7 @@ def test_a_lost_response_over_a_landed_publish_is_recovered(
     assert run.stderr.startswith(
         f"POST {publish_url}: Remote end closed connection without response\n"
     )
-    one_pause: list[float] = [20]
-    assert run.pauses == one_pause
+    assert run.pauses == [20]
     (publish,) = run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish")
     latest = run.made("GET", f"/api/records/{CANON_CONCEPT}/versions/latest")
     assert len([i for i in latest if i > publish]) == READS_AFTER_ONE_PAUSE
@@ -2003,8 +1991,7 @@ def test_a_failed_publish_that_never_lands_is_red(
     assert "::notice::DOI" not in run.stdout
     publish_url = f"{minting.zenodo.base}{DEP}/{CANON_DRAFT}/actions/publish"
     assert run.stderr.startswith(f"POST {publish_url}: HTTP 500\n")
-    two_pauses: list[float] = [20, 20]
-    assert run.pauses == two_pauses
+    assert run.pauses == [20, 20]
     (publish,) = run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish")
     latest = run.made("GET", f"/api/records/{CANON_CONCEPT}/versions/latest")
     assert len([i for i in latest if i > publish]) == READS_AFTER_TWO_PAUSES
@@ -2082,7 +2069,7 @@ def test_the_canons_first_mint_is_refused_on_the_measured_answers(
         " CITATION.cff records no concept DOI — record it under identifiers:"
         " before minting again"
     ) in run.stdout
-    assert run.writes() == NOTHING
+    assert run.writes() == []
     (listing,) = run.made("GET", f"{DEP}?")
     assert (
         run.requests[listing][1]
@@ -2106,7 +2093,7 @@ def test_a_title_with_no_dot_is_refused_on_the_measured_answers(
         "::error::mint-doi: a submitted deposition already bears this title"
         in run.stdout
     )
-    assert run.writes() == NOTHING
+    assert run.writes() == []
 
 
 def test_the_old_query_answer_could_never_refuse(
@@ -2167,7 +2154,7 @@ def test_a_title_on_a_later_page_refuses(
         in run.stdout
     )
     assert len(run.made("GET", f"{DEP}?q=title")) == TITLE_PAGES
-    assert run.writes() == NOTHING
+    assert run.writes() == []
 
 
 @pytest.mark.parametrize(
@@ -2199,7 +2186,7 @@ def test_a_listing_page_that_cannot_be_read_refuses(
         f" read to its end ({mint_doi.LISTING_PAGE} entries read) — a first mint"
         " is never checked against part of it"
     ) in run.stdout
-    assert run.writes() == NOTHING
+    assert run.writes() == []
 
 
 def test_a_listing_still_full_at_the_page_bound_refuses(
@@ -2223,7 +2210,7 @@ def test_a_listing_still_full_at_the_page_bound_refuses(
         in run.stdout
     )
     assert len(run.made("GET", f"{DEP}?q=title")) == TITLE_PAGES_CAPPED
-    assert run.writes() == NOTHING
+    assert run.writes() == []
 
 
 def test_a_vocabulary_answering_500_refuses_as_unchecked(
@@ -2244,7 +2231,7 @@ def test_a_vocabulary_answering_500_refuses_as_unchecked(
         " — not minting on an unchecked licence"
     ) in run.stdout
     assert len(run.made("GET", "/api/vocabularies/licenses/0bsd")) == LICENCE_TRIES
-    assert run.writes() == NOTHING
+    assert run.writes() == []
     assert run.pauses == BACKOFF
     url = f"{minting.zenodo.base}/api/vocabularies/licenses/0bsd"
     assert run.stderr.startswith(f"retrying GET {url}: HTTP 500\n" * len(BACKOFF))
@@ -2270,7 +2257,7 @@ def test_no_authors_refuses_before_any_request(
         " credits people,"
         " never an account name"
     ) in run.stdout
-    assert run.requests == NOTHING
+    assert run.requests == []
 
 
 def test_no_citation_refuses_by_name(
@@ -2288,7 +2275,7 @@ def test_no_citation_refuses_by_name(
         " derives one"
         " from REUSE.toml (fix:citation; lint:citation gates this upstream)"
     ) in run.stdout
-    assert run.requests == NOTHING
+    assert run.requests == []
 
 
 def test_a_failed_read_refuses_though_its_body_decodes(
@@ -2311,7 +2298,7 @@ def test_a_failed_read_refuses_though_its_body_decodes(
         " derives one"
         " from REUSE.toml (fix:citation; lint:citation gates this upstream)"
     ) in run.stdout
-    assert run.requests == NOTHING
+    assert run.requests == []
 
 
 def test_a_concept_doi_without_a_record_id_refuses(
@@ -2346,7 +2333,7 @@ def test_an_unresolvable_concept_refuses(
         "::error::mint-doi: the concept record 555 did not resolve to a latest"
         " published version"
     ) in run.stdout
-    assert run.writes() == NOTHING
+    assert run.writes() == []
     latest = f"{minting.zenodo.base}/api/records/555/versions/latest"
     assert f"\nGET {latest}: HTTP 404\n" in run.stderr
 
@@ -2364,14 +2351,6 @@ AUTHORS = """authors:
 
 
 # `read_citation`: the three fields, one row per shape.
-def test_the_canons_own_citation() -> None:
-    """The canon's own CITATION.cff reads as itself."""
-    got = mint_doi.read_citation((CANON / "CITATION.cff").read_text())
-    assert got.creators == strings("Allen, Carl")
-    assert got.licence == "0BSD"
-    assert got.concept_doi == "10.5281/zenodo.21913604"
-
-
 def test_rows() -> None:
     """Each row: text in, (creators, licence, concept) out."""
     rows = [
@@ -2585,7 +2564,7 @@ def test_a_title_listing_entry_that_is_not_an_object_is_refused(
         "::error::mint-doi: an entry of the deposition listing (q=title:" in run.stdout
     )
     assert ") is not an object" in run.stdout
-    assert run.writes() == NOTHING
+    assert run.writes() == []
 
 
 # Each answer that is not the shape the step reads is refused by name,
@@ -2640,7 +2619,7 @@ def test_a_later_mint_refuses_each_unreadable_answer(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert f"::error::mint-doi: {message}\n" in run.stdout
-    assert run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish") == NOTHING
+    assert run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish") == []
 
 
 @pytest.mark.parametrize(
@@ -2687,7 +2666,7 @@ def test_a_first_mint_refuses_each_unreadable_answer(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert f"::error::mint-doi: {message}\n" in run.stdout
-    assert run.made("POST", f"{DEP}/101/actions/publish") == NOTHING
+    assert run.made("POST", f"{DEP}/101/actions/publish") == []
 
 
 @pytest.mark.parametrize(
@@ -2749,7 +2728,7 @@ def test_a_publish_answer_with_no_doi_is_red(
         f"{said}::error::mint-doi: publish failed and the concept's latest"
         " published version is not 1.3.5\n"
     )
-    assert run.pauses == NOTHING
+    assert run.pauses == []
     assert not run.summary
 
 
@@ -2887,7 +2866,7 @@ def test_retries_stop_at_two_minutes(clock: Clock) -> None:
         client = mint_doi.Zenodo(z.base, support.FAKE_CREDENTIAL, AGENT)
         got = client.status(f"{z.base}/api/vocabularies/licenses/mit")
     assert got == HTTPStatus.SERVICE_UNAVAILABLE
-    assert [r[0] for r in z.log] == strings("GET", "GET", "GET")
+    assert [r[0] for r in z.log] == ["GET", "GET", "GET"]
     assert clock.pauses == BACKOFF[:2]
 
 
@@ -3020,7 +2999,7 @@ def test_a_tarball_that_cannot_be_fetched_is_red(
         "gh: � Not Found\n"
         "::error::mint-doi: the source tarball of v1.3.5 could not be fetched\n"
     )
-    assert run.requests == NOTHING
+    assert run.requests == []
 
 
 def test_a_citation_that_is_not_utf8_is_no_citation(
@@ -3034,7 +3013,7 @@ def test_a_citation_that_is_not_utf8_is_no_citation(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert "::error::mint-doi: no CITATION.cff at v1.3.5 — " in run.stdout
-    assert run.requests == NOTHING
+    assert run.requests == []
 
 
 def test_compact_writes_utf8_as_jq_does() -> None:
@@ -3084,7 +3063,7 @@ def test_a_converged_record_with_no_doi_is_refused(
         f"::error::mint-doi: the latest published record {CANON_PREV}'s doi {why}\n"
     )
     assert not run.summary
-    assert run.writes() == NOTHING
+    assert run.writes() == []
 
 
 def test_a_recovered_record_with_no_doi_is_refused(
@@ -3142,4 +3121,4 @@ def test_a_repository_name_with_no_owner_is_red(
         "::error::mint-doi: ValueError: not enough values to unpack"
         " (expected 2, got 1)\n"
     )
-    assert run.made("PUT", "/api/files/") == NOTHING
+    assert run.made("PUT", "/api/files/") == []

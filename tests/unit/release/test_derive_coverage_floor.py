@@ -136,8 +136,8 @@ printf '%s' "${STUB_LEGS}" > "${ORG_COVERAGE_REPORTS}/coverage-figures.txt"
 PGRX_LEGS = "pgrx-pg17 96.5\npgrx-pg18 96.25\n"
 # What the stub measurement was asked for: the gate's legs, or the
 # extension's.
-MEASURED_ALL: list[str] = ["all"]
-MEASURED_PGRX: list[str] = ["pgrx"]
+MEASURED_ALL = ["all"]
+MEASURED_PGRX = ["pgrx"]
 
 
 class Derive:
@@ -338,7 +338,11 @@ def test_no_floor_file_is_an_adoption_decision_not_a_failure(
     """The belt offers the mechanism; the committed file is the adoption."""
     (derive_state.tree / ".coverage-floor").unlink()
     status, out, err = derive_state.derive(measure=False)
-    assert (status, out, err) == (0, "no .coverage-floor, skipped\n", "")
+    assert (status, out, err) == (
+        0,
+        "release:coverage-floor: no .coverage-floor, skipped\n",
+        "",
+    )
     assert derive_state.emitted() is not None
     assert not derive_state.emitted()
     assert not derive_state.measured()

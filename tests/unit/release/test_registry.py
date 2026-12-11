@@ -415,9 +415,8 @@ def test_assemble_refuses_below_the_floor_before_any_push(
         "::error::registry: "
         f"{'buildx 0.11 < 0.12: index annotations would be dropped silently'}\n"
     ) in out
-    only: list[list[str]] = [["buildx", "version"]]
-    assert harness.argvs() == only
-    assert Fake.log == list[Logged]()
+    assert harness.argvs() == [["buildx", "version"]]
+    assert Fake.log == []
 
 
 def test_a_pgrx_push_refuses_below_the_floor(
@@ -436,8 +435,7 @@ def test_a_pgrx_push_refuses_below_the_floor(
         "::error::registry: "
         f"{'buildx 0.11 < 0.12: index annotations would be dropped silently'}\n"
     ) in out
-    only: list[list[str]] = [["buildx", "version"]]
-    assert harness.argvs() == only
+    assert harness.argvs() == [["buildx", "version"]]
 
 
 @pytest.mark.usefixtures("harness")
@@ -460,8 +458,11 @@ def test_pairs_keep_the_map_order() -> None:
 @pytest.mark.usefixtures("harness")
 def test_non_string_values_render_as_compact_json() -> None:
     r"""A number or an object reads as jq's `\(.value)` wrote it."""
-    want: list[str] = ["a=1", 'b={"c":[1,"x"]}', "d=e f"]
-    assert registry.facts_pairs('{"a": 1, "b": {"c": [1, "x"]}, "d": "e f"}') == want
+    assert registry.facts_pairs('{"a": 1, "b": {"c": [1, "x"]}, "d": "e f"}') == [
+        "a=1",
+        'b={"c":[1,"x"]}',
+        "d=e f",
+    ]
 
 
 @pytest.mark.usefixtures("harness")
@@ -552,12 +553,11 @@ def test_a_per_architecture_push(
     out = "".join(capfd.readouterr())
     assert code == 0, out
     calls = harness.docker_calls()
-    login: Call = {
+    assert calls[0] == {
         "argv": ["login", "ghcr.io", "-u", ACTOR, "--password-stdin"],
         "stdin": ACTIONS_CREDENTIAL,
     }
-    assert calls[0] == login
-    build: list[str] = [
+    assert calls[1]["argv"] == [
         "buildx",
         "build",
         "--file",
@@ -574,7 +574,6 @@ def test_a_per_architecture_push(
         str(harness.tmp / "meta.json"),
         "ctx",
     ]
-    assert calls[1]["argv"] == build
     assert len(calls) == BUILD_CALLS
     assert (harness.tmp / "digests" / "amd64").read_text() == AMD
     # The build's own stdout is the step's log, ahead of the notice.
@@ -615,10 +614,9 @@ def test_a_pgrx_index_push(harness: Harness, capfd: pytest.CaptureFixture[str]) 
     out = "".join(capfd.readouterr())
     assert code == 0, out
     argv = harness.argvs()
-    version: list[str] = ["buildx", "version"]
-    assert argv[0] == version
+    assert argv[0] == ["buildx", "version"]
     assert argv[1][0] == "login"
-    build: list[str] = [
+    assert argv[2] == [
         "buildx",
         "build",
         "--file",
@@ -641,7 +639,6 @@ def test_a_pgrx_index_push(harness: Harness, capfd: pytest.CaptureFixture[str]) 
         str(harness.tmp / "meta.json"),
         ".",
     ]
-    assert argv[2] == build
     written = (harness.tmp / "digests" / "pg17.json").read_text()
     assert written == (
         "{\n"
@@ -669,7 +666,7 @@ def test_a_pgrx_push_names_its_tag(
         "usage: belt registry [-h] {push,assemble,tag} ...\n"
         "belt registry: error: push --pg needs --tag\n"
     )
-    assert harness.argvs() == list[list[str]]()
+    assert harness.argvs() == []
 
 
 def test_no_digest_from_the_push(
@@ -768,10 +765,9 @@ def test_the_captured_index_goes_up_under_its_own_digest(
     out = "".join(capfd.readouterr())
     assert code == 0, out
     argv = assemble_state.argvs()
-    version: list[str] = ["buildx", "version"]
-    assert argv[0] == version
+    assert argv[0] == ["buildx", "version"]
     assert argv[1][0] == "login"
-    create: list[str] = [
+    assert argv[2] == [
         "buildx",
         "imagetools",
         "create",
@@ -783,16 +779,16 @@ def test_the_captured_index_goes_up_under_its_own_digest(
         f"ghcr.io/some-owner/some-image@{AMD}",
         f"ghcr.io/some-owner/some-image@{ARM}",
     ]
-    assert argv[2] == create
-    inspect: list[str] = [
-        "buildx",
-        "imagetools",
-        "inspect",
-        f"ghcr.io/some-owner/some-image@{index}",
-        "--format",
-        "{{json .Manifest}}",
+    assert argv[3:] == [
+        [
+            "buildx",
+            "imagetools",
+            "inspect",
+            f"ghcr.io/some-owner/some-image@{index}",
+            "--format",
+            "{{json .Manifest}}",
+        ]
     ]
-    assert argv[3:] == [inspect]
     token, put = Fake.log
     assert (
         token["path"]
@@ -871,9 +867,8 @@ def test_a_missing_per_architecture_digest(
         out = "".join(capfd.readouterr())
         assert code == 1, out
         assert f"::error::registry: {message}\n" in out
-        only: list[list[str]] = [["buildx", "version"]]
-        assert assemble_state.argvs() == only
-        assert Fake.log == list[Logged]()
+        assert assemble_state.argvs() == [["buildx", "version"]]
+        assert Fake.log == []
 
 
 def test_a_trailing_newline_on_the_digest_file_is_read_as_cat_read_it(
@@ -912,7 +907,7 @@ def test_a_dry_run_not_ending_in_a_newline(
         " in a newline;"
         " refusing to guess the manifest bytes\n"
     ) in out
-    assert Fake.log == list[Logged]()
+    assert Fake.log == []
 
 
 def test_a_media_type_that_is_not_an_oci_index(
@@ -948,7 +943,7 @@ def test_a_media_type_that_is_not_an_oci_index(
         out = "".join(capfd.readouterr())
         assert code == 1, out
         assert f"::error::registry: {message}\n" in out
-        assert Fake.log == list[Logged]()
+        assert Fake.log == []
 
 
 def test_a_registry_answering_another_digest_for_the_index(
@@ -1060,8 +1055,7 @@ def test_no_token_from_the_endpoint(
         f" for some-owner/some-image{why}\n"
     ) in out
     methods = [e["method"] for e in Fake.log]
-    want: list[str] = ["GET"]
-    assert methods == want
+    assert methods == ["GET"]
 
 
 def test_an_empty_token_from_the_endpoint(
@@ -1083,8 +1077,7 @@ def test_an_empty_token_from_the_endpoint(
         " for some-owner/some-image\n"
     ) in out
     methods = [e["method"] for e in Fake.log]
-    want: list[str] = ["GET"]
-    assert methods == want
+    assert methods == ["GET"]
 
 
 def test_a_token_endpoint_that_refuses_names_the_request(
@@ -1216,7 +1209,7 @@ def test_input_that_is_not_an_array_of_triples(
         out = "".join(capfd.readouterr())
         assert code == 1, out
         assert f"::error::registry: UNTRUSTED_IMAGES could not be read: {why}\n" in out
-        assert Fake.log == list[Logged]()
+        assert Fake.log == []
 
 
 def test_input_that_names_no_image(
@@ -1230,7 +1223,7 @@ def test_input_that_names_no_image(
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert "::error::registry: UNTRUSTED_IMAGES names no image\n" in out
-    assert Fake.log == list[Logged]()
+    assert Fake.log == []
 
 
 def test_field_whitelists(tag_state: Tag, capfd: pytest.CaptureFixture[str]) -> None:
@@ -1264,7 +1257,7 @@ def test_field_whitelists(tag_state: Tag, capfd: pytest.CaptureFixture[str]) -> 
         out = "".join(capfd.readouterr())
         assert code == 1, out
         assert f"::error::registry: {message}\n" in out
-        assert Fake.log == list[Logged]()
+        assert Fake.log == []
 
 
 def test_a_bad_later_entry_refuses_before_the_first_is_tagged(
@@ -1280,7 +1273,7 @@ def test_a_bad_later_entry_refuses_before_the_first_is_tagged(
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert f"::error::registry: {'implausible tag'}\n" in out
-    assert Fake.log == list[Logged]()
+    assert Fake.log == []
 
 
 def test_a_tag_that_resolves_to_another_digest(
@@ -1322,8 +1315,7 @@ def test_a_digest_the_registry_does_not_hold(
         rf"::error::registry: GET http://\S+/manifests/{ARM} answered 404\n", out
     )
     methods = [e["method"] for e in Fake.log]
-    want: list[str] = ["GET", "GET"]
-    assert methods == want
+    assert methods == ["GET", "GET"]
 
 
 def test_registry_url_in_the_environment_changes_nothing(
@@ -1361,8 +1353,7 @@ def test_registry_url_in_the_environment_changes_nothing(
     out = "".join(capfd.readouterr())
     assert code == 1, out
     url = "https://ghcr.io/token?scope=repository:a/b:pull,push&service=ghcr.io"
-    want: list[tuple[str, float]] = [(url, 60)]
-    assert opened == want
+    assert opened == [(url, 60)]
     assert out == f"::error::registry: GET {url}: no network in this row\n"
 
 

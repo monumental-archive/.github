@@ -92,7 +92,7 @@ def test_clean_then_one_missing(
     files = {f"w{i}.yml": producer(data, k, p) for i, (k, p) in enumerate(pairs)}
     order = data.draw(st.permutations(sorted(files)))
     files = {name: files[name] for name in order}
-    assert pp.judge(policy(pairs), files) == list[str]()
+    assert pp.judge(policy(pairs), files) == []
     gone = data.draw(st.integers(0, len(pairs) - 1))
     del files[f"w{gone}.yml"]
     found = pp.judge(policy(pairs), files)

@@ -340,8 +340,7 @@ def test_the_crate_is_the_bytes_the_index_names() -> None:
     """edtf-core 1.3.3's index line names this crate file's sha256."""
     lines = index_lines("ed/tf/edtf-core")
     sums = [x["cksum"] for x in lines if x["vers"] == "1.3.3"]
-    want: list[object] = [CORE_CKSUM]
-    assert want == sums
+    assert sums == [CORE_CKSUM]
     assert hashlib.sha256(CRATE.read_bytes()).hexdigest() == CORE_CKSUM
 
 
@@ -362,8 +361,7 @@ def test_nothing_published_adds_no_exclusion(
     status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    want: list[str] = [PUBLISH]
-    assert want == run.publishes()
+    assert run.publishes() == [PUBLISH]
     assert "skipped" not in run.stdout
     packaged = [c for c in run.cargo if c.startswith("package")]
     assert not packaged
@@ -377,11 +375,9 @@ def test_some_published_excludes_exactly_those_and_names_them(
     status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    want: list[str] = [f"{PUBLISH} --exclude edtf-core"]
-    assert want == run.publishes()
+    assert [f"{PUBLISH} --exclude edtf-core"] == run.publishes()
     skipped = [x for x in run.stdout.splitlines() if "skipped" in x]
-    said: list[str] = ["edtf-core: already on crates.io at 1.3.3, skipped"]
-    assert said == skipped
+    assert skipped == ["edtf-core: already on crates.io at 1.3.3, skipped"]
     assert "package --locked --no-verify -p edtf-core" in run.cargo
 
 
@@ -394,15 +390,14 @@ def test_all_published_runs_no_cargo_publish_and_exits_0(
     status = launcher.ended(lambda: publish_crates.main([]))
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    assert list[str]() == run.publishes()
+    assert run.publishes() == []
     assert run.stdout == (
         "edtf-core: already on crates.io at 1.3.3, skipped\n"
         "every crate this release publishes is already on crates.io"
         " at its version; nothing to publish\n"
     )
     urls = [u for u, _ in run.curl]
-    want: list[str] = ["https://index.crates.io/ed/tf/edtf-core"]
-    assert want == urls
+    assert urls == ["https://index.crates.io/ed/tf/edtf-core"]
 
 
 def test_a_checksum_mismatch_fails_naming_both(
@@ -419,7 +414,7 @@ def test_a_checksum_mismatch_fails_naming_both(
         f" checksum {CORE_CKSUM},"
         f" but this tree packages {hashlib.sha256(planted).hexdigest()}\n"
     ) == run.stderr
-    assert list[str]() == run.publishes()
+    assert run.publishes() == []
 
 
 def test_an_index_503_fails_naming_the_status(
@@ -435,7 +430,7 @@ def test_an_index_503_fails_naming_the_status(
         " (https://index.crates.io/ed/tf/edtf-core); an unread index"
         ' is not "not published"\n'
     )
-    assert list[str]() == run.publishes()
+    assert run.publishes() == []
 
 
 def test_every_index_read_names_the_org_and_the_layout(
@@ -529,8 +524,7 @@ def test_a_member_the_build_excluded_still_publishes(
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert ("https://index.crates.io/ed/tf/edtf-postgres", USER_AGENT) in run.curl
-    want: list[str] = [PUBLISH]
-    assert want == run.publishes()
+    assert run.publishes() == [PUBLISH]
     assert "--exclude" not in run.publishes()[0]
 
 
@@ -548,8 +542,7 @@ def test_a_publish_false_member_is_not_in_the_set(
     ]
     reads = [u for u, _ in run.curl if u.startswith("https://index.")]
     assert want == reads
-    published: list[str] = [f"{PUBLISH} --exclude edtf-core"]
-    assert published == run.publishes()
+    assert [f"{PUBLISH} --exclude edtf-core"] == run.publishes()
 
 
 # Trusted publishing by hand: what the step's curl calls did (#907).
@@ -562,8 +555,7 @@ def test_the_token_is_masked_and_handed_to_cargo(
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert "::add-mask::stub\n" in run.stdout
-    tokens: list[str] = ["token=stub"]
-    assert tokens == run.tokens
+    assert run.tokens == ["token=stub"]
     want: list[tuple[str, dict[str, str], bytes | None]] = [
         (
             f"{OIDC_URL}&audience=crates.io",
@@ -593,7 +585,7 @@ def test_a_refused_exchange_names_the_status_and_the_header(
         " if 403, check"
         " the User-Agent before the publisher config (#907)\n"
     )
-    assert list[str]() == run.publishes()
+    assert run.publishes() == []
 
 
 def test_a_refused_oidc_request_names_the_status(
@@ -766,7 +758,7 @@ def test_a_failed_package_names_itself_and_its_status(
         "::error::publish-crates: cargo package --locked --no-verify -p edtf-core"
         f" exited {support.CARGO_FAILED}\n"
     )
-    assert list[str]() == run.publishes()
+    assert run.publishes() == []
 
 
 def test_success_is_run_s_exit(monkeypatch: pytest.MonkeyPatch) -> None:

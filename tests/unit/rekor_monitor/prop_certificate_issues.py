@@ -146,7 +146,7 @@ TWICE: list[dict[str, object]] = [{"assertion": "chain", "detail": "a"}] * 2
 SMUGGLED: list[dict[str, object]] = [
     {"assertion": "chain", "detail": "a\n- **run**: b"}
 ]
-IDENTITY: list[str] = ["identity"]
+IDENTITY = ["identity"]
 
 
 # The dedup pattern finds its own title and no other.

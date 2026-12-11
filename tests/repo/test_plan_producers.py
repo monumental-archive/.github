@@ -45,7 +45,7 @@ def test_the_delivered_tree_joins_clean(
 ) -> None:
     """Every planned obligation the org declares has its producer."""
     policy, files = delivered
-    assert pp.judge(policy, files) == list[str]()
+    assert pp.judge(policy, files) == []
 
 
 def test_the_policy_declares_planned_obligations(
@@ -69,7 +69,7 @@ def test_the_crate_class_is_among_them(
     crate = files[".github/workflows/build-rust-crate.yml"]
     assert ("rust-crate", "sbom-cargo-") in pp.markers(crate)[0]
     assert "sbom-cargo-" in pp.emitted(crate, policy)
-    assert pp.emitted(crate) == set[str]()
+    assert pp.emitted(crate) == set()
 
 
 def test_the_task_joins_the_canon_through_the_belt(

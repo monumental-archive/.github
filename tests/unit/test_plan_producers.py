@@ -149,7 +149,7 @@ def test_a_class_owing_only_bundles_is_absent() -> None:
 # The three directions the defect reads, planted both ways.
 def test_the_whole_tree_passes() -> None:
     """The green direction, so every red row below means something."""
-    assert pp.judge(POLICY_UNDER_TEST, WHOLE) == list[str]()
+    assert pp.judge(POLICY_UNDER_TEST, WHOLE) == []
 
 
 def test_a_class_with_no_producer_is_named() -> None:
@@ -318,7 +318,7 @@ def test_the_stele_idiom_is_read_from_the_policy() -> None:
 def test_the_stele_idiom_names_nothing_without_the_policy() -> None:
     """The prefix lives in the policy, never in the leg."""
     call = "  stele derive inventory-plan --class rust-crate --policy p.json\n"
-    assert pp.emitted(call) == set[str]()
+    assert pp.emitted(call) == set()
 
 
 def test_a_stele_plan_for_a_class_planning_nothing_is_refused() -> None:
@@ -337,7 +337,7 @@ def test_a_stele_plan_for_a_class_planning_nothing_is_refused() -> None:
 def test_prose_about_a_prefix_is_not_an_emission() -> None:
     """A comment naming a document must not count as producing one."""
     prose = "          # `sbom-image-*` document, the second nothing\n"
-    assert pp.emitted(prose) == set[str]()
+    assert pp.emitted(prose) == set()
 
 
 def test_a_download_pattern_is_not_an_upload() -> None:
