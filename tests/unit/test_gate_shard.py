@@ -1348,7 +1348,7 @@ def test_a_report_that_does_not_decode_is_named_by_its_path(
     reports = gate.tree.parent / "reports"
     ran(reports, 1, "pytest", ["a"], timed=False)
     [path] = reports.glob(f"*{shard.RAN}")
-    body = json.loads(path.read_text())
+    body = decoded.as_object(decoded.load_json(path.read_bytes()), "the report")
     path.write_text(json.dumps({**body, field: value} if field else value))
     assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 1
     where = f"{path}: " if field else f"{path} "
