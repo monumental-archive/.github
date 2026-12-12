@@ -10,6 +10,60 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.1](https://github.com/monumental-archive/.github/compare/v1.83.0...v1.83.1) - 2026-12-12
+
+### Changed
+
+- build the two suites and the one refusal ([#2759](https://github.com/monumental-archive/.github/pull/2759))
+- make seven workflow lints one command each ([#2768](https://github.com/monumental-archive/.github/pull/2768))
+- move the canon audits to one command and refusal ([#2771](https://github.com/monumental-archive/.github/pull/2771))
+- one command and one refusal for canon audits 2 ([#2770](https://github.com/monumental-archive/.github/pull/2770))
+- run the pin and stub lints as one command each ([#2780](https://github.com/monumental-archive/.github/pull/2780))
+- convert the badge, citation and licence modules ([#2779](https://github.com/monumental-archive/.github/pull/2779))
+- make coverage one command and one refusal ([#2778](https://github.com/monumental-archive/.github/pull/2778))
+- make seven more workflow lints one command each ([#2777](https://github.com/monumental-archive/.github/pull/2777))
+- rework the lock and task-listing commands ([#2769](https://github.com/monumental-archive/.github/pull/2769))
+- one command and one refusal for the fuzz tasks ([#2766](https://github.com/monumental-archive/.github/pull/2766))
+- move the properties and file linters ([#2774](https://github.com/monumental-archive/.github/pull/2774))
+- make the first release helpers refuse one way ([#2786](https://github.com/monumental-archive/.github/pull/2786))
+- move the typescript commands and mutants walk ([#2788](https://github.com/monumental-archive/.github/pull/2788))
+- make the go and deny tasks one command each ([#2789](https://github.com/monumental-archive/.github/pull/2789))
+- sort the property files of no listed module ([#2796](https://github.com/monumental-archive/.github/pull/2796))
+- rework the postgres tasks and refusals ([#2794](https://github.com/monumental-archive/.github/pull/2794))
+- one command and one refusal for release 3 ([#2791](https://github.com/monumental-archive/.github/pull/2791))
+- sort slice 23's test files into unit and repo ([#2798](https://github.com/monumental-archive/.github/pull/2798))
+- give nineteen tool tasks a command each ([#2793](https://github.com/monumental-archive/.github/pull/2793))
+- make the rust tasks one command each ([#2792](https://github.com/monumental-archive/.github/pull/2792))
+- make the release 2 builders one refusal ([#2790](https://github.com/monumental-archive/.github/pull/2790))
+- sort the pgrx-to-types tests into two suites ([#2799](https://github.com/monumental-archive/.github/pull/2799))
+- rework the gate plumbing's refusals and tests ([#2795](https://github.com/monumental-archive/.github/pull/2795))
+- split the root and retire the typed wrappers ([#2801](https://github.com/monumental-archive/.github/pull/2801))
+
+### Fixed
+
+- update first-party canon ([#2761](https://github.com/monumental-archive/.github/pull/2761))
+- update aqua:taiki-e/cargo-llvm-cov to 0.9.3 ([#2763](https://github.com/monumental-archive/.github/pull/2763))
+- update hypothesis to ==6.170.28 ([#2764](https://github.com/monumental-archive/.github/pull/2764))
+- update jdx/mise to 2026.12.3 ([#2767](https://github.com/monumental-archive/.github/pull/2767))
+- name source-vsa's policy files as needs ([#2783](https://github.com/monumental-archive/.github/pull/2783))
+- update aqua:astral-sh/uv to 0.13.13 ([#2785](https://github.com/monumental-archive/.github/pull/2785))
+- copy security/ into mutmut's tree ([#2802](https://github.com/monumental-archive/.github/pull/2802))
+- update lefthook to 2.3.1 ([#2805](https://github.com/monumental-archive/.github/pull/2805))
+- update aqua:rvben/rumdl to 0.3.11 ([#2806](https://github.com/monumental-archive/.github/pull/2806))
+
+### Testing
+
+- read the leg coverage_floor.audited is handed ([#2775](https://github.com/monumental-archive/.github/pull/2775))
+- read a command's guard from its python ([#2776](https://github.com/monumental-archive/.github/pull/2776))
+- count only process starts before a guard ([#2781](https://github.com/monumental-archive/.github/pull/2781))
+- sort the typos-to-workflow-yaml files into the two suites ([#2797](https://github.com/monumental-archive/.github/pull/2797))
+- sort the archives-to-dco test files into the two suites ([#2800](https://github.com/monumental-archive/.github/pull/2800))
+- sort the release and rekor tests into two suites ([#2784](https://github.com/monumental-archive/.github/pull/2784))
+
+### Dependencies
+
+- update monumental-archive-db to d32a32a ([#2760](https://github.com/monumental-archive/.github/pull/2760))
+
 ## [1.83.0](https://github.com/monumental-archive/.github/compare/v1.82.2...v1.83.0) - 2026-12-10
 
 ### Added
