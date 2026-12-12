@@ -14,7 +14,6 @@ import pytest
 
 from belt import (
     findings,
-    gate_cache_key,
     launcher,
     measured,
     pytest_env,
@@ -172,10 +171,9 @@ class Rust:
         rustc(stubs)
         self.stubs = stubs
         self.log = row.tmp / "cargo.log"
-        # The directory digest of the stand-in `rustc`, under the
-        # `stable` toolchain the rows set (#1877).
-        stable = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
-        self.target = self.tree / "target" / f"llvm-cov-target-{stable}"
+        self.target = (
+            self.tree / "target" / f"llvm-cov-target-{support.stable_digest()}"
+        )
         row.monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
         row.monkeypatch.setenv("STUB_LOG", str(self.log))
         row.monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")

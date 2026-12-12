@@ -58,7 +58,6 @@ from tests.support.pgrx_test import (
     environ,
     floor_text,
     package,
-    stable,
     suites,
 )
 
@@ -96,7 +95,8 @@ def measured_dir(planted: Planted, major: int) -> Path:
         The directory.
 
     """
-    return planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable()}"
+    stable = support.stable_digest()
+    return planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
 
 
 def test_one_major_runs_instrumented_and_prints_its_figure(planted: Planted) -> None:
@@ -277,7 +277,8 @@ def test_each_major_cleans_its_workspace_before_its_suite(
     planted.floor()
     done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_LH="18")
     assert done.returncode == 0, done.stderr
-    target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable()}"
+    stable = support.stable_digest()
+    target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
     mine = [ln for ln in done.log if f"|target={target}|" in ln]
     cleans = [i for i, ln in enumerate(mine) if ln.startswith("cargo llvm-cov clean ")]
     seen: list[str] = [mine[i].split("cwd=")[0] for i in cleans]

@@ -16,7 +16,6 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from belt import gate_cache_key
 from belt.tree import MISE as BELT
 from tests.support import shared as support
 from tests.support.coverage_go_rust import CARGO, RUSTUP
@@ -48,8 +47,7 @@ def profiles_dir(tree: Path) -> Path:
         rows run beside, under the `stable` toolchain they set (#1877).
 
     """
-    stable = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
-    return tree / "target" / f"llvm-cov-target-{stable}"
+    return tree / "target" / f"llvm-cov-target-{support.stable_digest()}"
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:

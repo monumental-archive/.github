@@ -51,6 +51,7 @@ A row that runs a coverage script gets a stand-in compiler (#1877):
 
     rustc(stubs)                                  # stubs/rustc
     support.rustc_verbose("nightly-2026-07-20")   # what it prints
+    support.stable_digest()                       # its `stable` directory
 
 Every coverage directory ends in a digest of `rustc -vV`, so the name is
 the row's own fact only if the compiler is: the suite's own, or none on
@@ -85,6 +86,8 @@ import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, override
+
+from belt import gate_cache_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -270,6 +273,17 @@ def rustc_verbose(toolchain: str = "stable") -> str:
         "rustc (hermetic stand-in)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\n"
         f"release: {toolchain}\nLLVM version: 21.1.2\n"
     )
+
+
+def stable_digest() -> str:
+    """Name the stand-in `rustc` under `stable`, as a directory does (#1877).
+
+    Returns:
+        The directory digest of what it prints when RUSTUP_TOOLCHAIN
+        is `stable`, the toolchain the rows set.
+
+    """
+    return gate_cache_key.directory_digest(rustc_verbose("stable"))
 
 
 # The stand-in's script: rustc_verbose's text, for RUSTUP_TOOLCHAIN.

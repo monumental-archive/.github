@@ -18,10 +18,22 @@ from pathlib import Path
 from belt import bestpractices_owner as owner
 
 TESTDATA = Path(__file__).resolve().parents[1] / "testdata"
-DB: dict[str, object] = json.loads((TESTDATA / "bestpractices-13998.json").read_bytes())
-CANON: dict[str, object] = json.loads(
-    (TESTDATA / "bestpractices-14058.json").read_bytes()
-)
+
+
+def recorded(project: int) -> dict[str, object]:
+    """Read one project's recorded entry.
+
+    Returns:
+        The entry, as the issuer served it.
+
+    """
+    found = json.loads((TESTDATA / f"bestpractices-{project}.json").read_bytes())
+    assert isinstance(found, dict)
+    return found
+
+
+DB = recorded(13998)
+CANON = recorded(14058)
 
 DB_WEARER = "https://github.com/monumental-archive/monumental-archive-db"
 CANON_WEARER = "https://github.com/monumental-archive/.github"
