@@ -1,15 +1,15 @@
 """Tests for tests/repo/support.py and the law it holds the suite to (#1514).
 
 The helper: the environment a fixture is given carries only what
-INHERITED names and what the helper sets, ORG_CANON_DIR among them.
-A task file runs under bash with the finding writer (#1934, #2189);
+INHERITED names and what the helper sets, ORG_CANON_DIR among them. A
+task file runs under bash with the finding writer (#1934, #2189);
 `config_lines` reads each key's whole line; its reader names the files
-a checkout tracks (#1618), and an empty listing is red. `source`
-reads a canon file from git's index. The belt and canon planters link every tracked
-file and stub only what a row names. The law: no test file in the
-suite's discovery root builds a fixture's environment by copying the
-caller's or by hand, plants the belt or the canon itself, or asks git
-for a plain listing of what a tree tracks instead of calling
+a checkout tracks (#1618), and an empty listing is red. `source` reads
+a canon file from git's index. The belt and canon planters link every
+tracked file and stub only what a row names. The law: no test file in
+the suite's discovery root builds a fixture's environment by copying
+the caller's or by hand, plants the belt or the canon itself, or asks
+git for a plain listing of what a tree tracks instead of calling
 repo_support.tracked (#1618). The environment's other rows, the tool
 lookups, the stand-ins and the law's own readers, each on planted
 source, are tests/unit/test_support.py's.

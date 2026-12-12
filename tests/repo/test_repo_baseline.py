@@ -98,7 +98,7 @@ def baseline() -> Baseline:
     )
 
 
-# The repository a row changes: the canon, the first the policy names.
+# The repository a row changes: the canon, which the policy always names.
 REPO = ".github"
 APPS = ("renovate", "monumental-archive-tag-mint", "codecov")
 LISTING = f"orgs/{ORG}/repos?per_page=100"
