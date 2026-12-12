@@ -58,32 +58,48 @@ def read_object(path: Path) -> dict[str, object]:
     return decoded.as_object(decoded.load_json(path.read_bytes()), path.name)
 
 
-def roster() -> list[str]:
-    """Read the population the assert policy names.
+class Baseline(NamedTuple):
+    """The clean org, from the canon's own files."""
+
+    settings: dict[str, object]
+    labels: list[dict[str, object]]
+    queue: dict[str, object]
+    queue_name: str
+    roster: list[str]
+
+
+@pytest.fixture(scope="session")
+def baseline() -> Baseline:
+    """Read the clean org: the baseline, its labels, the queue and the roster.
 
     Returns:
-        Each repository's name, in the policy's order.
+        `settings/repo-baseline.json` split into its keys and its labels,
+        `settings/merge-queue.json` and its name, and the population
+        `slsa/assert-policy.json` names, in the policy's order.
 
     """
+    whole = read_object(HERE / "repo-baseline.json")
+    queue = read_object(HERE / "merge-queue.json")
     policy = read_object(repo_support.CANON / "slsa" / "assert-policy.json")
     population = decoded.as_object(policy["population"], "population")
     listed = decoded.as_array(population["repositories"], "repositories")
-    return [
-        decoded.as_str(decoded.as_object(r, "a repository")["repo"], "repo")
-        for r in listed
-    ]
+    return Baseline(
+        settings={k: v for k, v in whole.items() if k != "labels"},
+        labels=[
+            decoded.as_object(label, "a label")
+            for label in decoded.as_array(whole["labels"], "labels")
+        ],
+        queue=queue,
+        queue_name=decoded.as_str(queue["name"], "name"),
+        roster=[
+            decoded.as_str(decoded.as_object(r, "a repository")["repo"], "repo")
+            for r in listed
+        ],
+    )
 
 
-BASELINE = read_object(HERE / "repo-baseline.json")
-QUEUE = read_object(HERE / "merge-queue.json")
-QUEUE_NAME = decoded.as_str(QUEUE["name"], "name")
-LABELS = [
-    decoded.as_object(label, "a label")
-    for label in decoded.as_array(BASELINE["labels"], "labels")
-]
-SETTINGS = {k: v for k, v in BASELINE.items() if k != "labels"}
-ROSTER = roster()
-REPO = ROSTER[0]
+# The repository a row changes: the canon, which the policy always names.
+REPO = ".github"
 APPS = ("renovate", "monumental-archive-tag-mint", "codecov")
 LISTING = f"orgs/{ORG}/repos?per_page=100"
 PACKAGES = f"orgs/{ORG}/packages?package_type=container&per_page=100"
@@ -134,6 +150,7 @@ class Call:
 class Forge:
     """A clean org in memory, and the `gh` that serves it."""
 
+    baseline: Baseline
     answers: dict[tuple[str, str], bytes] = field(default_factory=dict)
     refusals: dict[tuple[str, str], str] = field(default_factory=dict)
     printed: dict[tuple[str, str], bytes] = field(default_factory=dict)
@@ -141,10 +158,10 @@ class Forge:
 
     def __post_init__(self) -> None:
         """Serve every read a clean check makes."""
-        self.answer(LISTING, [{"name": r} for r in ROSTER])
-        for repo in ROSTER:
+        self.answer(LISTING, [{"name": r} for r in self.baseline.roster])
+        for repo in self.baseline.roster:
             self.settings(repo)
-            for label in LABELS:
+            for label in self.baseline.labels:
                 name = decoded.as_str(label["name"], "a label's name")
                 self.answer(f"repos/{ORG}/{repo}/labels/{name}", label)
             self.answer(
@@ -157,9 +174,9 @@ class Forge:
             )
             self.answer(
                 f"repos/{ORG}/{repo}/rulesets?includes_parents=false",
-                [ruleset_row(7, QUEUE_NAME)],
+                [ruleset_row(7, self.baseline.queue_name)],
             )
-            self.answer(f"repos/{ORG}/{repo}/rulesets/7", QUEUE)
+            self.answer(f"repos/{ORG}/{repo}/rulesets/7", self.baseline.queue)
         self.answer(
             INSTALLATIONS,
             {
@@ -227,7 +244,7 @@ class Forge:
     def settings(self, repo: str, **changed: object) -> None:
         """Serve `repo` at the baseline, public, with `changed` over it."""
         body: dict[str, object] = {
-            **SETTINGS,
+            **self.baseline.settings,
             "web_commit_signoff_required": True,
             "default_branch": "main",
             "visibility": "public",
@@ -293,9 +310,9 @@ class Run:
 class Org:
     """A row's forge, and how it runs the command against it."""
 
-    def __init__(self, capfd: pytest.CaptureFixture[str]) -> None:
+    def __init__(self, baseline: Baseline, capfd: pytest.CaptureFixture[str]) -> None:
         """Start from the clean org."""
-        self.forge = Forge()
+        self.forge = Forge(baseline)
         self.capfd = capfd
 
     def run(self, *argv: str) -> Run:
@@ -330,6 +347,7 @@ class Org:
 
 @pytest.fixture
 def org(
+    baseline: Baseline,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     as_task: Callable[[str], None],
@@ -350,7 +368,7 @@ def org(
     # The launcher names the command in sys.argv; the row gets it back.
     monkeypatch.setattr(sys, "argv", sys.argv)
     monkeypatch.setattr(findings, "_count", [0])
-    made = Org(capfd)
+    made = Org(baseline, capfd)
     monkeypatch.setattr(rb, "gh", made.forge)
     return made
 
@@ -392,7 +410,7 @@ def refused(what: str, endpoint: str, grant: str, said: str = REFUSED) -> str:
 # The clean org, and what a check reads.
 
 
-def test_a_clean_check_says_what_it_checked(org: Org) -> None:
+def test_a_clean_check_says_what_it_checked(org: Org, baseline: Baseline) -> None:
     """A clean run names its coverage; silence is no proof (#311).
 
     A check that exited 0 printing nothing could not be told apart
@@ -402,8 +420,9 @@ def test_a_clean_check_says_what_it_checked(org: Org) -> None:
     assert done.status == 0, done.out + done.err
     assert not done.err
     assert done.out == (
-        f"repo-baseline: {len(ROSTER)} repos checked ({len(SETTINGS)} baseline"
-        f" keys + labels ({len(LABELS)}) + OIDC sub + signoff + publish env +"
+        f"repo-baseline: {len(baseline.roster)} repos checked"
+        f" ({len(baseline.settings)} baseline keys + labels"
+        f" ({len(baseline.labels)}) + OIDC sub + signoff + publish env +"
         " classic branch protection + own rulesets each, plus org packages and"
         " 3 App installations), no drift\n"
     )
@@ -447,7 +466,9 @@ def test_an_unset_packages_token_is_sent_empty(
 
 
 def test_a_launched_check_names_its_findings_by_the_command(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    baseline: Baseline,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Off mise the findings name the command, as the workflow step runs it.
 
@@ -455,7 +476,7 @@ def test_a_launched_check_names_its_findings_by_the_command(
     writer falls back to the command the launcher was given.
     """
     monkeypatch.chdir(repo_support.CANON)
-    forge = Forge()
+    forge = Forge(baseline)
     forge.settings(REPO, has_wiki=True)
     monkeypatch.setattr(rb, "gh", forge)
     monkeypatch.setattr(sys, "argv", ["pytest"])
@@ -546,13 +567,13 @@ def test_a_listing_that_is_not_pages_is_unreadable(org: Org) -> None:
     )
 
 
-def test_an_unseen_repository_is_red_by_name(org: Org) -> None:
+def test_an_unseen_repository_is_red_by_name(org: Org, baseline: Baseline) -> None:
     """A narrowed token's listing is reconciled against the roster (#680).
 
     A token that sees fewer repositories than exist made the walk exit
     0 with nothing checked (#290 finding 7).
     """
-    org.forge.answer(LISTING, [{"name": r} for r in ROSTER[1:]])
+    org.forge.answer(LISTING, [{"name": r} for r in baseline.roster[1:]])
     done = org.check()
     assert done.status == 1
     assert (
@@ -565,7 +586,9 @@ def test_an_unseen_repository_is_red_by_name(org: Org) -> None:
 # The repository object.
 
 
-def test_a_refused_repository_read_drifts_and_moves_on(org: Org) -> None:
+def test_a_refused_repository_read_drifts_and_moves_on(
+    org: Org, baseline: Baseline
+) -> None:
     """Every check reads the repository; unreadable is drift, not a pass."""
     org.forge.refuse(f"repos/{ORG}/{REPO}", REFUSED)
     done = org.check()
@@ -574,7 +597,7 @@ def test_a_refused_repository_read_drifts_and_moves_on(org: Org) -> None:
         refused(f"{REPO}'s settings", f"repos/{ORG}/{REPO}", "Administration: read"),
     )
     assert org.forge.touched(f"repos/{ORG}/{REPO}/") == []
-    assert org.forge.touched(f"repos/{ORG}/{ROSTER[1]}/labels/")
+    assert org.forge.touched(f"repos/{ORG}/{baseline.roster[1]}/labels/")
 
 
 def test_a_repository_that_is_not_an_object_drifts(org: Org) -> None:
@@ -600,10 +623,10 @@ def test_a_setting_off_the_baseline_drifts(org: Org) -> None:
     ) in done.err
 
 
-def test_a_missing_setting_reads_as_null(org: Org) -> None:
+def test_a_missing_setting_reads_as_null(org: Org, baseline: Baseline) -> None:
     """A key the forge does not return is null, never the baseline's."""
     body: dict[str, object] = {
-        k: v for k, v in SETTINGS.items() if k != "allow_auto_merge"
+        k: v for k, v in baseline.settings.items() if k != "allow_auto_merge"
     }
     body |= {"web_commit_signoff_required": True, "default_branch": "main"}
     body["visibility"] = "public"
@@ -629,9 +652,11 @@ def test_a_missing_label_drifts(org: Org) -> None:
     drifted(org.check(), f"{TASK}: {REPO} has no hold label — {APPLY}\n")
 
 
-def test_a_label_off_the_baseline_drifts_and_shows_the_difference(org: Org) -> None:
+def test_a_label_off_the_baseline_drifts_and_shows_the_difference(
+    org: Org, baseline: Baseline
+) -> None:
     """The description tells a maintainer what applying the label stops."""
-    hold = decoded.as_object(LABELS[0], "hold")
+    hold = decoded.as_object(baseline.labels[0], "hold")
     org.forge.answer(HOLD, hold | {"color": "000000", "id": 3})
     done = org.check()
     drifted(done, f"{TASK}: {REPO}'s hold label is not the baseline's\n  — {APPLY}\n")
@@ -648,20 +673,22 @@ def test_a_refused_label_read_drifts(org: Org) -> None:
     assert "has no hold label" not in done.err
 
 
-def test_every_missing_label_is_named(org: Org) -> None:
+def test_every_missing_label_is_named(org: Org, baseline: Baseline) -> None:
     """One missing label does not end the walk over the others."""
     org.forge.refuse(HOLD, NOT_FOUND)
-    second = decoded.as_str(LABELS[1]["name"], "a label's name")
+    second = decoded.as_str(baseline.labels[1]["name"], "a label's name")
     org.forge.refuse(f"repos/{ORG}/{REPO}/labels/{second}", NOT_FOUND)
     done = org.check()
     drifted(done, f"{TASK}: {REPO} has no hold label — {APPLY}\n")
     assert f"{TASK}: {REPO} has no {second} label — {APPLY}\n" in done.err
 
 
-def test_an_unreadable_label_does_not_end_the_walk(org: Org) -> None:
+def test_an_unreadable_label_does_not_end_the_walk(
+    org: Org, baseline: Baseline
+) -> None:
     """A label the token cannot read is drift, and the next is still read."""
     org.forge.refuse(HOLD, REFUSED)
-    second = decoded.as_str(LABELS[1]["name"], "a label's name")
+    second = decoded.as_str(baseline.labels[1]["name"], "a label's name")
     org.forge.refuse(f"repos/{ORG}/{REPO}/labels/{second}", NOT_FOUND)
     drifted(org.check(), f"{TASK}: {REPO} has no {second} label — {APPLY}\n")
 
@@ -900,13 +927,25 @@ def test_a_protection_with_unshaped_checks_drifts(
 
 # A repository's own rulesets and the merge queue.
 
-missing = f"has no {QUEUE_NAME} ruleset, so its pull requests"
+
+def missing(queue_name: str) -> str:
+    """Write the finding's text for a repository without the queue ruleset.
+
+    Returns:
+        The text after the repository's name.
+
+    """
+    return f"has no {queue_name} ruleset, so its pull requests"
+
+
 lapsed = "carries the merge queue but GitHub no longer offers"
 
 
-def test_an_own_ruleset_drifts_with_what_it_is(org: Org) -> None:
+def test_an_own_ruleset_drifts_with_what_it_is(org: Org, baseline: Baseline) -> None:
     """protect-main required five contexts from a deleted pipeline (#876)."""
-    org.forge.answer(RULESETS, [ruleset_row(7, QUEUE_NAME), ruleset_row(9, "protect")])
+    org.forge.answer(
+        RULESETS, [ruleset_row(7, baseline.queue_name), ruleset_row(9, "protect")]
+    )
     drifted(
         org.check(),
         f"{TASK}: {REPO} carries its OWN ruleset 'protect'\n"
@@ -917,19 +956,23 @@ def test_an_own_ruleset_drifts_with_what_it_is(org: Org) -> None:
     )
 
 
-def test_a_ruleset_row_with_no_name_is_passed_over(org: Org) -> None:
+def test_a_ruleset_row_with_no_name_is_passed_over(
+    org: Org, baseline: Baseline
+) -> None:
     """A row with no name, as `@tsv` printed it empty, is not a ruleset."""
     org.forge.answer(
-        RULESETS, [ruleset_row(7, QUEUE_NAME), {"id": 8}, {"id": 9, "name": ""}]
+        RULESETS,
+        [ruleset_row(7, baseline.queue_name), {"id": 8}, {"id": 9, "name": ""}],
     )
     done = org.check()
     assert done.status == 0, done.out + done.err
 
 
-def test_a_nameless_row_does_not_end_the_walk(org: Org) -> None:
+def test_a_nameless_row_does_not_end_the_walk(org: Org, baseline: Baseline) -> None:
     """A row passed over is only that row: the next is still judged."""
     org.forge.answer(
-        RULESETS, [{"id": 8}, ruleset_row(7, QUEUE_NAME), ruleset_row(9, "protect")]
+        RULESETS,
+        [{"id": 8}, ruleset_row(7, baseline.queue_name), ruleset_row(9, "protect")],
     )
     drifted(org.check(), f"{TASK}: {REPO} carries its OWN ruleset 'protect'\n")
 
@@ -943,34 +986,36 @@ def test_a_rulesets_row_that_is_not_an_object_drifts(org: Org) -> None:
     )
 
 
-def test_a_queue_off_the_baseline_drifts_and_shows_the_difference(org: Org) -> None:
+def test_a_queue_off_the_baseline_drifts_and_shows_the_difference(
+    org: Org, baseline: Baseline
+) -> None:
     """The queue ruleset is compared on what merge-queue.json states."""
     org.forge.answer(
-        f"repos/{ORG}/{REPO}/rulesets/7", QUEUE | {"enforcement": "evaluate"}
+        f"repos/{ORG}/{REPO}/rulesets/7", baseline.queue | {"enforcement": "evaluate"}
     )
     done = org.check()
     drifted(
         done,
-        f"{TASK}: {REPO}'s {QUEUE_NAME} ruleset is not the baseline's\n"
+        f"{TASK}: {REPO}'s {baseline.queue_name} ruleset is not the baseline's\n"
         f"  (settings/merge-queue.json) — {APPLY}\n",
     )
     assert done.out == (
-        f'       <   "enforcement": "{QUEUE["enforcement"]}",\n'
+        f'       <   "enforcement": "{baseline.queue["enforcement"]}",\n'
         '       >   "enforcement": "evaluate",\n'
     )
 
 
-def test_the_queue_ignores_order_and_forge_fields(org: Org) -> None:
+def test_the_queue_ignores_order_and_forge_fields(org: Org, baseline: Baseline) -> None:
     """Rule order, a null bypass list and GitHub's own fields are not drift."""
-    rules = decoded.as_array(QUEUE["rules"], "rules")
-    served = QUEUE | {
+    rules = decoded.as_array(baseline.queue["rules"], "rules")
+    served = baseline.queue | {
         "id": 7,
         "created_at": "2026-12-04T00:00:00Z",
         "rules": list(reversed(rules)),
         "bypass_actors": None,
     }
-    if QUEUE.get("bypass_actors"):
-        served["bypass_actors"] = QUEUE["bypass_actors"]
+    if baseline.queue.get("bypass_actors"):
+        served["bypass_actors"] = baseline.queue["bypass_actors"]
     org.forge.answer(f"repos/{ORG}/{REPO}/rulesets/7", served)
     done = org.check()
     assert done.status == 0, done.out + done.err
@@ -981,53 +1026,67 @@ def test_the_queue_ignores_order_and_forge_fields(org: Org) -> None:
     [
         pytest.param(
             {"name": "queue"},
-            f'  "name": "{QUEUE_NAME}",',
+            lambda queue: f'  "name": "{queue["name"]}",',
             '  "name": "queue",',
             id="name",
         ),
         pytest.param(
             {"target": "tag"},
-            f'  "target": "{QUEUE["target"]}"',
+            lambda queue: f'  "target": "{queue["target"]}"',
             '  "target": "tag"',
             id="target",
         ),
         pytest.param(
             {"bypass_actors": [1]},
-            '  "bypass_actors": [],',
+            lambda _: '  "bypass_actors": [],',
             '  "bypass_actors": [\n       >     1\n       >   ],',
             id="bypass-actors",
         ),
         pytest.param(
             {"conditions": {}},
-            '  "conditions": {',
+            lambda _: '  "conditions": {',
             '  "conditions": {},',
             id="conditions",
         ),
         pytest.param(
             {"rules": []},
-            '  "rules": [',
+            lambda _: '  "rules": [',
             '  "rules": [],',
             id="rules",
         ),
     ],
 )
 def test_each_stated_field_of_the_queue_is_compared(
-    org: Org, changed: dict[str, object], want: str, have: str
+    org: Org,
+    changed: dict[str, object],
+    want: Callable[[dict[str, object]], str],
+    have: str,
+    baseline: Baseline,
 ) -> None:
-    """Each field merge-queue.json states is held, under its own name."""
-    org.forge.answer(f"repos/{ORG}/{REPO}/rulesets/7", QUEUE | changed)
+    """Each field merge-queue.json states is held, under its own name.
+
+    A row's `want`, the baseline's line, is made from its queue.
+    """
+    queue = baseline.queue
+    org.forge.answer(f"repos/{ORG}/{REPO}/rulesets/7", queue | changed)
     done = org.check()
-    drifted(done, f"{TASK}: {REPO}'s {QUEUE_NAME} ruleset is not the baseline's\n")
-    assert f"       < {want}\n" in done.out, done.out
+    drifted(
+        done, f"{TASK}: {REPO}'s {baseline.queue_name} ruleset is not the baseline's\n"
+    )
+    assert f"       < {want(queue)}\n" in done.out, done.out
     assert f"       > {have}\n" in done.out, done.out
 
 
-def test_the_queue_ignores_key_order_within_a_field(org: Org) -> None:
+def test_the_queue_ignores_key_order_within_a_field(
+    org: Org, baseline: Baseline
+) -> None:
     """GitHub's key order inside a field is not drift: keys are sorted."""
-    conditions = decoded.as_object(QUEUE["conditions"], "conditions")
+    conditions = decoded.as_object(baseline.queue["conditions"], "conditions")
     ref_name = decoded.as_object(conditions["ref_name"], "ref_name")
     turned = {"ref_name": dict(reversed(ref_name.items()))}
-    org.forge.answer(f"repos/{ORG}/{REPO}/rulesets/7", QUEUE | {"conditions": turned})
+    org.forge.answer(
+        f"repos/{ORG}/{REPO}/rulesets/7", baseline.queue | {"conditions": turned}
+    )
     done = org.check()
     assert done.status == 0, done.out + done.err
 
@@ -1035,53 +1094,64 @@ def test_the_queue_ignores_key_order_within_a_field(org: Org) -> None:
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
-        pytest.param([], "the ruleset is not an object", id="not-an-object"),
+        pytest.param(lambda _: [], "the ruleset is not an object", id="not-an-object"),
         pytest.param(
-            QUEUE | {"rules": [1]}, "the ruleset: a rule is not an object", id="a-rule"
+            lambda queue: queue | {"rules": [1]},
+            "the ruleset: a rule is not an object",
+            id="a-rule",
         ),
     ],
 )
 def test_a_queue_that_is_not_a_ruleset_drifts(
-    org: Org, body: object, reason: str
+    org: Org,
+    body: Callable[[dict[str, object]], object],
+    reason: str,
+    baseline: Baseline,
 ) -> None:
-    """A ruleset body that is not the shape GitHub serves is unreadable."""
+    """A ruleset body that is not the shape GitHub serves is unreadable.
+
+    A row's body is made from the baseline's queue.
+    """
     endpoint = f"repos/{ORG}/{REPO}/rulesets/7"
-    org.forge.answer(endpoint, body)
+    org.forge.answer(endpoint, body(baseline.queue))
     drifted(
-        org.check(), cannot_read(f"{REPO}'s {QUEUE_NAME} ruleset", endpoint, reason)
+        org.check(),
+        cannot_read(f"{REPO}'s {baseline.queue_name} ruleset", endpoint, reason),
     )
 
 
-def test_a_refused_queue_read_drifts(org: Org) -> None:
+def test_a_refused_queue_read_drifts(org: Org, baseline: Baseline) -> None:
     """The listing carries no rules, so the ruleset is read whole, or drift."""
     endpoint = f"repos/{ORG}/{REPO}/rulesets/7"
     org.forge.refuse(endpoint, REFUSED)
     drifted(
         org.check(),
-        refused(f"{REPO}'s {QUEUE_NAME} ruleset", endpoint, "Administration: read"),
+        refused(
+            f"{REPO}'s {baseline.queue_name} ruleset", endpoint, "Administration: read"
+        ),
     )
 
 
-def test_a_queue_without_rules_drifts(org: Org) -> None:
+def test_a_queue_without_rules_drifts(org: Org, baseline: Baseline) -> None:
     """A ruleset body with no rules list is unreadable by name."""
     endpoint = f"repos/{ORG}/{REPO}/rulesets/7"
-    org.forge.answer(endpoint, {"name": QUEUE_NAME})
+    org.forge.answer(endpoint, {"name": baseline.queue_name})
     drifted(
         org.check(),
         cannot_read(
-            f"{REPO}'s {QUEUE_NAME} ruleset",
+            f"{REPO}'s {baseline.queue_name} ruleset",
             endpoint,
             "the ruleset: rules is not a list",
         ),
     )
 
 
-def test_a_refused_rulesets_read_drifts(org: Org) -> None:
+def test_a_refused_rulesets_read_drifts(org: Org, baseline: Baseline) -> None:
     """The listing unread is drift, never "no own rulesets"."""
     org.forge.refuse(RULESETS, REFUSED)
     done = org.check()
     drifted(done, refused(f"{REPO}'s own rulesets", RULESETS, "Administration: read"))
-    assert missing not in done.err
+    assert missing(baseline.queue_name) not in done.err
 
 
 def test_an_unparsable_rulesets_body_is_not_clean(org: Org) -> None:
@@ -1109,13 +1179,16 @@ def test_a_private_repo_on_enterprise_with_the_queue_is_clean(org: Org) -> None:
     assert "no drift" in done.out
 
 
-def test_a_private_repo_on_enterprise_without_the_queue_drifts(org: Org) -> None:
+def test_a_private_repo_on_enterprise_without_the_queue_drifts(
+    org: Org, baseline: Baseline
+) -> None:
     """Offered the queue, so its absence is the missing-ruleset finding."""
     org.forge.settings(REPO, visibility="private")
     org.forge.answer(RULESETS, [])
     drifted(
         org.check(),
-        f"{TASK}: {REPO} {missing}\n  still need a rebase to merge — {APPLY}\n",
+        f"{TASK}: {REPO} {missing(baseline.queue_name)}\n"
+        f"  still need a rebase to merge — {APPLY}\n",
     )
 
 
@@ -1176,10 +1249,10 @@ def test_an_org_body_without_a_plan_is_not_clean(org: Org, body: object) -> None
     assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets/7") == []
 
 
-def test_a_refused_plan_read_is_not_clean(org: Org) -> None:
+def test_a_refused_plan_read_is_not_clean(org: Org, baseline: Baseline) -> None:
     """A refused read of the org is unreadable too, and asked once."""
     org.forge.refuse(PLAN, NOT_FOUND)
-    for repo in ROSTER:
+    for repo in baseline.roster:
         org.forge.settings(repo, visibility="private")
         org.forge.answer(f"repos/{ORG}/{repo}/rulesets?includes_parents=false", [])
     done = org.check()
@@ -1195,14 +1268,14 @@ def test_a_refused_plan_read_is_not_clean(org: Org) -> None:
     assert len([c for c in org.forge.calls if c.endpoint == PLAN]) == 1
 
 
-def test_a_public_repo_is_unaffected_by_the_plan(org: Org) -> None:
+def test_a_public_repo_is_unaffected_by_the_plan(org: Org, baseline: Baseline) -> None:
     """Public repositories carry the queue whatever the plan, read or not."""
     org.forge.answer(PLAN, {"login": ORG})
     done = org.check()
     assert done.status == 0, done.out + done.err
     assert [c for c in org.forge.calls if c.endpoint == PLAN] == []
     org.forge.answer(RULESETS, [])
-    drifted(org.check(), f"{TASK}: {REPO} {missing}\n")
+    drifted(org.check(), f"{TASK}: {REPO} {missing(baseline.queue_name)}\n")
 
 
 # App installations.
@@ -1407,7 +1480,7 @@ def settings_file(tmp_path: Path, name: str, body: object) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("baseline", "reason"),
+    ("body", "reason"),
     [
         pytest.param([], "repo-baseline.json is not an object", id="not-an-object"),
         pytest.param({"labels": 1}, "labels is not a list", id="labels"),
@@ -1418,11 +1491,11 @@ def test_a_baseline_that_is_not_one_is_refused_by_name(
     org: Org,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    baseline: object,
+    body: object,
     reason: str,
 ) -> None:
     """The baseline file is read before any repository, and refused by name."""
-    path = settings_file(tmp_path, "repo-baseline.json", baseline)
+    path = settings_file(tmp_path, "repo-baseline.json", body)
     monkeypatch.setattr(rb, "BASELINE", path)
     done = org.check()
     assert (done.status, done.out, done.err) == (1, "", f"{TASK}: {reason}\n")
@@ -1430,10 +1503,13 @@ def test_a_baseline_that_is_not_one_is_refused_by_name(
 
 
 def test_a_queue_file_without_a_name_is_refused_by_name(
-    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    org: Org,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    baseline: Baseline,
 ) -> None:
     """The queue's name is what a repository's own ruleset is matched by."""
-    path = settings_file(tmp_path, "merge-queue.json", QUEUE | {"name": 1})
+    path = settings_file(tmp_path, "merge-queue.json", baseline.queue | {"name": 1})
     monkeypatch.setattr(rb, "QUEUE", path)
     done = org.check()
     assert (done.status, done.out, done.err) == (
@@ -1444,10 +1520,13 @@ def test_a_queue_file_without_a_name_is_refused_by_name(
 
 
 def test_a_queue_file_without_rules_is_refused_by_name(
-    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    org: Org,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    baseline: Baseline,
 ) -> None:
     """The baseline's own ruleset is shaped as the live one is, and named."""
-    path = settings_file(tmp_path, "merge-queue.json", {"name": QUEUE_NAME})
+    path = settings_file(tmp_path, "merge-queue.json", {"name": baseline.queue_name})
     monkeypatch.setattr(rb, "QUEUE", path)
     done = org.check()
     assert (done.status, done.out, done.err) == (
@@ -1487,13 +1566,16 @@ def unread(org: Org) -> list[str]:
     return done.out.splitlines()
 
 
-def test_a_clean_apply_writes_the_baseline_to_every_repository(org: Org) -> None:
+def test_a_clean_apply_writes_the_baseline_to_every_repository(
+    org: Org, baseline: Baseline
+) -> None:
     """Settings, labels, OIDC and the queue, in that order, per repository."""
-    assert applied(org) == [f"applied: {r}" for r in ROSTER]
+    assert applied(org) == [f"applied: {r}" for r in baseline.roster]
     label_writes = [
-        ("PATCH", f"repos/{ORG}/{REPO}/labels/{label['name']}") for label in LABELS
+        ("PATCH", f"repos/{ORG}/{REPO}/labels/{label['name']}")
+        for label in baseline.labels
     ]
-    assert org.forge.writes()[: 3 + len(LABELS)] == [
+    assert org.forge.writes()[: 3 + len(baseline.labels)] == [
         ("PATCH", f"repos/{ORG}/{REPO}"),
         *label_writes,
         ("PUT", OIDC),
@@ -1501,13 +1583,13 @@ def test_a_clean_apply_writes_the_baseline_to_every_repository(org: Org) -> None
     ]
     assert all(c.args[0] == "api" for c in org.forge.calls), org.forge.calls
     patch = next(c for c in org.forge.calls if c.method == "PATCH")
-    assert decoded.load_json(patch.stdin or b"") == SETTINGS
+    assert decoded.load_json(patch.stdin or b"") == baseline.settings
     assert patch.args[-2:] == ("--input", "-")
     hold = next(
         c for c in org.forge.calls if c.method == "PATCH" and c.endpoint == HOLD
     )
     assert hold.args == ("api", "-X", "PATCH", HOLD, "--input", "-")
-    assert decoded.load_json(hold.stdin or b"") == LABELS[0]
+    assert decoded.load_json(hold.stdin or b"") == baseline.labels[0]
     oidc = next(c for c in org.forge.calls if c.endpoint == OIDC)
     assert oidc.args[-4:] == (
         "-F",
@@ -1522,7 +1604,7 @@ def test_a_clean_apply_writes_the_baseline_to_every_repository(org: Org) -> None
     assert org.forge.touched("environments/publish") == []
 
 
-def test_an_absent_label_is_created(org: Org) -> None:
+def test_an_absent_label_is_created(org: Org, baseline: Baseline) -> None:
     """A label the forge does not have is POSTed with the baseline's body."""
     org.forge.refuse(HOLD, NOT_FOUND)
     applied(org)
@@ -1530,7 +1612,7 @@ def test_an_absent_label_is_created(org: Org) -> None:
     assert [c.args for c in posts] == [
         ("api", "-X", "POST", f"repos/{ORG}/{REPO}/labels", "--input", "-")
     ]
-    assert decoded.load_json(posts[0].stdin or b"") == LABELS[0]
+    assert decoded.load_json(posts[0].stdin or b"") == baseline.labels[0]
 
 
 def test_an_unreadable_label_is_not_written(org: Org) -> None:
@@ -1557,7 +1639,9 @@ def test_a_reusable_publish_yml_gets_no_environment(org: Org) -> None:
     assert org.forge.touched("environments/publish") == []
 
 
-def test_an_unreadable_publish_yml_stops_the_repository_there(org: Org) -> None:
+def test_an_unreadable_publish_yml_stops_the_repository_there(
+    org: Org, baseline: Baseline
+) -> None:
     """Creating the environment where none belongs is a change nobody asked for."""
     org.forge.refuse(PUBLISH, REFUSED)
     lines = unread(org)
@@ -1565,7 +1649,7 @@ def test_an_unreadable_publish_yml_stops_the_repository_there(org: Org) -> None:
         f"applied: {REPO} (settings and OIDC only — publish.yml unreadable)"
     )
     assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets") == []
-    assert lines[1] == f"applied: {ROSTER[1]}"
+    assert lines[1] == f"applied: {baseline.roster[1]}"
 
 
 def test_an_unreadable_visibility_leaves_the_queue(org: Org) -> None:
@@ -1641,9 +1725,11 @@ def test_an_unreadable_rulesets_listing_leaves_the_queue(org: Org) -> None:
     assert [w for w in org.forge.writes() if "rulesets" in w[1] and REPO in w[1]] == []
 
 
-def test_a_missing_queue_is_created(org: Org) -> None:
+def test_a_missing_queue_is_created(org: Org, baseline: Baseline) -> None:
     """No queue ruleset of its own, so the baseline's is POSTed."""
-    org.forge.answer(RULESETS, [ruleset_row(9, "protect"), {"name": QUEUE_NAME}])
+    org.forge.answer(
+        RULESETS, [ruleset_row(9, "protect"), {"name": baseline.queue_name}]
+    )
     applied(org)
     posts = [c.args for c in org.forge.calls if c.method == "POST"]
     assert posts == [
@@ -1679,7 +1765,7 @@ class Write(NamedTuple):
 
     method: str
     endpoint: str
-    what: str
+    what: str  # `{queue}` is the queue ruleset's name
     grant: str
 
 
@@ -1726,7 +1812,7 @@ class Write(NamedTuple):
             Write(
                 "PUT",
                 f"repos/{ORG}/{REPO}/rulesets/7",
-                f"{REPO}: update the {QUEUE_NAME} ruleset",
+                f"{REPO}: update the {{queue}} ruleset",
                 "Administration: write",
             ),
             id="queue-update",
@@ -1736,7 +1822,7 @@ class Write(NamedTuple):
             Write(
                 "POST",
                 f"repos/{ORG}/{REPO}/rulesets",
-                f"{REPO}: create the {QUEUE_NAME} ruleset",
+                f"{REPO}: create the {{queue}} ruleset",
                 "Administration: write",
             ),
             id="queue-create",
@@ -1747,6 +1833,7 @@ def test_each_refused_write_says_what_it_was_and_needs(
     org: Org,
     before: Callable[[Forge], None] | None,
     write: Write,
+    baseline: Baseline,
 ) -> None:
     """Every write `apply` makes is named when refused, and stops the apply."""
     if before is not None:
@@ -1755,7 +1842,7 @@ def test_each_refused_write_says_what_it_was_and_needs(
     done = org.apply()
     assert done.status == 1
     assert done.err == (
-        f"{TASK}: failed: {write.what}\n"
+        f"{TASK}: failed: {write.what.format(queue=baseline.queue_name)}\n"
         f"  needs:   {write.grant}\n"
         f"  gh said: {REFUSED}\n"
     )

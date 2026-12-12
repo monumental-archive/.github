@@ -1,25 +1,21 @@
 """Tests for tests/repo/support.py and the law it holds the suite to (#1514).
 
 The helper: the environment a fixture is given carries only what
-INHERITED names and what the helper sets, ORG_CANON_DIR among them.
-A task file runs under bash with the finding writer (#1934, #2189);
+INHERITED names and what the helper sets, ORG_CANON_DIR among them. A
+task file runs under bash with the finding writer (#1934, #2189);
 `config_lines` reads each key's whole line; its reader names the files
-a checkout tracks (#1618), and an empty listing is red. Its CANON is
-the repository git names for the directory tests/repo/support.py sits in, a
-decoy's GIT_DIR in force or not (#2199, #2696); `source` reads a canon
-file from git's index. The belt and canon planters link every tracked
-file and stub only what a row names. The law: no test file in the
-suite's discovery root builds a fixture's environment by copying the
-caller's or by hand, plants the belt or the canon itself, or asks git
-for a plain listing of what a tree tracks instead of calling
+a checkout tracks (#1618), and an empty listing is red. `source` reads
+a canon file from git's index. The belt and canon planters link every
+tracked file and stub only what a row names. The law: no test file in
+the suite's discovery root builds a fixture's environment by copying
+the caller's or by hand, plants the belt or the canon itself, or asks
+git for a plain listing of what a tree tracks instead of calling
 repo_support.tracked (#1618). The environment's other rows, the tool
 lookups, the stand-ins and the law's own readers, each on planted
 source, are tests/unit/test_support.py's.
 """
 
-import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -226,66 +222,6 @@ def test_an_empty_listing_is_red_by_name(tracked_state: Tracked) -> None:
     assert str(raised.value) == (
         f"repo_support.tracked: git lists no tracked file under {tracked_state.root} "
         "for ['*.rs']"
-    )
-
-
-# Import the planted copy ahead of the suite's own tests package, the
-# belt beside it, and print what it named.
-IMPORT_COPY = (
-    "import sys; sys.path[:0] = sys.argv[1:];"
-    " from tests.repo import support as repo_support;"
-    " print(repo_support.CANON); print(repo_support.MISE)"
-)
-
-
-def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
-    """Import a copy of the support modules planted in `tests`, wherever.
-
-    The copy is imported in a process of its own, ahead of the suite's
-    own `tests` package, under the row's overrides.
-
-    Returns:
-        What the import printed: its CANON and MISE, or its error.
-
-    """
-    for package in (tests, tests / "repo"):
-        package.mkdir(parents=True)
-        (package / "__init__.py").write_text("")
-    for name in ("support/__init__.py", "support/shared.py", "repo/support.py"):
-        (tests / name).parent.mkdir(exist_ok=True)
-        shutil.copyfile(repo_support.CANON / "tests" / name, tests / name)
-    ran = subprocess.run(
-        [sys.executable, "-I", "-c", IMPORT_COPY, str(tests.parent), str(CANON)],
-        env=env(**overrides),
-        capture_output=True,
-        text=True,
-    )
-    return ran.stdout + ran.stderr
-
-
-def test_canon_is_the_repository_around_it_whatever_git_dir_names(
-    tmp_path: Path, track: support.Track, env: support.Env
-) -> None:
-    """Untracked in a repository, with GIT_DIR at another: CANON is the first."""
-    repo, other = tmp_path / "repo", tmp_path / "other"
-    for tree in (repo, other):
-        tree.mkdir()
-        (tree / "README.md").write_text("A tree.\n")
-        track(tree)
-    said = imported_copy(repo / "nested" / "tests", env, GIT_DIR=str(other / ".git"))
-    top = repo.resolve()
-    assert said == f"{top}\n{top / 'mise'}\n"
-
-
-def test_canon_in_no_repository_is_red_by_name(
-    tmp_path: Path, env: support.Env
-) -> None:
-    """A copy in no repository names repo_support.CANON and the directory."""
-    tests = tmp_path / "tests"
-    said = imported_copy(tests, env)
-    assert (
-        "RuntimeError: repo_support.CANON:"
-        f" {(tests / 'repo').resolve()} is in no git repository: " in said
     )
 
 

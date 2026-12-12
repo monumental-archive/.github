@@ -36,8 +36,9 @@ if TYPE_CHECKING:
 TASK = "lint:release-phases"
 INTACT = r"lint:release-phases: {}: \d+ jobs, barrier intact"
 FLOWS = repo_support.CANON / ".github" / "workflows"
-REAL_PUBLISH = (FLOWS / "publish.yml").read_text()
-REAL_CONTINUOUS = (FLOWS / "continuous.yml").read_text()
+# The canon's own graphs, read by the rows that judge them.
+REAL_PUBLISH = FLOWS / "publish.yml"
+REAL_CONTINUOUS = FLOWS / "continuous.yml"
 
 
 @pytest.fixture
@@ -70,7 +71,7 @@ def judged(
 
 
 @pytest.mark.parametrize(
-    ("name", "text"),
+    ("name", "real"),
     [
         pytest.param(PUBLISH, REAL_PUBLISH, id="the canon's publish graph"),
         pytest.param(CONTINUOUS, REAL_CONTINUOUS, id="the canon's stream graph"),
@@ -79,10 +80,10 @@ def judged(
 def test_the_canons_barriers_pass(
     judged: Callable[[str, str], tuple[int, list[str], list[str]]],
     name: str,
-    text: str,
+    real: Path,
 ) -> None:
     """Each graph as it ships is clean; it grows, so its count is any count."""
-    status, out, err = judged(text, name)
+    status, out, err = judged(real.read_text(), name)
     assert status == 0, "\n".join(err)
     assert re.fullmatch(INTACT.format(re.escape(name)), "\n".join(out)), out
     assert err == []
@@ -95,7 +96,7 @@ def test_the_canons_level_job_without_doi_is_red(
     text = planted(
         "      - vsa-extension-images\n      - doi\n",
         "      - vsa-extension-images\n",
-        REAL_PUBLISH,
+        REAL_PUBLISH.read_text(),
     )
     assert judged(text, PUBLISH) == (
         1,
@@ -118,7 +119,7 @@ def test_the_canons_stream_tag_job_without_sign_is_red(
     text = planted(
         "      - assemble\n      - commit-point\n      - sign\n",
         "      - assemble\n      - commit-point\n",
-        REAL_CONTINUOUS,
+        REAL_CONTINUOUS.read_text(),
     )
     status, out, err = judged(text, CONTINUOUS)
     assert status == 1
@@ -155,7 +156,7 @@ def test_the_canons_tag_jobs_without_attach_are_red(
     job: str,
 ) -> None:
     """The real publish graph, one tag job's attach edge dropped."""
-    text = planted(old, new, REAL_PUBLISH)
+    text = planted(old, new, REAL_PUBLISH.read_text())
     status, out, err = judged(text, PUBLISH)
     assert status == 1
     assert out == []

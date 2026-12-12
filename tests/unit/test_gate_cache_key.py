@@ -591,17 +591,26 @@ def rustc_on_path(tmp: Path, script: str) -> str:
     return support.git_only(bin_dir)
 
 
-# The workflow's ORG_MISE_CONFIG_GLOBS, read from the real gate, so the
-# rows hash exactly the configs the tool key does.
-CI = ROOT / ".github" / "workflows" / "ci.yml"
-GLOBS = "\n".join(
-    line.strip()
-    for line in CI
-    .read_text()
-    .split("ORG_MISE_CONFIG_GLOBS: |-\n", 1)[1]
-    .split("\n\n", 1)[0]
-    .splitlines()
-)
+@pytest.fixture(scope="module")
+def globs() -> str:
+    """Read the workflow's ORG_MISE_CONFIG_GLOBS from the real gate.
+
+    So the rows hash exactly the configs the tool key does.
+
+    Returns:
+        The globs, one per line.
+
+    """
+    return "\n".join(
+        line.strip()
+        for line in (ROOT / ".github" / "workflows" / "ci.yml")
+        .read_text()
+        .split("ORG_MISE_CONFIG_GLOBS: |-\n", 1)[1]
+        .split("\n\n", 1)[0]
+        .splitlines()
+    )
+
+
 CANON_REF = "v1.76.0"
 # A Rust tree as edtf's was before pg19: one crate, one major.
 TREE = {
@@ -634,7 +643,12 @@ class Cargo:
     """The gate's runner as the cargo caches' step meets it (#1864, #2045)."""
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        env: support.Env,
+        globs: str,
     ) -> None:
         """Put a `rustc` on PATH and set the step's environment, nothing else."""
         self.tmp = tmp_path
@@ -646,7 +660,7 @@ class Cargo:
         step = {
             **RUNNER,
             "ImageVersion": "20261116.1.0",
-            "ORG_MISE_CONFIG_GLOBS": GLOBS,
+            "ORG_MISE_CONFIG_GLOBS": globs,
             "GITHUB_OUTPUT": str(self.out),
             "PATH": self.path,
         }
@@ -694,14 +708,16 @@ class Cargo:
 
 
 @pytest.fixture
-def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Cargo:
+def cargo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env, globs: str
+) -> Cargo:
     """Give each row the cargo step's runner.
 
     Returns:
         The runner.
 
     """
-    return Cargo(tmp_path, monkeypatch, env=env)
+    return Cargo(tmp_path, monkeypatch, env=env, globs=globs)
 
 
 def test_the_same_compiler_gives_the_same_digest() -> None:
@@ -960,7 +976,7 @@ def test_each_glob_is_one_line_trimmed() -> None:
 
 
 def test_the_inputs_are_their_documented_digest(
-    cargo: Cargo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    cargo: Cargo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, globs: str
 ) -> None:
     """The image, the toolchain, the ref, then each tracked input in order.
 
@@ -974,15 +990,15 @@ def test_the_inputs_are_their_documented_digest(
     for name in sorted(TREE):
         content = hashlib.sha256(TREE[name].encode()).hexdigest()
         want.update(f"{name}\0{content}\n".encode())
-    env = {"ImageOS": "ubuntu26", "ORG_MISE_CONFIG_GLOBS": GLOBS}
+    env = {"ImageOS": "ubuntu26", "ORG_MISE_CONFIG_GLOBS": globs}
     got = gate_cache_key.cargo_inputs(tree, env, CANON_REF)
     assert got == want.hexdigest()
 
 
-def test_the_globs_are_the_tool_keys() -> None:
+def test_the_globs_are_the_tool_keys(globs: str) -> None:
     """The rows read the gate's own list, which names mise.toml."""
-    assert "mise.toml" in GLOBS.splitlines()
-    assert ".tool-versions" in GLOBS.splitlines()
+    assert "mise.toml" in globs.splitlines()
+    assert ".tool-versions" in globs.splitlines()
 
 
 # `--version` as the gate's runner prints it, first line (#2066).

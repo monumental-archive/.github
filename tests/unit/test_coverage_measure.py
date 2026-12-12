@@ -1299,7 +1299,7 @@ def test_the_nightly_measures_branches_into_its_own_target(row: Row) -> None:
     assert status == 0, err
     assert out == "rust-branches 62.5\n"
     assert asked == [NIGHTLY]
-    digest = gate_cache_key.directory_digest(support.rustc_verbose(NIGHTLY))
+    digest = support.stand_in_digest(NIGHTLY)
     assert log.read_text() == (
         "llvm-cov --workspace --locked --exclude ext --branch --json"
         f" --summary-only\n{NIGHTLY}\n/w/t/llvm-cov-target-{digest}\n"

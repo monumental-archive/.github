@@ -1039,7 +1039,7 @@ def test_an_unreadable_archive_is_refused_by_name(rig: Rig) -> None:
 # containers (#2191): the build places the candidate schema, the proof
 # exits as the row says. The schemas are the real lab_pg captures
 # test_upgrade_script.py reads.
-REAL_SCHEMA = (TESTDATA / "lab_pg--0.28.1.sql").read_text()
+REAL_SCHEMA = TESTDATA / "lab_pg--0.28.1.sql"
 SCHEMA_IN_ARCHIVE = PREV_FILES[2]
 CRATE_SQL = Path("crates") / "lab-pg" / "sql"
 DERIVED = CRATE_SQL / "lab_pg--0.28.1--0.29.0.sql"
@@ -1064,14 +1064,15 @@ class Played(NamedTuple):
 def played(
     rig: Rig,
     *,
-    new_schema: str | None = REAL_SCHEMA,
+    new_schema: str | Path | None = REAL_SCHEMA,
     fragment: str | None = None,
     proof: str = "0",
     chown: str = "0",
 ) -> Played:
     """Derive lab_pg 0.29.0 from a real 0.28.1 with the containers played.
 
-    `new_schema` is what the build places, None for nothing; `fragment`
+    `new_schema` is what the build places, text or a file to copy, None
+    for nothing; `fragment`
     a sql/next-data.sql to plant; `proof` and `chown` the statuses of
     the proof and of the chown that hands the work tree back.
 
@@ -1084,14 +1085,16 @@ def played(
     with TemporaryDirectory() as d:
         tmp = Path(d)
         archive = previous_archive(
-            tmp, "pkgroot", PREV_FILES, {SCHEMA_IN_ARCHIVE: REAL_SCHEMA}
+            tmp, "pkgroot", PREV_FILES, {SCHEMA_IN_ARCHIVE: REAL_SCHEMA.read_text()}
         )
         repo = Repo(d, LAB, "0.29.0", [("0.27.0", "0.28.1")], rig=rig)
         log = tmp / "docker.log"
         stubs = {"STUB_LOG": str(log), "STUB_PROOF": proof, "STUB_CHOWN": chown}
         if new_schema is not None:
             candidate = tmp / "lab_pg--0.29.0.sql"
-            candidate.write_text(new_schema)
+            candidate.write_text(
+                new_schema.read_text() if isinstance(new_schema, Path) else new_schema
+            )
             stubs["STUB_NEW_SCHEMA"] = str(candidate)
         if fragment is not None:
             (repo.root / CRATE_SQL / "next-data.sql").write_text(fragment)
@@ -1229,7 +1232,10 @@ def test_no_candidate_schema_is_refused_by_name(rig: Rig) -> None:
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_refused_derivation_stops_before_the_proof(rig: Rig) -> None:
     """The generator's refusal is the run's, naming the upgrade; no proof runs."""
-    run = played(rig, new_schema=REAL_SCHEMA + "SELECT $pgrx_floor$ x $pgrx_floor$;\n")
+    run = played(
+        rig,
+        new_schema=REAL_SCHEMA.read_text() + "SELECT $pgrx_floor$ x $pgrx_floor$;\n",
+    )
     assert run.result.returncode == 1
     assert run.result.stderr.endswith(
         "generate-pgrx-upgrade: candidate schema lab_pg--0.29.0.sql carries the"

@@ -9,13 +9,13 @@ from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
 
 CANON = repo_support.CANON
-CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
 
 
 # The gate's seed is the belt's, and nothing in the gate moves it.
 def test_the_belt_env_sets_the_seed_and_no_timeout() -> None:
     """mise/config.toml's two `[env]` lines, exactly as #1930 writes them."""
-    env = decoded.as_object(CONFIG["env"], "env")
+    config = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
+    env = decoded.as_object(config["env"], "env")
     assert (
         env.get("PROPTEST_RNG_SEED")
         == "{{ get_env(name='ORG_PROPERTY_SEED', default='1') }}"

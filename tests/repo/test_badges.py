@@ -20,7 +20,7 @@ import copy
 import json
 import subprocess
 import sys
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import pytest
 
@@ -39,17 +39,6 @@ LINT = "lint:badges"
 DB = "monumental-archive-db"
 ORG = "https://github.com/monumental-archive"
 
-POLICY = decoded.as_object(
-    decoded.load_json((CANON / "slsa" / "assert-policy.json").read_bytes()),
-    "assert-policy.json",
-)
-CONTINUOUS = decoded.as_object(
-    decoded.as_object(POLICY["evidence"], "evidence")["continuous"],
-    "evidence.continuous",
-)
-CONT_PATH = decoded.as_str(CONTINUOUS["stubPath"], "evidence.continuous.stubPath")
-CONT_STUB = (CANON / "workflow-templates" / "continuous.yml").read_text()
-PUBLISH_STUB = (CANON / "workflow-templates" / "publish.yml").read_text()
 PUBLISH = ".github/workflows/publish.yml"
 
 README = f"# {DB}\n\n{badges.BEGIN}\nstale\n{badges.END}\n\nProse.\n"
@@ -90,8 +79,47 @@ def reuse_with(*expressions: str, repo: str = DB) -> str:
     )
 
 
+@pytest.fixture(scope="module")
+def policy() -> dict[str, object]:
+    """Read the canon's real policy.
+
+    Returns:
+        `slsa/assert-policy.json`, parsed.
+
+    """
+    return decoded.as_object(
+        decoded.load_json((CANON / "slsa" / "assert-policy.json").read_bytes()),
+        "assert-policy.json",
+    )
+
+
+class Stub(NamedTuple):
+    """The continuous stub: where the policy puts it, and its template."""
+
+    path: str
+    text: str
+
+
+@pytest.fixture(scope="module")
+def continuous(policy: dict[str, object]) -> Stub:
+    """Name the continuous stub as the policy does, with the canon's template.
+
+    Returns:
+        The policy's `evidence.continuous.stubPath` and the template's text.
+
+    """
+    block = decoded.as_object(
+        decoded.as_object(policy["evidence"], "evidence")["continuous"],
+        "evidence.continuous",
+    )
+    return Stub(
+        decoded.as_str(block["stubPath"], "evidence.continuous.stubPath"),
+        (CANON / "workflow-templates" / "continuous.yml").read_text(),
+    )
+
+
 def publish(classes: str, extra: str = "") -> str:
-    """Return the canon's publish template declaring other classes.
+    """Read the canon's publish template, declaring other classes.
 
     Returns:
         The stub text with its `classes:` line swapped, `extra` after it.
@@ -101,11 +129,24 @@ def publish(classes: str, extra: str = "") -> str:
             would plant nothing.
 
     """
+    stub = (CANON / "workflow-templates" / "publish.yml").read_text()
     old = "      classes: rust-crate\n"
-    if PUBLISH_STUB.count(old) != 1:
+    if stub.count(old) != 1:
         message = f"the publish template no longer carries exactly one {old!r}"
         raise ValueError(message)
-    return PUBLISH_STUB.replace(old, f"      classes: {classes}\n{extra}")
+    return stub.replace(old, f"      classes: {classes}\n{extra}")
+
+
+def published(files: dict[str, str]) -> dict[str, str]:
+    """Render a row's files, its PUBLISH entry the classes the stub declares.
+
+    Returns:
+        The files, PUBLISH's text the canon's publish stub.
+
+    """
+    return {
+        rel: publish(text) if rel == PUBLISH else text for rel, text in files.items()
+    }
 
 
 def ghcr(img: str) -> str:
@@ -372,6 +413,8 @@ def test_a_bare_tree_renders_the_pending_steps(
     assert clean(render({})) == BARE
 
 
+# Every fact a tree can state; PUBLISH's entry is the classes the
+# publish stub declares (`published`).
 EVERY = {
     ".github/workflows/gate.yml": "on:\n  pull_request:\n",
     ".github/workflows/scorecard.yml": "on:\n  push:\n",
@@ -382,7 +425,7 @@ EVERY = {
         "      mint-doi: true\n"
     ),
     ".github/workflows/release.yml": "on:\n  push:\n",
-    PUBLISH: publish('"rust-crate,wasm-npm,oci-image"'),
+    PUBLISH: '"rust-crate,wasm-npm,oci-image"',
     "CITATION.cff": "identifiers:\n  - type: doi\n    value: 10.5281/zenodo.1\n",
     ".coverage-floor": "80\n",
     "docs/size.md": "budget\n",
@@ -465,7 +508,7 @@ EVERY_BLOCK = [
 
 def test_every_fact_renders_its_shield(render: Render) -> None:
     """Each shield in render order; fair-software full and green."""
-    assert clean(render(EVERY)) == EVERY_BLOCK
+    assert clean(render(published(EVERY))) == EVERY_BLOCK
 
 
 # The gate's status shield.
@@ -721,7 +764,9 @@ def test_release_pending_says_so(render: Render) -> None:
     ],
 )
 def test_a_registry_class_with_no_name_is_refused(
-    classes: str, message: str, render: Render
+    classes: str,
+    message: str,
+    render: Render,
 ) -> None:
     """The registry's package name is the repository's to state."""
     refused(render({PUBLISH: publish(classes)}), f"{FIX}: {message}")
@@ -737,9 +782,10 @@ def test_a_self_publish_stub_declares_classes(render: Render) -> None:
 
 def test_continuous_stub_alone_renders_the_image_once(
     render: Render,
+    continuous: Stub,
 ) -> None:
     """A continuous publisher with no publish stub wears its image (#1303)."""
-    block = clean(render({CONT_PATH: CONT_STUB}))
+    block = clean(render({continuous.path: continuous.text}))
     assert ghcr_lines(block) == [ghcr(DB)]
     # The registry dot of fair-software fills with the image.
     assert f"fair--software.eu-{DOTS}{FULL}%20" in block[-1]
@@ -747,28 +793,36 @@ def test_continuous_stub_alone_renders_the_image_once(
 
 def test_continuous_and_oci_image_render_the_image_once(
     render: Render,
+    continuous: Stub,
 ) -> None:
     """Both sources naming the repository's image render it once."""
-    block = clean(render({CONT_PATH: CONT_STUB, PUBLISH: publish("oci-image")}))
+    block = clean(
+        render({continuous.path: continuous.text, PUBLISH: publish("oci-image")})
+    )
     assert ghcr_lines(block) == [ghcr(DB)]
 
 
 def test_continuous_image_is_the_repository_lowercased(
     render: Render,
+    continuous: Stub,
 ) -> None:
     """continuous.yml lowercases GITHUB_REPOSITORY; so does the shield."""
     files = {
         "REUSE.toml": reuse_with("0BSD", repo="Mixed-Case"),
-        CONT_PATH: CONT_STUB,
+        continuous.path: continuous.text,
     }
     assert ghcr_lines(clean(render(files))) == [ghcr("mixed-case")]
 
 
 def test_continuous_and_a_ghcr_state_render_both(
     render: Render,
+    continuous: Stub,
 ) -> None:
     """A `ghcr <name>` state still adds an image; the derived one once."""
-    files = {CONT_PATH: CONT_STUB, ".badge-states": f"ghcr {DB}\nghcr other-image\n"}
+    files = {
+        continuous.path: continuous.text,
+        ".badge-states": f"ghcr {DB}\nghcr other-image\n",
+    }
     assert ghcr_lines(clean(render(files))) == [ghcr(DB), ghcr("other-image")]
 
 
@@ -788,7 +842,9 @@ def test_continuous_and_a_ghcr_state_render_both(
     ],
 )
 def test_an_extension_alone_renders_its_crate_image_not_the_repo(
-    extra: str, image: str, render: Render
+    extra: str,
+    image: str,
+    render: Render,
 ) -> None:
     """A pgrx extension's image is named for its crate dir (#1172).
 
@@ -808,43 +864,46 @@ def test_no_stub_renders_no_image(render: Render) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "rel", "untracked"),
+    ("edit", "rel"),
     [
         pytest.param(
-            CONT_STUB.replace("workflows/continuous.yml@", "workflows/ci.yml@"),
-            CONT_PATH,
-            (),
+            ("workflows/continuous.yml@", "workflows/ci.yml@"),
+            None,
             id="the stub path calling another workflow",
         ),
-        pytest.param(
-            CONT_STUB.replace("    uses: ", "    # uses: "),
-            CONT_PATH,
-            (),
-            id="a commented call",
-        ),
-        pytest.param(CONT_STUB, CONT_PATH, (CONT_PATH,), id="an untracked stub"),
-        pytest.param(
-            CONT_STUB, ".github/workflows/deploy.yml", (), id="a stub elsewhere"
-        ),
+        pytest.param(("    uses: ", "    # uses: "), None, id="a commented call"),
+        pytest.param(None, ".github/workflows/deploy.yml", id="a stub elsewhere"),
     ],
 )
 def test_no_continuous_call_renders_no_image(
-    text: str,
-    rel: str,
-    untracked: tuple[str, ...],
-    render: Render,
+    edit: tuple[str, str] | None, rel: str | None, render: Render, continuous: Stub
 ) -> None:
-    """The file at stubPath counts only when, tracked, it calls continuous.yml."""
-    assert text != CONT_STUB or rel != CONT_PATH or untracked
-    done = render({rel: text}, untracked=untracked)
+    """The file at stubPath counts only when it calls continuous.yml.
+
+    A row edits the template (`edit`, old and new) or plants it
+    elsewhere (`rel`; None is the stubPath).
+    """
+    text = continuous.text if edit is None else continuous.text.replace(*edit)
+    rel = continuous.path if rel is None else rel
+    assert text != continuous.text or rel != continuous.path
+    assert ghcr_lines(clean(render({rel: text}))) == []
+
+
+def test_an_untracked_stub_renders_no_image(render: Render, continuous: Stub) -> None:
+    """The policy's stub, untracked, is no stub: only a tracked one counts."""
+    done = render({continuous.path: continuous.text}, untracked=(continuous.path,))
     assert ghcr_lines(clean(done)) == []
 
 
 def test_pgrx_guard_is_not_satisfied_by_the_continuous_image(
     render: Render,
+    continuous: Stub,
 ) -> None:
     """A continuous image cannot stand in for extension-crate-dir."""
-    done = render({CONT_PATH: CONT_STUB, PUBLISH: publish("pgrx-extension")})
+    done = render({
+        continuous.path: continuous.text,
+        PUBLISH: publish("pgrx-extension"),
+    })
     refused(
         done,
         f"{FIX}: classes include pgrx-extension but the publish stub names no"
@@ -873,14 +932,14 @@ def fake_canon(tmp_path: Path, policy: object, *, identity_toml: bool) -> Path:
     return canon
 
 
-def policy_without(*keys: str) -> dict[str, object]:
+def policy_without(real: dict[str, object], *keys: str) -> dict[str, object]:
     """Copy the real policy with one key of `evidence` removed, by path.
 
     Returns:
         The copy.
 
     """
-    policy = copy.deepcopy(POLICY)
+    policy = copy.deepcopy(real)
     node = decoded.as_object(policy["evidence"], "evidence")
     for key in keys[:-1]:
         node = decoded.as_object(node[key], key)
@@ -889,22 +948,31 @@ def policy_without(*keys: str) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    "policy",
+    "damage",
     [
-        pytest.param(policy_without("continuous"), id="no continuous block"),
-        pytest.param(policy_without("continuous", "stubUses"), id="no stubUses"),
-        pytest.param(policy_without("continuous", "stubPath"), id="no stubPath"),
-        pytest.param({"evidence": []}, id="evidence not an object"),
+        pytest.param(
+            lambda real: policy_without(real, "continuous"), id="no continuous block"
+        ),
+        pytest.param(
+            lambda real: policy_without(real, "continuous", "stubUses"),
+            id="no stubUses",
+        ),
+        pytest.param(
+            lambda real: policy_without(real, "continuous", "stubPath"),
+            id="no stubPath",
+        ),
+        pytest.param(lambda _: {"evidence": []}, id="evidence not an object"),
     ],
 )
 def test_a_policy_without_the_predicate_refuses(
+    damage: Callable[[dict[str, object]], dict[str, object]],
     policy: dict[str, object],
     render: Render,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Half a predicate is no predicate, said by name."""
-    canon = fake_canon(tmp_path, policy, identity_toml=True)
+    canon = fake_canon(tmp_path, damage(policy), identity_toml=True)
     monkeypatch.setattr(badges, "ROOT", canon)
     refused(
         render({}),
@@ -927,10 +995,13 @@ def test_a_policy_that_does_not_parse_refuses(
 
 
 def test_an_image_with_no_identity_refuses(
-    render: Render, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    render: Render,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    policy: dict[str, object],
 ) -> None:
     """The ghcr shield spells the org from the identity, or refuses (#579)."""
-    canon = fake_canon(tmp_path, POLICY, identity_toml=False)
+    canon = fake_canon(tmp_path, policy, identity_toml=False)
     monkeypatch.setattr(badges, "ROOT", canon)
     refused(
         render({PUBLISH: publish("oci-image")}),
@@ -1020,7 +1091,7 @@ NO_ENFORCER = (
             id="a static after one with no enforcer",
         ),
         pytest.param(
-            {PUBLISH: publish("rust-crate wasm-npm")},
+            {PUBLISH: "rust-crate wasm-npm"},
             [
                 (
                     "classes include rust-crate but .badge-states names no crate"
@@ -1054,9 +1125,16 @@ def test_every_refusal_is_said_in_one_run(
     capfd: pytest.CaptureFixture[str],
     as_task: Callable[[str], None],
 ) -> None:
-    """Independent refusals: all said by fix at 0, all red in lint."""
+    """Independent refusals: all said by fix at 0, all red in lint.
+
+    A row's PUBLISH entry is the classes the publish stub declares.
+    """
     head = "the badge block cannot be derived — 2 refusals:"
-    refused(render(files), f"{FIX}: {head}", *(f"  {line}" for line in want))
+    refused(
+        render(published(files)),
+        f"{FIX}: {head}",
+        *(f"  {line}" for line in want),
+    )
     as_task(LINT)
     assert launcher.ended(lambda: badges.main(["lint"])) == 1
     out, err = capfd.readouterr()
@@ -1307,7 +1385,10 @@ def test_the_doi_is_read_line_by_line(render: Render) -> None:
 
 
 def test_the_variable_is_not_read(
-    render: Render, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    render: Render,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    policy: dict[str, object],
 ) -> None:
     """The policy and the identity are the package's tree's, whatever is set.
 
@@ -1318,7 +1399,7 @@ def test_the_variable_is_not_read(
     empty.mkdir()
     for name in ("ORG_BELT_DIR", "ORG_CANON_DIR"):
         monkeypatch.setenv(name, str(empty))
-    canon = fake_canon(tmp_path, POLICY, identity_toml=True)
+    canon = fake_canon(tmp_path, policy, identity_toml=True)
     (canon / "security" / "identity.toml").write_text(
         'owner = "elsewhere"\n'
         'shield-ghcr = "https://img.shields.io/badge/ghcr.io-elsewhere%2F"\n'

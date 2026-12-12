@@ -29,14 +29,24 @@ if TYPE_CHECKING:
 
     from tests.support import shared as support
 
-ANSWERS = decoded.as_object(
-    decoded.load_json((repo_support.CANON / ".bestpractices.json").read_bytes()),
-    ".bestpractices.json",
-)
+
+@pytest.fixture(scope="module")
+def answers() -> dict[str, object]:
+    """Read the canon's own answers.
+
+    Returns:
+        `.bestpractices.json`, parsed.
+
+    """
+    return decoded.as_object(
+        decoded.load_json((repo_support.CANON / ".bestpractices.json").read_bytes()),
+        ".bestpractices.json",
+    )
 
 
 @pytest.fixture
 def site(
+    answers: dict[str, object],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
@@ -49,7 +59,7 @@ def site(
 
     """
     as_task("audit:bestpractices")
-    return Site(tmp_path, monkeypatch, track, ANSWERS)
+    return Site(tmp_path, monkeypatch, track, answers)
 
 
 def test_a_matching_entry_passes(site: Site, capfd: pytest.CaptureFixture[str]) -> None:
@@ -97,7 +107,7 @@ def test_a_drift_is_red_by_criterion(
     edit: dict[str, object], line: str, site: Site, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One line per criterion, then the step the red asks for."""
-    site.serve(json.dumps(published(ANSWERS, edit)) + "\n200")
+    site.serve(json.dumps(published(site.answers, edit)) + "\n200")
     said = (
         f"{LABEL}: the published entry differs from .bestpractices.json:\n"
         f"  {line}\n{STEP}"
@@ -120,6 +130,6 @@ def test_a_site_answer_that_is_not_a_string_is_refused(
     edit: dict[str, object], key: str, site: Site, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A number where a status belongs is no answer to compare (#1681)."""
-    site.serve(json.dumps(published(ANSWERS, edit)) + "\n200")
+    site.serve(json.dumps(published(site.answers, edit)) + "\n200")
     said = f"{LABEL}: the site's answer: {key} is not a string or null\n"
     assert audited(capfd) == (1, "", said)

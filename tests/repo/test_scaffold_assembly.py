@@ -96,14 +96,25 @@ if task in os.environ.get("STUB_RED", "").split():
             print(f"{task} said {i}", flush=True)
     sys.exit(1)
 """
-# The canon's stubs, the row's new one, less the declined.
-STUBS = len(repo_support.tracked(repo_support.CANON, "scaffold/"))
-ASSEMBLED = f"{TASK}: {STUBS + 1 - 4} stub(s) assembled into a scratch repository"
 DECLINED = [
     f"  not assembled: {s} — {w}" for s, w in scaffold_assembly.DECLINED.items()
 ]
 GREEN = f"{TASK}: 2 fixer(s) then 2 gate task(s), all green"
 CANON_FILES = ("scaffold/", "LICENSE", "workflow-templates/ci.yml", "mise/config.toml")
+
+
+@pytest.fixture(scope="module")
+def assembled() -> str:
+    """Write the run's first line: the stubs assembled.
+
+    The canon's stubs, the row's new one, less the declined.
+
+    Returns:
+        The line.
+
+    """
+    stubs = len(repo_support.tracked(repo_support.CANON, "scaffold/"))
+    return f"{TASK}: {stubs + 1 - 4} stub(s) assembled into a scratch repository"
 
 
 @pytest.fixture
@@ -261,12 +272,13 @@ def test_the_green_run_reports_and_pins_the_belt(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    assembled: str,
 ) -> None:
     """All green: the report, every task once, this commit's belt pinned."""
     planted.enter(monkeypatch)
     status, out, err = run(capfd, [])
     assert status == 0, err
-    report = [ASSEMBLED, *DECLINED, *scaffold_assembly.REPORT.splitlines(), GREEN]
+    report = [assembled, *DECLINED, *scaffold_assembly.REPORT.splitlines(), GREEN]
     assert out.splitlines() == report
     assert err == "", "mise's own words on a listing are not the run's"
     assert planted.ran() == [*FIXERS, *GATES]
@@ -379,12 +391,13 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    assembled: str,
 ) -> None:
     """A mise that cannot list tasks is red in its words, not "no fixer"."""
     planted.enter(monkeypatch, STUB_LS_RC="3", STUB_TASKS=" ".join(FIXERS))
     status, out, err = run(capfd, [])
     assert status == 1
-    assert out.splitlines()[0] == ASSEMBLED
+    assert out.splitlines()[0] == assembled
     assert (
         err.splitlines()[-1]
         == f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3):"
@@ -397,12 +410,13 @@ def test_no_fixer_is_red(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    assembled: str,
 ) -> None:
     """No fix:* task to run: a run that checked nothing is red."""
     planted.enter(monkeypatch, STUB_TASKS=" ".join(GATES))
     status, out, err = run(capfd, [])
     assert status == 1
-    assert out.splitlines()[0] == ASSEMBLED
+    assert out.splitlines()[0] == assembled
     assert (
         err.splitlines()[-1]
         == f"{TASK}: the belt named no fix:* tasks inside the assembled repo"

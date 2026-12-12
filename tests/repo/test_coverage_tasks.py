@@ -59,8 +59,6 @@ if TYPE_CHECKING:
 
 CANON = repo_support.CANON
 
-CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
-
 # The repository's own vitest, installed in node_modules: writes the
 # json-summary and lcov reports its provider would, with planted totals,
 # and counts its own runs, one line of arguments each, in STUB_VITEST_LOG.
@@ -938,8 +936,9 @@ def test_a_run_that_wrote_no_report_is_refused(
 
 def test_report_task_is_gone() -> None:
     """The badge's second measurement no longer exists to drift."""
+    config = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
     assert "coverage:report" not in decoded.as_object(
-        CONFIG["tasks"], "the belt's [tasks]"
+        config["tasks"], "the belt's [tasks]"
     )
 
 

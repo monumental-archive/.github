@@ -15,13 +15,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.repo import support as repo_support
-from tests.support.coverage_tasks import stable_digest
 from tests.support.pgrx_test import (
     LABEL,
     MAJORS,
     Planted,
     suites,
 )
+from tests.support.shared import stand_in_digest
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -105,7 +105,7 @@ class CoverageTasks:
         """
         run = self.planted.tmp / "run"
         (run / "rust").mkdir(parents=True)
-        stable = stable_digest()
+        stable = stand_in_digest()
         profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}"
         profiles.mkdir(parents=True)
         (profiles / "lab-1-1.profraw").touch()

@@ -52,7 +52,7 @@ import itertools
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import pytest
 
@@ -60,16 +60,11 @@ from belt import findings, launcher
 from belt.release.pgrx import upgrade_script
 from belt.tree import RELEASE
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 # The recorded captures, beside the release rows (tests/testdata/release).
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
-
-# The real capture, and the real thing the release path derived from it.
-REAL_PREV = (TESTDATA / "lab_pg--0.27.0.sql").read_text()
-REAL_NEW = (TESTDATA / "lab_pg--0.28.1.sql").read_text()
-REAL_DERIVED = (TESTDATA / "lab_pg--0.27.0--0.28.1.sql").read_text()
-# What every derived script opens with: the guard and the provenance,
-# as the real one carries them.
-HEADER = REAL_DERIVED.partition("-- No schema change")[0]
 
 # The guard the loader tolerates: one line, `\quit` after an `\echo`.
 GOOD_GUARD = "\\echo Use ALTER EXTENSION {ext} UPDATE to load this file. \\quit"
@@ -186,14 +181,40 @@ def stopped(message: str, underived: str = UNDERIVED) -> Derived:
     return Derived(1, "", f"generate-pgrx-upgrade: {message}\n{underived}", "")
 
 
-def written(*lines: str) -> Derived:
-    """Name a script written: the header, then these lines.
+class Real(NamedTuple):
+    """The real capture, and the real thing the release path derived from it."""
+
+    prev: str
+    new: str
+    derived: str
+
+    def written(self, *lines: str) -> Derived:
+        """Name a script written: the real header, then these lines.
+
+        The header is what every derived script opens with: the guard
+        and the provenance, as the real one carries them.
+
+        Returns:
+            What the derivation answers.
+
+        """
+        header = self.derived.partition("-- No schema change")[0]
+        return Derived(0, "", "", header + "".join(f"{line}\n" for line in lines))
+
+
+@pytest.fixture(scope="module")
+def real() -> Real:
+    """Read the recorded captures, beside the release rows.
 
     Returns:
-        What the derivation answers.
+        lab_pg 0.27.0's schema, 0.28.1's, and the script derived between.
 
     """
-    return Derived(0, "", "", HEADER + "".join(f"{line}\n" for line in lines))
+    return Real(
+        (TESTDATA / "lab_pg--0.27.0.sql").read_text(),
+        (TESTDATA / "lab_pg--0.28.1.sql").read_text(),
+        (TESTDATA / "lab_pg--0.27.0--0.28.1.sql").read_text(),
+    )
 
 
 # The DDL deltas, named once. Kept out of the concatenations below
@@ -249,48 +270,57 @@ def replaced(name: str, returns: str = "INT /* i32 */", args: str = "") -> str:
 
 
 # The psql guard must fit 80 columns AND stay one line (#792, #801).
-def test_the_real_derived_script_is_reproduced_byte_for_byte(derive: Derive) -> None:
+def test_the_real_derived_script_is_reproduced_byte_for_byte(
+    derive: Derive, real: Real
+) -> None:
     """The oracle row: real inputs, real published output.
 
     release-lab v0.28.1 shipped this exact file. If the generator
     stops producing it, something in the emission changed under a
     release path whose output is immutable once tagged.
     """
-    assert derive(REAL_PREV, REAL_NEW) == Derived(0, "", "", REAL_DERIVED)
+    assert derive(real.prev, real.new) == Derived(0, "", "", real.derived)
 
 
-def test_the_guard_is_one_line_carrying_both_meta_commands(derive: Derive) -> None:
+def test_the_guard_is_one_line_carrying_both_meta_commands(
+    derive: Derive, real: Real
+) -> None:
     r"""#801's invariant: only `\echo` lines are ignored by the loader.
 
     A bare `\\quit` on its own line is parsed by the server and
     fails. This is the shape assertion that v1.58.2 would not have
     survived.
     """
-    script = derive(REAL_PREV, REAL_NEW).script
+    script = derive(real.prev, real.new).script
     first = script.splitlines()[0]
     assert first.startswith("\\echo "), first
     assert "\\quit" in first
     assert "\\quit" not in script.splitlines()[1:]
 
 
-def test_every_emitted_line_fits_the_orgs_eighty_columns(derive: Derive) -> None:
+def test_every_emitted_line_fits_the_orgs_eighty_columns(
+    derive: Derive, real: Real
+) -> None:
     """The org's derived files meet the org's own rules (#792, ruled (a))."""
-    script = derive(REAL_PREV, REAL_NEW).script
+    script = derive(real.prev, real.new).script
     too_long = [line for line in script.splitlines() if len(line) > GUARD_COLUMNS]
     assert too_long == []
 
 
 def test_the_longest_name_that_fits_is_emitted_at_exactly_eighty(
     derive: Derive,
+    real: Real,
 ) -> None:
     """The ceiling is a measured boundary, not a rounded one."""
     name = "e" * LONGEST_NAME_THAT_FITS
-    result = derive(REAL_PREV, REAL_NEW, ext=name)
+    result = derive(real.prev, real.new, ext=name)
     assert result.returncode == 0, result.stderr
     assert len(result.script.splitlines()[0]) == GUARD_COLUMNS
 
 
-def test_one_character_more_refuses_with_the_arithmetic(derive: Derive) -> None:
+def test_one_character_more_refuses_with_the_arithmetic(
+    derive: Derive, real: Real
+) -> None:
     """A name a database would accept but the guard cannot carry.
 
     A PostgreSQL identifier may be 63 bytes, so this is a real
@@ -298,7 +328,7 @@ def test_one_character_more_refuses_with_the_arithmetic(derive: Derive) -> None:
     later in `lint:sql` with a column count.
     """
     name = "e" * (LONGEST_NAME_THAT_FITS + 1)
-    assert derive(REAL_PREV, REAL_NEW, ext=name) == stopped(
+    assert derive(real.prev, real.new, ext=name) == stopped(
         f"the psql guard would exceed 80 columns: {GUARD_FIXED} + len('{name}')"
         f" = {GUARD_COLUMNS + 1} > {GUARD_COLUMNS}. The guard must stay one line"
         " (only \\echo lines are ignored by the extension loader), so shorten"
@@ -349,39 +379,42 @@ def test_a_name_the_guard_cannot_carry_raises_its_refusal() -> None:
 # named objects are creatable and droppable but not changeable,
 # COMMENT/GRANT/REVOKE are always replayable, and everything else is
 # opaque — fine while identical, underivable otherwise.
-def test_identical_schemas_derive_a_library_only_release(derive: Derive) -> None:
+def test_identical_schemas_derive_a_library_only_release(
+    derive: Derive, real: Real
+) -> None:
     """No DDL at all is a valid answer, and says which release it was."""
-    assert derive(REAL_PREV, REAL_PREV) == written(
+    assert derive(real.prev, real.prev) == real.written(
         "-- No schema change between 0.27.0 and 0.28.1: this",
         "-- release alters only the compiled library.",
     )
 
 
-def test_a_new_function_is_created_replaceably(derive: Derive) -> None:
+def test_a_new_function_is_created_replaceably(derive: Derive, real: Real) -> None:
     """CREATE OR REPLACE, so a re-run over a partial upgrade is safe.
 
     An unchanged function is not emitted: the previous install
     already ran it.
     """
-    assert derive(REAL_PREV, REAL_PREV + a_function("lab_extra")) == written(
+    assert derive(real.prev, real.prev + a_function("lab_extra")) == real.written(
         replaced("lab_extra")
     )
 
 
-def test_a_removed_function_is_dropped_by_signature(derive: Derive) -> None:
+def test_a_removed_function_is_dropped_by_signature(derive: Derive, real: Real) -> None:
     """DROP FUNCTION names the identity arguments, never the defaults.
 
     A comma inside a default's own parentheses does not split an
     argument.
     """
     args = "a INT DEFAULT lab_f(lab_g(1), 2), b TEXT"
-    assert derive(REAL_PREV + a_function("lab_extra", args=args), REAL_PREV) == (
-        written('DROP FUNCTION "lab_extra"(a INT, b TEXT);')
+    assert derive(real.prev + a_function("lab_extra", args=args), real.prev) == (
+        real.written('DROP FUNCTION "lab_extra"(a INT, b TEXT);')
     )
 
 
 def test_a_changed_return_type_is_dropped_before_it_is_recreated(
     derive: Derive,
+    real: Real,
 ) -> None:
     """CREATE OR REPLACE cannot change a return type; Postgres refuses it.
 
@@ -390,50 +423,54 @@ def test_a_changed_return_type_is_dropped_before_it_is_recreated(
     """
     args = "a NUMERIC(10, 2)"
     assert derive(
-        REAL_PREV + a_function("lab_extra", returns="INT /* i32 */", args=args),
-        REAL_PREV + a_function("lab_extra", returns="TEXT /* String */", args=args),
-    ) == written(
+        real.prev + a_function("lab_extra", returns="INT /* i32 */", args=args),
+        real.prev + a_function("lab_extra", returns="TEXT /* String */", args=args),
+    ) == real.written(
         'DROP FUNCTION "lab_extra"(a NUMERIC(10, 2));',
         replaced("lab_extra", returns="TEXT /* String */", args=args),
     )
 
 
-def test_a_changed_default_is_replaced_in_place(derive: Derive) -> None:
+def test_a_changed_default_is_replaced_in_place(derive: Derive, real: Real) -> None:
     """Only a change between the arguments and LANGUAGE drops the function."""
     assert derive(
-        REAL_PREV + a_function("lab_extra", args="a INT DEFAULT 1"),
-        REAL_PREV + a_function("lab_extra", args="a INT DEFAULT 2"),
-    ) == written(replaced("lab_extra", args="a INT DEFAULT 2"))
+        real.prev + a_function("lab_extra", args="a INT DEFAULT 1"),
+        real.prev + a_function("lab_extra", args="a INT DEFAULT 2"),
+    ) == real.written(replaced("lab_extra", args="a INT DEFAULT 2"))
 
 
-def test_the_return_type_is_read_whole_after_the_arguments(derive: Derive) -> None:
+def test_the_return_type_is_read_whole_after_the_arguments(
+    derive: Derive, real: Real
+) -> None:
     """`)RETURNS` and `) RETURNS` return the same type: no drop."""
     unspaced = a_function("lab_extra").replace(") RETURNS", ")RETURNS")
-    assert derive(REAL_PREV + a_function("lab_extra"), REAL_PREV + unspaced) == (
-        written(replaced("lab_extra").replace(") RETURNS", ")RETURNS"))
+    assert derive(real.prev + a_function("lab_extra"), real.prev + unspaced) == (
+        real.written(replaced("lab_extra").replace(") RETURNS", ")RETURNS"))
     )
 
 
-def test_a_quoted_name_may_hold_a_parenthesis(derive: Derive) -> None:
+def test_a_quoted_name_may_hold_a_parenthesis(derive: Derive, real: Real) -> None:
     """The arguments open at the first `(`, after the name."""
-    assert derive(REAL_PREV + a_function("lab)x", args="a INT"), REAL_PREV) == (
-        written('DROP FUNCTION "lab)x"(a INT);')
+    assert derive(real.prev + a_function("lab)x", args="a INT"), real.prev) == (
+        real.written('DROP FUNCTION "lab)x"(a INT);')
     )
 
 
-def test_an_unclosed_argument_list_is_refused_by_name(derive: Derive) -> None:
+def test_an_unclosed_argument_list_is_refused_by_name(
+    derive: Derive, real: Real
+) -> None:
     """A function whose arguments never close is not guessed at."""
     rest = f'"lab_extra"({"a INT, " * 40}z INT RETURNS INT'
     unclosed = f"CREATE FUNCTION {rest};\n"
-    assert derive(REAL_PREV, REAL_PREV + unclosed) == stopped(
+    assert derive(real.prev, real.prev + unclosed) == stopped(
         f"unbalanced parentheses in: {rest[:200]!r}"
     )
 
 
-def test_drops_come_out_in_reverse_creation_order(derive: Derive) -> None:
+def test_drops_come_out_in_reverse_creation_order(derive: Derive, real: Real) -> None:
     """The closest thing to a correct destroy order two schemas offer."""
     removed = a_function("lab_first") + a_function("lab_second")
-    assert derive(REAL_PREV + removed, REAL_PREV) == written(
+    assert derive(real.prev + removed, real.prev) == real.written(
         'DROP FUNCTION "lab_second"();',
         'DROP FUNCTION "lab_first"();',
     )
@@ -441,6 +478,7 @@ def test_drops_come_out_in_reverse_creation_order(derive: Derive) -> None:
 
 def test_a_new_named_object_is_created_and_a_removed_one_dropped(
     derive: Derive,
+    real: Real,
 ) -> None:
     """Named kinds are creatable when new and droppable when gone.
 
@@ -448,49 +486,51 @@ def test_a_new_named_object_is_created_and_a_removed_one_dropped(
     dropped once.
     """
     typ = PAIR_SHELL + PAIR_OF_INTS
-    assert derive(REAL_PREV, REAL_PREV + typ) == written(
+    assert derive(real.prev, real.prev + typ) == real.written(
         "CREATE TYPE lab_pair;", "CREATE TYPE lab_pair AS (a INT, b INT);"
     )
-    assert derive(REAL_PREV + typ, REAL_PREV) == written("DROP TYPE lab_pair;")
+    assert derive(real.prev + typ, real.prev) == real.written("DROP TYPE lab_pair;")
 
 
-def test_drops_and_creates_are_two_paragraphs(derive: Derive) -> None:
+def test_drops_and_creates_are_two_paragraphs(derive: Derive, real: Real) -> None:
     """A blank line between them, and only where there are both."""
     assert derive(
-        REAL_PREV + PAIR_OF_INTS, REAL_PREV + a_function("lab_extra")
-    ) == written("DROP TYPE lab_pair;", "", replaced("lab_extra"))
+        real.prev + PAIR_OF_INTS, real.prev + a_function("lab_extra")
+    ) == real.written("DROP TYPE lab_pair;", "", replaced("lab_extra"))
 
 
-def test_a_changed_named_object_refuses_and_names_the_remedy(derive: Derive) -> None:
+def test_a_changed_named_object_refuses_and_names_the_remedy(
+    derive: Derive, real: Real
+) -> None:
     """An in-place change to a TYPE is not derivable from two schemas."""
-    assert derive(REAL_PREV + PAIR_OF_INTS, REAL_PREV + PAIR_WIDENED) == refused(
+    assert derive(real.prev + PAIR_OF_INTS, real.prev + PAIR_WIDENED) == refused(
         "TYPE lab_pair changed since 0.27.0; in-place changes to this kind are"
         " not derivable — provide the migration in sql/next-data.sql"
     )
 
 
-def test_a_name_is_read_to_its_last_letter(derive: Derive) -> None:
+def test_a_name_is_read_to_its_last_letter(derive: Derive, real: Real) -> None:
     """Only the statement's `;` is dropped, whatever its name ends in."""
-    assert derive(REAL_PREV, f"{REAL_PREV}CREATE SCHEMA X;\n") == written(
+    assert derive(real.prev, f"{real.prev}CREATE SCHEMA X;\n") == real.written(
         "CREATE SCHEMA X;"
     )
 
 
-def test_a_named_object_without_a_name_is_refused(derive: Derive) -> None:
+def test_a_named_object_without_a_name_is_refused(derive: Derive, real: Real) -> None:
     """The name is read, never guessed: the statement is quoted to 200."""
     nameless = f"CREATE TYPE (a INT{', b INT' * 40});\n"
     statement = nameless.removesuffix(";\n")
-    assert derive(REAL_PREV, REAL_PREV + nameless) == stopped(
+    assert derive(real.prev, real.prev + nameless) == stopped(
         f"cannot name TYPE in: {statement[:200]!r}"
     )
 
 
-def test_a_new_opaque_statement_refuses(derive: Derive) -> None:
+def test_a_new_opaque_statement_refuses(derive: Derive, real: Real) -> None:
     """Anything the generator cannot classify must not be guessed at.
 
     Each is named, quoted to 160 characters.
     """
-    assert derive(REAL_PREV, REAL_PREV + SEED_ROW + LONG_ROW) == refused(
+    assert derive(real.prev, real.prev + SEED_ROW + LONG_ROW) == refused(
         "statement new since 0.27.0 and not derivable:"
         " 'INSERT INTO lab_seed VALUES (1)'",
         "statement new since 0.27.0 and not derivable:"
@@ -498,14 +538,14 @@ def test_a_new_opaque_statement_refuses(derive: Derive) -> None:
     )
 
 
-def test_a_removed_opaque_statement_refuses(derive: Derive) -> None:
+def test_a_removed_opaque_statement_refuses(derive: Derive, real: Real) -> None:
     """Both directions: a disappearing opaque statement is not a drop.
 
     Quoted normalised, to 160 characters: no comment, one space for
     each run of white space, no `;`.
     """
     row = "INSERT INTO lab_seed\n-- the seed\n  /* one */ VALUES (1);\n"
-    assert derive(REAL_PREV + row + LONG_ROW, REAL_PREV) == refused(
+    assert derive(real.prev + row + LONG_ROW, real.prev) == refused(
         "statement removed since 0.27.0 and not derivable:"
         " 'INSERT INTO lab_seed VALUES (1)'",
         "statement removed since 0.27.0 and not derivable:"
@@ -513,36 +553,40 @@ def test_a_removed_opaque_statement_refuses(derive: Derive) -> None:
     )
 
 
-def test_an_unchanged_opaque_statement_is_fine_and_silent(derive: Derive) -> None:
+def test_an_unchanged_opaque_statement_is_fine_and_silent(
+    derive: Derive, real: Real
+) -> None:
     """It is already in the installed extension; replaying it is not owed.
 
     What follows it is still derived.
     """
     opaque = SEED_ROW
     assert derive(
-        REAL_PREV + opaque, REAL_PREV + opaque + a_function("lab_extra")
-    ) == written(replaced("lab_extra"))
+        real.prev + opaque, real.prev + opaque + a_function("lab_extra")
+    ) == real.written(replaced("lab_extra"))
 
 
-def test_a_new_comment_is_replayed(derive: Derive) -> None:
+def test_a_new_comment_is_replayed(derive: Derive, real: Real) -> None:
     """COMMENT/GRANT/REVOKE are always safe to re-apply."""
-    assert derive(REAL_PREV, REAL_PREV + ANSWER_COMMENT) == written(
+    assert derive(real.prev, real.prev + ANSWER_COMMENT) == real.written(
         "COMMENT ON FUNCTION lab_answer() IS 'the answer';"
     )
 
 
-def test_a_new_grant_beside_an_unchanged_comment_is_replayed(derive: Derive) -> None:
+def test_a_new_grant_beside_an_unchanged_comment_is_replayed(
+    derive: Derive, real: Real
+) -> None:
     """Each statement is its own key: an unchanged one hides no new one."""
     grant = "GRANT USAGE ON SCHEMA public TO lab;\n"
     assert derive(
-        REAL_PREV + ANSWER_COMMENT, REAL_PREV + ANSWER_COMMENT + grant
-    ) == written(grant.removesuffix("\n"))
+        real.prev + ANSWER_COMMENT, real.prev + ANSWER_COMMENT + grant
+    ) == real.written(grant.removesuffix("\n"))
 
 
-def test_an_unchanged_comment_is_not_replayed(derive: Derive) -> None:
+def test_an_unchanged_comment_is_not_replayed(derive: Derive, real: Real) -> None:
     """Replayable is not the same as replayed: identical means nothing to do."""
     comment = ANSWER_COMMENT
-    assert derive(REAL_PREV + comment, REAL_PREV + comment) == written(
+    assert derive(real.prev + comment, real.prev + comment) == real.written(
         "-- No schema change between 0.27.0 and 0.28.1: this",
         "-- release alters only the compiled library.",
     )
@@ -550,6 +594,7 @@ def test_an_unchanged_comment_is_not_replayed(derive: Derive) -> None:
 
 def test_a_data_fragment_downgrades_refusals_and_is_folded_in(
     derive: Derive,
+    real: Real,
 ) -> None:
     """`sql/next-data.sql` is the author declaring they handled it.
 
@@ -558,8 +603,8 @@ def test_a_data_fragment_downgrades_refusals_and_is_folded_in(
     the fragment must reach the emitted script.
     """
     result = derive(
-        REAL_PREV + PAIR_OF_INTS,
-        REAL_PREV + PAIR_WIDENED,
+        real.prev + PAIR_OF_INTS,
+        real.prev + PAIR_WIDENED,
         data=f"\n{WIDEN_MIGRATION}\n\n",
     )
     assert result == Derived(
@@ -569,7 +614,7 @@ def test_a_data_fragment_downgrades_refusals_and_is_folded_in(
         " to this kind are not derivable — provide the migration in"
         " sql/next-data.sql — assuming sql/next-data.sql handles it; the"
         " round-trip proof decides\n",
-        written(
+        real.written(
             "",
             "-- Authored data migration for this cycle (sql/next-data.sql):",
             WIDEN_MIGRATION,
@@ -577,11 +622,11 @@ def test_a_data_fragment_downgrades_refusals_and_is_folded_in(
     )
 
 
-def test_a_fragment_follows_what_was_derived(derive: Derive) -> None:
+def test_a_fragment_follows_what_was_derived(derive: Derive, real: Real) -> None:
     """The derived change first, then the author's, a blank line between."""
     assert derive(
-        REAL_PREV, REAL_PREV + ANSWER_COMMENT, data=WIDEN_MIGRATION
-    ) == written(
+        real.prev, real.prev + ANSWER_COMMENT, data=WIDEN_MIGRATION
+    ) == real.written(
         "COMMENT ON FUNCTION lab_answer() IS 'the answer';",
         "",
         "-- Authored data migration for this cycle (sql/next-data.sql):",
@@ -611,18 +656,20 @@ def test_a_fragment_follows_what_was_derived(derive: Derive) -> None:
     ],
     ids=["tagged", "bare"],
 )
-def test_a_dollar_quoted_body_is_one_statement(derive: Derive, body: str) -> None:
+def test_a_dollar_quoted_body_is_one_statement(
+    derive: Derive, body: str, real: Real
+) -> None:
     """A `;` inside the quotes ends no statement, under any tag.
 
     Only the tag that opened the quote closes it. A line's trailing
     white space after its `;` still ends one.
     """
-    assert derive(REAL_PREV, REAL_PREV + body) == written(
+    assert derive(real.prev, real.prev + body) == real.written(
         body.replace("CREATE  FUNCTION", "CREATE OR REPLACE FUNCTION").rstrip()
     )
 
 
-def test_leading_comments_are_not_the_statement(derive: Derive) -> None:
+def test_leading_comments_are_not_the_statement(derive: Derive, real: Real) -> None:
     """Line and block comments before a statement, indented or not, go."""
     commented = (
         "-- one\n"
@@ -630,35 +677,44 @@ def test_leading_comments_are_not_the_statement(derive: Derive) -> None:
         "/* a banner */CREATE TYPE lab_pair;\n"
         "-- a schema may end on a comment"
     )
-    assert derive(REAL_PREV, REAL_PREV + commented) == written("CREATE TYPE lab_pair;")
+    assert derive(real.prev, real.prev + commented) == real.written(
+        "CREATE TYPE lab_pair;"
+    )
 
 
 def test_an_unterminated_statement_fails_rather_than_truncating(
     derive: Derive,
+    real: Real,
 ) -> None:
     """A schema the splitter cannot finish reading is not a smaller schema.
 
     The message quotes its first line, to 200 characters.
     """
     first = LONG_ROW.removesuffix(";\n")
-    assert derive(REAL_PREV, f"{first}\n-- unended\n") == stopped(
+    assert derive(real.prev, f"{first}\n-- unended\n") == stopped(
         f"unterminated statement in generated schema: {first[:200]!r}"
     )
 
 
 @pytest.mark.parametrize("comment", ["/*/ a banner */", "/**/"], ids=["slash", "empty"])
 def test_a_block_comment_does_not_close_on_its_own_opener(
-    derive: Derive, comment: str
+    derive: Derive,
+    comment: str,
+    real: Real,
 ) -> None:
     """`/*/` opens a comment and `/**/` closes one: `*/` is read after `/*`."""
     commented = f"{comment}CREATE TYPE lab_pair;\n"
-    assert derive(REAL_PREV, REAL_PREV + commented) == written("CREATE TYPE lab_pair;")
+    assert derive(real.prev, real.prev + commented) == real.written(
+        "CREATE TYPE lab_pair;"
+    )
 
 
-def test_an_unterminated_block_comment_fails_by_name(derive: Derive) -> None:
+def test_an_unterminated_block_comment_fails_by_name(
+    derive: Derive, real: Real
+) -> None:
     """A comment that never closes hides no statement: quoted to 200."""
     comment = f"/* {'x' * 250};\n"
-    assert derive(REAL_PREV, REAL_PREV + comment) == stopped(
+    assert derive(real.prev, real.prev + comment) == stopped(
         f"unterminated block comment: {comment.strip()[:200]!r}"
     )
 
@@ -698,25 +754,6 @@ NEW_REFUSED = (
     " $pgrx_floor$ tag; the floor block is packaging, never schema\n"
     f"{UNDERIVED}"
 )
-BLOCK = floor_block()
-THE_TAG_ANYWHERE_ELSE_IS_REFUSED_BY_NAME_ROWS = [
-    ("after the generated schema", REAL_PREV + "\n" + BLOCK, REAL_NEW),
-    ("two leading blocks", BLOCK + BLOCK + REAL_PREV, REAL_NEW),
-    (
-        "after a leading comment",
-        "-- a comment\n" + BLOCK + REAL_PREV,
-        REAL_NEW,
-    ),
-    (
-        "a function body quoted with the tag",
-        REAL_PREV + "SELECT $pgrx_floor$ x $pgrx_floor$;\n",
-        REAL_NEW,
-    ),
-]
-A_CANDIDATE_CARRYING_THE_BLOCK_IS_REFUSED_NOT_DIFFED_ROWS = [
-    ("leading", REAL_PREV, floor_block("0.28.1") + REAL_NEW),
-    ("both sides", floor_block() + REAL_PREV, floor_block("0.28.1") + REAL_NEW),
-]
 
 
 # The floor block is packaging, not schema (#1274).
@@ -724,37 +761,61 @@ A_CANDIDATE_CARRYING_THE_BLOCK_IS_REFUSED_NOT_DIFFED_ROWS = [
 # A previous release's shipped schema begins with it; the candidate,
 # a package build, never does. Dropped from the previous schema as its
 # one leading statement, refused anywhere else, in either schema.
-def test_a_leading_block_derives_what_the_bare_pair_derives(derive: Derive) -> None:
+def test_a_leading_block_derives_what_the_bare_pair_derives(
+    derive: Derive, real: Real
+) -> None:
     """The block changes nothing: the real oracle pair, and a delta."""
-    for new in (REAL_NEW, REAL_NEW + a_function("lab_extra")):
-        bare = derive(REAL_PREV, new)
+    for new in (real.new, real.new + a_function("lab_extra")):
+        bare = derive(real.prev, new)
         assert bare.returncode == 0, bare.stderr
-        assert derive(floor_block() + REAL_PREV, new) == bare
+        assert derive(floor_block() + real.prev, new) == bare
 
 
 @pytest.mark.parametrize(
-    ("prev", "new"),
+    "prev",
     [
-        pytest.param(prev, new, id=name)
-        for name, prev, new in THE_TAG_ANYWHERE_ELSE_IS_REFUSED_BY_NAME_ROWS
+        pytest.param(
+            lambda schema: schema + "\n" + floor_block(),
+            id="after the generated schema",
+        ),
+        pytest.param(
+            lambda schema: floor_block() + floor_block() + schema,
+            id="two leading blocks",
+        ),
+        pytest.param(
+            lambda schema: "-- a comment\n" + floor_block() + schema,
+            id="after a leading comment",
+        ),
+        pytest.param(
+            lambda schema: schema + "SELECT $pgrx_floor$ x $pgrx_floor$;\n",
+            id="a function body quoted with the tag",
+        ),
     ],
 )
 def test_the_tag_anywhere_else_is_refused_by_name(
-    prev: str, new: str, derive: Derive
+    prev: Callable[[str], str], real: Real, derive: Derive
 ) -> None:
-    """A block that is not the one leading statement is never stripped."""
-    assert derive(prev, new) == Derived(1, "", PREV_REFUSED, "")
+    """A block that is not the one leading statement is never stripped.
+
+    A row places the block in the real previous schema.
+    """
+    assert derive(prev(real.prev), real.new) == Derived(1, "", PREV_REFUSED, "")
 
 
 @pytest.mark.parametrize(
-    ("prev", "new"),
+    "prev",
     [
-        pytest.param(prev, new, id=name)
-        for name, prev, new in A_CANDIDATE_CARRYING_THE_BLOCK_IS_REFUSED_NOT_DIFFED_ROWS
+        pytest.param(lambda schema: schema, id="leading"),
+        pytest.param(lambda schema: floor_block() + schema, id="both sides"),
     ],
 )
 def test_a_candidate_carrying_the_block_is_refused_not_diffed(
-    prev: str, new: str, derive: Derive
+    prev: Callable[[str], str], real: Real, derive: Derive
 ) -> None:
-    """The candidate is a package build; the block there is a defect."""
-    assert derive(prev, new) == Derived(1, "", NEW_REFUSED, "")
+    """The candidate is a package build; the block there is a defect.
+
+    The candidate carries 0.28.1's block; a row's previous schema is
+    the real one, bare or with its own.
+    """
+    new = floor_block("0.28.1") + real.new
+    assert derive(prev(real.prev), new) == Derived(1, "", NEW_REFUSED, "")

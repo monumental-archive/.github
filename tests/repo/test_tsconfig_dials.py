@@ -20,11 +20,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-SCAFFOLD = (repo_support.CANON / "scaffold" / "tsconfig.json").read_text()
-# A config tsc refuses: the scaffold's, with one option tsc does not know.
-UNKNOWN = SCAFFOLD.replace(
-    '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
-)
+
+@pytest.fixture(scope="module")
+def scaffold() -> str:
+    """Read the scaffold's tsconfig.json, the config every repository copies.
+
+    Returns:
+        Its text.
+
+    """
+    return (repo_support.CANON / "scaffold" / "tsconfig.json").read_text()
 
 
 @pytest.fixture
@@ -69,9 +74,10 @@ def test_tsc_missing_is_a_finding(
     planted: Callable[[dict[str, str]], None],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    scaffold: str,
 ) -> None:
     """Named, before any config is read."""
-    planted({"tsconfig.json": SCAFFOLD})
+    planted({"tsconfig.json": scaffold})
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "nothing"))
     status = command()
     out, err = capfd.readouterr()
@@ -79,10 +85,12 @@ def test_tsc_missing_is_a_finding(
 
 
 def test_every_project_at_the_level_passes(
-    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
+    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[dict[str, str]], None],
+    scaffold: str,
 ) -> None:
     """One line per project, nothing on stderr."""
-    planted({"tsconfig.json": SCAFFOLD, "apps/a/tsconfig.json": SCAFFOLD})
+    planted({"tsconfig.json": scaffold, "apps/a/tsconfig.json": scaffold})
     status = command()
     out, err = capfd.readouterr()
     nested = passed().replace("tsconfig.json", "apps/a/tsconfig.json")
@@ -91,10 +99,16 @@ def test_every_project_at_the_level_passes(
 
 
 def test_a_refused_project_does_not_stop_the_others(
-    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
+    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[dict[str, str]], None],
+    scaffold: str,
 ) -> None:
     """The refusal, the other's pass, then the count: red."""
-    planted({"tsconfig.json": SCAFFOLD, "apps/a/tsconfig.json": UNKNOWN})
+    # A config tsc refuses: the scaffold's, with one option tsc does not know.
+    unknown = scaffold.replace(
+        '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
+    )
+    planted({"tsconfig.json": scaffold, "apps/a/tsconfig.json": unknown})
     status = command()
     out, err = capfd.readouterr()
     lines = err.splitlines()

@@ -28,19 +28,19 @@ if TYPE_CHECKING:
 
 TASK = "lint:bestpractices"
 STUB_PATH = "scaffold/.bestpractices.json"
-STUB_BYTES = (repo_support.CANON / STUB_PATH).read_bytes()
-STUB = STUB_BYTES.decode()
 CANON_URL = "https://github.com/monumental-archive/.github/"
 
 
 def stub() -> dict[str, object]:
-    """Decode the stub afresh, so a row can change what it is handed.
+    """Read and decode the stub afresh, so a row can change what it is handed.
 
     Returns:
         The stub's object.
 
     """
-    return decoded.as_object(decoded.load_json(STUB_BYTES), "the stub")
+    return decoded.as_object(
+        decoded.load_json((repo_support.CANON / STUB_PATH).read_bytes()), "the stub"
+    )
 
 
 def clean(count: int = 1) -> list[str]:
@@ -213,40 +213,44 @@ def test_a_null_status_owes_no_citation(tree: Tree) -> None:
 
 def test_every_file_is_counted(tree: Tree) -> None:
     """Two clean files are both counted in the one clean line."""
-    tree.plant(STUB)
-    tree.plant(STUB, ".bestpractices.json")
+    text = (repo_support.CANON / STUB_PATH).read_text()
+    tree.plant(text)
+    tree.plant(text, ".bestpractices.json")
     assert tree.judged() == (0, clean(2), [])
 
 
 # Each red row is red when planted, with the stated message.
 @pytest.mark.parametrize(
-    ("justification", "criteria"),
+    ("justify", "criteria"),
     [
         pytest.param(
-            kept("dco").split(" https://", maxsplit=1)[0], ["dco"], id="no URL"
+            lambda kept: kept.split(" https://", maxsplit=1)[0], ["dco"], id="no URL"
         ),
         pytest.param(
-            kept("dco").replace(
+            lambda kept: kept.replace(
                 CANON_URL, "https://github.com/monumental-archive/stele/"
             ),
             ["dco"],
             id="a URL outside the canon",
         ),
         pytest.param(
-            kept("dco").replace(
+            lambda kept: kept.replace(
                 CANON_URL, "https://github.com/monumental-archive/.github-lab/"
             ),
             ["dco"],
             id="a sibling repository sharing the prefix",
         ),
-        pytest.param(None, ["dco"], id="no justification"),
+        pytest.param(lambda _: None, ["dco"], id="no justification"),
     ],
 )
 def test_an_unsourced_answer_is_red(
-    tree: Tree, justification: str | None, criteria: list[str]
+    tree: Tree, justify: Callable[[str], str | None], criteria: list[str]
 ) -> None:
-    """A pre-set answer that cites nothing under the canon is named."""
-    tree.plant(planted({"dco_justification": justification}))
+    """A pre-set answer that cites nothing under the canon is named.
+
+    A row rewrites the stub's kept justification for dco.
+    """
+    tree.plant(planted({"dco_justification": justify(kept("dco"))}))
     assert tree.judged() == (1, [], unsourced(*criteria))
 
 

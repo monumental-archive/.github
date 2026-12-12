@@ -3,9 +3,10 @@
 The helpers in tests/support assert as the rows they came from did,
 and pytest rewrites a module's asserts only for a test module, a
 conftest or a package registered before its first import. The row
-plants the canon's own conftest and support package, linked, beside a
-helper that asserts, and runs pytest on them in a process of its own:
-the failing helper assert shows the values it compared.
+plants the canon's own conftest and support package, linked, with the
+package they import (`belt`), beside a helper that asserts, and runs
+pytest on them in a process of its own: the failing helper assert
+shows the values it compared.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ def test_a_failing_helper_assert_shows_its_values(
     plant(
         pytester.path,
         [
+            "belt",
             "tests/__init__.py",
             "tests/conftest.py",
             "tests/support/__init__.py",
