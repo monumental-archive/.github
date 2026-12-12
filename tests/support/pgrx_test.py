@@ -14,16 +14,16 @@ from typing import TYPE_CHECKING, ClassVar
 from belt import (
     coverage_floor,
     findings,
+    gate_cache_key,
     launcher,
     pgrx_env,
     pgrx_postgres,
     pgrx_test,
 )
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     import pytest
-
-    from tests.support import shared as support
 
 
 # The words a planted refusal carries (#2675).
@@ -105,6 +105,17 @@ exit 1
 """
 MAJORS = [17, 18]
 FLAGS = ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS")
+
+
+def stable_digest() -> str:
+    """Name the stand-in `rustc` under `stable`, as a directory does (#1877).
+
+    Returns:
+        The directory digest of what it prints when RUSTUP_TOOLCHAIN
+        is `stable`, the toolchain the rows set.
+
+    """
+    return gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
 
 def marked(major: str, env: dict[str, str]) -> dict[str, str]:

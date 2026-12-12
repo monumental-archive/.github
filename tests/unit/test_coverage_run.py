@@ -16,6 +16,7 @@ import pytest
 
 from belt import coverage_run, findings, launcher
 from tests.support import shared as support
+from tests.support.pgrx_test import stable_digest
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -191,7 +192,7 @@ def test_the_target_directory_comes_first_then_show_env(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Printed as exports, quoted, in the order the mechanism needs."""
-    target = f"/t/target/llvm-cov-target-{support.stable_digest()}"
+    target = f"/t/target/llvm-cov-target-{stable_digest()}"
     assert launcher.ended(lambda: coverage_run.main(["rust-env", TASK])) == 0
     assert capsys.readouterr().out == (
         f"export CARGO_TARGET_DIR={target}\n"

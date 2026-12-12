@@ -15,16 +15,18 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.repo import support as repo_support
-from tests.support import shared as support
 from tests.support.pgrx_test import (
     LABEL,
     MAJORS,
     Planted,
+    stable_digest,
     suites,
 )
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import shared as support
 
 # The stand-ins for pgrx_env.py and pgrx_postgres.py in the planted
 # belt: `check` logs the majors it was asked for, and `major_env` adds
@@ -103,7 +105,7 @@ class CoverageTasks:
         """
         run = self.planted.tmp / "run"
         (run / "rust").mkdir(parents=True)
-        stable = support.stable_digest()
+        stable = stable_digest()
         profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}"
         profiles.mkdir(parents=True)
         (profiles / "lab-1-1.profraw").touch()

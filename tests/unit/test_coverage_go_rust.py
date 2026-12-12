@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from belt.tree import MISE as BELT
-from tests.support import shared as support
 from tests.support.coverage_go_rust import CARGO, RUSTUP
 from tests.support.coverage_tasks import (
     GO,
@@ -25,9 +24,12 @@ from tests.support.coverage_tasks import (
     init_tree,
     measure_in,
 )
+from tests.support.pgrx_test import stable_digest
 
 if TYPE_CHECKING:
     import pytest
+
+    from tests.support import shared as support
 
 
 # llvm-tools first, then a listing past a pipe buffer: a probe that stops
@@ -47,7 +49,7 @@ def profiles_dir(tree: Path) -> Path:
         rows run beside, under the `stable` toolchain they set (#1877).
 
     """
-    return tree / "target" / f"llvm-cov-target-{support.stable_digest()}"
+    return tree / "target" / f"llvm-cov-target-{stable_digest()}"
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:
