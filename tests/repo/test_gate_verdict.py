@@ -18,6 +18,8 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
+import pytest
+
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -72,6 +74,8 @@ class Verdict(TypedDict, total=False):
     split: str
     triage: str
     due: str
+    mutants: str
+    adopted: str
 
 
 def verdict(
@@ -93,12 +97,16 @@ def verdict(
     split = options.get("split", "false")
     triage = options.get("triage", "skipped")
     due = options.get("due", "false")
+    # The Python mutation gate (#2698): due where the tree adopts it.
+    mutants = options.get("mutants", "skipped")
+    adopted = options.get("adopted", "false")
     results = "\n".join([
         f"plan={plan}",
         f"gate={gate}",
         f"pgrx legs={pgrx}",
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
+        f"python mutants={mutants}={adopted}",
     ])
     return subprocess.run(
         ["bash", "-c", step_script()],
@@ -231,4 +239,33 @@ def test_a_release_triage_skipped_when_due(env: support.Env) -> None:
 def test_a_release_triage_skipped_when_not_due(env: support.Env) -> None:
     """Every other commit, and every pull-request run, skips it: green."""
     done = verdict("success", "success", "success", triage="skipped", env=env)
+    assert done.returncode == 0, done.stderr
+
+
+# The Python mutation gate (#2698): due where the tree adopts Python
+# mutation; every row above plants it skipped, not adopted.
+def test_python_mutants_judged(env: support.Env) -> None:
+    """An adopting tree's mutation gate that passed is green."""
+    done = verdict(
+        "success", "success", "success", mutants="success", adopted="true", env=env
+    )
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
+def test_python_mutants_not_passed(result: str, env: support.Env) -> None:
+    """Adopted and not green, a skip too: red, by name."""
+    done = verdict(
+        "success", "success", "success", mutants=result, adopted="true", env=env
+    )
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job python\\ mutants: {result}\n"
+    )
+
+
+def test_python_mutants_skipped_when_not_adopted(env: support.Env) -> None:
+    """A tree that adopts no Python mutation skips the job: green."""
+    done = verdict("success", "success", "success", mutants="skipped", env=env)
     assert done.returncode == 0, done.stderr

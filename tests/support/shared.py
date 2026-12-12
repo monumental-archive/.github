@@ -512,10 +512,10 @@ def chain_tree(root: Path, tests: str, track: Track) -> Path:
 
 
 class Enter(Protocol):
-    """Step into a planted repository, as one shard of the matrix if named."""
+    """Step into a planted repository."""
 
-    def __call__(self, root: Path, shard: str = "") -> None:
-        """Step in; a shard is MUTANTS_SHARD, its counts beside the root."""
+    def __call__(self, root: Path) -> None:
+        """Step in."""
 
 
 def mutants_leg(
@@ -523,20 +523,17 @@ def mutants_leg(
 ) -> Enter:
     """Name the task audit:mutants, and step into a planted repository.
 
-    Given a shard, the leg runs as repo-mutants.yml's matrix runs it:
-    MUTANTS_SHARD names it, and MUTANTS_SUMMARY_DIR is `summary`
-    beside the root.
+    No event: the suite's own run may be a workflow's, and a gate row
+    measures from the planted origin/main (#2698).
 
     Returns:
         A function that steps into the root.
 
     """
     as_task("audit:mutants")
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
 
-    def enter(root: Path, shard: str = "") -> None:
-        if shard:
-            monkeypatch.setenv("MUTANTS_SHARD", shard)
-            monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(root.parent / "summary"))
+    def enter(root: Path) -> None:
         monkeypatch.chdir(root)
 
     return enter

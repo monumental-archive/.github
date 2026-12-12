@@ -916,3 +916,43 @@ def test_help_names_the_command_and_what_it_does(
         "options:\n"
         "  -h, --help  show this help message and exit\n"
     )
+
+
+def test_a_pushs_base_is_its_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push's event names the commit the branch was at: `before` (#2698)."""
+    path = tmp_path / "event.json"
+    event: dict[str, object] = {"before": "a" * 40, "after": "b" * 40}
+    path.write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    assert queue_head.before() == "a" * 40
+
+
+@pytest.mark.parametrize(
+    "event",
+    [{"after": "b" * 40}, {"before": 7}],
+    ids=["absent", "not-a-string"],
+)
+def test_a_push_with_no_before_is_refused(
+    event: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `before`, or one that is not a commit's name: refused, by name."""
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.before()
+    assert str(refused.value) == (
+        f"the event in {path} has no before, so the push's base is unknown"
+    )
+
+
+def test_a_pushs_unread_event_names_the_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The event file's own refusals name what was being read: the push's base."""
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.before()
+    assert str(refused.value) == (
+        "GITHUB_EVENT_PATH is not set, so the push's base is unknown and unverified"
+    )

@@ -39,7 +39,7 @@ at its root, `shards.toml` (FILE):
     [properties]
     "test:python-properties" = 2      a properties task's shards
     [mutants]
-    python = 48                       repo-mutants.yml, per language
+    rust = 8                          repo-mutants.yml, per language
     [deep-tests]
     python = 8                        repo-deep-tests.yml's properties
 
@@ -133,11 +133,11 @@ MATRIX_LIMIT = 256
 # The languages each per-language count is for; a count above 1 needs
 # the leg's shard support, ADAPTED below.
 LANGUAGES = {
-    "mutants": ("rust", "go", "python", "typescript"),
+    "mutants": ("rust", "go", "typescript"),
     "deep-tests": ("python", "typescript", "rust"),
 }
 ADAPTED = {
-    "mutants": ("rust", "go", "python", "typescript"),
+    "mutants": ("rust", "go", "typescript"),
     "deep-tests": ("python",),
 }
 

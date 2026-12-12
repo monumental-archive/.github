@@ -12,7 +12,7 @@ The `audit:mutants` half: every delivered leg, the belt's
 `mutants-<language>`, is named exactly once in the LEGS of the task's
 command, `belt mutants` (#2191), so a leg module nobody runs cannot
 exist and a language is one added name (#1336's shared shape);
-tests/test_mutants.py holds MUTANTS_LEG's selection.
+tests/unit/test_mutants.py holds MUTANTS_LEG's selection.
 
 `test` once per gate (#1667): `ci` depends on the repository's `test`
 plainly, and coverage:check depends on the same `test` and reads what
@@ -376,8 +376,17 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     """
     own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
     assert f"\n  mutants-{lang}:\n" in own
-    assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
+
+
+@pytest.mark.parametrize("lang", [leg for leg in leg_files() if leg != "python"])
+def test_each_sharded_language_has_its_totals(lang: str) -> None:
+    """A sharded leg states one answer across its shards (#1355).
+
+    Python is one job, mutmut's one run with no shard (#2698).
+    """
+    own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
+    assert f"\n  mutants-{lang}-totals:\n" in own
     summaries = '"${SUMMARIES}"'
     assert f"ORG_CANON_DIR:?}}\" mutation-totals {summaries} {lang}'\n" in own
 

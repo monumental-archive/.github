@@ -39,7 +39,7 @@ COSTS = gate_shard.Costs(
     lint_shards=4,
     ceiling=128,
     languages={
-        "mutants": {"rust": 4, "go": 4, "python": 48, "typescript": 1},
+        "mutants": {"rust": 4, "go": 4, "typescript": 1},
         "deep-tests": {"python": 8, "typescript": 1, "rust": 1},
     },
 )
@@ -281,8 +281,8 @@ def test_a_row_is_named_for_its_job(row: tuple[str, str, int, int], want: str) -
 
 def test_per_language_counts(plan_state: Plan) -> None:
     """The file's count wins; anything unnamed keeps the canon's."""
-    files = plan_state.plant(THREE, "[mutants]\npython = 12\n")
-    want = {"rust": 4, "go": 4, "python": 12, "typescript": 1}
+    files = plan_state.plant(THREE, "[mutants]\nrust = 12\n")
+    want = {"rust": 12, "go": 4, "typescript": 1}
     assert want == gate_shard.plan_languages("mutants", COSTS, files, plan_state.tree)
 
 
@@ -362,7 +362,7 @@ def test_a_count_of_one_needs_no_share() -> None:
 def test_every_unknown_language_is_named(planted_state: Planted) -> None:
     """Two that are not languages: two lines, not the first alone."""
     got = planted_state.red(THREE, "[mutants]\ncobol = 2\nzig = 2\n")
-    known = "(rust, go, python, typescript)"
+    known = "(rust, go, typescript)"
     assert [
         f"shards.toml: [mutants] cobol: not a language {known}",
         f"shards.toml: [mutants] zig: not a language {known}",
@@ -389,7 +389,7 @@ def test_an_unknown_key(planted_state: Planted) -> None:
             "shards.toml: tests: not a key the file holds"
             " (lint, test, properties, mutants, deep-tests)"
         ),
-        ("shards.toml: [mutants] cobol: not a language (rust, go, python, typescript)"),
+        ("shards.toml: [mutants] cobol: not a language (rust, go, typescript)"),
     ]
 
 
@@ -666,7 +666,6 @@ ceiling = 8
 [shards.mutants]
 rust = 1
 go = 1
-python = 1
 typescript = 1
 
 [shards.deep-tests]
@@ -763,7 +762,7 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
         lint_shards=256,
         ceiling=256,
         languages={
-            "mutants": {"rust": 1, "go": 1, "python": 1, "typescript": 1},
+            "mutants": {"rust": 1, "go": 1, "typescript": 1},
             "deep-tests": {"python": 1, "typescript": 1, "rust": 1},
         },
     )
@@ -773,8 +772,7 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
 def test_a_file_that_does_not_decode_is_refused(planted_state: Planted) -> None:
     """A shards.toml TOML cannot read is red, its reason named."""
     got = planted_state.red(THREE, "lint = [")
-    assert len(got) == 1
-    assert got[0].startswith(f"{gate_shard.FILE}: ")
+    assert got == [f"{gate_shard.FILE}: Invalid value (at end of document)"]
 
 
 def test_a_leg_that_is_no_table_is_refused(planted_state: Planted) -> None:
@@ -1139,12 +1137,10 @@ def test_a_per_language_plan_reads_no_task(
         (
             "mutants",
             [
-                "rust-shards=[1, 2, 3, 4]",
-                "rust-of=4",
+                "rust-shards=[1, 2]",
+                "rust-of=2",
                 "go-shards=[1, 2, 3, 4]",
                 "go-of=4",
-                "python-shards=[1, 2]",
-                "python-of=2",
                 "typescript-shards=[1, 2, 3, 4, 5, 6, 7, 8]",
                 "typescript-of=8",
             ],
@@ -1170,21 +1166,16 @@ def test_a_per_language_plan_counts_from_one(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every leg names its shards 1..n, the mutation legs too (#2199)."""
-    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 2\n"}, track)
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\nrust = 2\n"}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", leg])) == 0
     assert capfd.readouterr().out.splitlines() == want
 
 
-def test_a_repository_naming_no_python_count_gets_one_mutation_shard(
-    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No shards.toml: mutmut's one run over the package (#2405)."""
-    gate.plant({"mise.toml": THREE}, track)
-    assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
-    out = capfd.readouterr().out.splitlines()
-    assert [line for line in out if line.startswith("python-")] == [
-        "python-shards=[1]",
-        "python-of=1",
+def test_python_names_no_mutation_count(planted_state: Planted) -> None:
+    """Mutmut is one run in one directory it keeps (#2698): no Python count."""
+    got = planted_state.red(THREE, "[mutants]\npython = 2\n")
+    assert got == [
+        "shards.toml: [mutants] python: not a language (rust, go, typescript)"
     ]
 
 
@@ -1197,7 +1188,7 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
     spells MUTANTS_SHARD, is a shard to belt/shard.py, and the shares
     `every[k - 1 :: n]` hold every item of a population exactly once.
     """
-    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 3\n"}, track)
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\nrust = 3\n"}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
     plan = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
     every = [f"item{i}" for i in range(23)]
@@ -1310,6 +1301,58 @@ def test_a_shard_that_ran_and_left_no_times_is_red(
         "shard: every shard's share is its whole population: test:py\n",
         said,
     )
+
+
+def test_a_report_dealt_nothing_does_not_end_the_walk(
+    gate: Gate,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Shard 1 owes no times; shard 2, after it, ran both and left none: red."""
+    as_task("union")
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: '[test]\n"test:py" = 2\n'}, track)
+    reports = gate.tree.parent / "reports"
+    ran(reports, 1, "pytest", [], timed=False)
+    ran(reports, 2, "pytest", ["a", "b"], timed=False)
+    assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 1
+    suffix = shard_times.FORMATS["pytest"][0]
+    assert capfd.readouterr().err == (
+        f"union: test:py: shard 2 of 2 ran pytest and left no time report"
+        f" ({suffix}) beside its report\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param(("", [], "is not an object"), id="the report"),
+        pytest.param(("runner", 7, "runner is not a string"), id="runner"),
+        pytest.param(("ran", "a", "ran is not a list"), id="ran"),
+        pytest.param(("task", 7, "task is not a string"), id="task"),
+        pytest.param(("shard", "1", "shard is not an integer"), id="shard"),
+        pytest.param(("of", "2", "of is not an integer"), id="of"),
+    ],
+)
+def test_a_report_that_does_not_decode_is_named_by_its_path(
+    row: tuple[str, object, str],
+    gate: Gate,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each field the time check reads, of the wrong type: the file and field."""
+    field, value, said = row
+    as_task("union")
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: '[test]\n"test:py" = 2\n'}, track)
+    reports = gate.tree.parent / "reports"
+    ran(reports, 1, "pytest", ["a"], timed=False)
+    [path] = reports.glob(f"*{shard.RAN}")
+    body = decoded.as_object(decoded.load_json(path.read_bytes()), "the report")
+    path.write_text(json.dumps({**body, field: value} if field else value))
+    assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 1
+    where = f"{path}: " if field else f"{path} "
+    assert capfd.readouterr().err == f"union: {where}{said}\n"
 
 
 @pytest.mark.parametrize(
@@ -1697,6 +1740,18 @@ def test_a_measured_rust_row_exports_its_profiles(
     assert gate.calls() == ["1/1|run test:ts", "|env --json"]
     assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set")]
     assert "PLANT_MISE_ENV" not in os.environ
+
+
+def test_a_row_whose_side_by_side_runs_pass_exports_after_them(
+    gate: Gate, track: support.Track
+) -> None:
+    """`test` beside `build` and `test:pgrx`, both green: the export follows."""
+    seen = plant_export(gate, track)
+    gate.plant({"mise.toml": OWN_RUN}, track)
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test", "1", "1"])) == 0
+    )
+    assert seen == [(["test", "rust-export"], str(gate.bin / "run"), "set")]
 
 
 def test_a_refused_export_is_written_under_the_rows_task(

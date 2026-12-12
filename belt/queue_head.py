@@ -27,8 +27,9 @@ or group commit missing from the checkout, a fetch that fails, a merge
 that conflicts.
 
 INPUTS. The merge group is read from the event file the runner names in
-`GITHUB_EVENT_PATH`, by `group()`, the one reader of it: `lint:commits`
-takes the queue entry's base from it too (#2454). Its `merge_group`:
+`GITHUB_EVENT_PATH`, by `event()`, the one reader of it: `lint:commits`
+takes the queue entry's base from `group()` too (#2454), and the Python
+mutation gate a push's base from `before()` (#2698). Its `merge_group`:
 
 - `base_sha`: the commit the entry merges onto;
 - `head_sha`: the group commit;
@@ -75,6 +76,42 @@ class Group(NamedTuple):
     ref: str
 
 
+def event(subject: str) -> tuple[str, dict[str, object]]:
+    """Read the event file the runner names.
+
+    Returns:
+        The file's path and the event it holds.
+
+    Raises:
+        findings.RefusedError: There is no event file, or it cannot be
+            read or decoded; each says that `subject` is unknown.
+
+    """
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    if not path:
+        raise findings.RefusedError(
+            f"GITHUB_EVENT_PATH is not set, so {subject} is unknown and unverified",
+            annotate=True,
+        )
+    try:
+        found = decoded.as_object(
+            decoded.load_json(Path(path).read_bytes()), "the event"
+        )
+    except OSError as err:
+        raise findings.RefusedError(
+            f"the event file {path} cannot be read, so {subject} is"
+            f" unknown and unverified: {err.strerror}",
+            annotate=True,
+        ) from None
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"the event file {path} cannot be decoded, so {subject} is"
+            f" unknown and unverified: {err}",
+            annotate=True,
+        ) from None
+    return path, found
+
+
 def group() -> Group:
     """Read the merge group from the event file the runner names.
 
@@ -86,30 +123,8 @@ def group() -> Group:
             or it names no merge group with all three.
 
     """
-    path = os.environ.get("GITHUB_EVENT_PATH")
-    if not path:
-        raise findings.RefusedError(
-            "GITHUB_EVENT_PATH is not set, so the merge group is unknown and"
-            " unverified",
-            annotate=True,
-        )
-    try:
-        event = decoded.as_object(
-            decoded.load_json(Path(path).read_bytes()), "the event"
-        )
-    except OSError as err:
-        raise findings.RefusedError(
-            f"the event file {path} cannot be read, so the merge group is"
-            f" unknown and unverified: {err.strerror}",
-            annotate=True,
-        ) from None
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(
-            f"the event file {path} cannot be decoded, so the merge group is"
-            f" unknown and unverified: {err}",
-            annotate=True,
-        ) from None
-    found = event.get("merge_group")
+    path, queued = event("the merge group")
+    found = queued.get("merge_group")
     if not decoded.is_object(found):
         raise findings.RefusedError(
             f"the event in {path} has no merge_group, so the merge group is"
@@ -128,6 +143,27 @@ def group() -> Group:
         fields.append(value)
     base, head, ref = fields
     return Group(base=base, head=head, ref=ref)
+
+
+def before() -> str:
+    """Read a push's base, its `before`, from the event file the runner names.
+
+    Returns:
+        The commit the default branch was at before the push.
+
+    Raises:
+        findings.RefusedError: There is no event file, it cannot be read
+            or decoded, or it names no `before`.
+
+    """
+    path, pushed = event("the push's base")
+    found = pushed.get("before")
+    if not isinstance(found, str):
+        raise findings.RefusedError(
+            f"the event in {path} has no before, so the push's base is unknown",
+            annotate=True,
+        )
+    return found
 
 
 def git(

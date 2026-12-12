@@ -46,28 +46,47 @@ tests' own time. A survivor is red by its module and function; a
 mutant no test reaches in process (`no tests`) is red by name, since
 belt logic is tested in process, and a call in a child is never
 linked to a mutant (#2177); so is every other outcome that is not a
-kill (`suspicious`, `segfault`, `not checked`). The counts are
-written for the totals job, a timeout among the killed.
+kill (`suspicious`, `segfault`, `not checked`). A run that lists no
+mutant is red.
 
-SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
-#2199) takes every n-th of the population's modules, sorted, from the
-k-th, and runs mutmut on those modules' mutants; each shard pays the
-baseline run once. Unset is 1/1, every module, and so is the canon's
-default count (mise/gate-shards.toml, #2405). It is not ORG_SHARD: the
-repository's tests, which mutmut runs, read that for their own share.
+ONE COMMAND, ONE DIRECTORY, THREE USES (#2698). mutmut remembers what
+it judged in `mutants/` and, between runs, re-tests only the mutants
+of functions whose source changed, and those whose tests changed. So
+the leg is mutmut's own incremental setup, `mutmut run` with no
+pattern every time:
 
-A SHARD'S POPULATION IS ITS MUTANTS, read from mutmut's own list
-(`mutmut results --all true`) whatever the run's exit (#2405). A module
-with no function has no mutant, and mutmut refuses a run that holds
-none; its list still names every mutant it generated, and it has no
-command that lists them before a run. So a list that names mutants,
-none of them this shard's, is a shard that holds none: green, as a
-shard that holds no module is. A list naming one of this shard's is
-judged by the run's exit and then the verdict; a list naming no mutant
-at all is red. The totals job holds that the population is not empty.
+- weekly (`audit:mutants`, repo-mutants.yml): `mutants/` deleted first,
+  every mutant judged. It is the run that re-judges what a kept state
+  keeps on purpose: mutmut's `on_dependency_change` is left at its
+  default, `warn`, so a changed data file or `conftest.py` keeps it;
+- the gate (`test:python-mutants`, `gate`): ci.yml's job restores the
+  base's `mutants/` and the leg runs on the head. Nothing restored, it
+  first checks out the base and runs there (`mutants/` is untracked
+  and survives the checkout back), so there is one path after that. The
+  same job saves `mutants/` on a push to the default branch, the state
+  every later change is measured from;
+- `state`: the two halves of the cache key ci.yml names that state by,
+  the pytest environment (belt/pytest_env.py's `key`) and the base.
+
+THE BASE is a merge group's `base_sha` and a push's `before`, each read
+from the event file by belt/queue_head.py, the reader `lint:commits`
+uses; anything else, a pull request's merge commit or a clone, is
+measured from where it left origin/main, its merge base.
+
+THE GATE JUDGES WHAT THE CHANGE DID (`changed`), and nothing else in
+the package: every mutant of a module whose file the change holds (the
+files the tree mutmut mutates differs in from the base; a file outside
+the package names no mutant's module), so a touched module's standing
+survivors come with it; and every mutant whose status after
+the run is not its status before, or that the state did not hold. Both
+statuses are mutmut's own list, `mutmut results --all true`, read
+before and after the run; the leg reads no file of mutmut's. The weekly
+run judges the whole list through the same `verdict`.
 
     belt mutants-python adopted      `adopted=true|false`, for GITHUB_OUTPUT
-    belt mutants-python              run the leg
+    belt mutants-python state        `environment=` and `base=`, likewise
+    belt mutants-python gate         judge what the change did
+    belt mutants-python              judge every mutant, from nothing
 """
 
 from __future__ import annotations
@@ -88,25 +107,32 @@ from belt import (
     mutation_pragmas,
     pytest_env,
     pytest_run,
-    shard,
+    queue_head,
     typed_std,
 )
 from belt.tracked import has, tracked
 
-LABEL = "audit:mutants: python"
 # The subject of the leg's own findings.
 LEG = "python"
-SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
 KILLED = frozenset({"killed", "timeout"})
 EXIT_RED = 1
-EXIT_USAGE = 2
 # One result line of `mutmut results --all true`.
 RESULT = re.compile(r"\s*(\S+): (.+)")
 # A mutant's name: its module, then mutmut's key for its function
 # (`x_<function>`, or `xǁ<class>ǁ<method>`), then its number.
 MUTANT = re.compile(r"(?P<module>.+)\.x[_ǁ](?P<function>[^.]+)__mutmut_[0-9]+")
+
+
+def label() -> str:
+    """Name the leg under the task that runs it.
+
+    Returns:
+        `<task>: python`, so a finding's subject is the leg.
+
+    """
+    return f"{findings.task_name()}: python"
 
 
 def configuration() -> tuple[str, dict[str, str]] | None:
@@ -161,19 +187,6 @@ def module_of(path: str) -> str:
     return ".".join(parts)
 
 
-def patterns(modules: list[str]) -> list[str]:
-    """Name each module's mutants as mutmut matches them.
-
-    A mutant is `<module>.x<mangled function>__mutmut_<n>`, so the
-    pattern reaches one module's functions and none of a submodule's.
-
-    Returns:
-        One pattern per module.
-
-    """
-    return [f"{m}.x*" for m in modules]
-
-
 def function_of(name: str) -> tuple[str, str]:
     """Split a mutant's name into its module and its function.
 
@@ -204,19 +217,26 @@ def listed(text: str) -> dict[str, str]:
     return out
 
 
-def results(every: dict[str, str], modules: list[str]) -> dict[str, str]:
-    """Keep the mutants of this shard's modules, each for its exact module.
+def changed(
+    before: dict[str, str], after: dict[str, str], modules: set[str]
+) -> dict[str, str]:
+    """Keep the mutants a change answers for (#2698).
 
     Returns:
-        Each of this shard's mutants' status, by name.
+        Each mutant after the run that is in a module the change holds,
+        or whose status the run changed, or that the state did not
+        hold, with its status after the run.
 
     """
-    mine = set(modules)
-    return {n: s for n, s in every.items() if function_of(n)[0] in mine}
+    return {
+        name: status
+        for name, status in after.items()
+        if function_of(name)[0] in modules or before.get(name) != status
+    }
 
 
 def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
-    """Judge the shard's mutants.
+    """Judge the mutants.
 
     Returns:
         One finding per refused outcome: its subject, message and the
@@ -247,13 +267,60 @@ def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
     return out
 
 
-def summary(where: str, row: str) -> None:
-    """Write the shard's counts for the totals job, where it reads them."""
-    folder = os.environ.get("MUTANTS_SUMMARY_DIR")
-    if not folder:
-        return
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    (Path(folder) / "python.tsv").write_text(f"{where}\t{row}\n")
+def git(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run one git command in the checkout and capture it.
+
+    Returns:
+        The finished process.
+
+    """
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def named_base() -> str:
+    """Read the base as the run names it.
+
+    Returns:
+        A merge group's `base_sha`, a push's `before`, else where HEAD
+        left origin/main.
+
+    Raises:
+        findings.RefusedError: the event file names no base, or there
+            is no origin/main to leave.
+
+    """
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    if event == "merge_group":
+        return queue_head.group().base
+    if event == "push":
+        return queue_head.before()
+    done = git("merge-base", "origin/main", "HEAD")
+    if done.returncode:
+        msg = (
+            "HEAD has no merge base with origin/main, so the change"
+            f" has no base to be measured from: {done.stderr.strip()}"
+        )
+        raise findings.RefusedError(msg, subject=LEG)
+    return done.stdout.strip()
+
+
+def base() -> str:
+    """Name the commit the change is measured from, whole.
+
+    Returns:
+        The base's full commit id.
+
+    Raises:
+        findings.RefusedError: the event names no base, the base is not
+            in the checkout, or there is no origin/main to leave.
+
+    """
+    named = named_base()
+    done = git("rev-parse", f"{named}^{{commit}}")
+    if done.returncode:
+        msg = f"the base commit {named} is not in the checkout"
+        raise findings.RefusedError(msg, subject=LEG)
+    return done.stdout.strip()
 
 
 def adopted() -> int:
@@ -264,6 +331,20 @@ def adopted() -> int:
 
     """
     print(f"adopted={'true' if configuration() else 'false'}")
+    return 0
+
+
+def state() -> int:
+    """Print what ci.yml names the base's state by, for GITHUB_OUTPUT.
+
+    Returns:
+        0; a refusal is the launcher's to write.
+
+    """
+    environment = pytest_env.key(label())
+    named = base()
+    print(f"environment={environment}")
+    print(f"base={named}")
     return 0
 
 
@@ -346,30 +427,40 @@ def prepare() -> list[str] | None:
         if not refused:
             return files
     try:
-        pytest_env.python(LABEL)
+        pytest_env.python(label())
     except findings.RefusedError as missing:
         refused.append(missing)
-    raise ExceptionGroup(LABEL, refused)
+    raise ExceptionGroup(label(), refused)
 
 
-def judge(venv: str, mine: list[str], where: str) -> int:
-    """Run mutmut on this shard's modules and judge what it found.
-
-    A copy left by an earlier run is removed first, so the list read
-    is this run's alone.
-
-    mutmut's list is read whatever the run's exit: the one place the
-    leg looks past mutmut's status, and only to tell a shard with no
-    mutant from a run that failed (#2405).
+def run(venv: str) -> dict[str, str]:
+    """Run mutmut in the copy, and list every mutant it holds.
 
     Returns:
-        0 when every mutant was killed or the shard holds none, 1
-        otherwise.
+        Each mutant's status, by name.
+
+    Raises:
+        findings.RefusedError: mutmut's run failed, or it lists no mutant.
 
     """
-    shutil.rmtree(COPY, ignore_errors=True)
-    done = mutmut(venv, "run", *patterns(mine))
-    every = listed(
+    done = mutmut(venv, "run")
+    if done.returncode != 0:
+        msg = f"mutmut run exited {done.returncode}; see above"
+        raise findings.RefusedError(msg, subject=LEG)
+    every = statuses(venv)
+    if not every:
+        raise findings.RefusedError("mutmut generated no mutant", subject=LEG)
+    return every
+
+
+def statuses(venv: str) -> dict[str, str]:
+    """List every mutant the copy holds, and its status.
+
+    Returns:
+        Each mutant's status, by name; empty with no copy.
+
+    """
+    return listed(
         mutmut(
             venv,
             "results",
@@ -377,48 +468,84 @@ def judge(venv: str, mine: list[str], where: str) -> int:
             "true",  # pragma: no mutate -- click reads a bool's word in any case
         ).stdout
     )
-    judged = results(every, mine)
-    if every and not judged:
-        print(f"{LABEL}: shard {where} holds none of the {len(every)} mutant(s)")
-        summary(where, "0\t0\t0\t0\tshard")
+
+
+def built(venv: str, measured: str) -> None:
+    """Build the base's state: mutmut run with the base checked out.
+
+    Raises:
+        findings.RefusedError: a checkout fails, or the base's run does.
+
+    """
+    print(
+        f"{label()}: no state kept; building it on the base {measured}",
+        flush=True,  # pragma: no mutate -- it orders the line before mutmut's in a piped log; pytest's capture writes through, so no row can tell
+    )
+    away = git("checkout", measured)
+    if away.returncode:
+        msg = f"the base {measured} cannot be checked out: {away.stderr.strip()}"
+        raise findings.RefusedError(msg, subject=LEG)
+    try:
+        run(venv)
+    finally:
+        back = git("checkout", "-")
+    if back.returncode:
+        msg = f"the head cannot be checked out again: {back.stderr.strip()}"
+        raise findings.RefusedError(msg, subject=LEG)
+
+
+def gate(venv: str) -> dict[str, str]:
+    """Judge what the change did, from the base's state.
+
+    Returns:
+        The mutants the change answers for, with their status.
+
+    """
+    measured = base()
+    if not Path(COPY).is_dir():
+        built(venv, measured)
+    before = statuses(venv)
+    after = run(venv)
+    diff = git("diff", "--name-only", "-z", measured)
+    modules = {module_of(f) for f in diff.stdout.split("\0") if f.endswith(".py")}
+    judged = changed(before, after, modules)
+    print(f"{label()}: the change answers for {len(judged)} of {len(after)} mutant(s)")
+    for name in sorted(judged):
+        print(f"  {name}: {judged[name]}")
+    return judged
+
+
+def weekly(venv: str) -> dict[str, str]:
+    """Judge every mutant, from nothing.
+
+    Returns:
+        Every mutant, with its status.
+
+    """
+    shutil.rmtree(COPY, ignore_errors=True)
+    return run(venv)
+
+
+def leg(judging: str | None) -> int:
+    """Run the leg, weekly or in the gate.
+
+    Returns:
+        0 when every mutant judged was killed or the leg skips, 1
+        otherwise: `belt mutants` names a red leg by it; a refusal is
+        the launcher's to write.
+
+    """
+    if prepare() is None:
+        print(f"{label()}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         return 0
-    if done.returncode != 0:
-        findings.finding(LEG, f"mutmut run exited {done.returncode}; see above")
-        return EXIT_RED
-    if not every:
-        findings.finding(LEG, "mutmut generated no mutant")
-        return EXIT_RED
+    venv = pytest_env.python(label())
+    judged = gate(venv) if judging == "gate" else weekly(venv)
     killed = sum(1 for s in judged.values() if s in KILLED)
-    summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = verdict(judged)
     for subject, message, names in red:
         findings.finding(subject, message, names)
-    print(f"{LABEL}: {len(judged)} mutant(s), {killed} killed, shard {where}")
+    print(f"{label()}: {len(judged)} mutant(s), {killed} killed")
     return EXIT_RED if red else 0
-
-
-def run(where: str) -> int:
-    """Run the leg on this shard.
-
-    Returns:
-        0 when every mutant of the shard was killed or the leg skips, 1
-        otherwise.
-
-    """
-    files = prepare()
-    if files is None:
-        print(f"{LABEL}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
-        summary(where, "skipped")
-        return 0
-    venv = pytest_env.python(LABEL)
-    every = sorted({module_of(f) for f in files})
-    k, n = (int(x) for x in where.split("/"))
-    mine = every[k - 1 :: n]
-    if not mine:
-        print(f"{LABEL}: shard {where} holds none of the {len(every)} module(s)")
-        summary(where, "0\t0\t0\t0\tshard")
-        return 0
-    return judge(venv, mine, where)
 
 
 class Args(argparse.Namespace):
@@ -428,27 +555,26 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg, or say whether the repository adopts it.
+    """Run the leg, or say what the workflow needs to know.
 
     Returns:
         The leg's status; 2 for a usage error.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt mutants-python", description="Run this shard's Python mutants"
+        prog="belt mutants-python",
+        description="Judge the Python mutants, weekly or in the gate",
     )
     modes = parser.add_subparsers(dest="mode")
     modes.add_parser("adopted", help="print whether the tree adopted mutation")
+    modes.add_parser("state", help="print what the base's state is named by")
+    modes.add_parser("gate", help="judge what the change did")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     if args.mode == "adopted":
         return adopted()
-    try:
-        named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    except findings.RefusedError as bad:
-        findings.finding(LEG, str(bad))
-        return EXIT_USAGE
-    k, n = named or (1, 1)
-    return run(f"{k}/{n}")
+    if args.mode == "state":
+        return state()
+    return leg(args.mode)

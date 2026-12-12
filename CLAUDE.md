@@ -102,9 +102,12 @@ shared lives here and nowhere else. Five layers:
    (#1549). `test` belongs to the repo, so
    the belt cannot define it without colliding; and naming a test
    `lint:` to reach the wildcard is the accident that put `pg:lint`
-   outside the gate for forty releases. Guarded and skip-clean like
-   every belt task, so a repo with no pgrx crate or no `prop_*.py`
-   pays nothing.
+   outside the gate for forty releases. A fourth, `test:python-mutants`
+   (#2698), is the one a job runs and no leg collects: ci.yml's
+   `gate (python mutants)` runs it from the state the default branch
+   kept, and a clone's first run is the whole package from nothing.
+   Guarded and skip-clean like every belt task, so a repo with no pgrx
+   crate, no `prop_*.py` or no `[mutmut]` pays nothing.
 4. **Shared workflows**: `ci.yml` (the reusable gate — callers pin one
    SHA, and `$/.github/actions/canon` delivers the toolbelt at that same
    resolution, #165),
@@ -222,11 +225,14 @@ where: CI runs the gate as three legs, `ci:lint`, `ci:test` and
 the repository's tasks and `shards.toml` say (#2160), and a pgrx
 extension's suite on one machine per Postgres major (#1148); locally
 `ci` runs the three legs together, ignoring the file, and the same
-script runs those majors side by side. One exception: the gate's
-release triage (#2727) is the workflow's, a job that runs `audit:deny`
-and `audit:go-vulns` on a release commit in the merge queue, and
-`ci` the task reaches no `audit:*` task. Shared-workflow changes are
-exercised by this repo's own `gate.yml` on every PR, and the release
+script runs those majors side by side. Two exceptions are the
+workflow's, jobs `ci` the task never reaches: the gate's release
+triage (#2727), which runs `audit:deny` and `audit:go-vulns` on a
+release commit in the merge queue, and Python mutation's gate half,
+`test:python-mutants` (#2698), from the state the default branch
+kept, since a clone's first run is the whole package from nothing.
+Shared-workflow changes are exercised by this repo's own `gate.yml`
+on every PR, and the release
 half by the canon releasing itself. That is the proof for most
 changes: no repository waits on a lab run to move its pin.
 
