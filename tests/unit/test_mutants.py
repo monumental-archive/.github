@@ -11,23 +11,27 @@ answer is no refusal, and ends the walk.
 from __future__ import annotations
 
 import os
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import (
     findings,
+    launcher,
     mutants,
     mutants_go,
     mutants_python,
     mutants_rust,
     mutants_typescript,
+    pytest_env,
     tracked,
 )
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 TASK = "audit:mutants"
 
@@ -103,6 +107,38 @@ def test_red_leg_is_named(
     monkeypatch.setenv("PLANT_RED", lang)
     assert mutants.main([]) == 1
     assert capfd.readouterr().err.splitlines() == [f"{TASK}: red leg(s): {lang}"]
+
+
+def test_a_python_leg_with_a_survivor_is_named_red(
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The real Python leg, mutmut stood in: its survivor, then the red leg.
+
+    The leg's own status names it, which the launcher's 0-after-a-finding
+    could not (#2698).
+    """
+    survived = "pkg.chain.x_total__mutmut_1"
+
+    def stood_in(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        out = f"    {survived}: survived\n"
+        return subprocess.CompletedProcess(["mutmut", *args], 0, out, "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", stood_in)
+    monkeypatch.setattr(pytest_env, "python", lambda _label: "/planted/python")
+    monkeypatch.setenv("MISE_TASK_NAME", TASK)
+    monkeypatch.setenv("MUTANTS_LEG", "python")
+    monkeypatch.delenv("ORG_FINDINGS", raising=False)
+    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    monkeypatch.chdir(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
+    assert launcher.ended(lambda: mutants.main([])) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: pkg.chain.total: 1 mutant(s) survived\n"
+        f"  {survived}\n"
+        f"{TASK}: red leg(s): python\n"
+    )
 
 
 @pytest.mark.usefixtures("planted")

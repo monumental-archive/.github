@@ -117,6 +117,7 @@ LEG = "python"
 SETUP = "setup.cfg"
 COPY = "mutants"
 KILLED = frozenset({"killed", "timeout"})
+EXIT_RED = 1
 # One result line of `mutmut results --all true`.
 RESULT = re.compile(r"\s*(\S+): (.+)")
 # A mutant's name: its module, then mutmut's key for its function
@@ -529,8 +530,9 @@ def leg(judging: str | None) -> int:
     """Run the leg, weekly or in the gate.
 
     Returns:
-        0: a survivor is a finding written, which the launcher ends 1
-        (#2280), and a refusal the launcher's to write.
+        0 when every mutant judged was killed or the leg skips, 1
+        otherwise: `belt mutants` names a red leg by it; a refusal is
+        the launcher's to write.
 
     """
     if prepare() is None:
@@ -539,10 +541,11 @@ def leg(judging: str | None) -> int:
     venv = pytest_env.python(label())
     judged = gate(venv) if judging == "gate" else weekly(venv)
     killed = sum(1 for s in judged.values() if s in KILLED)
-    for subject, message, names in verdict(judged):
+    red = verdict(judged)
+    for subject, message, names in red:
         findings.finding(subject, message, names)
     print(f"{label()}: {len(judged)} mutant(s), {killed} killed")
-    return 0
+    return EXIT_RED if red else 0
 
 
 class Args(argparse.Namespace):
