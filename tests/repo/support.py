@@ -10,12 +10,13 @@ this suite's alone. A row imports it beside the root's:
     from tests.support import shared as support
     from tests.repo import support as repo_support
 
-THE CANON is the repository this module's directory sits in, asked of
-git (#2199). Under it, the directories a row reads the delivered files
+THE CANON is the tree this module sits in, named from its place
+(#2809). Under it, the directories a row reads the delivered files
 from: the belt's own (`MISE`: task files, tool configs, tables), the
 release scripts (`RELEASE`) and the package (`PACKAGE`). A row reads a
 file of the tree with `read_text()`: no repository row runs in
-mutmut's copy, which runs the unit suite alone (setup.cfg).
+mutmut's copy, which runs the unit suite alone (setup.cfg, #2706), so
+this file's place is the checkout's.
 
 THE ENVIRONMENT A STARTED BELT IS GIVEN is tests/support/shared.py's, plus
 the tree the belt is started as, ORG_CANON_DIR: the canon's own, or
@@ -70,7 +71,6 @@ from the belt or the canon itself; `test_support.py` holds them to it.
 
 import ast
 import contextlib
-import os
 import subprocess
 from dataclasses import dataclass
 from functools import cached_property
@@ -106,40 +106,14 @@ def environment(
     return out
 
 
-def toplevel(here: Path) -> Path:
-    """Ask git for the top of the repository a directory sits in (#2199).
-
-    git runs with an environment of PATH alone: the suite runs under
-    `belt git-decoy`, which sets GIT_DIR at a decoy, and git obeys that
-    whatever `-C` names. `environment` cannot serve here: it reads CANON.
-
-    Returns:
-        The repository's top, as git names it.
-
-    Raises:
-        RuntimeError: the directory is in no repository.
-
-    """
-    asked = subprocess.run(
-        ["git", "-C", str(here), "rev-parse", "--show-toplevel"],
-        env={"PATH": os.environ.get("PATH", "")},
-        capture_output=True,
-        text=True,
-    )
-    if asked.returncode != 0:
-        raise RuntimeError(
-            f"repo_support.CANON: {here} is in no git repository:"
-            f" {asked.stderr.strip()}"
-        )
-    return Path(asked.stdout.strip())
-
-
-# The canon under test: the repository this module's directory sits in,
-# asked of git, never named from this file's place. Then the
-# directories a test reads the delivered files from (#2177): the belt's
-# own (task bodies, tool configs, tables), the release scripts, and the
-# package.
-CANON = toplevel(Path(__file__).resolve().parent)
+# The canon under test: the tree this module sits in, two directories
+# up (tests/repo/support.py). Named from the file's place, path
+# arithmetic at import (#2809): no repository row runs in mutmut's
+# copy, which runs the unit suite alone (#2706), so the file's place is
+# the checkout's. Then the directories a test reads the delivered files
+# from (#2177): the belt's own (task bodies, tool configs, tables), the
+# release scripts, and the package.
+CANON = Path(__file__).resolve().parents[2]
 
 MISE = CANON / "mise"
 

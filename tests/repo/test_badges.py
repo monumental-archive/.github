@@ -118,37 +118,26 @@ def continuous(policy: dict[str, object]) -> Stub:
     )
 
 
-class Publish(Protocol):
-    """The canon's publish template, declaring other classes."""
-
-    def __call__(self, classes: str, extra: str = "") -> str:
-        """Render the stub."""
-        ...
-
-
-@pytest.fixture(scope="module")
-def publish() -> Publish:
-    """Give a row the canon's publish template, its classes the row's.
+def publish(classes: str, extra: str = "") -> str:
+    """Read the canon's publish template, declaring other classes.
 
     Returns:
-        A function: the stub text with its `classes:` line swapped,
-        `extra` after it. It raises ValueError when the template no
-        longer carries the line, so the row would plant nothing.
+        The stub text with its `classes:` line swapped, `extra` after it.
+
+    Raises:
+        ValueError: the template no longer carries the line, so the row
+            would plant nothing.
 
     """
     stub = (CANON / "workflow-templates" / "publish.yml").read_text()
     old = "      classes: rust-crate\n"
-
-    def declaring(classes: str, extra: str = "") -> str:
-        if stub.count(old) != 1:
-            message = f"the publish template no longer carries exactly one {old!r}"
-            raise ValueError(message)
-        return stub.replace(old, f"      classes: {classes}\n{extra}")
-
-    return declaring
+    if stub.count(old) != 1:
+        message = f"the publish template no longer carries exactly one {old!r}"
+        raise ValueError(message)
+    return stub.replace(old, f"      classes: {classes}\n{extra}")
 
 
-def published(files: dict[str, str], publish: Publish) -> dict[str, str]:
+def published(files: dict[str, str]) -> dict[str, str]:
     """Render a row's files, its PUBLISH entry the classes the stub declares.
 
     Returns:
@@ -517,9 +506,9 @@ EVERY_BLOCK = [
 ]
 
 
-def test_every_fact_renders_its_shield(render: Render, publish: Publish) -> None:
+def test_every_fact_renders_its_shield(render: Render) -> None:
     """Each shield in render order; fair-software full and green."""
-    assert clean(render(published(EVERY, publish))) == EVERY_BLOCK
+    assert clean(render(published(EVERY))) == EVERY_BLOCK
 
 
 # The gate's status shield.
@@ -778,13 +767,12 @@ def test_a_registry_class_with_no_name_is_refused(
     classes: str,
     message: str,
     render: Render,
-    publish: Publish,
 ) -> None:
     """The registry's package name is the repository's to state."""
     refused(render({PUBLISH: publish(classes)}), f"{FIX}: {message}")
 
 
-def test_a_self_publish_stub_declares_classes(render: Render, publish: Publish) -> None:
+def test_a_self_publish_stub_declares_classes(render: Render) -> None:
     """The canon's own publish stub is read as a consumer's is."""
     files = {
         ".github/workflows/self-publish.yml": publish("'oci-image'"),
@@ -805,7 +793,6 @@ def test_continuous_stub_alone_renders_the_image_once(
 
 def test_continuous_and_oci_image_render_the_image_once(
     render: Render,
-    publish: Publish,
     continuous: Stub,
 ) -> None:
     """Both sources naming the repository's image render it once."""
@@ -858,7 +845,6 @@ def test_an_extension_alone_renders_its_crate_image_not_the_repo(
     extra: str,
     image: str,
     render: Render,
-    publish: Publish,
 ) -> None:
     """A pgrx extension's image is named for its crate dir (#1172).
 
@@ -878,41 +864,39 @@ def test_no_stub_renders_no_image(render: Render) -> None:
 
 
 @pytest.mark.parametrize(
-    ("edit", "rel", "tracked"),
+    ("edit", "rel"),
     [
         pytest.param(
             ("workflows/continuous.yml@", "workflows/ci.yml@"),
             None,
-            True,
             id="the stub path calling another workflow",
         ),
-        pytest.param(("    uses: ", "    # uses: "), None, True, id="a commented call"),
-        pytest.param(None, None, False, id="an untracked stub"),
-        pytest.param(None, ".github/workflows/deploy.yml", True, id="a stub elsewhere"),
+        pytest.param(("    uses: ", "    # uses: "), None, id="a commented call"),
+        pytest.param(None, ".github/workflows/deploy.yml", id="a stub elsewhere"),
     ],
 )
 def test_no_continuous_call_renders_no_image(
-    edit: tuple[str, str] | None,
-    rel: str | None,
-    tracked: bool,
-    render: Render,
-    continuous: Stub,
+    edit: tuple[str, str] | None, rel: str | None, render: Render, continuous: Stub
 ) -> None:
-    """The file at stubPath counts only when, tracked, it calls continuous.yml.
+    """The file at stubPath counts only when it calls continuous.yml.
 
-    A row edits the template (`edit`, old and new), plants it elsewhere
-    (`rel`; None is the stubPath) or leaves it untracked.
+    A row edits the template (`edit`, old and new) or plants it
+    elsewhere (`rel`; None is the stubPath).
     """
     text = continuous.text if edit is None else continuous.text.replace(*edit)
     rel = continuous.path if rel is None else rel
-    assert text != continuous.text or rel != continuous.path or not tracked
-    done = render({rel: text}, untracked=() if tracked else (rel,))
+    assert text != continuous.text or rel != continuous.path
+    assert ghcr_lines(clean(render({rel: text}))) == []
+
+
+def test_an_untracked_stub_renders_no_image(render: Render, continuous: Stub) -> None:
+    """The policy's stub, untracked, is no stub: only a tracked one counts."""
+    done = render({continuous.path: continuous.text}, untracked=(continuous.path,))
     assert ghcr_lines(clean(done)) == []
 
 
 def test_pgrx_guard_is_not_satisfied_by_the_continuous_image(
     render: Render,
-    publish: Publish,
     continuous: Stub,
 ) -> None:
     """A continuous image cannot stand in for extension-crate-dir."""
@@ -1014,7 +998,6 @@ def test_an_image_with_no_identity_refuses(
     render: Render,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    publish: Publish,
     policy: dict[str, object],
 ) -> None:
     """The ghcr shield spells the org from the identity, or refuses (#579)."""
@@ -1139,7 +1122,6 @@ def test_every_refusal_is_said_in_one_run(
     files: dict[str, str],
     want: list[str],
     render: Render,
-    publish: Publish,
     capfd: pytest.CaptureFixture[str],
     as_task: Callable[[str], None],
 ) -> None:
@@ -1149,7 +1131,7 @@ def test_every_refusal_is_said_in_one_run(
     """
     head = "the badge block cannot be derived — 2 refusals:"
     refused(
-        render(published(files, publish)),
+        render(published(files)),
         f"{FIX}: {head}",
         *(f"  {line}" for line in want),
     )
@@ -1406,7 +1388,6 @@ def test_the_variable_is_not_read(
     render: Render,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    publish: Publish,
     policy: dict[str, object],
 ) -> None:
     """The policy and the identity are the package's tree's, whatever is set.
@@ -1434,17 +1415,13 @@ def test_the_variable_is_not_read(
     ]
 
 
-def test_a_ghcr_state_with_no_image_class_renders_nothing(
-    render: Render, publish: Publish
-) -> None:
+def test_a_ghcr_state_with_no_image_class_renders_nothing(render: Render) -> None:
     """A crate and no image: the `ghcr` line has nothing to add to."""
     files = {PUBLISH: publish("rust-crate"), ".badge-states": "crates c\nghcr x\n"}
     assert ghcr_lines(clean(render(files))) == []
 
 
-def test_an_image_and_an_extension_render_both(
-    render: Render, publish: Publish
-) -> None:
+def test_an_image_and_an_extension_render_both(render: Render) -> None:
     """oci-image's repository image, then the extension's crate image."""
     extra = "      extension-crate-dir: crates/ext\n"
     files = {PUBLISH: publish("oci-image pgrx-extension", extra)}
