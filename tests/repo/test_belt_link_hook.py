@@ -25,7 +25,7 @@ import os
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -107,10 +107,6 @@ def run(
 class HookFixture:
     """A bare canon with two commits, a consumer pinning the first, a cache."""
 
-    # What each belt commit carries after its `# belt <n>` line; `{n}`
-    # is the commit's number. Empty: the rows read the file's text.
-    belt_tasks = ""
-
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Plant the canon with two commits, a consumer, HOME and cache."""
         self.make_env = env
@@ -131,7 +127,7 @@ class HookFixture:
         self.shas: list[str] = []
         for n in ("1", "2"):
             (work / "mise" / "config.toml").write_text(
-                f"# belt {n}\n" + self.belt_tasks.replace("{n}", n)
+                f"# belt {n}\n" + self.belt_tasks().replace("{n}", n)
             )
             (work / "mise" / "mise.lock").write_text(f"# lock {n}\n")
             self.git(work, "add", "-A")
@@ -141,6 +137,17 @@ class HookFixture:
         self.consumer = self.tmp / "consumer"
         self.git(self.tmp, "init", "-q", "-b", "main", str(self.consumer))
         self.pin(self.shas[0])
+
+    @staticmethod
+    def belt_tasks() -> str:
+        """Name what each belt commit carries after its `# belt <n>` line.
+
+        Returns:
+            The text; `{n}` is the commit's number. Empty: the rows read
+            the file's text.
+
+        """
+        return ""
 
     def env(self, **extra: str) -> dict[str, str]:
         """Build the row's environment: its own HOME and cache.
@@ -585,7 +592,16 @@ class EveryHookLinksFirst(HookFixture):
     must relink to B before mise runs, so its tasks are B's.
     """
 
-    belt_tasks = HOOK_TASKS
+    @staticmethod
+    @override
+    def belt_tasks() -> str:
+        """Carry the hook tasks: the rows run them.
+
+        Returns:
+            HOOK_TASKS.
+
+        """
+        return HOOK_TASKS
 
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Plant the cache of A and B, the consumer on A, and the worktree."""
@@ -749,7 +765,16 @@ class StoppedBeforeTheStatement(HookFixture):
     statement, as a job stopped there would.
     """
 
-    belt_tasks = belt_env()
+    @staticmethod
+    @override
+    def belt_tasks() -> str:
+        """Carry the belt's own `[env]` lines.
+
+        Returns:
+            belt_env()'s table.
+
+        """
+        return belt_env()
 
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Link and state A, move the pin to B, and run the job up to the file."""

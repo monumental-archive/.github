@@ -48,7 +48,7 @@ from belt import (
     pgrx_test,
 )
 from tests.support import shared as support
-from tests.support.coverage_tasks import Measured, measure_in, stable_digest
+from tests.support.coverage_tasks import Measured, measure_in
 from tests.support.pgrx_test import (
     CARGO_STUB,
     LABEL,
@@ -95,7 +95,7 @@ def measured_dir(planted: Planted, major: int) -> Path:
         The directory.
 
     """
-    stable = stable_digest()
+    stable = support.stand_in_digest()
     return planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
 
 
@@ -277,7 +277,7 @@ def test_each_major_cleans_its_workspace_before_its_suite(
     planted.floor()
     done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_LH="18")
     assert done.returncode == 0, done.stderr
-    stable = stable_digest()
+    stable = support.stand_in_digest()
     target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
     mine = [ln for ln in done.log if f"|target={target}|" in ln]
     cleans = [i for i, ln in enumerate(mine) if ln.startswith("cargo llvm-cov clean ")]

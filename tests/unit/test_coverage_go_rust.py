@@ -23,8 +23,8 @@ from tests.support.coverage_tasks import (
     Measured,
     init_tree,
     measure_in,
-    stable_digest,
 )
+from tests.support.shared import stand_in_digest
 
 if TYPE_CHECKING:
     import pytest
@@ -49,7 +49,7 @@ def profiles_dir(tree: Path) -> Path:
         rows run beside, under the `stable` toolchain they set (#1877).
 
     """
-    return tree / "target" / f"llvm-cov-target-{stable_digest()}"
+    return tree / "target" / f"llvm-cov-target-{stand_in_digest()}"
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:

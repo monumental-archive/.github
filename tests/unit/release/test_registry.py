@@ -886,12 +886,18 @@ def test_a_trailing_newline_on_the_digest_file_is_read_as_cat_read_it(
     assert code == 0, out
 
 
-@pytest.mark.parametrize("data", [DRY_RUN.read_bytes()[:-1], b""])
+@pytest.mark.parametrize(
+    "end",
+    [pytest.param(-1, id="less its newline"), pytest.param(0, id="empty")],
+)
 def test_a_dry_run_not_ending_in_a_newline(
-    assemble_state: Assemble, data: bytes, capfd: pytest.CaptureFixture[str]
+    assemble_state: Assemble, end: int, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No guessing at the manifest bytes; nothing PUT."""
-    assemble_state.dry_run(data)
+    """No guessing at the manifest bytes; nothing PUT.
+
+    A row cuts the captured dry run at `end`: its newline, or all of it.
+    """
+    assemble_state.dry_run(DRY_RUN.read_bytes()[:end])
     code = launcher.ended(
         lambda: registry.main(
             ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],

@@ -81,9 +81,19 @@ def bash_version(shell: Path = BASH) -> str:
     return done.stdout.strip()
 
 
-IS_32 = bash_version().startswith("3.2")
-SH_IS_32 = bash_version(SH).startswith("3.2")
-SH_IS_DASH = SH.is_file() and Path(SH).resolve().name == "dash"
+@pytest.fixture(scope="session")
+def bin_sh() -> str:
+    """Name the shell /bin/sh is, looked up once; skip the row if it is neither.
+
+    Returns:
+        "bash 3.2" or "dash".
+
+    """
+    if bash_version(SH).startswith("3.2"):
+        return "bash 3.2"
+    if SH.is_file() and SH.resolve().name == "dash":
+        return "dash"
+    pytest.skip("/bin/sh is neither bash 3.2 nor dash")
 
 
 class Plant(Protocol):
@@ -315,10 +325,13 @@ def run_bash(*body: str, shell: str = str(BASH), shebang: str = "") -> int:
 
 
 # The defect, then the guard, on the shell that has the defect.
-@pytest.fixture
+@pytest.fixture(scope="session")
 def _set_up_test_pattern() -> None:
-    """Skip every row unless /bin/bash is the shell with the defect."""
-    if not IS_32:
+    """Skip every row unless /bin/bash is the shell with the defect.
+
+    Looked up once per session.
+    """
+    if not bash_version().startswith("3.2"):
         pytest.skip("/bin/bash is not 3.2; the defect is 3.2's (macOS)")
 
 
@@ -415,11 +428,9 @@ def run_sh(shell: str, body: str) -> int:
 
 # The printed guard under the shells a `#!/bin/sh` script meets.
 @pytest.mark.parametrize(("body", "as_32", "as_dash"), POSIX_ROWS)
-def test_under_bin_sh(body: str, as_32: int, as_dash: int) -> None:
+def test_under_bin_sh(body: str, as_32: int, as_dash: int, bin_sh: str) -> None:
     """`/bin/sh` gives the row for the shell it is."""
-    if not (SH_IS_32 or SH_IS_DASH):
-        pytest.skip("/bin/sh is neither bash 3.2 nor dash")
-    want = as_32 if SH_IS_32 else as_dash
+    want = as_32 if bin_sh == "bash 3.2" else as_dash
     assert run_sh(str(SH), body) == want
 
 

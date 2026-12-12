@@ -26,7 +26,6 @@ from belt import (
     coverage_owner,
     decoded,
     findings,
-    gate_cache_key,
     launcher,
     measured,
     shard_runner,
@@ -759,7 +758,7 @@ def test_two_compilers_measure_into_two_directories(
     for release in ("1.97.1", "1.100.0"):
         monkeypatch.setenv("RUSTUP_TOOLCHAIN", release)
         target = rust.call(["true"], release).env["CARGO_TARGET_DIR"]
-        digest = gate_cache_key.directory_digest(support.rustc_verbose(release))
+        digest = support.stand_in_digest(release)
         assert f"{rust.tree}/target/llvm-cov-target-{digest}" == target
         seen.append(target)
     assert seen[0] != seen[1]

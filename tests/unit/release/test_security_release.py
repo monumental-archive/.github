@@ -52,8 +52,9 @@ if TYPE_CHECKING:
 COMMAND = "security-release"
 DATA = Path(__file__).resolve().parents[2] / "testdata" / "release" / "security-release"
 
-AFFECTED = (DATA / "report-affected.json").read_bytes()
-CLEAN = (DATA / "report-clean.json").read_bytes()
+# The recorded stele reports: one affected, one clean.
+AFFECTED = DATA / "report-affected.json"
+CLEAN = DATA / "report-clean.json"
 
 # The findings of the real report the real main remedies.
 REMEDIED = 20
@@ -166,14 +167,14 @@ def dumps(value: object) -> bytes:
     return json.dumps(value).encode()
 
 
-def report_of(source: bytes) -> dict[str, object]:
-    """Read a stele report, to plant a changed copy of it.
+def report_of(source: Path) -> dict[str, object]:
+    """Read a recorded stele report, to plant a changed copy of it.
 
     Returns:
         The report's object.
 
     """
-    return decoded.as_object(decoded.load_json(source), "the report")
+    return decoded.as_object(decoded.load_json(source.read_bytes()), "the report")
 
 
 def refusal(load: Callable[[bytes], object], source: bytes) -> str:
@@ -233,7 +234,7 @@ class Repo:
         # supported release, a main that fixed it, audits green.
         self.plan(PLAN)
         self.pr(PR)
-        self.report(AFFECTED, 1)
+        self.report(AFFECTED.read_bytes(), 1)
         self.issues(0)
         (self.fake / "go-modules").write_text(GO_FIXED)
         self.track("go.mod", b"module example.invalid/stele\n")
@@ -469,7 +470,7 @@ def test_a_release_pr_that_is_not_clean_is_left_alone(repo: Repo) -> None:
 
 def test_a_clean_supported_release_needs_no_release(repo: Repo) -> None:
     """iiif-server on the day v0.2.3 answered for v0.2.2."""
-    repo.report(CLEAN, 0)
+    repo.report(CLEAN.read_bytes(), 0)
     # The clean report is iiif-server's; ask as that repository.
     repo.environ["GITHUB_REPOSITORY"] = "monumental-archive/iiif-server"
     repo.declines(
@@ -536,13 +537,13 @@ def test_a_withheld_window_is_said_in_the_engines_words(repo: Repo) -> None:
 
 def test_a_scan_that_cannot_judge_releases_nothing(repo: Repo) -> None:
     """CANNOT_JUDGE is a no, not an error and not a yes."""
-    repo.report(AFFECTED, 4)
+    repo.report(AFFECTED.read_bytes(), 4)
     repo.declines("the published SBOMs could not be judged (stele: CANNOT_JUDGE)")
 
 
 def test_a_passing_scan_is_a_verdict(repo: Repo) -> None:
     """PASS is read as FAIL is: its facts decide."""
-    repo.report(AFFECTED, 0)
+    repo.report(AFFECTED.read_bytes(), 0)
     repo.run()
     assert repo.outputs()["merge"] == "true"
 

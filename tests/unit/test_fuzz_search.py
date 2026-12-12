@@ -53,7 +53,6 @@ from belt import (
     fuzz_search,
     fuzz_search_go,
     fuzz_search_rust,
-    gate_cache_key,
     launcher,
     tracked,
 )
@@ -2078,10 +2077,7 @@ def test_a_rust_measurement_asks_each_tool_once(measure: Measure) -> None:
     """
     measure.rust()
     assert measure.rust_figure() == ("10", "")
-    build = (
-        f"{measure.tree}/fuzz/target/coverage-"
-        f"{gate_cache_key.directory_digest(support.rustc_verbose())}"
-    )
+    build = f"{measure.tree}/fuzz/target/coverage-{support.stand_in_digest()}"
     corpus = measure.tree / "fuzz/corpus/parse_marker"
     assert [
         (

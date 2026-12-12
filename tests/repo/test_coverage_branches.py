@@ -26,7 +26,6 @@ from typing import Protocol, TypedDict, Unpack
 import pytest
 
 from belt import coverage_floor as cf
-from belt import gate_cache_key
 from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support.coverage_branches import BRANCH, MAIN, SKIP, TASK
@@ -35,11 +34,6 @@ CANON = repo_support.CANON
 BELT = CANON / "mise"
 
 NIGHTLY = "nightly-2026-07-20"
-
-# The directory digests of the stand-in `rustc` (#1877): the stable
-# leg's, with no RUSTUP_TOOLCHAIN, and the declared nightly's.
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
-NIGHTLY_DIR = gate_cache_key.directory_digest(support.rustc_verbose(NIGHTLY))
 
 BRANCH_RUN = f"{NIGHTLY} llvm-cov --workspace --locked --branch --json --summary-only"
 
@@ -169,7 +163,7 @@ def run_task(
         # What the test task's measured `cargo test` left (#1653): this
         # run's marker and one profile.
         (tmp / "run" / "rust").mkdir(parents=True)
-        profiles = tree / "target" / f"llvm-cov-target-{STABLE}"
+        profiles = tree / "target" / f"llvm-cov-target-{support.stand_in_digest()}"
         profiles.mkdir(parents=True)
         (profiles / "tree-1-1.profraw").write_text("")
     if facts["plant_old"]:
@@ -453,8 +447,10 @@ def test_the_nightly_leg_measures_into_the_nightlys_directory(planted: Planted) 
     assert calls == BRANCH_ONLY
     target = tree.resolve() / "target"
     (nightly,) = targets(tree)
-    assert str(target / f"llvm-cov-target-{NIGHTLY_DIR}") == nightly
-    assert str(target / f"llvm-cov-target-{STABLE}") != nightly
+    assert (
+        str(target / f"llvm-cov-target-{support.stand_in_digest(NIGHTLY)}") == nightly
+    )
+    assert str(target / f"llvm-cov-target-{support.stand_in_digest()}") != nightly
 
 
 def test_a_pre_filled_directory_is_never_measured_into(planted: Planted) -> None:
@@ -463,7 +459,7 @@ def test_a_pre_filled_directory_is_never_measured_into(planted: Planted) -> None
     On main the nightly leg measured into `target/llvm-cov-target`,
     the directory planted full here.
     """
-    other = gate_cache_key.directory_digest(support.rustc_verbose("1.97.1"))
+    other = support.stand_in_digest("1.97.1")
     done, tree, _ = planted(
         "audit:coverage-branches",
         plant_old=other,

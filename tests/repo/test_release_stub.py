@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,7 +26,6 @@ from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.support import shared as support
 
@@ -36,10 +36,12 @@ CANON = "monumental-archive/.github"
 SHA = "8dbf48380cd738d173b6f2aa99565b2bcb5a08ee"
 TEMPLATES = repo_support.CANON / "workflow-templates"
 FLOWS = repo_support.CANON / ".github" / "workflows"
-STUB_RELEASE = (TEMPLATES / "release.yml").read_text()
-STUB_PUBLISH = (TEMPLATES / "publish.yml").read_text()
-CANON_RELEASE = (FLOWS / "release.yml").read_text()
-CANON_PUBLISH = (FLOWS / "publish.yml").read_text()
+# The workflow templates and the canon's orchestrators: a row plants a
+# copy, read when it is planted.
+STUB_RELEASE = TEMPLATES / "release.yml"
+STUB_PUBLISH = TEMPLATES / "publish.yml"
+CANON_RELEASE = FLOWS / "release.yml"
+CANON_PUBLISH = FLOWS / "publish.yml"
 OK = ["lint:release-stub: ok"]
 STUBS_REMEDY = (
     f"  copy scaffold/ from {CANON}; the publish.yml filename is load-bearing"
@@ -98,11 +100,14 @@ class Tree:
     capfd: pytest.CaptureFixture[str]
     monkeypatch: pytest.MonkeyPatch
 
-    def plant(self, name: str, text: str) -> None:
-        """Write one file, untracked until `judged` or `task` tracks the tree."""
+    def plant(self, name: str, text: str | Path) -> None:
+        """Write one file, untracked until `judged` or `task` tracks the tree.
+
+        The text is given, or a file to copy.
+        """
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text.read_text() if isinstance(text, Path) else text)
 
     def versioned(self) -> None:
         """Plant the archetype as a repository copies it: both stubs, a changelog."""
@@ -220,7 +225,9 @@ def test_a_versioned_repo_is_green_through_the_task(tree: Tree) -> None:
         ),
     ],
 )
-def test_intact_stubs_pass(tree: Tree, release: str, publish: str) -> None:
+def test_intact_stubs_pass(
+    tree: Tree, release: str | Path, publish: str | Path
+) -> None:
     """Each shape the lint accepts is clean."""
     tree.plant(RELEASE, release)
     tree.plant(PUBLISH, publish)

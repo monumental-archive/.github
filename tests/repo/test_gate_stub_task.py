@@ -42,8 +42,9 @@ if TYPE_CHECKING:
 CANON = repo_support.CANON
 BELT = CANON / "mise"
 
-STUB = (CANON / "workflow-templates" / "ci.yml").read_text()
-GATE = (CANON / ".github" / "workflows" / "gate.yml").read_text()
+# The template every repository copies, and the canon's own gate.
+STUB = CANON / "workflow-templates" / "ci.yml"
+GATE = CANON / ".github" / "workflows" / "gate.yml"
 
 WANT = (
     "${{ github.event.pull_request.number"
@@ -132,9 +133,10 @@ def planted(old: str, new: str) -> str:
             the row would plant nothing.
 
     """
-    if STUB.count(old) != 1:
+    stub = STUB.read_text()
+    if stub.count(old) != 1:
         raise ValueError(f"the stub no longer carries exactly one {old!r}")
-    return STUB.replace(old, new)
+    return stub.replace(old, new)
 
 
 # The shapes the lint must pass.
@@ -156,14 +158,14 @@ def test_the_canons_stub_passes(
     env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """The template every repository copies is clean."""
-    assert_ok(STUB, env=env, track=track, task_run=task_run)
+    assert_ok(STUB.read_text(), env=env, track=track, task_run=task_run)
 
 
 def test_the_canons_own_gate_passes(
     env: support.Env, track: support.Track, task_run: repo_support.TaskRunner
 ) -> None:
     """The canon's self-applied gate is clean."""
-    assert_ok(GATE, env=env, track=track, task_run=task_run)
+    assert_ok(GATE.read_text(), env=env, track=track, task_run=task_run)
 
 
 def test_the_canons_own_gate_groups_a_push_by_its_commit() -> None:
@@ -172,7 +174,7 @@ def test_the_canons_own_gate_groups_a_push_by_its_commit() -> None:
     Read on the file itself, not through the lint, so the row holds
     even if the lint's wanted line were weakened with it.
     """
-    assert GROUP in GATE
+    assert GROUP in GATE.read_text()
     assert "github.sha" in GROUP
 
 
@@ -239,7 +241,7 @@ def test_a_second_cancel_line_that_disagrees_is_red(
 ) -> None:
     """One right line does not excuse a wrong one."""
     assert_red(
-        STUB.replace(
+        STUB.read_text().replace(
             "    uses: monumental-archive",
             "    concurrency:\n"
             "      group: x\n"
@@ -270,4 +272,4 @@ def test_the_task_body_hands_the_helper_the_canon(
         )
         after = gate.read_text()
     assert done.returncode == 0, done.stderr
-    assert after == STUB
+    assert after == STUB.read_text()

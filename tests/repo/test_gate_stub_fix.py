@@ -108,7 +108,7 @@ def assert_rewritten(
         "fix:gate-stub: rewrote the concurrency lines in"
         " .github/workflows/gate.yml\nfix:gate-stub: ok\n"
     )
-    assert after == STUB
+    assert after == STUB.read_text()
     return after
 
 
@@ -161,14 +161,14 @@ def test_a_trailing_comment_is_kept(
     _out, err = capfd.readouterr()
     after = gate.read_text()
     assert status == 0, err
-    assert after == STUB.replace(GROUP, GROUP.rstrip("\n") + " # x\n")
+    assert after == STUB.read_text().replace(GROUP, GROUP.rstrip("\n") + " # x\n")
 
 
 def test_a_conforming_stub_is_left_byte_for_byte(
     capfd: pytest.CaptureFixture[str], caller: Callable[[str], Path]
 ) -> None:
     """The canon's stub and gate are no-ops."""
-    for workflow in (STUB, GATE):
+    for workflow in (STUB.read_text(), GATE.read_text()):
         gate = caller(workflow)
         status = gate_stub_fix.main([])
         out, err = capfd.readouterr()
@@ -231,7 +231,7 @@ def test_a_caller_after_one_that_is_not_is_fixed(
         "fix:gate-stub: rewrote the concurrency lines in"
         " .github/workflows/gate.yml\nfix:gate-stub: ok\n"
     )
-    assert gate.read_text() == STUB
+    assert gate.read_text() == STUB.read_text()
     assert other.read_text() == "on: push\n"
 
 
@@ -265,4 +265,4 @@ def test_a_caller_is_read_as_the_lint_reads_it(
     status = gate_stub_fix.main([])
     _out, err = capfd.readouterr()
     assert (status, err) == (0, "")
-    assert gate.read_text() == STUB.replace("uses: ", "uses:\f")
+    assert gate.read_text() == STUB.read_text().replace("uses: ", "uses:\f")

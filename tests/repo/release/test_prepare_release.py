@@ -80,10 +80,11 @@ CARGO = support.optional_tool("cargo")
 STELE = support.optional_tool("stele")
 
 # The real stub every new repository is told to copy (#742, shipped by
-# #847). Read from the tree rather than transcribed: a copy here would
-# drift from the file under test the first time the scaffold changed,
-# and drift silently, since both would still parse as no section.
-SCAFFOLD = (CANON / "scaffold" / "CHANGELOG.md").read_text()
+# #847). Read from the tree, when a row plants it, rather than
+# transcribed: a copy here would drift from the file under test the
+# first time the scaffold changed, and drift silently, since both would
+# still parse as no section.
+SCAFFOLD = CANON / "scaffold" / "CHANGELOG.md"
 
 # The hand-invented preamble that produced the second failure. The h2 is
 # prose, not a section heading — but it carries a version, and a version
@@ -151,12 +152,13 @@ class Tree:
         tmp_path: Path,
         step: Step,
         env: support.Env,
-        changelog: str | None = SCAFFOLD,
+        changelog: str | Path | None = SCAFFOLD,
         *,
         crate: bool = True,
     ) -> None:
         """Lay out the tree; a crate at 1.2.3, tagged, plus one feature.
 
+        The changelog is text, a file to copy, or None for none.
         Without a crate the tree is a first release: one feature commit,
         no tag and no cargo workspace.
         """
@@ -188,6 +190,8 @@ class Tree:
         self.runner_temp.mkdir()
         self.outputs = tmp_path / "outputs"
         self.outputs.write_text("")
+        if isinstance(changelog, Path):
+            changelog = changelog.read_text()
         if changelog is not None:
             self.write("CHANGELOG.md", changelog)
         self.git("init", "-q", ".")
@@ -331,7 +335,9 @@ class Tree:
 class MakeTree(Protocol):
     """The `make_tree` fixture: a maker of a row's one tree."""
 
-    def __call__(self, changelog: str | None = SCAFFOLD, *, crate: bool = True) -> Tree:
+    def __call__(
+        self, changelog: str | Path | None = SCAFFOLD, *, crate: bool = True
+    ) -> Tree:
         """Lay out the row's tree; see Tree."""
         ...
 
@@ -350,7 +356,7 @@ def make_tree(
 
     """
 
-    def make(changelog: str | None = SCAFFOLD, *, crate: bool = True) -> Tree:
+    def make(changelog: str | Path | None = SCAFFOLD, *, crate: bool = True) -> Tree:
         return Tree(tmp_path, Step(monkeypatch, capfd), env, changelog, crate=crate)
 
     return make

@@ -76,25 +76,30 @@ exit "${STUB_RC:-0}"
 """
 
 
-# The belt's mypy pin, read as the command reads it.
-PIN = python_types.pinned(BELT)
-
-
-def real_mypy() -> bool:
-    """Say whether this machine has the belt's pinned mypy.
+@pytest.fixture(scope="session")
+def pin() -> str:
+    """Read the belt's mypy pin, as the command reads it.
 
     Returns:
-        True when the mypy on PATH names the pin.
+        The pinned version.
 
     """
+    return python_types.pinned(BELT)
+
+
+@pytest.fixture(scope="session")
+def _real_mypy(pin: str) -> None:
+    """Skip the row where the belt's pinned mypy is not installed.
+
+    Looked up once per session: the mypy on PATH must name the pin.
+    """
     if support.optional_tool("mypy") is None:
-        return False
+        pytest.skip("the belt's pinned mypy is not installed here")
     done = subprocess.run(["mypy", "--version"], capture_output=True, text=True)
-    return done.stdout.split()[1:2] == [PIN]
+    if done.stdout.split()[1:2] != [pin]:
+        pytest.skip("the belt's pinned mypy is not installed here")
 
 
-# Each looked up once, at import, as the skip decorators they replace did.
-MYPY = real_mypy()
 # What a refused stand-in environment prints.
 REFUSED = "the pytest environment cannot be built from its lock:"
 
@@ -176,7 +181,7 @@ def plant(
         overrides["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
         overrides |= {
             "STUB_LOG": str(log),
-            "STUB_VERSION": PIN,
+            "STUB_VERSION": python_types.pinned(BELT),
             "RUN_END": RUN_END,
             **stub,
         }
@@ -286,23 +291,23 @@ def test_a_refused_pytest_environment_is_red(typed: Typed) -> None:
     assert done.runs == []
 
 
-def test_a_mypy_that_is_not_the_pin_is_red(typed: Typed) -> None:
+def test_a_mypy_that_is_not_the_pin_is_red(typed: Typed, pin: str) -> None:
     """A stale install is named with the pin, before it checks anything."""
     done = typed(CLEAN, stub={"STUB_VERSION": "0.0.1"})
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: mypy 0.0.1 is running but the belt pins '{PIN}'\n"
+        f"{LABEL}: mypy 0.0.1 is running but the belt pins '{pin}'\n"
         "  reinstall: mise install -f pipx:mypy\n"
     )
     assert done.runs == []
 
 
-def test_a_mypy_that_names_no_version_is_red(typed: Typed) -> None:
+def test_a_mypy_that_names_no_version_is_red(typed: Typed, pin: str) -> None:
     """`mypy --version` failing is a mypy that is not the pin."""
     done = typed(CLEAN, stub={"STUB_NO_VERSION": "1"})
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: mypy unknown is running but the belt pins '{PIN}'\n"
+        f"{LABEL}: mypy unknown is running but the belt pins '{pin}'\n"
         "  reinstall: mise install -f pipx:mypy\n"
     )
     assert done.runs == []
@@ -319,31 +324,34 @@ def test_a_mypy_that_names_no_version_is_red(typed: Typed) -> None:
     ],
 )
 def test_the_version_is_the_second_word_of_a_clean_answer(
-    typed: Typed, stub: dict[str, str], named: str
+    typed: Typed,
+    stub: dict[str, str],
+    named: str,
+    pin: str,
 ) -> None:
     """`mypy --version` names its version second, and only when it exits 0."""
     done = typed(CLEAN, stub=stub)
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: mypy {named} is running but the belt pins '{PIN}'\n"
+        f"{LABEL}: mypy {named} is running but the belt pins '{pin}'\n"
         "  reinstall: mise install -f pipx:mypy\n"
     )
 
 
-def test_a_version_of_two_words_is_the_pin(typed: Typed) -> None:
+def test_a_version_of_two_words_is_the_pin(typed: Typed, pin: str) -> None:
     """`mypy <pin>` with nothing after it is the pin."""
-    done = typed(CLEAN, stub={"STUB_VERSION_LINE": f"mypy {PIN}"})
+    done = typed(CLEAN, stub={"STUB_VERSION_LINE": f"mypy {pin}"})
     assert (done.returncode, done.stderr) == (0, "")
 
 
-def test_the_belt_config_is_the_one_passed(typed: Typed) -> None:
+def test_the_belt_config_is_the_one_passed(typed: Typed, pin: str) -> None:
     """The stub gets --config-file <belt>/mypy.ini and every tracked file."""
     done = typed({**CLEAN, "mypy.ini": "[mypy]\nignore_errors = True\n"}, stub={})
     assert done.returncode == 0, done.stderr
     [args] = done.runs
     assert args[:2] == ["--config-file", "<belt>/mypy.ini"]
     assert args[4:] == ["a.py"]
-    assert f"{LABEL}: 1 file(s) clean under mypy {PIN}\n" == done.stdout
+    assert f"{LABEL}: 1 file(s) clean under mypy {pin}\n" == done.stdout
 
 
 def test_the_variable_is_not_read(
@@ -392,7 +400,7 @@ def test_mypy_s_output_is_out_before_the_findings(
 
 
 # The two populations (#2229): each its own mypy, on its own interpreter.
-def test_each_population_is_its_own_run(typed: Typed) -> None:
+def test_each_population_is_its_own_run(typed: Typed, pin: str) -> None:
     """A command on `python3`, then a test on the venv's interpreter."""
     files = {**CLEAN, "test_a.py": "X: int = 1\n"}
     done = typed(files, stub={})
@@ -402,7 +410,7 @@ def test_each_population_is_its_own_run(typed: Typed) -> None:
     assert test[2] == "--python-executable"
     assert test[3] != "python3"
     assert test[4:] == ["test_a.py"]
-    assert f"{LABEL}: 2 file(s) clean under mypy {PIN}\n" in done.stdout
+    assert f"{LABEL}: 2 file(s) clean under mypy {pin}\n" in done.stdout
 
 
 @pytest.mark.parametrize("name", ["a.py", "test_a.py"], ids=["python3", "venv"])
@@ -496,14 +504,7 @@ def test_a_coded_ignore_is_red(typed: Typed) -> None:
 
 
 # What the delivered config makes the pinned mypy refuse.
-@pytest.fixture
-def _set_up_test_the_config() -> None:
-    """Skip the row where the belt's pinned mypy is not installed."""
-    if not MYPY:
-        pytest.skip("the belt's pinned mypy is not installed here")
-
-
-@pytest.mark.usefixtures("_set_up_test_the_config")
+@pytest.mark.usefixtures("_real_mypy")
 def test_the_delivered_config_missing_is_mypys_refusal(typed: Typed) -> None:
     """No mypy.ini in the belt: mypy names the file and exits 2, red."""
     done = typed(CLEAN, missing=("mypy.ini",))
@@ -512,7 +513,7 @@ def test_the_delivered_config_missing_is_mypys_refusal(typed: Typed) -> None:
     assert f"{LABEL}: mypy exited 2; findings above" in done.stderr
 
 
-@pytest.mark.usefixtures("_set_up_test_the_config")
+@pytest.mark.usefixtures("_real_mypy")
 def test_the_config_a_finding_is_red(typed: Typed) -> None:
     """An unvalidated json value is refused where it is read."""
     text = "import json\n\n\ndef f(s: str) -> int:\n    return len(json.loads(s))\n"
@@ -521,7 +522,7 @@ def test_the_config_a_finding_is_red(typed: Typed) -> None:
     assert 'a.py:5: error: Expression has type "Any"  [misc]' in done.stdout
 
 
-@pytest.mark.usefixtures("_set_up_test_the_config")
+@pytest.mark.usefixtures("_real_mypy")
 def test_an_untyped_fixture_builder_is_red(typed: Typed) -> None:
     """A test's data builder with no signature reds the gate (#1604).
 
@@ -537,7 +538,7 @@ def test_an_untyped_fixture_builder_is_red(typed: Typed) -> None:
     assert f"{LABEL}: mypy exited 1" in done.stderr
 
 
-@pytest.mark.usefixtures("_set_up_test_the_config")
+@pytest.mark.usefixtures("_real_mypy")
 def test_an_unused_suppression_is_red(typed: Typed) -> None:
     """A coded ignore that suppresses nothing is mypy's unused-ignore."""
     done = typed({"a.py": "X: int = 1  # type: ignore[misc]\n"})
@@ -547,7 +548,7 @@ def test_an_unused_suppression_is_red(typed: Typed) -> None:
     )
 
 
-@pytest.mark.usefixtures("_set_up_test_the_config")
+@pytest.mark.usefixtures("_real_mypy")
 def test_a_used_coded_suppression_is_red(typed: Typed) -> None:
     """No escape is left: mypy is satisfied, and the seam guard reds it."""
     done = typed({"a.py": 'X: int = "s"  # type: ignore[assignment]\n'})
@@ -556,7 +557,7 @@ def test_a_used_coded_suppression_is_red(typed: Typed) -> None:
     assert f"  a.py:1: {IGNORED}\n" in done.stderr
 
 
-@pytest.mark.usefixtures("_set_up_test_the_config")
+@pytest.mark.usefixtures("_real_mypy")
 def test_a_neighbour_and_a_sibling_root_are_imported_typed(typed: Typed) -> None:
     """Both imports are read from the derived roots (#1634).
 
@@ -586,7 +587,7 @@ def test_a_neighbour_and_a_sibling_root_are_imported_typed(typed: Typed) -> None
     assert f'lib/test_x.py:11: {wrong} "int", variable has type "str")' in done.stdout
 
 
-@pytest.mark.usefixtures("_set_up_test_the_config")
+@pytest.mark.usefixtures("_real_mypy")
 def test_a_repository_config_does_not_outrank_the_belt(typed: Typed) -> None:
     """mypy.ini and pyproject.toml saying ignore_errors change nothing."""
     files = {
@@ -619,13 +620,6 @@ class Holds:
 # A test file as pytest and Hypothesis document it, in the test
 # package, under the delivered config and its `[mypy-tests.*]` (#2706).
 TESTS = {"tests/__init__.py": '"""The tests."""\n'}
-
-
-@pytest.fixture
-def _real_mypy() -> None:
-    """Skip the row where the pinned mypy is absent."""
-    if not MYPY:
-        pytest.skip("the belt's pinned mypy is not installed here")
 
 
 @pytest.mark.usefixtures("_real_mypy")

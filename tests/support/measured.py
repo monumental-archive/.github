@@ -18,7 +18,7 @@ from belt import (
     measured,
     pytest_env,
 )
-from tests.support.coverage_tasks import stable_digest
+from tests.support.shared import stand_in_digest
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -173,7 +173,7 @@ class Rust:
         rustc(stubs)
         self.stubs = stubs
         self.log = row.tmp / "cargo.log"
-        self.target = self.tree / "target" / f"llvm-cov-target-{stable_digest()}"
+        self.target = self.tree / "target" / f"llvm-cov-target-{stand_in_digest()}"
         row.monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
         row.monkeypatch.setenv("STUB_LOG", str(self.log))
         row.monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")
