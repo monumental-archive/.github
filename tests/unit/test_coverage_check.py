@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASK = "coverage:check"
-GO_FLOOR = coverage_floor.render({"go": coverage_floor.fresh(Decimal("92.0"))}, "v1")
 UPLOAD = f"{TASK}: upload /reports/coverage.txt"
 
 
@@ -34,6 +33,17 @@ def row(
 
     """
     return Row(tmp_path, monkeypatch, capfd)
+
+
+@pytest.fixture
+def go_floor() -> str:
+    """Derive a floor for the go leg alone, measured 92.0.
+
+    Returns:
+        The file's text.
+
+    """
+    return coverage_floor.render({"go": coverage_floor.fresh(Decimal("92.0"))}, "v1")
 
 
 class Uploads:
@@ -101,9 +111,9 @@ def test_a_floor_off_its_record_is_refused_unmeasured(row: Row) -> None:
     assert err.startswith(f"{TASK}: .coverage-floor states no band."), err
 
 
-def test_each_leg_is_held_and_the_upload_printed_last(row: Row) -> None:
+def test_each_leg_is_held_and_the_upload_printed_last(row: Row, go_floor: str) -> None:
     """Each leg's line is the floor's to say; the leg lines are not printed."""
-    assert checked(row, GO_FLOOR, "go 95.0", UPLOAD) == (
+    assert checked(row, go_floor, "go 95.0", UPLOAD) == (
         0,
         f"{TASK}: go leg holds its floor 90 (95.0%)\n{UPLOAD}\n",
         "",
@@ -111,9 +121,9 @@ def test_each_leg_is_held_and_the_upload_printed_last(row: Row) -> None:
     )
 
 
-def test_below_the_floor_is_red_and_uploads_nothing(row: Row) -> None:
+def test_below_the_floor_is_red_and_uploads_nothing(row: Row, go_floor: str) -> None:
     """A leg under its floor is red by name, and no upload line is printed."""
-    assert checked(row, GO_FLOOR, "go 89.9", UPLOAD) == (
+    assert checked(row, go_floor, "go 89.9", UPLOAD) == (
         1,
         "",
         f"{TASK}: go: 89.9% is below its derived floor 90%\n",

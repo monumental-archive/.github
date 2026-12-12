@@ -65,8 +65,10 @@ def recorded(name: str) -> list[dict[str, object]]:
 
     """
     data = (Path(__file__).resolve().parents[1] / "testdata" / name).read_bytes()
-    found = decoded.as_array(decoded.load_json(data), name)
-    return [decoded.as_object(f, f"{name}[{i}]") for i, f in enumerate(found)]
+    found = json.loads(data)
+    assert isinstance(found, list)
+    assert all(isinstance(f, dict) for f in found)
+    return found
 
 
 def locations(finding: dict[str, object]) -> list[dict[str, object]]:

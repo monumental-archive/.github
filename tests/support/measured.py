@@ -156,9 +156,6 @@ case "$1 ${2:-}" in
   *) ;;
 esac
 """
-# The directory digest of the stand-in `rustc` the rows run beside
-# (#1877), under the `stable` toolchain they set.
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
 
 class Rust:
@@ -175,7 +172,10 @@ class Rust:
         rustc(stubs)
         self.stubs = stubs
         self.log = row.tmp / "cargo.log"
-        self.target = self.tree / "target" / f"llvm-cov-target-{STABLE}"
+        # The directory digest of the stand-in `rustc`, under the
+        # `stable` toolchain the rows set (#1877).
+        stable = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
+        self.target = self.tree / "target" / f"llvm-cov-target-{stable}"
         row.monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
         row.monkeypatch.setenv("STUB_LOG", str(self.log))
         row.monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")

@@ -16,16 +16,11 @@ import json
 from pathlib import Path
 
 from belt import bestpractices_owner as owner
-from belt import decoded
 
 TESTDATA = Path(__file__).resolve().parents[1] / "testdata"
-DB = decoded.as_object(
-    decoded.load_json((TESTDATA / "bestpractices-13998.json").read_bytes()),
-    "project 13998's entry",
-)
-CANON = decoded.as_object(
-    decoded.load_json((TESTDATA / "bestpractices-14058.json").read_bytes()),
-    "project 14058's entry",
+DB: dict[str, object] = json.loads((TESTDATA / "bestpractices-13998.json").read_bytes())
+CANON: dict[str, object] = json.loads(
+    (TESTDATA / "bestpractices-14058.json").read_bytes()
 )
 
 DB_WEARER = "https://github.com/monumental-archive/monumental-archive-db"

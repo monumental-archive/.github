@@ -40,15 +40,22 @@ head -c 200000 /dev/zero | tr '\\0' '\\n'
 """
 
 
-# The directory digest of the stand-in `rustc` the Rust rows run beside
-# (#1877), under the `stable` toolchain they set.
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
+def profiles_dir(tree: Path) -> Path:
+    """Name the directory a measured cargo test leaves its profiles in.
+
+    Returns:
+        The tree's target directory for the stand-in `rustc` the Rust
+        rows run beside, under the `stable` toolchain they set (#1877).
+
+    """
+    stable = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
+    return tree / "target" / f"llvm-cov-target-{stable}"
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:
     """Leave what a measured cargo test leaves: the run's marker, one profile."""
     (run / "rust").mkdir(parents=True)
-    profiles = tree / "target" / f"llvm-cov-target-{STABLE}"
+    profiles = profiles_dir(tree)
     profiles.mkdir(parents=True)
     (profiles / "tree-1-1.profraw").write_text("")
 
@@ -231,8 +238,7 @@ def leg(
     if not marker:
         (run / "rust").rmdir()
     if not profile:
-        profiles = tree / "target" / f"llvm-cov-target-{STABLE}"
-        (profiles / "tree-1-1.profraw").unlink()
+        (profiles_dir(tree) / "tree-1-1.profraw").unlink()
     environ = env()
     environ |= {
         "ORG_BELT_DIR": str(BELT),

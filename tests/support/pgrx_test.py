@@ -29,15 +29,25 @@ if TYPE_CHECKING:
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 LABEL = "test:pgrx"
-# A floor the derived-state law accepts: the gate's rust leg and both
-# majors, each measured 82.0 minus the band, each its own (#2143).
-FLOOR = coverage_floor.render(
-    {
-        leg: coverage_floor.fresh(Decimal("82.0"))
-        for leg in ("rust", "pgrx-pg17", "pgrx-pg18")
-    },
-    "v1.0.0",
-)
+
+
+def floor_text() -> str:
+    """Render a floor the derived-state law accepts (#2143).
+
+    Returns:
+        The gate's rust leg and both majors, each measured 82.0 and
+        floored 80.0, the measurement minus the band, each its own.
+
+    """
+    return coverage_floor.render(
+        {
+            leg: coverage_floor.fresh(Decimal("82.0"))
+            for leg in ("rust", "pgrx-pg17", "pgrx-pg18")
+        },
+        "v1.0.0",
+    )
+
+
 CARGO_STUB = r"""#!/usr/bin/env bash
 printf 'cargo %s|cwd=%s|target=%s|profile=%s\n' "$*" "${PWD}" "${CARGO_TARGET_DIR:-}" \
   "${LLVM_PROFILE_FILE:-}" >> "${PLANT_LOG}"
@@ -94,10 +104,18 @@ MISE_STUB = """#!/usr/bin/env bash
 exit 1
 """
 MAJORS = [17, 18]
-# The directory digest of the stand-in `rustc` the rows run beside
-# (#1877), under the `stable` toolchain they set.
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 FLAGS = ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS")
+
+
+def stable() -> str:
+    """Name the stand-in `rustc` the rows run beside, as a directory does.
+
+    Returns:
+        Its directory digest (#1877), under the `stable` toolchain the
+        rows set.
+
+    """
+    return gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
 
 def marked(major: str, env: dict[str, str]) -> dict[str, str]:
@@ -267,7 +285,7 @@ class Planted:
 
     def floor(self) -> None:
         """Commit a derived floor of 80.0 to the planted tree."""
-        (self.tree / ".coverage-floor").write_text(FLOOR)
+        (self.tree / ".coverage-floor").write_text(floor_text())
 
     def icu(self) -> list[str]:
         """Read what the ICU stand-ins and the stub suite recorded.

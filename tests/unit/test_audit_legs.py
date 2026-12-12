@@ -79,9 +79,6 @@ def written(out: str) -> dict[str, str]:
     return dict(line.split("=", 1) for line in out.splitlines())
 
 
-# edtf's shape (run 44825163551): a Rust workspace with a pgrx crate,
-# its fuzz crate, locks, workflows and records, and no Python,
-# TypeScript or Go.
 def fuzz_manifest(*targets: str) -> str:
     """Write a fuzz crate's manifest with one `[[bin]]` per target.
 
@@ -105,28 +102,52 @@ func FuzzLoad(f *testing.F) {
 }
 """
 
-EDTF = {
-    "Cargo.toml": "[workspace]\n",
-    "Cargo.lock": "",
-    "crates/edtf/Cargo.toml": "[package]\n",
-    "crates/edtf-pg/Cargo.toml": "[package]\n",
-    "fuzz/Cargo.toml": fuzz_manifest("parse", "roundtrip"),
-    "fuzz/Cargo.lock": "",
-    "deny.toml": "",
-    "mise.toml": "",
-    "mise.lock": "",
-    ".github/workflows/ci.yml": "on: push\n",
-    "README.md": "# x\n",
-    ".bestpractices.json": "{}\n",
-    ".coverage-floor": floor_file("rust-branches"),
-}
-GO = {
-    "go.mod": "module x\n",
-    "cmd/x/main.go": "package main\n",
-    "internal/policy/x_test.go": GO_FUZZ_TEST,
-    ".github/workflows/ci.yml": "on: push\n",
-    ".coverage-floor": floor_file("go-branches"),
-}
+
+@pytest.fixture
+def edtf() -> dict[str, str]:
+    """Plant edtf's shape (run 44825163551).
+
+    A Rust workspace with a pgrx crate, its fuzz crate, locks, workflows
+    and records, and no Python, TypeScript or Go.
+
+    Returns:
+        Its files, each path to its text.
+
+    """
+    return {
+        "Cargo.toml": "[workspace]\n",
+        "Cargo.lock": "",
+        "crates/edtf/Cargo.toml": "[package]\n",
+        "crates/edtf-pg/Cargo.toml": "[package]\n",
+        "fuzz/Cargo.toml": fuzz_manifest("parse", "roundtrip"),
+        "fuzz/Cargo.lock": "",
+        "deny.toml": "",
+        "mise.toml": "",
+        "mise.lock": "",
+        ".github/workflows/ci.yml": "on: push\n",
+        "README.md": "# x\n",
+        ".bestpractices.json": "{}\n",
+        ".coverage-floor": floor_file("rust-branches"),
+    }
+
+
+@pytest.fixture
+def go() -> dict[str, str]:
+    """Plant a Go tree with one fuzz target.
+
+    Returns:
+        Its files, each path to its text.
+
+    """
+    return {
+        "go.mod": "module x\n",
+        "cmd/x/main.go": "package main\n",
+        "internal/policy/x_test.go": GO_FUZZ_TEST,
+        ".github/workflows/ci.yml": "on: push\n",
+        ".coverage-floor": floor_file("go-branches"),
+    }
+
+
 # The twelve jobs edtf ran for a language it does not have: eight
 # property shards are one job id here.
 NOT_EDTF = (
@@ -154,10 +175,10 @@ def test_an_empty_tree_runs_the_unconditional_jobs_only(
 
 
 def test_a_rust_only_tree_shaped_like_edtf(
-    env: support.Env, capfd: pytest.CaptureFixture[str]
+    edtf: dict[str, str], env: support.Env, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The jobs edtf ran for languages it lacks come out false."""
-    root = git_tree(EDTF, env=env)
+    root = git_tree(edtf, env=env)
     got: dict[str, bool] = {}
     for workflow in audit_legs.load_table():
         assert audit_legs.main(["--root", str(root), workflow]) == 0
@@ -190,10 +211,15 @@ def test_a_rust_only_tree_shaped_like_edtf(
     ],
 )
 def test_a_go_tree(
-    *, job: str, want: bool, env: support.Env, capfd: pytest.CaptureFixture[str]
+    *,
+    job: str,
+    want: bool,
+    go: dict[str, str],
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """go.mod brings the Go jobs and fuzz, and nothing Rust."""
-    root = git_tree(GO, env=env)
+    root = git_tree(go, env=env)
     got: dict[str, bool] = {}
     for workflow in audit_legs.load_table():
         assert audit_legs.main(["--root", str(root), workflow]) == 0
@@ -201,19 +227,19 @@ def test_a_go_tree(
     assert want == got[job]
 
 
-def test_a_floor_leg_must_be_recorded(env: support.Env) -> None:
+def test_a_floor_leg_must_be_recorded(go: dict[str, str], env: support.Env) -> None:
     """A floor job applies only where .coverage-floor records its leg."""
     for files, want in (
         (
-            {**GO, ".coverage-floor": floor_file()},
+            {**go, ".coverage-floor": floor_file()},
             "skipped: no go-branches line in .coverage-floor",
         ),
         (
-            {k: v for k, v in GO.items() if k != ".coverage-floor"},
+            {k: v for k, v in go.items() if k != ".coverage-floor"},
             "skipped: no .coverage-floor is tracked",
         ),
-        ({**GO, ".coverage-floor": "not a floor\n"}, "applies: go.mod is tracked"),
-        (GO, "applies: go.mod is tracked"),
+        ({**go, ".coverage-floor": "not a floor\n"}, "applies: go.mod is tracked"),
+        (go, "applies: go.mod is tracked"),
     ):
         root = git_tree(files, env=env)
         rows = audit_legs.load_table()["repo-deep-tests"]
@@ -221,18 +247,20 @@ def test_a_floor_leg_must_be_recorded(env: support.Env) -> None:
         assert want == reasons["coverage-go-branches"]
 
 
-def test_a_floor_not_utf8_applies_the_job(env: support.Env) -> None:
+def test_a_floor_not_utf8_applies_the_job(go: dict[str, str], env: support.Env) -> None:
     """A floor that is not UTF-8 will not parse: the job applies, its task names it."""
-    root = git_tree(GO, env=env)
+    root = git_tree(go, env=env)
     (root / ".coverage-floor").write_bytes(b"go-branches \xff\n")
     rows = audit_legs.load_table()["repo-deep-tests"]
     reasons = audit_legs.applies(rows, root, git_tracked(root=root))
     assert reasons["coverage-go-branches"] == "applies: go.mod is tracked"
 
 
-def test_a_go_test_not_utf8_is_refused_by_name(env: support.Env) -> None:
+def test_a_go_test_not_utf8_is_refused_by_name(
+    go: dict[str, str], env: support.Env
+) -> None:
     """A `_test.go` that is not UTF-8 is refused naming the file, as the manifest is."""
-    root = git_tree(GO, env=env)
+    root = git_tree(go, env=env)
     (root / "internal" / "policy" / "x_test.go").write_bytes(b"package policy\n\xff\n")
     with pytest.raises(findings.RefusedError) as refused:
         audit_legs.fuzz_targets(root, git_tracked(root=root))
@@ -379,12 +407,12 @@ def test_two_bins_and_one_go_target_emit_three_entries(
 
 
 def test_a_tree_with_neither_emits_an_empty_list(
-    env: support.Env, capfd: pytest.CaptureFixture[str]
+    go: dict[str, str], env: support.Env, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No fuzz crate and no Go fuzz target: `[]`, and fuzz is off."""
     trees: list[dict[str, str]] = [
         {},
-        {**GO, "internal/policy/x_test.go": "package policy\n"},
+        {**go, "internal/policy/x_test.go": "package policy\n"},
     ]
     for files in trees:
         status = audit_legs.main([

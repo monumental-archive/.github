@@ -174,16 +174,24 @@ RECORDED_BARE_FLOOR = (
 
 
 # #2143's Done when: every leg is held to a floor of its own.
-TWO = record(
-    planted("python", "90", "95.0"), planted("python-branches", "80.0", "82.0")
-)
+@pytest.fixture
+def two() -> str:
+    """Record two legs, each at a floor of its own.
+
+    Returns:
+        The file: python at 90, python-branches at 80.0.
+
+    """
+    return record(
+        planted("python", "90", "95.0"), planted("python-branches", "80.0", "82.0")
+    )
 
 
 def test_a_leg_below_its_own_floor_above_the_others_is_red(
-    capfd: pytest.CaptureFixture[str],
+    two: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Python at 85.0: above python-branches' 80.0, below its own 90."""
-    with Tree(TWO) as tree:
+    with Tree(two) as tree:
         status = launcher.ended(
             lambda: cf.hold(
                 tree.path, TASK, "python 85.0\npython-branches 83.0\n", GATE
@@ -197,9 +205,11 @@ def test_a_leg_below_its_own_floor_above_the_others_is_red(
     ) == got
 
 
-def test_both_at_or_above_their_floors_hold(capfd: pytest.CaptureFixture[str]) -> None:
+def test_both_at_or_above_their_floors_hold(
+    two: str, capfd: pytest.CaptureFixture[str]
+) -> None:
     """Each leg at its own floor or above is held, and named."""
-    with Tree(TWO) as tree:
+    with Tree(two) as tree:
         status = launcher.ended(
             lambda: cf.hold(tree.path, TASK, "python 90\npython-branches 81.0\n", GATE)
         )
@@ -719,8 +729,8 @@ ORDER: list[str] = ["rust", "rust-branches", "go-branches"]
 
 # What the machinery writes, read back through the parser.
 FLOORS: dict[str, cf.Held] = {
-    "python": cf.fresh(Decimal("85.44")),
-    "rust-branches": cf.fresh(Decimal("72.49")),
+    "python": held("83.4", "85.4"),
+    "rust-branches": held("70.4", "72.4"),
     "go": cf.Held(Decimal(88), None, "workspace split"),
 }
 
@@ -1332,12 +1342,6 @@ def test_legs_refuses_a_file_off_its_record(capfd: pytest.CaptureFixture[str]) -
 PGRX15 = frozenset({"pgrx:15"})
 
 
-# A record whose pgrx-pg14 leg was dropped with its major.
-DROPPED_LEG = record(
-    planted("rust", "90", "92.0"),
-    planted("pgrx-pg14", "90", "92.0"),
-    extra=("# dropped: pgrx-pg14 postgres 14 dropped",),
-)
 # The refusal of a planned-majors value, by value and why.
 PLANNED_REFUSAL = (
     TASK + ": the planned majors '{value}' are not a JSON array of"
@@ -1471,16 +1475,22 @@ def test_the_plan_holds_the_record_to_its_planned_jobs(
 
 
 @pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param(text, id=name)
-        for name, text in [("dropped", DROPPED_LEG), ("no floor", None)]
-    ],
+    "dropped", [pytest.param(True, id="dropped"), pytest.param(False, id="no floor")]
 )
 def test_the_plan_accepts_a_dropped_leg_and_no_floor(
-    text: str | None, capfd: pytest.CaptureFixture[str]
+    *, dropped: bool, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A dropped leg needs no owner; no floor needs none."""
+    # A record whose pgrx-pg14 leg was dropped with its major.
+    text = (
+        record(
+            planted("rust", "90", "92.0"),
+            planted("pgrx-pg14", "90", "92.0"),
+            extra=("# dropped: pgrx-pg14 postgres 14 dropped",),
+        )
+        if dropped
+        else None
+    )
     with Tree(text) as tree:
         status = launcher.ended(lambda: cf.planned(tree.path, '["15"]'))
         out, err = capfd.readouterr()

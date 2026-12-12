@@ -59,7 +59,7 @@ honestly blocked on.
 | cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own. Defaults, no retries |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
-| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
+| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires the file — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) tracks that language's mutation file above and a `.coverage-floor`, red by name otherwise; file names only, nothing opened; what each file holds stays its leg's business |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
@@ -3523,10 +3523,11 @@ is one package, `belt/`, run one way,
 (#2189), every command's arguments read by
 argparse. Its tests are one root, `tests/`, run in process by pytest
 under the belt's `mise/pytest.toml` (`-c`, maximum strictness, every
-warning an error). Belt logic is tested in process, and only there:
-mutmut does not follow children (#2177's probe: a helper reached only
-through a child left all 27 of its mutants `no tests`; called in
-process, 27 of 29 were killed and the 2 survivors were a real gap). A
+warning an error but one, pytest's own, named below). Belt logic is
+tested in process, and only there: mutmut does not follow children
+(#2177's probe: a helper reached only through a child left all 27 of
+its mutants `no tests`; called in process, 27 of 29 were killed and
+the 2 survivors were a real gap). A
 test starts a process to test what is not belt Python (git, stele, a
 shell body, a tool); when that process starts `belt <command>`, it runs
 the repository's tracked belt under `ORG_PYTHON`, unseen by coverage
@@ -3635,6 +3636,40 @@ its mise manager, so every bump arrives red); mise's uv dependency
 sidecars (Renovate's mise step writes none); `uv run --project …
 --locked` at each call site (mypy needs the interpreter as a path,
 so one helper returning it is the one way).
+
+**Amended 2026-12-12 (#2807): one named warning filter, pytest's
+own.** At the end of every session pytest removes older sessions'
+directories under `/tmp/pytest-of-<user>` (`cleanup_numbered_dir`,
+`_pytest/pathlib.py`), and a removal that fails warns
+`PytestWarning: (rm_rf) error removing …/garbage-<uuid>`. Under
+`filterwarnings = error` the warning is an exception: it leaves
+pytest's cleanup mid-listing, the abandoned `os.scandir` iterator is
+reported at shutdown, and the exception leaves `pytest.main` after the
+tests ran, so mutmut reports a killed mutant `suspicious`, which
+`audit:mutants` holds red. A mutation run starts tens of thousands of
+sessions, so there are always older directories to remove; any
+machine that keeps its temp directory between runs can meet it too.
+Measured without mutmut: one failing unit row run through
+`pytest.main` in forked children, four loops side by side under the
+delivered config, raised in 5, 4 and 6 of 160 runs; with
+`ignore:\(rm_rf\) error removing:pytest.PytestWarning` after `error`,
+0 of 320, and 0 of 320 again with the same filter given as `-W`. Why
+pytest's removal fails is pytest's code and is not measured: the
+warning is how pytest reports it. So `mise/pytest.toml` names it, by
+message and category, after `error`, pytest's documented pattern for
+a warning that is not about the repository's code
+(`tests/unit/test_pytest_config.py` holds both directions: the
+cleanup warning passes, another `PytestWarning` is red). No filter for
+the scandir warning: it does not occur once the first is ignored. The
+line goes in the pull request that bumps to a pytest whose cleanup no
+longer warns.
+
+Rejected (#2807): counting a suspicious mutant as killed (it would
+hide the next cause), running mutmut's sessions without warnings as
+errors (the mutation run would judge the suite under a config other
+than the gate's), a filter for the scandir warning (it would also hide
+an unclosed `os.scandir` in the package), and a temp root per worker
+(`PYTEST_DEBUG_TEMPROOT` per loop still raised, 3 of 160).
 
 **StrykerJS as `audit:mutants`' TypeScript leg** (#1358, under the
 testing standard of #1336; the shape is the other legs'). The measure

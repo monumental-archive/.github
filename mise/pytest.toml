@@ -21,7 +21,8 @@
 #                              strict_parametrization_ids (a duplicate
 #                              id, exit 2), and any mode a later pytest
 #                              adds to it
-#   filterwarnings = error     every warning fails its test
+#   filterwarnings = error     every warning fails its test, but one
+#                              (below)
 #   max_warnings = 0           a warning that reaches the summary is red
 #   empty_parameter_set_mark   an empty parameter set fails at
 #                              collection rather than skipping
@@ -34,6 +35,17 @@
 #   collect_imported_tests     a test imported into another module is
 #                              not collected a second time
 #
+# The one warning `error` does not raise is pytest's own, about its own
+# housekeeping (#2807): at a session's end pytest removes older
+# sessions' temp directories, and a removal that fails warns
+# `PytestWarning: (rm_rf) error removing …`. As an error it leaves
+# pytest's cleanup mid-listing and leaves `pytest.main` raising after
+# the tests ran, so a mutmut worker reports a killed mutant
+# `suspicious`. That is pytest's documented pattern: `error`, then an
+# `ignore` naming a warning not about the repository's code. The line
+# goes in the pull request that bumps to a pytest whose cleanup no
+# longer warns (docs/tooling-verdicts.md).
+#
 # No tests collected is pytest's own exit 5, red with no option. The
 # cache is off: it would be written into the working tree. No marker is
 # the belt's: what mutmut runs is a repository's unit suite, named by
@@ -41,7 +53,10 @@
 [pytest]
 minversion = "9.2.0"
 strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+  "error",
+  'ignore:\(rm_rf\) error removing:pytest.PytestWarning',
+]
 max_warnings = 0
 empty_parameter_set_mark = "fail_at_collect"
 collect_imported_tests = false

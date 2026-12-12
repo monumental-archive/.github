@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
 FLAGS_FILE = MISE / "tsc-flags.txt"
 TASK = "lint:tsconfig-dials"
-REQUIRED, UNREADABLE = tsconfig_dials.dials(FLAGS_FILE)
 
 
 # One resolved config, as tsc printed it, judged.
@@ -34,7 +33,17 @@ def judged(doc: object, flags_file: Path = FLAGS_FILE) -> int:
 
 
 # The command: every tracked project, resolved and judged (#2191).
-PASSED = f"tsconfig-dials: tsconfig.json: {len(REQUIRED)} dial(s) at the org's level\n"
+def passed() -> str:
+    """Word the line a project at the org's level passes with.
+
+    Returns:
+        The line for the root tsconfig.json, counting the delivered dials.
+
+    """
+    required, _unreadable = tsconfig_dials.dials(FLAGS_FILE)
+    return (
+        f"tsconfig-dials: tsconfig.json: {len(required)} dial(s) at the org's level\n"
+    )
 
 
 def command() -> int:

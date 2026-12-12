@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASK = "coverage:check"
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
 
 @pytest.fixture
@@ -192,7 +191,8 @@ def test_the_target_directory_comes_first_then_show_env(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Printed as exports, quoted, in the order the mechanism needs."""
-    target = f"/t/target/llvm-cov-target-{STABLE}"
+    stable = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
+    target = f"/t/target/llvm-cov-target-{stable}"
     assert launcher.ended(lambda: coverage_run.main(["rust-env", TASK])) == 0
     assert capsys.readouterr().out == (
         f"export CARGO_TARGET_DIR={target}\n"

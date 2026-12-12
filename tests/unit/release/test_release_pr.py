@@ -279,7 +279,28 @@ def close(number: str) -> Call:
     )
 
 
-BODY = release_pr.body("1.0.0", PLANNED)
+# The Release PR's body for 1.0.0 planned from PLANNED, as body() words it.
+BODY = f"""\
+Merging this PR is the commitment point: it tags `v1.0.0` and cuts a
+draft GitHub release, which triggers this repository's publish workflow to
+build, prove, sign and attach the release artifacts.
+
+Nothing is published until this is merged, and nothing outside this path
+publishes at all.
+
+- Version bumped to `1.0.0` across the workspace and its internal
+  dependency constraints
+- `CHANGELOG.md` regenerated from the conventional commits since the last
+  tag
+
+Review the changelog as release notes: this text is what the GitHub release
+will carry.
+
+The line below is the default-branch commit this release was planned
+from. The squash carries it into the release commit, and the gate refuses
+to land that commit anywhere else (lint:release-planned).
+
+Planned-At: {PLANNED}"""
 HEAD: Call = (
     "api",
     "graphql",

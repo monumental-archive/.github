@@ -173,7 +173,9 @@ def report_of(source: bytes) -> dict[str, object]:
         The report's object.
 
     """
-    return decoded.as_object(decoded.load_json(source), "the report")
+    report = json.loads(source)
+    assert isinstance(report, dict)
+    return report
 
 
 def refusal(load: Callable[[bytes], object], source: bytes) -> str:

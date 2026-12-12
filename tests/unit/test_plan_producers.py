@@ -69,7 +69,12 @@ POLICY_DOC = {
     },
 }
 
-POLICY_UNDER_TEST = pp.read_policy(POLICY_DOC)
+# POLICY_DOC as the check reads it: every declared class, and only the
+# planned obligations.
+POLICY_UNDER_TEST = pp.Policy(
+    frozenset({"rust-crate", "pgrx-extension", "source-archive"}),
+    frozenset({("rust-crate", "sbom-cargo-"), ("pgrx-extension", "sbom-pgrx-")}),
+)
 
 CRATE_LEG = """\
 name: build-rust-crate
@@ -502,16 +507,7 @@ def test_a_policy_with_no_classes_declares_none(doc: object) -> None:
 
 def test_the_fixture_decodes() -> None:
     """Classes are every declared class; obligations only the planned."""
-    assert (
-        pp.Policy(
-            frozenset({"rust-crate", "pgrx-extension", "source-archive"}),
-            frozenset({
-                ("rust-crate", "sbom-cargo-"),
-                ("pgrx-extension", "sbom-pgrx-"),
-            }),
-        )
-        == POLICY_UNDER_TEST
-    )
+    assert pp.read_policy(POLICY_DOC) == POLICY_UNDER_TEST
 
 
 def test_main_refuses_a_wrongly_shaped_policy(planted: Tree) -> None:

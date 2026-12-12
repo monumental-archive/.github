@@ -59,6 +59,13 @@ def run(pytester: pytest.Pytester, config: Path = CONFIG) -> pytest.RunResult:
             id="a warning",
         ),
         pytest.param(
+            "import warnings\n\nimport pytest\n\ndef test_a():\n"
+            "    warnings.warn(pytest.PytestWarning('w'))\n",
+            FAILED,
+            "*PytestWarning: w*",
+            id="a warning of pytest's own",
+        ),
+        pytest.param(
             "import pytest\n\n@pytest.mark.parametrize('x', [])\ndef test_a(x):\n"
             "    pass\n",
             INTERRUPTED,
@@ -128,4 +135,17 @@ def test_a_config_the_run_cannot_honour_is_refused(
 def test_the_delivered_config_passes_a_clean_tree(pytester: pytest.Pytester) -> None:
     """The control: one plain passing test is green under every option."""
     pytester.makepyfile(test_row="def test_a():\n    assert True\n")
+    run(pytester).assert_outcomes(passed=1)
+
+
+def test_pytests_temp_cleanup_warning_is_not_an_error(
+    pytester: pytest.Pytester,
+) -> None:
+    """The one named filter (#2807): pytest's own `rm_rf` warning passes."""
+    pytester.makepyfile(
+        test_row=(
+            "import warnings\n\nimport pytest\n\ndef test_a():\n"
+            "    warnings.warn(pytest.PytestWarning('(rm_rf) error removing /x'))\n"
+        )
+    )
     run(pytester).assert_outcomes(passed=1)
