@@ -48,8 +48,27 @@ NURSERY_FILE = MISE / "biome-nursery-domains.tsv"
 ORG_FILE = MISE / "biome-org.json"
 TSC_FLAGS_FILE = MISE / "tsc-flags.txt"
 
-DELIVERED = biome_config.read_domains(DOMAINS_FILE)
-NURSERY = biome_config.read_nursery(NURSERY_FILE)
+
+@pytest.fixture
+def domains() -> biome_config.Domains:
+    """Read the delivered domain table.
+
+    Returns:
+        Its identity and org domains.
+
+    """
+    return biome_config.read_domains(DOMAINS_FILE)
+
+
+@pytest.fixture
+def nursery() -> dict[str, str]:
+    """Read the delivered nursery table.
+
+    Returns:
+        Each nursery rule to its domain.
+
+    """
+    return biome_config.read_nursery(NURSERY_FILE)
 
 
 @pytest.fixture
@@ -71,6 +90,8 @@ def belt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 CLAIMS: tuple[set[str], ...] = (set(), {"react"})
+# The domains the org fixes, never a repository's to claim.
+ORG_DOMAINS = ["biomePlugin", "project", "test", "types"]
 
 
 def org_config() -> dict[str, object]:
@@ -117,53 +138,50 @@ def declaration(body: object) -> str:
 
 
 # The delivered table parses into the split the belt relies on.
-def test_identity_and_org_are_both_populated() -> None:
+def test_identity_and_org_are_both_populated(domains: biome_config.Domains) -> None:
     """Neither half may be empty, or the mechanism is vacuous."""
-    assert DELIVERED.identity
-    assert DELIVERED.org
+    assert domains.identity
+    assert domains.org
 
 
-def test_org_domains_are_the_four_the_org_fixes() -> None:
+def test_org_domains_are_the_four_the_org_fixes(domains: biome_config.Domains) -> None:
     """biomePlugin, project, test and types are org strictness, never identity."""
-    assert sorted(DELIVERED.org) == ["biomePlugin", "project", "test", "types"]
+    assert sorted(domains.org) == ORG_DOMAINS
 
 
-@pytest.mark.parametrize(
-    "triggers",
-    [
-        pytest.param(triggers, id=domain)
-        for domain, triggers in DELIVERED.identity.items()
-    ],
-)
-def test_every_identity_domain_names_at_least_one_trigger(triggers: list[str]) -> None:
+def test_every_identity_domain_names_at_least_one_trigger(
+    domains: biome_config.Domains,
+) -> None:
     """An identity domain with no trigger could never be checked for."""
-    assert triggers
+    assert [d for d, triggers in domains.identity.items() if not triggers] == []
 
 
-def test_react_carries_its_measured_trigger() -> None:
+def test_react_carries_its_measured_trigger(domains: biome_config.Domains) -> None:
     """The fixture domain, spot-checked against `biome explain`."""
-    assert DELIVERED.identity["react"] == ["react"]
+    assert domains.identity["react"] == ["react"]
 
 
-def test_comments_and_blank_lines_are_not_rows() -> None:
+def test_comments_and_blank_lines_are_not_rows(domains: biome_config.Domains) -> None:
     """The file is commented heavily; none of it may become a domain."""
-    assert "#" not in "".join(DELIVERED.identity)
+    assert "#" not in "".join(domains.identity)
 
 
 # What a repository may and may not put in its own biome.json.
-def check(document: object, *, admissible: bool) -> list[str]:
+def check(
+    document: object, identity: dict[str, list[str]], *, admissible: bool
+) -> list[str]:
     """Judge one declaration.
 
     Returns:
         The refusals.
 
     """
-    problems = biome_config.declaration(document, DELIVERED.identity)[1]
+    problems = biome_config.declaration(document, identity)[1]
     assert (not problems) == admissible, f"{document} -> {problems}"
     return problems
 
 
-def test_admissible_declarations() -> None:
+def test_admissible_declarations(domains: biome_config.Domains) -> None:
     """Everything a conforming repository is allowed to write."""
     documents: tuple[object, ...] = (
         {},
@@ -175,42 +193,55 @@ def test_admissible_declarations() -> None:
         {"linter": {"domains": {"vue": "all"}}},
     )
     for document in documents:
-        check(document, admissible=True)
+        check(document, domains.identity, admissible=True)
 
 
-def test_a_repository_may_not_write_none() -> None:
+def test_a_repository_may_not_write_none(domains: biome_config.Domains) -> None:
     """The word "none" is the belt's — writing it here switches a domain off."""
     problems = check(
         {"linter": {"domains": {"react": "none"}}},
+        domains.identity,
         admissible=False,
     )
     assert "none" in problems[0]
 
 
-def test_a_repository_may_not_lower_a_domain_it_claims() -> None:
+def test_a_repository_may_not_lower_a_domain_it_claims(
+    domains: biome_config.Domains,
+) -> None:
     """A "recommended" value is below the org's level, so it is refused."""
-    check({"linter": {"domains": {"react": "recommended"}}}, admissible=False)
+    check(
+        {"linter": {"domains": {"react": "recommended"}}},
+        domains.identity,
+        admissible=False,
+    )
 
 
-@pytest.mark.parametrize("domain", DELIVERED.org)
-def test_org_domains_may_not_be_named_at_all(domain: str) -> None:
+@pytest.mark.parametrize("domain", ORG_DOMAINS)
+def test_org_domains_may_not_be_named_at_all(
+    domain: str, domains: biome_config.Domains
+) -> None:
     """project, types and test are strictness, not identity."""
     problems = check(
         {"linter": {"domains": {domain: "all"}}},
+        domains.identity,
         admissible=False,
     )
     assert domain in problems[0]
 
 
-def test_an_unknown_domain_is_refused() -> None:
+def test_an_unknown_domain_is_refused(domains: biome_config.Domains) -> None:
     """A typo must red rather than silently claim nothing."""
-    check({"linter": {"domains": {"raect": "all"}}}, admissible=False)
+    check({"linter": {"domains": {"raect": "all"}}}, domains.identity, admissible=False)
 
 
-def test_rules_may_not_travel_with_the_declaration() -> None:
+def test_rules_may_not_travel_with_the_declaration(
+    domains: biome_config.Domains,
+) -> None:
     """The whole point: no repo-side surface on which to lower a rule."""
     problems = check(
         {"linter": {"rules": {"correctness": {"noNodejsModules": "off"}}}},
+        domains.identity,
         admissible=False,
     )
     assert "linter.rules" in problems[0]
@@ -219,12 +250,14 @@ def test_rules_may_not_travel_with_the_declaration() -> None:
 @pytest.mark.parametrize(
     "key", ["overrides", "formatter", "assist", "files", "extends"]
 )
-def test_other_biome_sections_are_refused(key: str) -> None:
+def test_other_biome_sections_are_refused(
+    key: str, domains: biome_config.Domains
+) -> None:
     """An overrides block is a per-path weakening surface; so is formatter."""
-    check({key: {}}, admissible=False)
+    check({key: {}}, domains.identity, admissible=False)
 
 
-def test_a_schema_url_is_refused() -> None:
+def test_a_schema_url_is_refused(domains: biome_config.Domains) -> None:
     """A `$schema` names a biome version, and the belt's pin is the one.
 
     A copy in the repository is stale on the next bump, and biome
@@ -232,12 +265,15 @@ def test_a_schema_url_is_refused() -> None:
     """
     problems = check(
         {"$schema": "https://biomejs.dev/schemas/2.6.9/schema.json"},
+        domains.identity,
         admissible=False,
     )
     assert problems == ['"$schema" — a repository states its domains and nothing else']
 
 
-def test_wrong_shapes_are_refused_rather_than_crashing() -> None:
+def test_wrong_shapes_are_refused_rather_than_crashing(
+    domains: biome_config.Domains,
+) -> None:
     """A malformed file must produce a refusal, never a traceback."""
     shapes: tuple[object, ...] = (
         [],
@@ -246,15 +282,15 @@ def test_wrong_shapes_are_refused_rather_than_crashing() -> None:
         {"linter": {"domains": []}},
     )
     for document in shapes:
-        check(document, admissible=False)
+        check(document, domains.identity, admissible=False)
 
 
 # Silence is the other way to lower a rule, so silence is checked.
-def test_a_declared_dependency_must_be_claimed() -> None:
+def test_a_declared_dependency_must_be_claimed(domains: biome_config.Domains) -> None:
     """The #695 case: a react repo that says nothing gets react turned off."""
     missing = biome_config.omissions(
         set(),
-        DELIVERED.identity,
+        domains.identity,
         {"react": ["apps/web/package.json"]},
     )
     assert len(missing) == 1
@@ -262,29 +298,31 @@ def test_a_declared_dependency_must_be_claimed() -> None:
     assert "apps/web/package.json" in missing[0]
 
 
-def test_claiming_it_satisfies_the_check() -> None:
+def test_claiming_it_satisfies_the_check(domains: biome_config.Domains) -> None:
     """The remedy the message names actually works."""
     assert (
         biome_config.omissions(
             {"react"},
-            DELIVERED.identity,
+            domains.identity,
             {"react": ["apps/web/package.json"]},
         )
         == []
     )
 
 
-def test_an_unrelated_dependency_demands_nothing() -> None:
+def test_an_unrelated_dependency_demands_nothing(domains: biome_config.Domains) -> None:
     """Only trigger packages carry the obligation."""
-    assert biome_config.omissions(set(), DELIVERED.identity, {"hono": ["p.json"]}) == []
+    assert biome_config.omissions(set(), domains.identity, {"hono": ["p.json"]}) == []
 
 
-@pytest.mark.parametrize("package", DELIVERED.identity["qwik"])
-def test_either_trigger_of_a_two_package_domain_counts(package: str) -> None:
+@pytest.mark.parametrize("package", ["@builder.io/qwik", "@qwik.dev/core"])
+def test_either_trigger_of_a_two_package_domain_counts(
+    package: str, domains: biome_config.Domains
+) -> None:
     """Qwik ships under two names; both oblige."""
     missing = biome_config.omissions(
         set(),
-        DELIVERED.identity,
+        domains.identity,
         {package: ["package.json"]},
     )
     assert len(missing) == 1
@@ -353,33 +391,37 @@ def test_unreadable_and_malformed_manifests_are_skipped() -> None:
 class GenerateTest:
     """The arithmetic the repository is not allowed to do for itself."""
 
-    def __init__(self) -> None:
+    def __init__(self, domains: biome_config.Domains, nursery: dict[str, str]) -> None:
         """Generate against the real org config and the real tables."""
         self.org = org_config()
         self.config, self.silenced = biome_config.generate(
             self.org,
             {"react"},
-            DELIVERED,
-            NURSERY,
+            domains,
+            nursery,
         )
         self.written = table(self.config, "linter", "domains")
 
 
 @pytest.fixture
-def generate_test() -> GenerateTest:
+def generate_test(
+    domains: biome_config.Domains, nursery: dict[str, str]
+) -> GenerateTest:
     """Give each row its own GenerateTest.
 
     Returns:
         The row's GenerateTest.
 
     """
-    return GenerateTest()
+    return GenerateTest(domains, nursery)
 
 
-def test_every_domain_is_written_explicitly(generate_test: GenerateTest) -> None:
+def test_every_domain_is_written_explicitly(
+    generate_test: GenerateTest, domains: biome_config.Domains
+) -> None:
     """Nothing is left to biome's auto-detection or to preset: all."""
     written = sorted(generate_test.written)
-    every = sorted([*DELIVERED.identity, *DELIVERED.org])
+    every = sorted([*domains.identity, *domains.org])
     assert written == every
 
 
@@ -388,14 +430,16 @@ def test_the_claimed_domain_is_all(generate_test: GenerateTest) -> None:
     assert generate_test.written["react"] == "all"
 
 
-def test_every_unclaimed_identity_domain_is_none(generate_test: GenerateTest) -> None:
+def test_every_unclaimed_identity_domain_is_none(
+    generate_test: GenerateTest, domains: biome_config.Domains
+) -> None:
     """The measured half: only "none" changes anything under preset all."""
-    for domain in DELIVERED.identity:
+    for domain in domains.identity:
         if domain != "react":
             assert generate_test.written[domain] == "none"
 
 
-@pytest.mark.parametrize("domain", DELIVERED.org)
+@pytest.mark.parametrize("domain", ORG_DOMAINS)
 def test_org_domains_are_all_whatever_the_repository_said(
     generate_test: GenerateTest, domain: str
 ) -> None:
@@ -421,14 +465,16 @@ def test_the_org_config_is_not_mutated_in_place(generate_test: GenerateTest) -> 
 
 def test_a_repository_claiming_nothing_gets_every_identity_off(
     generate_test: GenerateTest,
+    domains: biome_config.Domains,
+    nursery: dict[str, str],
 ) -> None:
     """The canon's own case: no framework, no framework rules."""
     config, _silenced = biome_config.generate(
-        generate_test.org, set(), DELIVERED, NURSERY
+        generate_test.org, set(), domains, nursery
     )
     written = table(config, "linter", "domains")
     claimed = {d for d, v in written.items() if v == "all"}
-    org = set(DELIVERED.org)
+    org = set(domains.org)
     assert claimed == org
 
 
@@ -677,24 +723,29 @@ def test_nomisplacedassertion_is_not_in_the_override(
 
 @pytest.mark.parametrize("claimed", CLAIMS)
 def test_the_override_survives_generation_untouched(
-    file_override_test: FileOverrideTest, claimed: set[str]
+    file_override_test: FileOverrideTest,
+    claimed: set[str],
+    domains: biome_config.Domains,
+    nursery: dict[str, str],
 ) -> None:
     """A repository's identity moves domains and nursery, never this."""
     config, _silenced = biome_config.generate(
         file_override_test.org,
         claimed,
-        DELIVERED,
-        NURSERY,
+        domains,
+        nursery,
     )
     assert config["overrides"] == file_override_test.org["overrides"]
 
 
 @pytest.mark.usefixtures("file_override_test")
-def test_a_repository_may_not_declare_an_override_of_its_own() -> None:
+def test_a_repository_may_not_declare_an_override_of_its_own(
+    domains: biome_config.Domains,
+) -> None:
     """The widening a repo would reach for is refused by name (#695)."""
     problems = biome_config.declaration(
         {"overrides": [{"includes": ["src/**"], "linter": {"rules": {}}}]},
-        DELIVERED.identity,
+        domains.identity,
     )[1]
     assert problems
     assert "overrides" in problems[0]
@@ -721,7 +772,9 @@ export async function run(steps: readonly (() => Promise<void>)[]): Promise<void
 RULE = "lint/performance/noAwaitInLoops"
 
 
-def reported(*, env: support.Env) -> list[str]:
+def reported(
+    domains: biome_config.Domains, nursery: dict[str, str], *, env: support.Env
+) -> list[str]:
     """Lint the two planted files and name each that reports the rule.
 
     Returns:
@@ -731,8 +784,8 @@ def reported(*, env: support.Env) -> list[str]:
     config, _silenced = biome_config.generate(
         org_config(),
         set(),
-        DELIVERED,
-        NURSERY,
+        domains,
+        nursery,
     )
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -768,9 +821,11 @@ def reported(*, env: support.Env) -> list[str]:
 
 def test_a_test_file_is_clean_and_the_same_source_still_reports(
     env: support.Env,
+    domains: biome_config.Domains,
+    nursery: dict[str, str],
 ) -> None:
     """The override silences `x.test.ts` only; `x.ts` keeps the finding."""
-    assert reported(env=env) == ["x.ts"]
+    assert reported(domains, nursery, env=env) == ["x.ts"]
 
 
 CONDITIONAL_EXPECT_TEST_RULE = "noConditionalExpect"
@@ -811,14 +866,16 @@ def test_the_rule_is_off_against_the_literal(
 
 def test_no_repository_identity_turns_it_back_on(
     conditional_expect_test: ConditionalExpectTest,
+    domains: biome_config.Domains,
+    nursery: dict[str, str],
 ) -> None:
     """The generator only ever writes "off"; assert it never writes "on"."""
-    for claimed in (*CLAIMS, set(DELIVERED.identity)):
+    for claimed in (*CLAIMS, set(domains.identity)):
         config, _silenced = biome_config.generate(
             conditional_expect_test.org,
             claimed,
-            DELIVERED,
-            NURSERY,
+            domains,
+            nursery,
         )
         rules = table(config, "linter", "rules", "suspicious")
         assert rules[CONDITIONAL_EXPECT_TEST_RULE] == "off"
@@ -841,50 +898,53 @@ def test_it_is_not_in_the_test_file_override(
 
 
 # The delivered rule-to-domain table, and what the generator does with it.
-def test_every_enforced_nursery_rule_is_mapped() -> None:
+def test_every_enforced_nursery_rule_is_mapped(nursery: dict[str, str]) -> None:
     """An unmapped rule escapes its domain — the whole #720 defect."""
     enforced = set(table(org_config(), "linter", "rules", "nursery"))
-    assert enforced - set(NURSERY) == set()
+    assert enforced - set(nursery) == set()
 
 
-def test_the_table_maps_nothing_the_org_does_not_enforce() -> None:
+def test_the_table_maps_nothing_the_org_does_not_enforce(
+    nursery: dict[str, str],
+) -> None:
     """A mapped rule nobody enables is a row that means nothing."""
     enforced = set(table(org_config(), "linter", "rules", "nursery"))
-    assert set(NURSERY) - enforced == set()
+    assert set(nursery) - enforced == set()
 
 
-def test_no_domain_is_stated_rather_than_left_blank() -> None:
+def test_no_domain_is_stated_rather_than_left_blank(nursery: dict[str, str]) -> None:
     """`-` is a statement; an empty column is a field someone forgot."""
     assert biome_domains.NO_DOMAIN == "-"
-    assert "" not in NURSERY.values()
-    assert "-" in NURSERY.values()
+    assert "" not in nursery.values()
+    assert "-" in nursery.values()
 
 
-@pytest.mark.parametrize(
-    "domain", [pytest.param(domain, id=rule) for rule, domain in NURSERY.items()]
-)
-def test_every_stated_domain_is_a_domain_the_org_knows(domain: str) -> None:
+def test_every_stated_domain_is_a_domain_the_org_knows(
+    domains: biome_config.Domains, nursery: dict[str, str]
+) -> None:
     """A row naming a domain outside the table could never be claimed."""
-    known = {*DELIVERED.identity, *DELIVERED.org, biome_domains.NO_DOMAIN}
-    assert domain in known
+    known = {*domains.identity, *domains.org, biome_domains.NO_DOMAIN}
+    assert {rule: d for rule, d in nursery.items() if d not in known} == {}
 
 
-def test_a_reactnative_rule_is_mapped_to_reactnative() -> None:
+def test_a_reactnative_rule_is_mapped_to_reactnative(nursery: dict[str, str]) -> None:
     """The domain that proved the defect, spot-checked on its nursery rule.
 
     The rule that proved it, `noReactNativeRawText`, is stable since
     biome 2.6, where a domain at "none" stops it.
     """
-    assert NURSERY["useReactNativeValidPlatformColors"] == "reactNative"
+    assert nursery["useReactNativeValidPlatformColors"] == "reactNative"
 
 
-def test_comments_are_not_rows() -> None:
+def test_comments_are_not_rows(nursery: dict[str, str]) -> None:
     """The file is commented heavily; none of it may become a rule."""
-    assert "#" not in "".join(NURSERY)
+    assert "#" not in "".join(nursery)
 
 
 # Which nursery rules a repository's identity switches off.
-def build(claimed: set[str], table_: dict[str, str]) -> tuple[dict[str, object], int]:
+def build(
+    claimed: set[str], domains: biome_config.Domains, table_: dict[str, str]
+) -> tuple[dict[str, object], int]:
     """Silence one small nursery block.
 
     Returns:
@@ -894,56 +954,64 @@ def build(claimed: set[str], table_: dict[str, str]) -> tuple[dict[str, object],
     config: dict[str, object] = {
         "linter": {"rules": {"nursery": dict.fromkeys(table_, "on")}}
     }
-    silenced = biome_config.silence_nursery(config, claimed, DELIVERED, table_)
+    silenced = biome_config.silence_nursery(config, claimed, domains, table_)
     return table(config, "linter", "rules", "nursery"), silenced
 
 
-def test_an_unclaimed_framework_rule_is_switched_off() -> None:
+def test_an_unclaimed_framework_rule_is_switched_off(
+    domains: biome_config.Domains,
+) -> None:
     """The #720 case, in miniature."""
-    block, silenced = build(set(), {"noReactNativeRawText": "reactNative"})
+    block, silenced = build(set(), domains, {"noReactNativeRawText": "reactNative"})
     assert block["noReactNativeRawText"] == "off"
     assert silenced == 1
 
 
-def test_a_claimed_framework_rule_stays_on() -> None:
+def test_a_claimed_framework_rule_stays_on(domains: biome_config.Domains) -> None:
     """A React repo keeps react's nursery rules."""
-    block, silenced = build({"react"}, {"noJsxLeakedDollar": "react"})
+    block, silenced = build({"react"}, domains, {"noJsxLeakedDollar": "react"})
     assert block["noJsxLeakedDollar"] == "on"
     assert silenced == 0
 
 
-def test_a_rule_with_no_domain_stays_on_everywhere() -> None:
+def test_a_rule_with_no_domain_stays_on_everywhere(
+    domains: biome_config.Domains,
+) -> None:
     """155 of the 358 are not statements about what a repo is."""
-    block, silenced = build(set(), {"useExplicitType": "-"})
+    block, silenced = build(set(), domains, {"useExplicitType": "-"})
     assert block["useExplicitType"] == "on"
     assert silenced == 0
 
 
-@pytest.mark.parametrize("domain", DELIVERED.org)
-def test_org_fixed_domains_are_never_silenced(domain: str) -> None:
+@pytest.mark.parametrize("domain", ORG_DOMAINS)
+def test_org_fixed_domains_are_never_silenced(
+    domain: str, domains: biome_config.Domains
+) -> None:
     """biomePlugin, project, types and test are the org's level, not identity."""
-    block, silenced = build(set(), {"aRule": domain})
+    block, silenced = build(set(), domains, {"aRule": domain})
     assert block["aRule"] == "on"
     assert silenced == 0
 
 
-def test_a_rule_missing_from_the_table_stays_on() -> None:
+def test_a_rule_missing_from_the_table_stays_on(domains: biome_config.Domains) -> None:
     """Fail OPEN here: the gate's own guard is what catches an omission."""
-    block, silenced = build(set(), {})
+    block, silenced = build(set(), domains, {})
     assert block == {}
     assert silenced == 0
 
 
-def test_the_delivered_tables_silence_the_measured_counts() -> None:
+def test_the_delivered_tables_silence_the_measured_counts(
+    domains: biome_config.Domains, nursery: dict[str, str]
+) -> None:
     """158 for a repo claiming nothing, 152 for one claiming react."""
     org = org_config()
-    _config, none = biome_config.generate(org, set(), DELIVERED, NURSERY)
-    _config, react = biome_config.generate(org, {"react"}, DELIVERED, NURSERY)
+    _config, none = biome_config.generate(org, set(), domains, nursery)
+    _config, react = biome_config.generate(org, {"react"}, domains, nursery)
     assert none == 158
     assert react == 152
     # The difference is exactly react's own nursery rules, which is
     # what claiming a domain buys back.
-    react_rules = sum(1 for d in NURSERY.values() if d == "react")
+    react_rules = sum(1 for d in nursery.values() if d == "react")
     assert none - react == react_rules
 
 
@@ -1236,14 +1304,16 @@ def test_a_resolved_document_that_is_not_an_object_is_refused(
     assert str(raised.value).startswith(said), raised.value
 
 
-def test_the_entries_follow_the_org_overrides_in_the_generated_config() -> None:
+def test_the_entries_follow_the_org_overrides_in_the_generated_config(
+    domains: biome_config.Domains, nursery: dict[str, str]
+) -> None:
     """Appended, so the org's test-file entry is kept and stays first."""
     org = org_config()
     config, _silenced = biome_config.generate(
         org,
         set(),
-        DELIVERED,
-        NURSERY,
+        domains,
+        nursery,
         {"apps/a/tsconfig.json": resolved(["node"], "./a.ts")},
     )
     overrides = decoded.as_array(config["overrides"], "overrides")
@@ -1253,13 +1323,15 @@ def test_the_entries_follow_the_org_overrides_in_the_generated_config() -> None:
     assert node_rule(overrides[-1]) == "off"
 
 
-def test_the_rule_stays_on_at_the_top_level() -> None:
+def test_the_rule_stays_on_at_the_top_level(
+    domains: biome_config.Domains, nursery: dict[str, str]
+) -> None:
     """Only the override switches it off; the preset still carries it."""
     config, _silenced = biome_config.generate(
         org_config(),
         set(),
-        DELIVERED,
-        NURSERY,
+        domains,
+        nursery,
         {"tsconfig.json": resolved(["node"], "./a.ts")},
     )
     top = table(config, "linter", "rules")
@@ -1393,9 +1465,11 @@ def test_a_malformed_nursery_row_is_refused_by_name(
         ),
     ],
 )
-def test_each_refusal_is_worded_as_written(document: object, said: list[str]) -> None:
+def test_each_refusal_is_worded_as_written(
+    document: object, said: list[str], domains: biome_config.Domains
+) -> None:
     """The line a repository reads is the line the guard wrote."""
-    assert biome_config.declaration(document, DELIVERED.identity)[1] == said
+    assert biome_config.declaration(document, domains.identity)[1] == said
 
 
 def test_a_manifest_after_an_unreadable_one_is_still_read(
@@ -1429,15 +1503,18 @@ def test_a_claimed_domain_does_not_end_the_search() -> None:
 )
 def test_a_config_without_a_nursery_block_silences_nothing(
     config: dict[str, object],
+    domains: biome_config.Domains,
 ) -> None:
     """Absent at any depth is empty, not a refusal."""
-    assert biome_config.silence_nursery(config, set(), DELIVERED, {}) == 0
+    assert biome_config.silence_nursery(config, set(), domains, {}) == 0
 
 
-def test_an_enforced_rule_the_table_does_not_map_stays_on() -> None:
+def test_an_enforced_rule_the_table_does_not_map_stays_on(
+    domains: biome_config.Domains,
+) -> None:
     """A rule in the block but not in the table has no domain to silence."""
     config: dict[str, object] = {"linter": {"rules": {"nursery": {"aRule": "on"}}}}
-    silenced = biome_config.silence_nursery(config, set(), DELIVERED, {})
+    silenced = biome_config.silence_nursery(config, set(), domains, {})
     assert silenced == 0
     assert table(config, "linter", "rules", "nursery") == {"aRule": "on"}
 
@@ -1464,13 +1541,15 @@ def test_an_org_config_with_no_linter_or_overrides_generates() -> None:
     assert silenced == 0
 
 
-def test_org_overrides_that_are_not_a_list_are_refused_by_name() -> None:
+def test_org_overrides_that_are_not_a_list_are_refused_by_name(
+    domains: biome_config.Domains,
+) -> None:
     """The org's overrides are named when a Node entry has to join them."""
     with pytest.raises(decoded.UndecodableError) as raised:
         biome_config.generate(
             {"overrides": {}},
             set(),
-            DELIVERED,
+            domains,
             {},
             {"tsconfig.json": resolved(["node"], "./a.ts")},
         )

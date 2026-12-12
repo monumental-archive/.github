@@ -48,16 +48,15 @@ from belt import (
     pgrx_test,
 )
 from tests.support import shared as support
-from tests.support.coverage_tasks import Measured, measure_in
+from tests.support.coverage_tasks import Measured, measure_in, stable_digest
 from tests.support.pgrx_test import (
     CARGO_STUB,
-    FLOOR,
     LABEL,
     MAJORS,
     PLANTED,
-    STABLE,
     Planted,
     environ,
+    floor_text,
     package,
     suites,
 )
@@ -96,7 +95,8 @@ def measured_dir(planted: Planted, major: int) -> Path:
         The directory.
 
     """
-    return planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{STABLE}"
+    stable = stable_digest()
+    return planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
 
 
 def test_one_major_runs_instrumented_and_prints_its_figure(planted: Planted) -> None:
@@ -217,7 +217,9 @@ def test_the_hold_is_coverage_floor_py_scoped_to_its_major(planted: Planted) -> 
     # The floor read is coverage_floor.py's, so a floor off its own
     # record is refused here as everywhere (the measured 82.0 derives
     # 80.0; 81.0 is drift), before any suite runs.
-    (planted.tree / ".coverage-floor").write_text(FLOOR.replace("80.0\n", "81.0\n"))
+    (planted.tree / ".coverage-floor").write_text(
+        floor_text().replace("80.0\n", "81.0\n")
+    )
     done = planted.run_pgrx(PLANT_LH="18")
     assert done.returncode == 1
     assert f"{LABEL}: .coverage-floor" in done.stderr
@@ -275,7 +277,8 @@ def test_each_major_cleans_its_workspace_before_its_suite(
     planted.floor()
     done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_LH="18")
     assert done.returncode == 0, done.stderr
-    target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{STABLE}"
+    stable = stable_digest()
+    target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
     mine = [ln for ln in done.log if f"|target={target}|" in ln]
     cleans = [i for i, ln in enumerate(mine) if ln.startswith("cargo llvm-cov clean ")]
     seen: list[str] = [mine[i].split("cwd=")[0] for i in cleans]

@@ -15,31 +15,59 @@ time, so each ignored difference and each kept one is planted alone.
 import json
 from pathlib import Path
 
+import pytest
+
 from belt import bestpractices_owner as owner
 from belt import decoded
 
 TESTDATA = Path(__file__).resolve().parents[1] / "testdata"
-DB = decoded.as_object(
-    decoded.load_json((TESTDATA / "bestpractices-13998.json").read_bytes()),
-    "project 13998's entry",
-)
-CANON = decoded.as_object(
-    decoded.load_json((TESTDATA / "bestpractices-14058.json").read_bytes()),
-    "project 14058's entry",
-)
+
+
+def recorded(project: int) -> dict[str, object]:
+    """Read one project's recorded entry.
+
+    Returns:
+        The entry, as the issuer served it.
+
+    """
+    source = (TESTDATA / f"bestpractices-{project}.json").read_bytes()
+    return decoded.as_object(decoded.load_json(source), f"project {project}'s entry")
+
+
+@pytest.fixture
+def db() -> dict[str, object]:
+    """Give a row 13998, the entry monumental-archive-db wears.
+
+    Returns:
+        The entry.
+
+    """
+    return recorded(13998)
+
+
+@pytest.fixture
+def canon() -> dict[str, object]:
+    """Give a row 14058, the canon's own entry.
+
+    Returns:
+        The entry.
+
+    """
+    return recorded(14058)
+
 
 DB_WEARER = "https://github.com/monumental-archive/monumental-archive-db"
 CANON_WEARER = "https://github.com/monumental-archive/.github"
 
 
-def entry(repo_url: str) -> dict[str, object]:
+def entry(canon: dict[str, object], repo_url: str) -> dict[str, object]:
     """Return the canon's real entry with repo_url replaced.
 
     Returns:
         A copy of the fixture.
 
     """
-    return {**CANON, "repo_url": repo_url}
+    return {**canon, "repo_url": repo_url}
 
 
 def judged(doc: object, wearer: str) -> str | None:
@@ -53,9 +81,9 @@ def judged(doc: object, wearer: str) -> str | None:
 
 
 # The two entries as the issuer serves them.
-def test_13998_is_not_monumental_archive_dbs() -> None:
+def test_13998_is_not_monumental_archive_dbs(db: dict[str, object]) -> None:
     """The defect as measured: red, naming both URLs."""
-    assert judged(DB, DB_WEARER) == (
+    assert judged(db, DB_WEARER) == (
         "project 13998's repo_url is "
         "https://github.com/CarlAllenn/monumental-archive-db, not "
         "https://github.com/monumental-archive/monumental-archive-db, "
@@ -63,56 +91,56 @@ def test_13998_is_not_monumental_archive_dbs() -> None:
     )
 
 
-def test_14058_is_the_canons() -> None:
+def test_14058_is_the_canons(canon: dict[str, object]) -> None:
     """The canon's own entry passes."""
-    assert judged(CANON, CANON_WEARER) is None
+    assert judged(canon, CANON_WEARER) is None
 
 
 # Case, one trailing slash and one trailing .git; nothing else.
-def test_case_is_ignored() -> None:
+def test_case_is_ignored(canon: dict[str, object]) -> None:
     """GitHub owners are case-insensitive."""
-    shouted = entry("https://github.com/Monumental-Archive/.GitHub")
+    shouted = entry(canon, "https://github.com/Monumental-Archive/.GitHub")
     assert judged(shouted, CANON_WEARER) is None
 
 
-def test_a_trailing_slash_is_ignored() -> None:
+def test_a_trailing_slash_is_ignored(canon: dict[str, object]) -> None:
     """A slash on either side."""
-    assert judged(entry(CANON_WEARER + "/"), CANON_WEARER) is None
-    assert judged(CANON, CANON_WEARER + "/") is None
+    assert judged(entry(canon, CANON_WEARER + "/"), CANON_WEARER) is None
+    assert judged(canon, CANON_WEARER + "/") is None
 
 
-def test_a_trailing_git_is_ignored() -> None:
+def test_a_trailing_git_is_ignored(canon: dict[str, object]) -> None:
     """The clone URL form."""
-    assert judged(entry(CANON_WEARER + ".git"), CANON_WEARER) is None
-    assert judged(entry(CANON_WEARER + ".git/"), CANON_WEARER) is None
+    assert judged(entry(canon, CANON_WEARER + ".git"), CANON_WEARER) is None
+    assert judged(entry(canon, CANON_WEARER + ".git/"), CANON_WEARER) is None
 
 
-def test_an_old_owner_is_still_a_mismatch() -> None:
+def test_an_old_owner_is_still_a_mismatch(canon: dict[str, object]) -> None:
     """A redirect from a renamed owner is not followed."""
-    said = judged(entry("https://github.com/CarlAllenn/.github"), CANON_WEARER)
+    said = judged(entry(canon, "https://github.com/CarlAllenn/.github"), CANON_WEARER)
     assert said is not None
     assert "https://github.com/CarlAllenn/.github" in said
     assert CANON_WEARER in said
 
 
-def test_another_host_is_a_mismatch() -> None:
+def test_another_host_is_a_mismatch(canon: dict[str, object]) -> None:
     """Only the three named differences fold."""
-    elsewhere = entry("https://gitlab.com/monumental-archive/.github")
+    elsewhere = entry(canon, "https://gitlab.com/monumental-archive/.github")
     assert judged(elsewhere, CANON_WEARER) is not None
 
 
-def test_a_missing_repo_url_is_red() -> None:
+def test_a_missing_repo_url_is_red(canon: dict[str, object]) -> None:
     """An entry naming no repository binds to none."""
-    bare = {k: v for k, v in CANON.items() if k != "repo_url"}
+    bare = {k: v for k, v in canon.items() if k != "repo_url"}
     assert judged(bare, CANON_WEARER) == (
         "project 14058 names no repo_url, so nothing binds it to "
         "https://github.com/monumental-archive/.github"
     )
 
 
-def test_a_non_object_answer_is_red() -> None:
+def test_a_non_object_answer_is_red(canon: dict[str, object]) -> None:
     """A list is not a project."""
-    assert judged([CANON], CANON_WEARER) == (
+    assert judged([canon], CANON_WEARER) == (
         "the issuer's answer is not a project object"
     )
 

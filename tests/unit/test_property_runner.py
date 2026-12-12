@@ -30,12 +30,23 @@ if TYPE_CHECKING:
 
 GATE_LABEL = property_runner.LABELS["gate"]
 AUDIT_LABEL = property_runner.LABELS["audit"]
-# What every run's pytest is handed before its own words.
-SHARED = [
-    *pytest_run.arguments(),
-    *("-o", f"pythonpath={ROOT}"),
-    *("-p", property_runner.PLUGIN),
-]
+
+
+@pytest.fixture
+def handed() -> list[str]:
+    """Name what every run's pytest is handed before its own words.
+
+    Returns:
+        The configuration and root, the import path and the plugin.
+
+    """
+    return [
+        *pytest_run.arguments(),
+        *("-o", f"pythonpath={ROOT}"),
+        *("-p", property_runner.PLUGIN),
+    ]
+
+
 # The plugin as the runner reads it, after a collection: a stand-in,
 # since importing the real one here is a module pytest could not
 # rewrite when a row's own pytest loads it.
@@ -96,7 +107,9 @@ def labelled(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
 
 # The runner over a stand-in pytest: collect, then run.
 def test_a_held_run_collects_then_runs(
-    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+    labelled: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    handed: list[str],
 ) -> None:
     """Collected with no refusal, run, held: exit 0 and the count."""
     stub = Pytest((0, []), (0, []))
@@ -106,7 +119,7 @@ def test_a_held_run_collects_then_runs(
     )
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{GATE_LABEL}: 1 file(s) held\n", "")
-    gate = [*SHARED, "--hypothesis-profile=gate", "-q"]
+    gate = [*handed, "--hypothesis-profile=gate", "-q"]
     assert stub.calls == [
         [*gate, "a/prop_x.py", "--collect-only", "-q"],
         [*gate, "-n", "1", "a/prop_x.py"],
@@ -163,6 +176,7 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     labelled: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
     flushed: Callable[[], support.Flushed],
+    handed: list[str],
 ) -> None:
     """ORG_PROPERTY_SEED reproduces a run; the seed is out before pytest starts.
 
@@ -184,7 +198,7 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
         f"{AUDIT_LABEL}: seed 7 — commit each falsifying example above as an"
         " @example row with its fix\n"
     )
-    audit = [*SHARED, "--hypothesis-profile=audit", "-q"]
+    audit = [*handed, "--hypothesis-profile=audit", "-q"]
     assert stub.calls == [
         [*audit, "prop_x.py", "--collect-only", "-q"],
         [*audit, "--hypothesis-seed=7", "--durations=10", "-n", "1", "prop_x.py"],

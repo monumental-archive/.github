@@ -16,19 +16,20 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from belt import gate_cache_key
 from belt.tree import MISE as BELT
-from tests.support import shared as support
 from tests.support.coverage_go_rust import CARGO, RUSTUP
 from tests.support.coverage_tasks import (
     GO,
     Measured,
     init_tree,
     measure_in,
+    stable_digest,
 )
 
 if TYPE_CHECKING:
     import pytest
+
+    from tests.support import shared as support
 
 
 # llvm-tools first, then a listing past a pipe buffer: a probe that stops
@@ -40,15 +41,21 @@ head -c 200000 /dev/zero | tr '\\0' '\\n'
 """
 
 
-# The directory digest of the stand-in `rustc` the Rust rows run beside
-# (#1877), under the `stable` toolchain they set.
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
+def profiles_dir(tree: Path) -> Path:
+    """Name the directory a measured cargo test leaves its profiles in.
+
+    Returns:
+        The tree's target directory for the stand-in `rustc` the Rust
+        rows run beside, under the `stable` toolchain they set (#1877).
+
+    """
+    return tree / "target" / f"llvm-cov-target-{stable_digest()}"
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:
     """Leave what a measured cargo test leaves: the run's marker, one profile."""
     (run / "rust").mkdir(parents=True)
-    profiles = tree / "target" / f"llvm-cov-target-{STABLE}"
+    profiles = profiles_dir(tree)
     profiles.mkdir(parents=True)
     (profiles / "tree-1-1.profraw").write_text("")
 
@@ -231,8 +238,7 @@ def leg(
     if not marker:
         (run / "rust").rmdir()
     if not profile:
-        profiles = tree / "target" / f"llvm-cov-target-{STABLE}"
-        (profiles / "tree-1-1.profraw").unlink()
+        (profiles_dir(tree) / "tree-1-1.profraw").unlink()
     environ = env()
     environ |= {
         "ORG_BELT_DIR": str(BELT),

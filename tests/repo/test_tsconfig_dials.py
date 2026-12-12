@@ -14,7 +14,7 @@ import pytest
 from belt import decoded
 from tests.repo import support as repo_support
 from tests.support import shared as support
-from tests.support.tsconfig_dials import PASSED, TASK, command, judged
+from tests.support.tsconfig_dials import TASK, command, judged, passed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -85,9 +85,9 @@ def test_every_project_at_the_level_passes(
     planted({"tsconfig.json": SCAFFOLD, "apps/a/tsconfig.json": SCAFFOLD})
     status = command()
     out, err = capfd.readouterr()
-    nested = PASSED.replace("tsconfig.json", "apps/a/tsconfig.json")
+    nested = passed().replace("tsconfig.json", "apps/a/tsconfig.json")
     assert (status, err) == (0, "")
-    assert sorted(out.splitlines(keepends=True)) == sorted([PASSED, nested])
+    assert sorted(out.splitlines(keepends=True)) == sorted([passed(), nested])
 
 
 def test_a_refused_project_does_not_stop_the_others(
@@ -99,7 +99,7 @@ def test_a_refused_project_does_not_stop_the_others(
     out, err = capfd.readouterr()
     lines = err.splitlines()
     assert status == 1
-    assert out == PASSED
+    assert out == passed()
     assert lines[0] == f"{TASK}: apps/a/tsconfig.json does not resolve"
     assert "error TS5023: Unknown compiler option 'nonsense'" in lines[1]
     said = f"{TASK}: 2 config(s) checked, at least one below the org's level"

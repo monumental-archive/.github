@@ -282,8 +282,16 @@ process reaches is a `no tests` mutant, which `audit:mutants` holds
 red. An in-process row also skips an interpreter start, 0.06 s on the
 runner ([#1766]), and its failure names the function.
 
+A test module's import runs no function of the package ([#2807]): a
+value the package builds is made in a fixture or in the test, and a
+`parametrize` row carries the plain inputs the test or its fixture
+builds from. A mutant that breaks an import-time call breaks the
+import of the test file, pytest ends with status 4, and mutmut reports
+the mutant `suspicious`, which `audit:mutants` holds red.
+
 [#1766]: https://github.com/monumental-archive/.github/issues/1766
 [#2706]: https://github.com/monumental-archive/.github/issues/2706
+[#2807]: https://github.com/monumental-archive/.github/issues/2807
 
 ### A copied fixture keeps its source's licence
 

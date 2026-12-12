@@ -233,7 +233,9 @@ def placed(at: str, value: object) -> list[object]:
     held = place
     *parents, last = at.split(".")
     for name in parents:
-        held = decoded.as_object(held[name], name)
+        inner = held[name]
+        assert isinstance(inner, dict)
+        held = inner
     held[last] = value
     return [{"ident": "a", "locations": [place]}]
 

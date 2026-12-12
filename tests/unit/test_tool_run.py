@@ -99,7 +99,8 @@ def test_the_tool_s_own_output_passes_through(
     [
         pytest.param(10_000, [["aa", "bb", "cc"]], id="all fit"),
         pytest.param(
-            sum(tool_run.cost(w) for w in ["tool", "aa", "bb"]),
+            # "tool", "aa" and "bb": each word's bytes, terminator and pointer.
+            13 + 11 + 11,
             [["aa", "bb"], ["cc"]],
             id="exactly two fit",
         ),

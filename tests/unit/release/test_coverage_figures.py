@@ -41,7 +41,7 @@ def artifact(
     return {
         "expired": expired,
         "id": ident,
-        "name": figures.name(sha),
+        "name": f"coverage-figures-{sha}",
         "workflow_run": {
             "head_branch": "main",
             "head_repository_id": 1328349227,

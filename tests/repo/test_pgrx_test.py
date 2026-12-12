@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.repo import support as repo_support
+from tests.support.coverage_tasks import stable_digest
 from tests.support.pgrx_test import (
     LABEL,
     MAJORS,
-    STABLE,
     Planted,
     suites,
 )
@@ -105,7 +105,8 @@ class CoverageTasks:
         """
         run = self.planted.tmp / "run"
         (run / "rust").mkdir(parents=True)
-        profiles = self.planted.tree / "target" / f"llvm-cov-target-{STABLE}"
+        stable = stable_digest()
+        profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}"
         profiles.mkdir(parents=True)
         (profiles / "lab-1-1.profraw").touch()
         return {"ORG_COVERAGE_RUN": str(run)}

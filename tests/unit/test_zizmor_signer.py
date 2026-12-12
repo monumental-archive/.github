@@ -69,6 +69,28 @@ def recorded(name: str) -> list[dict[str, object]]:
     return [decoded.as_object(f, f"{name}[{i}]") for i, f in enumerate(found)]
 
 
+@pytest.fixture
+def real() -> list[dict[str, object]]:
+    """Give a row zizmor 1.32.0's run over the canon: the ten signer findings.
+
+    Returns:
+        The findings.
+
+    """
+    return recorded("zizmor-1.32.0-canon.json")
+
+
+@pytest.fixture
+def mismatch() -> list[dict[str, object]]:
+    """Give a row zizmor 1.32.0's one signer `ref-version-mismatch`.
+
+    Returns:
+        The findings.
+
+    """
+    return recorded("zizmor-1.32.0-ref-version-mismatch.json")
+
+
 def locations(finding: dict[str, object]) -> list[dict[str, object]]:
     """Read a finding's locations, each an object.
 
@@ -100,8 +122,6 @@ def concrete(location: dict[str, object]) -> dict[str, object]:
     return decoded.as_object(location["concrete"], "concrete")
 
 
-REAL = recorded("zizmor-1.32.0-canon.json")
-MISMATCH = recorded("zizmor-1.32.0-ref-version-mismatch.json")
 SIGNER_WORKFLOW = "monumental-archive/signer/.github/workflows/sign.yml"
 SIGNER_REF = SIGNER_WORKFLOW + "@cffec9441210d46f237099d8785098aacf5b8273"
 MISMATCH_REF = SIGNER_WORKFLOW + "@0d6c6e297684c8ba401fb9c212532628fe552148"
@@ -255,20 +275,20 @@ def rewritten(
 
 
 # The canon's own zizmor run, as it came.
-def test_the_fixture_is_the_ten_signer_findings() -> None:
+def test_the_fixture_is_the_ten_signer_findings(real: list[dict[str, object]]) -> None:
     """The fixture is what the issue measured: ten, one rule, one ref."""
-    assert len(REAL) == SIGNER_FINDINGS
-    idents: set[object] = {f["ident"] for f in REAL}
+    assert len(real) == SIGNER_FINDINGS
+    idents: set[object] = {f["ident"] for f in real}
     assert {"stale-action-refs"} == idents
-    refs = {r for f in REAL for r in whole(f).references()}
+    refs = {r for f in real for r in whole(f).references()}
     assert {SIGNER_REF} == refs
 
 
 def test_all_ten_are_dropped_and_counted(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """The canon goes green, and says what it dropped."""
-    answer(REAL)
+    answer(real)
     status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -277,24 +297,24 @@ def test_all_ten_are_dropped_and_counted(
 
 
 # The signer's `# main` pin behind `main` (#1340), as zizmor wrote it.
-def test_the_fixture_is_one_signer_mismatch() -> None:
+def test_the_fixture_is_one_signer_mismatch(mismatch: list[dict[str, object]]) -> None:
     """The fixture is the measured shape: the reference rides the Hidden job."""
-    assert len(MISMATCH) == 1
-    assert MISMATCH[0]["ident"] == "ref-version-mismatch"
+    assert len(mismatch) == 1
+    assert mismatch[0]["ident"] == "ref-version-mismatch"
     primary = [
         concrete(loc)["feature"]
-        for loc in locations(MISMATCH[0])
+        for loc in locations(mismatch[0])
         if symbolic(loc)["kind"] == "Primary"
     ]
     assert primary == ["main"]
-    assert whole(MISMATCH[0]).references() == [MISMATCH_REF]
+    assert whole(mismatch[0]).references() == [MISMATCH_REF]
 
 
 def test_the_signer_mismatch_is_dropped_and_counted(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, mismatch: list[dict[str, object]]
 ) -> None:
     """The signer's `# main` behind its branch head goes green, said aloud."""
-    answer(MISMATCH)
+    answer(mismatch)
     status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -306,10 +326,13 @@ def test_the_signer_mismatch_is_dropped_and_counted(
 
 
 def test_both_audits_together_are_dropped(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str],
+    answer: Answer,
+    real: list[dict[str, object]],
+    mismatch: list[dict[str, object]],
 ) -> None:
     """The scheduled run carries both; each is counted on its own line."""
-    answer([*REAL, *MISMATCH])
+    answer([*real, *mismatch])
     status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -318,11 +341,11 @@ def test_both_audits_together_are_dropped(
 
 
 def test_another_owner_mismatch_is_kept(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, mismatch: list[dict[str, object]]
 ) -> None:
     """The same finding on another owner's repository still reds."""
     other = rewritten(
-        MISMATCH[0],
+        mismatch[0],
         "Hidden",
         "monumental-archive/signer/",
         "someone-else/signer/",
@@ -336,10 +359,10 @@ def test_another_owner_mismatch_is_kept(
 
 
 def test_a_mismatch_with_no_readable_reference_is_kept(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, mismatch: list[dict[str, object]]
 ) -> None:
     """A Hidden location with no `uses:` line names nothing; it is kept."""
-    blind = rewritten(MISMATCH[0], "Hidden", "uses:", "calls:")
+    blind = rewritten(mismatch[0], "Hidden", "uses:", "calls:")
     assert whole(blind).references() == []
     answer([blind])
     status = run()
@@ -349,10 +372,10 @@ def test_a_mismatch_with_no_readable_reference_is_kept(
 
 
 def test_the_comment_alone_is_not_read_as_a_reference(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, mismatch: list[dict[str, object]]
 ) -> None:
     """Primary carries only `main`; dropping the Hidden location blinds it."""
-    blind = copy.deepcopy(MISMATCH[0])
+    blind = copy.deepcopy(mismatch[0])
     blind["locations"] = [
         loc for loc in locations(blind) if symbolic(loc)["kind"] == "Primary"
     ]
@@ -363,10 +386,12 @@ def test_the_comment_alone_is_not_read_as_a_reference(
     assert "1 finding(s) remain: ref-version-mismatch" in out
 
 
-def test_a_uses_in_prose_is_not_a_reference(answer: Answer) -> None:
+def test_a_uses_in_prose_is_not_a_reference(
+    answer: Answer, mismatch: list[dict[str, object]]
+) -> None:
     """A commented `uses:` beside the signer's is not read as a second ref."""
     prose = rewritten(
-        MISMATCH[0],
+        mismatch[0],
         "Hidden",
         "    with:\n",
         "    # relative `uses: actions/checkout@v4` in prose\n    with:\n",
@@ -377,11 +402,11 @@ def test_a_uses_in_prose_is_not_a_reference(answer: Answer) -> None:
 
 
 def test_a_second_reference_elsewhere_keeps_it(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, mismatch: list[dict[str, object]]
 ) -> None:
     """Every named reference must be the signer's, not just one of them."""
     two = rewritten(
-        MISMATCH[0],
+        mismatch[0],
         "Hidden",
         "    with:\n",
         "    with:\n      - uses: actions/checkout@v4\n",
@@ -394,10 +419,10 @@ def test_a_second_reference_elsewhere_keeps_it(
 
 
 def test_another_audit_on_the_signer_is_kept(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, mismatch: list[dict[str, object]]
 ) -> None:
     """An unrelated audit carrying the same locations still reds."""
-    other_rule = copy.deepcopy(MISMATCH[0])
+    other_rule = copy.deepcopy(mismatch[0])
     other_rule["ident"] = "unpinned-uses"
     answer([other_rule])
     status = run()
@@ -408,11 +433,11 @@ def test_another_audit_on_the_signer_is_kept(
 
 # Every finding the exemption does not name still reds.
 def test_another_repository_reusable_workflow_is_kept(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """The same audit on someone else's reusable workflow is reported."""
     other = repointed(
-        REAL[0],
+        real[0],
         "monumental-archive/other/.github/workflows/sign.yml@" + "a" * 40,
     )
     answer([other])
@@ -424,11 +449,11 @@ def test_another_repository_reusable_workflow_is_kept(
 
 
 def test_a_third_party_action_is_kept(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """A stale third-party action pin is exactly what the audit is for."""
-    third = repointed(REAL[0], "actions/checkout@" + "b" * 40)
-    answer([*REAL, third])
+    third = repointed(real[0], "actions/checkout@" + "b" * 40)
+    answer([*real, third])
     status = run()
     out = capfd.readouterr().out
     assert status == HIGH
@@ -437,10 +462,11 @@ def test_a_third_party_action_is_kept(
 
 def test_a_repository_that_only_shares_the_prefix_is_kept(
     answer: Answer,
+    real: list[dict[str, object]],
 ) -> None:
     """`signer-fork` is not `signer`: repositories match whole."""
     near = repointed(
-        REAL[0],
+        real[0],
         "monumental-archive/signer-fork/.github/workflows/sign.yml@" + "c" * 40,
     )
     answer([near])
@@ -448,10 +474,10 @@ def test_a_repository_that_only_shares_the_prefix_is_kept(
 
 
 def test_kept_another_audit_on_the_signer_is_kept(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """The exemption is one rule wide, not the signer wide."""
-    other_rule = copy.deepcopy(REAL[0])
+    other_rule = copy.deepcopy(real[0])
     other_rule["ident"] = "impostor-commit"
     answer([other_rule])
     status = run()
@@ -461,10 +487,10 @@ def test_kept_another_audit_on_the_signer_is_kept(
 
 
 def test_a_finding_with_no_readable_reference_is_kept(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """When zizmor's shape gives no reference, nothing is assumed."""
-    blind = copy.deepcopy(REAL[0])
+    blind = copy.deepcopy(real[0])
     for location in locations(blind):
         symbolic(location)["kind"] = "Related"
     answer([blind])
@@ -475,25 +501,31 @@ def test_a_finding_with_no_readable_reference_is_kept(
     assert not out
 
 
-def test_a_reference_without_a_ref_is_kept(answer: Answer) -> None:
+def test_a_reference_without_a_ref_is_kept(
+    answer: Answer, real: list[dict[str, object]]
+) -> None:
     """A Primary feature with no `@` is not a reference."""
-    answer([repointed(REAL[0], "monumental-archive/signer")])
+    answer([repointed(real[0], "monumental-archive/signer")])
     assert run() == HIGH
 
 
 # How the signer's repository is read and compared.
-def test_case_differences_do_not_matter(answer: Answer) -> None:
+def test_case_differences_do_not_matter(
+    answer: Answer, real: list[dict[str, object]]
+) -> None:
     """GitHub owner and repository names are case-insensitive."""
-    upper = repointed(REAL[0], SIGNER_REF.replace("signer", "Signer", 1))
+    upper = repointed(real[0], SIGNER_REF.replace("signer", "Signer", 1))
     answer([upper])
     assert run() == 0
 
 
-def test_an_ignored_finding_is_not_reported(answer: Answer) -> None:
+def test_an_ignored_finding_is_not_reported(
+    answer: Answer, real: list[dict[str, object]]
+) -> None:
     """Per-site `zizmor: ignore` comments are zizmor's, not this filter's."""
-    ignored = repointed(REAL[0], "actions/checkout@" + "d" * 40)
+    ignored = repointed(real[0], "actions/checkout@" + "d" * 40)
     ignored["ignored"] = True
-    answer([*REAL, ignored])
+    answer([*real, ignored])
     assert run() == 0
 
 
@@ -536,10 +568,13 @@ def test_a_signer_declaration_with_no_repository_is_refused(
     "declared", ["Monumental-Archive/Signer", SIGNER_WORKFLOW, SIGNER_REF]
 )
 def test_a_declaration_names_its_repository_however_written(
-    answer: Answer, monkeypatch: pytest.MonkeyPatch, declared: str
+    answer: Answer,
+    monkeypatch: pytest.MonkeyPatch,
+    declared: str,
+    real: list[dict[str, object]],
 ) -> None:
     """The repository alone, the workflow path, or the path at a ref."""
-    answer(REAL)
+    answer(real)
     declaring(monkeypatch, declared)
     assert run() == 0
 
@@ -622,9 +657,10 @@ def test_a_field_of_the_wrong_type_is_refused_by_name(
     answer: Answer,
     path: tuple[str | int, ...],
     said: str,
+    real: list[dict[str, object]],
 ) -> None:
     """Each field the record reads, refused by its name, never a traceback (#1555)."""
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
+    third = repointed(real[0], "actions/checkout@" + "d" * 40)
     answer([nulled(third, path)])
     status = run()
     out, err = capfd.readouterr()
@@ -637,7 +673,7 @@ def test_a_field_of_the_wrong_type_is_refused_by_name(
 
 
 def test_a_signer_finding_of_the_wrong_shape_is_refused_not_dropped(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """The signer's finding is read whole too: a moved report reds, never hides.
 
@@ -645,13 +681,13 @@ def test_a_signer_finding_of_the_wrong_shape_is_refused_not_dropped(
     with no `desc`, or with a location that is not an object, was dropped
     and the run went green.
     """
-    junk = copy.deepcopy(REAL[0])
+    junk = copy.deepcopy(real[0])
     junk["locations"] = [*locations(junk), 5]
     for broken, said in (
-        (nulled(REAL[0], ("desc",)), "findings[0]: desc is not a string"),
+        (nulled(real[0], ("desc",)), "findings[0]: desc is not a string"),
         (junk, "findings[0]: locations[2] is not an object"),
     ):
-        answer([broken, *REAL[1:]])
+        answer([broken, *real[1:]])
         status = run()
         out, err = capfd.readouterr()
         assert status == 1
@@ -662,11 +698,11 @@ def test_a_signer_finding_of_the_wrong_shape_is_refused_not_dropped(
 
 
 def test_a_refusal_names_the_finding_by_its_place_in_zizmor_s_array(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """Ten dropped findings before it: the broken one is `findings[10]`."""
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
-    answer([*REAL, nulled(third, ("desc",))])
+    third = repointed(real[0], "actions/checkout@" + "d" * 40)
+    answer([*real, nulled(third, ("desc",))])
     status = run()
     err = capfd.readouterr().err
     assert status == 1
@@ -677,10 +713,10 @@ def test_a_refusal_names_the_finding_by_its_place_in_zizmor_s_array(
 
 
 def test_a_finding_with_no_locations_is_refused(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """An empty location list: refused by name."""
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
+    third = repointed(real[0], "actions/checkout@" + "d" * 40)
     third["locations"] = []
     answer([third])
     status = run()
@@ -693,10 +729,10 @@ def test_a_finding_with_no_locations_is_refused(
 
 
 def test_a_finding_with_no_primary_location_is_refused(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """A remaining finding with no location at fault: refused by name."""
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
+    third = repointed(real[0], "actions/checkout@" + "d" * 40)
     for location in locations(third):
         symbolic(location)["kind"] = "Hidden"
     answer([third])
@@ -791,14 +827,15 @@ def test_a_remaining_finding_is_one_record(
     records_state: Records,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    real: list[dict[str, object]],
 ) -> None:
     """A third-party stale ref: one record, its lines, zizmor's 11.
 
     Its Hidden location (the job) comes first: the subject is that
     location's file, the message the Primary location's source.
     """
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
-    both: list[dict[str, object]] = [*REAL, third]
+    third = repointed(real[0], "actions/checkout@" + "d" * 40)
+    both: list[dict[str, object]] = [*real, third]
     doc = json.dumps(both).encode()
     asked = records_state.enter(
         monkeypatch, signer.Ran(PLANTED_SEVERITY, doc, b" INFO zizmor\n")
@@ -831,10 +868,11 @@ def test_all_dropped_is_no_record_and_green(
     records_state: Records,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    real: list[dict[str, object]],
 ) -> None:
     """Every finding the signer's: no record, 0, though zizmor said 11."""
     records_state.enter(
-        monkeypatch, signer.Ran(PLANTED_SEVERITY, json.dumps(REAL).encode(), b"")
+        monkeypatch, signer.Ran(PLANTED_SEVERITY, json.dumps(real).encode(), b"")
     )
     status = run()
     err = capfd.readouterr().err
@@ -939,17 +977,22 @@ def test_no_zizmor_is_refused_by_name(
     ]
 
 
-def test_an_action_at_the_signer_s_root_is_the_signer_s(answer: Answer) -> None:
+def test_an_action_at_the_signer_s_root_is_the_signer_s(
+    answer: Answer, real: list[dict[str, object]]
+) -> None:
     """`owner/repo@ref`, no path: the signer's repository all the same."""
-    answer([repointed(REAL[0], "monumental-archive/signer@" + "e" * 40)])
+    answer([repointed(real[0], "monumental-archive/signer@" + "e" * 40)])
     assert run() == 0
 
 
 def test_the_dropped_counts_are_flushed_as_said(
-    answer: Answer, flushed: Callable[[], support.Flushed]
+    answer: Answer,
+    flushed: Callable[[], support.Flushed],
+    real: list[dict[str, object]],
+    mismatch: list[dict[str, object]],
 ) -> None:
     """Each count reaches the log before the records written after it."""
-    answer([*REAL, *MISMATCH])
+    answer([*real, *mismatch])
     out = flushed()
     assert run() == 0
     first = (
@@ -966,10 +1009,10 @@ def test_the_dropped_counts_are_flushed_as_said(
 
 
 def test_the_remaining_audits_are_listed_once_each_in_order(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """Three findings of two audits: the count, then each audit once, sorted."""
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
+    third = repointed(real[0], "actions/checkout@" + "d" * 40)
     other = copy.deepcopy(third)
     other["ident"] = "unpinned-uses"
     answer([other, third, third])
@@ -981,10 +1024,10 @@ def test_the_remaining_audits_are_listed_once_each_in_order(
 
 
 def test_findings_left_under_zizmor_s_0_are_refused(
-    capfd: pytest.CaptureFixture[str], answer: Answer
+    capfd: pytest.CaptureFixture[str], answer: Answer, real: list[dict[str, object]]
 ) -> None:
     """A clean status from zizmor with a finding left: recorded, and 1, never 0."""
-    third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
+    third = repointed(real[0], "actions/checkout@" + "d" * 40)
     answer([third], status=0)
     assert run() == 1
     out = capfd.readouterr().out
@@ -992,10 +1035,12 @@ def test_findings_left_under_zizmor_s_0_are_refused(
 
 
 def test_an_empty_primary_feature_is_the_audit_alone(
-    records_state: Records, monkeypatch: pytest.MonkeyPatch
+    records_state: Records,
+    monkeypatch: pytest.MonkeyPatch,
+    real: list[dict[str, object]],
 ) -> None:
     """A Primary location with no source: the message is the audit's name."""
-    third: list[dict[str, object]] = [repointed(REAL[0], "")]
+    third: list[dict[str, object]] = [repointed(real[0], "")]
     records_state.enter(
         monkeypatch, signer.Ran(PLANTED_SEVERITY, json.dumps(third).encode(), b"")
     )
@@ -1058,10 +1103,10 @@ def test_no_workflow_is_skipped_by_name(
 
 
 def test_the_signer_is_the_canon_s_declaration(
-    answer: Answer, monkeypatch: pytest.MonkeyPatch
+    answer: Answer, monkeypatch: pytest.MonkeyPatch, real: list[dict[str, object]]
 ) -> None:
     """The command asks the identity for `signer-workflow`, and judges by it."""
-    answer(REAL)
+    answer(real)
     asked = declaring(monkeypatch, "else/where")
     assert run() == HIGH
     assert asked == ["signer-workflow"]

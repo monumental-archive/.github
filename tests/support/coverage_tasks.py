@@ -9,7 +9,15 @@ import subprocess
 from decimal import Decimal
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import coverage_check, coverage_floor, coverage_measure, launcher, pytest_env
+from belt import (
+    coverage_check,
+    coverage_floor,
+    coverage_measure,
+    gate_cache_key,
+    launcher,
+    pytest_env,
+)
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -23,6 +31,17 @@ class Measured(NamedTuple):
     returncode: int
     stdout: str
     stderr: str
+
+
+def stable_digest() -> str:
+    """Name the stand-in `rustc` under `stable`, as a directory does (#1877).
+
+    Returns:
+        The directory digest of what it prints when RUSTUP_TOOLCHAIN
+        is `stable`, the toolchain the rows set.
+
+    """
+    return gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
 
 def in_tree(

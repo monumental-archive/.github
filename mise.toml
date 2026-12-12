@@ -36,8 +36,9 @@ dir = "{{cwd}}"
 #
 # pytest reads the belt's own config, mise/pytest.toml, which `measured`
 # passes with `-c` (belt/pytest_run.py, #2401), and nothing else:
-# maximum strictness, every warning an error. Belt Python is tested in
-# process (tests/conftest.py clears each test's environment to the
+# maximum strictness, every warning an error but pytest's own about its
+# temp-directory cleanup (#2807). Belt Python is tested in process
+# (tests/conftest.py clears each test's environment to the
 # hermetic one and fails a test that leaves the working directory
 # moved); a row that starts the belt runs the tracked belt under
 # ORG_PYTHON, which coverage does not see, and is a repository row.

@@ -14,16 +14,17 @@ import pytest
 
 from belt import (
     findings,
-    gate_cache_key,
     launcher,
     measured,
     pytest_env,
 )
-from tests.support import shared as support
+from tests.support.coverage_tasks import stable_digest
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
+
+    from tests.support import shared as support
 
 
 # A status the command exits with, for measured to pass back.
@@ -156,9 +157,6 @@ case "$1 ${2:-}" in
   *) ;;
 esac
 """
-# The directory digest of the stand-in `rustc` the rows run beside
-# (#1877), under the `stable` toolchain they set.
-STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
 
 class Rust:
@@ -175,7 +173,7 @@ class Rust:
         rustc(stubs)
         self.stubs = stubs
         self.log = row.tmp / "cargo.log"
-        self.target = self.tree / "target" / f"llvm-cov-target-{STABLE}"
+        self.target = self.tree / "target" / f"llvm-cov-target-{stable_digest()}"
         row.monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
         row.monkeypatch.setenv("STUB_LOG", str(self.log))
         row.monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")
