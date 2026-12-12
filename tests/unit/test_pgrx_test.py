@@ -48,7 +48,7 @@ from belt import (
     pgrx_test,
 )
 from tests.support import shared as support
-from tests.support.coverage_tasks import Measured, measure_in
+from tests.support.coverage_tasks import Measured, measure_in, stable_digest
 from tests.support.pgrx_test import (
     CARGO_STUB,
     LABEL,
@@ -58,7 +58,6 @@ from tests.support.pgrx_test import (
     environ,
     floor_text,
     package,
-    stable_digest,
     suites,
 )
 

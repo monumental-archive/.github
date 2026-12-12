@@ -16,7 +16,7 @@ import pytest
 
 from belt import coverage_run, findings, launcher
 from tests.support import shared as support
-from tests.support.pgrx_test import stable_digest
+from tests.support.coverage_tasks import stable_digest
 
 if TYPE_CHECKING:
     from collections.abc import Callable

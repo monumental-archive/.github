@@ -15,11 +15,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.repo import support as repo_support
+from tests.support.coverage_tasks import stable_digest
 from tests.support.pgrx_test import (
     LABEL,
     MAJORS,
     Planted,
-    stable_digest,
     suites,
 )
 

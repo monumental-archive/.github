@@ -173,9 +173,7 @@ def report_of(source: bytes) -> dict[str, object]:
         The report's object.
 
     """
-    report = json.loads(source)
-    assert isinstance(report, dict)
-    return report
+    return decoded.as_object(decoded.load_json(source), "the report")
 
 
 def refusal(load: Callable[[bytes], object], source: bytes) -> str:
@@ -1037,29 +1035,6 @@ def plant(repo: Repo, name: str, body: bytes) -> None:
         ("pr", dumps([{**PR, "labels": ["hold"]}]), "a label is not an object"),
         ("policy", b"[]", "the policy is not an object"),
         ("report", b"[]", "the report is not an object"),
-        ("report", report_with("facts", "x"), "the facts is not a list"),
-        ("report", report_with("facts", [1]), "a fact is not an object"),
-        (
-            "report",
-            report_with("facts", [{"name": "supportedReleases", "value": 1}]),
-            "the fact supportedReleases is not a string",
-        ),
-        ("report", report_with("findings", "x"), "the findings is not a list"),
-        ("report", report_with("findings", [1]), "a finding is not an object"),
-        (
-            "report",
-            report_with(
-                "findings", [{"subject": SUPPORTED, "assertion": 1, "detail": ""}]
-            ),
-            "a finding's assertion is not a string",
-        ),
-        (
-            "report",
-            report_with(
-                "findings", [{"subject": SUPPORTED, "assertion": "", "detail": 1}]
-            ),
-            "a finding's detail is not a string",
-        ),
         ("issues", b"{}", "issues is not a list"),
         ("Cargo.lock", b'package = "x"\n', "Cargo.lock's packages is not a list"),
         ("Cargo.lock", b"package = [1]\n", "a Cargo.lock package is not an object"),
@@ -1096,6 +1071,39 @@ def test_a_document_of_the_wrong_shape_is_named(
 ) -> None:
     """Each value read is named when it is not the shape the decision needs."""
     plant(repo, name, body)
+    repo.fails(f"cannot decide: {message}")
+
+
+# The affected report with one key's value replaced, by key and value.
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("facts", "x", "the facts is not a list"),
+        ("facts", [1], "a fact is not an object"),
+        (
+            "facts",
+            [{"name": "supportedReleases", "value": 1}],
+            "the fact supportedReleases is not a string",
+        ),
+        ("findings", "x", "the findings is not a list"),
+        ("findings", [1], "a finding is not an object"),
+        (
+            "findings",
+            [{"subject": SUPPORTED, "assertion": 1, "detail": ""}],
+            "a finding's assertion is not a string",
+        ),
+        (
+            "findings",
+            [{"subject": SUPPORTED, "assertion": "", "detail": 1}],
+            "a finding's detail is not a string",
+        ),
+    ],
+)
+def test_a_report_of_the_wrong_shape_is_named(
+    repo: Repo, key: str, value: object, message: str
+) -> None:
+    """Each report value read is named when it is not the shape needed."""
+    plant(repo, "report", report_with(key, value))
     repo.fails(f"cannot decide: {message}")
 
 

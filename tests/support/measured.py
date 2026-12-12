@@ -18,7 +18,7 @@ from belt import (
     measured,
     pytest_env,
 )
-from tests.support.pgrx_test import stable_digest
+from tests.support.coverage_tasks import stable_digest
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

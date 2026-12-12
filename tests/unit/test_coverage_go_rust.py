@@ -23,8 +23,8 @@ from tests.support.coverage_tasks import (
     Measured,
     init_tree,
     measure_in,
+    stable_digest,
 )
-from tests.support.pgrx_test import stable_digest
 
 if TYPE_CHECKING:
     import pytest
