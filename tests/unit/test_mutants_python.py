@@ -32,6 +32,23 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+# The pytest environment's interpreter, stood in: every row that stands
+# mutmut in records the interpreter the leg hands it.
+VENV = "/planted/pytest/.venv/bin/python"
+
+
+@pytest.fixture
+def venv(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Stand the pytest environment in: its interpreter, never built.
+
+    Returns:
+        The interpreter the leg is handed.
+
+    """
+    monkeypatch.setattr(pytest_env, "python", lambda _label: VENV)
+    return VENV
+
+
 @pytest.fixture
 def leg(
     as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
@@ -363,6 +380,7 @@ def test_an_adopted_tree_with_no_pytest_is_red_by_name(
     )
 
 
+@pytest.mark.usefixtures("venv")
 def test_mutmut_runs_every_mutant_and_lists_them(
     tmp_path: Path,
     leg: support.Enter,
@@ -370,14 +388,14 @@ def test_mutmut_runs_every_mutant_and_lists_them(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """One `mutmut run`, no pattern: mutmut decides what to run (#2698).
+    """One `mutmut run`, no pattern, in the pytest environment (#2698).
 
     The list is every mutant mutmut generated, killed ones included.
     """
     called: list[tuple[str, ...]] = []
 
-    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
-        called.append(args)
+    def recorded(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        called.append((venv, *args))
         out = "    pkg.add.x_add__mutmut_1: killed\n"
         return subprocess.CompletedProcess(["mutmut", *args], 0, out, "")
 
@@ -391,7 +409,7 @@ def test_mutmut_runs_every_mutant_and_lists_them(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert called == [("run",), ("results", "--all", "true")]
+    assert called == [(VENV, "run"), (VENV, "results", "--all", "true")]
     assert out == "audit:mutants: python: 1 mutant(s), 1 killed\n"
 
 
@@ -475,18 +493,19 @@ def test_the_leg_starts_mutmut_as_a_module_with_no_config_of_its_own(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`-m mutmut` and its arguments; no `-c`, no bootstrap, nothing on the path."""
-    started: list[tuple[list[str], dict[str, str]]] = []
+    started: list[tuple[list[str], dict[str, object]]] = []
 
     def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
-        env = options["env"]
-        assert isinstance(env, dict)
-        started.append((argv, env))
+        started.append((argv, options))
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", run)
     mutants_python.mutmut("/venv/bin/python", "run")
-    [(argv, env)] = started
+    [(argv, options)] = started
+    env = options.pop("env")
+    assert isinstance(env, dict)
     assert argv == ["/venv/bin/python", "-m", "mutmut", "run"]
+    assert options == {"capture_output": False, "text": True}
     assert "PYTHONPATH" not in env
     assert env["PYTEST_ADDOPTS"] == shlex.join(["-c", str(pytest_run.CONFIG)])
 
@@ -494,12 +513,16 @@ def test_the_leg_starts_mutmut_as_a_module_with_no_config_of_its_own(
 def test_pytest_addopts_ends_with_the_belt_s_config_after_the_caller_s(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The caller's value first, each word kept, then `-c` and the belt's file."""
+    """The caller's value first, each word kept, then `-c` and the belt's file.
+
+    A listing is read: its output is captured, as text.
+    """
     started: list[dict[str, str]] = []
 
     def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
-        env = options["env"]
+        env = options.pop("env")
         assert isinstance(env, dict)
+        assert options == {"capture_output": True, "text": True}
         started.append(env)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -604,6 +627,7 @@ def pushed(tmp_path: Path, leg: support.Enter, track: support.Track) -> Pushed:
     return Pushed(root, base, head)
 
 
+@pytest.mark.usefixtures("venv")
 def test_with_no_state_mutmut_runs_on_the_base_before_the_head(
     pushed: Pushed,
     monkeypatch: pytest.MonkeyPatch,
@@ -617,8 +641,10 @@ def test_with_no_state_mutmut_runs_on_the_base_before_the_head(
     is not judged, and pkg.sub's, which the change adds, is.
     """
     runs: list[str] = []
+    venvs: set[str] = set()
 
-    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def recorded(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        venvs.add(venv)
         at = gated.git(pushed.root, "rev-parse", "HEAD")
         if args[0] == "run":
             runs.append(at)
@@ -632,13 +658,148 @@ def test_with_no_state_mutmut_runs_on_the_base_before_the_head(
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert runs == [pushed.base, pushed.head]
+    assert (runs, venvs) == ([pushed.base, pushed.head], {VENV})
     assert out == (
         "audit:mutants: python: no state kept; building it on the base"
         f" {pushed.base}\n"
         "audit:mutants: python: the change answers for 1 of 2 mutant(s)\n"
         f"  {gated.ADDED}: killed\n"
         "audit:mutants: python: 1 mutant(s), 1 killed\n"
+    )
+
+
+def listing(*mutants: tuple[str, str]) -> str:
+    """Write `mutmut results --all true`'s lines for these mutants.
+
+    Returns:
+        The listing.
+
+    """
+    return "".join(f"    {name}: {status}\n" for name, status in mutants)
+
+
+@pytest.mark.usefixtures("venv")
+def test_a_module_the_change_holds_is_judged_by_the_diff_alone(
+    pushed: Pushed,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A state kept, and no status changed: pkg/sub.py's mutant, and no other.
+
+    The change adds pkg/sub.py, so pkg.sub is judged by the diff of the
+    tree to its base alone; pkg.add's mutant, killed before and after,
+    is not.
+    """
+    (pushed.root / "mutants").mkdir()
+    kept = listing((gated.HELD, "killed"), (gated.ADDED, "killed"))
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(["mutmut", *args], 0, kept, "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out == (
+        "audit:mutants: python: the change answers for 1 of 2 mutant(s)\n"
+        f"  {gated.ADDED}: killed\n"
+        "audit:mutants: python: 1 mutant(s), 1 killed\n"
+    )
+
+
+@pytest.mark.usefixtures("venv")
+def test_a_base_that_cannot_be_checked_out_is_refused(
+    pushed: Pushed,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A local edit to a file the base lacks: git's refusal, and mutmut never runs."""
+    (pushed.root / "pkg" / "sub.py").write_text(support.SUB + "# edited\n")
+    ran: list[str] = []
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        ran.append(args[0])
+        return subprocess.CompletedProcess(["mutmut", *args], 0, "", "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    assert launcher.ended(lambda: mutants_python.main(["gate"])) == 1
+    assert ran == []
+    assert capfd.readouterr().err.startswith(
+        f"audit:mutants: python: the base {pushed.base} cannot be checked out: error: "
+    )
+
+
+@pytest.mark.usefixtures("venv")
+def test_a_head_that_cannot_be_checked_out_again_is_refused(
+    pushed: Pushed,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The base's run leaves a file the head tracks: git's refusal, after it."""
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        (pushed.root / "pkg" / "sub.py").write_text("# left by the run\n")
+        return subprocess.CompletedProcess(
+            ["mutmut", *args], 0, listing((gated.HELD, "killed")), ""
+        )
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    assert launcher.ended(lambda: mutants_python.main(["gate"])) == 1
+    assert gated.git(pushed.root, "rev-parse", "HEAD") == pushed.base
+    assert capfd.readouterr().err.startswith(
+        "audit:mutants: python: the head cannot be checked out again: error: "
+    )
+
+
+@pytest.mark.usefixtures("venv")
+def test_a_failed_mutmut_run_is_red_by_its_exit(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Mutmut's run exits 1: its exit, whatever it would list."""
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        out = listing((gated.HELD, "killed"))
+        return subprocess.CompletedProcess(["mutmut", *args], 1, out, "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
+    assert launcher.ended(lambda: mutants_python.main([])) == 1
+    assert capfd.readouterr() == (
+        "",
+        "audit:mutants: python: mutmut run exited 1; see above\n",
+    )
+
+
+@pytest.mark.usefixtures("venv")
+def test_a_survivor_reds_the_leg_by_its_function(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One survivor among the list: its finding, and the leg's exit 1."""
+    kept = listing(
+        ("pkg.chain.x_total__mutmut_1", "killed"),
+        ("pkg.chain.x_total__mutmut_2", "survived"),
+    )
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(["mutmut", *args], 0, kept, "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
+    assert launcher.ended(lambda: mutants_python.main([])) == 1
+    assert capfd.readouterr() == (
+        "audit:mutants: python: 2 mutant(s), 1 killed\n",
+        (
+            "audit:mutants: pkg.chain.total: 1 mutant(s) survived\n"
+            "  pkg.chain.x_total__mutmut_2\n"
+        ),
     )
 
 
@@ -658,6 +819,8 @@ def test_the_base_is_the_events_own(
         "push": {"before": base[:12], "after": head},
     }
     if event:
+        # origin/main moved on: only the event names the base.
+        gated.git(pushed.root, "update-ref", "refs/remotes/origin/main", head)
         gated.evented(monkeypatch, tmp_path, event, named[event])
     assert mutants_python.base() == base
 

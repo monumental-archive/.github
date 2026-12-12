@@ -772,8 +772,7 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
 def test_a_file_that_does_not_decode_is_refused(planted_state: Planted) -> None:
     """A shards.toml TOML cannot read is red, its reason named."""
     got = planted_state.red(THREE, "lint = [")
-    assert len(got) == 1
-    assert got[0].startswith(f"{gate_shard.FILE}: ")
+    assert got == [f"{gate_shard.FILE}: Invalid value (at end of document)"]
 
 
 def test_a_leg_that_is_no_table_is_refused(planted_state: Planted) -> None:
@@ -1304,6 +1303,58 @@ def test_a_shard_that_ran_and_left_no_times_is_red(
     )
 
 
+def test_a_report_dealt_nothing_does_not_end_the_walk(
+    gate: Gate,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Shard 1 owes no times; shard 2, after it, ran both and left none: red."""
+    as_task("union")
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: '[test]\n"test:py" = 2\n'}, track)
+    reports = gate.tree.parent / "reports"
+    ran(reports, 1, "pytest", [], timed=False)
+    ran(reports, 2, "pytest", ["a", "b"], timed=False)
+    assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 1
+    suffix = shard_times.FORMATS["pytest"][0]
+    assert capfd.readouterr().err == (
+        f"union: test:py: shard 2 of 2 ran pytest and left no time report"
+        f" ({suffix}) beside its report\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param(("", [], "is not an object"), id="the report"),
+        pytest.param(("runner", 7, "runner is not a string"), id="runner"),
+        pytest.param(("ran", "a", "ran is not a list"), id="ran"),
+        pytest.param(("task", 7, "task is not a string"), id="task"),
+        pytest.param(("shard", "1", "shard is not an integer"), id="shard"),
+        pytest.param(("of", "2", "of is not an integer"), id="of"),
+    ],
+)
+def test_a_report_that_does_not_decode_is_named_by_its_path(
+    row: tuple[str, object, str],
+    gate: Gate,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each field the time check reads, of the wrong type: the file and field."""
+    field, value, said = row
+    as_task("union")
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: '[test]\n"test:py" = 2\n'}, track)
+    reports = gate.tree.parent / "reports"
+    ran(reports, 1, "pytest", ["a"], timed=False)
+    [path] = reports.glob(f"*{shard.RAN}")
+    body = json.loads(path.read_text())
+    path.write_text(json.dumps({**body, field: value} if field else value))
+    assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 1
+    where = f"{path}: " if field else f"{path} "
+    assert capfd.readouterr().err == f"union: {where}{said}\n"
+
+
 @pytest.mark.parametrize(
     ("runner", "units"),
     [
@@ -1689,6 +1740,18 @@ def test_a_measured_rust_row_exports_its_profiles(
     assert gate.calls() == ["1/1|run test:ts", "|env --json"]
     assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set")]
     assert "PLANT_MISE_ENV" not in os.environ
+
+
+def test_a_row_whose_side_by_side_runs_pass_exports_after_them(
+    gate: Gate, track: support.Track
+) -> None:
+    """`test` beside `build` and `test:pgrx`, both green: the export follows."""
+    seen = plant_export(gate, track)
+    gate.plant({"mise.toml": OWN_RUN}, track)
+    assert (
+        launcher.ended(lambda: gate_shard.main(["run", "test", "test", "1", "1"])) == 0
+    )
+    assert seen == [(["test", "rust-export"], str(gate.bin / "run"), "set")]
 
 
 def test_a_refused_export_is_written_under_the_rows_task(

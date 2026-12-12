@@ -75,8 +75,9 @@ measured from where it left origin/main, its merge base.
 
 THE GATE JUDGES WHAT THE CHANGE DID (`changed`), and nothing else in
 the package: every mutant of a module whose file the change holds (the
-diff of base to head under the source paths), so a touched module's
-standing survivors come with it; and every mutant whose status after
+files the tree mutmut mutates differs in from the base; a file outside
+the package names no mutant's module), so a touched module's standing
+survivors come with it; and every mutant whose status after
 the run is not its status before, or that the state did not hold. Both
 statuses are mutmut's own list, `mutmut results --all true`, read
 before and after the run; the leg reads no file of mutmut's. The weekly
@@ -116,7 +117,6 @@ LEG = "python"
 SETUP = "setup.cfg"
 COPY = "mutants"
 KILLED = frozenset({"killed", "timeout"})
-EXIT_RED = 1
 # One result line of `mutmut results --all true`.
 RESULT = re.compile(r"\s*(\S+): (.+)")
 # A mutant's name: its module, then mutmut's key for its function
@@ -315,7 +315,7 @@ def base() -> str:
 
     """
     named = named_base()
-    done = git("rev-parse", "--verify", "--quiet", f"{named}^{{commit}}")
+    done = git("rev-parse", f"{named}^{{commit}}")
     if done.returncode:
         msg = f"the base commit {named} is not in the checkout"
         raise findings.RefusedError(msg, subject=LEG)
@@ -368,7 +368,8 @@ def adoption() -> list[str] | None:
     """Read what the repository adopts, and hold it to the leg's rules.
 
     Returns:
-        The source paths, or None when the repository adopts nothing.
+        The tracked Python files under the source paths, or None when
+        the repository adopts nothing.
 
     Raises:
         findings.RefusedError: the configuration does not parse, or
@@ -384,7 +385,7 @@ def adoption() -> list[str] | None:
         raise findings.RefusedError(
             f"{name} [mutmut] names no source_paths", subject=LEG
         )
-    return sources
+    return tracked(*(str(Path(s) / "*.py") for s in sources))
 
 
 def prepare() -> list[str] | None:
@@ -394,7 +395,8 @@ def prepare() -> list[str] | None:
     is said at once, the pytest environment's last.
 
     Returns:
-        The source paths, or None when the repository adopts nothing.
+        The tracked Python files under the source paths, or None when
+        the repository adopts nothing.
 
     Raises:
         ExceptionGroup: each refusal, a `findings.RefusedError`, in the
@@ -403,13 +405,12 @@ def prepare() -> list[str] | None:
     """
     refused: list[findings.RefusedError] = []
     try:
-        sources = adoption()
+        files = adoption()
     except findings.RefusedError as refusal:
         refused.append(refusal)
     else:
-        if sources is None:
+        if files is None:
             return None
-        files = tracked(*(str(Path(s) / "*.py") for s in sources))
         if mutation_pragmas.main(files) != 0:
             refused.append(
                 findings.RefusedError(
@@ -423,7 +424,7 @@ def prepare() -> list[str] | None:
                 )
             )
         if not refused:
-            return sources
+            return files
     try:
         pytest_env.python(label())
     except findings.RefusedError as missing:
@@ -475,21 +476,24 @@ def built(venv: str, measured: str) -> None:
         findings.RefusedError: a checkout fails, or the base's run does.
 
     """
-    print(f"{label()}: no state kept; building it on the base {measured}", flush=True)
-    away = git("checkout", "--quiet", "--detach", measured)
+    print(
+        f"{label()}: no state kept; building it on the base {measured}",
+        flush=True,  # pragma: no mutate -- it orders the line before mutmut's in a piped log; pytest's capture writes through, so no row can tell
+    )
+    away = git("checkout", measured)
     if away.returncode:
         msg = f"the base {measured} cannot be checked out: {away.stderr.strip()}"
         raise findings.RefusedError(msg, subject=LEG)
     try:
         run(venv)
     finally:
-        back = git("checkout", "--quiet", "-")
+        back = git("checkout", "-")
     if back.returncode:
         msg = f"the head cannot be checked out again: {back.stderr.strip()}"
         raise findings.RefusedError(msg, subject=LEG)
 
 
-def gate(venv: str, sources: list[str]) -> dict[str, str]:
+def gate(venv: str) -> dict[str, str]:
     """Judge what the change did, from the base's state.
 
     Returns:
@@ -501,7 +505,7 @@ def gate(venv: str, sources: list[str]) -> dict[str, str]:
         built(venv, measured)
     before = statuses(venv)
     after = run(venv)
-    diff = git("diff", "--name-only", "-z", measured, "HEAD", "--", *sources)
+    diff = git("diff", "--name-only", "-z", measured)
     modules = {module_of(f) for f in diff.stdout.split("\0") if f.endswith(".py")}
     judged = changed(before, after, modules)
     print(f"{label()}: the change answers for {len(judged)} of {len(after)} mutant(s)")
@@ -525,22 +529,20 @@ def leg(judging: str | None) -> int:
     """Run the leg, weekly or in the gate.
 
     Returns:
-        0 when every mutant judged was killed or the leg skips, 1
-        otherwise; a refusal is the launcher's to write.
+        0: a survivor is a finding written, which the launcher ends 1
+        (#2280), and a refusal the launcher's to write.
 
     """
-    sources = prepare()
-    if sources is None:
+    if prepare() is None:
         print(f"{label()}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         return 0
     venv = pytest_env.python(label())
-    judged = gate(venv, sources) if judging == "gate" else weekly(venv)
+    judged = gate(venv) if judging == "gate" else weekly(venv)
     killed = sum(1 for s in judged.values() if s in KILLED)
-    red = verdict(judged)
-    for subject, message, names in red:
+    for subject, message, names in verdict(judged):
         findings.finding(subject, message, names)
     print(f"{label()}: {len(judged)} mutant(s), {killed} killed")
-    return EXIT_RED if red else 0
+    return 0
 
 
 class Args(argparse.Namespace):

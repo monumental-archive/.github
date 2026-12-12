@@ -85,14 +85,14 @@ def unlocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_project_with_no_lock_is_refused_in_uvs_words(
     unlocked: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A pyproject.toml and no uv.lock: uv's refusal carried whole."""
+    """A pyproject.toml and no uv.lock: uv's refusal carried whole, under the leg."""
     with pytest.raises(findings.RefusedError) as refused:
-        pytest_env.python(LABEL)
+        pytest_env.python(f"{TASK}: python")
     refused.value.write()
     assert capfd.readouterr() == (
         "",
         (
-            f"{TASK}: the pytest environment ({unlocked}) cannot be built from"
+            f"{TASK}: python: the pytest environment ({unlocked}) cannot be built from"
             " its lock:\n"
             "  error: Unable to find lockfile at `uv.lock`, but `--locked` was"
             " provided. To create a lockfile, run `uv lock` or `uv sync`"
@@ -269,10 +269,10 @@ def test_a_python3_that_cannot_say_its_version_names_no_key(
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(bins))
     with pytest.raises(findings.RefusedError) as refused:
-        pytest_env.key(LABEL)
+        pytest_env.key(f"{TASK}: python")
     refused.value.write()
     assert capfd.readouterr().err == (
-        f"{TASK}: {stub} cannot say its version, so the environment has no"
+        f"{TASK}: python: {stub} cannot say its version, so the environment has no"
         " key:\n"
         "  mise ERROR no python configured\n"
     )
