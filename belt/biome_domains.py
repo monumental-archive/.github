@@ -21,12 +21,19 @@ claimable.
   different rules: red, each rule named, enforced ones first;
   a nursery row biome does not know, or whose domain biome reports
   differently: red, each row named;
+  a nursery row whose domain the domain table has no row for: red,
+  each row and its domain named (#2813);
   otherwise both counts.
+
+A nursery rule is on only when the org config names it (#2813), so a
+named rule's domain is held here, in the gate, where the rule is
+named: a domain with no row is no repository's to claim, and the
+generator turns the rule off in every one.
 
 Every check that can run does, and every refusal is raised together
 after the last, one group (#2500, #2706): only no biome, or no version
 from it, stops the run, and a table that does not read stops only its
-own table's checks.
+own table's checks and the one check that reads both tables.
 
 The trigger names are compared without their versions: a dependency
 spec bumping its floor is biome tightening a rule, not the table going
@@ -85,6 +92,10 @@ DRIFT_ADVICE = (
 )
 NURSERY_ADVICE = (
     "re-derive it from `biome explain` — a wrong row is a rule in the wrong repo"
+)
+UNTABLED_ADVICE = (
+    "add each domain to mise/biome-domains.tsv — a domain with no row is no repo's",
+    "to claim, so the generator turns the rule off in every repo",
 )
 # The heading that follows an explanation's `Domains` section.
 DESCRIPTION = "Description"
@@ -383,18 +394,30 @@ def nursery_problems(table: list[Nursery]) -> list[str]:
     return problems
 
 
-def judge_domains(path: Path) -> int:
+def untabled(table: list[Nursery], tabled: frozenset[str]) -> list[str]:
+    """Name the nursery rows whose domain the domain table has no row for.
+
+    Returns:
+        One line per row, in table order; a row of no domain is none.
+
+    """
+    return [
+        f'{row.rule}: domain "{row.domain}"'
+        for row in table
+        if row.domain not in {NO_DOMAIN, *tabled}
+    ]
+
+
+def judge_domains(table: list[Domain]) -> int:
     """Hold the domain table against biome.
 
     Returns:
         How many rows it has, when it agrees.
 
     Raises:
-        findings.RefusedError: a row of the wrong shape, or rows biome
-            disagrees with.
+        findings.RefusedError: rows biome disagrees with.
 
     """
-    table = domains(path)
     problems = domain_problems(table)
     if problems:
         raise findings.RefusedError(
@@ -423,11 +446,12 @@ def judge_drift(config: Path, table: list[Nursery]) -> None:
         )
 
 
-def judge_nursery(path: Path, config: Path) -> int:
-    """Hold the nursery table against the org config and against biome.
+def judge_nursery(path: Path, config: Path, tabled: frozenset[str] | None) -> int:
+    """Hold the nursery table against the org config, biome and the domains.
 
-    Each is judged whatever the other finds: neither reads the other's
-    result.
+    Each is judged whatever the others find: none reads another's
+    result. `tabled` is the domain table's domains, None when that table
+    does not read, so that no row is held against it.
 
     Returns:
         How many rows it has, when it agrees.
@@ -436,7 +460,8 @@ def judge_nursery(path: Path, config: Path) -> int:
 
     Raises:
         ExceptionGroup: drift from the config, then rows biome disagrees
-            with, each a `findings.RefusedError`.
+            with, then rows whose domain has no row, each a
+            `findings.RefusedError`.
 
     """
     table = nursery(path)
@@ -453,6 +478,14 @@ def judge_nursery(path: Path, config: Path) -> int:
                 [*problems, NURSERY_ADVICE],
             )
         )
+    missing = [] if tabled is None else untabled(table, tabled)
+    if missing:
+        refused.append(
+            findings.RefusedError(
+                "the nursery table names domains the domain table has no row for",
+                [*missing, *UNTABLED_ADVICE],
+            )
+        )
     if refused:
         raise ExceptionGroup(str(path), refused)
     return len(table)
@@ -462,7 +495,8 @@ def main(argv: list[str]) -> int:
     """Hold the org's biome domain tables against the pinned biome.
 
     Both tables are judged whatever the other finds; only a biome that
-    is missing or will not say its version stops the run.
+    is missing or will not say its version stops the run. A domain table
+    that does not read holds no nursery row's domain.
 
     Returns:
         0 when they agree, or when the domain table is not tracked here;
@@ -492,16 +526,18 @@ def main(argv: list[str]) -> int:
     task = findings.task_name()
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = []
     agree: list[str] = []
+    tabled: frozenset[str] | None = None
     try:
-        agree.append(f"{judge_domains(args.domains)} domains")
+        rows = domains(args.domains)
+        tabled = frozenset(row.name for row in rows)
+        agree.append(f"{judge_domains(rows)} domains")
     except findings.RefusedError as refusal:
         refused.append(refusal)
     table = tracked.has(str(args.nursery_table))
     if table:
         try:
-            agree.append(
-                f"{judge_nursery(args.nursery_table, args.config)} nursery rules"
-            )
+            judged = judge_nursery(args.nursery_table, args.config, tabled)
+            agree.append(f"{judged} nursery rules")
         except* findings.RefusedError as group:
             refused.append(group)
     if refused:

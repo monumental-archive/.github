@@ -4,9 +4,9 @@
 # #695 made `linter.domains` real: the belt writes "none" for every
 # identity domain a repo did not claim, and a domain at "none" stops its
 # rules. That is true of the eight stable groups and FALSE of nursery,
-# because `preset: "all"` excludes nursery and naming each rule is the
-# only mechanism biome offers (#445) — and an explicitly named rule beats
-# its own domain being "none". Measured on monumental-archive with
+# because `preset: "all"` excludes nursery and a nursery rule is on only
+# when biome-org.json names it (#445, #2813) — and an explicitly named
+# rule beats its own domain being "none". Measured on monumental-archive with
 # `reactNative: "none"` throughout: `noReactNativeRawText` fires 1 with
 # the rule named "on", 0 with the name removed. Nothing else changed.
 #
@@ -27,7 +27,9 @@
 # the canon's own gate, and it also holds this file's rule set
 # against the nursery block in biome-org.json in BOTH directions, so a
 # rule added to one and not the other reddens rather than silently
-# escaping its domain again.
+# escaping its domain again. And it holds each row's domain to a row of
+# biome-domains.tsv: a domain with no row there is no repository's to
+# claim, so the generator would turn the rule off in every one (#2813).
 noAccidentalBitwiseOperators	-
 noArgumentsCallerOrCallee	-
 noArrayDelete	types

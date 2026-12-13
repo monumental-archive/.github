@@ -5,7 +5,8 @@ config planted and tracked, and a stub `biome` first on PATH that
 answers `--version` and `explain RULE` from the row's own answers, then
 asserts the exit status and every line printed: no biome, each way a
 domain row or a nursery row disagrees with biome, the two directions of
-nursery drift, a config that is not JSON, no nursery table, and the
+nursery drift, a config that is not JSON, a nursery row whose domain
+the domain table has no row for (#2813), no nursery table, and the
 pass. Each refusal of the typed table readers and each branch of the
 version reader has its own row (#2448), each a `findings.RefusedError`.
 Every row calls the command's `main` in this process, ended as the
@@ -23,6 +24,7 @@ from belt import biome_domains, decoded, findings, launcher
 from tests.support import shared as support
 from tests.support.biome_domains import (
     CONFIG,
+    DOMAIN_TABLE,
     DOMAINS,
     NURSERY,
     TASK,
@@ -276,13 +278,60 @@ def test_a_domain_finding_does_not_hide_the_nursery(
 def test_a_malformed_domain_table_does_not_hide_the_nursery(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A domain row of the wrong shape and an unknown nursery rule: both."""
+    """A domain row of the wrong shape and an unknown nursery rule: both.
+
+    The unread table holds no nursery row's domain: `noA`'s `react` is
+    not said to have no row.
+    """
     planted.write(DOMAINS, "react\n")
     del planted.answers["noB"]
     planted.answer()
     refused = f"{TASK}: {DOMAINS}:1: the second column is identity or org: react"
     nursery = nursery_red("noB: biome does not know it")[2]
     assert run(capfd) == (1, [], [refused, *nursery])
+
+
+UNTABLED = [
+    f"{TASK}: the nursery table names domains the domain table has no row for",
+    '  noB: domain "convex"',
+    "  add each domain to mise/biome-domains.tsv — a domain with no row is no repo's",
+    "  to claim, so the generator turns the rule off in every repo",
+]
+
+
+def test_a_nursery_domain_with_no_row_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A named nursery rule's domain the domain table lacks: the row and domain."""
+    planted.write(NURSERY, "noA\treact\nnoB\tconvex\n")
+    planted.answers["noB"] = explanation("convex")
+    planted.answer()
+    assert run(capfd) == (1, [], UNTABLED)
+
+
+def test_a_nursery_domain_with_a_row_passes(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The same row, its domain tabled: both tables agree."""
+    planted.write(NURSERY, "noA\treact\nnoB\tconvex\n")
+    planted.write(DOMAINS, f"{DOMAIN_TABLE}convex\tidentity\tuseConvex\tconvex\n")
+    planted.answers["noB"] = explanation("convex")
+    planted.answers["useConvex"] = explanation("convex", ("convex@>=1.0.0",))
+    planted.answer()
+    said = f"{TASK}: 3 domains and 2 nursery rules agree with biome {VERSION}"
+    assert run(capfd) == (0, [said], [])
+
+
+def test_a_domain_with_no_row_does_not_hide_the_nursery_rows(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A moved nursery rule and a domain with no row: both, red once."""
+    planted.write(NURSERY, "noA\treact\nnoB\tconvex\n")
+    planted.answers["noA"] = explanation("vue")
+    planted.answers["noB"] = explanation("convex")
+    planted.answer()
+    nursery = nursery_red('noA: biome says domain "vue", the table says "react"')[2]
+    assert run(capfd) == (1, [], [*nursery, *UNTABLED])
 
 
 def test_drift_does_not_hide_the_nursery_rows(
