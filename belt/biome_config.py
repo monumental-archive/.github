@@ -268,11 +268,11 @@ def silence_nursery(
     """Switch off nursery rules belonging to a framework this repo is not.
 
     A domain at "none" stops the rules of the eight stable groups and does
-    NOT stop a nursery rule the org named "on" — biome offers no bulk
-    switch for nursery, so every one of them is named, and a named rule
-    wins. This closes that in the one place the org can: the generated
-    config, where the repository's identity is already known. `config`
-    is the generated config, its nursery block switched in place.
+    NOT stop a nursery rule the org named "on" — a nursery rule is on
+    only when the org names it (#2813), and a named rule wins. This
+    closes that in the one place the org can: the generated config,
+    where the repository's identity is already known. `config` is the
+    generated config, its nursery block switched in place.
 
     Returns:
         How many rules were switched off. A `linter`, `rules` or

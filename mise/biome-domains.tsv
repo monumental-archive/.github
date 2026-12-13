@@ -21,11 +21,14 @@
 # `lint:biome-domains` re-derives it against the pinned binary in the
 # canon's own gate, one explain call per row, so a renamed rule or a
 # changed trigger reddens rather than rotting. `audit:biome-rules` holds
-# the domain LIST against the domains biome's rules carry — every rule
-# the pinned version's published schema names, each explained — which
-# is the network half and catches biome growing a domain. A domain
-# biome declares with no rule in it (`convex` at 2.6.9) switches
-# nothing, so it has no row until a rule carries it.
+# the domain LIST against the domains biome's stable rules carry — every
+# stable rule the pinned version's published schema names, each
+# explained — which is the network half and catches biome growing a
+# domain. A nursery rule is on only when biome-org.json names it
+# (#2813), so a domain only nursery rules carry (`convex` at 2.6.10)
+# switches nothing on, and it has no row until a stable rule carries it
+# or a named nursery rule does: `lint:biome-domains` holds each row of
+# biome-nursery-domains.tsv to a domain this file names.
 #
 # KIND is the one adjudicated column. `project` and `types` are org
 # strictness on biome's own metadata: neither has a dependency trigger at

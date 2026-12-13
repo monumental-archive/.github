@@ -1,17 +1,18 @@
 """Table tests for audit:biome-rules (#2191).
 
-Each row plants an org config, a domain table, a stub `biome` that
-prints the row's version line and exits with its status, and a schema
-served from 127.0.0.1 standing in for biomejs.dev, then asserts the
-exit status and every line printed: no biome,
-a failing or unreadable `--version` (red, #2448), an unreachable
-schema, a schema this does not read, a malformed table row, an unnamed
-nursery rule, a rule biome cannot explain, an unnamed domain a rule
-carries, everything named, and pairs of findings one run says
-before its one red (#2500). The stub answers `biome explain` with
-each rule's domains, as the row plants them. The files are planted as
-the module's MISE, and every row calls the command's `main` in this
-process, ended as the launcher ends it.
+Each row plants a domain table, a stub `biome` that prints the row's
+version line and exits with its status, and a schema served from
+127.0.0.1 standing in for biomejs.dev, then asserts the exit status
+and every line printed: no biome, a failing or unreadable `--version`
+(red, #2448), an unreachable schema, a schema this does not read, a
+malformed table row, a stable rule biome cannot explain, an unnamed
+domain a stable rule carries, an unnamed nursery rule and a domain
+only nursery rules carry (neither a finding, #2813), everything named,
+and a pair of findings one run says before its one red (#2500). The
+stub answers `biome explain` with each rule's domains, as the row
+plants them. The table is planted as the module's MISE, and every row
+calls the command's `main` in this process, ended as the launcher ends
+it.
 """
 
 import functools
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING, NoReturn, override
 
 import pytest
 
-from belt import biome_rules, findings, launcher, typed_std
+from belt import biome_rules, launcher, typed_std
 
 if TYPE_CHECKING:
     import urllib.request
@@ -50,9 +51,6 @@ react\tidentity\tuseHookAtTopLevel\treact
 
 project\torg\tnoImportCycles
 """
-ADVICE = (
-    "  add them to mise/biome-org.json — an unnamed nursery rule is simply not enforced"
-)
 
 
 def group(name: str, rules: list[str]) -> dict[str, object]:
@@ -108,7 +106,7 @@ class Quiet(SimpleHTTPRequestHandler):
 
 
 class Planted:
-    """A config, a table, a stub biome and a schema root, in one tree."""
+    """A table, a stub biome and a schema root, in one tree."""
 
     def __init__(
         self,
@@ -116,9 +114,8 @@ class Planted:
         monkeypatch: pytest.MonkeyPatch,
         request: pytest.FixtureRequest,
     ) -> None:
-        """Plant a config naming `useA`, TABLE, and a biome alone on PATH."""
+        """Plant TABLE, and a biome alone on PATH."""
         self.root = tmp_path
-        self.config = tmp_path / "biome-org.json"
         self.table = tmp_path / "biome-domains.tsv"
         self.table.write_text(TABLE)
         monkeypatch.setattr(biome_rules, "MISE", tmp_path)
@@ -127,7 +124,6 @@ class Planted:
         self.biome.parent.mkdir()
         self.carries: dict[str, list[str]] = {}
         self.version = (f"Version: {VERSION}\n", 0)
-        self.name(["useA"])
         self.write()
         monkeypatch.setenv("PATH", str(self.biome.parent))
         self.schemas.mkdir()
@@ -140,12 +136,6 @@ class Planted:
         request.addfinalizer(server.shutdown)
         origin = f"http://127.0.0.1:{server.server_port}"
         monkeypatch.setattr(biome_rules, "SCHEMAS", f"{origin}/{{version}}/schema.json")
-
-    def name(self, rules: list[str]) -> None:
-        """Write the config, naming these nursery rules."""
-        nursery = dict.fromkeys(rules, "error")
-        doc = {"linter": {"rules": {"nursery": nursery}}}
-        self.config.write_text(json.dumps(doc))
 
     def says(self, output: str, status: int) -> None:
         """Make the stub's `--version` print this and exit with this."""
@@ -269,7 +259,7 @@ def test_an_unreachable_schema_skips(
         ),
         pytest.param({}, "$defs is not an object", id="no defs"),
         pytest.param(
-            {"definitions": {"Nursery": {"properties": {}}}},
+            {"definitions": {"Rules": {"properties": {}}}},
             "$defs is not an object",
             id="definitions",
         ),
@@ -283,66 +273,25 @@ def test_a_schema_this_does_not_read_is_red(
     assert run(capfd) == (1, "", f"{TASK}: biome {VERSION}: {error}\n")
 
 
-@pytest.mark.parametrize(
-    ("doc", "error"),
-    [
-        pytest.param({"$defs": {}}, "Nursery is not an object", id="no Nursery"),
-        pytest.param(
-            {"$defs": {"Nursery": {}}},
-            "Nursery.properties is not an object",
-            id="no properties",
-        ),
-    ],
-)
-def test_a_definitions_without_nursery_is_red_in_both_halves(
-    doc: object, error: str, planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No readable Nursery and no Rules: each half names its part (#2500)."""
-    planted.publish(doc)
-    said = (
-        f"{TASK}: biome {VERSION}: {error}\n"
-        f"{TASK}: biome {VERSION}: Rules is not an object\n"
-    )
-    assert run(capfd) == (1, "", said)
-
-
-def test_an_unnamed_domain_table_is_red(
+def test_a_schema_with_no_rule_groups_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A schema with no rule groups to read domains from: red, why named."""
+    """A schema with a nursery and no `Rules` to read groups from: red, why named."""
     planted.publish({"$defs": {"Nursery": {"properties": {"useA": {}}}}})
     said = f"{TASK}: biome {VERSION}: Rules is not an object\n"
     assert run(capfd) == (1, "", said)
 
 
-def test_an_unnamed_rule_is_red(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Nursery rules the config does not name: red, each listed, sorted."""
-    planted.publish(schema(["useC", "useA", "useB"]))
-    for rule in ("useA", "useB", "useC"):
-        planted.carry(rule, [])
-    expected = [
-        f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
-        "  useB",
-        "  useC",
-        ADVICE,
-    ]
-    status, out, err = run(capfd)
-    assert (status, out) == (1, "")
-    assert err.splitlines() == expected
-
-
 def test_an_unnamed_domain_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Domains a rule carries and the table does not name: red, sorted.
+    """Domains stable rules carry and the table does not name: red, sorted.
 
-    A rule may carry two, and a stable rule's count as nursery's do.
+    A rule may carry two.
     """
-    planted.publish(schema(["useA"], ["useS"]))
-    planted.carry("useA", ["vue", "react"])
-    planted.carry("useS", ["project", "next"])
+    planted.publish(schema([], ["useS", "useT"]))
+    planted.carry("useS", ["vue", "react"])
+    planted.carry("useT", ["project", "next"])
     expected = [
         f"{TASK}: biome {VERSION} has rule domains the org table does not name:",
         "  next",
@@ -361,9 +310,11 @@ def test_an_unnamed_domain_is_red(
 def test_a_rule_biome_cannot_explain_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The schema and the binary disagree on a rule: red, each listed, sorted."""
-    planted.publish(schema(["useA"], ["useT", "useS"]))
-    planted.carry("useA", ["react"])
+    """The schema and the binary disagree on a stable rule: red, each listed.
+
+    The nursery rule biome cannot explain either is not asked about.
+    """
+    planted.publish(schema(["useN"], ["useT", "useS"]))
     expected = [
         f"{TASK}: biome {VERSION} cannot explain rules its own schema names:",
         "  useS",
@@ -374,56 +325,23 @@ def test_a_rule_biome_cannot_explain_is_red(
     assert err.splitlines() == expected
 
 
-UNNAMED_VUE = [
-    f"{TASK}: biome {VERSION} has rule domains the org table does not name:",
-    "  vue",
-    "  add each to mise/biome-domains.tsv as identity or org — an unnamed domain runs",
-    "  its rules in every repo regardless of what the repo is",
-]
-
-
-def test_an_unnamed_rule_does_not_hide_an_unnamed_domain(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """An unnamed nursery rule and an unnamed domain: both said (#2500)."""
-    planted.publish(schema(["useA", "useB"]))
-    planted.carry("useA", ["vue"])
-    planted.carry("useB", [])
-    expected = [
-        f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
-        "  useB",
-        ADVICE,
-        *UNNAMED_VUE,
-    ]
-    status, out, err = run(capfd)
-    assert (status, out) == (1, "")
-    assert err.splitlines() == expected
-
-
 def test_an_unexplained_rule_does_not_hide_an_unnamed_domain(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A rule biome cannot explain and an unnamed domain: both said (#2500)."""
-    planted.publish(schema(["useA"], ["useS"]))
-    planted.carry("useA", ["vue"])
+    planted.publish(schema([], ["useS", "useV"]))
+    planted.carry("useV", ["vue"])
     expected = [
         f"{TASK}: biome {VERSION} cannot explain rules its own schema names:",
         "  useS",
-        *UNNAMED_VUE,
+        f"{TASK}: biome {VERSION} has rule domains the org table does not name:",
+        "  vue",
+        (
+            "  add each to mise/biome-domains.tsv as identity or org — an unnamed"
+            " domain runs"
+        ),
+        "  its rules in every repo regardless of what the repo is",
     ]
-    status, out, err = run(capfd)
-    assert (status, out) == (1, "")
-    assert err.splitlines() == expected
-
-
-def test_an_unread_config_does_not_hide_an_unnamed_domain(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A config this does not read and an unnamed domain: both said (#2500)."""
-    planted.config.write_text("[]")
-    planted.publish(schema(["useA"]))
-    planted.carry("useA", ["vue"])
-    expected = [f"{TASK}: biome {VERSION}: the config is not an object", *UNNAMED_VUE]
     status, out, err = run(capfd)
     assert (status, out) == (1, "")
     assert err.splitlines() == expected
@@ -432,30 +350,44 @@ def test_an_unread_config_does_not_hide_an_unnamed_domain(
 def test_everything_named_passes(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Every rule named, and every domain a rule carries: the count.
+    """Every domain a stable rule carries is named: the count of stable rules.
 
     A rule with no domain carries none, so it asks nothing of the table.
     """
-    planted.name(["useA", "useB", "useExtra"])
-    planted.publish(schema(["useB", "useA"], ["useS"]))
+    planted.publish(schema(["useN"], ["useS", "useA", "useB"]))
     planted.carry("useA", ["react", "vue"])
     planted.carry("useB", [])
     planted.carry("useS", ["project"])
     planted.table.write_text(f"{TABLE}vue\tidentity\tx\tvue\n")
-    said = f"{TASK}: all 2 nursery rules of {VERSION} are named\n"
+    said = f"{TASK}: every domain the 3 stable rules of {VERSION} carry is named\n"
     assert run(capfd) == (0, said, "")
 
 
-def test_a_config_with_no_nursery_names_nothing(
+def test_an_unnamed_nursery_rule_passes(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A config with no nursery block: every shipped rule is unnamed."""
-    planted.config.write_text("{}")
-    planted.publish(schema(["useA"]))
-    planted.carry("useA", [])
-    status, out, err = run(capfd)
-    assert (status, out) == (1, "")
-    assert err.splitlines()[1:] == ["  useA", ADVICE]
+    """A nursery rule nothing names is off, so not a finding (#2813)."""
+    planted.publish(schema(["useA", "useNew"], ["useS"]))
+    for rule in ("useA", "useNew"):
+        planted.carry(rule, [])
+    planted.carry("useS", ["project"])
+    said = f"{TASK}: every domain the 1 stable rules of {VERSION} carry is named\n"
+    assert run(capfd) == (0, said, "")
+
+
+def test_a_domain_only_nursery_rules_carry_passes(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A domain the table lacks, carried by a nursery rule alone: no finding.
+
+    `convex` at 2.6.10: no stable rule carries it, so it switches nothing
+    on, and a named nursery rule's domain is `lint:biome-domains`'s (#2813).
+    """
+    planted.publish(schema(["useA"], ["useS"]))
+    planted.carry("useA", ["convex"])
+    planted.carry("useS", ["project"])
+    said = f"{TASK}: every domain the 1 stable rules of {VERSION} carry is named\n"
+    assert run(capfd) == (0, said, "")
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
@@ -476,37 +408,34 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     [
         pytest.param([], "the schema is not an object", id="schema"),
         pytest.param(
-            {"$defs": {"Nursery": {"properties": {}}, "Rules": {}}},
+            {"$defs": {"Rules": {}}},
             "Rules.properties is not an object",
             id="Rules.properties",
         ),
         pytest.param(
             {
                 "$defs": {
-                    "Nursery": {"properties": {}},
-                    "Rules": {"properties": {"nursery": {"anyOf": {}}}},
+                    "Rules": {"properties": {"style": {"anyOf": {}}}},
                 }
             },
-            "Rules.nursery.anyOf is not a list",
+            "Rules.style.anyOf is not a list",
             id="anyOf",
         ),
         pytest.param(
             {
                 "$defs": {
-                    "Nursery": {"properties": {}},
-                    "Rules": {"properties": {"nursery": {"anyOf": [{"$ref": 1}]}}},
+                    "Rules": {"properties": {"style": {"anyOf": [{"$ref": 1}]}}},
                 }
             },
-            "Rules.nursery.anyOf.$ref is not a string",
+            "Rules.style.anyOf.$ref is not a string",
             id="$ref",
         ),
         pytest.param(
             {
                 "$defs": {
-                    "Nursery": {"properties": {}},
                     "Rules": {
                         "properties": {
-                            "nursery": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
+                            "style": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
                         }
                     },
                     "Wrapper": {"anyOf": [{"$ref": "#/$defs/Missing"}]},
@@ -518,10 +447,9 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         pytest.param(
             {
                 "$defs": {
-                    "Nursery": {"properties": {}},
                     "Rules": {
                         "properties": {
-                            "nursery": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
+                            "style": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
                         }
                     },
                     "Wrapper": {"anyOf": {}},
@@ -533,10 +461,9 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         pytest.param(
             {
                 "$defs": {
-                    "Nursery": {"properties": {}},
                     "Rules": {
                         "properties": {
-                            "nursery": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
+                            "style": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
                         }
                     },
                     "Wrapper": {"anyOf": [{"$ref": "#/$defs/Group"}]},
@@ -556,38 +483,12 @@ def test_each_part_of_the_schema_is_named(
     assert run(capfd) == (1, "", f"{TASK}: biome {VERSION}: {error}\n")
 
 
-@pytest.mark.parametrize(
-    ("config", "error"),
-    [
-        pytest.param("[]", "the config is not an object", id="config"),
-        pytest.param('{"linter": []}', "linter is not an object", id="linter"),
-        pytest.param(
-            '{"linter": {"rules": []}}', "linter.rules is not an object", id="rules"
-        ),
-        pytest.param(
-            '{"linter": {"rules": {"nursery": []}}}',
-            "linter.rules.nursery is not an object",
-            id="nursery",
-        ),
-    ],
-)
-def test_each_part_of_the_config_is_named(
-    config: str, error: str, planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The part of the org config that is not an object is named."""
-    planted.config.write_text(config)
-    planted.publish(schema(["useA"], []))
-    planted.carry("useA", [])
-    assert run(capfd) == (1, "", f"{TASK}: biome {VERSION}: {error}\n")
-
-
 def test_a_malformed_table_row_is_red_by_name(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A row the domain reader refuses: red, its file, line and text (#2448)."""
-    planted.publish(schema(["useA"], ["react"]))
-    planted.carry("useA", [])
-    planted.carry("react", [])
+    planted.publish(schema([], ["useS"]))
+    planted.carry("useS", [])
     planted.table.write_text("# a note\n\nreact\tidentity\n")
     said = (
         f"{TASK}: {planted.table}:3: an identity row has four columns:"
@@ -617,7 +518,9 @@ def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     assert (ended.value.code, err) == (0, "")
     lines = out.splitlines()
     assert lines[0] == "usage: belt biome-rules [-h]"
-    assert lines[2] == "Hold the org's biome config against biome's published schema"
+    assert lines[2] == (
+        "Hold the org's biome domain table against biome's published schema"
+    )
 
 
 def flushed_line(out: support.Flushed) -> str:
@@ -646,24 +549,8 @@ def test_the_count_is_flushed(
     planted: Planted, flushed: Callable[[], support.Flushed]
 ) -> None:
     """The pass line is out before the task goes on."""
-    planted.publish(schema(["useA"], []))
-    planted.carry("useA", [])
+    planted.publish(schema([], ["useS"]))
+    planted.carry("useS", [])
     out = flushed()
-    said = f"{TASK}: all 1 nursery rules of {VERSION} are named\n"
+    said = f"{TASK}: every domain the 1 stable rules of {VERSION} carry is named\n"
     assert flushed_line(out) == said
-
-
-def test_an_unnamed_nursery_rule_raises_the_refusal(tmp_path: Path) -> None:
-    """The config's half refuses with the rules and the remedy, no subject."""
-    config = tmp_path / "biome-org.json"
-    config.write_text("{}")
-    defs: dict[str, object] = {"Nursery": {"properties": {"useA": {}}}}
-    with pytest.raises(findings.RefusedError) as raised:
-        biome_rules.nursery_named(VERSION, defs, config)
-    refusal = raised.value
-    assert (str(refusal), refusal.detail, refusal.subject, refusal.status) == (
-        f"biome {VERSION} has nursery rules the org config does not name:",
-        ("useA", *biome_rules.RULES_ADVICE),
-        "",
-        1,
-    )

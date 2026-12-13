@@ -11,11 +11,14 @@
 # unknown selector, and the bump is red by name. Ruff is pre-1.0 and
 # its minor versions may change lint results by design.
 #
-# Ruff is the tool that HAS the one-line switch. #445 found that biome
-# does not: its `preset: "all"` excludes nursery, nothing turns the group
-# on in bulk, and this comment's confident parallel was written while 87
-# biome rules sat off. Where a switch is claimed, run the tool and watch
-# a rule from the group fire before writing that down.
+# Biome's nursery follows the same rule (#2813). Its `preset: "all"`
+# excludes nursery, and #445 found 87 biome rules sitting off behind a
+# confident parallel in this comment. A one-line switch does exist:
+# measured at 2.6.10, `"nursery": "on"` turns on the 172 of the 394
+# nursery rules that carry no domain, and none that carries one. The
+# org does not use it, for the reason `explicit-preview-rules` is set
+# here. Where a switch is claimed, run the tool and watch a rule from
+# the group fire before writing that down.
 preview = true
 
 # The interpreter this code actually runs on, which is now a fact the belt

@@ -362,16 +362,18 @@ yq = "4.54.3"
 # fell to two would have to re-adopt it for the first adopter who
 # writes one.
 ruff = "0.17.6"
-# The org's JS/TS/JSON layer (#82), at every rule biome has: `preset:
-# "all"` for the eight stable groups plus each nursery rule NAMED in
-# mise/biome-org.json. 844 rules at 2.6.9 — 486 stable, 358 nursery —
-# counted from the pinned version's schema. `preset: "all"` does NOT include
-# nursery and no bulk switch does — naming them is the only mechanism
-# biome offers, so the list is an enable-list and fail-open in exactly
-# one direction (a rule ADDED by a version bump is silently absent).
-# Removals and renames are fail-closed: biome hard-errors on an unknown
-# key. `audit:biome-rules` covers the open direction weekly, off the
-# gate, because the check is a network fetch of the pinned schema.
+# The org's JS/TS/JSON layer (#82): `preset: "all"` for the eight
+# stable groups, and each nursery rule NAMED in mise/biome-org.json —
+# 486 stable and 358 nursery at 2.6.9, counted from the pinned version's
+# schema; 2.6.10 ships 394 nursery rules and the config names the same
+# 358. Nursery is biome's unstable group, and a nursery rule is on only
+# when it is named, as ruff's preview is (#2746, #2813): a bump adds
+# none. One arrives when biome promotes it to a stable group, through
+# `preset: "all"`, or when a change names it after its own page is read
+# and its remedy probed. Removals and renames are fail-closed: biome
+# hard-errors on an unknown key. `audit:biome-rules` holds the domains
+# the stable rules carry against the domain table, weekly and off the
+# gate, because it reads the pinned schema over the network.
 # Written as the explicit github backend with its tag prefix, never
 # the `biome` short name: that name resolves to aqua AND npm, and an
 # npm resolution records version only in the lock — no checksum, no
@@ -1088,16 +1090,17 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/markdown"
 # info/warn rule cannot sit in the tree unnoticed, which is what
 # `preset: "all"` is for.
 #
-# NURSERY IS ON, ruled here rather than left implicit (#695). 358 rules
-# at 2.6.9, each named in mise/biome-org.json because biome offers no
-# bulk switch, and biome prints "not yet stable and may change in the
-# future" beside every one of them. That instability is real and it is
-# also contained:
+# THE NAMED NURSERY RULES ARE ON, ruled here rather than left implicit
+# (#695). 358 rules, each named in mise/biome-org.json, and biome prints
+# "not yet stable and may change in the future" beside every one of
+# them. That instability is real and it is also contained:
 # the version is pinned exact with `minimum_release_age` at 168h, so a
 # changed rule set can only arrive as a Renovate bump, which reddens THAT
 # pull request and never main. A gate that goes red on a version bump is
-# the gate working. `audit:biome-rules` covers the other direction —
-# rules biome adds and this config does not yet name.
+# the gate working. A rule biome adds to nursery is off until a change
+# names it, after its own page is read and its remedy probed (#2813):
+# the rule ruff's preview follows, so a bump turns on no rule nobody
+# read.
 #
 # A RULE THAT LEAVES NURSERY LEAVES THE BLOCK. 2.6 promoted 59 of the
 # names this config held, and biome refuses a name under a group that no
@@ -1522,8 +1525,8 @@ dir = "{{cwd}}"
 # consumer.
 #
 # THE DOMAINS REACH NURSERY TOO, and did not at first (#720). biome's
-# `preset: "all"` excludes nursery, so the org names every one, and a
-# NAMED rule beats its own domain being "none" — measured,
+# `preset: "all"` excludes nursery, so a nursery rule is on only when the
+# org names it, and a NAMED rule beats its own domain being "none" — measured,
 # `noReactNativeRawText` fired on the React fixture with
 # `reactNative: "none"` set, and stopped only when the name was removed.
 # 203 of the 358 carry a domain at 2.6.9, so the mechanism above was
@@ -1618,13 +1621,17 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/biome"
 # GUARDED ON THE TRACKED TABLE, so it runs in the canon and skips clean
 # in every consumer — the canon is where the file is edited, and paying
 # 0.7s in ten repos to re-check a file only one of them can change is
-# the cost with none of the benefit. The direction this cannot see —
-# biome growing a domain, which would sit outside the table and stay on
-# under `preset: "all"` — is the network half: `audit:biome-rules`
-# explains every rule the published schema names, weekly, and holds the
-# domains they carry against the table. Carried, not declared: 2.6.9
-# declares `convex` with no rule in it, and a domain with no rule
-# switches nothing.
+# the cost with none of the benefit. A named nursery rule's domain is
+# held here, where the rule is named: a nursery row whose domain the
+# domain table has no row for is red, because no repository could claim
+# it and the generator would turn the rule off in every one (#2813).
+# The direction this cannot see — a stable rule biome gives a new
+# domain, which would sit outside the table and stay on under `preset:
+# "all"` — is the network half: `audit:biome-rules` explains every
+# stable rule the published schema names, weekly, and holds the domains
+# they carry against the table. Carried by a stable rule, not declared:
+# `convex`, declared at 2.6.9 with no rule in it and carried only by
+# nursery rules at 2.6.10, switches nothing on.
 [tasks."lint:biome-domains"]
 description = "The org's biome domain table still matches what biome says (canon only)"
 dir = "{{cwd}}"
@@ -2497,8 +2504,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/go"
 [tasks."lint:tsc-flags"]
 description = "Every type-checking option the pinned tsc has is passed or adjudicated"
 dir = "{{cwd}}"
-# The enable-list alarm, and unlike biome's it is offline and lives in
-# the gate. TypeScript cannot express its checks as a group minus
+# The enable-list alarm, offline and in the gate. TypeScript cannot express its checks as a group minus
 # exclusions — `--strict` grows on its own, but every dial outside that
 # family is named one at a time in mise/tsc-flags.txt. So a strictness
 # option added by a toolchain bump would simply be absent, and
@@ -3035,20 +3041,21 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/org-pins"
 
 [tasks."audit:biome-rules"]
-description = "Warn when biome ships nursery rules or domains the org does not name (scheduled, not the gate)"
+description = "Warn when biome ships a rule domain the org does not name (scheduled, not the gate)"
 dir = "{{cwd}}"
-# The one direction the enable-list in mise/biome-org.json is fail-open.
-# `preset: "all"` covers biome's eight stable groups and NOT nursery, and
-# no bulk switch exists — naming each rule is the only mechanism biome
-# offers (#445). Removals and renames are already fail-closed: biome
-# hard-errors on an unknown key, so a graduated rule reddens the gate.
-# An ADDED rule is the silent case, and this is its alarm.
+# The one direction the domain table is fail-open (#695). `preset:
+# "all"` turns on biome's eight stable groups, and a domain a stable
+# rule carries that mise/biome-domains.tsv does not name is never
+# written into a generated config, so its rules run in every repo. A
+# nursery rule is on only when mise/biome-org.json names it (#2813),
+# so an unnamed one is no finding, and a named one's domain is held in
+# the gate by `lint:biome-domains`.
 #
 # The rule list is not derivable offline: the binary ships no schema and
 # `biome explain` answers one name at a time. So the pinned version's
 # published schema is fetched — network, therefore audit:*, never the
-# gate. The config and the domain table are the belt's own files, read
-# from the package's tree (belt/tree.py's MISE), never handed it (#2681).
+# gate. The domain table is the belt's own file, read from the
+# package's tree (belt/tree.py's MISE), never handed it (#2681).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/biome-rules"
 
 [tasks."lint:trivy"]
