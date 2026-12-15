@@ -618,7 +618,7 @@ python = "3.15.2"
 # stated in docs/tooling-verdicts.md: trivy runs policy checks
 # (misconfig), hadolint runs best-practice + shell analysis — the DL
 # and AVD rule families barely intersect. aqua-backed.
-"aqua:hadolint/hadolint" = "2.15.1"
+"aqua:hadolint/hadolint" = "2.16.1"
 # Secret scanning at commit depth (#403): `gitleaks git` reads history
 # via git log -p, so it is tracked-only by construction and reaches
 # every commit, not just the tip. The overlap with trivy is a split,
