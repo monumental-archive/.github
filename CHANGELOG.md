@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.3](https://github.com/monumental-archive/.github/compare/v1.83.2...v1.83.3) - 2026-12-15
+
+### Fixed
+
+- update hypothesis to ==6.170.32 ([#2821](https://github.com/monumental-archive/.github/pull/2821))
+- update jdx/mise to 2026.12.5 ([#2823](https://github.com/monumental-archive/.github/pull/2823))
+- update lefthook to 2.3.2 ([#2824](https://github.com/monumental-archive/.github/pull/2824))
+- update hypothesis to ==6.170.33 ([#2826](https://github.com/monumental-archive/.github/pull/2826))
+- update aqua:hadolint/hadolint to 2.16.1 ([#2827](https://github.com/monumental-archive/.github/pull/2827))
+
 ## [1.83.2](https://github.com/monumental-archive/.github/compare/v1.83.1...v1.83.2) - 2026-12-13
 
 ### Fixed
