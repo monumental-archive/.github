@@ -16,4 +16,4 @@
 # preset.
 
 # renovate: plpgsql-coverage-image
-image = "ghcr.io/monumental-archive/monumental-archive-db:latest@sha256:d32a32ae684ac43e14f7235d2f26cb66644e25b4ac4c08fb915941637ad23386"
+image = "ghcr.io/monumental-archive/monumental-archive-db:latest@sha256:6228f3f664a9d94881b931e979b4c803bbbfb7ba28e8395ed7b99730e95afcb3"
