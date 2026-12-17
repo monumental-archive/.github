@@ -10,6 +10,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.4](https://github.com/monumental-archive/.github/compare/v1.83.3...v1.83.4) - 2026-12-17
+
+### Fixed
+
+- update python to 3.15.3 ([#2829](https://github.com/monumental-archive/.github/pull/2829))
+- update hypothesis to ==6.170.35 ([#2831](https://github.com/monumental-archive/.github/pull/2831))
+- update aqua:rvben/rumdl to 0.4.1 ([#2832](https://github.com/monumental-archive/.github/pull/2832))
+- update jdx/mise-action to v5.6.0 ([#2834](https://github.com/monumental-archive/.github/pull/2834))
+- update github/codeql-action to v4.39.6 ([#2836](https://github.com/monumental-archive/.github/pull/2836))
+- update first-party canon ([#2833](https://github.com/monumental-archive/.github/pull/2833))
+- update hypothesis to ==6.170.36 ([#2837](https://github.com/monumental-archive/.github/pull/2837))
+- update jdx/mise to 2026.12.6 ([#2838](https://github.com/monumental-archive/.github/pull/2838))
+- update hypothesis to ==6.170.37 ([#2839](https://github.com/monumental-archive/.github/pull/2839))
+- update aqua:golangci/golangci-lint to 2.16.0 ([#2840](https://github.com/monumental-archive/.github/pull/2840))
+- decide the chrono 0.4.46 unmaintained notice ([#2841](https://github.com/monumental-archive/.github/pull/2841))
+
+### Dependencies
+
+- update monumental-archive-db to 6228f3f ([#2835](https://github.com/monumental-archive/.github/pull/2835))
+
 ## [1.83.3](https://github.com/monumental-archive/.github/compare/v1.83.2...v1.83.3) - 2026-12-15
 
 ### Fixed
