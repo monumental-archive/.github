@@ -10,6 +10,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.5](https://github.com/monumental-archive/.github/compare/v1.83.4...v1.83.5) - 2026-12-18
+
+### Fixed
+
+- update monumental-archive/stele to v0.28.3 ([#2842](https://github.com/monumental-archive/.github/pull/2842))
+- update aqua:astral-sh/uv to 0.13.14 ([#2843](https://github.com/monumental-archive/.github/pull/2843))
+- update monumental-archive/signer to b57477f ([#2847](https://github.com/monumental-archive/.github/pull/2847))
+- update ruff to 0.17.7 ([#2848](https://github.com/monumental-archive/.github/pull/2848))
+- update aqua:rvben/rumdl to 0.4.2 ([#2849](https://github.com/monumental-archive/.github/pull/2849))
+- update hypothesis to ==6.173.0 ([#2850](https://github.com/monumental-archive/.github/pull/2850))
+
+### Dependencies
+
+- update monumental-archive-db to d848fe1 ([#2845](https://github.com/monumental-archive/.github/pull/2845))
+
 ## [1.83.4](https://github.com/monumental-archive/.github/compare/v1.83.3...v1.83.4) - 2026-12-17
 
 ### Fixed
