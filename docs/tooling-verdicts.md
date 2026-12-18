@@ -1234,11 +1234,14 @@ rule name and sorted, the 140 of ruff 0.17.6's 145 preview rules that
 were on, generated once from that listing. `preview = true` and
 `select = ["ALL"]` stay. A bump adds no preview rule: one arrives
 when ruff promotes it to stable, through `ALL`, or when a change
-names it with its page read and probed. One ruff removes or renames
-is an unknown selector, and the bump is red by name. A rule's name in
+names it with its page read and probed. One ruff removes is an
+unknown selector, and the bump is red by name; one it renames is
+remapped without a word from a config file, and 0.17.7's 197 renames
+went red only where a test reads a rule's name from ruff's output
+(#2848). The list is kept in ruff's current names. A rule's name in
 the list is its record that it was read and stays; there is no entry
 here for each. The 140 pages were read in full and each candidate
-probed: `no-self-use` fires on a pytest test method in a class, and
+probed: `unused-self` fires on a pytest test method in a class, and
 the tree has no test class; `reimplemented-starmap`'s own page says
 `starmap` is the slower form since Python 3.12, and the tree's two
 sites are a form a reviewer could choose; the twelve
@@ -1294,8 +1297,9 @@ The settings below are not preferences:
   comment: 460 of the tree's 534 `# ruff: ignore[...]` (141 `S404`,
   319 `S603`), so reading the tree for "what did we waive" returned
   the pair six times in seven. All 460 were deleted with the switch:
-  a comment left behind is itself red (`unused-noqa`), so there is
-  no state between "rules on" and "comments gone". The shell rules
+  a comment left behind is itself red
+  (`unused-suppression-comment`), so there is no state between
+  "rules on" and "comments gone". The shell rules
   stay on — `shell=True` (`S602`, `S604`, `S605`) is a finding code
   can pass — and `tests/unit/test_ruff_config.py` plants a red row for
   `S602` by rule name, and a clean row for each rule the config
@@ -1437,7 +1441,7 @@ The settings below are not preferences:
   2026-12-10): `[lint.pydoclint] ignore-one-line-docstrings = true`,
   ruff's own setting ("Skip docstrings which fit on a single line")
   and the default of pydoclint, which the `DOC` rules port.
-  `docstring-missing-returns` (`DOC201`, preview) fired on
+  `missing-docstring-returns-section` (`DOC201`, preview) fired on
   `"""Return a doubled."""`, a docstring that already says what is
   returned. Measured on `38a5e4c0`, ruff 0.17.6, every tracked Python
   file's syntax tree (555 files): 3,663 `Returns:` sections, 2,928
@@ -1452,17 +1456,19 @@ The settings below are not preferences:
   `Raises:`. `DOC201` stays on: most of its sections are
   documentation. `tests/unit/test_ruff_config.py` plants a clean row for
   a one-line docstring and a red row, by rule name, for each of
-  `docstring-missing-returns` and `docstring-missing-exception`.
+  `missing-docstring-returns-section` and
+  `undocumented-raised-exception`.
 
 - **`TRY003`, `EM101`, `EM102` and `EM103` are off** (#2746, decided
-  2026-12-10): a raise carries its words. `raise-vanilla-args`
-  (`TRY003`) asks for the message to be defined in the exception
+  2026-12-10): a raise carries its words.
+  `raise-exception-with-message` (`TRY003`) asks for the message to
+  be defined in the exception
   class, one class per message, which #2706 decides against (one
   refusal, the words at the raise); probed, it fires on
   `raise findings.RefusedError(f"{path} is not tracked by git here", subject=path)`
   and is silent on the same message bound to `msg` first, which does
-  nothing the rule asks. `raw-string-in-exception`,
-  `f-string-in-exception` and `dot-format-in-exception` (`EM101`,
+  nothing the rule asks. `string-literal-in-exception`,
+  `f-string-in-exception` and `str-format-in-exception` (`EM101`,
   `EM102`, `EM103`) share one page, whose only reason is a message
   printed twice in a traceback, and whose remedy is `msg = ...` then
   `raise X(msg)`; a belt refusal is written by the launcher as a
@@ -5018,8 +5024,9 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   a name a framework calls looks the same to it as a dead one, and
   its two ways to excuse a name — a file of names per repository, or
   a `# noqa: V103` comment the delivered ruff config refuses twice
-  (`noqa-comments`, `invalid-rule-code`) unless `V` is declared
-  external — are each a list of exceptions every repository keeps,
+  (`noqa-comments`, `unknown-rule-in-suppression-comment`) unless
+  `V` is declared external — are each a list of exceptions every
+  repository keeps,
   which the belt does not carry. It does treat `__all__` as use, so a
   library's declared API is not the objection. Not an `audit:`
   either: an audit red on six names it cannot be told about is red

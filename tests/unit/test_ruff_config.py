@@ -325,8 +325,8 @@ def test_a_message_at_the_raise_is_clean(env: support.Env) -> None:
     """TRY003, EM101 and EM102 are off: no `msg` before a raise."""
     done = check(RAISE, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "raise-vanilla-args" not in done.stdout
-    assert "raw-string-in-exception" not in done.stdout
+    assert "raise-exception-with-message" not in done.stdout
+    assert "string-literal-in-exception" not in done.stdout
     assert "f-string-in-exception" not in done.stdout
 
 
@@ -334,22 +334,22 @@ def test_a_one_line_docstring_owes_no_sections(env: support.Env) -> None:
     """`ignore-one-line-docstrings`: a one-line docstring is clean."""
     done = check(ONE_LINE, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "docstring-missing-returns" not in done.stdout
-    assert "docstring-missing-exception" not in done.stdout
+    assert "missing-docstring-returns-section" not in done.stdout
+    assert "undocumented-raised-exception" not in done.stdout
 
 
 def test_a_longer_docstring_owes_its_returns(env: support.Env) -> None:
     """DOC201 stays on for a docstring of more than one line."""
     done = check(NO_RETURNS, env=env)
     assert done.returncode == 1, done.stdout + done.stderr
-    assert "docstring-missing-returns" in done.stdout
+    assert "missing-docstring-returns-section" in done.stdout
 
 
 def test_a_longer_docstring_owes_its_raises(env: support.Env) -> None:
     """DOC501 stays on for a docstring of more than one line."""
     done = check(NO_RAISES, env=env)
     assert done.returncode == 1, done.stdout + done.stderr
-    assert "docstring-missing-exception" in done.stdout
+    assert "undocumented-raised-exception" in done.stdout
 
 
 def test_a_named_preview_rule_fires(env: support.Env) -> None:
