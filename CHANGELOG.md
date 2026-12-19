@@ -10,6 +10,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.6](https://github.com/monumental-archive/.github/compare/v1.83.5...v1.83.6) - 2026-12-19
+
+### Fixed
+
+- update first-party canon ([#2853](https://github.com/monumental-archive/.github/pull/2853))
+- update hypothesis to ==6.173.2 ([#2855](https://github.com/monumental-archive/.github/pull/2855))
+- update pytest-xdist to ==3.9.0 ([#2856](https://github.com/monumental-archive/.github/pull/2856))
+- update aqua:astral-sh/uv to 0.13.15 ([#2857](https://github.com/monumental-archive/.github/pull/2857))
+- update jdx/mise to 2026.12.7 ([#2858](https://github.com/monumental-archive/.github/pull/2858))
+- update github:biomejs/biome to 2.6.11 ([#2859](https://github.com/monumental-archive/.github/pull/2859))
+
+### Dependencies
+
+- update monumental-archive-db to 0ae4026 ([#2852](https://github.com/monumental-archive/.github/pull/2852))
+
 ## [1.83.5](https://github.com/monumental-archive/.github/compare/v1.83.4...v1.83.5) - 2026-12-18
 
 ### Fixed
