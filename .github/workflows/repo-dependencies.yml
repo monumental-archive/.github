@@ -104,7 +104,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
           cache: false
 
       - name: Check the advisory feed against the lock
@@ -141,7 +141,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
           cache: false
 
       # Call-graph-aware advisory scan against https://vuln.go.dev —
@@ -181,7 +181,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
           cache: false
 
       - name: Audit workflows online
@@ -230,7 +230,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
           cache: false
 
       - name: Verify pin comments and release age
@@ -279,7 +279,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
           cache: false
 
       - name: Verify each locked asset is built for the platform it names
@@ -326,7 +326,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
           cache: false
 
       - name: Regenerate each lock in scratch and diff it
