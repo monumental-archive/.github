@@ -64,36 +64,26 @@ criterion would notice; the audit's red is what says the form is owed.
 
 ### The coverage wall — came down by relocation (2026-08-19)
 
-Silver now stands on one remaining MUST:
+Silver's last MUST, now met:
 
-- `regression_tests_added50` — **Unmet, re-answered 2026-11-19
-  (#1360, #1545)**. Window 2026-05-17 to `9f1b3ec`: 213 bugs fixed —
-  the 58 `fix` commits that arrived with a test, and 155 of the 176
-  that arrived without one (the other 21 were not bugs). 105 (49.3%)
-  are held by a test in this repository, and **77 (36.2%)** by one
-  shown failing on its own assertion with the bug put back: 30 of the
-  58 tests that arrived with their fix, every one revert-checked
-  (#1335 sampled 30, #1360 checked the other 28), 20 tests backfilled
-  under #1360, and 27 under #1545 for fixes whose logic has left
-  workflow YAML. The other 28 are the unproven tests that arrived with
-  their fix.
-
-  11 more are held by named tests in stele, where their logic now
-  lives; they are not counted in the 105. Of the 108 held by no test
-  here: those 11; 68 still in workflow YAML or task bodies (#1360's
-  119 less the 50 #1545 took up and #394, reconciled on #1545); 2 more #1545
-  found still in YAML; 20 fixed code since removed; 6 that cannot run
-  in the gate (a live Postgres, a container or macOS); and 1 whose
-  stele test is missing (stele#486). The checklists on #1360 and
-  #1545 name each.
-
+- `regression_tests_added50` — **Met, measured 2026-12-20**. Window
+  2026-06-20 to `215e43b3`, the last six months of `main`:
   `belt/regression_count.py` sorts every `fix`-typed commit into test
   added, no test, not a code fix (docs, data, pins, Renovate's
-  `fix(deps)` and `fix(canon)`) and unclassifiable, and reports 58 of
-  234 (24.8%) for the window. That is tests that arrived with the fix:
-  it counts a fix by whether its own diff touched a test, so a later
-  `test` commit cannot move it, and the backfill is counted from the
-  checklist by hand.
+  `fix(deps)` and `fix(canon)`) and unclassifiable. Of 1,029: 422
+  test added, 186 no test, 421 not a code fix, none unclassifiable —
+  **422 of 608 (69.4%)** added a regression test with the fix itself.
+
+  The classifier counts a fix by whether its own diff touched a test,
+  so a later `test` commit cannot move it, and it takes every
+  code-changing fix for a bug. Both errors understate the ratio, so
+  the figure is a floor.
+
+  The previous answer, Unmet at 2026-11-19 over 2026-05-17 to
+  `9f1b3ec`, counted 105 of 213 bugs (49.3%) held by a test, the
+  backfills of #1360 and #1545 included; the classifier alone gave 58
+  of 234 (24.8%) then. The checklists on #1360 and #1545 name each
+  backfilled test, each proven against its reverted fix.
 
   `audit:regression-tests`, a Monday leg of `repo-records.yml`,
   prints the four lists and puts the six-month ratio
