@@ -16,10 +16,11 @@ metal series (passing, silver, gold) and the OSPS Baseline series
 [Form mechanics](#form-mechanics) before touching a form — the ordering
 trap there will redden the Monday audit if you skip it.
 
-Standing at the last re-score: **passing 100% (earned), silver 96%, gold
-70%, baseline-1 100% (earned), baseline-2 100% (earned), baseline-3
-95%.** Treat those as the high-water mark to check against, never as the
-current reading — fetch `projects/14058.json` before asserting a number.
+Standing at the last re-score: **passing 100% (earned), silver 100%
+(earned 2026-12-20), gold 87%, baseline-1 100% (earned), baseline-2 100%
+(earned), baseline-3 95%.** Treat those as the high-water mark to check
+against, never as the current reading — fetch `projects/14058.json`
+before asserting a number.
 
 **The entry drifts, and `audit:bestpractices` watches it.** It was
 answered at 08:58Z and was wrong by five criteria at 10:10Z, when a
@@ -407,5 +408,5 @@ side of this same trap is in [continuity.md](continuity.md).
 
 Scorecard's `CII-Best-Practices` check scores by tier and reads **0/10
 until the entry exists** — it moved 0 → 5 on the canon the same day
-passing hit 100%, taking the aggregate 7.0 → 7.1. Silver would raise it
-again. Registering is therefore two scores, not one.
+passing hit 100%, taking the aggregate 7.0 → 7.1, and reads 7 since
+silver was earned. Registering is therefore two scores, not one.

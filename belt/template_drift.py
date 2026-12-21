@@ -1,25 +1,26 @@
-"""audit:template-pins: the template pin carries every shipped canon change.
+"""audit:template-pins: the template pin carries every released canon change.
 
 The scheduled half of lint:template-pins (#110, #111): the workflow
 templates pin one canon SHA, and what makes a stale pin dangerous is a
-commit between that pin and HEAD touching what the pin delivers, the
-shared workflows and the toolbelt (`.github/workflows/`, `mise/`). The
-task's comment in mise/config.toml has the reasons; this is its logic
-(#1911).
+commit between that pin and the newest release touching what the pin
+delivers, the shared workflows and the toolbelt (`.github/workflows/`,
+`mise/`). A commit after the newest release is not the pin's to carry:
+a pin names a released tag (lint:template-pins), so there is nothing to
+move it to (#2871). The task's comment in mise/config.toml has the
+reasons; this is its logic (#1911).
 
   no tracked template (belt/selections.py's), or no canon pin in them:
   skipped, by name (#2706);
   more than one pinned SHA: red (lint:template-pins should have failed);
   a SHA not in the clone: red (a shallow clone);
-  no commit since the pin touching either path: ok;
+  no release tag in the clone: red (its tags were not fetched);
+  the newest release differs from the pin in neither path: ok;
   otherwise red, every such commit listed, unless the pin is inside the
   post-release window: a release cannot pin itself (#227), so for 24
   hours after the first release tag newer than the pin's own the lag
   is reported and passes (#290 finding 4). The clock starts at that
   EARLIEST newer tag in git's version order (#310 finding 1), so a burst
-  of releases is one short staleness and a week-old lag stays red. A pin
-  on the newest tag measures from its own tag, as the shell's `getline`
-  past the last line did.
+  of releases is one short staleness and a week-old lag stays red.
 
 Usage:
   belt template-drift
@@ -90,21 +91,11 @@ def pinned(texts: list[str], canon: str) -> list[str]:
     return sorted(shas)
 
 
-def successor(pin_tag: str) -> str:
-    """Name the release tag after the pin's, in git's version order.
-
-    Returns:
-        The next tag; the pin's own when it is the newest (awk's
-        `getline` at the end leaves the line as it was).
-
-    """
-    tags = git("tag", "--list", "v[0-9]*", "--sort=version:refname").split()
-    at = tags.index(pin_tag)
-    return tags[at + 1] if at + 1 < len(tags) else pin_tag
-
-
-def in_window(sha: str, now: int) -> bool:
+def in_window(sha: str, releases: list[str], now: int) -> bool:
     """Report the post-release window when the pin is inside it.
+
+    `releases` is every release tag in git's version order, and the pin
+    is behind the last of them.
 
     Returns:
         True when it is, after printing the report.
@@ -114,7 +105,7 @@ def in_window(sha: str, now: int) -> bool:
     if not tags:
         return False
     pin_tag = tags[0]
-    succ_tag = successor(pin_tag)
+    succ_tag = releases[releases.index(pin_tag) + 1]
     age = now - int(git("log", "-1", "--format=%ct", succ_tag))
     if age >= GRACE:
         return False
@@ -129,7 +120,7 @@ def in_window(sha: str, now: int) -> bool:
 
 
 def audit(sha: str, now: int) -> int:
-    """Judge one pin against HEAD.
+    """Judge one pin against the newest release.
 
     Returns:
         0 when it carries every change or is inside the window, EXIT_RED
@@ -143,15 +134,20 @@ def audit(sha: str, now: int) -> int:
             "", f"pinned SHA {sha[:8]} not in local history (shallow clone?)"
         )
         return EXIT_RED
-    if not git("diff", "--name-only", f"{sha}..HEAD", "--", *PATHS).strip():
+    releases = git("tag", "--list", "v[0-9]*", "--sort=version:refname").split()
+    if not releases:
+        findings.finding("", "no release tag in local history (tags not fetched?)")
+        return EXIT_RED
+    span = f"{sha}..{releases[-1]}"
+    if not git("diff", "--name-only", span, "--", *PATHS).strip():
         print(
             f"audit:template-pins: pin {sha[:8]} carries all shipped workflow"
             " and belt changes"
         )
         return 0
-    if in_window(sha, now):
+    if in_window(sha, releases, now):
         return 0
-    log = git("log", "--no-decorate", "--oneline", f"{sha}..HEAD", "--", *PATHS)
+    log = git("log", "--no-decorate", "--oneline", span, "--", *PATHS)
     findings.finding(
         "",
         f"pin {sha[:8]} misses shipped canon changes:",

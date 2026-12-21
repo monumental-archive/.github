@@ -2,11 +2,12 @@
 
 Each row plants workflow templates in a git tree of dated, tagged
 commits and asserts the exit status and every line of the report: no
-pin, two pins, a pin the clone lacks, a pin with no drift since it,
-drift with the pin untagged, drift inside and past the post-release
-window (from the next tag in version order, or from the pin's own when
-it is the newest, tags that are no release never read), a list a
-decorating config leaves bare, a negative age, a failed git call, a
+pin, two pins, a pin the clone lacks, a clone with no release tag, a
+pin the newest release does not outrun, a pin on the newest release with
+unreleased commits after it (#2871), drift with the pin untagged, drift
+inside and past the post-release window (from the next tag in version
+order, tags that are no release never read), a list a decorating config
+leaves bare, a negative age, a failed git call, a
 template that is not UTF-8, two that are not (each named, one exit), a
 call with no canon or no template, and the help. Two rows run the
 task's own file: the skip when there are no templates, and a clean pin
@@ -137,15 +138,15 @@ class Planted:
         self.git("add", "--", STUB)
         return STUB
 
-    def log(self, since: str) -> list[str]:
-        """List the commits since a SHA touching the workflows or the belt.
+    def log(self, since: str, release: str) -> list[str]:
+        """List the commits a release adds to a SHA in the workflows or the belt.
 
         Returns:
             Each as `git log --oneline` prints it, indented.
 
         """
         paths = template_drift.PATHS
-        span = f"{since}..HEAD"
+        span = f"{since}..{release}"
         out = self.git("log", "--no-decorate", "--oneline", span, "--", *paths)
         return [f"  {line}" for line in out.splitlines()]
 
@@ -188,8 +189,8 @@ def test_no_templates_is_skipped_by_name(
 
 
 def test_clean_pin_is_ok(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
-    """No commit since the pin touching either path: the line, exit 0."""
-    planted.commit("docs/a.md")
+    """The newest release touches neither path: the line, exit 0."""
+    planted.commit("docs/a.md", tag="v1.0.0")
     planted.plant(template(planted.pin))
     status = template_drift.main([], T0)
     out, err = capfd.readouterr()
@@ -259,20 +260,37 @@ def test_a_sha_not_in_the_clone_is_red(
     assert err.splitlines() == expected
 
 
+def test_a_clone_with_no_release_tag_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No release to judge against, a mark aside: red, never a clean pin."""
+    planted.git("tag", "w-mark", planted.pin)
+    planted.plant(template(planted.pin))
+    status = template_drift.main([], T0)
+    _out, err = capfd.readouterr()
+    assert status == 1
+    expected = [
+        "audit:template-pins: no release tag in local history (tags not fetched?)"
+    ]
+    assert err.splitlines() == expected
+
+
 def test_drift_with_an_untagged_pin_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Commits since an untagged pin touching either path: red, listed."""
     planted.commit("docs/a.md")
     planted.commit(".github/workflows/ci.yml")
-    planted.commit("mise/b.sh")
+    planted.commit("mise/b.sh", tag="v1.0.0")
+    planted.commit("mise/unreleased.sh")
     planted.plant(template(planted.pin))
     status = template_drift.main([], T0)
     _out, err = capfd.readouterr()
     assert status == 1
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
-    assert len(planted.log(planted.pin)) == 2
+    released = planted.log(planted.pin, "v1.0.0")
+    assert err.splitlines() == [head, *released, *TAIL]
+    assert len(released) == 2
 
 
 def test_inside_the_window_from_the_next_tag(
@@ -301,7 +319,7 @@ def test_past_the_window_is_red(
     _out, err = capfd.readouterr()
     assert status == 1
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
+    assert err.splitlines() == [head, *planted.log(planted.pin, "v1.1.0"), *TAIL]
 
 
 def test_the_clock_dates_the_window(
@@ -315,7 +333,7 @@ def test_the_clock_dates_the_window(
     _out, err = capfd.readouterr()
     assert status == 1
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
+    assert err.splitlines() == [head, *planted.log(planted.pin, "v1.1.0"), *TAIL]
 
 
 def test_a_decorating_config_lists_the_commits_bare(
@@ -330,35 +348,41 @@ def test_a_decorating_config_lists_the_commits_bare(
     _out, err = capfd.readouterr()
     assert status == 1
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
+    assert err.splitlines() == [head, *planted.log(planted.pin, "v1.1.0"), *TAIL]
     assert "tag: v1.1.0" not in err, err
 
 
 def test_tags_that_are_not_releases_are_not_read(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A mark on the pin and a later one: the window runs from the release."""
+    """Marks on the pin, between and after: the window reads the releases."""
     planted.git("tag", "a-mark", planted.pin)
     planted.git("tag", "v1.0.0", planted.pin)
-    planted.commit("mise/b.sh", tag="w-mark")
+    planted.commit("mise/b.sh", tag="v-mark")
+    planted.commit("mise/c.sh", tag="v1.1.0")
+    planted.commit("mise/d.sh", tag="w-mark")
     planted.plant(template(planted.pin))
-    status = template_drift.main([], T0 + 3 * 3600)
+    status = template_drift.main([], T0 + 2 * DAY + 3 * 3600)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.splitlines() == window("v1.0.0", 3, "v1.0.0")
+    assert out.splitlines() == window("v1.0.0", 3, "v1.1.0")
 
 
-def test_newest_tag_measures_from_its_own(
+def test_unreleased_commits_are_not_drift(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A pin on the newest tag, with drift after it: the pin's own tag dates it."""
+    """A pin on the newest release, long past the grace: ok (#2871)."""
     planted.git("tag", "v1.0.0", planted.pin)
     planted.commit("mise/b.sh")
     planted.plant(template(planted.pin))
-    status = template_drift.main([], T0 + 3 * 3600)
+    status = template_drift.main([], T0 + 30 * DAY)
     out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.splitlines() == window("v1.0.0", 3, "v1.0.0")
+    assert (status, err) == (0, "")
+    ok = (
+        f"audit:template-pins: pin {planted.pin[:8]} carries all shipped"
+        " workflow and belt changes"
+    )
+    assert out.splitlines() == [ok]
 
 
 def test_a_negative_age_truncates_toward_zero(
@@ -389,14 +413,14 @@ def test_a_failed_git_call_is_the_one_refusal(planted: Planted) -> None:
 def test_a_failed_git_call_is_the_launchers_finding(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """HEAD unborn: the diff fails, and that is no empty drift."""
+    """A release tag on no commit: the diff fails, and that is no empty drift."""
     planted.plant(template(planted.pin))
-    planted.git("checkout", "-q", "--orphan", "unborn")
+    planted.git("tag", "v1.0.0", f":{STUB}")
     assert launcher.ended(lambda: template_drift.main([], T0)) == 2
     err = capfd.readouterr().err
     assert err.startswith(
-        f"audit:template-pins: git diff --name-only {planted.pin}..HEAD --"
-        " .github/workflows/ mise/ failed (128):"
+        f"audit:template-pins: git diff --name-only {planted.pin}..v1.0.0 --"
+        " .github/workflows/ mise/ failed (129):"
     ), err
 
 
