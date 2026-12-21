@@ -17,9 +17,8 @@
 # signer-surface, caller-permissions, source-vsa, attestations,
 # blast-radius, badges), reads an org setting (actions-allowlist,
 # security-config), or reads something only this repository holds —
-# the belt's own config (biome-rules), the workflow templates
-# (template-pins), the pinned SLSA matrix (spec-drift). Those guard on
-# a canon-owned artefact. Since #738 every such leg guards on the
+# the belt's own config (biome-rules), the pinned SLSA matrix
+# (spec-drift). Those guard on a canon-owned artefact. Since #738 every such leg guards on the
 # tracked security/identity.toml alone and treats the data it reads as
 # a requirement that reds by name, so a deleted artefact is a red, not
 # a silent skip.

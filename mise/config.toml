@@ -2973,22 +2973,6 @@ dir = "{{cwd}}"
 # second, human-mode run: the records print the findings.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/actions"
 
-[tasks."audit:template-pins"]
-description = "Warn when the template pin misses shipped canon changes (scheduled, not the gate)"
-dir = "{{cwd}}"
-# The judgement call lint:template-pins deliberately leaves out, measured
-# by the right yardstick. Days-behind is a proxy — the #110 incident was a
-# ONE-day lag that already predated three shipped fixes, so no day
-# threshold catches it. What makes a stale pin dangerous is commits between
-# the pin and the newest release touching what the pin actually delivers:
-# the shared workflows and the toolbelt (one SHA pins both). Diff those
-# paths; a release moving on docs, rulesets or the profile README is not
-# staleness worth a bump. The newest release, never HEAD (#2871): a pin
-# names a released tag, so unreleased commits give it nothing to move to.
-# audit:*, not lint:*: a pin falling behind is a property of releases
-# being cut on main, not of the diff under review.
-file = "{{ env.ORG_BELT_DIR }}/tasks/audit/template-pins"
-
 [tasks."audit:org-pins"]
 description = "Every org repo's canon references, checked from the canon (network, canon only)"
 dir = "{{cwd}}"
