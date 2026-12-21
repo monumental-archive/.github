@@ -4,7 +4,7 @@
   "accessibility_best_practices_status": "Met",
   "accessibility_best_practices_justification": "The project has no bespoke website: documentation is plain Markdown rendered by GitHub, which is keyboard-navigable and screen-reader friendly, and the content is text with descriptive link text rather than images carrying meaning.",
   "achieve_passing_status": "Met",
-  "achieve_silver_status": "Unmet",
+  "achieve_silver_status": "Met",
   "assurance_case_status": "Met",
   "assurance_case_justification": "docs/release.md and docs/slsa-reference.md are the written assurance case, and docs/build-assessment.md and docs/source-assessment.md assess each claim against its evidence: the threat model (untrusted caller code reaching a privileged identity, unpinned supply-chain substitution, tampered artifacts), the countermeasures (the capability boundary, SHA pinning with checksums and attestations, keyless signing with transparency-log evidence), and an explicit record of what is NOT claimed. https://github.com/monumental-archive/.github/blob/main/docs/slsa-reference.md",
   "automated_integration_testing_status": "Met",

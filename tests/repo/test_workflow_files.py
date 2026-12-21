@@ -257,19 +257,6 @@ def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
     assert done.stdout.splitlines() == [line]
 
 
-def test_audit_template_pins_skips(planted: Planted) -> None:
-    """An untracked template holding an org pin is not read."""
-    pin = (
-        "jobs:\n  a:\n    uses: monumental-archive/.github/.github/workflows/"
-        "ci.yml@" + "b" * 40 + " # v1.0.0\n"
-    )
-    planted.plant("workflow-templates/ci.yml", pin, track=False)
-    done = planted.task("audit:template-pins")
-    assert done.returncode == 0, done.stdout + done.stderr
-    skipped = ["audit:template-pins: no workflow-templates/, skipped"]
-    assert done.stdout.splitlines() == skipped
-
-
 def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
     """Own audit tasks and only an untracked runner: the no-workflows branch."""
     runner = "jobs:\n  a:\n    steps:\n      - run: mise run audit:custom\n"

@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" template-drift

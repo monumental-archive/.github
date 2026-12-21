@@ -21,8 +21,8 @@ known bugs. The deterministic properties:
   every other pin is.
 
 Deliberately NOT required: pin == HEAD, which would couple every canon
-commit to a template touch. Staleness within merged history is the
-scheduled audit's judgement, not the gate's.
+commit to a template touch. Staleness is audit:org-pins' judgement, on
+its schedule, not the gate's.
 
 Usage:
   belt template-pins
