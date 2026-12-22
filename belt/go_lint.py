@@ -40,7 +40,7 @@ import shutil
 import subprocess
 
 from belt import findings, go_modules, tracked
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 CONFIG = ".golangci.yml"
 DEFAULTS = (
@@ -150,7 +150,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
     directories = go_modules.found()
-    if not directories:
-        return skipped("no go.mod tracked")
+    if isinstance(directories, Skip):
+        return skipped(directories.why)
     env = {**os.environ, "GOLANGCI_LINT_CACHE": cache()}
     return fix(directories, env) if args.fix else lint(directories, env)

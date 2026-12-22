@@ -6,21 +6,21 @@ that found nothing and skipped: twelve of edtf's 24 audit jobs, about 40
 runner-minutes a run. The question "does this job apply" was asked
 inside the job, after the runner and the install were spent.
 
-`mise/audit-legs.toml` says, for every job of the reusable subject
-workflows, the tracked-file condition under which its task does not
-skip. Each workflow's first job, `applies`, runs this helper over the
-tracked files (belt/tracked.py) with no toolchain installed, and each
-conditional job carries `if: needs.applies.outputs.<job> == 'true'`, so GitHub skips it
-without starting a runner. A pathspec has git's default meaning
-(`matches`).
+THE COMMAND ANSWERS FOR ITSELF (#2885). Each audit command's first step
+is one function that returns what the command works on, or a `Skip`
+holding the words it would print (belt/skipped.py). `ASKS` names that
+function for each job of the reusable subject workflows, and this calls
+it in the tree it runs in: a job is skipped where its function returns a
+`Skip`, for that reason. No condition is written twice, so the job and
+its task cannot disagree. A first step starts no tool but git, so each
+workflow's first job, `applies`, runs this with no toolchain installed,
+and each conditional job carries
+`if: needs.applies.outputs.<job> != 'false'`: GitHub skips it without
+starting a runner, and a job nobody answered for runs.
 
-A job applies when:
-
-- its row carries no `when` (every repository);
-- or one of its `when` pathspecs matches a tracked file, and, where the
-  row names a `floor` leg, the tracked `.coverage-floor` records that
-  leg. A floor this cannot parse is left to the job, whose task reds on
-  it by name.
+A first step that refuses (a `.coverage-floor` off its law, a README
+whose shields name two entries, a lockfile that is not UTF-8) ends this
+command with its refusal: the `applies` job is red by name.
 
 A job that runs one runner per entry of a list read from the tree
 (MATRICES) applies only where the list is not empty, and the list is an
@@ -30,40 +30,51 @@ fuzz/Cargo.toml, and every `func Fuzz…(… *testing.F)` in a tracked
 `_test.go` of any tracked Go module, the root's or a nested one's. No
 coverage floor holds them (#2090); the nightly search runs each.
 
-A job whose task reads a file's CONTENT before it runs (REFINES)
-applies only where the content says so: `repo-deep-tests`'s
-`rust-properties` job runs where a tracked Cargo.lock locks proptest
-(#1930), answered by rust_properties.py, the reading its task uses.
-
-    belt audit-legs [--root DIR] [--table FILE] WORKFLOW
-        prints `<job>=true|false` for every row of WORKFLOW (the file's
+    belt audit-legs WORKFLOW
+        prints `<job>=true|false` for each job of WORKFLOW (the file's
         stem, `repo-deep-tests`) on stdout, for $GITHUB_OUTPUT, then
         `<output>=<JSON list>` for each of its matrices, and the reason
         for each job on stderr.
-
-The table test (`tests/repo/test_audit_legs.py`) holds the table to the
-tasks: every guarded job has a row no narrower than its task's guard,
-and an `if:` on it.
 """
 
 import argparse
-import fnmatch
+import functools
 import json
 import posixpath
 import re
 import string
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt import coverage_floor, decoded, findings, rust_properties
-from belt.tracked import tracked as git_tracked
-from belt.tree import MISE
+from belt import (
+    bestpractices_drift,
+    coverage_branches,
+    coverage_go_branches,
+    decoded,
+    deny_audit,
+    findings,
+    go_modules,
+    lock_arch,
+    lock_idempotent,
+    lychee_findings,
+    pinact_findings,
+    python_properties,
+    rust_properties,
+    selections,
+    semver_audit,
+    tracked,
+    typescript_properties,
+    zizmor_signer,
+)
+from belt.skipped import Skip
 
-TABLE = MISE / "audit-legs.toml"
-FLOOR = ".coverage-floor"
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 FUZZ_MANIFEST = "fuzz/Cargo.toml"
+# Every Go test file under no vendor/ directory, the root's or a nested one.
+GO_TESTS = (selections.VENDOR, ":!*/vendor/*", "*_test.go")
 # The Go fuzz-target sed coverage-measure.sh carried before #2090, line
 # by line.
 GO_FUZZ = re.compile(
@@ -78,124 +89,6 @@ ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 # leg is unique per target (the measurement refused two that derived
 # one, before #2090), so it names the runner's artifacts.
 Target = dict[str, str]
-
-
-@dataclass(frozen=True)
-class Row:
-    """One job's row of the table, as decoded from it."""
-
-    when: tuple[str, ...] | None = None  # None: every repository
-    floor: str | None = None  # a leg .coverage-floor must record
-
-
-def row_of(where: str, value: object) -> Row:
-    """Decode one row of the table.
-
-    Returns:
-        The row.
-
-    Raises:
-        UndecodableError: the row or a field has the wrong shape.
-
-    """
-    row = decoded.as_object(value, where)
-    unknown = sorted(set(row) - {"when", "floor"})
-    if unknown:
-        raise decoded.UndecodableError(
-            f"{where} carries {', '.join(unknown)}: a row has `when` and `floor`"
-        )
-    when = row.get("when")
-    if when is not None and not decoded.is_strings(when):
-        raise decoded.UndecodableError(f"{where}.when is not a list of strings")
-    floor = row.get("floor")
-    leg = next((leg for leg in coverage_floor.SEPARATE if leg == floor), None)
-    if floor is not None and leg is None:
-        legs = " or ".join(coverage_floor.SEPARATE)
-        raise decoded.UndecodableError(
-            f"{where}.floor is not a leg read off the gate in .coverage-floor ({legs})"
-        )
-    return Row(when=None if when is None else tuple(when), floor=leg)
-
-
-def load_table(path: Path = TABLE) -> dict[str, dict[str, Row]]:
-    """Read the table.
-
-    Returns:
-        Workflow stem to job id to its row.
-
-    Raises:
-        findings.RefusedError: the file is not TOML, or a row has the
-            wrong shape; the subject is the file, the text names the
-            field, and it is written as an error annotation.
-
-    """
-    try:
-        doc = decoded.load_toml(path.read_bytes())
-        return {
-            workflow: {
-                job: row_of(f"{workflow}.{job}", row)
-                for job, row in decoded.as_object(jobs, workflow).items()
-            }
-            for workflow, jobs in doc.items()
-        }
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(str(err), subject=str(path), annotate=True) from err
-
-
-def recorded(root: Path, tracked: list[str], leg: str) -> str | None:
-    """Say whether a floor leg holds a job back.
-
-    Returns:
-        None when the tracked .coverage-floor records the leg, is not
-        UTF-8 or will not parse (the job's task names the defect);
-        else the reason the job does not apply.
-
-    """
-    if FLOOR not in tracked:
-        return f"no {FLOOR} is tracked"
-    try:
-        text = decoded.load_text((root / FLOOR).read_bytes())
-    except decoded.UndecodableError:
-        return None
-    record, _ = coverage_floor.parse(text)
-    if record is None or leg in record.floors:
-        return None
-    return f"no {leg} line in {FLOOR}"
-
-
-def matches(pattern: str, path: str) -> bool:
-    """Match a path against one pathspec, with git's default meaning.
-
-    Returns:
-        True when the pattern names the path, a directory above it, or
-        (with a glob character) matches it with `*` crossing `/`.
-
-    """
-    if any(c in pattern for c in "*?["):
-        return fnmatch.fnmatchcase(path, pattern)
-    base = pattern.rstrip("/")
-    return path == base or path.startswith(base + "/")
-
-
-def applies(rows: dict[str, Row], root: Path, tracked: list[str]) -> dict[str, str]:
-    """Decide which jobs apply to the tree, and why.
-
-    Returns:
-        Every job id to a reason: "applies: ..." or "skipped: ...".
-
-    """
-    reasons: dict[str, str] = {}
-    for job, row in rows.items():
-        if row.when is None:
-            reasons[job] = "applies: every repository"
-            continue
-        hit = next((p for p in tracked for w in row.when if matches(w, p)), None)
-        if hit is None:
-            reasons[job] = "skipped: nothing it reads is tracked"
-            continue
-        held = recorded(root, tracked, row.floor) if row.floor else None
-        reasons[job] = f"skipped: {held}" if held else f"applies: {hit} is tracked"
-    return reasons
 
 
 def bin_names(manifest: bytes) -> list[str]:
@@ -216,7 +109,7 @@ def bin_names(manifest: bytes) -> list[str]:
     return names
 
 
-def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
+def fuzz_targets() -> list[Target]:
     """List the fuzz targets the nightly search runs.
 
     Rust: each `[[bin]]` name of a tracked fuzz/Cargo.toml, in its
@@ -237,9 +130,9 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
 
     """
     found: list[Target] = []
-    if FUZZ_MANIFEST in tracked:
+    if tracked.has(FUZZ_MANIFEST):
         try:
-            names = bin_names((root / FUZZ_MANIFEST).read_bytes())
+            names = bin_names(Path(FUZZ_MANIFEST).read_bytes())
         except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=FUZZ_MANIFEST, annotate=True
@@ -247,20 +140,16 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         found = [
             {"kind": "rust", "target": name, "leg": leg_name(name)} for name in names
         ]
-    modules = [
-        posixpath.dirname(p) or "."
-        for p in tracked
-        if posixpath.basename(p) == "go.mod" and not vendored(p)
-    ]
-    for path in tracked:
-        if not path.endswith("_test.go") or vendored(path):
-            continue
+    modules = go_modules.directories()
+    if isinstance(modules, Skip):
+        return found
+    for path in tracked.tracked(*GO_TESTS):
         package = posixpath.dirname(path) or "."
         module = owner(package, modules)
         if module is None:
             continue
         try:
-            text = decoded.load_text((root / path).read_bytes())
+            text = decoded.load_text(Path(path).read_bytes())
         except decoded.UndecodableError as err:
             raise findings.RefusedError(str(err), subject=path, annotate=True) from err
         for match in GO_FUZZ.finditer(text):
@@ -292,16 +181,6 @@ def leg_name(name: str) -> str:
     return "fuzz-" + re.sub(r"[^a-z0-9]", "-", lowered)
 
 
-def vendored(path: str) -> bool:
-    """Say whether a tracked path is under a vendor/ directory.
-
-    Returns:
-        True for `vendor/…` and `…/vendor/…`.
-
-    """
-    return "vendor" in path.split("/")[:-1]
-
-
 def owner(package: str, modules: list[str]) -> str | None:
     """Find the module a package directory belongs to.
 
@@ -320,109 +199,79 @@ def owner(package: str, modules: list[str]) -> str | None:
     return "." if owning else None
 
 
+# Workflow stem to job id to the first step of the job's command: what it
+# works on, or its `Skip`.
+ASKS: dict[str, dict[str, Callable[[], object]]] = {
+    "repo-dependencies": {
+        "deny": deny_audit.locks,
+        "go-vulns": go_modules.directories,
+        "actions": zizmor_signer.workflows,
+        "action-pins": pinact_findings.action_files,
+        "lock-arch": lock_arch.locks,
+        "lock-idempotent": lock_idempotent.locks,
+    },
+    "repo-deep-tests": {
+        "coverage-branches": coverage_branches.floor,
+        "coverage-go-branches": coverage_go_branches.floor,
+        "python-properties": python_properties.property_files,
+        "typescript-properties": functools.partial(
+            typescript_properties.population, "audit"
+        ),
+        "rust-properties": rust_properties.proptests,
+    },
+    "repo-public-api": {
+        "semver": semver_audit.manifests,
+    },
+    "repo-records": {
+        "links": lychee_findings.markdown,
+        "bestpractices": bestpractices_drift.entry,
+    },
+}
+
 # Workflow stem to job id to the job's list output, how the list is
 # read, and why the job is skipped when the list is empty.
-Enumerate = Callable[[Path, list[str]], list[Target]]
-MATRICES: dict[str, dict[str, tuple[str, Enumerate, str]]] = {
+MATRICES: dict[str, dict[str, tuple[str, Callable[[], list[Target]], str]]] = {
     "repo-deep-tests": {
         "fuzz": ("fuzz-targets", fuzz_targets, "no fuzz target is declared"),
     },
 }
 
 
-def matrices(
-    workflow: str, reasons: dict[str, str], root: Path, tracked: list[str]
-) -> tuple[dict[str, str], dict[str, list[Target]]]:
-    """Read each matrix job's list, and skip the job where it is empty.
-
-    Returns:
-        The reasons, a matrix job with an empty list skipped; and each
-        list output to its entries. A list that cannot be read raises
-        its reader's refusal (`fuzz_targets`).
-
-    """
-    reasons = dict(reasons)
-    lists: dict[str, list[Target]] = {}
-    for job, (output, enumerate_, empty) in MATRICES.get(workflow, {}).items():
-        if job not in reasons:
-            continue
-        lists[output] = enumerate_(root, tracked)
-        if reasons[job].startswith("applies") and not lists[output]:
-            reasons[job] = f"skipped: {empty}"
-    return reasons, lists
-
-
-# Workflow stem to job id to what the job's task reads in the tree, and
-# why the job is skipped when it finds nothing.
-Predicate = Callable[[Path, list[str]], bool]
-REFINES: dict[str, dict[str, tuple[Predicate, str]]] = {
-    "repo-deep-tests": {
-        "rust-properties": (
-            rust_properties.locks_proptest,
-            "no tracked Cargo.lock locks proptest",
-        ),
-    },
-}
-
-
-def refine(
-    workflow: str, reasons: dict[str, str], root: Path, tracked: list[str]
-) -> dict[str, str]:
-    """Skip each content-read job where its task would find nothing.
-
-    Returns:
-        The reasons, a job its predicate refuses skipped.
-
-    """
-    reasons = dict(reasons)
-    for job, (holds, empty) in REFINES.get(workflow, {}).items():
-        applying = job in reasons and reasons[job].startswith("applies")
-        if applying and not holds(root, tracked):
-            reasons[job] = f"skipped: {empty}"
-    return reasons
+def say(job: str, answer: object) -> None:
+    """Print one job's output line, and its reason on stderr."""
+    if isinstance(answer, Skip):
+        why, applies = f"skipped: {answer.why}", "false"
+    else:
+        why, applies = "applies", "true"
+    print(f"audit-legs: {job}: {why}", file=sys.stderr)
+    print(f"{job}={applies}")
 
 
 class Args(argparse.Namespace):
     """The command line, typed where argparse writes it."""
 
-    root: Path
-    table: Path
     workflow: str
 
 
 def main(argv: list[str]) -> int:
-    """Print one output per job of the workflow.
+    """Print one output per job of the workflow, then each matrix's list.
 
     Returns:
-        0.
-
-    Raises:
-        findings.RefusedError: the table cannot be read or has no such
-            workflow, or a matrix's list cannot be read, each written as
-            an error annotation.
+        0; a first step that refuses, or a list that cannot be read,
+        ends the command at the launcher.
 
     """
     parser = argparse.ArgumentParser(prog="belt audit-legs")
-    parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--table", type=Path, default=TABLE)
-    parser.add_argument("workflow")
+    workflows = sorted(ASKS)
+    parser.add_argument("workflow", choices=workflows)
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    rows = load_table(args.table).get(args.workflow)
-    if rows is None:
-        raise findings.RefusedError(
-            f"{args.table} has no table for {args.workflow}", annotate=True
-        )
-    tracked = git_tracked(root=args.root)
-    reasons, lists = matrices(
-        args.workflow, applies(rows, args.root, tracked), args.root, tracked
-    )
-    reasons = refine(args.workflow, reasons, args.root, tracked)
-    for job, why in reasons.items():
-        print(f"audit-legs: {job}: {why}", file=sys.stderr)
-        print(f"{job}={'true' if why.startswith('applies') else 'false'}")
-    for output, entries in lists.items():
+    for job, ask in ASKS[args.workflow].items():
+        say(job, ask())
+    for job, (output, enumerate_, empty) in MATRICES.get(args.workflow, {}).items():
+        entries = enumerate_()
+        say(job, entries or Skip(empty))
         print(f"{output}={json.dumps(entries, separators=(',', ':'))}")
     return 0

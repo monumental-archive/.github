@@ -22,6 +22,7 @@ import pytest
 
 from belt import deny_audit, findings, launcher
 from belt.deny_lint import NO_CARGO
+from belt.skipped import Skip
 from tests.support import shared as support
 
 BASH = support.tool("bash")
@@ -382,3 +383,17 @@ def test_the_variable_is_not_read(audit_deny: AuditDeny, tmp_path: Path) -> None
     assert done.returncode == 0, done.stderr
     args = stele_call(calls).split(" ")
     assert args[args.index("--vex") + 1] == str(audit_deny.canon / "security" / "vex")
+
+
+def test_the_tracked_locks_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert deny_audit.locks() == Skip("no Cargo.lock tracked")
+    planted = tmp_path / "Cargo.lock"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert deny_audit.locks() == ["Cargo.lock"]

@@ -25,7 +25,7 @@ import subprocess
 from pathlib import Path
 
 from belt import findings, go_modules
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 
 class Args(argparse.Namespace):
@@ -60,8 +60,8 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
     directories = go_modules.found()
-    if not directories:
-        return skipped("no go.mod tracked")
+    if isinstance(directories, Skip):
+        return skipped(directories.why)
     red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     for directory in directories:
         if args.fix:

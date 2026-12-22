@@ -12,7 +12,6 @@ the canon's own tree are tests/repo/test_gate_shard.py's.
 
 import json
 import os
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -31,6 +30,7 @@ from tests.support.gate_shard import legs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from tests.support import shared as support
 
@@ -78,12 +78,29 @@ LINT_ROWS: list[tuple[object, ...]] = [("lint", "ci:lint", i, 4) for i in range(
 PROPERTIES_ROW: tuple[object, ...] = ("properties", "ci:properties", 1, 1)
 
 
-class Planted:
-    """A scratch tree, its root mise config and its shards.toml."""
+# A lockfile that carries fast-check, in pnpm's shape.
+FAST_CHECK = "packages:\n\n  fast-check@4.9.0:\n    x\n"
 
-    def __init__(self, tmp_path: Path) -> None:
-        """Make a scratch tree for the planted config."""
-        self.tree = Path(str(tmp_path))
+
+class Planted:
+    """A tracked tree the row stands in: its root mise config, its shards.toml.
+
+    The plan reads the configs from the tree it is given, and asks each
+    property task's command in the working directory (#2885).
+    """
+
+    def __init__(self, tree: Path, track: support.Track) -> None:
+        """Track the empty tree; `plant` and `hold` add to it."""
+        self.tree = tree
+        self.track = track
+        track(tree)
+
+    def hold(self, files: dict[str, str]) -> None:
+        """Write and track files a command's first step reads."""
+        for name, text in files.items():
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / name).write_text(text)
+        self.track(self.tree)
 
     def plant(self, config: str, counts: str | None = None) -> list[str]:
         """Plant `mise.toml` and, given, the repository's shards.toml.
@@ -116,14 +133,17 @@ class Planted:
 
 
 @pytest.fixture
-def planted_state(tmp_path: Path) -> Planted:
-    """Give each row its own Planted.
+def planted_state(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> Planted:
+    """Give each row its own Planted, the working directory.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return Planted(tmp_path, track)
 
 
 class Plan(Planted):
@@ -141,14 +161,17 @@ class Plan(Planted):
 
 
 @pytest.fixture
-def plan_state(tmp_path: Path) -> Plan:
-    """Give each row its own Plan.
+def plan_state(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> Plan:
+    """Give each row its own Plan, the working directory.
 
     Returns:
         The row's Plan.
 
     """
-    return Plan(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return Plan(tmp_path, track)
 
 
 def test_no_file_is_todays_matrix(plan_state: Plan) -> None:
@@ -224,7 +247,12 @@ def test_one_languages_properties_is_todays_matrix(plan_state: Plan) -> None:
 
     The TypeScript task's population is not tracked, so it plans no row.
     """
-    files = [*plan_state.plant(THREE), "pkg/prop_codec.py", "vendor/x/a.prop.test.ts"]
+    files = plan_state.plant(THREE)
+    plan_state.hold({
+        "pnpm-lock.yaml": FAST_CHECK,
+        "pkg/prop_codec.py": "",
+        "vendor/x/a.prop.test.ts": "",
+    })
     assert plan_state.properties(files) == [PROPERTIES_ROW]
     whole = legs(gate_shard.plan(COSTS, files, plan_state.tree))
     assert [*LINT_ROWS, PROPERTIES_ROW] == [r for r in whole if r[0] != "test"]
@@ -232,7 +260,12 @@ def test_one_languages_properties_is_todays_matrix(plan_state: Plan) -> None:
 
 def test_both_languages_properties_plan_two_rows(plan_state: Plan) -> None:
     """Python and TypeScript properties tracked: a row each."""
-    files = [*plan_state.plant(THREE), "prop_codec.py", "web/codec.prop.test.mts"]
+    files = plan_state.plant(THREE)
+    plan_state.hold({
+        "pnpm-lock.yaml": FAST_CHECK,
+        "prop_codec.py": "",
+        "web/codec.prop.test.mts": "",
+    })
     assert plan_state.properties(files) == [
         ("properties", "test:python-properties", 1, 1),
         ("properties", "test:typescript-properties", 1, 1),
@@ -241,10 +274,8 @@ def test_both_languages_properties_plan_two_rows(plan_state: Plan) -> None:
 
 def test_a_named_properties_task_is_sharded(plan_state: Plan) -> None:
     """A count on an applying properties task shards it; the other has no row."""
-    files = [
-        *plan_state.plant(THREE, '[properties]\n"test:python-properties" = 2\n'),
-        "tests/prop_codec.py",
-    ]
+    files = plan_state.plant(THREE, '[properties]\n"test:python-properties" = 2\n')
+    plan_state.hold({"tests/prop_codec.py": ""})
     assert plan_state.properties(files) == [
         ("properties", "test:python-properties", 1, 2),
         ("properties", "test:python-properties", 2, 2),
@@ -286,16 +317,37 @@ def test_per_language_counts(plan_state: Plan) -> None:
     assert want == gate_shard.plan_languages("mutants", COSTS, files, plan_state.tree)
 
 
+def test_a_property_file_with_no_lockfile_plans_no_row(plan_state: Plan) -> None:
+    """The TypeScript task skips there, so the plan gives it no row (#2885)."""
+    files = plan_state.plant(THREE)
+    plan_state.hold({"prop_codec.py": "", "web/codec.prop.test.mts": ""})
+    assert plan_state.properties(files) == [PROPERTIES_ROW]
+
+
+@pytest.mark.parametrize(
+    ("held", "why"),
+    [
+        (
+            {"web/codec.prop.test.mts": ""},
+            "no fast-check in a tracked lockfile",
+        ),
+        (
+            {"pnpm-lock.yaml": FAST_CHECK},
+            "no *.prop.test.{ts,tsx,mts,cts} tracked",
+        ),
+    ],
+    ids=["no lockfile", "no property file"],
+)
 def test_a_count_on_a_task_the_tree_gives_nothing_to_run(
-    planted_state: Planted,
+    held: dict[str, str], why: str, planted_state: Planted
 ) -> None:
-    """TypeScript properties counted, none tracked: red, by name."""
+    """TypeScript properties counted, and the task would skip: red, in its words."""
+    planted_state.hold(held)
     got = planted_state.red(THREE, '[properties]\n"test:typescript-properties" = 2\n')
     assert got == [
         (
-            "shards.toml: [properties] test:typescript-properties: the tree"
-            " tracks nothing it runs (*.prop.test.ts, *.prop.test.tsx,"
-            " *.prop.test.mts, *.prop.test.cts), so it has no row to shard"
+            f"shards.toml: [properties] test:typescript-properties: {why},"
+            " so it has no row to shard"
         )
     ]
 
@@ -1105,7 +1157,8 @@ def test_a_split_properties_leg_is_no_test_split(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Python and TypeScript properties tracked: the matrix, compact; split alone."""
-    gate.plant({"prop_codec.py": "", "web/codec.prop.test.mts": ""}, track)
+    files = {"prop_codec.py": "", "web/codec.prop.test.mts": ""}
+    gate.plant({**files, "pnpm-lock.yaml": FAST_CHECK}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     lint = ",".join(
         f'{{"leg":"lint","task":"ci:lint","shard":{k},"of":4,"label":"lint {k}/4"}}'

@@ -1,9 +1,9 @@
 """A repository's proptest properties, under the belt's seed (#1930).
 
 `lint:rust-properties` (the gate, `lint`) and `audit:rust-properties`
-(the nightly search, `audit`), and the one answer to "is proptest
-locked" that `audit_legs.py` asks for the scheduled job: the three read
-lock files the same way, so they cannot disagree.
+(the nightly search, `audit`), one command, so the two read the lock
+files the same way. Its first step, `proptests`, is what `audit_legs.py`
+asks for the scheduled job (#2885).
 
 #1332's and #1549's split, for Rust: a fixed seed in the gate, a drawn
 one on the scheduled run. Unlike Hypothesis and fast-check, proptest
@@ -41,14 +41,13 @@ file, 2 on a usage error (a seed proptest would not read), and the
 
 import argparse
 import os
-import posixpath
 import random
 import re
 import subprocess
 from pathlib import Path
 
 from belt import decoded, findings, mise_tasks, selections
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
 NAME = "proptest"
@@ -56,7 +55,6 @@ NAME = "proptest"
 # src/test_runner/config.rs at v1.4.0, v1.5.0 and v1.6.0, present at
 # v1.7.0 (read at each release tag, 2026-11-21).
 MINIMUM = (1, 7, 0)
-LOCKFILE = "Cargo.lock"
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 SEED = re.compile(r"^[0-9]+$")
 SEED_BITS = 64
@@ -70,16 +68,6 @@ def vendored(path: str) -> bool:
 
     """
     return "vendor" in path.split("/")[:-1]
-
-
-def lockfiles(tracked: list[str]) -> list[str]:
-    """Pick the lock files read from a tracked-file list.
-
-    Returns:
-        Every `Cargo.lock` outside a vendor/ directory, in order.
-
-    """
-    return [p for p in tracked if posixpath.basename(p) == LOCKFILE and not vendored(p)]
 
 
 def versions(path: Path) -> list[str]:
@@ -121,19 +109,21 @@ def locked(root: Path, files: list[str]) -> tuple[list[tuple[str, str]], list[st
     return pins, unreadable
 
 
-def locks_proptest(root: Path, tracked: list[str]) -> bool:
-    """Answer audit_legs.py: does a tracked lock file lock proptest.
+def proptests() -> tuple[list[tuple[str, str]], list[str]] | Skip:
+    """Read every proptest the tree locks: the command's first step.
 
-    A lock file that will not decode answers True: the job then runs,
-    and its task names the defect, as an unparsable floor is left to
-    the job's task.
+    A lock file that will not read is no skip: the command names it.
 
     Returns:
-        True when one does, or one cannot be read.
+        What `locked` reads, or the skip where every tracked Cargo.lock
+        outside a vendor/ reads and none locks proptest.
 
     """
-    pins, unreadable = locked(root, lockfiles(tracked))
-    return bool(pins or unreadable)
+    files = [f for f in selections.selected("cargo-locks") if not vendored(f)]
+    pins, unreadable = locked(Path.cwd(), files)
+    if pins or unreadable:
+        return pins, unreadable
+    return Skip("no tracked Cargo.lock locks proptest")
 
 
 def below_minimum(version: str) -> bool:
@@ -292,14 +282,15 @@ def main(argv: list[str]) -> int:
     label = LABELS[args.profile]
     # The task this reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", label)
-    pins, unreadable = locked(Path.cwd(), lockfiles(selections.selected("cargo-locks")))
+    found = proptests()
+    if isinstance(found, Skip):
+        return skipped(found.why)
+    pins, unreadable = found
     red = 0
     if unreadable:
         findings.finding("", "a tracked Cargo.lock could not be read:", unreadable)
         red = 1
     if not pins:
-        if red:
-            return red
-        return skipped("no tracked Cargo.lock locks proptest")
+        return red
     status = lint(label, pins) if args.profile == "lint" else audit(label, pins)
     return status or red

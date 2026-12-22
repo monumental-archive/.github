@@ -32,10 +32,14 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import coverage_floor, findings, go_toolchain, tracked
 from belt.go_toolchain import run_tool
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
+
+if TYPE_CHECKING:
+    from decimal import Decimal
 
 GOBCO = "go:github.com/rillig/gobco"
 # The third word of gobco's `Condition coverage:` line.
@@ -155,6 +159,19 @@ def figure() -> list[str]:
     return [measure()]
 
 
+def floor() -> Decimal | Skip:
+    """Take the floor the audit holds: the command's first step.
+
+    Returns:
+        The leg's floor, or the skip where no go.mod is tracked or the
+        floor has no line for the leg.
+
+    """
+    if not tracked.has("go.mod"):
+        return Skip("no go.mod")
+    return coverage_floor.enforced(LEG)
+
+
 def main(argv: list[str]) -> int:
     """Hold the tree's `go-branches` figure to its floor.
 
@@ -166,6 +183,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt coverage-go-branches", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if not tracked.has("go.mod"):
-        return skipped("no go.mod")
-    return coverage_floor.audited(LEG, figure)
+    held = floor()
+    if isinstance(held, Skip):
+        return skipped(held.why)
+    return coverage_floor.audited(LEG, held, figure)

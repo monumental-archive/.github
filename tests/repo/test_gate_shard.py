@@ -1,16 +1,18 @@
 """The gate's plan against the canon's own tree (#2160).
 
 The repository rows of tests/unit/test_gate_shard.py: ci.yml runs the
-plan, the canon's own file shards its `test`, and each property task's
-APPLIES pattern is in its task's guard, as tests/repo/guards.py reads
-it.
+plan, and the canon's own file shards its `test`.
 """
+
+from typing import TYPE_CHECKING
 
 from belt import gate_shard
 from belt.tracked import tracked
-from tests.repo import guards as reading
 from tests.repo import support as repo_support
 from tests.support.gate_shard import legs
+
+if TYPE_CHECKING:
+    import pytest
 
 HERE = repo_support.MISE
 CI = HERE.parent / ".github" / "workflows" / "ci.yml"
@@ -23,29 +25,9 @@ def test_the_workflow_runs_the_plan() -> None:
     assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
 
 
-def test_the_applies_table_is_each_tasks_guard() -> None:
-    """Each pattern is in the task's own guard, which lists that population.
-
-    The guard is read in the task's shell or in its command
-    (tests/repo/guards.py `guard`, #2706). The TypeScript leg's
-    population is its module's own PROPERTY_FILES, which APPLIES names
-    rather than restates.
-    """
-    guarded = ["test:python-properties"]
-    assert sorted([*guarded, "test:typescript-properties"]) == sorted(
-        gate_shard.APPLIES
-    )
-    tasks = reading.belt_tasks(reading.REAL)
-    for task in guarded:
-        shell = reading.body(reading.REAL, tasks[task])
-        lines = reading.expand(reading.REAL, shell, set())
-        paths = reading.guard(reading.REAL, shell, lines).paths
-        for pattern in gate_shard.APPLIES[task]:
-            assert f"*{pattern.lstrip('*')}" in paths
-
-
-def test_the_canon_shards_its_tests() -> None:
+def test_the_canon_shards_its_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     """The canon's own file shards its `test` on eight runners."""
+    monkeypatch.chdir(HERE.parent)
     rows = legs(
         gate_shard.plan(gate_shard.load(), tracked(root=HERE.parent), HERE.parent)
     )

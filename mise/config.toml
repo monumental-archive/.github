@@ -2937,8 +2937,8 @@ dir = "{{cwd}}"
 # line in the detail, and the exit status is lychee's own. The names go
 # on one command line, not through xargs: a split list is two reports
 # and xargs' 123 in place of lychee's status. It skips on a tree
-# tracking no markdown, and its job applies only where one does
-# (mise/audit-legs.toml).
+# tracking no markdown, and its scheduled job is then skipped before it
+# takes a runner (belt/audit_legs.py).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/links"
 
 [tasks."audit:actions"]
