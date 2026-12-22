@@ -193,8 +193,8 @@ a fresh session **started in the target repo's checkout**.
       full-SHA pins; unpinned workflows fail at startup).
 - [ ] Replace the repo's CI workflow with the caller stub: copy
       `workflow-templates/ci.yml` whole and replace its
-      `$default-branch` with the branch's name. Runner-level needs
-      (matrix, cache actions, service containers) are the **only**
+      `$default-branch` with the default branch's name. Runner-level
+      needs (matrix, cache actions, service containers) are the **only**
       justification for extra workflow YAML — if claimed, verify the
       need is real, then design it so jobs still only run
       `mise run <task>`.

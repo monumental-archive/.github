@@ -55,7 +55,7 @@ own.
 A repo joins the org's governance by copying the stubs in `scaffold/`
 (`scaffold/README.md` lists them) and adopting the gate: copy the
 workflow template, `workflow-templates/ci.yml`, whole, and replace its
-`$default-branch` with the branch's name.
+`$default-branch` with the default branch's name.
 
 One line of the template calls the shared gate:
 `uses: monumental-archive/.github/.github/workflows/ci.yml@<commit-sha>`.
