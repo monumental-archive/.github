@@ -1019,7 +1019,7 @@ def test_a_failing_fetch_keeps_its_status(
     planted_state.enter(monkeypatch, STUB_FETCH_STATUS=str(FETCH_FAILED))
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     assert status == FETCH_FAILED
-    assert "cargo metadata" not in "\n".join(planted_state.logged())
+    assert planted_state.asked("metadata") == NOT_ASKED
 
 
 # A finding does not hide the next one the run can make (#2500). Each
@@ -1086,7 +1086,7 @@ def test_every_check_before_clippy_is_said_and_clippy_runs(
     ) in err
     assert UNSEEN in err
     assert planted_state.finding("red: a (Cargo.toml)") in err
-    assert "cargo fmt" not in "\n".join(planted_state.logged())
+    assert planted_state.asked("fmt") == NOT_ASKED
 
 
 def test_a_rustfmt_warning_does_not_hide_its_diff(
@@ -1154,7 +1154,7 @@ def test_no_clippy_leaves_the_format_checked(
     assert status == 1, out + err
     assert planted_state.finding(*NO_CLIPPY) in err
     assert planted_state.finding(UNFORMATTED) in err
-    assert "cargo clippy" not in "\n".join(planted_state.logged())
+    assert planted_state.asked("clippy") == NOT_ASKED
     assert "clean at every stable group" not in out
 
 
@@ -1195,7 +1195,7 @@ def test_unreadable_metadata_is_red(
     planted_state.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     assert status == 1
-    assert "clippy" not in "\n".join(planted_state.logged())
+    assert planted_state.asked("clippy") == NOT_ASKED
 
 
 def test_a_workspace_of_no_member_is_red(
@@ -1287,7 +1287,7 @@ def test_a_red_member_is_named_with_clippys_status(
     assert status == support.CARGO_FAILED, out + err
     assert planted_state.finding("red: a (Cargo.toml)") in err
     assert "lint:rust: Cargo.toml: 2 crate(s) linted: a b\n" in out
-    assert sum("cargo clippy" in line for line in planted_state.logged()) == len(LINTED)
+    assert len(planted_state.asked("clippy")) == len(LINTED)
 
 
 def test_clippy_output_is_shown(
@@ -1947,7 +1947,7 @@ def test_the_variable_is_not_read(
     status = launcher.ended(lambda: rust_lint.main([mode]))
     assert status == 0, capfd.readouterr().err
     assert set(planted_state.conf()) == {str(planted_state.belt)}
-    fmt = [line for line in planted_state.logged() if line.startswith("cargo fmt ")]
+    fmt = planted_state.asked("fmt")
     assert fmt
     assert all(f"--config-path {planted_state.belt}/rustfmt.toml" in f for f in fmt)
 
@@ -1984,7 +1984,7 @@ def test_a_root_with_no_rustfmt_is_not_red_for_its_format(
     planted_state.enter(monkeypatch)
     rooted = rust_lint.lint_root("Cargo.toml", ["-D", "warnings"], ["clippy-host"])
     assert rooted == (0, [])
-    assert "cargo fmt" not in "\n".join(planted_state.logged())
+    assert planted_state.asked("fmt") == NOT_ASKED
     assert "formatting clean" not in capfd.readouterr().out
 
 
