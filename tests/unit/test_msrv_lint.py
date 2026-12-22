@@ -355,10 +355,10 @@ def test_the_gates_features_are_clippy_features(
     assert f"{check} {{1.85.0}}" == logged[5]
 
 
-def test_nothing_verified_says_so(
+def test_a_run_where_no_member_publishes_says_so(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No check planned: both lines, and green."""
+    """No check planned, since no member promises a minimum: said, and green."""
     planted.plant(PLAIN, planned_as())
     planted.enter(monkeypatch)
     status = launcher.ended(lambda: msrv_lint.main([]))
@@ -366,11 +366,8 @@ def test_nothing_verified_says_so(
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, err) == (0, NONE)
     assert planned() == planted.logged()
-    want = [
-        "lint:msrv: every declared minimum sits outside the gate's compile surface",
-        "lint:msrv: nothing verified — the exclusions above are what to remove",
-    ]
-    assert want == said
+    nothing = "no member publishes: no minimum is promised, nothing compiled"
+    assert [f"lint:msrv: {nothing}"] == said
 
 
 def test_an_extension_is_registered_and_compiled_at_its_major(

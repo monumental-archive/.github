@@ -59,6 +59,16 @@ def member(
     }
 
 
+def private(name: str, promise: str | None = None) -> dict[str, object]:
+    """Build one member that does not publish.
+
+    Returns:
+        The package object, `publish = false` as cargo reports it: `[]`.
+
+    """
+    return member(name, promise) | {"publish": []}
+
+
 def metadata(
     *packages: dict[str, object],
     foreign: dict[str, object] | None = None,
@@ -266,7 +276,7 @@ def test_an_empty_workspace_has_no_members() -> None:
     assert msrv_plan.members({}) == []
 
 
-# Grouping the compile surface.
+# Grouping the members that publish.
 def test_members_sharing_a_minimum_are_one_group() -> None:
     """The org shape: one rust-version in [workspace.package]."""
     groups, unreadable = msrv_plan.promises(
@@ -307,6 +317,14 @@ def test_a_declaration_this_cannot_compare_is_refused() -> None:
     )
     assert len(unreadable) == 1
     assert "stable" in unreadable[0]
+
+
+def test_a_member_that_does_not_publish_is_in_no_group() -> None:
+    """Whatever it declares, readable or not, no toolchain is owed for it."""
+    groups, unreadable = msrv_plan.promises(
+        typed([private("fuzz", "1.82"), private("odd", "stable"), member("a", "1.82")]),
+    )
+    assert (groups, unreadable) == ({(1, 82, 0): ["a@1.3.1"]}, [])
 
 
 # Reading mise's pins. Mutation: count inactive entries as pinned.
@@ -605,6 +623,11 @@ def test_a_document_of_the_wrong_shape_is_red_by_where(
             metadata(member("a", "1.82") | {"rust_version": 1.82}),
             [pin("1.82.0")],
             "cargo metadata: packages[0].rust_version is not a string",
+        ),
+        (
+            metadata(member("a", "1.82") | {"publish": False}),
+            [pin("1.82.0")],
+            "cargo metadata: packages[0].publish is not a list",
         ),
         (good, {}, "`mise ls rust`: the listing is not a list"),
         (good, ["1.82.0"], "`mise ls rust`: listing[0] is not an object"),
@@ -1039,6 +1062,62 @@ def test_a_workspace_declaring_nothing_is_red_per_member(
     ]
 
 
+# Who is held (#2953): a member that publishes declares the derived
+# number, and one that does not declares none.
+def test_a_member_that_does_not_publish_and_declares_none_is_no_finding(
+    plan: Planner,
+) -> None:
+    """Nobody outside the repository compiles it: it owes no number."""
+    planned = plan(
+        metadata(private("fuzz"), member("edtf-core", "1.85")),
+        [pin("1.85.0")],
+        floor=TRIXIE,
+    )
+    assert planned == msrv_plan.Plan((plain("1.85.0", "edtf-core@1.3.1"),))
+
+
+def test_a_member_that_does_not_publish_and_declares_a_minimum_is_a_finding(
+    capfd: pytest.CaptureFixture[str], plan: Planner
+) -> None:
+    """Even the number the rule would derive for a crate that publishes."""
+    with pytest.raises(findings.RefusedError) as refused:
+        plan(metadata(private("fuzz", "1.85")), [pin("1.85.0")], floor=TRIXIE)
+    refused.value.write()
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.splitlines()[:2] == [
+        f"{TASK}: a minimum is undeclared or differs from the one the rule derives",
+        (
+            "  fuzz@1.3.1 declares rust-version 1.85 and does not publish: it promises"
+            " a minimum to nobody; remove the line"
+        ),
+    ]
+
+
+def test_a_workspace_that_publishes_nothing_plans_no_check(plan: Planner) -> None:
+    """iiif-server's shape: the stable pin alone is enough."""
+    doc = metadata(private("iiif-core"), private("iiif-server"))
+    assert plan(doc, [pin("1.100.1")], floor=TRIXIE) == msrv_plan.Plan(())
+
+
+def test_a_publishing_member_is_held_beside_one_that_is_not(
+    capfd: pytest.CaptureFixture[str], plan: Planner
+) -> None:
+    """The one finding is the publisher's, a named registry's included."""
+    core = member("edtf-core", "1.82") | {"publish": ["mine"]}
+    with pytest.raises(findings.RefusedError) as refused:
+        plan(metadata(private("fuzz"), core), [pin("1.82.0")], floor=TRIXIE)
+    refused.value.write()
+    out, err = capfd.readouterr()
+    assert not out
+    assert [line for line in err.splitlines() if "@" in line] == [
+        (
+            "  edtf-core@1.3.1 declares rust-version 1.82; the rule derives 1.85: "
+            f"the floor: Debian stable's rustc is {TRIXIE}"
+        )
+    ]
+
+
 def test_a_member_reached_through_another_lends_no_number(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
@@ -1262,6 +1341,7 @@ def test_the_rule_finding_says_how_the_number_is_derived(
         "  declare each rust-version in Cargo.toml as exactly the number\n"
         "  derived, a crate declaring none included, and the MSRV pin in\n"
         "  mise.toml to match it\n"
+        "  declare none for a crate that does not publish (publish = false)\n"
         "  the number is derived, never chosen: the higher of Debian stable's\n"
         "  rustc (mise/rust-floor.toml in the canon) and the highest\n"
         "  rust-version the crate's normal and build dependencies declare;\n"

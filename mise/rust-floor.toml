@@ -1,7 +1,8 @@
-# The floor of every org crate's rust-version (#1850). lint:msrv holds
-# each crate's declared number to EXACTLY the higher of this floor and
-# the highest rust-version its normal and build dependencies declare;
-# msrv_plan.py reads this file from the canon tree and says why.
+# The floor of the rust-version of every org crate that publishes
+# (#1850, #2953). lint:msrv holds each one's declared number to EXACTLY
+# the higher of this floor and the highest rust-version its normal and
+# build dependencies declare; msrv_plan.py reads this file from the
+# canon tree and says why.
 #
 # The value is Debian stable's rustc package version, verbatim, and only
 # its major.minor is the floor. Renovate's custom manager in renovate.json
