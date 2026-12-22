@@ -1255,12 +1255,15 @@ choose; the twelve `suspicious-*-import` rules are audit prompts like
 Ruff is pre-1.0 and its **minor versions may change lint results
 deliberately** (rules promoted to stable, behaviour changed).
 
-The measurement that justifies `lint:python` demanding a tracked config:
-the same script yields **48 findings under `ALL` and zero under ruff's
-defaults** (E4/E7/E9/F). A repo that forgets `ruff.toml` does not get a
-weaker gate — it gets a green one that looked at almost nothing. Unlike
-biome, a nested ruff config is harmless: ruff's config
-discovery is hierarchical by design, so it needs no `.stub` rename.
+The config is the belt's, delivered (#445), never ruff's default
+selection: the same script yields **48 findings under `ALL` and zero
+under ruff's defaults** (E4/E7/E9/F), a green gate that looked at almost
+nothing. `lint:python` and `fix:python` both pass
+`--config mise/ruff.toml`, and neither checks for a config of the
+repository's own. One that is there sets nothing: probed 2026-12-22 on
+ruff 0.17.7, a `pkg/ruff.toml` ignoring `unused-import` leaves an unused
+import in `pkg/m.py` red under that call. It is read only as an input,
+linted like any other (#2851).
 
 The settings below are not preferences:
 

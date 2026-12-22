@@ -251,10 +251,11 @@ ignore = [
   # is a finding code can pass.
   "subprocess-without-shell-equals-true",
   "start-process-with-no-shell",
-  # This one asks for a full path to every program. The belt's tools are
-  # installed by mise at a path per machine and found on PATH, so the
-  # path cannot be written, and the lookup that silences the rule is the
-  # one Python already does on the child's own PATH (#2460).
+  # `start-process-with-partial-path` asks for a full path to every
+  # program. The belt's tools are installed by mise at a path per
+  # machine and found on PATH, so the path cannot be written, and the
+  # lookup that silences the rule is the one Python already does on the
+  # child's own PATH (#2460).
   "start-process-with-partial-path",
   # `subprocess-run-without-check` asks for `check=` on every
   # `subprocess.run`, and `unspecified-encoding` (preview, unnamed
@@ -264,12 +265,13 @@ ignore = [
   # 686), and the written default is a mutant no test can tell from its
   # absence (#2460).
   "subprocess-run-without-check",
-  # An audit prompt on any use of `random`, which is the tool for a
-  # value that is not a secret: a file-name suffix, a test seed (#2460).
+  # `suspicious-non-cryptographic-random-usage` is an audit prompt on
+  # any use of `random`, which is the tool for a value that is not a
+  # secret: a file-name suffix, a test seed (#2460).
   "suspicious-non-cryptographic-random-usage",
-  # This one asks for an exception's message to be defined in its class,
-  # one class per message; the belt has one refusal with its words at
-  # the raise (#2706). It fires on
+  # `raise-exception-with-message` asks for an exception's message to be
+  # defined in its class, one class per message; the belt has one
+  # refusal with its words at the raise (#2706). It fires on
   # `raise RefusedError(f"{path} is not tracked by git here")` and is
   # silent when the same words are bound to `msg` first, which does
   # nothing the rule asks (#2746).
@@ -285,9 +287,9 @@ ignore = [
 ]
 # A mutation pragma sits on the mutant's own line with its reason,
 # `# pragma: no mutate -- <reason>` (#1872), and `line-too-long`
-# counted it: at 88 columns a reason fits only after code shorter than ~50. Ruff
-# leaves its own trailing directives (`# noqa`, `# type:`) out of a
-# line's width but not `# pragma:`, so `pragma` joins ruff's three
+# counted it: at 88 columns a reason fits only after code shorter than
+# ~50. Ruff leaves its own trailing directives (`# noqa`, `# type:`) out
+# of a line's width but not `# pragma:`, so `pragma` joins ruff's three
 # default task tags, and the setting below leaves a trailing comment
 # that starts with one out of the width. Code before it still counts, so
 # no code line grows (#2428).
@@ -322,10 +324,10 @@ ignore-one-line-docstrings = true
 # `compare-to-empty-string` is off for the same files (#2602). Its
 # remedy for `out == ""` is `not out`, and a test asserts the exact
 # outcome: `assert not out` passes on `None`, `[]` or `0`, where
-# `assert out == ""` fails and prints the difference. Ruff's own page for the
-# rule says the two are not equivalent where the value can be another
-# falsy thing, and calls its false-positive rate high. It stays on
-# everywhere else.
+# `assert out == ""` fails and prints the difference. Ruff's own page
+# for the rule says the two are not equivalent where the value can be
+# another falsy thing, and calls its false-positive rate high. It stays
+# on everywhere else.
 #
 # `magic-value-comparison` is off for the same files, for the same
 # reason (#2706): a test asserts the exact outcome, and the literal it
