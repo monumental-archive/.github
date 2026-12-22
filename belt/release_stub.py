@@ -2,9 +2,8 @@
 
 The task's comment in mise/config.toml has the reasons; this is its
 logic (#2191). A tree that does not track .github/workflows/release.yml
-is no versioned repository, a skip, said so (#2706); the gate-tools
-table reads that guard from `main` (mise/gate-tools.toml, #1410).
-After it, each of the archetype's two stubs is judged:
+is no versioned repository, a skip, said so (#2706). After it,
+each of the archetype's two stubs is judged:
 
   not tracked: `(missing)`;
   declaring `workflow_call` (belt/release_phases.py's reading): in the

@@ -6,9 +6,9 @@
 # `if: needs.applies.outputs.<job> == 'true'`: a repository without the
 # job's language shows it skipped, never run-and-skipped.
 #
-#   when   tracked-file pathspecs, git's default meaning (#1410's,
-#          through gate_tools.matches): the job applies when one names a
-#          tracked file; absent = every repository
+#   when   tracked-file pathspecs, git's default meaning
+#          (audit_legs.py's `matches`): the job applies when one names
+#          a tracked file; absent = every repository
 #   floor  a leg that must also be recorded in the tracked
 #          .coverage-floor, read through coverage_floor.py's parser
 #

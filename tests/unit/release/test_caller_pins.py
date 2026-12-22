@@ -302,8 +302,7 @@ def test_tools_that_is_not_a_table(
     """`tools = 0` and `tools = [0]` refuse by name (#1556's shrunk examples).
 
     Both died with a TypeError before: the reader iterated the value
-    as if it were a table. The gate's `pinned_names` reads them as
-    pinning nothing.
+    as if it were a table.
     """
     repo(config)
     status = launcher.ended(lambda: caller_pins.main(installing("rust")))
@@ -318,7 +317,6 @@ def test_tools_that_is_not_a_table(
             " that ships a Rust binary under [tools]\n"
         ),
     )
-    assert caller_pins.pinned_names(Path.cwd()) == set()
 
 
 @pytest.mark.parametrize("name", [".mise.toml", "mise/config.toml"])

@@ -3008,7 +3008,9 @@ stub rows in `tests/test_coverage_go_branches.py`; no row runs gobco). A
 command of its own rather than a selector of `coverage-measure.sh`: the
 gate's tool derivation (#1410) reads every call in a script a gate task
 runs, and `coverage:check` runs that one, so a gobco call there would
-record the gate as calling a tool it never runs.
+record the gate as calling a tool it never runs. #2884 removed that
+derivation: the gate installs the whole belt, so nothing reads what its
+tasks call.
 
 - **One package per call.** v1.3.4 panics on more than one ("checking
   multiple packages doesn't work yet"), so the leg loops `go list ./...`
@@ -5011,7 +5013,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   tree starts using would download on every run until the belt's
   lockfile changed, the shape #1414 fixed. *Reopen:* a repository's
   gate red on a belt tool its own task calls and the guess did not
-  see.
+  see. *Removed by #2884 (2026-12-22):* the gate installs the whole
+  belt, because the guess and its table had been wrong or blind five
+  times (#2717 met the reopen condition) and saved little: every belt
+  tool installs from nothing in 13 s.
 - **vulture, for Python defined and never called** (#1831,
   2026-11-20) — counted with vulture 2.14 at `origin/main` `cfcffe29`
   over the canon's 269 tracked `.py`. With the test files in: 798

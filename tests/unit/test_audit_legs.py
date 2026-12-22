@@ -614,6 +614,21 @@ def test_a_floor_off_the_gate_names_both_legs() -> None:
     assert str(refused.value) == want
 
 
+@pytest.mark.parametrize(
+    ("pattern", "path", "hit"),
+    [
+        ("vendor/libX/", "vendor/libX/a.c", True),
+        ("vendor/libX", "vendor/libXY/a.c", False),
+        ("*.Dockerfile", "docker/x.Dockerfile", True),
+    ],
+)
+def test_a_pathspec_matches_as_git_reads_it(
+    pattern: str, path: str, *, hit: bool
+) -> None:
+    """A literal names itself and what is under it; a glob's `*` crosses `/`."""
+    assert audit_legs.matches(pattern, path) is hit
+
+
 def test_a_row_whose_paths_are_untracked_says_so(tmp_path: Path) -> None:
     """A `when` no tracked file matches: the job is skipped, and why."""
     rows = {"j": audit_legs.Row(when=("x",))}

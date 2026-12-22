@@ -10,8 +10,7 @@ generated mise configs:
   that key, as the version.
 - R: on any TOML document, whatever shape its `tools` value takes, the
   reader answers or refuses by name (exit 0 or 1, the refusal on
-  stderr as `::error::`); it never dies with a traceback. The same
-  documents never raise from `pinned_names`, which the gate reads.
+  stderr as `::error::`); it never dies with a traceback.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -271,6 +270,7 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
 @example(TOOLS_STRING, RUST, NONE)
 @example(TOOLS_LIST, RUST, NONE)
 @example(TOOLS_INT, NONE, RUST)
+@example(TOOLS_TABLES, RUST, NONE)
 def test_answers_or_refuses(
     doc: dict[str, object], needed: list[str], optional: list[str]
 ) -> None:
@@ -300,15 +300,3 @@ def test_answers_or_refuses(
         assert err
         for line in err.splitlines():
             assert line.startswith("::error::"), line
-
-
-@given(DOCUMENT)
-@example(TOOLS_INT)
-@example(TOOLS_TABLES)
-def test_pinned_names_never_raises(doc: dict[str, object]) -> None:
-    """The gate's question, which tools are pinned, has an answer."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "mise.toml").write_text(toml_document(doc))
-        names = caller_pins.pinned_names(root)
-    assert isinstance(names, set)

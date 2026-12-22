@@ -1,7 +1,7 @@
 """Rows for belt/python_runs.py, the reader of what a helper runs (#2037).
 
-The two laws that read helpers through it (tests/repo/test_gate_tools.py
-and tests/repo/release/test_job_installs.py) hold its readings against
+The two that read helpers through it (tests/repo/guards.py and
+tests/repo/release/test_job_installs.py) hold its readings against
 the real tree. These hold the shapes those trees do not plant, in process.
 """
 

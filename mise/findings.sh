@@ -14,8 +14,9 @@
 # set), ${RUNNER_TEMP}/findings/${GITHUB_JOB}-<16 lowercase hex>.jsonl,
 # the hex drawn on the shell's first record and kept in a variable that
 # is not exported, so each shell writes a file of its own. Empty, or
-# unset off a runner, nothing is recorded. The record is encoded by the
-# belt's jq, never by hand.
+# unset off a runner, nothing is recorded. The record is encoded by jq,
+# never by hand: the belt's, or the runner's where the canon action's two
+# scripts call this on their failure paths, before anything is installed.
 #
 #   org_finding <subject> <message> [<detail>…]
 #   org_finding_annotated <subject> <message> [<detail>…]

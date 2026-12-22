@@ -1,21 +1,18 @@
-"""The action lints' one selection, and the tools the gate installs for it (#1448).
+"""The action lints' one selection (#1448).
 
 lint:actions-allowed, lint:action-pins and lint:zizmor once read only
 `.github/actions/`, and an action published from
 `actions/<name>/action.yml` was read by none of the three. They share
 belt/selections.py's `actions`: every tracked workflow and action
-definition, at any depth, by file name, outside vendor/. And
-mise/gate-tools.toml installs pinact and zizmor wherever the selection
-reads a file. The tasks' own rows are tests/repo/test_action_lints.py's.
+definition, at any depth, by file name, outside vendor/. The
+tasks' own rows are tests/repo/test_action_lints.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 from typing import TYPE_CHECKING
 
-import pytest
-
-from belt import gate_tools, selections
+from belt import selections
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -53,12 +50,3 @@ def test_action_definitions_at_any_depth_and_nothing_else(
         "action.yml",
         "actions/x/action.yml",
     ]
-
-
-@pytest.mark.parametrize("key", ["aqua:suzuki-shunsuke/pinact", "zizmor"])
-def test_a_top_level_action_alone_installs_pinact_and_zizmor(key: str) -> None:
-    """A tree whose only action file is actions/x/action.yml."""
-    reasons = gate_tools.needed(
-        gate_tools.load_table(), ["actions/x/action.yml"], "", set()
-    )
-    assert reasons[key] == "needed: actions/x/action.yml is tracked"
