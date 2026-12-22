@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, findings, identity, launcher
+from belt import decoded, findings, identity, launcher, stele_findings
 from belt import security_config as sc
 from tests.support import shared as support
 
@@ -336,6 +336,6 @@ def test_every_input_that_cannot_be_read_is_a_refusal_of_its_own(
         ),
         *(
             f"cannot read an input: [Errno 2] No such file or directory: '{path}'"
-            for path in (sc.RECORD, sc.PRIVATE_RECORD, sc.ROSTER)
+            for path in (sc.RECORD, sc.PRIVATE_RECORD, stele_findings.POLICY)
         ),
     ]

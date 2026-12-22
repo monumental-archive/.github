@@ -696,7 +696,7 @@ images are digest-pinned (`lint:from-digests`) and approved before use,
 by the mechanism that fits whose bytes they are (tabulated in
 [`build-track.md`](build-track.md)), and the verifier is stele
 throughout (#1377): `stele verify base`, judging under
-`slsa/assert-policy.json`'s `evidence.baseImages`. `base-attest.yml`
+`slsa/policy.json`'s `evidence.baseImages`. `base-attest.yml`
 runs it over the canon's own pgrx build environment, each pinned
 postgres base's upstream provenance, and signs that verification, which
 the pgrx build legs verify fail-closed. For a caller's `FROM`, the
@@ -719,7 +719,7 @@ the same run, and the `repro-gate` job compares them with one
 `stele verify repro` call in its pre-release form (#1376): sha256
 subject manifests for the file classes and per-arch (oci) /
 per-major-index (pgrx) digests for the image classes, each class's
-shape declared by its `subjects` in the assert policy. A mismatch is a
+shape declared by its `subjects` in the policy. A mismatch is a
 typed finding per artifact and fails the release
 outright; there is no warn-and-ship path, because a warn path converts
 the control into a log line. Skew-proofing is free by construction:
@@ -822,7 +822,7 @@ it names a source level. So `verify-release.yml` has a third mode,
 signers and before `attach`, never on a dry-run. `stele emit
 source-vsa` runs there:
 
-- it proves the tag under the assert policy's `tags` section;
+- it proves the tag under the policy's `tags` section;
 - it finds the chain link at the tag's own commit in a fetched
   history;
 - it copies that link's level into a VSA whose subject is the commit,
@@ -832,7 +832,7 @@ source-vsa` runs there:
 
 It reads no release, which is what lets it run while the release can
 still take an asset. `attach` ships the envelope as the asset the
-assert policy names (`evidence.sourceVerdictBundle`). Each verdict
+policy names (`evidence.sourceVerdictBundle`). Each verdict
 leg then reads that published asset back, and `stele emit vsa`
 refuses unless it binds the commit the release's own provenance
 names. The obligation starts at the canon version
@@ -940,7 +940,7 @@ identical on both repro legs. Nothing new is invented for it.
 **Two shapes are two classes** (#843). A crate-built image owes an
 `sbom-image-*` document and a Dockerfile-only image owes nothing, and
 an obligation cannot be declared conditionally — `assetPrefixes` can
-say "owed from version X" and nothing else. So `slsa/assert-policy.json`
+say "owed from version X" and nothing else. So `slsa/policy.json`
 declares two: `oci-image`, which owes only its attestation bundle, and
 `oci-image-crate`, which owes the same bundle plus the planned
 `sbom-image-` prefix from `1.60.0`. The class is the unit of

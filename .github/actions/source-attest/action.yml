@@ -123,7 +123,7 @@ runs:
         done
     # Claims stage: `stele derive claims` reads the enforcement state
     # against the control table the POLICY declares (stele#40) — the
-    # frozen mapping lives in slsa/verify-policy.json's source.claims,
+    # frozen mapping lives in slsa/policy.json's source.claims,
     # one document beside the properties that require it, and claims.sh
     # is deleted. The step declares no GH_TOKEN of its own, so the only
     # token stele can ever read is the one the calling job's
@@ -154,7 +154,7 @@ runs:
           exit 1
         fi
         PATH="${cosign%/*}:${PATH}" "${stele}" derive claims \
-          --policy "${SA_CANON_ROOT}/slsa/verify-policy.json" \
+          --policy "${SA_CANON_ROOT}/slsa/policy.json" \
           --repo "${GITHUB_REPOSITORY}" \
           --branch main \
           --canon-root "${SA_CANON_ROOT}" \
@@ -230,7 +230,7 @@ runs:
         stele=$(mise which stele)
         cosign=$(mise which cosign)
         PATH="${cosign%/*}:${PATH}" "${stele}" emit chain \
-          --policy "${SA_CANON_ROOT}/slsa/verify-policy.json" \
+          --policy "${SA_CANON_ROOT}/slsa/policy.json" \
           --repo "${GITHUB_REPOSITORY}" \
           --clone "${SA_REMOTE_URL:-https://github.com/${GITHUB_REPOSITORY}.git}" \
           --committer "source-attest <source-attest@monumental-archive.github.io>" \
@@ -239,6 +239,6 @@ runs:
           --actor "${SA_ACTOR}" \
           --actor-id "${SA_ACTOR_ID}" \
           --machinery-digest "${SA_CANON_REF}" \
-          --policy-uri "https://github.com/monumental-archive/.github/blob/${SA_CANON_REF}/slsa/verify-policy.json" \
+          --policy-uri "https://github.com/monumental-archive/.github/blob/${SA_CANON_REF}/slsa/policy.json" \
           --genesis="${SA_GENESIS}"
 ...

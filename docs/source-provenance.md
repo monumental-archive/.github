@@ -41,7 +41,7 @@ What the format leaves to policy and convention, bound here:
   in [`source-track.md`](source-track.md); each link carries the live
   properties with the rule content proving them, so a lapse
   under-claims.
-- **Policy**: `slsa/verify-policy.json` — the link identity, the
+- **Policy**: `slsa/policy.json` — the link identity, the
   provenance predicate type, the protected-branch property
   requirements and `underclaimLevel`, `since`-gated from the
   continuity ledger in [`source-track.md`](source-track.md).

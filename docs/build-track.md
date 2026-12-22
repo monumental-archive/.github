@@ -144,7 +144,7 @@ verification of it is itself attested (#125 watches the runner half).
 issue #715, which is how a first-party base came to be pinned by
 digest and attributed to nobody. There are three, and each answers a
 different question, and since #1377 one verifier answers all three —
-`stele verify base`, judging under `slsa/assert-policy.json`'s
+`stele verify base`, judging under `slsa/policy.json`'s
 `evidence.baseImages` — wherever a check runs before instantiation:
 
 | Base | Mechanism | The question it answers |
@@ -185,7 +185,7 @@ The runner layer is untouched (#125), and the producer obligation this
 discharges is discharged only for bases the org itself published —
 which is a property of those three bases, not of the population.
 
-`slsa/assert-policy.json`'s `evidence.baseImages` block carries TYPED
+`slsa/policy.json`'s `evidence.baseImages` block carries TYPED
 approval scopes (stele#247, epoch 7). The canon declares the first
 row's scope, `pin-file`, and the second row's, `shared-signer`
 (stele#402), which says exactly the two dimensions this org's claim

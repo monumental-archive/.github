@@ -236,7 +236,7 @@ jobs:
           STAGE_DIR: staged
           # No plan on the repro leg: the comparator proves bytes, not
           # inventories. The prefix is the rust-binary class's own
-          # planned obligation in slsa/assert-policy.json — and the
+          # planned obligation in slsa/policy.json — and the
           # marker below is how `lint:plan-producers` joins the two, so
           # a prefix renamed on one side reds the gate (#833).
           #
@@ -369,7 +369,7 @@ jobs:
           EXPECTED: ${{ needs.plan.outputs.expected }}
         run: |
           set -euo pipefail
-          stele derive subjects --policy .org-canon/slsa/assert-policy.json \
+          stele derive subjects --policy .org-canon/slsa/policy.json \
             --class rust-binary --expected /dev/stdin --dir dist \
             --subjects-out "${RUNNER_TEMP}/subjects" --leg-subjects-out "${RUNNER_TEMP}/legs" \
             <<< "${EXPECTED}"

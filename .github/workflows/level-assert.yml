@@ -142,7 +142,7 @@ jobs:
           set -euo pipefail
           mkdir -p published
           touch missing.txt ages.txt
-          stele derive population --org "${GITHUB_REPOSITORY_OWNER}" --policy slsa/assert-policy.json \
+          stele derive population --org "${GITHUB_REPOSITORY_OWNER}" --policy slsa/policy.json \
             | jq -r '.members[] | select(.exclusion | not) | .repo' > roster.txt
           while read -r repo; do
             if git clone --quiet --depth 1 --single-branch --branch levels \
@@ -177,7 +177,7 @@ jobs:
             --org "${GITHUB_REPOSITORY_OWNER}" \
             --out-dir measured \
             --published published \
-            --policy slsa/assert-policy.json || rc=$?
+            --policy slsa/policy.json || rc=$?
           # No canon tree in this job: one printf, whose format is a literal
           # command and a literal label; the exit is a %q argument (#1660).
           if [[ ${rc} -ne 0 && ${rc} -ne 1 && ${rc} -ne 4 ]]; then

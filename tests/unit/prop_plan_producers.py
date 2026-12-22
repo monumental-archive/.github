@@ -41,7 +41,7 @@ obligations = st.composite(draw_obligations)
 
 
 def policy(pairs: list[tuple[str, str]]) -> pp.Policy:
-    """Write the assert policy declaring the pairs as planned.
+    """Write the policy declaring the pairs as planned.
 
     Returns:
         The decoded policy.

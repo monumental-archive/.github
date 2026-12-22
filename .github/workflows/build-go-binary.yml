@@ -338,7 +338,7 @@ jobs:
           EXPECTED: ${{ needs.plan.outputs.expected }}
         run: |
           set -euo pipefail
-          stele derive subjects --policy .org-canon/slsa/assert-policy.json \
+          stele derive subjects --policy .org-canon/slsa/policy.json \
             --class go-binary --expected /dev/stdin --dir dist \
             --subjects-out "${RUNNER_TEMP}/subjects" --leg-subjects-out "${RUNNER_TEMP}/legs" \
             <<< "${EXPECTED}"

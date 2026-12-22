@@ -17,7 +17,7 @@
 #
 #   "does not apply"  -> NOT a row. The obligation set is derived per
 #                        repository from its declared membership in
-#                        slsa/assert-policy.json and from what is
+#                        slsa/policy.json and from what is
 #                        structurally possible. An artifact a
 #                        repository's membership does not make
 #                        applicable never reaches the gap list at all.

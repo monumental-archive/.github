@@ -160,7 +160,7 @@ jobs:
           ((${#args[@]})) || exit 0
           rc=0
           stele derive vex-subjects "${args[@]}" \
-            --policy slsa/assert-policy.json --org "${OWNER}" --out plan.json || rc=$?
+            --policy slsa/policy.json --org "${OWNER}" --out plan.json || rc=$?
           # 1 is refusals, which the job below reddens; 4 is an unreadable
           # store; anything else is the tool failing. The canon's finding
           # writer (#1934), and its workflow commands (#1660).

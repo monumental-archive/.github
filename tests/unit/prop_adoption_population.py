@@ -25,7 +25,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import adoption_population as ap
-from belt import audit_adoption, findings
+from belt import audit_adoption, findings, stele_findings
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -107,7 +107,7 @@ def document(members: Sequence[object]) -> bytes:
 
     """
     doc: dict[str, object] = {
-        "schema": ap.SCHEMA,
+        "schema": stele_findings.SCHEMA,
         "members": members,
         "reconciliation": {"undeclared": [], "unlisted": []},
     }
@@ -158,10 +158,7 @@ def test_member_order_does_not_matter(
         st.binary(max_size=40),
     )
 )
-@example(
-    b'{"schema": 9, "members": [{"repo": "a", "tracks": []}],'
-    b' "reconciliation": {"undeclared": [], "unlisted": []}}'
-)
+@example(document([{"repo": "a", "tracks": []}]))
 def test_population_or_refusal(printed: bytes) -> None:
     """A population that names someone, or the refusal."""
     try:

@@ -35,7 +35,11 @@ from dataclasses import dataclass
 
 from belt import decoded, findings
 
-SCHEMA = 9
+# stele's epoch, the one statement of it: the schema of every document
+# the belt reads from stele, moved with the stele pin.
+SCHEMA = 10
+# The org's one policy document, by its path in the canon tree.
+POLICY = "slsa/policy.json"
 # The one verdict that is not a finding.
 SOUND = frozenset({"PASS"})
 # The one statement of it: every command that needs stele says this.

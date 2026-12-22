@@ -492,7 +492,7 @@ literal):
   git -C repo.git fetch origin 'refs/notes/*:refs/notes/*'
   stele verify source-vsa --repo <owner>/<repo> --tag vX.Y.Z \
     --git-dir repo.git --machinery-digest <canon commit> \
-    --policy verify-policy.json --assert-policy assert-policy.json
+    --policy policy.json
   ```
 
   It checks:
@@ -504,7 +504,7 @@ literal):
   - that the claimed level is no higher than the commit's link shows
     today.
 
-  The two policies are the canon's own `slsa/` files at the pinned
+  The policy is the canon's own `slsa/policy.json` at the pinned
   commit.
 
   **Release tags are signed at the mint** (#349 S4): gitsign puts a
@@ -516,7 +516,7 @@ literal):
   issuer), not universally — plain gpg reports the signature as
   unverifiable, and GitHub's own UI shows these tags as unsigned
   because it cannot validate gitsign certificates. Tags minted before
-  a repo's epoch in ``slsa/assert-policy.json` (`tags.epochs`)` are immutable but
+  a repo's epoch (`tags.epochs` in `slsa/policy.json`) are immutable but
   unsigned (the recorded residual in `source-assessment.md`);
   `audit:release-tags` enforces the epoch forward.
 
@@ -626,12 +626,12 @@ literal):
 `gh attestation verify` answers "is this artifact attested". `stele
 verify release` answers the release-shaped question — every subject, its
 provenance, the release decision and the planned inventories, under the
-committed verify policy:
+committed policy:
 
 ```bash
 gh release download <tag> --repo <owner>/<repo>
 grep -E '\.spdx\.json$' checksums.txt > sboms.sha256   # decision candidates
-stele verify release --policy .org-canon/slsa/verify-policy.json \
+stele verify release --policy .org-canon/slsa/policy.json \
   --repo <owner>/<repo> --tag <tag> \
   --subjects subjects.sha256 --sboms sboms.sha256 \
   --inventories inventories.sha256 \

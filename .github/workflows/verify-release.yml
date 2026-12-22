@@ -19,7 +19,7 @@
 #                    comparisons, #210), and
 #                    only then assembles the VSA predicate
 #                    (slsa.dev/verification_summary/v1) and signs it
-#                    ITSELF (#264). Where the assert policy owes a
+#                    ITSELF (#264). Where the policy owes a
 #                    source verdict for the tag, it reads the one the
 #                    release published and refuses unless it binds the
 #                    commit the release's provenance names (#1350).
@@ -30,7 +30,7 @@
 #                    under this same identity (stele#468). It reads no
 #                    release, so it can run while the release can still
 #                    take an asset; attach ships the envelope under the
-#                    name the assert policy declares
+#                    name the policy declares
 #                    (evidence.sourceVerdictBundle). It refuses a
 #                    dry-run: a rehearsal has no release to carry it.
 #
@@ -235,11 +235,11 @@ jobs:
     steps:
       # The ref the caller pinned, read from the same $/ resolution that
       # fetched this workflow — it names the exact canon tree (workflows,
-      # policies, toolbelt, signer identity) both modes judge by, which is
+      # policy, toolbelt, signer identity) both modes judge by, which is
       # what a VSA's policy URI is for. Never re-derived: the two prior
       # carriers disagreed with the resolution or could not be written at
       # all (#158, #165). Both modes need it: the byte proof reads the
-      # assert policy's published section, the verdict the verify policy.
+      # policy's published section, the verdict its trust and build ones.
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
@@ -266,7 +266,7 @@ jobs:
       # Every declared subject is pulled back from the store that serves
       # it and compared to its built digest, and every image tag resolved
       # to its attested index: `stele assert published` (stele#392), the
-      # assert policy's published section saying which registry serves
+      # policy's published section saying which registry serves
       # which file. A 404 is waited on for ten minutes (a registry serves
       # 404 for a while after accepting a publish, #1204), any other
       # failure is tried three times, and a store that will not answer is
@@ -297,7 +297,7 @@ jobs:
           [[ -z ${UNTRUSTED_NPM_PACKAGE} ]] || args+=(--package ".tgz=${UNTRUSTED_NPM_PACKAGE}")
           [[ -z ${UNTRUSTED_RELEASE_TAG} ]] || args+=(--release-tag "${UNTRUSTED_RELEASE_TAG}")
           [[ ${DRY_RUN} != "true" ]] || args+=(--rehearsal)
-          stele assert published --policy "${CANON_PATH}/slsa/assert-policy.json" \
+          stele assert published --policy "${CANON_PATH}/slsa/policy.json" \
             --repo "${GITHUB_REPOSITORY}" --mode "${UNTRUSTED_MODE}" \
             --subjects "${RUNNER_TEMP}/subjects.sha256" --images "${RUNNER_TEMP}/images.json" \
             "${args[@]}" --out "${RUNNER_TEMP}/verified.sha256"
@@ -342,7 +342,7 @@ jobs:
 
       # The two facts the source verdict is judged by, from the pinned
       # canon tree: the machinery version, read the way the plans
-      # judgment reads it, and the asset name the assert policy declares.
+      # judgment reads it, and the asset name the policy declares.
       - name: Read the canon's version and the source verdict's asset name
         id: facts
         if: inputs.mode != 'bytes'
@@ -360,7 +360,7 @@ jobs:
             org_finding_annotated "" "the pinned canon tree's CITATION.cff names no version — the owed epochs cannot be judged"
             exit 1
           }
-          asset=$(jq -r '.evidence.sourceVerdictBundle // empty' "${CANON_PATH}/slsa/assert-policy.json")
+          asset=$(jq -r '.evidence.sourceVerdictBundle // empty' "${CANON_PATH}/slsa/policy.json")
           { echo "machinery=${machinery}" && echo "asset=${asset}"; } >> "${GITHUB_OUTPUT}"
 
       # The tag's source verdict (stele#468): proven, signed under this
@@ -388,12 +388,11 @@ jobs:
           # The canon's finding writer (#1934), and its workflow commands (#1660).
           . "${CANON_PATH}/mise/findings.sh"
           [[ -n ${ASSET} ]] || {
-            org_finding_annotated "" "the assert policy names no sourceVerdictBundle"
+            org_finding_annotated "" "the policy names no sourceVerdictBundle"
             exit 1
           }
           mkdir -p "${RUNNER_TEMP}/source-verdict"
-          stele emit source-vsa --policy "${CANON_PATH}/slsa/verify-policy.json" \
-            --assert-policy "${CANON_PATH}/slsa/assert-policy.json" --repo "${GITHUB_REPOSITORY}" \
+          stele emit source-vsa --policy "${CANON_PATH}/slsa/policy.json" --repo "${GITHUB_REPOSITORY}" \
             --tag "v${UNTRUSTED_VERSION}" --git-dir "${GIT_DIR_SOURCE}" --machinery-version "${MACHINERY}" \
             --policy-ref "${POLICY_REF}" --policy-repo monumental-archive/.github --policy-tree "${CANON_PATH}" \
             --out "${RUNNER_TEMP}/source-verdict/${ASSET}"
@@ -470,8 +469,7 @@ jobs:
           # name.
           source_args=()
           [[ -z ${SOURCE_VERDICT} ]] || source_args=(--source-verdict "${SOURCE_VERDICT}")
-          stele emit vsa --policy "${CANON_PATH}/slsa/verify-policy.json" \
-            --assert-policy "${CANON_PATH}/slsa/assert-policy.json" --git-dir "${GIT_DIR_SOURCE}" \
+          stele emit vsa --policy "${CANON_PATH}/slsa/policy.json" --git-dir "${GIT_DIR_SOURCE}" \
             --machinery-version "${MACHINERY}" "${source_args[@]}" \
             --repo "${GITHUB_REPOSITORY}" --tag "v${UNTRUSTED_VERSION}" \
             --subjects "${RUNNER_TEMP}/verified.sha256" --sbom-assets .spdx.json \
@@ -515,7 +513,7 @@ jobs:
       # same pinned tree that rendered the verdict.
       #
       # `stele emit enrichment` (stele#392) computes it. Which names the
-      # claim must and may carry is the verify policy's build.enrichment;
+      # claim must and may carry is the policy's build.enrichment;
       # where each name's bytes come from is declared here, the canon's
       # own mapping: the toolbelt lock and the base-image table from this
       # pinned tree, that table's rows for exactly the majors the CALLER
@@ -538,7 +536,7 @@ jobs:
           MISE_LOCKED: "1"
         run: |
           set -euo pipefail
-          stele emit enrichment --policy "${CANON_PATH}/slsa/verify-policy.json" \
+          stele emit enrichment --policy "${CANON_PATH}/slsa/policy.json" \
             --policy-tree "${CANON_PATH}" --policy-repo monumental-archive/.github \
             --machinery-digest "${POLICY_SHA}" --source-revision "${SRC}" \
             --repo "${GITHUB_REPOSITORY}" --tag "v${UNTRUSTED_VERSION}" \

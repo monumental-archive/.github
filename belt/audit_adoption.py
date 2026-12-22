@@ -9,7 +9,7 @@ canon's checkout with GITHUB_REPOSITORY_OWNER, GH_TOKEN and the belt's
 env.
 
 The POPULATION is stele's (`stele derive population`, #1379,
-stele#388): the roster in slsa/assert-policy.json, reconciled against
+stele#388): the roster in slsa/policy.json, reconciled against
 the org listing by name in both directions. The OBLIGATIONS are
 derived per member by belt/adoption_population.py, never listed here,
 so "does not apply" leaves no row behind (#693). This module walks
@@ -42,7 +42,6 @@ from belt import (
 from belt.skipped import skipped
 
 TASK = "audit:adoption"
-ROSTER = "slsa/assert-policy.json"
 OPTOUT = "security/adoption-optout.txt"
 # `stele derive population`'s statuses: 0 the roster and the listing
 # agree; 1 they disagree, and the document is still printed, with no
@@ -135,9 +134,9 @@ def preconditions() -> str:
             what is tracked propagates.
 
     """
-    if not tracked.has(ROSTER):
+    if not tracked.has(stele_findings.POLICY):
         raise findings.RefusedError(
-            f"{ROSTER} missing — the roster IS the population,",
+            f"{stele_findings.POLICY} missing — the roster IS the population,",
             [
                 "so without it there is nothing to walk (#693); a canon-only audit",
                 "reds on a missing input, never skips (#738)",
@@ -180,7 +179,15 @@ def derive(owner: str) -> adoption_population.Population:
 
     """
     done = subprocess.run(
-        ["stele", "derive", "population", "--policy", ROSTER, "--org", owner],
+        [
+            "stele",
+            "derive",
+            "population",
+            "--policy",
+            stele_findings.POLICY,
+            "--org",
+            owner,
+        ],
         stdout=subprocess.PIPE,
     )
     if done.returncode not in {AGREED, DISAGREED}:
@@ -232,7 +239,10 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
                 *pop.undeclared,
                 "The roster is the org's statement of its own shape, so a",
                 "repository missing from it is walked by nothing and covered by",
-                f"no claim. Declare it in {ROSTER} — with its tracks, or with an",
+                (
+                    f"no claim. Declare it in {stele_findings.POLICY} — with its"
+                    " tracks, or with an"
+                ),
                 "empty track list and a reason if it is an exclusion — or",
                 "transfer it out (#266, #693).",
             ],

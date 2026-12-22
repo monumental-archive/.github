@@ -190,7 +190,7 @@ def test_a_failing_facts_derivation_writes_nothing(
     assert not stele.output.read_text()
 
 
-def test_the_policies_and_the_release_view_are_named(stele: Stele) -> None:
+def test_the_policy_and_the_release_view_are_named(stele: Stele) -> None:
     """No basename: the repository's name, its leading dot dropped."""
     assert stele.derive("vex", vex_env("")) == 0
     canon = str(ROOT)
@@ -199,9 +199,7 @@ def test_the_policies_and_the_release_view_are_named(stele: Stele) -> None:
             "derive",
             "vex",
             "--policy",
-            f"{canon}/slsa/assert-policy.json",
-            "--verify-policy",
-            f"{canon}/slsa/verify-policy.json",
+            f"{canon}/slsa/policy.json",
             "--inventories",
             "dist",
             "--release-view",

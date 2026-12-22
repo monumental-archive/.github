@@ -234,7 +234,7 @@ jobs:
           # signing, which is a security property and not a defect. The
           # engine draws that line now (stele#156), from the typing a
           # manifest carries or, for a legacy sha256sum manifest like
-          # this one, from the evidence vocabulary --assert-policy
+          # this one, from the evidence vocabulary --policy
           # declares. This step used to classify the assets itself, in
           # ~40 lines of jq and case: the org's one vocabulary read by a
           # second implementation, which is the shape the port exists to
@@ -280,7 +280,7 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" --tag "${TAG}" \
             --released "${released}" --rebuilt rebuilt.sha256 \
             --class "${CLASS}" --targets "${TARGETS}" \
-            --assert-policy .org-canon/slsa/assert-policy.json
+            --policy .org-canon/slsa/policy.json
       # The filer is canon code, and the step that links the canon tree
       # may never have run: a failed checkout skips it, and an audit
       # that could not judge must still be filed (#1262). The action

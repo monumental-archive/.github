@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, roster
+from belt import findings, launcher, roster, stele_findings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 ROSTER = ["alpha", "beta", "gamma"]
-PATH = "assert-policy.json"
+PATH = stele_findings.POLICY
 UNLISTED = (
     "probe: {}: in the org, not in the roster — add it to the roster"
     " or remove the repository\n"
@@ -41,16 +41,16 @@ UNSEEN = (
     " repository is unchecked, not clean\n"
 )
 NO_ROSTER = (
-    "probe: no roster at assert-policy.json — the population is named there, and\n"
+    "probe: no roster at slsa/policy.json — the population is named there, and\n"
     "  without it an unseen repository cannot be told from a clean one.\n"
 )
 UNREADABLE = (
-    "probe: assert-policy.json has no readable .population.repositories[].repo: {}\n"
+    "probe: slsa/policy.json has no readable .population.repositories[].repo: {}\n"
 )
 
 
 def policy(names: Sequence[object]) -> str:
-    """Write an assert policy whose population names `names`.
+    """Write a policy whose population names `names`.
 
     Returns:
         Its JSON.
@@ -71,6 +71,7 @@ def tree(tmp_path: Path, track: support.Track, as_task: Callable[[str], None]) -
 
     """
     as_task("probe")
+    (tmp_path / PATH).parent.mkdir()
     track(tmp_path)
     return tmp_path
 
@@ -107,7 +108,7 @@ def reconciled(
         The status and what was printed on stderr.
 
     """
-    status = launcher.ended(lambda: roster.reconcile(listing, tree, PATH))
+    status = launcher.ended(lambda: roster.reconcile(listing, tree))
     out, err = capfd.readouterr()
     assert not out
     return status, err
@@ -190,7 +191,7 @@ def test_the_listing_is_reconciled_by_name(
         ),
         pytest.param(
             policy([]),
-            "probe: assert-policy.json names no repositories — an empty roster\n"
+            "probe: slsa/policy.json names no repositories — an empty roster\n"
             "  reconciles against nothing.\n",
             id="empty",
         ),
@@ -233,9 +234,9 @@ def test_a_tracked_roster_gone_from_disk_is_unreadable(
 def test_an_unreadable_roster_is_the_one_refusal(tree: Path) -> None:
     """The refusal carries the roster's words, no subject, and REFUSED."""
     with pytest.raises(findings.RefusedError) as refused:
-        roster.members(tree, PATH)
+        roster.members(tree)
     assert str(refused.value) == (
-        "no roster at assert-policy.json — the population is named there, and"
+        "no roster at slsa/policy.json — the population is named there, and"
     )
     assert (refused.value.subject, refused.value.detail, refused.value.status) == (
         "",

@@ -10,6 +10,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+from belt import stele_findings
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -19,15 +20,13 @@ if TYPE_CHECKING:
 
 
 TASK = "lint:policy-load"
-ASSERT = "slsa/assert-policy.json"
-# The stub answers STUB_<document's stem> as its status, 0 when unset.
+# The stub answers STUB_RC as its status, 0 when unset.
 STUB = """\
 import os, sys
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 print("stub stele: loading " + sys.argv[-1], file=sys.stderr)
-stem = os.path.basename(sys.argv[-1]).split(".")[0].replace("-", "_").upper()
-sys.exit(int(os.environ.get("STUB_" + stem, "0")))
+sys.exit(int(os.environ.get("STUB_RC", "0")))
 """
 
 
@@ -62,18 +61,18 @@ class Planted:
             check=True,
         )
 
-    def plant(self, rel: str, *, track: bool = True) -> None:
-        """Write one policy document, tracked unless asked otherwise."""
-        path = self.tree / rel
+    def plant(self, *, track: bool = True) -> None:
+        """Write the policy document, tracked unless asked otherwise."""
+        path = self.tree / stele_findings.POLICY
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}\n")
         if track:
-            self.git("add", "--", rel)
+            self.git("add", "--", stele_findings.POLICY)
 
-    def answer(self, stem: str, status: int) -> None:
-        """Make the stub exit with `status` on the document named `stem`."""
-        self.env[f"STUB_{stem}"] = str(status)
-        self.monkeypatch.setenv(f"STUB_{stem}", str(status))
+    def answer(self, status: int) -> None:
+        """Make the stub exit with `status`."""
+        self.env["STUB_RC"] = str(status)
+        self.monkeypatch.setenv("STUB_RC", str(status))
 
     def logged(self) -> list[str]:
         """Read the stub's argument log.

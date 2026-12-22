@@ -336,7 +336,7 @@ def package(
         (stubs / "cargo").write_text(CARGO_STUB)
         (stubs / "cargo").chmod(0o755)
         # The inventory step reads the policy the release asserts.
-        canon(work / ".org-canon", "slsa/assert-policy.json")
+        canon(work / ".org-canon", "slsa/policy.json")
         keys = {m: (job.publish or {}).get(m) for m in job.members}
         (tmp / "metadata.json").write_text(json.dumps(metadata(keys)))
         for m in job.members:

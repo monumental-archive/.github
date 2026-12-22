@@ -3,7 +3,7 @@
 The join's rows are tests/unit/test_plan_producers.py's, on planted
 trees. These read the delivered tree itself: the canon's own policy
 and its own workflows must join clean as they stand, so a class added
-to `slsa/assert-policy.json` without a producer reds this file too,
+to `slsa/policy.json` without a producer reds this file too,
 not only the gate. They read them as the command does, the tracked
 files through `plan_producers.read`; the last row runs the task's own
 file in the canon, end to end.
@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import plan_producers as pp
-from belt import tracked
+from belt import stele_findings, tracked
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ def delivered(
     """
     as_task(TASK)
     monkeypatch.chdir(repo_support.CANON)
-    return pp.read(pp.POLICY, tracked.tracked(*pp.WORKFLOWS))
+    return pp.read(stele_findings.POLICY, tracked.tracked(*pp.WORKFLOWS))
 
 
 def test_the_delivered_tree_joins_clean(

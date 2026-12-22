@@ -20,7 +20,7 @@
 # the signer split protects is not in play here at all.
 #
 # WHO is on the board is the canon's, and the canon's
-# `slsa/assert-policy.json` arrives with the canon tree to say so. The
+# `slsa/policy.json` arrives with the canon tree to say so. The
 # roster is READ from the delivered canon rather than restated per
 # repository — a second copy in four stubs would red all four the day
 # the org gains a repository, and the delivery rule (#445) exists to
@@ -102,7 +102,7 @@ jobs:
         env:
           TRACKS: ${{ inputs.tracks }}
         run: |
-          stele derive population --policy .org-canon/slsa/assert-policy.json \
+          stele derive population --policy .org-canon/slsa/policy.json \
             --repo "${GITHUB_REPOSITORY}" --tracks "${TRACKS}"
       - name: Fetch the previously published judgments
         # The engine decides what may replace what, and it can only do
@@ -137,7 +137,7 @@ jobs:
           stele level \
             --repo "${GITHUB_REPOSITORY}" \
             --out-dir levels \
-            --policy .org-canon/slsa/assert-policy.json || rc=$?
+            --policy .org-canon/slsa/policy.json || rc=$?
           if [[ ${rc} -ne 0 && ${rc} -ne 4 ]]; then
             org_finding_annotated "" "stele level failed (exit ${rc}) — nothing published"
             exit "${rc}"

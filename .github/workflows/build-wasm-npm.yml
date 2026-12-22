@@ -218,7 +218,7 @@ jobs:
         # the comparator proves bytes, not inventories.
         # The document is sbom-npm-<package>: the prefix names what the
         # artifact IS (the wasm-npm class's owed assetPrefixes in
-        # slsa/assert-policy.json), while the closure inside stays cargo
+        # slsa/policy.json), while the closure inside stays cargo
         # — what it is MADE OF. The pgrx cells obey the same rule
         # (sbom-pgrx-* documents over cargo closures); the two halves
         # disagreeing silently is the #544 defect.

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
-  --needs slsa/assert-policy.json \
+  --needs slsa/policy.json \
   --advice "a consumer's grant is below what canon" \
   --advice "HEAD's callee asks for — its next pin bump dies as" \
   --advice "startup_failure. Fix the stub before or with the bump (#358)." \
   permissions -- \
-  --policy slsa/assert-policy.json \
+  --policy slsa/policy.json \
   --tree .

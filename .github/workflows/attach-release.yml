@@ -340,7 +340,7 @@ jobs:
             --registry-lines "${OCI_IMAGE_CLASS}"=<(printf '%s\n' "${REGISTRY_OCI_IMAGE}") \
             --registry-lines wasm-npm=<(printf '%s\n' "${REGISTRY_WASM_NPM}") \
             --registry-lines "${PGRX_EXTENSION_IMAGE_CLASS}"=<(printf '%s\n' "${REGISTRY_PGRX_EXTENSION_IMAGE}") \
-            --assert-policy .org-canon/slsa/assert-policy.json --out dist/evidence-manifest.json
+            --policy .org-canon/slsa/policy.json --out dist/evidence-manifest.json
       - name: Checksum everything that ships
         run: |
           set -euo pipefail

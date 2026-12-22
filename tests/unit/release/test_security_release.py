@@ -217,7 +217,7 @@ class Repo:
             path = self.bin / name
             path.write_text(textwrap.dedent(body))
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        (self.canon / "slsa" / "assert-policy.json").write_bytes(
+        (self.canon / "slsa" / "policy.json").write_bytes(
             dumps({
                 "blastRadius": {
                     "supported": "latest-release",
@@ -404,7 +404,7 @@ def test_the_org_canary_is_not_asked_of_one_repository(repo: Repo) -> None:
 
 def test_a_policy_with_no_blast_radius_is_asked_as_it_is(repo: Repo) -> None:
     """Nothing to drop: the policy reaches stele unchanged."""
-    (repo.canon / "slsa" / "assert-policy.json").write_bytes(dumps({"other": 1}))
+    (repo.canon / "slsa" / "policy.json").write_bytes(dumps({"other": 1}))
     repo.run()
     seen = decoded.load_json((repo.fake / "policy-seen.json").read_bytes())
     assert seen == {"other": 1}
@@ -883,7 +883,7 @@ def test_the_issue_names_every_finding_main_still_resolves(repo: Repo) -> None:
 def test_a_policy_with_no_canary_is_asked_as_it_is(repo: Repo) -> None:
     """A blast radius with no canary has nothing to drop."""
     policy = {"blastRadius": {"supported": "latest-release"}}
-    (repo.canon / "slsa" / "assert-policy.json").write_bytes(dumps(policy))
+    (repo.canon / "slsa" / "policy.json").write_bytes(dumps(policy))
     repo.run()
     assert decoded.load_json((repo.fake / "policy-seen.json").read_bytes()) == policy
 
@@ -991,7 +991,7 @@ SUPPORTED = "stele@v0.20.0"
 INPUTS = {
     "plan": ("plan.json",),
     "pr": ("fake", "pr.json"),
-    "policy": ("canon", "slsa", "assert-policy.json"),
+    "policy": ("canon", "slsa", "policy.json"),
     "report": ("fake", "report.json"),
     "issues": ("fake", "issues.json"),
 }
@@ -1113,7 +1113,7 @@ def test_a_report_of_the_wrong_shape_is_named(
     [
         ("plan", "the release plan"),
         ("pr", "gh pr list"),
-        ("policy", "the assert policy"),
+        ("policy", "the policy"),
         ("report", "stele's report"),
         ("issues", "gh issue list"),
         ("package-lock.json", "package-lock.json"),

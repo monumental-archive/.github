@@ -179,7 +179,7 @@ jobs:
           REF: ${{ matrix.ref }}
           PG: ${{ matrix.pg }}
         run: >-
-          stele verify base --assert-policy slsa/assert-policy.json
+          stele verify base --policy slsa/policy.json
           --ref "${REF}" --bind "major=${PG}" --facts-out upstream.json
       - name: Write the verification predicate
         env:

@@ -17,7 +17,7 @@ stated once: the licence from belt/project_licence.py (#1589), the
 concept DOI as belt/citation.py reads it, the workflows from
 belt/selections.py (#2007), the org's shield endpoints from
 belt/identity.py (#579), the continuous publisher's stub from
-`slsa/assert-policy.json` (#1303). The policy and the identity are
+`slsa/policy.json` (#1303). The policy and the identity are
 read in the tree the package sits in, belt/tree.py's ROOT, never from
 the environment (#2638). A file counts when git tracks it (#2013).
 
@@ -43,7 +43,15 @@ import re
 import sys
 from pathlib import Path
 
-from belt import citation, decoded, findings, identity, project_licence, selections
+from belt import (
+    citation,
+    decoded,
+    findings,
+    identity,
+    project_licence,
+    selections,
+    stele_findings,
+)
 from belt import tracked as git_tracked
 from belt.project_licence import UnderivedError
 from belt.skipped import skipped
@@ -58,7 +66,6 @@ REUSE = "REUSE.toml"
 STATES = ".badge-states"
 GITHUB = "https://github.com/"
 PUBLISH_STUBS = (".github/workflows/publish.yml", ".github/workflows/self-publish.yml")
-POLICY = Path("slsa") / "assert-policy.json"
 FULL_DOT = "%E2%97%8F"
 EMPTY_DOT = "%E2%97%8B"
 
@@ -498,7 +505,7 @@ def continuous_image(tree: Tree) -> str:
         UnderivedError: the policy does not parse or does not declare both.
 
     """
-    policy = ROOT / POLICY
+    policy = ROOT / stele_findings.POLICY
     try:
         document = decoded.load_json(policy.read_bytes())
     except (OSError, decoded.UndecodableError) as error:

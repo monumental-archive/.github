@@ -210,7 +210,7 @@ jobs:
     # costs seconds, not an image. Network-bound (registry plus the
     # attestation API), so never a `lint:*` (docs/direction.md).
     #
-    # The judgment is `stele verify base` under the assert policy's
+    # The judgment is `stele verify base` under the policy's
     # `baseImages`: a base under the org's ghcr prefix must carry the
     # org signer's provenance at the ref its tag implies (the
     # `shared-signer` scope), an official image its upstream provenance
@@ -268,7 +268,7 @@ jobs:
           while IFS= read -r ref; do
             [[ -z ${ref} ]] || args+=(--ref "${ref}")
           done <<< "${refs}"
-          stele verify base --assert-policy .org-canon/slsa/assert-policy.json \
+          stele verify base --policy .org-canon/slsa/policy.json \
             "${args[@]}"
   build:
     name: Build and smoke ${{ matrix.arch }}
