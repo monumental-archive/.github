@@ -170,7 +170,7 @@ a fresh session **started in the target repo's checkout**.
       declared either. Same division as above: the belt enforces how
       fuzzing runs, the repo decides what deserves a target.
 
-- [ ] `mise trust && mise install && mise run hooks:install`.
+- [ ] The once-per-clone lines of `CONTRIBUTING.md`, requirement 1.
       What the `pre-push` hook gates is the working tree at `HEAD`,
       on every push (#1281): `mise run ci`, an inline job in the
       canon's `lefthook/org-hooks.yml` that lefthook does not skip when

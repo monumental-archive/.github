@@ -41,7 +41,7 @@ B = "b" * 40
 TASK = "lint:probe"
 PROBE = "#!/usr/bin/env bash\nset -euo pipefail\necho ran\n"
 OWNER_REPO = "example-org/.github"
-REMEDY = "Run: lefthook run post-checkout"
+REMEDY = "Run: mise x lefthook -- lefthook run post-checkout"
 
 
 def belt_lines() -> str:
