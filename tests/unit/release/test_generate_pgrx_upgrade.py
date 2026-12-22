@@ -1022,7 +1022,7 @@ def test_no_previous_schema_is_refused_by_name(rig: Rig) -> None:
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_an_unreadable_archive_is_refused_by_name(rig: Rig) -> None:
-    """Bytes tarfile cannot open stop the run before any container."""
+    """Bytes that are no archive stop the run before any container."""
     with TemporaryDirectory() as d:
         archive = Path(d) / "prev.tar.gz"
         archive.write_bytes(b"not a tarball")
@@ -1030,7 +1030,7 @@ def test_an_unreadable_archive_is_refused_by_name(rig: Rig) -> None:
         fixture = "release-lab-releases.json"
         forge = Forge(prev_tarball=archive)
         result = repo.derive("0.29.0", "0.28.1", fixture, forge)
-    assert "prev.tar.gz: file could not be opened successfully:\n" in result.stderr
+    assert "prev.tar.gz: Not a gzipped file (b'no')\n" in result.stderr
     assert "docker stub" not in result.stderr
     assert result.returncode == 1
 

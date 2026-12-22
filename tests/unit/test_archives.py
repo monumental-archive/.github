@@ -4,6 +4,8 @@ Each row packs a small archive in memory and extracts it in this
 process, from a path or from its bytes.
 """
 
+import bz2
+import gzip
 import io
 import stat
 import tarfile
@@ -11,13 +13,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import archives
+from belt import archives, findings
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 SETUID_MODE = 0o4755
 PLAIN_MODE = 0o755
+# gzip's trailer (RFC 1952): the checksum, then the length, 4 bytes each.
+TRAILER = 8
 
 
 def packed(*members: tuple[tarfile.TarInfo, bytes]) -> bytes:
@@ -75,7 +79,7 @@ def test_a_symlink_to_an_absolute_path_is_refused(tmp_path: Path) -> None:
     """A link out of the destination is refused, not followed."""
     archive = packed((symlink("pkgroot/escape", "/etc/passwd"), b""))
     refused = "'pkgroot/escape' is a link to an absolute path"
-    with pytest.raises(tarfile.AbsoluteLinkError, match=refused):
+    with pytest.raises(findings.RefusedError, match=refused):
         archives.extract(archive, tmp_path / "into")
 
 
@@ -89,7 +93,51 @@ def test_a_setuid_member_is_extracted_without_the_bit(tmp_path: Path) -> None:
     assert stat.S_IMODE(mode) == PLAIN_MODE
 
 
-def test_an_unreadable_archive_is_a_tar_error(tmp_path: Path) -> None:
-    """Bytes that are no archive raise tarfile's own error."""
-    with pytest.raises(tarfile.ReadError):
+def test_an_archive_cut_short_is_refused_by_its_path(tmp_path: Path) -> None:
+    """A download that ended early is a refusal naming the file."""
+    archive = packed((regular("pkgroot/lib/demo.so"), b"\x7fELF"))
+    source = tmp_path / "a.tar.gz"
+    source.write_bytes(archive[: len(archive) // 2])
+    with pytest.raises(findings.RefusedError, match="Compressed file ended") as refused:
+        archives.extract(source, tmp_path / "into")
+    assert refused.value.subject == str(source)
+
+
+def test_an_archive_whose_checksum_fails_is_refused(tmp_path: Path) -> None:
+    """The stream is read past the tar's end, to the checksum gzip holds."""
+    archive = bytearray(packed((regular("pkgroot/lib/demo.so"), b"\x7fELF")))
+    archive[-TRAILER] ^= 1
+    with pytest.raises(findings.RefusedError, match="CRC check failed"):
+        archives.extract(bytes(archive), tmp_path / "into")
+
+
+def test_an_archive_whose_deflate_data_is_damaged_is_refused(tmp_path: Path) -> None:
+    """A block of no known type is zlib's own error, and refused alike."""
+    archive = bytearray(gzip.compress(b""))
+    archive[-TRAILER - 2] = 0b111
+    with pytest.raises(findings.RefusedError, match="invalid block type"):
+        archives.extract(bytes(archive), tmp_path / "into")
+
+
+def test_bytes_that_are_no_archive_are_refused(tmp_path: Path) -> None:
+    """Bytes have no path, so the refusal names no subject."""
+    with pytest.raises(findings.RefusedError, match="Not a gzipped file") as refused:
         archives.extract(b"not a tarball", tmp_path / "into")
+    assert not refused.value.subject
+
+
+def test_a_second_compression_inside_the_gzip_is_refused(tmp_path: Path) -> None:
+    """The gzip stream holds a plain tar, and no other compression is tried."""
+    plain = gzip.decompress(packed((regular("pkgroot/lib/demo.so"), b"\x7fELF")))
+    archive = gzip.compress(bz2.compress(plain))
+    with pytest.raises(findings.RefusedError, match="truncated header"):
+        archives.extract(archive, tmp_path / "into")
+
+
+def test_a_destination_that_cannot_be_written_is_no_refusal(tmp_path: Path) -> None:
+    """The archive is whole, so the operating system's own error is kept."""
+    archive = packed((regular("demo.so"), b"\x7fELF"))
+    into = tmp_path / "into"
+    into.write_bytes(b"")
+    with pytest.raises(NotADirectoryError):
+        archives.extract(archive, into)

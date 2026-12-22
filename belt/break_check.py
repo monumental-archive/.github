@@ -284,7 +284,7 @@ def workspaces(scratch: Path) -> tuple[object, object]:
     """
     base = scratch / "base"  # pragma: no mutate -- a scratch name only this reads
     base.mkdir()
-    archives.extract(git("archive", "HEAD^1"), base)
+    archives.extract(git("archive", "--format=tar.gz", "HEAD^1"), base)
     head = cargo_workspace.workspace()
     if not (base / "Cargo.toml").is_file():
         return None, head

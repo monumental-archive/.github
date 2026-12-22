@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
+from belt import launcher
 from belt.release.pgrx import previous_release as previous
 from tests.support import shared as support
 
@@ -367,10 +368,11 @@ def test_an_unreadable_tarball_ends_fetch_with_its_reason(
     """Bytes that are no archive are a failure, named by the file."""
     forge.graph("demo_ext--1.0.0--1.1.0.sql")
     forge.tarball(b"not an archive")
-    status = previous.main(fetch_args(forge))
+    status = launcher.ended(lambda: previous.main(fetch_args(forge)))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err.startswith(f"{forge.root / 'prev.tar.gz'}: "), err
+    tarball = forge.root / "prev.tar.gz"
+    assert err == f"previous-release: {tarball}: Not a gzipped file (b'no')\n"
 
 
 REQUIRED = {

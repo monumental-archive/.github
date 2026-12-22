@@ -52,8 +52,6 @@ import argparse
 import os
 import shutil
 import subprocess
-import sys
-import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -585,6 +583,3 @@ def main(argv: list[str]) -> int:
         return generate(args)
     except subprocess.CalledProcessError as failed:
         return failed.returncode
-    except tarfile.TarError as error:
-        print(f"prev.tar.gz: {error}", file=sys.stderr)
-        return 1
