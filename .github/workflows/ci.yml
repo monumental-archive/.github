@@ -26,19 +26,6 @@ name: ci
           deterministic against the committed floor; this job only makes
           the number visible.
         required: false
-      atlas-token:
-        # forwarding: discretionary — only repos whose tests apply a schema through Atlas Pro carry the secret
-        description: >
-          Atlas Cloud token, exported as ATLAS_TOKEN for the ci job.
-          Optional: absent, nothing reads it. atlas.hcl in a repo that
-          pins a Cloud org for Pro surfaces makes every `atlas` call
-          demand a login, including the one its integration tests make
-          to apply the schema — so a repo that lost this on import
-          (monumental-archive) had a test gate that could never go green
-          (#830). The credential is the repository's own, scoped by
-          Atlas to its org; the gate still forwards nothing it was not
-          handed.
-        required: false
 
 permissions:
   contents: read # checkout of the caller and of the toolbelt
@@ -614,7 +601,6 @@ jobs:
           TASK: ${{ matrix.task }}
           SHARD: ${{ matrix.shard }}
           OF: ${{ matrix.of }}
-          ATLAS_TOKEN: ${{ secrets.atlas-token }}
           # The planned legs. With this set, test:pgrx runs no suite here
           # — the legs do — and instead holds the plan to the list it
           # derives from the pinned toolchain.
