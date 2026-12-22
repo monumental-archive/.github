@@ -85,7 +85,9 @@ shared lives here and nowhere else. Five layers:
    side by side, each on as many runners as the repository splits and
    shards it: a runner per task of its `test`, and the counts in its
    own tracked `shards.toml`, with the belt's adapters handing each
-   shard (`ORG_SHARD=k/n`) to the runner (#2160); anything unnamed
+   shard (`ORG_SHARD=k/n`) to the runner (#2160). The test leg runs
+   whole on each hosted runner that file's `runners` names (#2932);
+   lint and properties keep the canon's one. Anything unnamed
    gets the canon's default, `mise/gate-shards.toml`. Repos never
    define `ci` or a leg;
    adding a `lint:<tool>` task here enforces that tool in every repo
@@ -220,7 +222,8 @@ are referenced as
 tools, same versions, from the same lockfile. The one difference is
 where: CI runs the gate as three legs, `ci:lint`, `ci:test` and
 `ci:properties` (#1740), each split and sharded across runners as
-the repository's tasks and `shards.toml` say (#2160), and a pgrx
+the repository's tasks and `shards.toml` say (#2160), the test leg
+on every runner that file names (#2932), and a pgrx
 extension's suite on one machine per Postgres major (#1148); locally
 `ci` runs the three legs together, ignoring the file, and the same
 script runs those majors side by side. One exception: the gate's
