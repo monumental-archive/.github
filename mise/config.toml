@@ -611,7 +611,7 @@ python = "3.15.3"
 # only through `github:` with `version_prefix` (#2491). It runs no
 # doctests: a repository runs those as a task of its own
 # (docs/tooling-verdicts.md).
-"github:nextest-rs/nextest" = { version = "0.9.152", version_prefix = "cargo-nextest-" }
+"github:nextest-rs/nextest" = { version = "0.9.154", version_prefix = "cargo-nextest-" }
 # Dockerfile lint (#403): every hadolint rule at maximum reach —
 # --failure-threshold style fails on ALL severities including style,
 # and RUN lines get shellcheck via hadolint itself. Overlap with trivy
