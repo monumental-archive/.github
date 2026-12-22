@@ -49,6 +49,10 @@ def main(argv: list[str]) -> int:
     Returns:
         A process exit status.
 
+    Raises:
+        findings.RefusedError: a Cargo.toml is tracked and cargo is not
+            on this runner.
+
     """
     parser = argparse.ArgumentParser(
         prog="belt pgrx-plan",
@@ -59,10 +63,9 @@ def main(argv: list[str]) -> int:
         print("[]")
         return 0
     if shutil.which("cargo") is None:
-        findings.finding(
-            "", "cargo is not on this runner, so the fan-out cannot be planned"
+        raise findings.RefusedError(
+            "cargo is not on this runner, so the fan-out cannot be planned"
         )
-        return 1
     majors = planned(cargo_workspace.workspace())
     print(
         json.dumps(

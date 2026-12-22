@@ -12,7 +12,12 @@ Nothing reads a finding back out of a log.
    it alone. Shell sources `mise/findings.sh` and calls
    `org_finding <subject> <message> [<detail>…]`; Python imports
    `belt/findings.py` and calls `finding(subject, message, detail)`.
-   Nothing else writes a record.
+   Nothing else writes a record. A check that reports what it found in
+   the tree writes a finding and goes on, or ends its walk with its own
+   status. Code that cannot go on (an input not set, a tool missing or
+   too old, a file or an answer that does not read) does not report: it
+   raises `findings.RefusedError`, which carries the same fields, and
+   the launcher writes it (#2675).
 2. **Each red job's issue is written from records.** The report,
    the canon action `.github/actions/standing-issue` given
    `findings: <dir>` (#2224), runs

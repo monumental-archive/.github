@@ -47,6 +47,11 @@ task it is written under is the one named where it was raised (#2690).
 Its `said` is the same lines as text, for a fixer that prints what its
 lint will report (#2496, #2706); one formatter lays out both.
 
+A check that judges the tree calls `finding` and goes on, or ends its
+walk with its own status. `RefusedError` is for code that cannot go on:
+an input not set, a tool missing or too old, a file or an answer it
+cannot read.
+
 Every belt module reaches it the one way, `from belt import findings`
 (#2177).
 """

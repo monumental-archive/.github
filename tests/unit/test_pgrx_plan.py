@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, pgrx_plan, tracked
+from belt import decoded, findings, launcher, pgrx_plan, tracked
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -197,12 +197,13 @@ def test_no_cargo_is_red(
 ) -> None:
     """A runner with no cargo cannot plan, and says so."""
     planted.enter(monkeypatch, cargo=False)
+    status = launcher.ended(lambda: pgrx_plan.main([]))
     want = (
         1,
         "",
         "pgrx-plan: cargo is not on this runner, so the fan-out cannot be planned\n",
     )
-    assert want == said(capfd)
+    assert want == (status, *capfd.readouterr())
 
 
 def test_cargos_failure_is_its_status(

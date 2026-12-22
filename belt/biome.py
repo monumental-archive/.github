@@ -228,12 +228,12 @@ def main(argv: list[str]) -> int:
     """Run `lint:biome` or `fix:biome`.
 
     Returns:
-        0 clean, fixed or skipped, or fixed with findings left; the
-        generator's status when it ends the run; biome's status when a
-        fix cannot run.
+        0 clean, fixed or skipped, or fixed with findings left; biome's
+        status when a fix cannot run.
 
-    The tree's refusals are raised before the config is generated, and
-    a lint finding is `lint`'s refusal.
+    The tree's refusals are raised before the config is generated, what
+    the generator cannot read is its refusal, and a lint finding is
+    `lint`'s.
 
     """
     parser = argparse.ArgumentParser(
@@ -253,9 +253,7 @@ def main(argv: list[str]) -> int:
     generator = biome_config.Args()
     generator.out = Path(GENERATED)
     try:
-        status = biome_config.write_config(generator)
-        if status:
-            return status
+        biome_config.write_config(generator)
         return lint(paths) if args.mode == "lint" else fix(paths)
     finally:
         Path(GENERATED).unlink(missing_ok=True)

@@ -412,17 +412,6 @@ def generate(
     return config, silenced
 
 
-def complain(headline: str, lines: list[str], remedy: str) -> int:
-    """Print a refusal in the belt's shape.
-
-    Returns:
-        A process exit status.
-
-    """
-    findings.finding("", headline, [*lines, remedy])
-    return 1
-
-
 def read_resolved(shown: Mapping[str, bytes]) -> dict[str, object]:
     """Decode each tsconfig's resolved document, keyed by the tsconfig's path.
 
@@ -443,12 +432,14 @@ def read_resolved(shown: Mapping[str, bytes]) -> dict[str, object]:
     return resolved
 
 
-def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str] | None:
+def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
     """Read the domains a repository's declaration at `path` claims.
 
     Returns:
-        The claimed domains, none when there is no declaration; None
-        after a finding, when it is not JSON or says more than it may.
+        The claimed domains, none when there is no declaration.
+
+    Raises:
+        findings.RefusedError: it is not JSON, or says more than it may.
 
     """
     if not path.is_file():
@@ -456,63 +447,61 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str] | None:
     try:
         document = load_json(path.read_bytes())
     except UndecodableError as bad:
-        complain(
+        raise findings.RefusedError(
             f"{path} is not valid JSON",
-            [str(bad)],
-            "it declares only this repository's biome domains",
-        )
-        return None
+            [str(bad), "it declares only this repository's biome domains"],
+        ) from bad
     claimed, problems = declaration(document, identity)
     if problems:
-        complain(
+        raise findings.RefusedError(
             f"{path} says more than a repository may say",
-            problems,
-            "the org's rules are delivered; this file carries linter.domains only",
+            [
+                *problems,
+                "the org's rules are delivered; this file carries linter.domains only",
+            ],
         )
-        return None
     return claimed
 
 
 def run(
     args: Args, manifests: list[Path], shown: Mapping[str, bytes] | None = None
-) -> int:
+) -> None:
     """Validate the declaration and write the generated config.
 
     `shown` maps each tracked tsconfig to its `tsc --showConfig` output.
+    A malformed table or declaration is its reader's refusal.
 
-    Returns:
-        A process exit status.
+    Raises:
+        findings.RefusedError: a domain the repository has is not
+            claimed, or a resolved tsconfig or the org's config is not
+            the shape the belt reads; `args.out` is not written.
 
     """
-    try:
-        domains = read_domains(MISE / "biome-domains.tsv")
-        nursery = read_nursery(MISE / "biome-nursery-domains.tsv")
-    except findings.RefusedError as bad:
-        findings.finding("", str(bad))
-        return 1
+    domains = read_domains(MISE / "biome-domains.tsv")
+    nursery = read_nursery(MISE / "biome-nursery-domains.tsv")
     claimed = read_claims(args.declaration, domains.identity)
-    if claimed is None:
-        return 1
-
     unclaimed = omissions(claimed, domains.identity, declared_packages(manifests))
     if unclaimed:
-        return complain(
+        raise findings.RefusedError(
             "a domain this repository HAS is not declared, so the belt would "
             "turn its rules off",
-            unclaimed,
-            f'add it to {args.declaration} as "<domain>": "{CLAIM}" — '
-            "silence here lowers an org rule",
+            [
+                *unclaimed,
+                (
+                    f'add it to {args.declaration} as "<domain>": "{CLAIM}" — '
+                    "silence here lowers an org rule"
+                ),
+            ],
         )
 
     try:
         resolved = read_resolved(shown or {})
         node = node_files(resolved)
     except UndecodableError as bad:
-        return complain(
+        raise findings.RefusedError(
             "a resolved tsconfig.json is not the shape the belt reads",
-            [str(bad)],
-            "it is tsc --showConfig's own output; re-run the task",
-        )
+            [str(bad), "it is tsc --showConfig's own output; re-run the task"],
+        ) from bad
     delivered = MISE / "biome-org.json"
     try:
         org = as_object(
@@ -521,11 +510,10 @@ def run(
         )
         config, silenced = generate(org, claimed, domains, nursery, resolved)
     except UndecodableError as bad:
-        return complain(
+        raise findings.RefusedError(
             f"{delivered} cannot be read",
-            [str(bad)],
-            "it is the belt's delivered config; restore it from the canon",
-        )
+            [str(bad), "it is the belt's delivered config; restore it from the canon"],
+        ) from bad
     args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"
     print(
@@ -534,16 +522,13 @@ def run(
         f"in {node.projects} Node project(s)",
         flush=True,
     )
-    return 0
 
 
-def write_config(args: Args) -> int:
-    """Generate the config from what the tracked tree states.
+def write_config(args: Args) -> None:
+    """Generate the config from what the tracked tree states, into `args.out`.
 
-    Returns:
-        A process exit status: 0 with `args.out` written; 1 after a
-        finding, tsc missing or a tsconfig it refuses included.
-
+    What it cannot read is its reader's refusal, tsc missing or a
+    tsconfig it refuses included.
     """
     manifests = [Path(path) for path in tracked(*MANIFESTS)]
     shown: dict[str, bytes] = {}
@@ -552,4 +537,4 @@ def write_config(args: Args) -> int:
         tsconfig.require()
         for cfg in projects:
             shown[cfg] = tsconfig.resolve(cfg)
-    return run(args, manifests, shown)
+    run(args, manifests, shown)

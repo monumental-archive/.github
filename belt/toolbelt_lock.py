@@ -75,6 +75,7 @@ def main(argv: list[str]) -> int:
     Raises:
         ExceptionGroup: the config, the lock, or both, cannot be read:
             each one's refusal, in that order.
+        findings.RefusedError: the config pins no tool.
 
     """
     argparse.ArgumentParser(
@@ -97,8 +98,7 @@ def main(argv: list[str]) -> int:
     pinned = tools[config]
     locked = set(tools[lock])
     if not pinned:
-        findings.finding("", f"no tools parsed from {config}")
-        return 1
+        raise findings.RefusedError(f"no tools parsed from {config}")
     missing = "".join(f" {tool}" for tool in pinned if tool not in locked)
     if missing:
         findings.finding("", f"{config} pins tools absent from {lock}:{missing}")
