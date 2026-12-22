@@ -94,7 +94,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, gate_surface
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -106,7 +106,7 @@ from belt.decoded import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
     from pathlib import Path
 
     from belt.gate_surface import Crate
@@ -200,12 +200,15 @@ class Check:
 
     `major` is None where the crates compile with the gate's own
     features; a pgrx extension, whose pgNN features contradict each
-    other, compiles alone at its major (#813).
+    other, compiles alone at its major (#813). `harness` is true where
+    the crates are cargo-fuzz harnesses, compiled as cargo-fuzz builds
+    them and so apart from the rest (#2093, #2930).
     """
 
     toolchain: str
     specs: tuple[str, ...]
     major: int | None
+    harness: bool = False
 
 
 @dataclass(frozen=True)
@@ -213,6 +216,19 @@ class Plan:
     """One workspace's plan: what it compiles."""
 
     checks: tuple[Check, ...]
+
+
+@dataclass(frozen=True)
+class Apart:
+    """The crates, by spec, that do not compile with the rest of their group.
+
+    `majors` is each pgrx extension's major: an extension is compiled
+    alone at it. `harnesses` compile together, as cargo-fuzz builds
+    them.
+    """
+
+    majors: Mapping[str, int]
+    harnesses: Collection[str]
 
 
 def package(raw: object, where: str) -> Package:
@@ -718,20 +734,22 @@ def checks(inputs: Inputs, extensions: Sequence[tuple[Crate, int]]) -> Plan:
         )
     rule(inputs.metadata, workspace, inputs.floor, inputs.root)
     majors = {crate.spec: major for crate, major in extensions}
-    return plan(groups, pinned_toolchains, majors, inputs.root)
+    harnesses = {
+        crate.spec for crate in gate_surface.surface(inputs.metadata) if crate.harness
+    }
+    return plan(groups, pinned_toolchains, Apart(majors, harnesses), inputs.root)
 
 
 def plan(
     groups: dict[tuple[int, int, int], list[str]],
     pinned_toolchains: list[Toolchain],
-    majors: Mapping[str, int],
+    apart: Apart,
     root: str,
 ) -> Plan:
     """Plan one check per declared minimum, or name the pins that disagree.
 
-    `majors` is each pgrx extension's major, by spec: an extension is
-    compiled alone at it, the rest of its group with the gate's own
-    features.
+    What `apart` does not name is compiled in one check per minimum, with
+    the gate's own features.
 
     Returns:
         The plan: the checks, by minimum.
@@ -749,11 +767,17 @@ def plan(
         if toolchain is None:
             found.extend(remedy(version, specs, [*pinned.values(), *absent]))
             continue
-        plain = tuple(spec for spec in specs if spec not in majors)
+        together = [spec for spec in specs if spec not in apart.majors]
+        plain = tuple(spec for spec in together if spec not in apart.harnesses)
         if plain:
             planned.append(Check(toolchain, plain, None))
+        harnesses = tuple(spec for spec in together if spec in apart.harnesses)
+        if harnesses:
+            planned.append(Check(toolchain, harnesses, None, harness=True))
         planned.extend(
-            Check(toolchain, (spec,), majors[spec]) for spec in specs if spec in majors
+            Check(toolchain, (spec,), apart.majors[spec])
+            for spec in specs
+            if spec in apart.majors
         )
     if found:
         if absent:

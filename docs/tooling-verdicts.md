@@ -292,11 +292,13 @@ repositories' fuzz crates at this ladder: 6, 13 and 27 findings, 6 to
 14 s cold each.
 
 *A cargo-fuzz crate is built as cargo-fuzz builds it* (#2093,
-2026-11-26): a root whose manifest carries `[package.metadata] cargo-fuzz =
-true` gets `--cfg fuzzing` appended to its `RUSTFLAGS` (or
+2026-11-26): a member whose manifest carries `[package.metadata]
+cargo-fuzz = true` gets `--cfg fuzzing` appended to its `RUSTFLAGS` (or
 `CARGO_ENCODED_RUSTFLAGS`) in `lint:rust`, `fix:rust` and `lint:msrv`,
 so the targets a fuzzer runs are linted ungated; `lint:deny` reads the
-manifest, not a build, and is unchanged.
+manifest, not a build, and is unchanged. The flags are the harness's own
+cargo call's and no other member's (#2930): set for the workspace they
+would lint product code under a cfg no ordinary build has.
 
 *The exception mechanism is `#[expect(..., reason = "...")]` and nothing
 else.* No clippy flag can beat a source attribute: a crate-level

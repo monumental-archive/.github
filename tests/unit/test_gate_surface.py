@@ -551,6 +551,27 @@ def test_an_extension_carries_its_majors() -> None:
     assert ext.dir == "crates/ext"
 
 
+@pytest.mark.parametrize(
+    ("metadata_table", "want"),
+    [
+        ({"cargo-fuzz": True}, True),
+        ({"cargo-fuzz": "true"}, False),
+        ({"cargo-fuzz": False}, False),
+        ({"other": True}, False),
+        (1, False),
+        (None, False),
+    ],
+)
+def test_only_a_true_cargo_fuzz_marks_a_harness(
+    *, metadata_table: object, want: bool
+) -> None:
+    """cargo-fuzz's own marker, in the member's `[package.metadata]` (#2930)."""
+    marked = member("fuzz") | {"metadata": metadata_table}
+    crates = gate_surface.surface(metadata(member("a"), marked))
+    assert [c.harness for c in crates] == [False, want]
+    assert [c.kind for c in crates] == ["plain", "plain"]
+
+
 def test_fields_of_the_wrong_type_read_as_absent() -> None:
     """A package, member id or field of the wrong type is no crate (#1555)."""
     good = metadata(member("a"))
@@ -572,4 +593,4 @@ def test_fields_of_the_wrong_type_read_as_absent() -> None:
         "features": [],
         "dependencies": {},
         "manifest_path": 2,
-    }) == gate_surface.Package("", "", "", (), (), "")
+    }) == gate_surface.Package("", "", "", (), (), "", harness=False)

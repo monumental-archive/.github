@@ -19,8 +19,9 @@ roots are belt/rust_workspaces.py's, `mise ls rust` is read once, and
 `workspace` runs each root's steps with `--manifest-path` naming it.
 Every root, and every group in a root, runs even when an earlier one is
 red; each finding about a member names its root as the subject, and the
-closing count covers every root. A cargo-fuzz root is compiled with `--cfg fuzzing`, as
-cargo-fuzz builds it (#2093).
+closing count covers every root. A cargo-fuzz harness is compiled with
+`--cfg fuzzing`, as cargo-fuzz builds it, and no other crate is (#2093,
+#2930).
 
 Run in the repository's root, with cargo, mise and the belt on PATH;
 stdlib only.
@@ -29,6 +30,7 @@ stdlib only.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -65,7 +67,9 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
     gate's, never as well: they contradict each other. A pgrx group is
     `--no-default-features --features pgNN` at its one major, compiled
     in a subshell holding that major's ICU headers and Postgres (#1774,
-    #1940); the rest compile with the gate's own features. A red
+    #1940); the rest compile with the gate's own features, a cargo-fuzz
+    harness with `--cfg fuzzing` too, as cargo-fuzz builds it (#2093). A
+    red
     compile is at the DERIVED number, which the plan has already held
     each promise to, so msrv_plan.py says what that means (#1850) and
     the remedy never reads as "raise the promise"; the status stays
@@ -91,7 +95,13 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
         *(flag for spec in each.specs for flag in ("-p", spec)),
     ]
     status = rust_task.at_major(
-        major, argv, {**prepared, "RUSTUP_TOOLCHAIN": each.toolchain}
+        major,
+        argv,
+        {
+            **prepared,
+            **rust_workspaces.rustflags(os.environ, harness=each.harness),
+            "RUSTUP_TOOLCHAIN": each.toolchain,
+        },
     )
     if status != 0:
         msrv_plan.compile_failed(root, each.toolchain, each.specs)
@@ -203,11 +213,8 @@ def every_root(roots: Sequence[str], listing: bytes) -> Compiled:
     status = 0
     groups = 0
     for root in roots:
-        # A cargo-fuzz crate is compiled with `--cfg fuzzing`, as
-        # cargo-fuzz builds it (#2093).
         try:
-            with rust_workspaces.built_as(root):
-                done = workspace(root, listing)
+            done = workspace(root, listing)
         except findings.RefusedError as refused:
             refused.write()
             done = Compiled(refused.status, 0)
