@@ -25,12 +25,12 @@ COMMAND = "prepare-release"
 
 # The step's inputs are the runner's: each is named when it is missing,
 # before anything runs.
-@pytest.mark.parametrize("name", prepare_release.INPUTS)
+@pytest.mark.parametrize("name", [name for name, _ in prepare_release.INPUTS])
 def test_each_runner_input_is_required(
     name: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No repository, no scratch or no outputs file: named, nothing run."""
-    for each in prepare_release.INPUTS:
+    for each, _ in prepare_release.INPUTS:
         monkeypatch.setenv(each, "set")
     monkeypatch.delenv(name)
     monkeypatch.setenv("ORG_FINDINGS", "")

@@ -98,7 +98,9 @@ from pathlib import Path
 from belt import decoded, findings
 from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
+from belt.release.release_pr import require
 
+INPUTS = (("GITHUB_REPOSITORY", ""),)
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
 
 
@@ -359,17 +361,12 @@ def main(argv: list[str]) -> int:
     Returns:
         The step's exit status.
 
-    Raises:
-        findings.RefusedError: GITHUB_REPOSITORY is unset or empty.
-
     """
     argparse.ArgumentParser(
         prog="belt tag-release",
         description="Tag the merged Release PR and cut its draft release",
     ).parse_args(argv)
-    if not os.environ.get("GITHUB_REPOSITORY"):
-        msg = "GITHUB_REPOSITORY must be set"
-        raise findings.RefusedError(msg)
+    require(INPUTS)
     try:
         with tempfile.TemporaryDirectory() as scratch:
             tag_release(

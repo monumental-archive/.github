@@ -67,6 +67,7 @@ from pathlib import Path
 
 from belt import decoded, findings, tracked
 from belt.release.notes import GROUPS, ORDER
+from belt.release.release_pr import require
 
 RELEASE_BRANCH = "release/next"
 # Each cargo lockfile the release refreshes, and where cargo finds its
@@ -75,7 +76,7 @@ LOCKFILES = {
     "Cargo.lock": (),
     "fuzz/Cargo.lock": ("--manifest-path", "fuzz/Cargo.toml"),
 }
-INPUTS = ("GITHUB_REPOSITORY", "RUNNER_TEMP", "GITHUB_OUTPUT")
+INPUTS = (("GITHUB_REPOSITORY", ""), ("RUNNER_TEMP", ""), ("GITHUB_OUTPUT", ""))
 
 
 def run(*argv: str, quiet: bool = False) -> int:
@@ -211,18 +212,12 @@ def main(argv: list[str]) -> int:
     Returns:
         The step's exit status.
 
-    Raises:
-        findings.RefusedError: an input is unset or empty.
-
     """
     argparse.ArgumentParser(
         prog="belt prepare-release",
         description="Derive the release plan and write the tree it describes",
     ).parse_args(argv)
-    for name in INPUTS:
-        if not os.environ.get(name):
-            msg = f"{name} must be set"
-            raise findings.RefusedError(msg)
+    require(INPUTS)
     return prepare(
         os.environ["GITHUB_REPOSITORY"],
         Path(os.environ["RUNNER_TEMP"]) / "release-plan.json",
