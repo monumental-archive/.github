@@ -24,7 +24,7 @@ import argparse
 import shutil
 import subprocess
 
-from belt import findings, tracked
+from belt import findings, stele_findings, tracked
 from belt.skipped import skipped
 
 # Each committed policy document, with the flag stele loads it by.
@@ -56,7 +56,7 @@ def main(argv: list[str]) -> int:
     if not pending:
         return skipped("no committed policy documents")
     if shutil.which("stele") is None:
-        raise findings.RefusedError("stele missing from the belt")
+        raise findings.RefusedError(stele_findings.NO_STELE)
     checked = 0
     for path, flag in pending:
         code = subprocess.run(["stele", "verify", "policy", flag, path]).returncode
