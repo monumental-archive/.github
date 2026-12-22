@@ -14,7 +14,7 @@ staging ref it is built through are all read from the plan document
 rather than in the engine because it is capability, not judgment. Its
 inputs, from the environment as the step sets them: `PLAN`, `GH_TOKEN`
 (the tag-mint App token), `GITHUB_REPOSITORY`, `GITHUB_SHA`, `APP_SLUG`,
-and `EXTRA_FILES`.
+and `EXTRA_FILES`, which may be blank.
 
 ONE BRANCH, not one per version: the plan names it. Keying the branch on
 the computed version looks tidier and is a bug: when new commits change
@@ -58,49 +58,20 @@ from __future__ import annotations
 
 import argparse
 import base64
-import os
 import re
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings
+from belt import decoded, findings, inputs
 from belt.release import forge
 
 _PLANNED_AT = re.compile(r"^Planned-At: ([0-9a-f]{40})$", re.MULTILINE)
-
-OPEN_INPUTS = (
-    ("PLAN", "the plan document belt prepare-release emitted"),
-    ("GH_TOKEN", "the tag-mint App token, not GITHUB_TOKEN"),
-    ("GITHUB_REPOSITORY", ""),
-    ("GITHUB_SHA", ""),
-    ("APP_SLUG", "the create-github-app-token app-slug output"),
-)
-CLOSE_INPUTS = (
-    ("RELEASE_BRANCH", "the prepare step branch output"),
-    ("GH_TOKEN", "the tag-mint App token, not GITHUB_TOKEN"),
-    ("GITHUB_REPOSITORY", ""),
-    ("GITHUB_SHA", ""),
-)
 
 
 class Args(argparse.Namespace):
     """The command's one argument, typed as parsed."""
 
     leg: str
-
-
-def require(inputs: tuple[tuple[str, str], ...]) -> None:
-    """Refuse a step that did not set each input, naming the first.
-
-    Raises:
-        findings.RefusedError: an input is unset or empty.
-
-    """
-    for name, why in inputs:
-        if not os.environ.get(name):
-            raise findings.RefusedError(
-                f"{name} must be set" + (f" ({why})" if why else "")
-            )
 
 
 def run(*args: str) -> str:
@@ -234,9 +205,9 @@ class Dequeued(NamedTuple):
 class Release:
     """One run of the open leg: the plan and its branch."""
 
-    def __init__(self, plan: dict[str, object]) -> None:
-        """Read what the run needs from the plan and the environment."""
-        self.repo = forge.repository()
+    def __init__(self, repo: str, plan: dict[str, object]) -> None:
+        """Read what the run needs from the plan."""
+        self.repo = repo
         self.plan = plan
         self.version = text(plan, "version", "the plan")
         branch = part(plan, "branch")
@@ -286,38 +257,26 @@ class Release:
             f"sha={sha}",
         )
 
-    def commit(self) -> str:
-        """Write the release commit onto the staging ref, signed off.
+    def commit(self, sha: str, slug: str, extra: str) -> str:
+        """Write the release commit onto the staging ref, at `sha`.
 
-        The release commit signs itself off like any other
-        (OSPS-LE-01.01; `lint:dco` admits no exemption list), as the
-        App's bot user, which differs per installation. Not via `gh api
-        user`: an App installation token has no user context, and that
-        endpoint answers 403. The slug is the token action's own output,
-        and the numeric id is read from the public users endpoint. The
-        bracketed `[bot]` suffix is part of the login and of the
-        address: `lint:dco` matches the sign-off against the commit
-        author verbatim.
+        It is signed off as the App `slug`'s bot user, and carries the
+        plan's files and `extra`'s.
 
         Returns:
             The release commit's oid.
 
         """
-        slug = os.environ["APP_SLUG"]
-        login = f"{slug}[bot]"
-        bot_id = forge.api(
-            f"read the bot user of {slug}", f"users/{slug}%5Bbot%5D", "--jq", ".id"
-        )
-        signoff = f"Signed-off-by: {login} <{bot_id}+{login}@users.noreply.github.com>"
         return forge.signed_commit(
+            self.repo,
             forge.Commit(
                 noun="release commit",
                 branch=self.staging,
-                head=os.environ["GITHUB_SHA"],
+                head=sha,
                 headline=self.title,
-                body=signoff,
-                changes=changes(self.plan, os.environ["EXTRA_FILES"]),
-            )
+                body=forge.sign_off(slug),
+                changes=changes(self.plan, extra),
+            ),
         )
 
     def move(self, oid: str, head: str) -> Dequeued | None:
@@ -457,8 +416,10 @@ class DequeueRefusedError(Exception):
     """The forge refused the dequeue for want of permission: exit 0."""
 
 
-def open_release(plan_path: str) -> int:
+def open_release() -> int:
     """Execute the plan: commit, move the branch, keep one Release PR.
+
+    An input not set is the reader's refusal, before any other act.
 
     Returns:
         The step's exit status.
@@ -467,10 +428,16 @@ def open_release(plan_path: str) -> int:
         findings.RefusedError: the plan leaves out a field.
 
     """
-    plan = decoded.as_object(
-        decoded.load_json(Path(plan_path).read_bytes()), "the plan"
+    plan_path = Path(
+        inputs.required("PLAN", "the plan document belt prepare-release emitted")
     )
-    release = Release(plan)
+    inputs.required("GH_TOKEN", "the tag-mint App token, not GITHUB_TOKEN")
+    repo = inputs.required("GITHUB_REPOSITORY")
+    sha = inputs.required("GITHUB_SHA")
+    slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
+    extra = inputs.stated("EXTRA_FILES", "the files later steps derived, or blank")
+    plan = decoded.as_object(decoded.load_json(plan_path.read_bytes()), "the plan")
+    release = Release(repo, plan)
     stated = {
         "version": release.version,
         "title": release.title,
@@ -480,14 +447,13 @@ def open_release(plan_path: str) -> int:
     missing = next((field for field, value in stated.items() if not value), None)
     if missing:
         raise findings.RefusedError(f"the plan states no {missing}")
-    sha = os.environ["GITHUB_SHA"]
     try:
-        head = forge.planned_head()
+        head = forge.planned_head(repo, sha)
         release.place(release.staging, sha, f"the staging ref {release.staging}")
     except forge.MovedError:
         return 0
     try:
-        oid = release.commit()
+        oid = release.commit(sha, slug, extra)
         dequeued = release.move(oid, head)
         print(f"committed {oid} to {release.branch}, signature verified")
         release.propose(dequeued, head)
@@ -503,7 +469,7 @@ def close_release() -> int:
 
     A list that cannot be read is a failure, never "none open": that
     would leave the stale PR standing and look exactly like the quiet
-    case.
+    case. An input not set is the reader's refusal, before any other act.
 
     Returns:
         The step's exit status.
@@ -512,9 +478,12 @@ def close_release() -> int:
         findings.RefusedError: the list could not be read.
 
     """
-    repo, branch = forge.repository(), os.environ["RELEASE_BRANCH"]
+    branch = inputs.required("RELEASE_BRANCH", "the prepare step branch output")
+    inputs.required("GH_TOKEN", "the tag-mint App token, not GITHUB_TOKEN")
+    repo = inputs.required("GITHUB_REPOSITORY")
+    sha = inputs.required("GITHUB_SHA")
     try:
-        head = forge.planned_head()
+        head = forge.planned_head(repo, sha)
     except forge.MovedError:
         return 0
     done = forge.gh(
@@ -572,7 +541,5 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.leg == "open":
-        require(OPEN_INPUTS)
-        return open_release(os.environ["PLAN"])
-    require(CLOSE_INPUTS)
+        return open_release()
     return close_release()

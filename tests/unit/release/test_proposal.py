@@ -40,6 +40,12 @@ SIGNED_COMMIT = (
 )
 
 
+def propose(files: dict[str, bytes]) -> None:
+    """Propose `files` on BRANCH, as a caller whose step set every input."""
+    made = proposal.Proposal(BRANCH, TITLE, "the body", files)
+    proposal.propose(REPO, "main", "org-tag-mint", made)
+
+
 def only_txt(path: str) -> str:
     """Accept a `.txt` file's path, as a caller's rule would.
 
@@ -211,18 +217,19 @@ def test_holds_a_file_counts_only_a_regular_file(tmp_path: Path) -> None:
     assert proposal.holds_a_file(candidates)
 
 
-def test_write_staged_appends_the_step_output(forge: stub_forge.Forge) -> None:
-    """Both answers, appended in order to GITHUB_OUTPUT."""
-    proposal.write_staged(staged=True)
-    proposal.write_staged(staged=False)
-    assert (forge.tmp / "output").read_text() == "staged=true\nstaged=false\n"
+def test_write_staged_appends_the_step_output(tmp_path: Path) -> None:
+    """Both answers, appended in order."""
+    outputs = tmp_path / "output"
+    proposal.write_staged(outputs, staged=True)
+    proposal.write_staged(outputs, staged=False)
+    assert outputs.read_text() == "staged=true\nstaged=false\n"
 
 
 def test_an_absent_branch_is_cut_from_the_default_head(
     forge: stub_forge.Forge,
 ) -> None:
     """No branch: created at the default branch's head, which is returned."""
-    assert proposal.branch_head(REPO, BRANCH) == MAIN
+    assert proposal.branch_head(REPO, "main", BRANCH) == MAIN
     assert forge.calls() == [
         f"GET repos/{REPO}/git/ref/heads/{BRANCH}",
         f"GET repos/{REPO}/git/ref/heads/main",
@@ -234,7 +241,7 @@ def test_an_absent_branch_is_cut_from_the_default_head(
 def test_an_existing_branch_is_built_on(forge: stub_forge.Forge) -> None:
     """The branch exists: its head is returned, never reset."""
     (forge.state / "refs").write_text(f"main {MAIN}\n{BRANCH} {BRANCH_HEAD}\n")
-    assert proposal.branch_head(REPO, BRANCH) == BRANCH_HEAD
+    assert proposal.branch_head(REPO, "main", BRANCH) == BRANCH_HEAD
     assert forge.calls() == [
         f"GET repos/{REPO}/git/ref/heads/{BRANCH}",
         f"GET repos/{REPO}/git/ref/heads/{BRANCH}",
@@ -246,7 +253,7 @@ def test_an_existing_branch_is_built_on(forge: stub_forge.Forge) -> None:
 
 def test_a_proposal_opens_its_pull_request(forge: stub_forge.Forge) -> None:
     """One signed commit of every file, then the PR opened, named by branch."""
-    proposal.propose(BRANCH, TITLE, "the body", {"b/x": b"two", "a": b"one"})
+    propose({"b/x": b"two", "a": b"one"})
     assert forge.added() == {"b/x": b"two", "a": b"one"}
     sent = forge.commit()
     assert sent["expectedHeadOid"] == MAIN
@@ -270,7 +277,7 @@ def test_a_proposal_updates_the_open_pull_request(forge: stub_forge.Forge) -> No
     """An open PR from the branch is edited, never a second one opened."""
     (forge.state / "refs").write_text(f"main {MAIN}\n{BRANCH} {BRANCH_HEAD}\n")
     (forge.state / "open").write_text("17\n")
-    proposal.propose(BRANCH, TITLE, "the body", {"a": b"one"})
+    propose({"a": b"one"})
     assert forge.commit()["expectedHeadOid"] == BRANCH_HEAD
     assert forge.argv()[-1] == (
         f"pr edit 17 --repo {REPO} --title {TITLE} --body <body>"
@@ -284,7 +291,7 @@ def test_an_unsigned_commit_is_named_by_the_branch(forge: stub_forge.Forge) -> N
     """The commit's noun is the branch's words."""
     (forge.state / "verified").write_text("false\n")
     with pytest.raises(findings.RefusedError) as refused:
-        proposal.propose(BRANCH, TITLE, "the body", {"a": b"one"})
+        propose({"a": b"one"})
     assert str(refused.value) == (
         f"some branch commit {OID} is unsigned; the PR would be unmergeable"
     )
@@ -302,5 +309,5 @@ def test_a_failed_pr_call_is_refused_by_name(
     with pytest.raises(
         findings.RefusedError, match=rf"^gh pr {re.escape(failing)} exited 1$"
     ):
-        proposal.propose(BRANCH, TITLE, "the body", {"a": b"one"})
+        propose({"a": b"one"})
     assert "PR" not in forge.capfd.readouterr().out

@@ -23,21 +23,27 @@ if TYPE_CHECKING:
 COMMAND = "prepare-release"
 
 
-# The step's inputs are the runner's: each is named when it is missing,
-# before anything runs.
-@pytest.mark.parametrize("name", [name for name, _ in prepare_release.INPUTS])
-def test_each_runner_input_is_required(
-    name: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+# The step's inputs are the runner's, in the order they are read.
+INPUTS = ("GITHUB_REPOSITORY", "RUNNER_TEMP", "GITHUB_OUTPUT")
+
+
+@pytest.mark.parametrize("first", INPUTS)
+def test_the_first_runner_input_not_set_is_the_one_named(
+    first: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No repository, no scratch or no outputs file: named, nothing run."""
-    for each, _ in prepare_release.INPUTS:
-        monkeypatch.setenv(each, "set")
-    monkeypatch.delenv(name)
+    """An input and every later one unset: it is named, and nothing runs."""
+    for name in INPUTS:
+        monkeypatch.setenv(name, "set")
+    for name in INPUTS[INPUTS.index(first) :]:
+        monkeypatch.delenv(name)
     monkeypatch.setenv("ORG_FINDINGS", "")
     monkeypatch.setattr(sys, "argv", [COMMAND])
     status = launcher.ended(lambda: prepare_release.main([]))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (1, "", f"{COMMAND}: {name} must be set\n")
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        f"{COMMAND}: {first} must be set\n",
+    )
 
 
 def test_the_help_says_what_the_command_does(

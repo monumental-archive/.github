@@ -14,6 +14,10 @@ command that writes a commit to a branch.
   retry: a refused call still fails the run, raising `RefusedError`,
   which carries the forge's whole answer for the one caller that tells
   one refusal from another.
+- `sign_off(slug)`: the trailer a commit the App writes carries. Any
+  commit signs itself off (OSPS-LE-01.01; `lint:dco` admits no
+  exemption list), this one as the App's bot user, which differs per
+  installation.
 - `signed_commit(...)`: the one way a canon command writes a commit to
   a branch (#1897). The commit is created through GitHub's API rather
   than with `git commit`, because org repositories require signed
@@ -37,7 +41,7 @@ command that writes a commit to a branch.
   `belt tag-release`, which refuses to mint on a stale path; no second
   lock.
 
-Needs `gh` on PATH, `GH_TOKEN` and `GITHUB_REPOSITORY`.
+Needs `gh` on PATH and `GH_TOKEN`, which `gh` reads.
 """
 
 from __future__ import annotations
@@ -155,23 +159,13 @@ def quietly(*args: str) -> bool:
     )
 
 
-def repository() -> str:
-    """Name the repository the run writes to.
-
-    Returns:
-        `GITHUB_REPOSITORY`.
-
-    """
-    return os.environ["GITHUB_REPOSITORY"]
-
-
-def planned_head() -> str:
+def planned_head(repo: str, sha: str) -> str:
     """Check the default branch is still at the commit the run planned from.
 
-    On a push the run planned from `GITHUB_SHA`. On a release-published
-    refresh `GITHUB_SHA` is the tagged commit and the checkout is the
-    default branch, so the commit the plan was made from is the one
-    checked out.
+    `sha` is the run's `GITHUB_SHA`. On a push the run planned from it.
+    On a release-published refresh it is the tagged commit and the
+    checkout is the default branch, so the commit the plan was made
+    from is the one checked out.
 
     A read that cannot be completed is a failure by name, never
     "unchanged": reading an error as a match is exactly the stale write
@@ -185,8 +179,7 @@ def planned_head() -> str:
         MovedError: the branch has moved; its reason has been said.
 
     """
-    repo = repository()
-    planned = os.environ["GITHUB_SHA"]
+    planned = sha
     if os.environ.get("GITHUB_EVENT_NAME") == "release":
         planned = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -220,6 +213,27 @@ def planned_head() -> str:
     return head
 
 
+def sign_off(slug: str) -> str:
+    """Word the sign-off of a commit written as the App `slug`'s bot user.
+
+    Not via `gh api user`: an App installation token has no user
+    context, and that endpoint answers 403. The slug is the token
+    action's own output, and the numeric id is read from the public
+    users endpoint. The bracketed `[bot]` suffix is part of the login
+    and of the address: `lint:dco` matches the sign-off against the
+    commit author verbatim.
+
+    Returns:
+        The `Signed-off-by:` trailer.
+
+    """
+    login = f"{slug}[bot]"
+    bot_id = api(
+        f"read the bot user of {slug}", f"users/{slug}%5Bbot%5D", "--jq", ".id"
+    )
+    return f"Signed-off-by: {login} <{bot_id}+{login}@users.noreply.github.com>"
+
+
 @dataclass(frozen=True)
 class Commit:
     """One commit to write: where, on what, saying what, carrying what."""
@@ -232,8 +246,8 @@ class Commit:
     changes: dict[str, object]
 
 
-def signed_commit(commit: Commit) -> str:
-    """Write one commit onto a branch through the API, and prove it signed.
+def signed_commit(repo: str, commit: Commit) -> str:
+    """Write one commit onto a branch of `repo` through the API; prove it signed.
 
     The branch's head must be `commit.head`; `commit.changes` is
     createCommitOnBranch's `fileChanges` object, `{"additions": [...],
@@ -248,7 +262,6 @@ def signed_commit(commit: Commit) -> str:
             commit by its noun.
 
     """
-    repo = repository()
     request = {
         "query": (
             "mutation($input: CreateCommitOnBranchInput!) {"

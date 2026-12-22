@@ -51,30 +51,15 @@ GITHUB_REPOSITORY and DEFAULT_BRANCH.
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 
-from belt import decoded, findings, lock_idempotent
+from belt import decoded, findings, inputs, lock_idempotent
 from belt.release import proposal
-from belt.release.release_pr import require
 
 BRANCH = "mise-lock"
 TITLE = "build: regenerate mise.lock to what mise lock writes today"
 LOCK = "mise.lock"
 _OUTSIDE = "outside mise.lock and <dirs>/mise.lock"
-
-CANDIDATES = (("CANDIDATES", "the downloaded mise-lock-candidates artifact"),)
-STAGED_INPUTS = (
-    *CANDIDATES,
-    ("GITHUB_OUTPUT", ""),
-    ("KEY_PASSED", "whether the caller passed app-private-key"),
-)
-PROPOSE_INPUTS = (
-    ("GH_TOKEN", "the release App token"),
-    ("GITHUB_REPOSITORY", ""),
-    ("DEFAULT_BRANCH", ""),
-    ("APP_SLUG", "the create-github-app-token app-slug output"),
-)
 
 
 class Args(argparse.Namespace):
@@ -97,6 +82,18 @@ def lock_path_refusal(path: str) -> str:
     if path.rsplit("/", 1)[-1] == LOCK:
         return ""
     return _OUTSIDE
+
+
+def artifact() -> Path:
+    """Read CANDIDATES, the input every mode takes.
+
+    Returns:
+        The artifact's candidates tree.
+
+    """
+    return Path(
+        inputs.required("CANDIDATES", "the downloaded mise-lock-candidates artifact")
+    )
 
 
 def check(candidates: Path) -> list[str]:
@@ -145,9 +142,12 @@ def staged_mode() -> int:
         0: nothing staged, or no key passed, ends the job green.
 
     """
-    anything = proposal.holds_a_file(Path(os.environ["CANDIDATES"]))
-    keyed = os.environ["KEY_PASSED"] == "true"
-    proposal.write_staged(staged=anything and keyed)
+    candidates = artifact()
+    outputs = Path(inputs.required("GITHUB_OUTPUT"))
+    passed = inputs.required("KEY_PASSED", "whether the caller passed app-private-key")
+    anything = proposal.holds_a_file(candidates)
+    keyed = passed == "true"
+    proposal.write_staged(outputs, staged=anything and keyed)
     if not anything:
         print("nothing staged: every lock is what `mise lock` writes today")
     elif not keyed:
@@ -167,7 +167,7 @@ def check_mode() -> int:
         0.
 
     """
-    files = check(Path(os.environ["CANDIDATES"]))
+    files = check(artifact())
     print(f"the artifact holds {len(files)} lock(s), every one at a lock's path")
     return 0
 
@@ -181,30 +181,38 @@ def propose_mode() -> int:
         0.
 
     """
-    candidates = Path(os.environ["CANDIDATES"])
+    candidates = artifact()
+    inputs.required("GH_TOKEN", "the release App token")
+    repo = inputs.required("GITHUB_REPOSITORY")
+    default = inputs.required("DEFAULT_BRANCH")
+    slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
     files = check(candidates)
     proposal.propose(
-        BRANCH,
-        TITLE,
-        body(lock_idempotent.summary(candidates)),
-        {path: (candidates / path).read_bytes() for path in files},
+        repo,
+        default,
+        slug,
+        proposal.Proposal(
+            BRANCH,
+            TITLE,
+            body(lock_idempotent.summary(candidates)),
+            {path: (candidates / path).read_bytes() for path in files},
+        ),
     )
     return 0
 
 
 MODES = {
-    "staged": (staged_mode, STAGED_INPUTS, "say whether there is a lock to propose"),
-    "check": (check_mode, CANDIDATES, "refuse any entry that is no mise.lock"),
-    "propose": (
-        propose_mode,
-        (*CANDIDATES, *PROPOSE_INPUTS),
-        "check, then commit and open the PR",
-    ),
+    "staged": (staged_mode, "say whether there is a lock to propose"),
+    "check": (check_mode, "refuse any entry that is no mise.lock"),
+    "propose": (propose_mode, "check, then commit and open the PR"),
 }
 
 
 def main(argv: list[str]) -> int:
     """Run one mode of the proposal.
+
+    An input the mode takes and the step did not set is the reader's
+    refusal, before any other act of the mode.
 
     Returns:
         The mode's exit status.
@@ -215,12 +223,11 @@ def main(argv: list[str]) -> int:
         description="Propose the lock the lock audit wrote as a PR",
     )
     modes = parser.add_subparsers(dest="mode", required=True)
-    for name, (_, _, words) in MODES.items():
+    for name, (_, words) in MODES.items():
         modes.add_parser(name, help=words)
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    mode, inputs, _ = MODES[args.mode]
-    require(inputs)
+    mode, _ = MODES[args.mode]
     return mode()

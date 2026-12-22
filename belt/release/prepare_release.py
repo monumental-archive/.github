@@ -60,14 +60,12 @@ is left modified; `belt release-pr open` commits it through the API.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, inputs, tracked
 from belt.release.notes import GROUPS, ORDER
-from belt.release.release_pr import require
 
 RELEASE_BRANCH = "release/next"
 # Each cargo lockfile the release refreshes, and where cargo finds its
@@ -76,7 +74,6 @@ LOCKFILES = {
     "Cargo.lock": (),
     "fuzz/Cargo.lock": ("--manifest-path", "fuzz/Cargo.toml"),
 }
-INPUTS = (("GITHUB_REPOSITORY", ""), ("RUNNER_TEMP", ""), ("GITHUB_OUTPUT", ""))
 
 
 def run(*argv: str, quiet: bool = False) -> int:
@@ -208,6 +205,8 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
 def main(argv: list[str]) -> int:
     """Derive the release plan and write the tree it describes.
 
+    An input not set is the reader's refusal, before any other act.
+
     Returns:
         The step's exit status.
 
@@ -216,9 +215,8 @@ def main(argv: list[str]) -> int:
         prog="belt prepare-release",
         description="Derive the release plan and write the tree it describes",
     ).parse_args(argv)
-    require(INPUTS)
     return prepare(
-        os.environ["GITHUB_REPOSITORY"],
-        Path(os.environ["RUNNER_TEMP"]) / "release-plan.json",
-        Path(os.environ["GITHUB_OUTPUT"]),
+        inputs.required("GITHUB_REPOSITORY"),
+        Path(inputs.required("RUNNER_TEMP")) / "release-plan.json",
+        Path(inputs.required("GITHUB_OUTPUT")),
     )

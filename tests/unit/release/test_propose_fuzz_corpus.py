@@ -10,7 +10,7 @@ PATH, which answers every call and records each one, so a row asserts
 exactly what was written.
 
 The signed commit is belt/release/forge.py's; its own rows are in
-test_release_pr.py. The two here hold that this command fails red,
+test_forge.py. The two here hold that this command fails red,
 naming its commit, when the forge's answer is not a signed commit.
 
 Each row asserts the message, not just the exit status.
@@ -105,48 +105,54 @@ def forge(
     return Forge(tmp_path, monkeypatch, capfd)
 
 
+# Each mode's inputs in the order it reads them, and each one's refusal.
+MODE_INPUTS = {
+    "handover": ("SUMMARY", "GITHUB_STEP_SUMMARY", "CANDIDATES", "GITHUB_OUTPUT"),
+    "staged": ("CANDIDATES", "GITHUB_OUTPUT"),
+    "check": ("CANDIDATES",),
+    "propose": (
+        "CANDIDATES",
+        "GH_TOKEN",
+        "GITHUB_REPOSITORY",
+        "DEFAULT_BRANCH",
+        "APP_SLUG",
+        "SUMMARIES",
+    ),
+}
+REFUSALS = {
+    "SUMMARY": "SUMMARY must be set",
+    "GITHUB_STEP_SUMMARY": "GITHUB_STEP_SUMMARY must be set",
+    "CANDIDATES": (
+        "CANDIDATES must be set (the downloaded fuzz-corpus-candidates artifact)"
+    ),
+    "GITHUB_OUTPUT": "GITHUB_OUTPUT must be set",
+    "GH_TOKEN": "GH_TOKEN must be set (the release App token)",
+    "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
+    "DEFAULT_BRANCH": "DEFAULT_BRANCH must be set",
+    "APP_SLUG": "APP_SLUG must be set (the create-github-app-token app-slug output)",
+    "SUMMARIES": "SUMMARIES must be set (the downloaded fuzz-corpus-summary-* tree)",
+}
+
+
 @pytest.mark.parametrize(
-    ("mode", "missing", "said"),
-    [
-        (
-            "check",
-            "CANDIDATES",
-            "CANDIDATES must be set (the downloaded fuzz-corpus-candidates artifact)",
-        ),
-        (
-            "staged",
-            "CANDIDATES",
-            "CANDIDATES must be set (the downloaded fuzz-corpus-candidates artifact)",
-        ),
-        ("staged", "GITHUB_OUTPUT", "GITHUB_OUTPUT must be set"),
-        ("handover", "SUMMARY", "SUMMARY must be set"),
-        ("handover", "GITHUB_STEP_SUMMARY", "GITHUB_STEP_SUMMARY must be set"),
-        ("propose", "GH_TOKEN", "GH_TOKEN must be set (the release App token)"),
-        ("propose", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY must be set"),
-        ("propose", "DEFAULT_BRANCH", "DEFAULT_BRANCH must be set"),
-        (
-            "propose",
-            "APP_SLUG",
-            "APP_SLUG must be set (the create-github-app-token app-slug output)",
-        ),
-        (
-            "propose",
-            "SUMMARIES",
-            "SUMMARIES must be set (the downloaded fuzz-corpus-summary-* tree)",
-        ),
-    ],
+    ("mode", "first"),
+    [(mode, name) for mode, names in MODE_INPUTS.items() for name in names],
 )
-def test_each_required_input_is_named_when_it_is_missing(
-    forge: Forge, mode: str, missing: str, said: str
+def test_the_first_input_not_set_is_the_one_named(
+    forge: Forge, mode: str, first: str
 ) -> None:
-    """A mode refuses to run blind, naming the input; no forge call is made."""
-    forge.env |= {"SUMMARY": str(forge.tmp / "summary.md")}
-    forge.env |= {"GITHUB_STEP_SUMMARY": str(forge.tmp / "page")}
+    """An input and every later one unset: it is named, before any other act."""
+    summary = forge.tmp / "summary.md"
+    summary.write_text("- `parse_marker`: 1 kept\n")
+    page = forge.tmp / "page"
+    forge.env |= {"SUMMARY": str(summary), "GITHUB_STEP_SUMMARY": str(page)}
     forge.plant("fuzz/corpus/parse_marker/abc")
-    status, out, err = forge.run(mode, missing)
-    assert status == 1, out
-    assert err == f"{COMMAND}: {said}\n"
+    names = MODE_INPUTS[mode]
+    status, out, err = forge.run(mode, *names[names.index(first) :])
+    assert (status, out, err) == (1, "", f"{COMMAND}: {REFUSALS[first]}\n")
     assert forge.calls() == []
+    assert not page.exists()
+    assert not (forge.tmp / "output").exists()
 
 
 def test_a_mode_is_required(forge: Forge) -> None:

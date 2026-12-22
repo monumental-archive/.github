@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher
+from belt import decoded, launcher
 from belt.release import release_pr
 from tests.support import shared as support
 
@@ -193,8 +193,23 @@ STAGING = "release-staging/next"
 TITLE = "chore: release v1.0.0"
 OID = "c" * 40
 OLD_PLAN = "d" * 40
-OPEN_INPUTS = ("PLAN", "GH_TOKEN", "GITHUB_REPOSITORY", "GITHUB_SHA", "APP_SLUG")
-CLOSE_INPUTS = ("RELEASE_BRANCH", "GH_TOKEN", "GITHUB_REPOSITORY", "GITHUB_SHA")
+# Each leg's inputs in the order it reads them, with the refusal of each.
+OPEN_INPUTS = {
+    "PLAN": "PLAN must be set (the plan document belt prepare-release emitted)",
+    "GH_TOKEN": "GH_TOKEN must be set (the tag-mint App token, not GITHUB_TOKEN)",
+    "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
+    "GITHUB_SHA": "GITHUB_SHA must be set",
+    "APP_SLUG": "APP_SLUG must be set (the create-github-app-token app-slug output)",
+    "EXTRA_FILES": (
+        "EXTRA_FILES must be set (the files later steps derived, or blank)"
+    ),
+}
+CLOSE_INPUTS = {
+    "RELEASE_BRANCH": "RELEASE_BRANCH must be set (the prepare step branch output)",
+    "GH_TOKEN": "GH_TOKEN must be set (the tag-mint App token, not GITHUB_TOKEN)",
+    "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
+    "GITHUB_SHA": "GITHUB_SHA must be set",
+}
 
 # One forge call: the argv `gh` was given.
 Call = tuple[str, ...]
@@ -514,31 +529,38 @@ def forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleaseForge:
     return ReleaseForge(tmp_path, monkeypatch)
 
 
-# The open leg is plumbing, and refuses to plumb blind.
-@pytest.mark.parametrize("missing", OPEN_INPUTS)
-def test_each_required_input_is_named_when_it_is_missing(
-    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], missing: str
+# Each leg is plumbing, and refuses to plumb blind.
+@pytest.mark.parametrize(
+    ("leg", "inputs", "first"),
+    [
+        *(("open", OPEN_INPUTS, name) for name in OPEN_INPUTS),
+        *(("close", CLOSE_INPUTS, name) for name in CLOSE_INPUTS),
+    ],
+)
+def test_the_first_input_not_set_is_the_one_named(
+    forge: ReleaseForge,
+    capfd: pytest.CaptureFixture[str],
+    leg: str,
+    inputs: dict[str, str],
+    first: str,
 ) -> None:
-    """Five inputs, five rows: a default here would plumb the wrong repo."""
+    """An input and every later one unset: it is named, before any call."""
     forge.forge(PLANNED)
-    status, out, err = forge.run("open", capfd, missing)
-    why = dict(release_pr.OPEN_INPUTS)[missing]
-    said = f"{missing} must be set" + (f" ({why})" if why else "")
-    assert (status, out, err) == (1, "", f"{COMMAND}: {said}\n")
+    names = list(inputs)
+    status, out, err = forge.run(leg, capfd, *names[names.index(first) :])
+    assert (status, out, err) == (1, "", f"{COMMAND}: {inputs[first]}\n")
     assert forge.calls() == []
 
 
-def test_an_input_not_set_raises_the_refusal(
-    monkeypatch: pytest.MonkeyPatch,
+def test_extra_files_stated_empty_adds_no_file(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`require` raises for the first input not set, holding its reason."""
-    (name, why), *rest = release_pr.OPEN_INPUTS
-    monkeypatch.delenv(name, raising=False)
-    for other, _ in rest:
-        monkeypatch.setenv(other, "set")
-    with pytest.raises(findings.RefusedError) as refused:
-        release_pr.require(release_pr.OPEN_INPUTS)
-    assert str(refused.value) == f"{name} must be set ({why})"
+    """A release no later step derived a file for: the plan's files alone."""
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd, EXTRA_FILES="")
+    assert status == 0, err
+    sent = commit_input(forge.state / "commit-request")
+    assert sent["fileChanges"] == {"additions": [], "deletions": []}
 
 
 @pytest.mark.parametrize("field", ["version", "title", "branch", "staging"])
@@ -1226,19 +1248,6 @@ def test_a_close_that_fails_stops_the_run(
     said = f"gh: HTTP 502\n{COMMAND}: gh pr close exited 1\n"
     assert (status, out, err) == (1, "", said)
     assert forge.calls() == [HEAD, CLOSE_LIST, close("245")]
-
-
-@pytest.mark.parametrize("missing", CLOSE_INPUTS)
-def test_close_each_required_input_is_named_when_it_is_missing(
-    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], missing: str
-) -> None:
-    """No branch name, repository or commit: each is named."""
-    forge.forge(PLANNED)
-    status, out, err = forge.run("close", capfd, missing)
-    why = dict(release_pr.CLOSE_INPUTS)[missing]
-    said = f"{missing} must be set" + (f" ({why})" if why else "")
-    assert (status, out, err) == (1, "", f"{COMMAND}: {said}\n")
-    assert forge.calls() == []
 
 
 def test_a_leg_must_be_named(

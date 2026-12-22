@@ -21,9 +21,8 @@ default branch's head. Then it opens the branch's pull request, or
 updates the open one, with the caller's title and body. Nothing merges
 it.
 
-Inputs, checked by each caller: GITHUB_OUTPUT for `write_staged`;
-GH_TOKEN (the release App's token), APP_SLUG,
-GITHUB_REPOSITORY and DEFAULT_BRANCH for `propose`.
+Each caller reads its step's inputs and hands the values in; `propose`
+also needs GH_TOKEN (the release App's token), which `gh` reads.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ from __future__ import annotations
 import base64
 import os
 import re
-from pathlib import Path
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from belt import findings
@@ -40,6 +39,7 @@ from belt.release.release_pr import run
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from pathlib import Path
 
 SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -153,17 +153,17 @@ def holds_a_file(candidates: Path) -> bool:
     )
 
 
-def write_staged(*, staged: bool) -> None:
-    """Write the step output `staged`, which gates the check, mint and PR.
+def write_staged(outputs: Path, *, staged: bool) -> None:
+    """Append the step output `staged`, which gates the check, mint and PR.
 
     A step output, never a job one.
     """
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+    with outputs.open("a") as output:
         output.write(f"staged={str(staged).lower()}\n")
 
 
-def branch_head(repo: str, branch: str) -> str:
-    """Find the head to commit on, creating the branch where it is absent.
+def branch_head(repo: str, default: str, branch: str) -> str:
+    """Find the head to commit on, cutting an absent branch from `default`.
 
     On the branch's head when it exists: an unmerged proposal is built
     on, never reset (#1897).
@@ -181,7 +181,6 @@ def branch_head(repo: str, branch: str) -> str:
         )
         print(f"{branch} exists at {head}; adding to it")
         return head
-    default = os.environ["DEFAULT_BRANCH"]
     base = forge.api(
         f"read the head of {default}",
         f"repos/{repo}/git/ref/heads/{default}",
@@ -202,8 +201,21 @@ def branch_head(repo: str, branch: str) -> str:
     return base
 
 
-def propose(branch: str, title: str, body: str, files: Mapping[str, bytes]) -> None:
-    """Commit every file to `branch`, then open or update its PR.
+@dataclass(frozen=True)
+class Proposal:
+    """One pull request to propose: its branch, its words, its files."""
+
+    branch: str
+    title: str
+    body: str
+    files: Mapping[str, bytes]
+
+
+def propose(repo: str, default: str, slug: str, proposal: Proposal) -> None:
+    """Commit every file to the proposal's branch, then open or update its PR.
+
+    The branch is cut from `default` where it is absent, and the commit
+    signed off as the App `slug`'s bot user.
 
     The commit's headline is the PR's title; both are named in what the
     run says by the branch's words (`fuzz-corpus`: the fuzz corpus
@@ -214,29 +226,23 @@ def propose(branch: str, title: str, body: str, files: Mapping[str, bytes]) -> N
         findings.RefusedError: a pull-request call failed; gh said why.
 
     """
+    branch = proposal.branch
     named = branch.replace("-", " ")
-    repo = forge.repository()
-    head = branch_head(repo, branch)
-    # Signed off as the App's bot user, as the release commit is
-    # (belt/release/release_pr.py says why the users endpoint, not `user`).
-    slug = os.environ["APP_SLUG"]
-    login = f"{slug}[bot]"
-    bot_id = forge.api(
-        f"read the bot user of {slug}", f"users/{slug}%5Bbot%5D", "--jq", ".id"
-    )
+    head = branch_head(repo, default, branch)
     additions: list[object] = [
         {"path": path, "contents": base64.b64encode(text).decode()}
-        for path, text in files.items()
+        for path, text in proposal.files.items()
     ]
     oid = forge.signed_commit(
+        repo,
         forge.Commit(
             noun=f"{named} commit",
             branch=branch,
             head=head,
-            headline=title,
-            body=f"Signed-off-by: {login} <{bot_id}+{login}@users.noreply.github.com>",
+            headline=proposal.title,
+            body=forge.sign_off(slug),
             changes={"additions": additions, "deletions": []},
-        )
+        ),
     )
     print(f"committed {oid} to {branch}, signature verified")
     # No checkout here, so no git remote for gh to read the repository
@@ -259,16 +265,15 @@ def propose(branch: str, title: str, body: str, files: Mapping[str, bytes]) -> N
         call: tuple[str, ...] = ("edit", existing, "--repo", repo)
         done = f"updated PR #{existing}"
     else:
-        default = os.environ["DEFAULT_BRANCH"]
         call = ("create", "--repo", repo, "--head", branch, "--base", default)
         done = f"opened the {named} PR"
     status = forge.gh(
         "pr",
         *call,
         "--title",
-        title,
+        proposal.title,
         "--body",
-        body,
+        proposal.body,
         capture=False,  # pragma: no mutate -- None leaves gh's output uncaptured as False does
     ).returncode
     if status:
