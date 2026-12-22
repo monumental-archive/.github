@@ -41,6 +41,7 @@ import pytest
 
 from belt import decoded, findings, identity, launcher
 from belt import zizmor_signer as signer
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -1250,3 +1251,17 @@ def test_two_of_one_audit_in_one_file_are_two_messages(
         "unpinned-uses: actions/setup-go@v5",
         "unpinned-uses: actions/setup-node@v4",
     ]
+
+
+def test_the_tracked_workflows_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert signer.workflows() == Skip("no workflows")
+    planted = tmp_path / ".github/workflows/ci.yml"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert signer.workflows() == [".github/workflows/ci.yml"]

@@ -23,6 +23,7 @@ import pytest
 
 from belt import bestpractices_drift as drift
 from belt import decoded, findings
+from belt.skipped import Skip
 from tests.support import shared as support
 from tests.support.bestpractices_drift import (
     ID,
@@ -144,6 +145,20 @@ def test_no_shield_is_skipped_by_name(
     said = f"audit:bestpractices: {REPO}: {SKIPPED}\n"
     assert audited(capfd) == (0, said, "")
     assert site.asked() == []
+
+
+def test_the_entry_or_the_skip(site: Site) -> None:
+    """The first step (#2885): the entry's id, then each skip's words."""
+    assert drift.entry() == ID
+    site.plant({"README.md": "# example\n"})
+    assert drift.entry() == Skip(f"{REPO}: README carries no bestpractices.dev shield")
+    subprocess.run(
+        ["git", "rm", "-q", "--cached", ".bestpractices.json"],
+        cwd=site.root,
+        env=support.environment(),
+        check=True,
+    )
+    assert drift.entry() == Skip("no tracked .bestpractices.json")
 
 
 @pytest.mark.parametrize("name", ["readme", "Readme.markdown", "README.MD"])

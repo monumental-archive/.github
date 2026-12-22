@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher, pytest_env, python_properties
+from belt.skipped import Skip
 from belt.tree import ROOT
 from tests.support import shared as support
 
@@ -308,3 +309,17 @@ def test_a_profile_that_is_neither_is_a_usage_error(
         "belt python-properties: error: argument profile: invalid choice:"
         " 'weekly' (choose from 'gate', 'audit')\n"
     )
+
+
+def test_the_tracked_property_files_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert python_properties.property_files() == Skip("no prop_*.py tracked")
+    planted = tmp_path / "pkg/prop_x.py"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert python_properties.property_files() == ["pkg/prop_x.py"]

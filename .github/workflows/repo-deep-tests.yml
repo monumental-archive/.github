@@ -41,15 +41,15 @@ permissions:
   contents: read
 
 jobs:
-  # Which jobs below apply to this tree (#1891), decided from
-  # `git ls-files` and mise/audit-legs.toml before any runner installs a
-  # toolchain: each conditional job's `if:` reads one output, so a
-  # repository without its language shows it skipped, not run-and-
-  # skipped. A job of its own because `hashFiles` is step-only
-  # (repo-mutants.yml's `adoption`); tests/repo/test_audit_legs.py holds the
-  # table and the `if:`s to the tasks' own guards. `fuzz-targets` is the
-  # fuzz job's matrix (#1899): every fuzz target the tree declares, and
-  # `fuzz` is false where there are none.
+  # Which jobs below apply to this tree (#1891), before any runner
+  # installs a toolchain: belt/audit_legs.py asks each job's own command
+  # whether it would skip here (#2885). Each conditional job's `if:`
+  # reads one output, so a repository without its language shows it
+  # skipped, not run-and-skipped, and a job nobody answered for runs. A
+  # job of its own because `hashFiles` is step-only (repo-mutants.yml's
+  # `adoption`). `fuzz-targets` is the fuzz job's matrix (#1899): every
+  # fuzz target the tree declares, and `fuzz` is false where there are
+  # none.
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04
@@ -59,7 +59,6 @@ jobs:
       fuzz-targets: ${{ steps.applies.outputs.fuzz-targets }}
       coverage-branches: ${{ steps.applies.outputs.coverage-branches }}
       coverage-go-branches: ${{ steps.applies.outputs.coverage-go-branches }}
-      python-properties-seed: ${{ steps.applies.outputs.python-properties-seed }}
       python-properties: ${{ steps.applies.outputs.python-properties }}
       typescript-properties: ${{ steps.applies.outputs.typescript-properties }}
       rust-properties: ${{ steps.applies.outputs.rust-properties }}
@@ -95,7 +94,7 @@ jobs:
   fuzz:
     name: fuzz targets survive a bounded run (${{ matrix.leg }})
     needs: applies
-    if: ${{ needs.applies.outputs.fuzz == 'true' }}
+    if: ${{ needs.applies.outputs.fuzz != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -294,7 +293,7 @@ jobs:
   coverage-branches:
     name: rust branch coverage holds its floor
     needs: applies
-    if: ${{ needs.applies.outputs.coverage-branches == 'true' }}
+    if: ${{ needs.applies.outputs.coverage-branches != 'false' }}
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -337,7 +336,7 @@ jobs:
   coverage-go-branches:
     name: go condition coverage holds its floor
     needs: applies
-    if: ${{ needs.applies.outputs.coverage-go-branches == 'true' }}
+    if: ${{ needs.applies.outputs.coverage-go-branches != 'false' }}
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -393,7 +392,7 @@ jobs:
   python-properties-seed:
     name: draw the python property seed and plan its legs
     needs: applies
-    if: ${{ needs.applies.outputs.python-properties-seed == 'true' }}
+    if: ${{ needs.applies.outputs.python-properties != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -435,7 +434,7 @@ jobs:
     needs:
       - applies
       - python-properties-seed
-    if: ${{ needs.applies.outputs.python-properties == 'true' }}
+    if: ${{ needs.applies.outputs.python-properties != 'false' }}
     runs-on: ubuntu-26.04
     # Legs dealt by file, not by directory: a repository may keep every
     # property under one (#1631). The count is the plan's (#2160): the
@@ -493,7 +492,7 @@ jobs:
   typescript-properties:
     name: typescript properties hold at a random seed
     needs: applies
-    if: ${{ needs.applies.outputs.typescript-properties == 'true' }}
+    if: ${{ needs.applies.outputs.typescript-properties != 'false' }}
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -550,7 +549,7 @@ jobs:
   rust-properties:
     name: rust properties hold at a random seed
     needs: applies
-    if: ${{ needs.applies.outputs.rust-properties == 'true' }}
+    if: ${{ needs.applies.outputs.rust-properties != 'false' }}
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}

@@ -11,12 +11,14 @@ Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
 """
 
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import coverage_branches, coverage_measure, findings, launcher
+from belt.skipped import Skip
 from tests.support.coverage_branches import BRANCH, MAIN, SKIP, TASK
 
 if TYPE_CHECKING:
@@ -192,3 +194,17 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
         "usage: belt coverage-branches [-h]"
         " Hold the Rust branch-coverage floor on the Monday cron (#1359). "
     ), said
+
+
+def test_the_floor_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): the leg's floor, or either skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert coverage_branches.floor() == Skip("no Cargo.toml")
+    (tmp_path / "Cargo.toml").write_text("")
+    track(tmp_path)
+    assert coverage_branches.floor() == Skip("no rust-branches line in .coverage-floor")
+    (tmp_path / ".coverage-floor").write_text(MAIN + BRANCH)
+    assert coverage_branches.floor() == Decimal("70.0")

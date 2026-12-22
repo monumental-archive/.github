@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import decoded, findings, selections
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
 VERSION = "2.1.0"
@@ -206,6 +206,16 @@ def recorded(command: list[str]) -> int:
     return ran.returncode
 
 
+def action_files() -> list[str] | Skip:
+    """List the tracked action files the command works on: its first step.
+
+    Returns:
+        The paths, or the skip where none is tracked.
+
+    """
+    return selections.selected("actions") or Skip("no workflows or actions")
+
+
 def main(argv: list[str]) -> int:
     """Run pinact over the action files and record each result of its log.
 
@@ -219,7 +229,7 @@ def main(argv: list[str]) -> int:
         description="Run pinact over the action files and record each result",
     )
     parser.parse_args(argv)
-    files = selections.selected("actions")
-    if not files:
-        return skipped("no workflows or actions")
+    files = action_files()
+    if isinstance(files, Skip):
+        return skipped(files.why)
     return recorded([*PINACT, *files])

@@ -33,6 +33,7 @@ import pytest
 
 from belt import decoded, findings, launcher, shard, shard_runner, typed_std
 from belt import typescript_properties as tp
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -408,11 +409,58 @@ def test_a_bad_seed_with_no_fast_check_is_the_skip(leg: Leg) -> None:
     )
 
 
+def test_a_bad_seed_with_no_property_file_is_the_skip(leg: Leg) -> None:
+    """fast-check locked, no property file: nothing to run reads no seed (#2885)."""
+    done = leg(AUDIT, {"pnpm-lock.yaml": LOCK_BOTH}, env={"ORG_PROPERTY_SEED": "seven"})
+    assert (done.returncode, done.stdout, done.stderr) == (
+        0,
+        (
+            "audit:typescript-properties: no *.prop.test.{ts,tsx,mts,cts} tracked,"
+            " skipped\n"
+        ),
+        "",
+    )
+
+
+NO_PROPERTY = "no *.prop.test.{ts,tsx,mts,cts} tracked"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (GATE, NO_PROPERTY, "a.prop.test.ts"),
+        (AUDIT, NO_PROPERTY, "a.prop.test.ts"),
+        (LINT, "no TypeScript or JavaScript tracked", "a.js"),
+    ],
+    ids=[GATE, AUDIT, LINT],
+)
+def test_the_population_or_the_skip(
+    case: tuple[str, str, str],
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first step (#2885): no fast-check, no file, then the pins and files."""
+    name, none, path = case
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / path).write_text("")
+    track(tmp_path)
+    assert tp.population(name) == Skip("no fast-check in a tracked lockfile")
+    (tmp_path / "pnpm-lock.yaml").write_text(LOCK_BOTH)
+    track(tmp_path)
+    assert tp.population(name) == Skip(none)
+    (tmp_path / path).write_text("")
+    track(tmp_path)
+    assert tp.population(name) == tp.Population({"fast-check", "vitest"}, [path])
+
+
 def test_a_bad_seed_raises_the_usage_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
 ) -> None:
     """The command raises it, for the launcher to write: status 2, no subject."""
-    plant(tmp_path, {"pnpm-lock.yaml": LOCK_BOTH}, runner=False, env=env)
+    files = {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY}
+    plant(tmp_path, files, runner=False, env=env)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
     monkeypatch.setenv("ORG_PROPERTY_SEED", "seven")

@@ -38,7 +38,7 @@ import shutil
 from pathlib import Path
 
 from belt import audit_badges, decoded, findings, tracked
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.typed_std import required
 
 FILE = ".bestpractices.json"
@@ -240,31 +240,56 @@ def fetch(url: str, repo: str) -> tuple[str, bytes]:
     return answer.code, answer.body
 
 
-def audit(path: str, repo: str, readme: str) -> int:
-    """Find the entry, fetch it, and judge it against the file.
+def repository() -> str:
+    """Name the repository the findings and the skip speak of.
 
     Returns:
-        0 when the entry matches, or after the skip line.
-
-    Raises:
-        findings.RefusedError: the entry cannot be told, fetched or
-            matched.
+        `GITHUB_REPOSITORY`, else the working directory's name.
 
     """
+    return os.environ.get("GITHUB_REPOSITORY") or Path.cwd().name
+
+
+def entry() -> str | Skip:
+    """Find the entry the tree's README names: the command's first step.
+
+    A README whose shields name two entries is `project`'s refusal.
+
+    Returns:
+        The entry's id, or the skip where no answers file is tracked or
+        no live shield names an entry.
+
+    """
+    here = Path.cwd()
+    if not tracked.has(FILE, root=here):
+        return Skip(f"no tracked {FILE}")
+    repo = repository()
+    readme = next(iter(tracked.tracked(*READMES, root=here)), None)
     ident = (
         project(decoded.load_text(Path(readme).read_bytes()), repo) if readme else None
     )
-    if ident is None:
-        return skipped(f"{repo}: README carries no bestpractices.dev shield")
+    return ident or Skip(f"{repo}: README carries no bestpractices.dev shield")
+
+
+def audit(path: str, repo: str, ident: str) -> int:
+    """Fetch the entry, and judge it against the file.
+
+    Returns:
+        0 when the entry matches.
+
+    Raises:
+        findings.RefusedError: the entry cannot be fetched or matched.
+
+    """
     url = f"https://www.bestpractices.dev/projects/{ident}.json"
-    code, entry = fetch(url, repo)
+    code, answer = fetch(url, repo)
     if code != "200":
         raise findings.RefusedError(
             f"{url} did not answer — HTTP"
             f" {code or 'none'}, a question unanswered, not a drift",
             subject=repo,
         )
-    return compare(path, repo, ident, entry)
+    return compare(path, repo, ident, answer)
 
 
 def main(argv: list[str]) -> int:
@@ -277,9 +302,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt bestpractices-drift", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    here = Path.cwd()
-    if not tracked.has(FILE, root=here):
-        return skipped(f"no tracked {FILE}")
-    readme = next(iter(tracked.tracked(*READMES, root=here)), "")
-    repo = os.environ.get("GITHUB_REPOSITORY") or here.name
-    return audit(FILE, repo, readme)
+    ident = entry()
+    if isinstance(ident, Skip):
+        return skipped(ident.why)
+    return audit(FILE, repository(), ident)

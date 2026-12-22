@@ -49,7 +49,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, selections, tracked
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
 TASK = "audit:lock-idempotent"
@@ -246,6 +246,16 @@ def judged(lock: str, scratch: Path, n: int, candidates: Path | None) -> Verdict
     return Verdict.DRIFTED
 
 
+def locks() -> list[str] | Skip:
+    """List the tracked mise.locks the command works on: its first step.
+
+    Returns:
+        The paths, or the skip where none is tracked.
+
+    """
+    return selections.selected("mise-locks") or Skip("no mise.lock tracked")
+
+
 def main(argv: list[str]) -> int:
     """Regenerate each tracked lock in scratch and red on any difference.
 
@@ -255,9 +265,9 @@ def main(argv: list[str]) -> int:
 
     """
     argparse.ArgumentParser(prog=TASK, description=__doc__).parse_args(argv)
-    locks = selections.selected("mise-locks")
-    if not locks:
-        return skipped("no mise.lock tracked")
+    found = locks()
+    if isinstance(found, Skip):
+        return skipped(found.why)
     handed = os.environ.get("LOCK_CANDIDATES")
     candidates = Path(handed) if handed else None
     before = status()
@@ -269,7 +279,7 @@ def main(argv: list[str]) -> int:
         (scratch / "empty.toml").touch()
         verdicts = [
             (lock, judged(lock, scratch, n, candidates))
-            for n, lock in enumerate(locks, 1)
+            for n, lock in enumerate(found, 1)
         ]
     after = status()
     changed = before != after
@@ -298,5 +308,5 @@ def main(argv: list[str]) -> int:
         )
     if changed or any(verdict is not Verdict.SAME for _, verdict in verdicts):
         return 1
-    print(f"{TASK}: ok — {len(locks)} lock(s), working tree unchanged")
+    print(f"{TASK}: ok — {len(found)} lock(s), working tree unchanged")
     return 0

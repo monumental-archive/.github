@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, lock_arch
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -627,3 +628,17 @@ def test_arguments_are_refused(capfd: pytest.CaptureFixture[str]) -> None:
         lock_arch.main(["x"])
     assert raised.value.code == support.USAGE
     assert "unrecognized arguments: x" in capfd.readouterr().err
+
+
+def test_the_tracked_locks_or_the_skip(
+    tmp_path: pathlib.Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert lock_arch.locks() == Skip("no mise.lock tracked")
+    planted = tmp_path / "mise/mise.lock"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert lock_arch.locks() == ["mise/mise.lock"]

@@ -27,13 +27,13 @@ permissions:
   contents: read
 
 jobs:
-  # Which jobs below apply to this tree (#1891), decided from
-  # `git ls-files` and mise/audit-legs.toml before any runner installs a
-  # toolchain: each conditional job's `if:` reads one output, so a
-  # repository without its language shows it skipped, not run-and-
-  # skipped. A job of its own because `hashFiles` is step-only
-  # (repo-mutants.yml's `adoption`); tests/repo/test_audit_legs.py holds the
-  # table and the `if:`s to the tasks' own guards.
+  # Which jobs below apply to this tree (#1891), before any runner
+  # installs a toolchain: belt/audit_legs.py asks each job's own command
+  # whether it would skip here (#2885). Each conditional job's `if:`
+  # reads one output, so a repository without its language shows it
+  # skipped, not run-and-skipped, and a job nobody answered for runs. A
+  # job of its own because `hashFiles` is step-only (repo-mutants.yml's
+  # `adoption`).
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04
@@ -67,7 +67,7 @@ jobs:
   links:
     name: tracked links resolve
     needs: applies
-    if: ${{ needs.applies.outputs.links == 'true' }}
+    if: ${{ needs.applies.outputs.links != 'false' }}
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -117,7 +117,7 @@ jobs:
   bestpractices:
     name: best practices entry matches its file
     needs: applies
-    if: ${{ needs.applies.outputs.bestpractices == 'true' }}
+    if: ${{ needs.applies.outputs.bestpractices != 'false' }}
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}

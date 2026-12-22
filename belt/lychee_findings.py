@@ -34,7 +34,7 @@ import subprocess
 from dataclasses import dataclass
 
 from belt import decoded, findings, selections
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
 # lychee's arguments before the files: quiet, fragments checked, the
@@ -112,6 +112,16 @@ def read_report(output: bytes) -> tuple[Broken, ...]:
         raise NotAReportError(f"the output is not lychee's report: {err}") from err
 
 
+def markdown() -> list[str] | Skip:
+    """List the tracked markdown files the command works on: its first step.
+
+    Returns:
+        The paths, or the skip where none is tracked.
+
+    """
+    return selections.selected("markdown") or Skip("no markdown tracked")
+
+
 def main(argv: list[str]) -> int:
     """Run lychee over the tracked markdown and record each link it found broken.
 
@@ -129,9 +139,9 @@ def main(argv: list[str]) -> int:
     )
     parser.parse_args(argv)
     task = findings.task_name()
-    names = selections.selected("markdown")
-    if not names:
-        return skipped("no markdown tracked")
+    names = markdown()
+    if isinstance(names, Skip):
+        return skipped(names.why)
     try:
         ran = subprocess.run(
             ["lychee", "--format", "json", *OPTIONS, *names], stdout=subprocess.PIPE

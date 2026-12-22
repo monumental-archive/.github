@@ -32,7 +32,7 @@ from typing import NamedTuple
 
 from belt import findings, selections
 from belt.decoded import UndecodableError, as_object, is_object, load_toml
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 # Architecture tokens as they appear in release asset names, longest
 # first: the first a name holds decides, so `x86_64` is decided before
@@ -313,6 +313,16 @@ def judge(found: list[Candidate]) -> int:
     return 1 if failed or any(assets is None for _, assets in listed) else 0
 
 
+def locks() -> list[str] | Skip:
+    """List the tracked mise.locks the command works on: its first step.
+
+    Returns:
+        The paths, or the skip where none is tracked.
+
+    """
+    return selections.selected("mise-locks") or Skip("no mise.lock tracked")
+
+
 def main(argv: list[str]) -> int:
     """Judge every tracked lock against the releases its entries name.
 
@@ -331,9 +341,9 @@ def main(argv: list[str]) -> int:
         prog="belt lock-arch",
         description="Judge every tracked lock against the releases it names",
     ).parse_args(argv)
-    locks = selections.selected("mise-locks")
-    if not locks:
-        return skipped("no mise.lock tracked")
+    tracked = locks()
+    if isinstance(tracked, Skip):
+        return skipped(tracked.why)
     if shutil.which("gh") is None:
         raise findings.RefusedError(
             "gh is missing — CANNOT_JUDGE. This check asks a",
@@ -341,7 +351,7 @@ def main(argv: list[str]) -> int:
         )
     found: list[Candidate] = []
     unread = False
-    for lock in filter(pathlib.Path.is_file, map(pathlib.Path, locks)):
+    for lock in filter(pathlib.Path.is_file, map(pathlib.Path, tracked)):
         try:
             found += candidates(lock)
         except findings.RefusedError as refused:
