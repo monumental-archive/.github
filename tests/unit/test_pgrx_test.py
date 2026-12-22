@@ -689,13 +689,21 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     )
 
 
-def test_no_extension_is_skipped(planted: Planted) -> None:
+def test_no_extension_is_skipped(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
     """A workspace with no pgrx member runs nothing."""
     planted.packages = [package("core", planted.tree, pgrx=False)]
     planted.write_metadata()
+    said = flushed()
     done = planted.run_pgrx()
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{LABEL}: no pgrx extension tracked, skipped\n"
+    assert not done.stdout
+    assert (
+        said.at
+        == [said.getvalue()]
+        == [f"{LABEL}: no pgrx extension tracked, skipped\n"]
+    )
     assert suites(done.log) == []
 
 

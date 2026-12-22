@@ -69,15 +69,14 @@ def test_no_shell_tracked_skips(
     planted: Callable[[dict[str, str]], Path],
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """Vendored shell and a file that is not shell leave nothing to lint."""
     as_task(LINT)
     planted({"vendor/lib.sh": UNFORMATTED, "README.md": "# not shell\n"})
-    assert (shell.main(["lint"]), *capfd.readouterr()) == (
-        0,
-        f"{LINT}: no shell tracked, skipped\n",
-        "",
-    )
+    said = flushed()
+    assert (shell.main(["lint"]), *capfd.readouterr()) == (0, "", "")
+    assert said.at == [said.getvalue()] == [f"{LINT}: no shell tracked, skipped\n"]
 
 
 def test_nothing_tracked_skips(

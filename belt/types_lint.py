@@ -51,6 +51,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, tracked, tsconfig
+from belt.skipped import skipped
 from belt.tree import MISE
 
 TASK = "lint:types"
@@ -210,8 +211,7 @@ def main(argv: list[str]) -> int:
 
     sources = tracked.tracked(*SOURCES)
     if not sources:
-        print(f"{TASK}: no TypeScript tracked, skipped")
-        return 0
+        return skipped("no TypeScript tracked")
     configs = tsconfig.projects()
     if not configs:
         findings.finding(

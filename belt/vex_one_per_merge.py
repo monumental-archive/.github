@@ -39,6 +39,7 @@ import os
 import subprocess
 
 from belt import findings, tracked
+from belt.skipped import skipped
 
 DECISIONS = "security/vex/*.openvex.json"
 BASE = "origin/main"
@@ -118,21 +119,17 @@ def count() -> int:
 
     """
     if not tracked.tracked(DECISIONS):
-        print(f"{NAME}: no VEX decisions tracked, skipped")
-        return 0
+        return skipped("no VEX decisions tracked")
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
-        print(
-            f"{NAME}: judged on the pull request: a merge group's range also"
-            " holds the entries queued ahead of it, skipped"
+        return skipped(
+            "judged on the pull request: a merge group's range also"
+            " holds the entries queued ahead of it"
         )
-        return 0
     if not is_commit(BASE):
-        print(f"{NAME}: no {BASE}, skipped")
-        return 0
+        return skipped(f"no {BASE}")
     head = tip()
     if not git("rev-list", f"{BASE}..{head}").strip():
-        print(f"{NAME}: nothing ahead of {BASE} (the default branch itself), skipped")
-        return 0
+        return skipped(f"nothing ahead of {BASE} (the default branch itself)")
     names = changed(f"{BASE}...{head}")
     if len(names) > 1:
         findings.finding("", f"{SENTENCE}:", names)

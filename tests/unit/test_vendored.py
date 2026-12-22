@@ -72,11 +72,15 @@ SKIPPED = [f"{TASK}: no tracked file under a vendor/ directory, skipped"]
 
 
 def test_no_vendor_directory_skips_clean(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """A linter that cannot skip cannot be universal."""
     tree.plant({"README.md": "ours\n"})
-    assert lint(capfd) == (0, SKIPPED, [])
+    said = flushed()
+    assert lint(capfd) == (0, [], [])
+    assert said.at == [said.getvalue()] == [f"{SKIPPED[0]}\n"]
 
 
 def test_an_untracked_vendor_tree_skips_clean(

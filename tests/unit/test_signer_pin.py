@@ -149,15 +149,21 @@ def test_agreeing_references_pass(
 def test_no_reference_is_skipped_by_name(
     branches: Branches,
     capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """No signer reference, and its dots are literal: skipped."""
     near = SIGNER.replace(".github", "xgithub", 1)
     branches.plant(f"{FLOWS}/a.yml", f"x: {near}@{SHA}\n")
+    said = flushed()
     status = signer_pin.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
-    want = ["lint:signer-pin: no signer references, skipped"]
-    assert want == out.splitlines()
+    assert not out
+    assert (
+        said.at
+        == [said.getvalue()]
+        == ["lint:signer-pin: no signer references, skipped\n"]
+    )
 
 
 def test_two_digests_are_red(

@@ -109,7 +109,6 @@ def main(argv: list[str]) -> int:
     directories = go_modules.found()
     total = sum(module(directory) for directory in directories)
     if total == 0:
-        print(f"{NAME}: no Go fuzz targets, skipped")
-        return 0
+        return skipped("no Go fuzz targets")
     print(f"{NAME}: {total} target(s) built, seed corpora clean")
     return 0

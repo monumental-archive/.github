@@ -232,33 +232,42 @@ def test_a_merge_onto_a_newer_main_judges_the_branch_alone(
 
 
 def test_the_default_branch_itself_skips_by_name(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """Nothing ahead of origin/main skips, whatever main holds."""
     tree.commit(B, C)
     tree.mark_main()
     tree.enter(monkeypatch, tree.task_env(""))
+    said = flushed()
     status = vex_one_per_merge.main([])
     out, err = capfd.readouterr()
-    assert status == 0, err
+    assert (status, out, err) == (0, "", "")
     skipped = "nothing ahead of origin/main (the default branch itself), skipped"
-    assert f"{TASK}: {skipped}" in out
+    assert said.at == [said.getvalue()] == [f"{TASK}: {skipped}\n"]
 
 
 def test_a_merge_group_skips_by_name(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """A group's range holds the entries queued ahead, so it is not judged."""
     tree.commit(B)
     tree.commit(C)
     tree.enter(monkeypatch, tree.task_env("merge_group"))
+    said = flushed()
     status = vex_one_per_merge.main([])
     out, err = capfd.readouterr()
-    assert status == 0, err
-    assert (
-        f"{TASK}: judged on the pull request: a merge group's range also"
+    assert (status, out, err) == (0, "", "")
+    skipped = (
+        "judged on the pull request: a merge group's range also"
         " holds the entries queued ahead of it, skipped"
-    ) in out
+    )
+    assert said.at == [said.getvalue()] == [f"{TASK}: {skipped}\n"]
 
 
 def test_the_same_tree_is_red_on_a_pull_request(
@@ -277,15 +286,19 @@ def test_the_same_tree_is_red_on_a_pull_request(
 
 
 def test_no_origin_main_skips_by_name(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """A clone with no default branch to diverge from skips."""
     tree.git("update-ref", "-d", "refs/remotes/origin/main")
     tree.enter(monkeypatch, tree.task_env(""))
+    said = flushed()
     status = vex_one_per_merge.main([])
     out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-    assert out == f"{TASK}: no origin/main, skipped\n"
+    assert (status, out, err) == (0, "", "")
+    assert said.at == [said.getvalue()] == [f"{TASK}: no origin/main, skipped\n"]
 
 
 def test_a_git_that_fails_ends_the_task(
@@ -321,6 +334,7 @@ def test_none_tracked_skips_by_name(
     env: support.Env,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """Only a README under security/vex/ skips, by name."""
     tree = Tree(tmp_path, env=env)
@@ -328,7 +342,10 @@ def test_none_tracked_skips_by_name(
     tree.mark_main()
     tree.commit(README)
     tree.enter(monkeypatch, tree.task_env(""))
+    said = flushed()
     status = vex_one_per_merge.main([])
     out, err = capfd.readouterr()
-    assert status == 0, err
-    assert f"{TASK}: no VEX decisions tracked, skipped" in out
+    assert (status, out, err) == (0, "", "")
+    assert (
+        said.at == [said.getvalue()] == [f"{TASK}: no VEX decisions tracked, skipped\n"]
+    )

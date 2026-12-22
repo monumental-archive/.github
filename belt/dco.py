@@ -26,6 +26,7 @@ import argparse
 import subprocess
 
 from belt import findings, vex_one_per_merge
+from belt.skipped import skipped
 
 BASE = "origin/main"
 NAME = "lint:dco"
@@ -61,8 +62,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     known = subprocess.run(["git", "rev-parse", "--verify", BASE], capture_output=True)
     if known.returncode != 0:
-        print(f"{NAME}: no {BASE}, skipped")
-        return 0
+        return skipped(f"no {BASE}")
     shas = vex_one_per_merge.git(
         "rev-list", f"{BASE}..{vex_one_per_merge.tip()}"
     ).split()

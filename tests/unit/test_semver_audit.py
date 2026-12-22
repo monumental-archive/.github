@@ -713,12 +713,20 @@ def test_unread_metadata_ends_with_cargos_status(planted: Planted) -> None:
     assert not planted.capfd.readouterr().out
 
 
-def test_no_member_skips_clean(planted: Planted) -> None:
+def test_no_member_skips_clean(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
     """A workspace with no member: the skip line, exit 0."""
     planted.plant()
+    said = flushed()
     done, _ = planted.run_helper()
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{LABEL}: no crate in the workspace, skipped\n"
+    assert not done.stdout
+    assert (
+        said.at
+        == [said.getvalue()]
+        == [f"{LABEL}: no crate in the workspace, skipped\n"]
+    )
 
 
 def test_default_major_without_icu_reds_ordinary_crates(planted: Planted) -> None:

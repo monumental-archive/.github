@@ -181,8 +181,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
     if red:
         return EXIT_RED
     if not pinned:
-        print("lint:signer-pin: no signer references, skipped")
-        return 0
+        return skipped("no signer references")
     _, digest = pinned[0].split("@")
     print(f"lint:signer-pin: all signer references agree on {digest}")
     return 0

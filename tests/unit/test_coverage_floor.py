@@ -316,7 +316,9 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
         )
 
 
-def test_no_floor_file_exits_0(capfd: pytest.CaptureFixture[str]) -> None:
+def test_no_floor_file_exits_0(
+    capfd: pytest.CaptureFixture[str], flushed: Callable[[], support.Flushed]
+) -> None:
     """No `.coverage-floor`: every entry point owes nothing."""
     with Tree(None) as tree:
         assert cf.load(tree.path) is None
@@ -328,12 +330,10 @@ def test_no_floor_file_exits_0(capfd: pytest.CaptureFixture[str]) -> None:
         status = launcher.ended(lambda: cf.planned(tree.path, '["15"]'))
         out, err = capfd.readouterr()
         assert (status, out, err) == (0, "", "")
+        said = flushed()
         status = cf.derive(tree.path, "go 85.4\n", "v1.0.0", adopt=False)
-        assert (status, *capfd.readouterr()) == (
-            0,
-            f"coverage-floor: no {tree.path}, skipped\n",
-            "",
-        )
+        assert (status, capfd.readouterr().err) == (0, "")
+        assert said.at == [said.getvalue()] == [f"{TASK}: no {tree.path}, skipped\n"]
         assert tree.text() is None
 
 

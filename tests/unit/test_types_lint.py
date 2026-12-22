@@ -62,13 +62,16 @@ def test_no_typescript_tracked_is_a_skip(
     files: dict[str, str],
     planted: Callable[[dict[str, str]], Path],
     capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """An untracked source is not one either."""
     tree = planted(files)
     (tree / "loose.ts").write_text(SOURCE)
+    said = flushed()
     status = command()
     out, err = capfd.readouterr()
-    assert (status, out, err) == (0, f"{TASK}: no TypeScript tracked, skipped\n", "")
+    assert (status, out, err) == (0, "", "")
+    assert said.at == [said.getvalue()] == [f"{TASK}: no TypeScript tracked, skipped\n"]
 
 
 def test_every_refusal_before_tsc_is_said_in_one_run(

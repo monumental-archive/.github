@@ -377,8 +377,7 @@ def run(stage: Path, work: Path, modules: list[str]) -> int:
     if not search.ran and one:
         fuzz_search.unknown(one, "of this tree's Go packages")
     if not (search.ran or search.failed):
-        print(f"{TASK}: no Go fuzz targets, skipped")
-        return 0
+        return skipped("no Go fuzz targets")
     fuzz_search.staged_under(TASK, search.stage)
     return search.verdict()
 

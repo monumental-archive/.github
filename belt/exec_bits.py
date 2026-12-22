@@ -23,6 +23,7 @@ import argparse
 import subprocess
 
 from belt import findings, tracked
+from belt.skipped import skipped
 
 NAME = "lint:exec-bits"
 SCRIPTS = (":!vendor/**", "*.sh")
@@ -60,8 +61,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     names = tracked.tracked(*SCRIPTS)
     if not names:
-        print(f"{NAME}: no shell scripts tracked, skipped")
-        return 0
+        return skipped("no shell scripts tracked")
     mode = modes(names)
     bad = [f"{name}({mode[name]})" for name in names if mode[name] != EXECUTABLE]
     if bad:
