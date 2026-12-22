@@ -204,6 +204,48 @@ iiif-server, every one a test target, none under `src/` — which is the
 waiver #694 refused under another name. In a pgrx crate it is a strict
 contradiction, below.
 
+*`.expect("…")` is how a Rust test makes a fallible step (#2933).* A
+test's failure signal is a panic, and the ladder refused every form a
+test had for one. `mise/clippy.toml` sets `allow-expect-in-tests = true`
+since 2026-12-22. It is the one `allow-*-in-tests` setting that is on,
+because it is the one case with no accepted form: `.expect("…")` is
+`unwrap_used`'s own remedy, while `assert!` satisfies `panic` and
+`.get()` satisfies `indexing_slicing`.
+
+Measured the same day on a scratch crate, each form in a target of its
+kind, at Rust 1.97.1, 1.99.1, 1.100.0 and 1.100.1 (clippy 0.1.97,
+0.1.99 and, for both 1.100s, 0.1.100). `$LADDER` is the words
+`flags()` in `belt/clippy_ladder.py` returns, and `$CONF` a directory
+holding `mise/clippy.toml`, with the setting and without it:
+
+```bash
+CLIPPY_CONF_DIR="$CONF" rustup run "$TOOLCHAIN" \
+  cargo clippy --all-targets --keep-going -- $LADDER
+```
+
+Without the setting, every `.expect("…")` below is `expect_used` at all
+four. With it:
+
+| Form | 1.97.1, 1.99.1 | 1.100.0, 1.100.1 |
+| --- | --- | --- |
+| `.expect("…")` in a `#[test]` function | accepted | accepted |
+| `.expect("…")` in a helper in a `#[cfg(test)]` module | accepted | accepted |
+| `.expect("…")` in a helper in a `tests/` file | `expect_used` | accepted |
+| `.expect("…")` in `benches/` (`harness = false`) or `examples/` | `expect_used` | `expect_used` |
+| `.unwrap()` in a `#[test]` function | `unwrap_used` | `unwrap_used` |
+
+The third row moved with the toolchain, not with the setting. Clippy's
+1.100 changelog names that change for `unwrap_used` alone
+([rust-lang/rust-clippy#16786](https://github.com/rust-lang/rust-clippy/pull/16786));
+that `expect_used` moved in the same release is measured here, not read
+there.
+
+Two findings are the same at all four, with the setting and without it.
+A test that returns `Result` and uses `?` is `panic_in_result_fn` for
+its assertion and `missing_errors_doc`, so `?` is not the way out. And a
+test that only asserts is `missing_panics_doc`, because
+`check-private-items = true` holds private functions to it.
+
 *The ladder was recalibrated against a real codebase (#687).* The 97
 findings above are release-lab's — a fixture of small crates — and the
 canon tracks no Rust at all, so until 2026-08-21 nothing had run this
