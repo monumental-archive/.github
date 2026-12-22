@@ -225,8 +225,9 @@ def write(what: str, grant: str, *args: str, stdin: bytes | None = None) -> None
     answer = gh(["api", *args], stdin=stdin)
     if answer.status == 0:
         return
-    msg = f"failed: {what}"
-    raise findings.RefusedError(msg, [f"needs:   {grant}", f"gh said: {answer.said}"])
+    raise findings.RefusedError(
+        f"failed: {what}", [f"needs:   {grant}", f"gh said: {answer.said}"]
+    )
 
 
 def probe(
@@ -408,8 +409,9 @@ def plan_name(org: object) -> str:
     name = plan.get("name") if decoded.is_object(plan) else None
     if isinstance(name, str) and name:
         return name
-    msg = "the body carries no .plan — GitHub serves it to owners only"
-    raise decoded.UndecodableError(msg)
+    raise decoded.UndecodableError(
+        "the body carries no .plan — GitHub serves it to owners only"
+    )
 
 
 def load(path: Path) -> dict[str, object]:

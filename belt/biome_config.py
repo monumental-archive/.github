@@ -326,8 +326,7 @@ def listed_files(document: Mapping[str, object], name: str) -> set[str]:
     """
     files = document.get("files", [])
     if not is_strings(files):
-        msg = f"{name} files is not a list of strings"
-        raise UndecodableError(msg)
+        raise UndecodableError(f"{name} files is not a list of strings")
     directory = str(PurePosixPath(name).parent)
     return {posixpath.normpath(posixpath.join(directory, f)) for f in files}
 
@@ -427,8 +426,9 @@ def read_resolved(shown: Mapping[str, bytes]) -> dict[str, object]:
         try:
             resolved[name] = load_json(document)
         except UndecodableError as bad:
-            msg = f"{name}: tsc --showConfig printed no JSON: {bad}"
-            raise UndecodableError(msg) from bad
+            raise UndecodableError(
+                f"{name}: tsc --showConfig printed no JSON: {bad}"
+            ) from bad
     return resolved
 
 
