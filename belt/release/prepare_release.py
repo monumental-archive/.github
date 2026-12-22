@@ -25,14 +25,11 @@ refuses by name rather than being repaired (stele#102, #514). The plan's
 own file list is applied rather than a second reading of the tree, so
 the document and the tree cannot describe different releases.
 
-THE LOCKFILES an ecosystem's own derivation refreshes are declared to
-the plan (`--also`) rather than appended after it, so the commit's
-contents are one list with one author, the plan's. Cargo refreshes
-them: the lockfile's copy of the member versions, offline first. fuzz/
-is its own cargo workspace by cargo-fuzz convention, with a lockfile
-that path-depends on the crate being released; left alone it names the
-superseded version after every release, and lint:fuzz-build refuses a
-stale one (#374), so refreshing it here keeps the Release PR green.
+THE LOCKFILE an ecosystem's own derivation refreshes is declared to the
+plan (`--also`) rather than appended after it, so the commit's contents
+are one list with one author, the plan's. Cargo refreshes it: the
+lockfile's copy of the member versions, offline first. A repository has
+one Cargo.lock, its fuzz harness in it (#2930).
 
 THE RELEASE BRANCH is the caller's fact, not the plan's: the engine is
 told it and echoes it back only when there is something to release (a
@@ -68,12 +65,7 @@ from belt import decoded, findings, inputs, tracked
 from belt.release.notes import GROUPS, ORDER
 
 RELEASE_BRANCH = "release/next"
-# Each cargo lockfile the release refreshes, and where cargo finds its
-# workspace.
-LOCKFILES = {
-    "Cargo.lock": (),
-    "fuzz/Cargo.lock": ("--manifest-path", "fuzz/Cargo.toml"),
-}
+LOCKFILE = "Cargo.lock"
 
 
 def run(*argv: str, quiet: bool = False) -> int:
@@ -87,8 +79,8 @@ def run(*argv: str, quiet: bool = False) -> int:
     return subprocess.run(argv, stderr=subprocess.DEVNULL if quiet else None).returncode
 
 
-def derive(repo: str, plan: Path, locks: tuple[str, ...]) -> int:
-    """Derive the plan, carrying `locks`, and write the tree it describes.
+def derive(repo: str, plan: Path, also: str) -> int:
+    """Derive the plan and write its tree, `also` a file the plan carries or "".
 
     Returns:
         stele's exit status.
@@ -104,7 +96,7 @@ def derive(repo: str, plan: Path, locks: tuple[str, ...]) -> int:
         "--changelog",
         "CHANGELOG.md",
         "--also",
-        ",".join(locks),
+        also,
         "--groups",
         GROUPS,
         "--group-order",
@@ -125,21 +117,17 @@ def derive(repo: str, plan: Path, locks: tuple[str, ...]) -> int:
     )
 
 
-def refresh_lockfiles(locks: tuple[str, ...]) -> int:
-    """Refresh each of `locks`' cargo workspaces, offline first, by cargo.
+def refresh_lockfile() -> int:
+    """Refresh the lockfile's member versions by cargo, offline first.
 
     Returns:
         0, or the status of the cargo update that failed online.
 
     """
-    for lock in locks:
-        update = ("cargo", "update", "--workspace", *LOCKFILES[lock])
-        if run(*update, "--offline", quiet=True) == 0:
-            continue
-        status = run(*update)
-        if status != 0:
-            return status
-    return 0
+    update = ("cargo", "update", "--workspace")
+    if run(*update, "--offline", quiet=True) == 0:
+        return 0
+    return run(*update)
 
 
 def emit(outputs: Path, *lines: str) -> None:
@@ -149,7 +137,7 @@ def emit(outputs: Path, *lines: str) -> None:
 
 
 def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
-    """Derive the plan, write its tree, refresh the lockfiles, state it.
+    """Derive the plan, write its tree, refresh the lockfile, state it.
 
     Returns:
         The step's exit status.
@@ -158,8 +146,8 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         findings.RefusedError: the tree tracks a retired --next.sql stub.
 
     """
-    locks = tuple(lock for lock in LOCKFILES if tracked.has(lock))
-    status = derive(repo, plan_path, locks)
+    locked = tracked.has(LOCKFILE)
+    status = derive(repo, plan_path, LOCKFILE if locked else "")
     if status != 0:
         return status
     plan = decoded.as_object(
@@ -176,7 +164,7 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
     print(f"current: {current or '<no tag yet>'}")
     # Flushed: a refusal below goes to stderr with no command between.
     print(f"next:    {version}", flush=True)
-    status = refresh_lockfiles(locks)
+    status = refresh_lockfile() if locked else 0
     if status != 0:
         return status
     stubs = tracked.tracked("*--next.sql")

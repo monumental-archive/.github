@@ -216,7 +216,7 @@ class Tree:
                 edition = "2021"
                 """),
         )
-        self.cargo(self.root, "generate-lockfile", "--offline")
+        self.cargo("generate-lockfile", "--offline")
         self.commit("feat: initial")
         self.git("tag", "-a", "v1.2.3", "-m", "v1.2.3")
         self.write("src/lib.rs", "pub fn helper() {}\n")
@@ -228,11 +228,11 @@ class Tree:
             ["git", *args], cwd=self.root, env=self.env, check=True, capture_output=True
         )
 
-    def cargo(self, cwd: Path, *args: str) -> None:
+    def cargo(self, *args: str) -> None:
         """Run one cargo command in the fixture."""
         subprocess.run(
             ["cargo", *args],
-            cwd=cwd,
+            cwd=self.root,
             env=self.env,
             check=True,
             capture_output=True,
@@ -254,28 +254,6 @@ class Tree:
         self.git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
         self.write("docs/notes.md", "notes\n")
         self.commit("docs: write some notes")
-
-    def add_fuzz_workspace(self) -> None:
-        """Add the second cargo workspace `cargo-fuzz` convention creates."""
-        self.write("fuzz/fuzz_targets/t.rs", "fn main() {}\n")
-        self.write(
-            "fuzz/Cargo.toml",
-            textwrap.dedent("""\
-                [package]
-                name = "demo-fuzz"
-                version = "0.0.0"
-                edition = "2021"
-
-                [dependencies]
-                demo = { path = ".." }
-
-                [[bin]]
-                name = "t"
-                path = "fuzz_targets/t.rs"
-                """),
-        )
-        self.cargo(self.root / "fuzz", "generate-lockfile", "--offline")
-        self.commit("feat: add the fuzz workspace")
 
     def stub_cargo(self, online: int = 0, offline: int = 101) -> Path:
         """Put the stand-in cargo first on PATH for `prepare`.
@@ -449,18 +427,17 @@ def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
 
 
 # The decisions phase 1 step 1 still owns after stele took the rest.
-def test_the_lockfiles_are_declared_to_the_plan_and_refreshed(
+def test_the_lockfile_is_declared_to_the_plan_and_refreshed(
     make_tree: MakeTree,
 ) -> None:
-    """`--also` carries both cargo workspaces into the plan's file list.
+    """`--also` carries the cargo lockfile into the plan's file list.
 
     The commit's contents are one list with one author. A lockfile
     refreshed after the plan was made would be a second author, which
-    is the shape #374 found four releases of drift in. Both lockfiles
-    then name the released version: cargo refreshed each.
+    is the shape #374 found four releases of drift in. The lockfile then
+    names the released version: cargo refreshed it.
     """
     tree = make_tree()
-    tree.add_fuzz_workspace()
     status, _, err, _ = tree.prepare()
     commit = decoded.as_object(tree.plan()["commit"], "the plan's commit")
     additions = sorted(
@@ -468,16 +445,14 @@ def test_the_lockfiles_are_declared_to_the_plan_and_refreshed(
         for a in decoded.as_array(commit["additions"], "commit.additions")
     )
     assert status == 0, err
-    assert additions == ["CHANGELOG.md", "Cargo.lock", "Cargo.toml", "fuzz/Cargo.lock"]
+    assert additions == ["CHANGELOG.md", "Cargo.lock", "Cargo.toml"]
     released = 'name = "demo"\nversion = "1.3.0"\n'
     assert released in (tree.root / "Cargo.lock").read_text()
-    assert released in (tree.root / "fuzz" / "Cargo.lock").read_text()
 
 
 def test_an_offline_refresh_that_fails_is_retried_online(make_tree: MakeTree) -> None:
-    """Offline first, quietly; online when it fails, for each workspace."""
+    """Offline first, quietly; online when it fails."""
     tree = make_tree()
-    tree.add_fuzz_workspace()
     log = tree.stub_cargo()
     status, _, err, emitted = tree.prepare()
     assert status == 0, err
@@ -485,8 +460,6 @@ def test_an_offline_refresh_that_fails_is_retried_online(make_tree: MakeTree) ->
     assert log.read_text().splitlines() == [
         "update --workspace --offline",
         "update --workspace",
-        "update --workspace --manifest-path fuzz/Cargo.toml --offline",
-        "update --workspace --manifest-path fuzz/Cargo.toml",
     ]
     assert emitted["release"] == "true"
 
@@ -494,21 +467,16 @@ def test_an_offline_refresh_that_fails_is_retried_online(make_tree: MakeTree) ->
 def test_an_offline_refresh_that_works_is_not_repeated(make_tree: MakeTree) -> None:
     """A workspace cargo updates offline is not updated again online."""
     tree = make_tree()
-    tree.add_fuzz_workspace()
     log = tree.stub_cargo(online=ONLINE_FAILS, offline=0)
     status, _, err, emitted = tree.prepare()
     assert status == 0, err
-    assert log.read_text().splitlines() == [
-        "update --workspace --offline",
-        "update --workspace --manifest-path fuzz/Cargo.toml --offline",
-    ]
+    assert log.read_text().splitlines() == ["update --workspace --offline"]
     assert emitted["release"] == "true"
 
 
 def test_an_online_refresh_that_fails_fails_the_step(make_tree: MakeTree) -> None:
     """Cargo's status is the step's, and nothing is stated as released."""
     tree = make_tree()
-    tree.add_fuzz_workspace()
     log = tree.stub_cargo(online=ONLINE_FAILS)
     status, _, _, emitted = tree.prepare()
     assert status == ONLINE_FAILS

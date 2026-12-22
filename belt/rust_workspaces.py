@@ -2,7 +2,7 @@
 
 The belt decides a repository has Rust from its tracked `Cargo.toml`
 files, and took the crates to check from the root workspace alone, so a
-tracked crate that is its own workspace was never
+tracked crate that is its own workspace (a cargo-fuzz crate) was never
 formatted or linted. This is the one answer to "which workspaces are in
 this tree", and every task that runs cargo loops over it.
 
