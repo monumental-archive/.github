@@ -93,14 +93,12 @@ the opposite case, next.
 and until 2026-12-22 the ladder denied it whole, so a lint a Rust bump
 added was enforced in every Rust repository before anyone had read its
 page or probed its remedy. `belt/clippy_ladder.py` now names each one,
-as `mise/biome-org.json` names biome's (#2813): `NURSERY` holds the
-lints that are on, `NURSERY_OFF` those that are off with their reasons.
-The list is all 52 lints `clippy-driver -W help` prints for the group at
-Rust 1.100.1, none off. A lint a bump adds is off until a change reads
-its page, probes its remedy on a real tree and names it, with the
-verdict here. `belt/clippy_nursery.py` holds the list against the
-toolchain's own, both ways: a nursery lint the ladder does not name is
-red, and so is a named lint the group no longer has.
+as `mise/biome-org.json` names biome's (#2813). The list is all 52 lints
+`clippy-driver -W help` prints for the group at Rust 1.100.1. A nursery
+lint is on only when it is named: one a bump adds is off until a change
+reads its page, probes its remedy on a real tree and names it, with the
+verdict here. A named lint that clippy promotes out of nursery stays on
+through its new group.
 
 Two things measured with the list. The group is not the same 52 at every
 toolchain: from 1.97.1 to 1.99.1 `empty_enums` came in from pedantic and
