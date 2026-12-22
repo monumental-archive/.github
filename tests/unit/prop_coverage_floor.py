@@ -77,14 +77,13 @@ def floor(measured: Decimal) -> Decimal:
 def test_render_then_parse(
     gate: dict[str, Decimal], provenance: str, apart: dict[str, Decimal]
 ) -> None:
-    """Each leg's floor and measurement, the band and provenance come back."""
+    """Each leg's floor and measurement, and the provenance, come back."""
     measured = gate | apart
     floors = {leg: cf.fresh(m) for leg, m in measured.items()}
     record, problems = cf.parse(cf.render(floors, provenance))
     assert problems == []
     if record is None:
         pytest.fail("a rendered file did not read back")
-    assert record.band == cf.BAND
     assert record.derived == provenance
     named: tuple[str, ...] = tuple(gate)
     assert record.legs == named

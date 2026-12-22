@@ -379,11 +379,6 @@ DRIFT: list[str] = [
 
 
 # Each refusal's whole sentence, for the rows that share one.
-NO_BAND = (
-    "states no band. The floor is derived state (#652) and this file carries"
-    " no derivation record — write one from a real measurement with"
-    " `mise run coverage:adopt`"
-)
 NO_LEGS_LINE = (
     "records no `legs:` line: the line names every leg the gate measures,"
     " and each has a floor of its own (#2143). Write the file from a real"
@@ -414,19 +409,7 @@ NOT_DROPPED = (
 def test_refusals() -> None:
     """A malformed record is refused by name, never read past."""
     rows = [
-        ("an empty file", "", NO_BAND),
-        ("no band at all", record(PY, band=None), NO_BAND),
-        (
-            "a key that only opens with the marker",
-            record(PY, band=None, extra=("#Xband: 2",)),
-            NO_BAND,
-        ),
-        (
-            "band not a number",
-            record(PY, band="two"),
-            "band 'two' is not a number of points",
-        ),
-        ("negative band", record(PY, band="-2"), "band '-2' is not a number of points"),
+        ("an empty file", "", NO_LEGS_LINE),
         ("no legs line", "# band: 2\n" + PY, NO_LEGS_LINE),
         ("an empty legs line", record(PY, legs=""), NO_LEGS_LINE),
         (
@@ -512,9 +495,9 @@ def test_refusals() -> None:
             DRIFT[0],
         ),
         (
-            "floor disagrees under the file's own band",
-            record(planted("python", "85", "85.4"), band="3"),
-            DRIFT[0].replace("band 2", "band 3").replace("83.4", "82.4"),
+            "a floor that agrees only under a band the file states",
+            record(planted("python", "82.4", "85.4"), band="3"),
+            DRIFT[0].replace("floor 85 ", "floor 82.4 "),
         ),
         (
             "a dropped line with no reason",
@@ -544,12 +527,6 @@ def test_a_value_may_hold_a_colon() -> None:
     parsed = clean(text + "# dropped: go moved: out\n")
     assert floors({"python": held("88", None, "split: pgrx left")}) == parsed.floors
     assert parsed.dropped == {"go": "moved: out"}
-
-
-def test_a_band_of_zero_is_a_band() -> None:
-    """Zero points of room is a band; only a negative one is refused."""
-    parsed = clean(record(planted("python", "85.4", "85.4"), band="0"))
-    assert (Decimal(0), held("85.4", "85.4")) == (parsed.band, parsed.floors["python"])
 
 
 @pytest.mark.parametrize(
@@ -609,7 +586,6 @@ def test_every_leg_is_judged() -> None:
 def test_derived_record() -> None:
     """Each floor equal to its measurement minus the band."""
     parsed = clean(record(PY, planted("go", "80.0", "82.0")))
-    assert Decimal(2) == parsed.band
     assert parsed.derived == "v0.20.0"
     assert parsed.legs == ("python", "go")
     assert (
@@ -631,21 +607,15 @@ def test_trailing_zeros_are_the_same_number() -> None:
     assert Decimal("83.4") == parsed.floors["python"].floor
 
 
+def test_a_stated_band_line_is_not_read() -> None:
+    """The band is a constant of the law: a `# band:` line is a comment."""
+    assert clean(record(PY, band="2")) == clean(record(PY))
+
+
 def test_reset_is_a_record() -> None:
     """A conscious reset states a reason and no measurement."""
     parsed = clean(record(planted("python", "88", reset="pgrx members left")))
     assert floors({"python": held("88", None, "pgrx members left")}) == parsed.floors
-
-
-def test_the_file_states_its_own_band() -> None:
-    """A file recording a different band is read under that band.
-
-    Changing the org's band is not a flag day: the agreement law uses
-    the band the file was derived under, and the next release rewrites
-    it with the current one.
-    """
-    parsed = clean(record(planted("python", "82.4", "85.4"), band="3"))
-    assert Decimal(3) == parsed.band
 
 
 def test_floor_clamps_at_zero() -> None:
@@ -732,7 +702,6 @@ FLOORS: dict[str, cf.Held] = {
 def test_render_round_trips() -> None:
     """The written file parses back to every leg it was given."""
     parsed = clean(cf.render(FLOORS, "v1.52.0"))
-    assert parsed.band == cf.BAND
     assert parsed.derived == "v1.52.0"
     assert parsed.legs == ("python", "go")
     assert (
@@ -745,18 +714,18 @@ def test_render_round_trips() -> None:
     )
 
 
-def test_render_states_the_band_and_the_decisions() -> None:
-    """The band is stated, naming #652 and #2143, as decided."""
+def test_render_states_the_record_and_the_decisions() -> None:
+    """The record of each leg, under prose naming #652 and #2143."""
     text = cf.render(FLOORS, "v1.52.0")
     assert "#652" in text
     assert "#2143" in text
-    assert "\n# band: 2\n# derived: v1.52.0\n# legs: python go\n" in text
+    assert "\n#\n# derived: v1.52.0\n# legs: python go\n" in text
     assert "\n# python measured: 85.4\npython 83.4\n" in text
     assert "\n# go reset: workspace split\ngo 88\n" in text
 
 
 def test_render_writes_the_whole_record() -> None:
-    """The cap, no provenance when none is given, and a note apart."""
+    """The law's numbers in prose, no provenance when none is given, a note apart."""
     text = cf.render(
         {
             "python": cf.fresh(Decimal("85.44")),
@@ -764,9 +733,10 @@ def test_render_writes_the_whole_record() -> None:
         },
         None,
     )
-    assert "floor = min(90, measured - band)" in text
+    assert "floor = min(90, measured - 2)" in text
+    assert "band:" not in text
     assert text.endswith(
-        "\n# band: 2\n# legs: python\n"
+        "\n#\n# legs: python\n"
         "#\n# python measured: 85.4\npython 83.4\n"
         "#\n# rust-branches: measured off the gate and held by the Monday audit\n"
         "# (#1359), under the same band and the same law.\n"
@@ -1026,18 +996,22 @@ def test_a_reset_within_the_band_stays_a_reset(
     assert parsed.derived == "v0.20.0"
 
 
-def test_a_record_under_another_band_is_rewritten_under_the_orgs(
+def test_a_held_leg_is_carried_as_its_record_stands(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A leg held within the band is written agreeing with the file's band."""
-    with Tree(record(planted("python", "82.4", "85.4"), band="3")) as tree:
+    """A release that says a floor is held writes the floor it read."""
+    with Tree(record(planted("python", "83.44", "85.44"))) as tree:
         status = launcher.ended(
-            lambda: cf.derive(tree.path, clean(tree.written()), "python 83.0\n", "v1")
+            lambda: cf.derive(tree.path, clean(tree.written()), "python 84.0\n", "v1")
         )
-        err = capfd.readouterr().err
+        got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
-    assert (status, err) == (0, "")
-    assert (cf.BAND, held("83.4", "85.4")) == (parsed.band, parsed.floors["python"])
+    assert got == (
+        0,
+        "coverage-floor: python 83.44 held (measured 84.0, within the 2-point band)\n",
+        "",
+    )
+    assert floors({"python": held("83.44", "85.44")}) == parsed.floors
 
 
 # The cap (#1786): no floor is derived above 90, for any leg.
