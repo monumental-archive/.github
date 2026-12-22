@@ -1,11 +1,10 @@
 """lint:deny and audit:deny run once per workspace (#2009).
 
-Both checked the root lockfile only, so a second lockfile in the tree
-(a cargo-fuzz crate's `fuzz/Cargo.lock`, in edtf, iiif-server and
-release-lab) met no licence, ban, source or advisory policy. Each now
-takes the tree's roots from belt/rust_workspaces.py (#2004) and runs
-once per root, against the `deny.toml` beside that root's manifest,
-past a red root.
+Both checked the root lockfile only, so a second lockfile in the tree (a
+cargo-fuzz crate's `fuzz/Cargo.lock`, before #2930) met no licence, ban,
+source or advisory policy. Each now takes the tree's roots from
+belt/rust_workspaces.py (#2004) and runs once per root, against the
+`deny.toml` beside that root's manifest, past a red root.
 
 Each row runs the command the task starts (belt/deny_lint.py or
 belt/deny_audit.py) in this process, ended as the launcher ends it,

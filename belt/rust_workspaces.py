@@ -2,7 +2,7 @@
 
 The belt decides a repository has Rust from its tracked `Cargo.toml`
 files, and took the crates to check from the root workspace alone, so a
-tracked crate that is its own workspace (a cargo-fuzz crate) was never
+tracked crate that is its own workspace was never
 formatted or linted. This is the one answer to "which workspaces are in
 this tree", and every task that runs cargo loops over it.
 
@@ -14,12 +14,10 @@ this tree", and every task that runs cargo loops over it.
   and lint:workspace-inherit). Both sides
   are resolved physically, so `/tmp` and `/private/tmp` agree. The
   root `Cargo.toml` comes first when there is one, the rest sorted.
-- `built_as(root)`: the environment one root's cargo calls run in, held
-  for the calls inside it (#2093). A cargo-fuzz workspace (its root
-  manifest carries `[package.metadata] cargo-fuzz = true`, the marker
-  `cargo fuzz init` writes and cargo-fuzz requires) is built as
-  cargo-fuzz builds it, with `--cfg fuzzing`; every other root is
-  unchanged.
+- `rustflags(environ, harness=...)`: what one crate's cargo call adds to
+  its environment (#2093). A cargo-fuzz harness (gate_surface.py's
+  `Crate.harness`) is built as cargo-fuzz builds it, with `--cfg
+  fuzzing`; every other crate is unchanged.
 
 Two refusals, both red, one for every manifest that has it, raised
 together as one `ExceptionGroup` once every manifest is asked (#2706):
@@ -37,16 +35,14 @@ finding in git's own words (#2453).
 stdlib only.
 """
 
-import contextlib
-import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, selections, tracked
+from belt import findings, selections, tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Mapping
 
 # The tracked manifests a workspace can be rooted at: every Cargo.toml
 # outside a vendored tree, which is upstream's code (config.toml's
@@ -178,64 +174,24 @@ def resolved() -> list[str]:
     return ordered(roots)
 
 
-def fuzzing(root: str) -> bool:
-    """Say whether a workspace is a cargo-fuzz crate, by its own marker.
-
-    `root` is one of `resolved()`'s answers, so a manifest the tree tracks
-    (#1986). The marker is the tool's own statement, never the
-    directory's name: cargo-fuzz takes `--fuzz-dir`.
-
-    Returns:
-        True when the root manifest's `[package.metadata]` sets
-        `cargo-fuzz = true`.
-
-    """
-    manifest = decoded.load_toml(Path(root).read_bytes())
-    package = manifest.get("package")
-    metadata = package.get("metadata") if decoded.is_object(package) else None
-    return decoded.is_object(metadata) and metadata.get("cargo-fuzz") is True
-
-
-def rustflags(root: str, environ: Mapping[str, str]) -> dict[str, str]:
-    """Name the flags one root's cargo calls add, as cargo-fuzz adds them.
+def rustflags(environ: Mapping[str, str], *, harness: bool) -> dict[str, str]:
+    """Name the flags one crate's cargo call adds, as cargo-fuzz adds them.
 
     cargo-fuzz builds its crate with `--cfg fuzzing` appended to the
     flags the call already has, so a target that calls fuzzing-only
     code is linted as the build that runs it (#2093). Appended to
     whichever of the two variables cargo will read: the encoded one
-    when it is set at all, else RUSTFLAGS.
+    when it is set at all, else RUSTFLAGS. The flags are one call's,
+    never the workspace's: every other member is built without them
+    (#2930).
 
     Returns:
-        The variable to set and its value; nothing for a root that is
-        not a cargo-fuzz crate.
+        The variable to set and its value; nothing for a crate that is
+        not a cargo-fuzz harness.
 
     """
-    if not fuzzing(root):
+    if not harness:
         return {}
     name, separator = (ENCODED, SEPARATOR) if ENCODED in environ else (PLAIN, " ")
     had = environ.get(name)
     return {name: separator.join([*([had] if had else []), *FUZZ_CFG])}
-
-
-@contextlib.contextmanager
-def built_as(root: str) -> Generator[None]:
-    """Hold one root's flags in this process's environment, then put it back.
-
-    Every cargo call inside starts from `os.environ`, so the flags reach
-    each of the root's calls and no other root's.
-
-    Yields:
-        Nothing; the variable is restored, or removed, on the way out.
-
-    """
-    added = rustflags(root, os.environ)
-    saved = {key: os.environ.get(key) for key in added}
-    os.environ.update(added)
-    try:
-        yield
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                del os.environ[key]
-            else:
-                os.environ[key] = value

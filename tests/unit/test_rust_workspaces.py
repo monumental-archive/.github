@@ -4,16 +4,15 @@
 `vendor/` to its workspace root with `cargo locate-project`, and
 `resolved()` hands the list to each helper that loops over it. Each row
 plants a tree with two roots, `Cargo.toml` and `fuzz/Cargo.toml` (its
-own workspace, as cargo-fuzz crates are in edtf, iiif-server and
-release-lab), a member of the first, and a vendored crate. cargo is a
-stub that records every manifest it is asked about and answers by path
-through a symlink to the tree, so a root is compared physically. A
-refusing row asserts its message, not only its status (#650): every
-manifest that cannot be placed is one `findings.RefusedError`, raised
-together as one `ExceptionGroup` once every manifest is asked (#2706).
+own workspace, as every cargo-fuzz crate was before #2930), a member of
+the first, and a vendored crate. cargo is a stub that records every
+manifest it is asked about and answers by path through a symlink to the
+tree, so a root is compared physically. A refusing row asserts its
+message, not only its status (#650): every manifest that cannot be
+placed is one `findings.RefusedError`, raised together as one
+`ExceptionGroup` once every manifest is asked (#2706).
 """
 
-import os
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -22,7 +21,6 @@ import pytest
 from belt import findings, rust_workspaces, tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
@@ -243,54 +241,8 @@ def test_resolved_is_the_roots_or_raises_having_said_nothing(
     assert capfd.readouterr() == ("", "")
 
 
-BUILT_AS_HOLDS_THE_FLAGS_AND_PUTS_THEM_BACK_ROWS: list[tuple[dict[str, str], str]] = [
-    ({}, "--cfg fuzzing"),
-    ({"RUSTFLAGS": "-Cx"}, "-Cx --cfg fuzzing"),
-]
-
-
-@pytest.fixture
-def manifest(tmp_path: Path) -> Callable[[str], str]:
-    """Give each row a writer of a root manifest in its own directory.
-
-    Returns:
-        The writer: it writes the text and answers the manifest's path.
-
-    """
-
-    def write(text: str) -> str:
-        path = tmp_path / "Cargo.toml"
-        path.write_text(text)
-        return str(path)
-
-    return write
-
-
-@pytest.mark.parametrize(
-    ("text", "want"),
-    [
-        ("[package]\nmetadata = { cargo-fuzz = true }\n", True),
-        ('[package]\nmetadata = { cargo-fuzz = "true" }\n', False),
-        ("[package]\nmetadata = { cargo-fuzz = false }\n", False),
-        ("[package]\nmetadata = { other = true }\n", False),
-        ("[package]\nmetadata = 1\n", False),
-        ('[package]\nname = "fuzz"\n', False),
-        ("package = 1\n", False),
-        ("[workspace]\nmetadata = { cargo-fuzz = true }\n", False),
-    ],
-)
-def test_only_a_true_cargo_fuzz_in_package_metadata_is_the_marker(
-    *, manifest: Callable[[str], str], text: str, want: bool
-) -> None:
-    """Every other shape of the manifest is not a cargo-fuzz crate."""
-    assert want == rust_workspaces.fuzzing(manifest(text))
-
-
-def test_the_cfg_is_appended_to_the_variable_cargo_reads(
-    manifest: Callable[[str], str],
-) -> None:
+def test_a_harness_s_cfg_is_appended_to_the_variable_cargo_reads() -> None:
     """RUSTFLAGS, or the encoded variable whenever it is set at all."""
-    marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
     encoded = "CARGO_ENCODED_RUSTFLAGS"
     for environ, want in (
         ({}, {"RUSTFLAGS": "--cfg fuzzing"}),
@@ -302,42 +254,9 @@ def test_the_cfg_is_appended_to_the_variable_cargo_reads(
             {encoded: "-D\x1fwarnings\x1f--cfg\x1ffuzzing"},
         ),
     ):
-        assert want == rust_workspaces.rustflags(marked, environ)
+        assert want == rust_workspaces.rustflags(environ, harness=True)
 
 
-def test_an_unmarked_root_adds_nothing(manifest: Callable[[str], str]) -> None:
-    """No marker: no variable is named, whatever is already set."""
-    plain = manifest("[workspace]\n")
-    assert rust_workspaces.rustflags(plain, {"RUSTFLAGS": "-Cx"}) == {}
-
-
-@pytest.mark.parametrize(
-    ("before", "inside"), BUILT_AS_HOLDS_THE_FLAGS_AND_PUTS_THEM_BACK_ROWS
-)
-def test_built_as_holds_the_flags_and_puts_them_back(
-    manifest: Callable[[str], str],
-    before: dict[str, str],
-    inside: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Set inside, restored after: a value kept, an absent one removed."""
-    marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    for name, value in before.items():
-        monkeypatch.setenv(name, value)
-    with rust_workspaces.built_as(marked):
-        assert inside == os.environ["RUSTFLAGS"]
-    assert before.get("RUSTFLAGS") == os.environ.get("RUSTFLAGS")
-
-
-def test_built_as_restores_after_a_raise(
-    manifest: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An exception inside still puts the environment back."""
-    marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    with pytest.raises(KeyError), rust_workspaces.built_as(marked):
-        _ = os.environ["PLANTED_ABSENT"]
-    assert "RUSTFLAGS" not in os.environ
+def test_a_crate_that_is_no_harness_adds_nothing() -> None:
+    """No variable is named, whatever is already set."""
+    assert rust_workspaces.rustflags({"RUSTFLAGS": "-Cx"}, harness=False) == {}

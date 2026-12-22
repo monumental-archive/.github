@@ -11,9 +11,9 @@ helper's language").
 
 Both run their cargo legs once per workspace the tree tracks (#2004),
 the roots named by belt/rust_workspaces.py, so a crate outside the root
-workspace (a cargo-fuzz crate is its own) is formatted, linted and
-fixed like any other, and a cargo-fuzz crate is built the way
-cargo-fuzz builds it, with `--cfg fuzzing` (#2093).
+workspace is formatted, linted and fixed like any other. A cargo-fuzz
+harness is built the way cargo-fuzz builds it, with `--cfg fuzzing`, in
+a pass of its own; every other crate is built without it (#2093, #2930).
 
 The task's reasoning for each step rides beside the step below. The
 steps every Rust task's helper shares (the compile surface, the pgrx
@@ -61,7 +61,7 @@ from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from belt.gate_surface import Crate
 
@@ -81,8 +81,8 @@ CONF = (
 )
 
 
-def clippy_pass(argv: Sequence[str]) -> tuple[int, list[str]]:
-    """Run one clippy pass, its output on stdout as it comes and kept.
+def clippy_pass(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, list[str]]:
+    """Run one clippy pass in `env`, its output on stdout as it comes and kept.
 
     Returns:
         clippy's status and every line it printed, either stream.
@@ -90,7 +90,7 @@ def clippy_pass(argv: Sequence[str]) -> tuple[int, list[str]]:
     """
     kept: list[str] = []
     with subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     ) as proc:
         if proc.stdout is not None:
             for raw in proc.stdout:
@@ -328,6 +328,16 @@ class Population:
     output: list[str] = field(default_factory=list)
 
 
+def built_as(crate: Crate) -> dict[str, str]:
+    """Take the environment one crate's clippy pass runs in.
+
+    Returns:
+        This process's, with cargo-fuzz's flags for a harness (#2093).
+
+    """
+    return os.environ | rust_workspaces.rustflags(os.environ, harness=crate.harness)
+
+
 def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population:
     """Lint every member as its own package, past a red one (#726).
 
@@ -368,21 +378,24 @@ def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population
             seen.extensions.append(name)
             continue
         seen.linted.append(name)
-        status, said = clippy_pass([
-            "cargo",
-            "clippy",
-            "-p",
-            crate.spec,
-            "--no-deps",
-            "--all-targets",
-            *words,
-            "--locked",
-            "--keep-going",
-            "--manifest-path",
-            root,
-            "--",
-            *flags,
-        ])
+        status, said = clippy_pass(
+            [
+                "cargo",
+                "clippy",
+                "-p",
+                crate.spec,
+                "--no-deps",
+                "--all-targets",
+                *words,
+                "--locked",
+                "--keep-going",
+                "--manifest-path",
+                root,
+                "--",
+                *flags,
+            ],
+            built_as(crate),
+        )
         seen.output += said
         if status != 0:
             seen.red.append(name)
@@ -486,17 +499,14 @@ def clippy_leg(installed: list[str]) -> int:
     flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
     # EVERY WORKSPACE IN THE TREE, not the root's alone (#2004). A
-    # tracked crate outside the root workspace — a cargo-fuzz crate is
-    # its own root — was never formatted or linted, and the population
-    # read as the whole tree. Each root is run even when an earlier one
-    # is red, and the task exits with the last red status.
+    # tracked crate outside the root workspace was never formatted or
+    # linted, and the population read as the whole tree. Each root is
+    # run even when an earlier one is red, and the task exits with the
+    # last red status.
     status = 0
     red: list[str] = []
     for root in trees:
-        # A cargo-fuzz crate is built with `--cfg fuzzing`, as
-        # cargo-fuzz builds it (#2093).
-        with rust_workspaces.built_as(root):
-            rooted, reds = lint_root(root, flags, installed)
+        rooted, reds = lint_root(root, flags, installed)
         red += [f"{name} ({root})" for name in reds]
         status = rooted or status
     if red:
@@ -614,6 +624,32 @@ def fix_extensions(
     return 0
 
 
+def fix_harness(root: str, crate: Crate, flags: list[str]) -> int:
+    """Fix one cargo-fuzz harness, built as cargo-fuzz builds it.
+
+    Returns:
+        cargo's status.
+
+    """
+    argv = [
+        "cargo",
+        "clippy",
+        "--fix",
+        "--allow-dirty",
+        "-p",
+        crate.name,
+        "--no-deps",
+        "--all-targets",
+        *features(),
+        "--locked",
+        "--manifest-path",
+        root,
+        "--",
+        *flags,
+    ]
+    return run(argv, built_as(crate))
+
+
 def fix() -> int:
     """Run fix:rust once cargo and its components are there.
 
@@ -651,8 +687,7 @@ def fix_leg() -> int:
     # fixed even when an earlier one failed.
     status = 0
     for root in trees:
-        with rust_workspaces.built_as(root):
-            status = fix_root(root, flags) or status
+        status = fix_root(root, flags) or status
     if status != 0:
         return status
     print("fix:rust: applied what is machine-applicable — the rest is judgement")
@@ -734,7 +769,9 @@ def fix_workspace(
 
     The extensions are held out of the workspace pass and fixed in
     their own: their pgNN features contradict each other, so
-    --all-features cannot compile one.
+    --all-features cannot compile one. So is a cargo-fuzz harness,
+    because the flags it is built with reach every crate of the pass
+    they are given to (#2930).
 
     Returns:
         The task's status.
@@ -742,7 +779,9 @@ def fix_workspace(
     """
     majors, flags = build
     fixing = [crate.name for crate in crates if crate.kind != "pgrx"]
-    excludes = [arg for crate, _ in pairs for arg in ("--exclude", crate.name)]
+    harnesses = [crate for crate in crates if crate.harness]
+    apart = [*(crate for crate, _ in pairs), *harnesses]
+    excludes = [arg for crate in apart for arg in ("--exclude", crate.name)]
     status = run([
         "cargo",
         "clippy",
@@ -757,6 +796,8 @@ def fix_workspace(
         "--",
         *flags,
     ])
+    for crate in harnesses:
+        status = status or fix_harness(root, crate, flags)
     if status != 0:
         return status
     print(f"fix:rust: {root}:{joined(fixing) or ' none'} rewritten where clippy could")

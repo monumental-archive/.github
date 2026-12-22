@@ -409,8 +409,7 @@ STUB_CARGO = (
     LOCATE
     + """\
 printf 'cargo %s\\n' "$*" >> "${STUB_LOG}"
-flags="${manifest} ${RUSTFLAGS-unset}"
-[[ $1 != clippy ]] || printf '%s\\n' "${flags}" >> "${STUB_LOG}.flags"
+[[ $1 != clippy ]] || printf '%s\\n' "${RUSTFLAGS-unset}" >> "${STUB_LOG}.flags"
 [[ $1 != clippy ]] || printf '%s\\n' "${CLIPPY_CONF_DIR-unset}" >> "${STUB_LOG}.conf"
 if [[ $1 == clippy ]]; then
   says=${STUB_SAYS:-${3%@*}}
@@ -523,8 +522,7 @@ FIX_CARGO = (
     + """\
 marks="${STUB_PREPARED:-} ${STUB_MAJOR:-}"
 printf 'cargo %s [%s]\\n' "$*" "${marks}" >> "${STUB_LOG}"
-flags="${manifest} ${RUSTFLAGS-unset}"
-[[ $1 != clippy ]] || printf '%s\\n' "${flags}" >> "${STUB_LOG}.flags"
+[[ $1 != clippy ]] || printf '%s\\n' "${RUSTFLAGS-unset}" >> "${STUB_LOG}.flags"
 [[ $1 != clippy ]] || printf '%s\\n' "${CLIPPY_CONF_DIR-unset}" >> "${STUB_LOG}.conf"
 if [[ $1 == metadata ]]; then
   if [[ ${manifest} == fuzz/* ]]; then
@@ -535,6 +533,7 @@ if [[ $1 == metadata ]]; then
 fi
 [[ $1 != clippy || $4 != --workspace ]] || exit "${STUB_FIX_STATUS:-0}"
 [[ $1 != clippy || $5 != ext ]] || exit "${STUB_EXT_STATUS:-0}"
+[[ $1 != clippy || $5 != parse ]] || exit "${STUB_HARNESS_STATUS:-0}"
 [[ $1 != fmt ]] || exit "${STUB_FMT_STATUS:-0}"
 exit 0
 """
@@ -585,18 +584,13 @@ EVERY_CRATE: list[str] = ["a@0.1.0", "b@0.1.0", "parse@0.1.0"]
 TWO_ROOTS = {"fuzz/Cargo.toml": "[workspace]\n", "fuzz/fuzz_targets/parse.rs": "\n"}
 # The tree's roots with TWO_ROOTS planted: each formatted and linted.
 ROOTS = ("Cargo.toml", "fuzz/Cargo.toml")
-# The same root carrying the marker `cargo fuzz init` writes, which
-# cargo-fuzz requires: built with `--cfg fuzzing`, as cargo-fuzz builds
-# it (#2093).
-MARKED = {
-    "fuzz/Cargo.toml": (
-        '[package]\nname = "parse"\n\n'
-        "[package.metadata]\ncargo-fuzz = true\n\n[workspace]\n"
-    )
-}
-# What each root's clippy calls saw in RUSTFLAGS: the root's first.
-UNMARKED = ["Cargo.toml unset", "Cargo.toml unset", "fuzz/Cargo.toml unset"]
-FUZZING = ["Cargo.toml unset", "Cargo.toml unset", "fuzz/Cargo.toml --cfg fuzzing"]
+# The root workspace with a fuzz crate among its members, which carries
+# the marker `cargo fuzz init` writes, and cargo-fuzz requires, or does
+# not (#2930).
+HARNESS = workspace(
+    member("a"), member("parse") | {"metadata": {"cargo-fuzz": True}}, member("b")
+)
+UNMARKED = workspace(member("a"), member("parse"), member("b"))
 OUTSIDE = (
     "fuzz/Cargo.toml belongs to a workspace outside this tree: /elsewhere/Cargo.toml"
 )
@@ -692,6 +686,24 @@ class Planted:
         if not self.log.exists():
             return []
         return self.log.read_text().splitlines()
+
+    def asked(self, verb: str) -> list[str]:
+        """Read the stub log's calls of one cargo subcommand.
+
+        Returns:
+            Those lines, in order.
+
+        """
+        return [line for line in self.logged() if line.startswith(f"cargo {verb} ")]
+
+    def flags(self) -> list[str]:
+        """Read what RUSTFLAGS each clippy call saw.
+
+        Returns:
+            One per call, in order, `unset` for none.
+
+        """
+        return self.log.with_name(f"{self.log.name}.flags").read_text().splitlines()
 
     def finding(self, *lines: str) -> str:
         """Say a finding as the task writes it to stderr.
@@ -1638,25 +1650,6 @@ class EveryWorkspace(Planted):
         super().__init__(tmp_path, monkeypatch, env=env)
         self.plant(TWO_ROOTS)
 
-    def asked(self, verb: str) -> list[str]:
-        """Read the stub log's calls of one cargo subcommand.
-
-        Returns:
-            Those lines, in order.
-
-        """
-        return [line for line in self.logged() if line.startswith(f"cargo {verb} ")]
-
-    def flags(self) -> list[str]:
-        """Read what RUSTFLAGS each clippy call saw, by its manifest.
-
-        Returns:
-            `<manifest> <RUSTFLAGS>` per call, `unset` for none.
-
-        """
-        log = self.log.with_name(f"{self.log.name}.flags")
-        return log.read_text().splitlines()
-
 
 @pytest.fixture
 def every_workspace(
@@ -1781,70 +1774,104 @@ def test_git_failing_to_name_the_tree_is_red(
     assert every_workspace.asked("clippy") == NOT_ASKED
 
 
-def test_a_marked_fuzz_root_is_linted_with_cfg_fuzzing(
-    every_workspace: EveryWorkspace,
+def test_a_harness_is_linted_with_cfg_fuzzing(
+    planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The cargo-fuzz marker: its clippy has the cfg, the root's has not."""
-    every_workspace.plant(MARKED)
-    every_workspace.enter(monkeypatch)
+    """The marked member's pass has the cfg; the passes beside it have not."""
+    planted_state.metadata.write_text(HARNESS)
+    planted_state.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
-    err = capfd.readouterr().err
+    out, err = capfd.readouterr()
     assert status == 0, err
-    assert every_workspace.flags() == FUZZING
+    clippy = [line.split()[3] for line in planted_state.asked("clippy")]
+    assert clippy == ["a@0.1.0", "parse@0.1.0", "b@0.1.0"]
+    assert planted_state.flags() == ["unset", "--cfg fuzzing", "unset"]
+    assert "lint:rust: Cargo.toml: 3 crate(s) linted: a parse b\n" in out
     assert "RUSTFLAGS" not in os.environ
 
 
-def test_a_fuzz_directory_without_the_marker_gets_no_cfg(
-    every_workspace: EveryWorkspace,
+@pytest.mark.parametrize("document", [UNMARKED, PLAIN])
+def test_a_workspace_with_no_harness_is_linted_without_the_cfg(
+    planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    document: str,
 ) -> None:
-    """fuzz/Cargo.toml with no marker: no call is given the cfg."""
-    every_workspace.enter(monkeypatch)
+    """A fuzz crate with no marker, or none at all: no pass has the cfg."""
+    planted_state.metadata.write_text(document)
+    planted_state.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
-    err = capfd.readouterr().err
-    assert status == 0, err
-    assert every_workspace.flags() == UNMARKED
+    assert status == 0, capfd.readouterr().err
+    assert set(planted_state.flags()) == {"unset"}
 
 
-def test_a_marked_root_keeps_the_rustflags_it_had(
-    every_workspace: EveryWorkspace,
+def test_a_harness_keeps_the_rustflags_it_had(
+    planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """RUSTFLAGS=-Dwarnings set: the marked root's has the cfg appended."""
-    every_workspace.plant(MARKED)
-    every_workspace.enter(monkeypatch, RUSTFLAGS="-Dwarnings")
+    """RUSTFLAGS=-Dwarnings set: the harness's has the cfg appended."""
+    planted_state.metadata.write_text(HARNESS)
+    planted_state.enter(monkeypatch, RUSTFLAGS="-Dwarnings")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
-    err = capfd.readouterr().err
-    assert status == 0, err
-    want = [
-        "Cargo.toml -Dwarnings",
-        "Cargo.toml -Dwarnings",
-        "fuzz/Cargo.toml -Dwarnings --cfg fuzzing",
-    ]
-    assert want == every_workspace.flags()
+    assert status == 0, capfd.readouterr().err
+    want = ["-Dwarnings", "-Dwarnings --cfg fuzzing", "-Dwarnings"]
+    assert want == planted_state.flags()
 
 
-def test_fix_rust_fixes_a_marked_root_with_cfg_fuzzing(
-    every_workspace: EveryWorkspace,
+def test_fix_rust_fixes_a_harness_in_its_own_pass(
+    fix_branches: FixBranches,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """fix:rust: the marked root's clippy --fix has the cfg, the root's not."""
-    (every_workspace.bins / "cargo").write_text(FIX_CARGO)
-    every_workspace.plant(MARKED)
-    every_workspace.enter(monkeypatch)
+    """The workspace's pass leaves the harness out; its own has the cfg."""
+    fix_branches.metadata.write_text(HARNESS)
+    fix_branches.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["fix"]))
-    err = capfd.readouterr().err
+    out, err = capfd.readouterr()
     assert status == 0, err
-    seen = every_workspace.flags()
-    assert [line for line in seen if line.startswith("fuzz/")] == [
-        "fuzz/Cargo.toml --cfg fuzzing"
+    fixed = [line.partition(" --locked")[0] for line in fix_branches.asked("clippy")]
+    assert fixed == [
+        "cargo clippy --fix --allow-dirty --workspace --exclude parse --all-features",
+        (
+            "cargo clippy --fix --allow-dirty -p parse --no-deps --all-targets"
+            " --all-features"
+        ),
     ]
-    assert "Cargo.toml unset" in every_workspace.flags()
+    assert fix_branches.flags() == ["unset", "--cfg fuzzing"]
+    assert "fix:rust: Cargo.toml: a parse b rewritten where clippy could\n" in out
+
+
+@pytest.mark.parametrize("document", [UNMARKED, PLAIN])
+def test_fix_rust_with_no_harness_is_one_pass(
+    fix_branches: FixBranches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    document: str,
+) -> None:
+    """No marked member: the one workspace pass, nothing left out, no cfg."""
+    fix_branches.metadata.write_text(document)
+    fix_branches.enter(monkeypatch)
+    status = launcher.ended(lambda: rust_lint.main(["fix"]))
+    assert status == 0, capfd.readouterr().err
+    (fixed,) = fix_branches.asked("clippy")
+    assert "--exclude" not in fixed
+    assert fix_branches.flags() == ["unset"]
+
+
+def test_a_failing_harness_fix_keeps_its_status(
+    fix_branches: FixBranches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The harness's own pass fails: cargo's status, and nothing said fixed."""
+    fix_branches.metadata.write_text(HARNESS)
+    fix_branches.enter(monkeypatch, STUB_HARNESS_STATUS=str(EXTENSION_FAILED))
+    status = launcher.ended(lambda: rust_lint.main(["fix"]))
+    assert status == EXTENSION_FAILED
+    assert "rewritten where clippy could" not in capfd.readouterr().out
 
 
 def test_fix_rust_formats_and_fixes_each_root(

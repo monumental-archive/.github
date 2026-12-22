@@ -14,7 +14,8 @@ finding it carries.
 
 `PLANT_FAIL` names the one step that fails: `cargo-<subcommand>`,
 `mise-<what>`, `plan`, `pgrx-postgres` or `prepare`; `PLANT_GRAPH` is
-what cargo's graph read prints in place of its planted object.
+what cargo's graph read prints in place of its planted object, and
+`PLANT_PINS` what `mise ls` prints in place of an empty list.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -77,7 +78,7 @@ exit 0
 MISE_STUB = r"""#!/usr/bin/env bash
 printf 'mise %s\n' "$*" >> "${PLANT_LOG}"
 [[ ${PLANT_FAIL:-} != "mise-$2" ]] || exit 3
-echo '[]'
+printf '%s\n' "${PLANT_PINS:-[]}"
 """
 # The belt code lint:msrv calls in process stands in: each logs what it
 # was handed and refuses when PLANT_FAIL names it; the compile failure's
@@ -138,12 +139,10 @@ ROOT = "--manifest-path Cargo.toml"
 FETCH = f"cargo fetch --locked {ROOT}"
 METADATA = f"cargo metadata --format-version 1 --locked {ROOT} --all-features"
 PINS = "mise ls rust --json"
-# A root crate, and a crate under fuzz/ carrying the marker
-# `cargo fuzz init` writes: compiled with `--cfg fuzzing`, as cargo-fuzz
-# builds it (#2093).
 WORKSPACE = "[workspace]\n"
-MARKED = '[package]\nname = "parse"\n\n[package.metadata]\ncargo-fuzz = true\n'
-TWO_ROOTS = ("Cargo.toml", "fuzz/Cargo.toml")
+# The real derivation and plan, for the rows that replace neither.
+SURFACE = gate_surface.surface
+CHECKS = msrv_plan.checks
 # Nothing printed, or nothing called, typed for the comparison.
 NONE: list[str] = []
 
@@ -173,10 +172,10 @@ class Planted:
         self.belt = MISE
         self.log = self.tmp / "log"
         self.log.touch()
-        # The tree each root's manifest is read from: the root's, and an
-        # unmarked one under fuzz/ unless a row plants the marker.
         self.tree = self.tmp / "repo"
-        self.manifests(WORKSPACE)
+        (self.tree / "fuzz").mkdir(parents=True)
+        for manifest in ("Cargo.toml", "fuzz/Cargo.toml"):
+            (self.tree / manifest).write_text(WORKSPACE)
         self.crates: list[gate_surface.Crate] = []
         self.plan = msrv_plan.Plan(())
         self.plant(PLAIN, planned_as(CHECK))
@@ -187,12 +186,6 @@ class Planted:
             "MISE_TASK_NAME": TASK,
             "PLANT_LOG": str(self.log),
         }
-
-    def manifests(self, fuzz: str) -> None:
-        """Write the tree's root manifest and fuzz/Cargo.toml."""
-        (self.tree / "fuzz").mkdir(parents=True, exist_ok=True)
-        (self.tree / "Cargo.toml").write_text(WORKSPACE)
-        (self.tree / "fuzz" / "Cargo.toml").write_text(fuzz)
 
     def plant(self, surface: list[gate_surface.Crate], plan: msrv_plan.Plan) -> None:
         """Hold the surface gate_surface.py answers and msrv_plan.py's plan."""
@@ -691,92 +684,114 @@ def test_a_tree_whose_roots_cannot_be_named_is_red(
     assert planted.logged() == [PINS]
 
 
-class Fuzzing(Planted):
-    """A cargo-fuzz root is compiled as cargo-fuzz builds it (#2093)."""
+def crate(name: str, promise: str, **more: object) -> dict[str, object]:
+    """Write one member as cargo metadata reports it.
 
-    def compiles(self) -> list[str]:
-        """Read the log's `cargo check` lines.
+    Returns:
+        The package.
+
+    """
+    return {
+        "id": f"{name} 0.1.0",
+        "name": name,
+        "version": "0.1.0",
+        "rust_version": promise,
+        **more,
+    }
+
+
+class Harness(Planted):
+    """A workspace planned by the real msrv_plan.py, one member maybe a harness."""
+
+    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+        """Pin the one toolchain every member's derived minimum names."""
+        super().__init__(tmp_path, env=env)
+        floor = msrv_plan.read_floor((MISE / "rust-floor.toml").read_bytes())
+        self.toolchain = ".".join(str(part) for part in floor.version)
+        self.env["PLANT_PINS"] = json.dumps([
+            {"version": self.toolchain, "active": True, "installed": True}
+        ])
+
+    def compiles(
+        self, monkeypatch: pytest.MonkeyPatch, **members: object
+    ) -> tuple[int, list[str]]:
+        """Run the task over members, each named with its `[package.metadata]`.
 
         Returns:
-            One per compile, the root's first.
+            Its status, and the log's `cargo check` lines past the flags
+            every compile has.
 
         """
-        return [line for line in self.logged() if line.startswith("cargo check")]
+        packages = [
+            crate(name, self.toolchain, metadata=table)
+            for name, table in members.items()
+        ]
+        self.env["PLANT_GRAPH"] = json.dumps({
+            "workspace_root": "/ws",
+            "workspace_members": [package["id"] for package in packages],
+            "packages": packages,
+            "resolve": {"nodes": [{"id": p["id"], "deps": []} for p in packages]},
+        })
+        self.enter(monkeypatch)
+        monkeypatch.setattr(gate_surface, "surface", SURFACE)
+        monkeypatch.setattr(msrv_plan, "checks", CHECKS)
+        status = launcher.ended(lambda: msrv_lint.main([]))
+        head = f"cargo check --locked {ROOT} --all-features "
+        checks = [line for line in self.logged() if line.startswith("cargo check")]
+        assert all(line.startswith(head) for line in checks), checks
+        return status, [line.removeprefix(head) for line in checks]
 
 
 @pytest.fixture
-def fuzzing(
-    tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-) -> Fuzzing:
-    """Give each row its own Fuzzing, dropping what planting printed.
+def harness(tmp_path: Path, env: support.Env) -> Harness:
+    """Give each row its own Harness.
 
     Returns:
         The planted world.
 
     """
-    world = Fuzzing(tmp_path, env=env)
-    capfd.readouterr()
-    return world
+    return Harness(tmp_path, env=env)
 
 
-def compile_at(root: str, flags: str | None) -> str:
-    """Write the log line of one compile at the plan's check.
-
-    Returns:
-        The line, with RUSTFLAGS in parentheses when it was set.
-
-    """
-    at = f"--manifest-path {root} --all-features -p plain@0.1.0 -p other@0.1.0"
-    line = f"cargo check --locked {at} {{1.85.0}}"
-    return line if flags is None else f"{line} ({flags})"
+MARKER = {"cargo-fuzz": True}
 
 
-def test_a_marked_root_is_compiled_with_cfg_fuzzing(
-    fuzzing: Fuzzing, monkeypatch: pytest.MonkeyPatch
+def test_a_marked_member_is_compiled_with_cfg_fuzzing(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The marker: its compile has the cfg, the root's has no RUSTFLAGS."""
-    fuzzing.manifests(MARKED)
-    fuzzing.enter(monkeypatch, roots=TWO_ROOTS)
-    status = launcher.ended(lambda: msrv_lint.main([]))
+    """The harness's compile has the cfg; the other members' has no RUSTFLAGS."""
+    status, compiles = harness.compiles(monkeypatch, a=None, parse=MARKER, b=None)
     assert status == 0
-    want = [
-        compile_at("Cargo.toml", None),
-        compile_at("fuzz/Cargo.toml", "--cfg fuzzing"),
+    at = f"{{{harness.toolchain}}}"
+    assert compiles == [
+        f"-p a@0.1.0 -p b@0.1.0 {at}",
+        f"-p parse@0.1.0 {at} (--cfg fuzzing)",
     ]
-    assert want == fuzzing.compiles()
     assert "RUSTFLAGS" not in os.environ
 
 
-def test_a_fuzz_directory_without_the_marker_gets_no_cfg(
-    fuzzing: Fuzzing, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("last", ["parse", "b"])
+def test_a_workspace_with_no_marked_member_compiles_once(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
-    """fuzz/Cargo.toml with no marker: neither compile has RUSTFLAGS."""
-    fuzzing.enter(monkeypatch, roots=TWO_ROOTS)
-    status = launcher.ended(lambda: msrv_lint.main([]))
+    """No marker, or no fuzz crate at all: one compile, without the cfg."""
+    status, compiles = harness.compiles(monkeypatch, a=None, **{last: None})
     assert status == 0
-    want = [
-        compile_at("Cargo.toml", None),
-        compile_at("fuzz/Cargo.toml", None),
-    ]
-    assert want == fuzzing.compiles()
+    assert compiles == [f"-p a@0.1.0 -p {last}@0.1.0 {{{harness.toolchain}}}"]
 
 
-def test_a_marked_root_keeps_the_rustflags_it_had(
-    fuzzing: Fuzzing, monkeypatch: pytest.MonkeyPatch
+def test_a_marked_member_keeps_the_rustflags_it_had(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """RUSTFLAGS=-Dwarnings set: the marked root's has the cfg appended."""
-    fuzzing.manifests(MARKED)
-    fuzzing.env["RUSTFLAGS"] = "-Dwarnings"
-    fuzzing.enter(monkeypatch, roots=TWO_ROOTS)
-    status = launcher.ended(lambda: msrv_lint.main([]))
+    """RUSTFLAGS=-Dwarnings set: the harness's has the cfg appended."""
+    harness.env["RUSTFLAGS"] = "-Dwarnings"
+    status, compiles = harness.compiles(monkeypatch, a=None, parse=MARKER)
     assert status == 0
-    want = [
-        compile_at("Cargo.toml", "-Dwarnings"),
-        compile_at("fuzz/Cargo.toml", "-Dwarnings --cfg fuzzing"),
+    at = f"{{{harness.toolchain}}}"
+    assert compiles == [
+        f"-p a@0.1.0 {at} (-Dwarnings)",
+        f"-p parse@0.1.0 {at} (-Dwarnings --cfg fuzzing)",
     ]
-    assert want == fuzzing.compiles()
 
 
 def test_no_cargo_toml_tracked_is_the_task_s_skip(

@@ -65,7 +65,7 @@ honestly blocked on.
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
 | shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`. `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
-| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus thirteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks (a cargo-fuzz crate is its own) linted as its own package, workspace by workspace (#2004) — plus `fix:rust` |
+| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus thirteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate declaring `rust-version` is built at a pin of exactly that version, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
@@ -308,9 +308,10 @@ already reaches every crate (measured, both).
 task decided a repository had Rust from its tracked `Cargo.toml` files
 and took the crates from the root workspace, so a tracked crate outside
 it was never formatted, linted or fixed — in all three Rust
-repositories that was `fuzz/Cargo.toml`, a cargo-fuzz crate that is its
-own root, and three unformatted fuzz targets passed a green gate in
-edtf. Each tracked manifest is now resolved to its workspace root by
+repositories that was `fuzz/Cargo.toml`, a cargo-fuzz crate that was its
+own root until #2930 made it a member, and three unformatted fuzz
+targets passed a green gate in edtf. Each tracked manifest is now
+resolved to its workspace root by
 `cargo locate-project --workspace`, and `lint:rust`, `fix:rust` and
 `lint:pg-clippy` run their cargo legs once per root, with
 `--manifest-path`, the same ladder and the same features; the
@@ -320,11 +321,13 @@ repositories' fuzz crates at this ladder: 6, 13 and 27 findings, 6 to
 14 s cold each.
 
 *A cargo-fuzz crate is built as cargo-fuzz builds it* (#2093,
-2026-11-26): a root whose manifest carries `[package.metadata] cargo-fuzz =
-true` gets `--cfg fuzzing` appended to its `RUSTFLAGS` (or
+2026-11-26): a member whose manifest carries `[package.metadata]
+cargo-fuzz = true` gets `--cfg fuzzing` appended to its `RUSTFLAGS` (or
 `CARGO_ENCODED_RUSTFLAGS`) in `lint:rust`, `fix:rust` and `lint:msrv`,
 so the targets a fuzzer runs are linted ungated; `lint:deny` reads the
-manifest, not a build, and is unchanged.
+manifest, not a build, and is unchanged. The flags are the harness's own
+cargo call's and no other member's (#2930): set for the workspace they
+would lint product code under a cfg no ordinary build has.
 
 *The exception mechanism is `#[expect(..., reason = "...")]` and nothing
 else.* No clippy flag can beat a source attribute: a crate-level

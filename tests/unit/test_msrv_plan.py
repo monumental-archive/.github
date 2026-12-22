@@ -469,6 +469,27 @@ def test_a_pin_that_is_not_installed_is_red_and_says_so(
     assert "not installed" in capfd.readouterr().err
 
 
+def test_a_harness_compiles_apart_from_its_group(plan: Planner) -> None:
+    """One minimum, one marked member: its own check, the rest unmarked (#2930)."""
+    harness = member("fuzz", "1.82") | {"metadata": {"cargo-fuzz": True}}
+    planned = plan(
+        metadata(member("a", "1.82"), harness, member("b", "1.82")), [pin("1.82.0")]
+    )
+    want = (
+        plain("1.82.0", "a@1.3.1", "b@1.3.1"),
+        msrv_plan.Check("1.82.0", ("fuzz@1.3.1",), None, harness=True),
+    )
+    assert planned == msrv_plan.Plan(want)
+
+
+def test_a_harness_alone_at_its_minimum_plans_one_check(plan: Planner) -> None:
+    """No other member shares its minimum: no empty check is planned."""
+    harness = member("fuzz", "1.82") | {"metadata": {"cargo-fuzz": True}}
+    planned = plan(metadata(harness), [pin("1.82.0")])
+    want = (msrv_plan.Check("1.82.0", ("fuzz@1.3.1",), None, harness=True),)
+    assert planned == msrv_plan.Plan(want)
+
+
 def test_two_minimums_plan_two_checks(plan: Planner) -> None:
     """Each at its own pin; neither verified by the other's toolchain."""
     planned = plan(two_minimums(), [pin("1.82.0"), pin("1.90.0")])
@@ -1209,7 +1230,7 @@ def test_every_uncovered_minimum_is_named_with_every_absent_pin(
         msrv_plan.plan(
             {(1, 82, 0): ["a@1"], (1, 90, 0): ["b@1"]},
             msrv_plan.toolchains(listing),
-            {},
+            msrv_plan.Apart({}, ()),
             "w/Cargo.toml",
         )
     refused.value.write()

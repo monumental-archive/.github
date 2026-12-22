@@ -130,6 +130,9 @@ class Package:
     features: tuple[str, ...]  # the feature names
     dependencies: tuple[str, ...]  # the dependency names
     manifest_path: str
+    # `[package.metadata] cargo-fuzz = true`: the marker `cargo fuzz
+    # init` writes and cargo-fuzz requires (#2093).
+    harness: bool
 
 
 def package(value: object) -> Package:
@@ -149,6 +152,7 @@ def package(value: object) -> Package:
             string(mapped(dep).get("name")) for dep in listed(pkg.get("dependencies"))
         ),
         manifest_path=string(pkg.get("manifest_path")),
+        harness=mapped(pkg.get("metadata")).get("cargo-fuzz") is True,
     )
 
 
@@ -186,13 +190,16 @@ class Crate:
     """One crate of the gate's compile surface.
 
     `dir` is relative to the workspace root, empty when cargo reported
-    no manifest path.
+    no manifest path. `harness` marks a cargo-fuzz crate, which every
+    task builds as cargo-fuzz does (belt/rust_workspaces.py's
+    `rustflags`).
     """
 
     name: str
     spec: str
     majors: tuple[int, ...]
     dir: str
+    harness: bool = False
 
     @property
     def kind(self) -> str:
@@ -349,6 +356,7 @@ def surface(document: dict[str, object]) -> list[Crate]:
             spec=f"{pkg.name}@{pkg.version}",
             majors=tuple(majors(pkg)),
             dir=directory(pkg, meta.root),
+            harness=pkg.harness,
         )
         for pkg in members(meta)
     ]
