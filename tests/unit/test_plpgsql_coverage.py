@@ -837,8 +837,8 @@ def test_collect_without_a_report_path_is_refused(
     status = launcher.ended(lambda: pc.main(COLLECT))
     out, err = capfd.readouterr()
     refused = (
-        f"{TASK}: ORG_PLPGSQL_COVERAGE is not set — the leg sets"
-        " it; call collect only then\n"
+        f"{TASK}: ORG_PLPGSQL_COVERAGE must be set (the leg sets it; call"
+        " collect only then)\n"
     )
     assert (status, out, err) == (1, "", refused)
 

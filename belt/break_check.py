@@ -79,6 +79,7 @@ from belt import (
     cargo_workspace,
     decoded,
     findings,
+    inputs,
     rust_api,
     selections,
     squash_message,
@@ -91,10 +92,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 LABEL = "break:check"
-UNSET = (
-    "PR_TITLE is unset — the gate step sets it from the pull request, and"
-    " without it there is no declaration to hold"
-)
 REMEDY = (
     "red — the change breaks what the base offered and the title does not"
     " say so: declare it in the TITLE (type(scope)!: …) or with a"
@@ -349,13 +346,12 @@ def main(argv: list[str]) -> int:
     No tracked Cargo.toml is the skip. Then the title is read: a
     declared break ends the run before git or cargo is needed. A HEAD
     that is not a merge commit and a missing cargo are each named, both
-    in one run.
+    in one run. PR_TITLE unset ends the command in the reader's refusal.
 
     Returns:
         0 when skipped, declared, or nothing broke undeclared.
 
     Raises:
-        findings.RefusedError: PR_TITLE is unset.
         ExceptionGroup: HEAD is not a merge commit or cargo is missing,
             each said; or `judge`'s verdict is red.
 
@@ -366,9 +362,11 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not selections.selected("cargo-manifests"):
         return skipped("no Cargo.toml tracked")
-    title = os.environ.get("PR_TITLE")
-    if title is None:
-        raise findings.RefusedError(UNSET)
+    title = inputs.stated(
+        "PR_TITLE",
+        "the gate step sets it from the pull request, and without it there is"
+        " no declaration to hold",
+    )
     if declared(title, os.environ.get("PR_BODY")):
         say("declared breaking, nothing to hold")
         return 0

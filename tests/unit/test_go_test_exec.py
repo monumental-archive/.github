@@ -109,10 +109,13 @@ def test_no_run_directory_is_refused(
     monkeypatch.setattr(os, "execvp", recorded)
     with pytest.raises(
         findings.RefusedError,
-        match=r"^unset — the belt names the run directory \(#1667\)$",
+        match=(
+            r"^ORG_COVERAGE_RUN must be set"
+            r" \(the belt names the run directory \(#1667\)\)$"
+        ),
     ) as refused:
         go_test_exec.main(["a.test", *LEAD])
-    assert (refused.value.subject, refused.value.status) == ("ORG_COVERAGE_RUN", 1)
+    assert (refused.value.subject, refused.value.status) == ("", 1)
 
 
 def test_a_test_binary_with_no_flag_of_gos_is_handed_the_run_first(

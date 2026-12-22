@@ -574,10 +574,29 @@ def test_an_empty_run_is_red_by_name(planted: Planted) -> None:
     done = planted.run_pgrx(ORG_COVERAGE_RUN="")
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: ORG_COVERAGE_RUN is empty — the run a measured build directory"
-        " is\n  claimed for; the belt's [env] names it, so run this through mise\n"
+        f"{LABEL}: ORG_COVERAGE_RUN must be set (the run a measured build"
+        " directory is claimed for; the belt's [env] names it, so run this"
+        " through mise)\n"
     )
     assert suites(done.log) == []
+
+
+def test_the_run_claimed_is_the_callers(planted: Planted) -> None:
+    """The run is read from the environment handed in, not the process's."""
+    environ(
+        planted.monkeypatch,
+        {k: v for k, v in planted.env.items() if k != "ORG_COVERAGE_RUN"},
+    )
+    pgrx_test.measure(planted.env)
+    owner = measured_dir(planted, 18) / ".org-coverage-owner"
+    assert f"{planted.run_dir}\n" == owner.read_text()
+
+
+def test_a_figure_with_no_profile_path_is_refused(tmp_path: Path) -> None:
+    """No LLVM_PROFILE_FILE in the major's environment: the reader's refusal."""
+    run = pgrx_test.Run(dir="crates/lab-pg", crate="lab-pg", major=18)
+    with pytest.raises(findings.RefusedError, match=r"^LLVM_PROFILE_FILE must be set$"):
+        pgrx_test.figure(run, {}, tmp_path)
 
 
 def test_no_llvm_tools_is_red_by_name(planted: Planted) -> None:

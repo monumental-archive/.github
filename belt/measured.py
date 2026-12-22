@@ -114,6 +114,7 @@ from belt import (
     coverage_owner,
     coverage_run,
     findings,
+    inputs,
     once,
     pytest_env,
     pytest_run,
@@ -461,7 +462,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
         if not word.startswith("+"):
             after_cargo = base == "cargo"
     env.update(coverage_run.rust_env("measured"))
-    target = env["CARGO_TARGET_DIR"]
+    target = inputs.required("CARGO_TARGET_DIR", env=env)
     coverage_owner.main(["claim", target, str(run)])
     once.once(run / "rust", lambda: coverage_owner.clean(Path(target), env))
 
