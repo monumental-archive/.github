@@ -14,11 +14,33 @@ between the task and the reason (#2887):
     return skipped("no .gomuignore tracked", subject="go")
     # audit:mutants: go: no .gomuignore tracked, skipped
 
+A command's first step is one function that returns what the command
+works on, or a `Skip` holding the reason (#2885), so what asks whether
+the command would skip here (belt/audit_legs.py, belt/gate_shard.py)
+calls the command's own function and never keeps a copy of its
+condition:
+
+    found = locks()
+    if isinstance(found, Skip):
+        return skipped(found.why)
+
+A first step starts no tool but git: those callers run before any
+toolchain is installed.
+
 The line is flushed as it is printed, as every line a command prints is
 (#1872): a command can say more after a skip (fix:badges' halves).
 """
 
+from dataclasses import dataclass
+
 from belt import findings
+
+
+@dataclass(frozen=True)
+class Skip:
+    """A command's first step found nothing to work on, and why."""
+
+    why: str
 
 
 def skipped(why: str, subject: str = "") -> int:

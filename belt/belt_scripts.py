@@ -9,9 +9,9 @@ with the file name as a string literal:
 
 belt/python_runs.py reads that literal as the run, and nothing else:
 a script named in a message, a table or the helper's own usage line
-runs nothing. So the readers of a task's guard (tests/repo/guards.py) and
-the release job installs (tests/repo/release/test_job_installs.py) see exactly
-the scripts a helper runs.
+runs nothing. So the release job installs
+(tests/repo/release/test_job_installs.py) see exactly the scripts a
+helper runs.
 
 Stdlib only; every belt module, the release helpers included, reaches
 it the one way, `from belt import belt_scripts` (#2177).

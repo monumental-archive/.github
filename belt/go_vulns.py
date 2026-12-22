@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, deny_audit, findings, go_modules, stele_findings
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 NO_SCANNER = "govulncheck missing — pin it as a build input:"
 PIN = 'mise.toml: "go:golang.org/x/vuln/cmd/govulncheck" = "<version>"'
@@ -120,8 +120,8 @@ def main(argv: list[str]) -> int:
         description="Judge each Go module's advisories against the canon's VEX",
     ).parse_args(argv)
     directories = go_modules.found()
-    if not directories:
-        return skipped("no go.mod tracked")
+    if isinstance(directories, Skip):
+        return skipped(directories.why)
     scanner = shutil.which("govulncheck")
     if scanner is None:
         raise findings.RefusedError(NO_SCANNER, [PIN])

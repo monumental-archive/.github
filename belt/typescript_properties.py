@@ -128,7 +128,7 @@ from belt import (
     tracked,
     typed_std,
 )
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
 
@@ -295,8 +295,7 @@ export default async (env: any) => {{
 
 
 # The tracked files each part reads, outside vendor/ (the belt's walk
-# rule: vendored code is upstream's). gate_shard.py's APPLIES names the
-# same population for the gate's plan (#2160).
+# rule: vendored code is upstream's).
 LOCKFILES = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock")
 PROPERTY_FILES = (
     "*.prop.test.ts",
@@ -694,19 +693,47 @@ def seed_of(profile: Profile) -> str:
     return os.environ.get("ORG_PROPERTY_SEED") or str(random.randrange(SEED_BOUND))
 
 
-def lint(label: str) -> int:
+@dataclass(frozen=True)
+class Population:
+    """What a task works on: the lockfiles' pins, and the task's files."""
+
+    pins: set[str]
+    files: list[str]
+
+
+def population(name: str) -> Population | Skip:
+    """Find what one task works on: the command's first step.
+
+    Returns:
+        The pins and the lint's sources, or the pins and the property
+        files; the skip where no lockfile carries fast-check or no such
+        file is tracked.
+
+    """
+    pins = carried(tracked.tracked(*LOCKFILES))
+    if "fast-check" not in pins:
+        return Skip("no fast-check in a tracked lockfile")
+    if name == "lint":
+        sources = tracked.tracked(NOT_VENDORED, *SOURCES)
+        if not sources:
+            return Skip("no TypeScript or JavaScript tracked")
+        return Population(pins, sources)
+    files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
+    if not files:
+        return Skip("no *.prop.test.{ts,tsx,mts,cts} tracked")
+    return Population(pins, files)
+
+
+def lint(label: str, sources: list[str]) -> int:
     """Hold every tracked source to the design conditions.
 
     Returns:
-        0 when clean or skipped.
+        0 when clean.
 
     Raises:
         findings.RefusedError: a source breaks a condition, each named.
 
     """
-    sources = tracked.tracked(NOT_VENDORED, *SOURCES)
-    if not sources:
-        return skipped("no TypeScript or JavaScript tracked")
     found = lint_findings(sources)
     if found:
         raise findings.RefusedError(
@@ -857,22 +884,18 @@ def run(name: str) -> int:
     label = profile.label
     # The task this command reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", label)
-    pins = carried(tracked.tracked(*LOCKFILES))
-    if "fast-check" not in pins:
-        return skipped("no fast-check in a tracked lockfile")
-    # The lint takes no seed: "" passes, and only a given one can fail.
+    found = population(name)
+    if isinstance(found, Skip):
+        return skipped(found.why)
+    if name == "lint":
+        return lint(label, found.files)
     seed = seed_of(profile)
     if not re.fullmatch(r"[0-9]*", seed):
         raise findings.RefusedError(
             f"ORG_PROPERTY_SEED must be a non-negative integer, got '{seed}'",
             status=EXIT_USAGE,
         )
-    if name == "lint":
-        return lint(label)
-    files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
-    if not files:
-        return skipped("no *.prop.test.{ts,tsx,mts,cts} tracked")
-    return properties(name, seed, pins, files)
+    return properties(name, seed, found.pins, found.files)
 
 
 def properties(name: str, seed: str, pins: set[str], files: list[str]) -> int:

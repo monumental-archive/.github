@@ -26,6 +26,7 @@ import pytest
 
 from belt import decoded, findings, launcher, typed_std
 from belt import rust_properties as rp
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -518,18 +519,25 @@ def test_versions_against_the_minimum() -> None:
         assert below == rp.below_minimum(version)
 
 
-def test_locks_proptest_reads_tracked_locks_only(tmp_path: Path) -> None:
-    """audit_legs.py's answer: the lock files the tasks read."""
-    (tmp_path / "vendor").mkdir()
-    (tmp_path / "bad").mkdir()
+def test_the_proptests_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): tracked, unvendored locks; an unreadable one is work."""
+    monkeypatch.chdir(tmp_path)
+    vendored = tmp_path / "crates" / "vendor" / "y" / "Cargo.lock"
+    vendored.parent.mkdir(parents=True)
+    vendored.write_text(lock(("proptest", "1.12.0")))
     (tmp_path / "Cargo.lock").write_text(lock(("rand", "0.9.0")))
-    vendored = lock(("proptest", "1.12.0"))
-    (tmp_path / "vendor" / "Cargo.lock").write_text(vendored)
-    (tmp_path / "bad" / "Cargo.lock").write_text("[[package\n")
-    assert not rp.locks_proptest(tmp_path, ["Cargo.lock"])
-    assert not rp.locks_proptest(tmp_path, ["Cargo.lock", "vendor/Cargo.lock"])
-    assert rp.locks_proptest(tmp_path, ["bad/Cargo.lock"])
-    assert rp.locks_proptest(tmp_path, ["gone/Cargo.lock"])
+    track(tmp_path)
+    assert rp.proptests() == Skip("no tracked Cargo.lock locks proptest")
+    (tmp_path / "Cargo.lock").write_text(lock(("proptest", "1.12.0")))
+    pins = [("Cargo.lock", "1.12.0")]
+    assert rp.proptests() == (pins, [])
+    (tmp_path / "Cargo.lock").write_text("[[package\n")
+    found = rp.proptests()
+    assert not isinstance(found, Skip)
+    assert found[0] == []
+    assert [line.partition(": ")[0] for line in found[1]] == ["Cargo.lock"]
 
 
 def test_the_help_says_what_the_command_does(

@@ -27,8 +27,8 @@ read as "every leg at that floor".
 
 Two directions, one definition, each called in its caller's process:
 
-  load   `coverage:check` (`load`, `hold`), the Monday audits (`audited`) and
-         `test:pgrx` read the floors to enforce. The file's own record
+  load   `coverage:check` (`load`, `hold`), the Monday audits (`enforced`)
+         and `test:pgrx` read the floors to enforce. The file's own record
          is checked first: a floor that disagrees with the derivation it
          claims is refused as DRIFT, never repaired, on the reasoning
          that a floor found wrong is evidence the machinery was
@@ -63,10 +63,9 @@ refused by name, with the lines to delete.
 
 Opt-in is unchanged: a repository with no `.coverage-floor` owes nothing.
 Its commands say so: `load` answers None and the command skips, before
-it measures. No function here skips but `audited`, the whole of its two
-commands past their own guard. The belt offers the mechanism; the
-committed file is the repository's adoption and its number is the
-repository's choice.
+it measures. No function here skips: `enforced` hands an audit's command
+the `Skip` it says. The belt offers the mechanism; the committed file is
+the repository's adoption and its number is the repository's choice.
 """
 
 import argparse
@@ -77,7 +76,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import decoded, findings
-from belt.skipped import skipped
+from belt.skipped import Skip
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -753,26 +752,36 @@ def floor_of(path: Path, leg: str) -> Decimal | None:
     return held.floor if held else None
 
 
-def audited(leg: str, measure: Callable[[], list[str]]) -> int:
+def enforced(leg: str) -> Decimal | Skip:
+    """Take the floor a Monday audit holds its leg to, or its skip.
+
+    The end of each coverage audit's first step, after the command's own
+    question of its language's manifest. A floor that does not hold to
+    its law refuses through `load`.
+
+    Returns:
+        The leg's floor, or the skip where the floor has no line for it.
+
+    """
+    floor = floor_of(DEFAULT_PATH, leg)
+    return Skip(f"no {leg} line in {DEFAULT_PATH}") if floor is None else floor
+
+
+def audited(leg: str, floor: Decimal, measure: Callable[[], list[str]]) -> int:
     """Hold a leg read off the gate to its floor: the Monday audit's one form.
 
     `audit:coverage-branches` (#1359) and `audit:coverage-go-branches`
-    (#1546) are this, each with its leg and its measurement, behind the
-    command's own guard on its language's manifest. A floor with no line
-    for the leg skips before anything is measured; a floor that does
-    not hold to its law refuses through `load`.
+    (#1546) are this, each with its leg, the floor its first step found
+    (`enforced`) and its measurement.
 
     Returns:
-        0 when the leg holds its floor, or the audit does not apply.
+        0 when the leg holds its floor.
 
     Raises:
         findings.RefusedError: the measurement printed no figure for the
             leg, or one below its floor.
 
     """
-    floor = floor_of(DEFAULT_PATH, leg)
-    if floor is None:
-        return skipped(f"no {leg} line in {DEFAULT_PATH}")
     words = [word for line in measure() for word in line.split()]
     figure = number(words[1]) if len(words) > 1 and words[0] == leg else None
     if figure is None:

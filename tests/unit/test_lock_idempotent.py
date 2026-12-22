@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, lock_idempotent
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -751,3 +752,17 @@ def test_a_failed_lock_is_refused_after_its_output(
         "",
         "mise resolving\nmise ERROR no registry answered\n",
     )
+
+
+def test_the_tracked_locks_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert lock_idempotent.locks() == Skip("no mise.lock tracked")
+    planted = tmp_path / "mise/mise.lock"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert lock_idempotent.locks() == ["mise/mise.lock"]

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, launcher, pinact_findings
+from belt.skipped import Skip
 from belt.tree import MISE
 from tests.support import shared as support
 
@@ -664,3 +665,17 @@ def test_the_pinned_pinact_offline_gives_two_messages(
             "detail": [cannot, "line 7"],
         },
     ]
+
+
+def test_the_tracked_action_files_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert pinact_findings.action_files() == Skip("no workflows or actions")
+    planted = tmp_path / "x/action.yml"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert pinact_findings.action_files() == ["x/action.yml"]

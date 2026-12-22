@@ -30,6 +30,7 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import findings, launcher
+from belt.skipped import Skip
 from tests.support import shared as support
 from tests.support.coverage_floor import (
     NO_OWNER,
@@ -1231,6 +1232,19 @@ def test_a_leg_with_no_line_has_no_floor() -> None:
     """No line: no floor, which the audit reads as a skip."""
     with Tree(record(PY)) as tree:
         assert cf.floor_of(tree.path, "go-branches") is None
+
+
+def test_the_enforced_floor_or_the_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No file, a file with no line for the leg, then its floor (#2885)."""
+    monkeypatch.chdir(tmp_path)
+    skip = Skip("no rust-branches line in .coverage-floor")
+    assert cf.enforced("rust-branches") == skip
+    Path(".coverage-floor").write_text(record(PY))
+    assert cf.enforced("rust-branches") == skip
+    Path(".coverage-floor").write_text(record(PY, BRANCH))
+    assert cf.enforced("rust-branches") == Decimal("70.4")
 
 
 def test_the_line_is_not_in_the_legs_record(capfd: pytest.CaptureFixture[str]) -> None:

@@ -24,13 +24,15 @@ scored on exit alone can pass for the wrong reason.
 
 import os
 import subprocess
+from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
 from belt import coverage_go_branches, launcher
+from belt.skipped import Skip
 from tests.support import shared as support
-from tests.support.coverage_go_branches import EMPTY, MAIN, Plant, planted
+from tests.support.coverage_go_branches import BRANCH, EMPTY, MAIN, Plant, planted
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -352,3 +354,19 @@ def test_the_help_names_the_command_and_its_purpose(
         "usage: belt coverage-go-branches [-h]\n\n"
         "Measure Go condition coverage with gobco: the `go-branches` leg (#1546).\n"
     )
+
+
+def test_the_floor_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): the leg's floor, or either skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert coverage_go_branches.floor() == Skip("no go.mod")
+    (tmp_path / "go.mod").write_text("")
+    track(tmp_path)
+    assert coverage_go_branches.floor() == Skip(
+        "no go-branches line in .coverage-floor"
+    )
+    (tmp_path / ".coverage-floor").write_text(MAIN + BRANCH)
+    assert coverage_go_branches.floor() == Decimal("80.0")

@@ -1,11 +1,10 @@
 """Read what a Python helper runs, exactly, from its syntax tree (#2037).
 
-Two readers ask what a belt or release helper runs: the release job
-installs (tests/repo/release/test_job_installs.py, #1333), which hold a
-job's list to cover its calls, and the readers of a task's guard
-(tests/repo/guards.py, #1410), which follow the scripts it runs. Both
-read a helper here, and nothing here guesses: a helper names what it
-runs in shapes that say so, and only those shapes are read.
+The release job installs (tests/repo/release/test_job_installs.py,
+#1333) ask what a belt or release helper runs, to hold a job's list to
+cover its calls. They read a helper here, and nothing here guesses: a
+helper names what it runs in shapes that say so, and only those shapes
+are read.
 
 - A SCRIPT runs when it is the literal name handed to
   `belt_scripts.script(home, "x.sh")`, the one way a helper reaches a

@@ -75,7 +75,7 @@ from belt import (
     selections,
 )
 from belt.rust_task import NO_CARGO
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 LABEL = "audit:semver"
 JUDGE = ("cargo-semver-checks", "check-release", "-p")
@@ -252,6 +252,16 @@ def verdicts_of(member: rust_api.Member, postgres: Postgres) -> list[tuple[str, 
     return [ordinary(crate, postgres)]
 
 
+def manifests() -> list[str] | Skip:
+    """List the tracked Cargo.tomls the command works on: its first step.
+
+    Returns:
+        The paths, or the skip where none is tracked.
+
+    """
+    return selections.selected("cargo-manifests") or Skip("no Cargo.toml tracked")
+
+
 def main(argv: list[str]) -> int:
     """Judge every published crate's API against its latest release.
 
@@ -269,8 +279,9 @@ def main(argv: list[str]) -> int:
         prog="belt semver-audit",
         description="Judge each published crate's API against crates.io",
     ).parse_args(argv)
-    if not selections.selected("cargo-manifests"):
-        return skipped("no Cargo.toml tracked")
+    found = manifests()
+    if isinstance(found, Skip):
+        return skipped(found.why)
     if shutil.which("cargo") is None:
         raise findings.RefusedError(NO_CARGO)
     members = rust_api.population(cargo_workspace.workspace())
