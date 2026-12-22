@@ -135,6 +135,7 @@ from typing import NamedTuple
 
 from belt import decoded, findings, tracked
 from belt import shard as shard_
+from belt.skipped import skipped
 
 KILLED = frozenset({"Killed", "Timeout"})
 NO_REASON = "Ignored using a comment"
@@ -969,9 +970,8 @@ def run() -> int:
     if not tracked.has(ADOPTION):
         if refused:
             raise ExceptionGroup(LABEL, refused)
-        print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(summary_dir, f"{shard}\tskipped")
-        return 0
+        return skipped(f"no {ADOPTION} tracked", subject=findings.leg(LABEL))
     try:
         held()
     except* findings.RefusedError as group:

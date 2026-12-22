@@ -91,6 +91,7 @@ from belt import (
     shard,
     typed_std,
 )
+from belt.skipped import skipped
 from belt.tracked import has, tracked
 
 LABEL = "audit:mutants: python"
@@ -407,9 +408,11 @@ def run(where: str) -> int:
     """
     files = prepare()
     if files is None:
-        print(f"{LABEL}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         summary(where, "skipped")
-        return 0
+        return skipped(
+            f"no mutmut configuration tracked ({SETUP} [mutmut])",
+            subject=findings.leg(LABEL),
+        )
     venv = pytest_env.python(LABEL)
     every = sorted({module_of(f) for f in files})
     k, n = (int(x) for x in where.split("/"))

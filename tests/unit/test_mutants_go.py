@@ -371,16 +371,20 @@ def planted(
     return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
-def test_no_gomuignore_skips_clean_by_name(planted: Planted) -> None:
+def test_no_gomuignore_skips_clean_by_name(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
     """Without the adoption file nothing runs, and the totals hear so.
 
     The summary directory is made with every parent it lacks.
     """
     folder = planted.summary / "deep" / "er"
     planted.env["MUTANTS_SUMMARY_DIR"] = str(folder)
+    out = flushed()
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
-    assert got.stdout == f"{LABEL}: no .gomuignore tracked, skipped\n"
+    line = f"{LABEL}: no .gomuignore tracked, skipped\n"
+    assert (out.at, out.getvalue()) == ([line], line)
     assert not got.stderr
     assert not planted.log.read_text()
     assert (folder / "go.tsv").read_text() == "1/1\tskipped\n"

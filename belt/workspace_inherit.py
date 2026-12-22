@@ -330,7 +330,7 @@ def check(document: object, where: str) -> None:
 
     table = workspace_package(root)
     if not table:
-        print(f"{TASK}: {where}: no [workspace.package] table, skipped")
+        skipped("no [workspace.package] table", subject=where)
         return
 
     if not members:

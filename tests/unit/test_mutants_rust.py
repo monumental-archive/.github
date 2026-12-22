@@ -402,13 +402,16 @@ def calls(log: list[str]) -> list[str]:
     return spelled
 
 
-def test_no_config_skips_clean_by_name(planted: Planted) -> None:
+def test_no_config_skips_clean_by_name(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
     """No .cargo/mutants.toml: exit 0, named, nothing called."""
     planted.track("Cargo.toml", "[workspace]\n")
+    out = flushed()
     ran = planted.run_leg()
     assert ran.returncode == 0, ran.stderr
-    want = [f"{LABEL}: no {CONFIG} tracked, skipped"]
-    assert ran.stdout.splitlines() == want
+    line = f"{LABEL}: no {CONFIG} tracked, skipped\n"
+    assert (out.at, out.getvalue()) == ([line], line)
     assert ran.log == []
 
 

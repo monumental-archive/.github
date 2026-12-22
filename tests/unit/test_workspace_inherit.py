@@ -405,15 +405,16 @@ def account(
 
 
 def test_no_workspace_package_table_skips_clean(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
+    flushed: Callable[[], support.Flushed], tmp_path: Path
 ) -> None:
     """Nothing is declared here, so nothing can be inert."""
     document = account(
         tmp_path, '[workspace]\nmembers = ["crates/*"]\n', [raw_member("a")]
     )
+    out = flushed()
     wi.check(document, "Cargo.toml")
-    out = capfd.readouterr().out
-    assert f"{TASK}: Cargo.toml: no [workspace.package] table, skipped\n" in out
+    line = f"{TASK}: Cargo.toml: no [workspace.package] table, skipped\n"
+    assert (out.at, out.getvalue()) == ([line], line)
 
 
 def test_an_inherited_key_passes_and_says_what_it_measured(

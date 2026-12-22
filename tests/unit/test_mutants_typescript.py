@@ -253,12 +253,15 @@ def planted_state(
     return Planted(tmp_path, monkeypatch, capfd, env=env)
 
 
-def test_no_config_skips_clean_by_name(planted_state: Planted) -> None:
+def test_no_config_skips_clean_by_name(
+    planted_state: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
     """No stryker.config.json: exit 0, named, nothing called, skipped counted."""
+    out = flushed()
     done, log = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
-    want = [f"{LABEL}: no stryker.config.json tracked, skipped"]
-    assert done.stdout.splitlines() == want
+    line = f"{LABEL}: no stryker.config.json tracked, skipped\n"
+    assert (out.at, out.getvalue()) == ([line], line)
     assert not done.stderr
     assert log == []
     assert planted_state.counts() == "1/1\tskipped\n"
