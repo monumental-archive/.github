@@ -645,15 +645,22 @@ def unread(
     refused((status, *capfd.readouterr()), message)
 
 
+@pytest.mark.parametrize("path", [None, ""], ids=["unset", "empty"])
 def test_no_event_path_is_refused(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    path: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """With no GITHUB_EVENT_PATH there is no merge group to verify."""
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    if path is None:
+        monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_EVENT_PATH", path)
     unread(
         monkeypatch,
         capfd,
-        "GITHUB_EVENT_PATH is not set, so the merge group is unknown and unverified",
+        "GITHUB_EVENT_PATH must be set (without it the merge group is unknown"
+        " and unverified)",
     )
 
 

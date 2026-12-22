@@ -23,20 +23,20 @@ not a CT index, or a forge read or write fails: each a
 Usage:
   belt certificate-issues --report FILE --run-url URL
 
-The repository is GITHUB_REPOSITORY; no organisation, repository or log
-is named here. Stdlib only, and `gh` on PATH.
+The repository is GITHUB_REPOSITORY, without which this exits 2 having
+read nothing; no organisation, repository or log is named here. Stdlib
+only, and `gh` on PATH.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, inputs
 
 TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
@@ -347,13 +347,14 @@ def file_all(repo: str, report: Report, run_url: str) -> list[str]:
 def main(argv: list[str]) -> int:
     """File the report's findings.
 
+    No repository named is the reader's refusal, at EXIT_ERROR.
+
     Returns:
         0 when every finding has its issue.
 
     Raises:
-        findings.RefusedError: GITHUB_REPOSITORY is not set, or nothing
-            more can be filed: the run goes red and saves nothing, at
-            EXIT_ERROR.
+        findings.RefusedError: nothing more can be filed: the run goes
+            red and saves nothing, at EXIT_ERROR.
 
     """
     parser = argparse.ArgumentParser(
@@ -365,9 +366,7 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    repo = os.environ.get("GITHUB_REPOSITORY")
-    if not repo:
-        raise findings.RefusedError("GITHUB_REPOSITORY is not set", status=EXIT_ERROR)
+    repo = inputs.required("GITHUB_REPOSITORY", status=EXIT_ERROR)
     try:
         done = file_all(repo, read_report(args.report), args.run_url)
     except findings.RefusedError as refused:

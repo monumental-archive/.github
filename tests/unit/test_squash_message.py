@@ -355,6 +355,40 @@ def test_failing_commit_check(
     assert step_harness.checked() == "Fix: Capitalised (#812)\n\nBody.\n"
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("PR_NUMBER", None), ("PR_NUMBER", ""), ("PR_TITLE", None)],
+)
+def test_an_input_not_stated_is_refused(
+    name: str,
+    value: str | None,
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No number, or no title stated: refused by name, nothing checked."""
+    step_harness.enter(monkeypatch, "feat: a title", "")
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (1, "", f"{STEP}: {name} must be set\n")
+    assert not (step_harness.tmp / "checked-message").exists()
+
+
+def test_a_blank_title_is_the_canons_to_judge(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A title stated blank is composed and handed on, not refused as unset."""
+    step_harness.enter(monkeypatch, "", "", verdict=1)
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (1, "", FAILS_CANON)
+    assert step_harness.checked() == " (#812)\n"
+
+
 def test_help_names_the_command_and_what_it_does(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

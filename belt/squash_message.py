@@ -15,8 +15,10 @@ the branch commits answer to: `mise run commits:check`, reading it from
 
 INPUTS. From the environment, as the step sets them: `PR_TITLE`,
 `PR_BODY` and `PR_NUMBER` (values via env, never interpolated: the body
-is attacker-controlled on a fork pull request). The message is handed to
-the canon in a temporary file, removed when the check ends.
+is attacker-controlled on a fork pull request). A number or a title the
+step does not state is refused by name; no body is an empty one. The
+message is handed to the canon in a temporary file, removed when the
+check ends.
 
 stdlib only.
 """
@@ -31,7 +33,7 @@ import string
 import subprocess
 import tempfile
 
-from belt import findings
+from belt import findings, inputs
 
 # What bash's [[:space:]] matches: a body of only these is empty.
 SPACE = frozenset(string.whitespace)
@@ -213,7 +215,7 @@ def main(argv: list[str]) -> int:
     """Compose the squash message and hold it to the commit canon.
 
     A message that does not hold the canon is refused, annotated,
-    where it is found.
+    where it is found. An input not set is the reader's refusal.
 
     Returns:
         0 when the message holds the canon.
@@ -223,9 +225,9 @@ def main(argv: list[str]) -> int:
         prog="belt squash-message",
         description="Compose the squash message and hold it to the commit canon",
     ).parse_args(argv)
-    env = os.environ
-    number = env["PR_NUMBER"]
-    message = compose(env["PR_TITLE"], env.get("PR_BODY", ""), number)
+    number = inputs.required("PR_NUMBER")
+    title = inputs.stated("PR_TITLE")
+    message = compose(title, os.environ.get("PR_BODY", ""), number)
     with tempfile.NamedTemporaryFile("w") as handle:
         handle.write(message)
         handle.flush()
