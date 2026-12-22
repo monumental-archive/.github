@@ -53,7 +53,10 @@ crates are in the root `Cargo.lock` and under the root `deny.toml`. What
 only the harness needs is written there scoped to one crate: the
 `libfuzzer-sys` build script, and an NCSA `[[licenses.exceptions]]` for
 that crate alone. `scaffold/deny.toml` carries both, commented out, for
-a repository that has a harness.
+a repository that has a harness. Being a member does not make it part of
+a release: every release class leaves it out by cargo-fuzz's marker,
+because it is test tooling and not something the repository ships
+(#2960, `docs/release.md`).
 
 The policy, maximally defensible:
 

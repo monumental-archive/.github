@@ -1009,7 +1009,8 @@ caller could not say one without the other: edtf excludes
 class read that as "never publish" — so the crate's page stayed at
 1.2.3, pointing at the repository it had left. Now an excluded member
 is left out of `cargo test` and of the verified `cargo package`, and a
-second `cargo package --workspace --no-verify` writes its `.crate`
+second `cargo package --workspace --no-verify`, run only when the
+caller excluded a member, writes its `.crate`
 without compiling it; that run rewrites every verified crate too, and
 the step fails unless each comes out byte-identical. Its compile check
 is the class that owns it. `publish-rust-crate.yml` takes no input: it
@@ -1036,6 +1037,26 @@ same set. A member that does not publish is still tested and still
 verified by `cargo package`; only its `.crate` leaves the subject set.
 The verifier is not taught to skip a crate crates.io does not serve:
 a crate that failed to publish would read the same.
+
+**A fuzz harness is outside every release class** (#2960). A cargo-fuzz
+harness is a member of the repository's one workspace (#2930), and the
+Rust classes build the whole workspace, so a release would have built,
+tested and shipped it: release-lab's fuzz target as a signed binary
+with an SBOM of its own, while edtf's release would have failed, its
+harness compiling only under the `fuzzing` cfg cargo-fuzz sets. It is
+test tooling for whoever clones the repository, so no class ships it and
+no caller names it in `exclude`. `belt/release/exclude_flags.py` is the
+one answer to "which members does a release leave out": each one
+`exclude` names, and each one carrying cargo-fuzz's own marker. `belt
+rust-build` takes its scope from it, so a harness is not built, staged
+or planned, and `belt exclude-flags` prints the same members as the
+`EXCLUDE_FLAGS` that `cargo test` and the verified `cargo package` read.
+The second, unverified `cargo package` run, which packages what the
+caller excluded, leaves each harness out by the same function, and a
+harness alone does not start it: a harness may depend on its crate by a
+bare path (`docs/dependency-track.md`), which `cargo package` refuses. A
+`publish = false` member that is no harness stays in scope: a binary
+that ships as a release asset need not publish to a registry.
 
 The document is `sbom-cargo-<package>-crate` and the artifact
 `<package>-crate`. The suffix is not decoration. `sbom-cargo-` is also

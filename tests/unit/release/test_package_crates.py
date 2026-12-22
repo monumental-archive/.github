@@ -70,12 +70,13 @@ def test_a_failing_cargo_metadata_fails_with_its_status(
     """Cargo's own status and message, and no member set."""
     stub = tmp_path / "cargo"
     stub.write_text(
-        "#!/usr/bin/env bash\necho 'error: lock file needs updating' >&2\nexit 101\n"
+        "#!/usr/bin/env bash\n[[ $1 == metadata ]] || exit 0\n"
+        "echo 'error: lock file needs updating' >&2\nexit 101\n"
     )
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     with pytest.raises(findings.RefusedError) as failed:
-        package_crates.published()
+        package_crates.package("")
     assert (str(failed.value), failed.value.status) == (
         f"{support.METADATA} exited {support.CARGO_FAILED}",
         support.CARGO_FAILED,

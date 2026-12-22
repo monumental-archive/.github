@@ -74,15 +74,21 @@ fi
 """
 
 
-def package(name: str, *kinds: tuple[str, str]) -> dict[str, object]:
+def package(
+    name: str, *kinds: tuple[str, str], harness: bool = False
+) -> dict[str, object]:
     """Describe one package as cargo metadata lists it.
 
     Returns:
-        The package object, one target per (name, kind).
+        The package object, one target per (name, kind), with
+        cargo-fuzz's marker when it is a harness.
 
     """
     return {
+        "id": name,
         "name": name,
+        "version": "1.0.0",
+        "metadata": {"cargo-fuzz": True} if harness else None,
         "targets": [{"name": t, "kind": [k]} for t, k in kinds],
     }
 
@@ -94,6 +100,8 @@ WORKSPACE = [
     package("core", ("core", "lib")),
     package("pg_ext", ("pg_ext", "cdylib"), ("pgrx_embed", "bin")),
 ]
+# Each package's id, which is its name here: all are members.
+MEMBERS = ["tool", "core", "pg_ext", "aux", "tool-fuzz"]
 
 
 @dataclass
@@ -170,7 +178,9 @@ def build(
         for p in stubs.iterdir():
             p.chmod(0o755)
         metadata = tmp / "metadata.json"
-        metadata.write_text(json.dumps({"packages": packages}))
+        metadata.write_text(
+            json.dumps({"packages": packages, "workspace_members": MEMBERS})
+        )
         log, handed = tmp / "log", tmp / "env"
         defaults = {
             "TARGET": GNU,
@@ -311,6 +321,33 @@ def test_no_exclusion_builds_the_whole_workspace(build: Build) -> None:
     assert (
         f"cargo-auditable auditable build --locked --release --target {GNU} --workspace"
     ) == run.log[-1]
+
+
+def test_a_member_fuzz_harness_is_not_released(build: Build) -> None:
+    """Not built, staged or planned, though the caller names nothing (#2960)."""
+    run = build(
+        {"PLAN_CLASS": "rust-binary", "PLAN_DOC_PREFIX": "sbom-cargo-"},
+        packages=[
+            WORKSPACE[0],
+            package("tool-fuzz", ("roundtrip", "bin"), ("relate", "bin"), harness=True),
+        ],
+        bins="tool tool-admin roundtrip relate",
+    )
+    assert run.status == 0, run.stderr
+    assert run.log[-1] == (
+        f"cargo-auditable auditable build --locked --release --target {GNU}"
+        " --workspace --exclude tool-fuzz"
+    )
+    assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
+    want = [
+        {
+            "class": "rust-binary",
+            "doc": "sbom-cargo-tool",
+            "params": {"cargoPackage": "tool"},
+        }
+    ]
+    plan = (run.work / "plan" / "plan.json").read_text()
+    assert json.dumps(want, indent=2) + "\n" == plan
 
 
 def test_one_package_is_its_whole_scope(build: Build) -> None:

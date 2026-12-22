@@ -115,16 +115,11 @@ jobs:
           install_args: jq github:monumental-archive/stele ${{ steps.pins.outputs.install }}
 
       - name: Resolve the exclusion flags
+        # The caller's `exclude` and every cargo-fuzz harness, from one
+        # definition: belt/release/exclude_flags.py (#2960).
         env:
-          UNTRUSTED_EXCLUDE: ${{ inputs.exclude }}
-        run: |
-          set -euo pipefail
-          flags=""
-          IFS=',' read -ra members <<< "${UNTRUSTED_EXCLUDE// /}"
-          for m in "${members[@]}"; do
-            if [[ -n ${m} ]]; then flags="${flags} --exclude ${m}"; fi
-          done
-          echo "EXCLUDE_FLAGS=${flags}" >> "${GITHUB_ENV}"
+          EXCLUDE: ${{ inputs.exclude }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" exclude-flags >> "${GITHUB_ENV}"'
       - name: Refuse a tag whose version disagrees with the manifest
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
