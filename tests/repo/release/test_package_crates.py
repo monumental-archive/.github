@@ -214,7 +214,7 @@ class Job:
     """One row's workspace and the resolve step's flags.
 
     Attributes:
-        excludes: EXCLUDE_FLAGS, as the resolve step writes them.
+        excludes: EXCLUDE_FLAGS, as `belt exclude-flags` prints them.
         second: bytes the --no-verify run writes instead, per member.
         members: the workspace members cargo packages.
         publish: each member's `publish` key as cargo metadata reports
@@ -368,7 +368,7 @@ def read_plan(plan: Path) -> list[dict[str, object]]:
 
 
 ALL = sorted(f"{m}-{VERSION}.crate" for m in MEMBERS)
-EXCLUDE = f" --exclude {UNCOMPILABLE}"
+EXCLUDE = f"--exclude {UNCOMPILABLE}"
 # The one verified run of a workspace packaged with no exclusion.
 ONE_RUN: list[str] = ["package --workspace --locked"]
 
@@ -452,7 +452,7 @@ def test_a_verified_run_that_wrote_nothing_is_refused(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
     """Every member excluded leaves nothing to compare (#1384)."""
-    flags = "".join(f" --exclude {m}" for m in MEMBERS)
+    flags = " ".join(f"--exclude {m}" for m in MEMBERS)
     packaging = package(flags)
     status = launcher.ended(lambda: package_crates.main([]))
     run = packaging.ran(status, capfd.readouterr())
@@ -461,7 +461,7 @@ def test_a_verified_run_that_wrote_nothing_is_refused(
         run.stderr
         == "::error::package-crates: cargo package wrote no crate to verify\n"
     )
-    assert [f"package --workspace --locked{flags}"] == run.cargo
+    assert [f"package --workspace --locked {flags}"] == run.cargo
     assert not run.outputs
 
 

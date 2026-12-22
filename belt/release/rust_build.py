@@ -119,7 +119,9 @@ commands:
   EXCLUDE                comma-separated workspace members to leave
                          alone (workspace scope only: the
                          pgrx-extension crate above all, which builds
-                         only inside its Postgres container)
+                         only inside its Postgres container). A
+                         cargo-fuzz harness is left out without being
+                         named (belt/release/exclude_flags.py, #2960)
   STAGE_DIR              directory the staged binaries land in
                          (required)
   PLAN_CLASS             evidence class to emit an inventory plan for;
@@ -149,6 +151,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from belt import cargo_workspace, decoded, findings, inputs, workflow_command
+from belt.release import exclude_flags
 
 
 class Package(NamedTuple):
@@ -187,11 +190,8 @@ def member(value: object, where: str) -> Package:
     return Package(decoded.as_str(package.get("name"), f"{where}.name"), bins)
 
 
-def packages() -> list[Package]:
+def packages(document: dict[str, object]) -> list[Package]:
     """Read the workspace's packages from cargo's metadata.
-
-    A cargo that fails, or prints what is not a JSON object, ends the
-    step at the launcher (#2444).
 
     Returns:
         Each package, as cargo lists them.
@@ -201,7 +201,6 @@ def packages() -> list[Package]:
             the reader's reason (#1676).
 
     """
-    document = cargo_workspace.workspace()
     try:
         return [
             member(p, f"packages[{i}]")
@@ -214,21 +213,22 @@ def packages() -> list[Package]:
 
 
 def scope(
-    every: list[Package], package: str | None, exclude: str
+    document: dict[str, object], package: str | None, exclude: str
 ) -> tuple[list[str], list[Package]]:
     """Name the build's scope as cargo flags and as the packages it covers.
+
+    One package, or the workspace minus what a release leaves out.
 
     Returns:
         The scope flags, and the packages they build.
 
     """
+    every = packages(document)
     if package:
         return ["--package", package], [p for p in every if p.name == package]
-    flags = ["--workspace"]
-    members = [m for m in exclude.replace(" ", "").split(",") if m]
-    for m in members:
-        flags += ["--exclude", m]
-    return flags, [p for p in every if p.name not in members]
+    left = exclude_flags.left_out(document, exclude)
+    flags = ["--workspace", *exclude_flags.flags(left)]
+    return flags, [p for p in every if p.name not in left]
 
 
 def stage(covered: list[Package], target: str, stage_dir: Path) -> int:
@@ -305,14 +305,17 @@ def plan(
 def compile_and_stage(environ: dict[str, str]) -> None:
     """Install the target, build it reproducibly, stage it and plan it.
 
-    An input not set (the reader's refusal), before any tool runs, and a
-    build that shipped nothing (`stage`'s) each end it at the launcher.
+    An input not set (the reader's refusal), before any tool runs, a
+    workspace cargo cannot describe (#2444) and a build that shipped
+    nothing (`stage`'s) each end it at the launcher.
     """
     target = inputs.required("TARGET", env=environ, annotate=True)
     stage_dir = inputs.required("STAGE_DIR", env=environ, annotate=True)
     asked = inventory(environ)
     flags, covered = scope(
-        packages(), environ.get("PACKAGE"), environ.get("EXCLUDE", "")
+        cargo_workspace.workspace(),
+        environ.get("PACKAGE"),
+        environ.get("EXCLUDE", ""),
     )
     subprocess.run(["rustup", "target", "add", target], check=True)
     if target.endswith("-linux-musl"):
