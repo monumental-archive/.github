@@ -192,9 +192,5 @@ def main(argv: list[str]) -> int:
         return status
     if not any(done.extensions for done in passes):
         return skipped("no pgrx extension tracked")
-    print(
-        "lint:pg-clippy: clean at every group"
-        f" (restriction minus {len(clippy_ladder.CONTRADICTIONS)} named"
-        " contradictions)"
-    )
+    print(f"lint:pg-clippy: clean at {clippy_ladder.described()}")
     return 0

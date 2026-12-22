@@ -426,12 +426,11 @@ def verdict(seen: Population, root: str) -> int:
                 "each member accepts — --all-features, or --no-default-features",
             ],
         )
-    # A lint name rustc does not recognise is warning E0602, and `-D
-    # warnings` cannot reach it: it is emitted by the command-line parser
-    # before lint levels apply (measured). With levels stated as
-    # exclusions a stale name fails closed anyway, but the run must say
-    # WHY rather than leave a maintainer reading a contradiction that
-    # looks like a false positive.
+    # A lint name the ladder states and rustc does not recognise is E0602,
+    # and one clippy renamed is `has been renamed to`; under `-D
+    # warnings` both are errors (measured at 1.97.1 and 1.100.1, #2931).
+    # The run must say WHY rather than leave a maintainer looking for the
+    # fault in the crate.
     unknown = any(UNKNOWN_LINT.search(line) for line in seen.output)
     if unknown:
         findings.finding(
@@ -442,8 +441,8 @@ def verdict(seen: Population, root: str) -> int:
             ),
             [
                 (
-                    "clippy renamed or removed it — update the exclusion list"
-                    " in mise/config.toml"
+                    "clippy renamed or removed it — update its name"
+                    " in belt/clippy_ladder.py"
                 ),
             ],
         )
@@ -504,10 +503,7 @@ def clippy_leg(installed: list[str]) -> int:
         findings.finding("", f"red:{joined(red)}")
     if status != 0:
         return status
-    print(
-        "lint:rust: clean at every group (restriction minus"
-        f" {len(clippy_ladder.CONTRADICTIONS)} named contradictions)"
-    )
+    print(f"lint:rust: clean at {clippy_ladder.described()}")
     return 0
 
 

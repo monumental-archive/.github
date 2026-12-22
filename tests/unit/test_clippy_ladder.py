@@ -5,8 +5,12 @@ from it, or a pgrx-only list reintroduced beside it, goes red here.
 """
 
 import itertools
+from typing import TYPE_CHECKING
 
 from belt import clippy_ladder
+
+if TYPE_CHECKING:
+    import pytest
 
 HEAD = [
     "-D",
@@ -15,8 +19,6 @@ HEAD = [
     "clippy::all",
     "-D",
     "clippy::pedantic",
-    "-D",
-    "clippy::nursery",
     "-D",
     "clippy::cargo",
     "-D",
@@ -28,6 +30,16 @@ HEAD = [
 ]
 
 
+def after(flag: str) -> list[str]:
+    """Read the names the ladder gives one flag.
+
+    Returns:
+        The word after each `flag`.
+
+    """
+    return [b for a, b in itertools.pairwise(clippy_ladder.flags()) if a == flag]
+
+
 def allowed() -> list[str]:
     """Read the lints the ladder allows.
 
@@ -35,13 +47,30 @@ def allowed() -> list[str]:
         The word after each `-A`.
 
     """
-    words = clippy_ladder.flags()
-    return [b for a, b in itertools.pairwise(words) if a == "-A"]
+    return after("-A")
 
 
 def test_the_ladder_opens_with_every_group_denied() -> None:
-    """Warnings and the six groups denied, then the two non-contradictions."""
+    """Warnings and the four stable groups denied, then the two other allows."""
     assert clippy_ladder.flags()[: len(HEAD)] == HEAD
+
+
+def test_nursery_is_named_lint_by_lint() -> None:
+    """No `clippy::nursery` group, and a `-D` for each named lint (#2931)."""
+    assert "clippy::nursery" not in clippy_ladder.flags()
+    named = [f"clippy::{name}" for name in clippy_ladder.NURSERY]
+    assert after("-D")[5:] == named
+    assert "clippy::suboptimal_flops" in named
+
+
+def test_the_ladder_says_what_it_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clean line's words, each count its own list's."""
+    monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ("a", "b"))
+    monkeypatch.setattr(clippy_ladder, "NURSERY", ("c", "d", "e"))
+    assert clippy_ladder.described() == (
+        "every stable group (restriction minus 2 named contradictions)"
+        " and 3 named nursery lints"
+    )
 
 
 def test_each_contradiction_is_allowed_in_order() -> None:
