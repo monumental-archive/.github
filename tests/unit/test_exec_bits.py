@@ -143,13 +143,19 @@ def test_vendor_and_other_files_are_not_judged(
     assert judged(capfd) == (0, "lint:exec-bits: 1 scripts executable\n", "")
 
 
-def test_no_scripts_is_skipped(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+def test_no_scripts_is_skipped(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
+) -> None:
     """A repository with no shell scripts skips, by name."""
     tree.track("tool.py", mode=0o644)
-    assert judged(capfd) == (
-        0,
-        "lint:exec-bits: no shell scripts tracked, skipped\n",
-        "",
+    said = flushed()
+    assert judged(capfd) == (0, "", "")
+    assert (
+        said.at
+        == [said.getvalue()]
+        == ["lint:exec-bits: no shell scripts tracked, skipped\n"]
     )
 
 

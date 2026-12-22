@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from belt import decoded, findings, tracked
+from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -192,11 +193,9 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
 
-    task = findings.task_name()
     files = shell_files()
     if not files:
-        print(f"{task}: no shell tracked, skipped")
-        return 0
+        return skipped("no shell tracked")
     if args.mode == "lint":
-        return lint(task, files)
+        return lint(findings.task_name(), files)
     return subprocess.run([*SHFMT, "-w", *files]).returncode

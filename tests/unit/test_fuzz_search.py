@@ -1515,18 +1515,20 @@ def test_a_tree_with_nothing_to_fuzz_is_skipped(
     assert search_case.log("cargo") + search_case.log("go") == []
 
 
-def test_a_go_tree_with_no_fuzz_target_is_skipped(search_case: SearchCase) -> None:
+def test_a_go_tree_with_no_fuzz_target_is_skipped(
+    search_case: SearchCase, flushed: Callable[[], support.Flushed]
+) -> None:
     """A module whose packages hold no Fuzz test is skipped, green.
 
     Nothing ran and nothing failed `go list`, so the skip stands (#2279).
     """
     search_case.write("go.mod", "module example.com/x\n")
     search_case.env |= {"STUB_GO_FAIL": "test -list", "STUB_GO_FAIL_OUT": "FuzzLoad"}
+    said = flushed()
     result = search_case.run_task("audit:go-fuzz")
-    assert (result.returncode, result.stdout, result.stderr) == (
-        0,
-        "audit:go-fuzz: no Go fuzz targets, skipped\n",
-        "",
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert (
+        said.at == [said.getvalue()] == ["audit:go-fuzz: no Go fuzz targets, skipped\n"]
     )
 
 

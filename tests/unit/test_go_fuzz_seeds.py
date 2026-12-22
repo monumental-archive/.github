@@ -30,12 +30,16 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import findings, launcher
 from belt import go_fuzz_seeds as command
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 BASH = support.tool("bash")
 # A scratch repository must not inherit the caller's git: under a hook,
@@ -244,11 +248,15 @@ def test_each_module_runs_its_own_packages_in_its_own_directory(
     assert out.endswith("2 target(s) built, seed corpora clean\n"), out
 
 
-def test_no_fuzz_target_skips(go_fuzz_seeds: GoFuzzSeeds) -> None:
+def test_no_fuzz_target_skips(
+    go_fuzz_seeds: GoFuzzSeeds, flushed: Callable[[], support.Flushed]
+) -> None:
     """Tests but no target: listed, never run, skipped as before."""
     go_fuzz_seeds.module(".", NONE)
+    said = flushed()
     code, out, err, calls = go_fuzz_seeds.run_lint()
-    assert (code, out, err) == (0, SKIPPED, "")
+    assert (code, out, err) == (0, "", "")
+    assert said.at == [said.getvalue()] == [SKIPPED]
     assert calls == [f".|{LIST}"]
 
 

@@ -32,6 +32,7 @@ import argparse
 import os
 
 from belt import findings, stele_findings, tracked
+from belt.skipped import skipped
 
 EXIT_RED = 1
 # The canon's identity: the tree that tracks it is the canon (#738).
@@ -70,7 +71,6 @@ def main(argv: list[str]) -> int:
         input or owner; argparse's 2 on a usage error.
 
     """
-    task = findings.task_name()
     parser = argparse.ArgumentParser(
         prog="belt canon-assert",
         description="Run one of the canon's stele audits over the org",
@@ -97,8 +97,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     if not tracked.has(IDENTITY):
-        print(f"{task}: no tracked {IDENTITY}, not the canon, skipped", flush=True)
-        return 0
+        return skipped(f"no tracked {IDENTITY}, not the canon")
     missing = [each for each in args.needs if not tracked.tracked(each)]
     if missing:
         findings.finding(

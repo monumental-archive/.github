@@ -901,8 +901,7 @@ def write(
 
     if not path.exists():
         if not adopt:
-            print(f"{NAME}: no {path}, skipped")
-            return 0
+            return skipped(f"no {path}")
         path.write_text(render(adopted, provenance))
         print(f"{NAME}: adopted {path}: {noted}")
         return 0

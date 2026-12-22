@@ -580,7 +580,7 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
     if not measure and FANNED in env and fanned(env[FANNED], declared):
         return None
     if not plan.crates:
-        print(f"{LABEL}: no pgrx extension tracked, skipped")
+        skipped("no pgrx extension tracked")
         return None
     floor = not measure and held_floor()
     measured = measure or floor

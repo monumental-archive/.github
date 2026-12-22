@@ -277,8 +277,7 @@ def main(argv: list[str]) -> int:
     postgres = Postgres(members)
     verdicts = [v for m in members for v in verdicts_of(m, postgres)]
     if not verdicts:
-        say("no crate in the workspace, skipped")
-        return 0
+        return skipped("no crate in the workspace")
     for line, _ in verdicts:
         say(line)
     if any(red for _, red in verdicts):

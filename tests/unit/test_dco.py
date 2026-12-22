@@ -179,12 +179,16 @@ def test_a_synthetic_merge_judges_its_second_parent(
 
 
 def test_no_origin_main_is_skipped(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """A clone with no default branch to read from skips, by name."""
     tree.git("update-ref", "-d", "refs/remotes/origin/main")
     tree.commit("fix: unsigned\n")
-    assert judged(capfd) == (0, "lint:dco: no origin/main, skipped\n", "")
+    said = flushed()
+    assert judged(capfd) == (0, "", "")
+    assert said.at == [said.getvalue()] == ["lint:dco: no origin/main, skipped\n"]
 
 
 def test_a_sign_off_alone_in_the_subject_counts(

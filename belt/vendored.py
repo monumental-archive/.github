@@ -62,6 +62,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from belt import decoded, findings, tracked
+from belt.skipped import skipped
 
 EXIT_RED = 1
 MANIFEST = "PINNED.toml"
@@ -214,8 +215,7 @@ def main(argv: list[str]) -> int:
     task = findings.task_name()
     files = tracked.tracked(VENDORED)
     if not files:
-        print(f"{task}: no tracked file under a vendor/ directory, skipped")
-        return 0
+        return skipped("no tracked file under a vendor/ directory")
     manifests = [f for f in files if posixpath.basename(f) == MANIFEST]
     known = set(manifests)
     covered: dict[str, list[str]] = {m: [] for m in manifests}
