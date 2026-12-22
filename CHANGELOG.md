@@ -10,6 +10,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.83.7](https://github.com/monumental-archive/.github/compare/v1.83.6...v1.83.7) - 2026-12-22
+
+### Changed
+
+- install the whole belt in the gate ([#2888](https://github.com/monumental-archive/.github/pull/2888))
+- clear the job's environment for test collection ([#2889](https://github.com/monumental-archive/.github/pull/2889))
+- remove the gate's atlas-token secret and checker ([#2894](https://github.com/monumental-archive/.github/pull/2894))
+
+### Fixed
+
+- update monumental-archive/signer to 80c3f79 ([#2862](https://github.com/monumental-archive/.github/pull/2862))
+- update yq to 4.55.1 ([#2864](https://github.com/monumental-archive/.github/pull/2864))
+- lock file maintenance ([#2868](https://github.com/monumental-archive/.github/pull/2868))
+- update hypothesis to ==6.173.3 ([#2869](https://github.com/monumental-archive/.github/pull/2869))
+- update jdx/mise to 2026.12.8 ([#2870](https://github.com/monumental-archive/.github/pull/2870))
+- update github/codeql-action to v4.39.7 ([#2874](https://github.com/monumental-archive/.github/pull/2874))
+- update jdx/mise-action to v5.6.1 ([#2875](https://github.com/monumental-archive/.github/pull/2875))
+- delete audit:template-pins, which org-pins covers (#2871) ([#2873](https://github.com/monumental-archive/.github/pull/2873))
+- update monumental-archive/signer to 8887835 ([#2877](https://github.com/monumental-archive/.github/pull/2877))
+- update github:nextest-rs/nextest to 0.9.154 ([#2878](https://github.com/monumental-archive/.github/pull/2878))
+- update lefthook to 2.3.3 ([#2879](https://github.com/monumental-archive/.github/pull/2879))
+- report a language's mutation shards and totals as one job ([#2880](https://github.com/monumental-archive/.github/pull/2880))
+- update hypothesis to ==6.174.1 ([#2881](https://github.com/monumental-archive/.github/pull/2881))
+- hand ruff its own config in lint:python and fix:python ([#2882](https://github.com/monumental-archive/.github/pull/2882))
+- say a leg's or a subject's skip through skipped() ([#2890](https://github.com/monumental-archive/.github/pull/2890))
+- update jdx/mise to 2026.12.9 ([#2891](https://github.com/monumental-archive/.github/pull/2891))
+- print thirteen plain belt skips through skipped() ([#2892](https://github.com/monumental-archive/.github/pull/2892))
+
+### Documentation
+
+- answer regression_tests_added50 met, 422 of 608 ([#2866](https://github.com/monumental-archive/.github/pull/2866))
+
+### Dependencies
+
+- update monumental-archive-db to ea8b887 ([#2861](https://github.com/monumental-archive/.github/pull/2861))
+- update monumental-archive-db to b6589ee ([#2876](https://github.com/monumental-archive/.github/pull/2876))
+
 ## [1.83.6](https://github.com/monumental-archive/.github/compare/v1.83.5...v1.83.6) - 2026-12-19
 
 ### Fixed
