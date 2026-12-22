@@ -1540,6 +1540,25 @@ it (a data property, made a lint the id-token way); and
 `max-issues-per-linter`/`max-same-issues` are 0 — a capped report reads
 as complete when it is not.
 
+**gosec runs on production code, not on tests**
+(monumental-archive/stele#597). gosec models input an attacker controls
+reaching a path, a subprocess or a file mode, and a test's inputs are
+its own. gosec's own command leaves test files out unless `-tests` is
+given; golangci-lint analyses them for every linter, so gosec under it
+runs on tests until the config says otherwise. A repository says so in
+its own `.golangci.yml`, under `linters.exclusions.rules`, when gosec
+first fires in a test:
+
+```yaml
+- path: _test\.go
+  linters:
+    - gosec
+```
+
+The scaffold does not carry the rule: its exclusions are added where
+they first fire, and `warn-unused` reports one that nothing needs.
+Production code stays under every gosec rule.
+
 Like biome, **golangci-lint cannot be proven in this repository**: the
 canon tracks no Go, so `lint:go` skips clean here by construction and
 the rule set is exercised first in stele. Recorded rather than glossed,
