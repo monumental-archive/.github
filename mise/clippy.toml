@@ -40,6 +40,16 @@ check-private-items = true
 check-incompatible-msrv-in-tests = true
 allow-large-stack-frames-in-tests = false
 
+# A test's failure signal is a panic, and the ladder refuses every way a
+# test can make a fallible step: `.unwrap()` is `unwrap_used`,
+# `.expect("…")` is `expect_used`, and a test that returns `Result` is
+# `panic_in_result_fn` at its first assertion. `.expect("…")` is
+# `unwrap_used`'s own remedy, so it is the form a test takes. This is the
+# one `allow-*-in-tests` setting that is on, because it is the one case
+# with no accepted form: `assert!` satisfies `panic`, and `.get()`
+# satisfies `indexing_slicing` (docs/tooling-verdicts.md).
+allow-expect-in-tests = true
+
 # `unwrap`/`expect` in a const is still an unwrap. Both default to a free
 # pass for compile-time evaluation.
 allow-expect-in-consts = false
