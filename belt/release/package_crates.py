@@ -31,11 +31,10 @@ Exit status: 0 packaged, 1 refused, else cargo's own failing status.
 
 import argparse
 import hashlib
-import os
 import subprocess
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings
+from belt import cargo_workspace, decoded, findings, inputs
 from belt.release import crates_io_members
 
 PACKAGE = Path("target") / "package"
@@ -137,6 +136,8 @@ def package(flags: str) -> list[str]:
 def main(argv: list[str]) -> int:
     """Run the Package step.
 
+    EXCLUDE_FLAGS not set ends it at the launcher (the reader's refusal).
+
     Returns:
         The exit status: 0 packaged, 1 refused, else cargo's.
 
@@ -144,8 +145,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt package-crates", description="Run the Package step"
     ).parse_args(argv)
+    flags = inputs.stated("EXCLUDE_FLAGS")
     try:
-        refused = package(os.environ["EXCLUDE_FLAGS"])
+        refused = package(flags)
     except subprocess.CalledProcessError as e:
         return e.returncode
     for line in refused:
