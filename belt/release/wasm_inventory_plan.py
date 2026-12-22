@@ -18,10 +18,9 @@ Exit status: 0 planned, 1 refused, else cargo's own failing status.
 
 import argparse
 import json
-import os
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, workflow_command
+from belt import cargo_workspace, decoded, findings, inputs, workflow_command
 
 
 def packages(crate_dir: str) -> list[str]:
@@ -67,24 +66,21 @@ def the_package(names: list[str]) -> str:
 def main(argv: list[str]) -> int:
     """Run the plan step.
 
+    An input not set (the reader's refusal), a crate directory that is
+    not one package and cargo's refusal each end it at the launcher.
+
     Returns:
         The exit status: 0 planned.
-
-    Raises:
-        findings.RefusedError: no planned prefix stated, a crate
-            directory that is not one package, or cargo's refusal.
 
     """
     argparse.ArgumentParser(
         prog="belt wasm-inventory-plan",
         description="Emit the wasm-npm inventory plan",
     ).parse_args(argv)
-    prefix = os.environ.get("PLAN_DOC_PREFIX")
-    if not prefix:
-        raise findings.RefusedError(
-            "PLAN_DOC_PREFIX is unset — the step states the planned prefix of the class"
-        )
-    name = the_package(packages(os.environ["UNTRUSTED_CRATE_DIR"]))
+    prefix = inputs.required(
+        "PLAN_DOC_PREFIX", "the step states the planned prefix of the class"
+    )
+    name = the_package(packages(inputs.required("UNTRUSTED_CRATE_DIR")))
     doc = prefix + name
     entries = [{"class": "wasm-npm", "doc": doc, "params": {"cargoPackage": name}}]
     Path("plan").mkdir(exist_ok=True)

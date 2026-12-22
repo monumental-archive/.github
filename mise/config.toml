@@ -2485,8 +2485,8 @@ dir = "{{cwd}}"
 # config gets a green gate that checked almost nothing. Copy
 # scaffold/.golangci.yml — the org policy is `default: all` with
 # per-rule written disables, and v2 `run` also reports the enabled
-# formatters (gofumpt extra-rules, gci) as findings, so format drift
-# reds here too.
+# formatters (gofumpt with group-params, clothe-returns and
+# balance-calls, gci) as findings, so format drift reds here too.
 #
 # Multi-module trees are linted per go.mod, because golangci-lint
 # resolves one module context per invocation.

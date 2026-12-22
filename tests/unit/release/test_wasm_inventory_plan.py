@@ -250,9 +250,24 @@ def test_an_unset_prefix_is_refused(
     assert capfd.readouterr() == (
         "",
         (
-            "wasm-inventory-plan: PLAN_DOC_PREFIX is unset — the step states"
-            " the planned prefix of the class\n"
+            "wasm-inventory-plan: PLAN_DOC_PREFIX must be set (the step states"
+            " the planned prefix of the class)\n"
         ),
+    )
+    assert not (work / "plan").exists()
+    assert not (work.parent / "cargo.log").exists()
+
+
+def test_no_crate_directory_is_refused(
+    capfd: pytest.CaptureFixture[str], lay: Lay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step states the crate's directory; without it nothing runs (#2909)."""
+    work = lay([package("edtf-wasm")])
+    monkeypatch.delenv("UNTRUSTED_CRATE_DIR")
+    assert launcher.ended(lambda: wasm_inventory_plan.main([])) == 1
+    assert capfd.readouterr() == (
+        "",
+        "wasm-inventory-plan: UNTRUSTED_CRATE_DIR must be set\n",
     )
     assert not (work / "plan").exists()
     assert not (work.parent / "cargo.log").exists()
