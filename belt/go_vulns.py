@@ -21,8 +21,10 @@ In order:
   finds, so non-zero is a scan that did not complete, and its partial
   stream never reaches the judge;
   otherwise stele's verdict on the scan, the subject the module's path
-  as `go mod edit -json` reads it from the go.mod. Every module is
-  judged and every red one said, then the run is red once.
+  as `go mod edit -json` reads it from the go.mod, before the scan. A
+  module stele cannot judge (belt/stele_findings.py's refusals) is
+  said, and the walk goes on. Every module is judged and every red one
+  said, then the run is red once.
 
 Exit 0 every module judged clean, else the first red module's status.
 """
@@ -79,28 +81,31 @@ def scanned(scanner: str, directory: str, scan: Path) -> None:
 def judged(scanner: str, directory: str, scan: Path, vex: Path) -> int:
     """Scan one module and have stele judge the scan.
 
-    A scan that did not complete is said, and the walk goes on.
+    A scan that did not complete, or that stele could not judge, is
+    said, and the walk goes on. A go.mod that go cannot read ends it.
 
     Returns:
-        stele's status; govulncheck's own when the scan did not complete.
+        stele's status; the refusal's own when there is no verdict,
+        govulncheck's for a scan that did not complete.
 
     """
+    module = module_path(directory)
     try:
         scanned(scanner, directory, scan)
+        return stele_findings.main([
+            "assert",
+            "advisories",
+            "--",
+            "--scan",
+            str(scan),
+            "--vex",
+            str(vex),
+            "--subject",
+            module,
+        ])
     except findings.RefusedError as refused:
         refused.write()
         return refused.status
-    return stele_findings.main([
-        "assert",
-        "advisories",
-        "--",
-        "--scan",
-        str(scan),
-        "--vex",
-        str(vex),
-        "--subject",
-        module_path(directory),
-    ])
 
 
 def main(argv: list[str]) -> int:

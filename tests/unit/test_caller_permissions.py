@@ -226,7 +226,7 @@ def test_stele_missing_is_refused(
     error = refused.value
     assert (str(error), error.subject, error.detail, error.status) == (
         "stele missing from the belt",
-        "",
+        "stele assert permissions",
         (),
         1,
     )
@@ -236,10 +236,12 @@ def test_stele_missing_is_refused(
 def test_stele_missing_is_red_by_name(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The launcher writes it, under the task's name."""
+    """The launcher writes it, under the task's name, with no fix for a grant."""
     planted.plant("ci.yml")
     no_stele(planted.tree / "bin", monkeypatch)
-    expected = ["lint:caller-permissions: stele missing from the belt"]
+    expected = [
+        "lint:caller-permissions: stele assert permissions: stele missing from the belt"
+    ]
     assert run(capfd) == (1, [], expected)
 
 

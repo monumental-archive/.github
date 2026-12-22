@@ -3,7 +3,7 @@
 This file holds the in-process half. tests/repo/test_audit_scheduled_task.py
 runs the task's own body for the named schedulers and the collecting
 caller. These rows hold the rest of the helper, a row per branch, each
-asserting its message: zero belt audit tasks, a name that is a prefix
+asserting its message: a belt config naming no audit task, a name that is a prefix
 of another's, no config and no own task, own tasks with no workflow
 (alone and beside a red belt half), own tasks each run by a workflow,
 collected by the canon itself (`./`), a scheduler in a tracked file the
@@ -152,22 +152,25 @@ def helper_state(tmp_path: Path, env: support.Env) -> Helper:
     return Helper(tmp_path, env=env)
 
 
-def test_zero_belt_audits_is_red(
+def test_a_belt_config_naming_no_audit_task_is_refused(
     helper_state: Helper,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A belt config naming no audit task: the enumeration is broken."""
+    """A belt config naming no audit task: belt/own_audits.py's refusal."""
     helper_state.config('[tasks."lint:x"]\nrun = "x"\n')
     helper_state.enter(monkeypatch)
     status = checked()
     out, err = capfd.readouterr()
-    assert status == audit_scheduled.EXIT_RED
-    broken = (
-        "lint:audit-scheduled: zero belt audit tasks enumerated — the grep is broken"
-    )
-    assert err.splitlines() == [broken]
-    assert out.splitlines() == [NONE_OWN]
+    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert err.splitlines() == [
+        (
+            "lint:audit-scheduled: no audit:* tasks found in mise/config.toml"
+            " — the belt config is"
+        ),
+        ("  unreadable or has changed shape; refusing to call every audit task this"),
+        "  repository's own",
+    ]
 
 
 def test_a_prefix_name_is_not_its_longer_sibling(
@@ -348,15 +351,16 @@ def test_a_belt_config_not_utf8_is_an_error(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A tracked belt config that is not UTF-8 is refused by name, exit 2."""
+    """A tracked belt config that is not UTF-8: belt/own_audits.py's refusal."""
     helper_state.config(CONFIG)
     (helper_state.tree / "mise" / "config.toml").write_bytes(b"[tasks]\xff\n")
     helper_state.enter(monkeypatch)
     status = checked()
     out, err = capfd.readouterr()
-    assert (status, out) == (audit_scheduled.EXIT_ERROR, "")
+    assert (status, out) == (audit_scheduled.EXIT_RED, "")
     assert err == (
-        "lint:audit-scheduled: mise/config.toml: not UTF-8: byte 7 cannot be decoded\n"
+        "lint:audit-scheduled: mise/config.toml is not TOML:"
+        " not UTF-8: byte 7 cannot be decoded\n"
     )
 
 
@@ -424,7 +428,7 @@ def test_the_config_is_asked_of_the_working_tree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A GIT_DIR naming another repository does not hide the tree's config."""
-    helper_state.config('[tasks."lint:x"]\nrun = "x"\n')
+    helper_state.config(CONFIG)
     other = helper_state.tmp / "other"
     other.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=other, env=helper_state.env, check=True)
@@ -433,10 +437,7 @@ def test_the_config_is_asked_of_the_working_tree(
     status = checked()
     _out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_RED
-    broken = (
-        "lint:audit-scheduled: zero belt audit tasks enumerated — the grep is broken"
-    )
-    assert err.splitlines() == [broken]
+    assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
 
 
 def test_a_bad_call_names_the_command(

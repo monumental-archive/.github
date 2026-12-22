@@ -147,7 +147,7 @@ def main(argv: list[str]) -> int:
     if cargo is None:
         missing.append(findings.RefusedError(NO_CARGO))
     if shutil.which("stele") is None:
-        missing.append(findings.RefusedError("stele missing from the belt"))
+        missing.append(findings.RefusedError(stele_findings.NO_STELE))
     roots = [] if cargo is None else rust_workspaces.resolved()
     if cargo is not None and not roots:
         missing.append(findings.RefusedError(NO_MANIFEST))

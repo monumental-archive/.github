@@ -18,14 +18,15 @@ for those present. A verdict other than PASS with no findings is one
 finding, the document's subject and the verdict. Then
 `<task>: stele: <verdict>` goes to stdout.
 
-The exit status is stele's own, always. The refusals exit 1, each by
-name, recorded as its own finding and none of the report's (#1934): no
-stele on PATH; a schema other than SCHEMA (a consumer reading a schema
-it does not implement refuses, as the report schema requires; a stele
-pin whose report moves turns these tasks red until this moves with it);
-and output that is not one JSON document, the message carrying stele's
-status. `excused`, `staleExceptions` and `facts` do not move the
-verdict, so they are not recorded.
+The status is stele's own, the verdict alone. A run stele could not
+judge raises (#2905), a refusal with status 1 and none of the report's
+findings recorded (#1934): no stele on PATH (NO_STELE); a schema other
+than SCHEMA (a consumer reading a schema it does not implement refuses,
+as the report schema requires; a stele pin whose report moves turns
+these tasks red until this moves with it); and output that is not one
+JSON document, the message carrying stele's status. `excused`,
+`staleExceptions` and `facts` do not move the verdict, so they are not
+recorded.
 """
 
 import argparse
@@ -37,7 +38,8 @@ from belt import decoded, findings
 SCHEMA = 9
 # The one verdict that is not a finding.
 SOUND = frozenset({"PASS"})
-EXIT_REFUSED = 1
+# The one statement of it: every command that needs stele says this.
+NO_STELE = "stele missing from the belt"
 
 
 class NotAReportError(findings.RefusedError):
@@ -146,9 +148,12 @@ def main(argv: list[str]) -> int:
     """Run stele's assertion and record what it found.
 
     Returns:
-        stele's exit status; EXIT_REFUSED when its output is not a
-        report of SCHEMA, stele is not on PATH, or the arguments name
-        no assertion.
+        stele's exit status; argparse's 2 when the arguments name no
+        assertion.
+
+    Raises:
+        findings.RefusedError: there is no stele on PATH, or its output is
+            not a report of SCHEMA.
 
     """
     task = findings.task_name()
@@ -171,14 +176,12 @@ def main(argv: list[str]) -> int:
         ran = subprocess.run(
             ["stele", "assert", target, "--json", *rest], stdout=subprocess.PIPE
         )
-    except FileNotFoundError:
-        findings.finding(named, "stele is not on PATH")
-        return EXIT_REFUSED
+    except FileNotFoundError as err:
+        raise findings.RefusedError(NO_STELE, subject=named) from err
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:
-        findings.finding("", f"{named} exited {ran.returncode}: {err}")
-        return EXIT_REFUSED
+        raise findings.RefusedError(f"{named} exited {ran.returncode}: {err}") from err
     for each in report.findings:
         findings.finding(each.subject, each.message, each.detail)
     if report.verdict not in SOUND and not report.findings:

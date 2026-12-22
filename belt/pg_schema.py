@@ -231,15 +231,14 @@ def body(mode: str) -> int:
 
     Returns:
         `generated`'s status; 0 when there is no extension; the
-        derivation's or the registration's red status.
+        registration's red status.
 
     Raises:
-        findings.RefusedError: there is an extension and no cargo-pgrx.
+        findings.RefusedError: there is an extension and no cargo-pgrx;
+            a derivation that cannot be made is belt/pg_snapshots.py's.
 
     """
-    status, owned = pg_snapshots.derive()
-    if status != 0:
-        return status
+    owned = pg_snapshots.derive()
     if not owned:
         return skipped("no pgrx extension tracked")
     if shutil.which("cargo-pgrx") is None:

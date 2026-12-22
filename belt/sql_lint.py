@@ -10,8 +10,9 @@ leave out the pg-schema snapshots the belt owns (#1240):
 `fix:pg-schema` writes each as pgrx emits it, so sqlfluff's findings
 there are a red no edit can clear, and its fixes would make
 `lint:pg-schema` red. Which files those are is belt/pg_snapshots.py's
-one derivation; a red derivation reds the task before sqlfluff runs,
-never reading as "the belt owns nothing".
+one derivation; one that cannot be made is refused before sqlfluff
+runs, never reading as "the belt owns nothing", and a value of
+ORG_SQL_KEYWORD_COLUMNS that is not words is refused beside it (#2500).
 
 No SQL tracked is a skip, said before the snapshots are derived;
 only the belt's snapshots tracked is a skip that says so.
@@ -150,11 +151,14 @@ def main(argv: list[str]) -> int:
     """Run sqlfluff over the tracked SQL the belt does not own.
 
     Returns:
-        0 on a skip or a pass, the derivation's status when it is red,
-        `fix`'s status from `sqlfluff`; argparse's 2 on a usage error. A
-        lint finding, no sqlfluff, or a value of ORG_SQL_KEYWORD_COLUMNS
-        that is not words (said beside a red derivation too) is a
-        refusal.
+        0 on a skip or a pass, `fix`'s status from `sqlfluff`;
+        argparse's 2 on a usage error. A lint finding or no sqlfluff is
+        `sqlfluff`'s refusal.
+
+    Raises:
+        ExceptionGroup: the snapshots cannot be derived, or
+            ORG_SQL_KEYWORD_COLUMNS holds a token that is not a word,
+            one `findings.RefusedError` for each.
 
     """
     parser = argparse.ArgumentParser(
@@ -168,17 +172,25 @@ def main(argv: list[str]) -> int:
     files = selections.selected("sql")
     if not files:
         return skipped("no SQL tracked")
-    status, owned = pg_snapshots.derive()
-    if status != 0:
-        # A red derivation does not hide a value that is not words (#2500).
-        keyword_columns()
-        return status
+    # Neither input needs the other, so each one refused is said (#2500).
+    refused: list[findings.RefusedError] = []
+    owned: list[pg_snapshots.Snapshot] = []
+    columns: list[str] = []
+    try:
+        owned = pg_snapshots.derive()
+    except findings.RefusedError as err:
+        refused.append(err)
+    try:
+        columns = keyword_columns()
+    except findings.RefusedError as err:
+        refused.append(err)
+    if refused:
+        raise ExceptionGroup("lint:sql cannot read what it lints by", refused)
     chosen = linted(files, owned)
     left = len(files) - len(chosen)
     if not chosen:
         counted = f" ({left} pg-schema snapshot(s))" if args.mode == "lint" else ""
         return skipped(f"only belt-owned SQL tracked{counted}")
-    columns = keyword_columns()
     delivered = MISE / "sqlfluff.cfg"
     if not columns:
         return sqlfluff(args.mode, chosen, left, delivered)

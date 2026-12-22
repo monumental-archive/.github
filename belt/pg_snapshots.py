@@ -16,11 +16,11 @@ anywhere else is the repository's own SQL and stays linted.
 `derive` gives one Snapshot per extension: the snapshot's path, the
 package's name, its highest declared major and the crate's directory.
 None at all when no Cargo.toml is tracked or no member is an
-extension; the caller says which of those it was. Status 1 on a
-finding (cargo missing, an extension with no directory); a failed
-`cargo metadata`, or a document that names no workspace, ends the
-command at the launcher with its own status (#2444): a red derivation
-must never read as a workspace with no extension.
+extension; the caller says which of those it was. A derivation that
+cannot be made raises (#2905): cargo missing, an extension with no
+directory, and a failed `cargo metadata` or a document that names no
+workspace, with its own status (#2444). It must never read as a
+workspace with no extension.
 
 Stdlib only.
 """
@@ -33,7 +33,6 @@ from dataclasses import dataclass
 from belt import findings, rust_task, selections
 from belt.rust_task import NO_CARGO
 
-EXIT_RED = 1
 SNAPSHOT = "schema.snapshot.sql"
 
 
@@ -60,29 +59,30 @@ def snapshot_path(directory: str) -> str:
     return SNAPSHOT if directory == "." else f"{directory}/{SNAPSHOT}"
 
 
-def derive() -> tuple[int, list[Snapshot]]:
+def derive() -> list[Snapshot]:
     """Derive the snapshots the belt owns in the working directory's tree.
 
     Returns:
-        The status, and one Snapshot per extension; none on a red.
+        One Snapshot per extension; none when there is none.
+
+    Raises:
+        findings.RefusedError: cargo is missing, or it reports no
+            directory for an extension; a failed `cargo metadata` is
+            belt/cargo_workspace.py's.
 
     """
     if not selections.selected("cargo-manifests"):
-        return 0, []
+        return []
     if shutil.which("cargo") is None:
-        findings.finding("", NO_CARGO)
-        return EXIT_RED, []
-    # A failed read ends the command at the launcher (#2444), never an
-    # empty document read as a workspace with no extension.
+        raise findings.RefusedError(NO_CARGO)
     owned: list[Snapshot] = []
     for crate in rust_task.surface():
         if crate.kind != "pgrx":
             continue
         if not crate.dir:
-            findings.finding(
-                "", f"{crate.spec} is a pgrx extension cargo reports no directory for"
+            raise findings.RefusedError(
+                f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
-            return EXIT_RED, []
         owned.append(
             Snapshot(
                 path=snapshot_path(crate.dir),
@@ -91,4 +91,4 @@ def derive() -> tuple[int, list[Snapshot]]:
                 dir=crate.dir,
             )
         )
-    return 0, owned
+    return owned

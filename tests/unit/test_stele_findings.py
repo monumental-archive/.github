@@ -7,7 +7,9 @@ row's document and exits with the row's status. One row runs the
 belt's pinned stele itself on an SPDX document with one versionless
 PURL: the row that meets the real tool. The refusal of each field of
 the wrong type, and of another schema, is read from `read_report`,
-called on the document: a refusal of the belt's one kind (#2706).
+called on the document: a refusal of the belt's one kind (#2706). A
+run stele could not judge raises (#2905), and its rows end the call as
+the launcher does.
 """
 
 import json
@@ -18,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, stele_findings
+from belt import decoded, findings, launcher, stele_findings
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -263,7 +265,9 @@ def test_another_schema_is_refused_by_name(
 ) -> None:
     """Schema 10: refused, both numbers named, exit 1, only that recorded."""
     adapter.answer(monkeypatch, report("PASS", schema=10), 0)
-    status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    status = launcher.ended(
+        lambda: stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    )
     out, err = capfd.readouterr()
     assert status == 1, err
     assert "the report is schema 10; this adapter reads schema 9" in err
@@ -278,7 +282,9 @@ def test_output_that_is_not_json_is_refused_by_name(
 ) -> None:
     """Not one JSON document: refused with stele's status, exit 1."""
     adapter.answer(monkeypatch, "assert: FAIL\n", 3)
-    status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    status = launcher.ended(
+        lambda: stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    )
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert (
@@ -298,7 +304,9 @@ def test_a_malformed_finding_records_none(
         {"subject": "b"},
     ]
     adapter.answer(monkeypatch, report("FAIL", *entries), 1)
-    status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    status = launcher.ended(
+        lambda: stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    )
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert "findings[1]: assertion" in err
@@ -512,11 +520,29 @@ def test_no_stele_is_refused_by_name(
 ) -> None:
     """No stele on PATH: refused by name, exit 1, only that recorded."""
     adapter.answer(monkeypatch, report("PASS"), 0, path=str(adapter.dir / "empty"))
-    status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    status = launcher.ended(
+        lambda: stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    )
     _out, err = capfd.readouterr()
     assert status == 1, err
-    assert "stele is not on PATH" in err
-    assert adapter.refusal() == ("stele assert inventory", "stele is not on PATH")
+    assert err == f"{TASK}: stele assert inventory: {stele_findings.NO_STELE}\n"
+    assert adapter.refusal() == ("stele assert inventory", stele_findings.NO_STELE)
+
+
+def test_no_stele_raises_the_refusal(
+    adapter: Adapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No stele on PATH is no verdict: raised, on the assertion, status 1."""
+    adapter.answer(monkeypatch, report("PASS"), 0, path=str(adapter.dir / "empty"))
+    with pytest.raises(findings.RefusedError) as refused:
+        stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    got = refused.value
+    assert (str(got), got.subject, got.status) == (
+        "stele missing from the belt",
+        "stele assert inventory",
+        1,
+    )
+    assert adapter.records() == []
 
 
 def test_the_pinned_stele_gives_the_one_record(
@@ -528,7 +554,7 @@ def test_the_pinned_stele_gives_the_one_record(
     """A versionless PURL, judged by stele itself: the quoted record."""
     stele = support.optional_tool("stele")
     if stele is None:
-        pytest.skip("the belt's stele is not on PATH")
+        pytest.skip("no stele of the belt's on PATH")
     (adapter.dir / "a.spdx.json").write_text(json.dumps(SPDX))
     adapter.enter(monkeypatch, env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK))
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])

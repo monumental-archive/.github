@@ -17,7 +17,9 @@ Nothing reads a finding back out of a log.
    status. Code that cannot go on (an input not set, a tool missing or
    too old, a file or an answer that does not read) does not report: it
    raises `findings.RefusedError`, which carries the same fields, and
-   the launcher writes it (#2675).
+   the launcher writes it (#2675). A caller with more to say catches
+   the refusal: it raises it in an `ExceptionGroup` with its own, or,
+   in a walk, writes it with `write()` and goes on.
 2. **Each red job's issue is written from records.** The report,
    the canon action `.github/actions/standing-issue` given
    `findings: <dir>` (#2224), runs
