@@ -18,7 +18,8 @@ now keeps exactly the crates belt/release/crates_io_members.py names
 that cargo did not write.
 
 WHAT RUNS. The Package step's helper, belt/release/package_crates.py
-(#1384), its `main` called in this process (#1698), then the `run:`
+(#1384), its `main` called in this process (#1698) and, where a row
+ends in a refusal, ended as the launcher ends it, then the `run:`
 bodies of `Compute the subject manifest` and `Emit the inventory
 plan`, cut out of `.github/workflows/build-rust-crate.yml` as shipped,
 in order, the two bodies under `bash -c`, with a stub `cargo` first on
@@ -60,7 +61,7 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, workflow_yaml
+from belt import decoded, launcher, workflow_yaml
 from belt.release import package_crates
 from tests.repo import support as repo_support
 from tests.support import shared as support
@@ -453,7 +454,7 @@ def test_a_verified_run_that_wrote_nothing_is_refused(
     """Every member excluded leaves nothing to compare (#1384)."""
     flags = "".join(f" --exclude {m}" for m in MEMBERS)
     packaging = package(flags)
-    status = package_crates.main([])
+    status = launcher.ended(lambda: package_crates.main([]))
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert (
@@ -469,10 +470,13 @@ def test_a_failing_cargo_fails_the_step_with_its_status(
 ) -> None:
     """The uncompilable member, not excluded: cargo's 101 is the step's."""
     packaging = package("")
-    status = package_crates.main([])
+    status = launcher.ended(lambda: package_crates.main([]))
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == support.CARGO_FAILED
-    assert "failed to compile pgrx-pg-sys" in run.stderr
+    assert run.stderr == (
+        "error: failed to compile pgrx-pg-sys\n"
+        "package-crates: cargo package --workspace --locked exited 101\n"
+    )
     assert run.cargo == ONE_RUN
     assert not run.outputs
 
@@ -592,7 +596,7 @@ def test_metadata_not_cargo_s_shape_fails_by_field(
     """An unread member set is never an empty one."""
     packaging = package("", members=("edtf-core", "edtf-cli"))
     Path(packaging.environ["STUB_METADATA"]).write_text('{"packages": []}')
-    status = package_crates.main([])
+    status = launcher.ended(lambda: package_crates.main([]))
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
