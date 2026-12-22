@@ -10,6 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.84.1](https://github.com/monumental-archive/.github/compare/v1.84.0...v1.84.1) - 2026-12-22
+
+### Fixed
+
+- hold only a crate that publishes to a minimum rust ([#2956](https://github.com/monumental-archive/.github/pull/2956))
+- update hypothesis to ==6.175.0 ([#2958](https://github.com/monumental-archive/.github/pull/2958))
+
+### Documentation
+
+- say which package shape clippy accepts expect in ([#2955](https://github.com/monumental-archive/.github/pull/2955))
+
 ## [1.84.0](https://github.com/monumental-archive/.github/compare/v1.83.7...v1.84.0) - 2026-12-22
 
 ### Added
