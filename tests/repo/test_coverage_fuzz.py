@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_floor as cf
-from belt import coverage_measure
+from belt import coverage_measure, launcher
 from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support.coverage_tasks import Measured, measure_in
@@ -380,10 +380,13 @@ def test_adopt_writes_no_fuzz_line(
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
     monkeypatch.chdir(fuzz_case.tree)
-    status = cf.derive(cf.DEFAULT_PATH, measured.stdout, "coverage:adopt", adopt=True)
+    fuzz_case.write(".coverage-floor", "", track=False)
+    status = launcher.ended(
+        lambda: cf.adopt(cf.DEFAULT_PATH, measured.stdout, "coverage:adopt")
+    )
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out == "coverage-floor: adopted .coverage-floor: go 90 (measured 93.0)\n"
+    assert out == "coverage-floor: wrote .coverage-floor: go 90 (measured 93.0)\n"
     text = (fuzz_case.tree / ".coverage-floor").read_text()
     assert "fuzz-" not in text
     parsed, problems = cf.parse(text)

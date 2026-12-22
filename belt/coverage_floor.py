@@ -33,11 +33,15 @@ Two directions, one definition, each called in its caller's process:
          claims is refused as DRIFT, never repaired, on the reasoning
          that a floor found wrong is evidence the machinery was
          bypassed.
-  derive the release path (`belt derive-coverage-floor`) and its
-         write-mode sibling `coverage:adopt` hand over a fresh
-         measurement, one `<leg> <percent>` line per leg, calling
-         `derive` in their own process. The ratchet is applied here,
-         leg by leg, so both callers get the same law from the same
+  write  a fresh measurement, one `<leg> <percent>` line per leg, is
+         ratcheted into the file, by one of two entries (#2893).
+         `derive` is the release's (`belt derive-coverage-floor`): the
+         command reads the floor first, through `load`, and hands over
+         the lawful record, so `derive` reads no file and cannot write
+         a floor from nothing. `adopt` is `coverage:adopt`'s: it reads
+         the file `start` left, ratchets a record that holds and writes
+         over anything else. The ratchet is one function, `ratcheted`,
+         applied leg by leg, so both get the same law from the same
          code.
 
 Two legs are read off the gate (`SEPARATE`): `rust-branches` (#1359),
@@ -57,10 +61,11 @@ proposes what a corpus lacks; the floor holds no fuzz figure. A
 `fuzz-*` line, record or `dropped:`/`legs:` entry still in a file is
 refused by name, with the lines to delete.
 
-Opt-in is unchanged: a repository with no `.coverage-floor` owes nothing
-and skips clean in both directions. The belt offers the mechanism; the
-committed file is the repository's adoption and its number is the
-repository's choice.
+Opt-in is unchanged: a repository with no `.coverage-floor` owes nothing.
+Its commands say so: `load` answers None and the command skips, before
+it measures. No function here skips: `enforced` hands an audit's command
+the `Skip` it says. The belt offers the mechanism; the committed file is
+the repository's adoption and its number is the repository's choice.
 """
 
 import argparse
@@ -71,7 +76,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import decoded, findings
-from belt.skipped import Skip, skipped
+from belt.skipped import Skip
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -710,12 +715,6 @@ def render(
     return text
 
 
-def complain(problems: list[str], path: Path) -> None:
-    """Print every reason the file was refused, never only the first."""
-    for problem in problems:
-        findings.finding("", f"{path} {problem}")
-
-
 def load(path: Path) -> Record | None:
     """Read the committed floor, naming every reason it is refused.
 
@@ -798,35 +797,43 @@ def audited(leg: str, floor: Decimal, measure: Callable[[], list[str]]) -> int:
     return 0
 
 
-def ratchet(record: Record, measured: dict[str, Decimal], path: Path) -> bool:
-    """Hold each freshly measured leg to the floor it already has.
+def fallen(record: Record, measured: dict[str, Decimal], path: Path) -> list[str]:
+    """Name each freshly measured leg below the floor it already has.
 
-    Every leg is judged before anything returns, so one run names every
-    refusal rather than the first. The gate's line, not `floor + band`
-    (#1786): the release holds what every merged pull request already
-    held, so it cannot red main.
+    The gate's line, not `floor + band` (#1786): the release holds what
+    every merged pull request already held, so it cannot red main.
 
     Returns:
-        True when every leg may be rewritten, False (each reason
-        printed) when one would fall.
+        One line per leg that would fall, empty when none would.
 
     """
-    fallen = {
-        leg: quantise(figure)
+    return [
+        f"{leg}: measured {quantise(figure)}% is below its floor {held.floor}%. "
+        "The floor never falls, so it is not lowered: write the tests that "
+        f"put {leg} back to {held.floor}%, or consciously reset its floor by "
+        f"replacing the `{leg} measured` line of {path} with "
+        f"`{leg} reset: <why>`"
         for leg, figure in measured.items()
-        if leg in record.floors and quantise(figure) < record.floors[leg].floor
-    }
-    for leg, figure in fallen.items():
-        floor = record.floors[leg].floor
-        findings.finding(
-            leg,
-            f"measured {figure}% is below its floor {floor}%. "
-            "The floor never falls, so this release FAILS rather than "
-            f"lowering it: write the tests that put {leg} back to "
-            f"{floor}%, or consciously reset its floor by replacing the "
-            f"`{leg} measured` line of {path} with `{leg} reset: <why>`",
-        )
-    return not fallen
+        if (held := record.floors.get(leg)) is not None
+        and quantise(figure) < held.floor
+    ]
+
+
+def unmeasured(record: Record, measured: dict[str, Decimal], path: Path) -> list[str]:
+    """Name each leg the record holds a derivation to and it did not measure (#1666).
+
+    Returns:
+        One line per recorded leg neither measured nor consciously
+        dropped, empty when there is none.
+
+    """
+    return [
+        f"the floor records {leg} and this derivation measured "
+        "none. A leg leaves the record only on purpose: restore what it "
+        f"measures, or add `# dropped: {leg} <reason>` to {path}"
+        for leg in record.legs
+        if leg not in measured and leg not in record.dropped
+    ]
 
 
 def rederived(held: Held) -> Held:
@@ -843,167 +850,128 @@ def rederived(held: Held) -> Held:
 
 
 def carried(
-    record: Record, measured: dict[str, Decimal]
-) -> tuple[dict[str, Held], list[str]]:
+    record: Record, measured: dict[str, Decimal], provenance: str
+) -> tuple[dict[str, Held], str | None, list[str]]:
     """Choose what each leg's line is written from.
 
     A fresh figure that raises (or keeps) the leg's floor is written; one
     within the band keeps the record the leg states, its measurement or
     its reset, so the line never falls; a SEPARATE leg this run did not
     measure is carried as it stands, and a dropped leg leaves the file.
+    The file's provenance is the derivation that last wrote a leg's
+    record from its own measurement; one that held every leg within the
+    band keeps the file's.
 
     Returns:
-        Leg name to its floor, the gate's legs in the order measured, and
-        a line per leg saying what happened to it.
+        Leg name to its floor, the gate's legs in the order measured; the
+        file's provenance; and a line per leg saying what happened to it.
 
     """
     floors: dict[str, Held] = {}
+    derived = record.derived
     said: list[str] = []
     for leg, figure in measured.items():
         new = fresh(figure)
         old = record.floors.get(leg)
-        if old is None:
-            floors[leg] = new
-            said.append(f"{leg} joins at {new.floor} (measured {new.measured})")
-        elif new.floor >= old.floor:
-            floors[leg] = new
-            said.append(f"{leg} {old.floor} -> {new.floor} (measured {new.measured})")
-        else:
+        if old is not None and new.floor < old.floor:
             floors[leg] = rederived(old)
             said.append(
                 f"{leg} {old.floor} held (measured {new.measured}, "
                 f"within the {BAND}-point band)",
             )
+            continue
+        floors[leg] = new
+        derived = provenance
+        rise = f"{old.floor} ->" if old is not None else "joins at"
+        said.append(f"{leg} {rise} {new.floor} (measured {new.measured})")
     for leg in SEPARATE:
         if leg in record.floors and leg not in measured:
             floors[leg] = rederived(record.floors[leg])
             said.append(f"{leg} {floors[leg].floor} carried (not measured here)")
-    return floors, said
+    return floors, derived, said
 
 
-def write(
-    path: Path,
-    measured: dict[str, Decimal],
-    provenance: str,
-    *,
-    adopt: bool,
-) -> int:
-    """Re-derive every leg's floor from a fresh measurement.
+def ratcheted(
+    path: Path, record: Record, measured: dict[str, Decimal], provenance: str
+) -> None:
+    """Re-derive every leg's floor from a fresh measurement, none lower.
 
     `measured` is every leg this run measured, the gate's and any
     SEPARATE one. A leg the record names that this run did not measure
     refuses the derivation unless a `dropped:` line names it; a SEPARATE
     leg the file already holds and this run did not measure is carried
     through as it stands, so a release measuring on stable keeps the
-    nightly's figure.
+    nightly's figure. Every leg is judged before the one refusal names
+    each that did not hold, the first as its message (#2675).
 
-    Returns:
-        0 when the file was written or the repository owes nothing, and 1
-        when the ratchet refuses or the committed file is not the
-        machinery's to overwrite.
+    Raises:
+        findings.RefusedError: a leg would fall, or a recorded one was
+            not measured, each named; the file is left as it stands.
 
     """
-    adopted = {leg: fresh(figure) for leg, figure in measured.items()}
-    noted = ", ".join(
-        f"{leg} {held.floor} (measured {held.measured})"
-        for leg, held in adopted.items()
-    )
-
-    if not path.exists():
-        if not adopt:
-            return skipped(f"no {path}")
-        path.write_text(render(adopted, provenance))
-        print(f"{NAME}: adopted {path}: {noted}")
-        return 0
-
-    record, problems = parse(decoded.load_text(path.read_bytes()))
-    if record is None:
-        if not adopt:
-            complain(problems, path)
-            findings.finding(
-                "",
-                "a release does not repair a floor it did not "
-                "write — fix the file, then release",
-            )
-            return 1
-        # `coverage:adopt` is the write-mode channel and a human running
-        # it IS the conscious act, so a recordless, drifted or old-shape
-        # floor is exactly what it exists to migrate. It still cannot
-        # lower a floor whose record parses: that path falls through to
-        # the ratchet below.
-        path.write_text(render(adopted, provenance))
-        print(f"{NAME}: rewrote {path}: {noted}")
-        return 0
-
-    rising = ratchet(record, measured, path)
-    kept_legs = record_holds(record, list(measured), path)
-    if not rising or not kept_legs:
-        return 1
-
-    floors, said = carried(record, measured)
-    # The provenance is the derivation that last wrote a leg's record
-    # from its own measurement; one that held every leg within the band
-    # keeps the file's.
-    moved = any(
-        leg not in record.floors or fresh(figure).floor >= record.floors[leg].floor
-        for leg, figure in measured.items()
-    )
-    path.write_text(render(floors, provenance if moved else record.derived))
+    red = fallen(record, measured, path) + unmeasured(record, measured, path)
+    if red:
+        raise findings.RefusedError(red[0], red[1:])
+    floors, derived, said = carried(record, measured, provenance)
+    path.write_text(render(floors, derived))
     for line in said:
         print(f"{NAME}: {line}")
-    return 0
 
 
-def recorded(record: Record) -> list[str]:
-    """Name every leg the record demands a measurement of.
-
-    Returns:
-        The `legs:` record's legs.
-
-    """
-    return list(record.legs)
-
-
-def record_holds(record: Record, legs: list[str], path: Path) -> bool:
-    """Hold a derivation to the legs the record names (#1666).
+def measurement(source: str) -> dict[str, Decimal]:
+    """Read the measurement a floor is written from.
 
     Returns:
-        True when every recorded leg was measured or is consciously
-        dropped, False (each missing leg named) otherwise.
+        Leg name to its figure, at least one of them a leg the gate
+        measures.
+
+    Raises:
+        findings.RefusedError: a line does not read, each named, or no
+            leg the gate measures was measured.
 
     """
-    missing = [
-        leg for leg in recorded(record) if leg not in legs and leg not in record.dropped
-    ]
-    for leg in missing:
-        findings.finding(
-            "",
-            f"the floor records {leg} and this derivation measured "
-            "none. A leg leaves the record only on purpose: restore what it "
-            f"measures, or add `# dropped: {leg} <reason>` to {path}",
-        )
-    return not missing
-
-
-def derive(path: Path, source: str, provenance: str, *, adopt: bool) -> int:
-    """Re-derive each leg's floor from its own measurement.
-
-    Returns:
-        A process exit status.
-
-    """
-    every, problems = legs(source)
+    measured, problems = legs(source)
     if problems:
-        complain(problems, path)
-        return 1
-    if not any(not apart(leg) for leg, _ in every):
-        findings.finding(
-            "",
-            "no leg was measured — a derivation that reads "
-            "nothing must not write a floor",
+        raise findings.RefusedError(problems[0], problems[1:])
+    if all(apart(leg) for leg, _ in measured):
+        raise findings.RefusedError(
+            "no leg was measured — a derivation that reads nothing must not"
+            " write a floor"
         )
-        return 1
-    return write(path, dict(every), provenance, adopt=adopt)
+    return dict(measured)
+
+
+def derive(path: Path, record: Record, source: str, provenance: str) -> None:
+    """Re-derive the floor a release read: the release's entry.
+
+    `record` is what `load` read from `path`. A measurement that does
+    not read refuses through `measurement`, and a leg that would fall
+    through `ratcheted`; either way the file is left as it stands.
+    """
+    ratcheted(path, record, measurement(source), provenance)
+
+
+def adopt(path: Path, source: str, provenance: str) -> None:
+    """Write the floor from a measurement: `coverage:adopt`'s entry.
+
+    A human running `coverage:adopt` is the conscious act, so a file
+    that does not hold to its law (the empty one `start` leaves, a
+    recordless, drifted or old-shape one) is written over: it is what
+    the task exists to migrate. One that holds is ratcheted as a release
+    ratchets it, so adoption lowers no floor. The refusals are
+    `measurement`'s and `ratcheted`'s.
+    """
+    measured = measurement(source)
+    record, _ = parse(decoded.load_text(path.read_bytes()))
+    if record is not None:
+        ratcheted(path, record, measured, provenance)
+        return
+    floors = {leg: fresh(figure) for leg, figure in measured.items()}
+    path.write_text(render(floors, provenance))
+    noted = ", ".join(
+        f"{leg} {held.floor} (measured {held.measured})" for leg, held in floors.items()
+    )
+    print(f"{NAME}: wrote {path}: {noted}")
 
 
 def gate_legs(path: Path) -> tuple[str, ...]:
@@ -1089,13 +1057,12 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
     except findings.RefusedError as refused:
         unread, record = refused, None
     measured, problems = legs(source)
-    lines = [f"{path} {problem}" for problem in problems]
     if unread is not None:
-        raise findings.RefusedError(str(unread), [*unread.detail, *lines])
+        raise findings.RefusedError(str(unread), [*unread.detail, *problems])
     if record is None:
         return
-    if lines:
-        raise findings.RefusedError(lines[0], lines[1:])
+    if problems:
+        raise findings.RefusedError(problems[0], problems[1:])
     names = [leg for leg, _ in measured]
     red: list[str] = []
     for leg, pct in measured:
@@ -1111,7 +1078,7 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
             red.append(f"{leg}: {pct}% is below its derived floor {held.floor}%")
             continue
         print(f"{label}: {leg} leg holds its floor {held.floor} ({pct}%)")
-    owned = [leg for leg in recorded(record) if owner(leg) in jobs and leg not in names]
+    owned = [leg for leg in record.legs if owner(leg) in jobs and leg not in names]
     red += unaccounted(record, owned)
     if red:
         first, *rest = red

@@ -201,6 +201,21 @@ def logged(script: str, *args: str, discover: bool = False) -> str:
     return f"{script} {named} discover={'1' if discover else ''} task=coverage:adopt"
 
 
+@pytest.fixture
+def started(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> Planted:
+    """Run the `start` step first: `write` meets the tree the task gives it.
+
+    Returns:
+        The row's Planted, its floor the empty one `start` leaves.
+
+    """
+    monkeypatch.setenv("STUB_TEST", "1")
+    assert said(capfd, "start") == (0, "", "")
+    return planted
+
+
 WRONG = [[], ["adopt"]]
 PROBED = logged("coverage-measure", "probe", discover=True)
 ALL = logged("coverage-measure", discover=True)
@@ -296,32 +311,32 @@ def test_write_with_nothing_measurable_says_so_and_writes_nothing(
 
 
 def test_write_derives_the_floor_from_every_leg(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    started: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A Python tree: the legs, measured with discovery, written as the floor."""
-    planted.files("helper.py")
+    started.files("helper.py")
     monkeypatch.setenv("STUB_PROBE", "python")
     monkeypatch.setenv("STUB_LEGS", "python 90.0\npython-branches 85.0")
     want = (
         0,
         (
-            "coverage-floor: adopted .coverage-floor: python 88.0 (measured 90.0),"
+            "coverage-floor: wrote .coverage-floor: python 88.0 (measured 90.0),"
             " python-branches 83.0 (measured 85.0)\n"
         ),
         "",
     )
-    assert (said(capfd, "write"), planted.calls()) == (want, [PROBED, ALL, PGRX])
-    floor = planted.floor() or ""
+    assert (said(capfd, "write"), started.calls()) == (want, [PROBED, ALL, PGRX])
+    floor = started.floor() or ""
     assert "python 88.0\n" in floor
     # The derivation is recorded as this step's (#1872).
     assert "\n# derived: coverage:adopt\n" in floor, floor
 
 
 def test_write_adds_each_pgrx_major(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    started: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The pgrx selector's lines join the legs (#1656)."""
-    planted.files("helper.py")
+    started.files("helper.py")
     monkeypatch.setenv("STUB_PROBE", "python")
     monkeypatch.setenv("STUB_LEGS", "python 90.0")
     monkeypatch.setenv("STUB_PGRX", "pgrx-pg17 95.0\n")
@@ -329,44 +344,44 @@ def test_write_adds_each_pgrx_major(
     assert (status, out) == (
         0,
         (
-            "coverage-floor: adopted .coverage-floor: python 88.0 (measured 90.0),"
+            "coverage-floor: wrote .coverage-floor: python 88.0 (measured 90.0),"
             " pgrx-pg17 90 (measured 95.0)\n"
         ),
     )
 
 
 def test_write_without_the_nightly_writes_no_rust_branches_line(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    started: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cargo.toml with no FUZZ_TOOLCHAIN: said, and the selector never runs."""
-    planted.files("Cargo.toml")
+    started.files("Cargo.toml")
     monkeypatch.setenv("STUB_PROBE", "rust")
     monkeypatch.setenv("STUB_LEGS", "rust 90.0")
     status, out, _ = said(capfd, "write")
-    assert (status, out, planted.calls()) == (
+    assert (status, out, started.calls()) == (
         0,
         (
             "coverage:adopt: no FUZZ_TOOLCHAIN declared, so no rust-branches line"
             " (branch coverage needs the dated nightly)\n"
-            "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0)\n"
+            "coverage-floor: wrote .coverage-floor: rust 88.0 (measured 90.0)\n"
         ),
         [PROBED, ALL, PGRX],
     )
 
 
 def test_write_with_the_nightly_adds_the_rust_branches_line(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    started: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cargo.toml and FUZZ_TOOLCHAIN: the rust-branches line is measured (#1359)."""
-    planted.files("Cargo.toml")
+    started.files("Cargo.toml")
     monkeypatch.setenv("STUB_PROBE", "rust")
     monkeypatch.setenv("STUB_LEGS", "rust 90.0")
     monkeypatch.setenv("FUZZ_TOOLCHAIN", "nightly-2026-11-01")
     status, out, _ = said(capfd, "write")
-    assert (status, out, planted.calls()) == (
+    assert (status, out, started.calls()) == (
         0,
         (
-            "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0),"
+            "coverage-floor: wrote .coverage-floor: rust 88.0 (measured 90.0),"
             " rust-branches 75.0 (measured 77.0)\n"
         ),
         [PROBED, ALL, PGRX, logged("coverage-measure", "rust-branches")],
@@ -374,17 +389,17 @@ def test_write_with_the_nightly_adds_the_rust_branches_line(
 
 
 def test_write_adds_the_go_branches_line_where_go_mod_is(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    started: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A Go tree: gobco's line is measured beside the legs (#1546)."""
-    planted.files("go.mod")
+    started.files("go.mod")
     monkeypatch.setenv("STUB_PROBE", "go")
     monkeypatch.setenv("STUB_LEGS", "go 95.0")
     status, out, _ = said(capfd, "write")
-    assert (status, out, planted.calls()) == (
+    assert (status, out, started.calls()) == (
         0,
         (
-            "coverage-floor: adopted .coverage-floor: go 90 (measured 95.0),"
+            "coverage-floor: wrote .coverage-floor: go 90 (measured 95.0),"
             " go-branches 78.0 (measured 80.0)\n"
         ),
         [PROBED, ALL, PGRX, GO_BRANCHES],

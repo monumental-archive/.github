@@ -31,6 +31,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_floor as cf
+from belt import launcher
 
 PERCENT = st.decimals(min_value=0, max_value=100, allow_nan=False, places=None)
 # A provenance is one line of text: no line breaks of any kind.
@@ -129,12 +130,17 @@ def test_refuses_unchanged_or_rises(
         path = Path(scratch) / ".coverage-floor"
         before = cf.render(before_floors, provenance)
         path.write_text(before)
+        record, _ = cf.parse(before)
+        if record is None:
+            pytest.fail("a rendered file did not read back")
         with (
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            status = cf.write(
-                path, {"go": second, "rust": other_second}, provenance, adopt=False
+            status = launcher.ended(
+                lambda: cf.derive(
+                    path, record, f"go {second}\nrust {other_second}\n", provenance
+                )
             )
         after = path.read_text()
     falls = cf.quantise(second) < floor(first) or cf.quantise(other_second) < floor(

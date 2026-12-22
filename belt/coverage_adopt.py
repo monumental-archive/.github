@@ -20,11 +20,13 @@ created.
 `write` is the measurement coverage:adopt always made: every leg the
 tree measures, the pgrx majors, the rust-branches line where the
 repository declares its nightly (#1359) and the go-branches line where
-go.mod is (#1546), then coverage_floor's writer, in this process,
-writes it. coverage_measure.py's `lines` is called in this process
-(#2444), and a refusal of it ends the step at the launcher; the
-go-branches line is belt/coverage_go_branches.py's, in this process, and
-its refusal does the same.
+go.mod is (#1546), then `coverage_floor.adopt`, in this process, writes
+it. That entry reads the floor, not this command (#2893): the file
+exists, `start` having seen to it, and one that holds to its law is
+ratcheted, any other written over. coverage_measure.py's `lines` is
+called in this process (#2444), and a refusal of it ends the step at the
+launcher; the go-branches line is belt/coverage_go_branches.py's, in
+this process, and its refusal does the same, as does the floor's own.
 """
 
 import argparse
@@ -67,17 +69,14 @@ def start() -> int:
     """Refuse a tree with no `test` task, else leave a floor file to measure.
 
     Returns:
-        A process exit status.
+        0: the tree has a floor file.
+
+    Raises:
+        findings.RefusedError: the tree has no `test` task.
 
     """
-    try:
-        defined = "test" in mise_tasks.tasks()
-    except findings.RefusedError as err:
-        findings.finding("", str(err))
-        return 1
-    if not defined:
-        findings.finding("", NO_TEST, [REMEDY])
-        return 1
+    if "test" not in mise_tasks.tasks():
+        raise findings.RefusedError(NO_TEST, [REMEDY])
     floor = coverage_floor.DEFAULT_PATH
     if not floor.is_file():
         floor.touch()
@@ -117,15 +116,17 @@ def write() -> int:
     """Measure the run `test` left and write the floor from it.
 
     Returns:
-        A process exit status; a refused measurement ends the step at
-        the launcher, with its status.
+        0: the floor is written, or there is nothing to measure. A
+        refused measurement or floor ends the step at the launcher, with
+        its status.
 
     """
     found = legs()
     if found is None:
         return 0
     source = "\n".join(found) + "\n"
-    return coverage_floor.derive(coverage_floor.DEFAULT_PATH, source, LABEL, adopt=True)
+    coverage_floor.adopt(coverage_floor.DEFAULT_PATH, source, LABEL)
+    return 0
 
 
 def main(argv: list[str]) -> int:

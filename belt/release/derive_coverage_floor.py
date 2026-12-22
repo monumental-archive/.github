@@ -13,13 +13,17 @@ landing zone.
 
 The ratchet law lives in belt/coverage_floor.py, with the drift check
 `coverage:check` runs, so there is one definition of "the floor never
-falls" rather than a release-time copy of it; this command calls its
-writer in process. If a leg measures below its floor (the line the
+falls" rather than a release-time copy of it. This command reads the
+floor, through `coverage_floor.load`, before it asks the forge or
+measures anything (#2893): no file is its skip, and a file that does not
+hold to its law ends the step in `load`'s refusal, each problem naming
+its own remedy. It hands the lawful record to `coverage_floor.derive`,
+which only ratchets. If a leg measures below its floor (the line the
 gate already held, so a merged pull request cannot red this step,
-#1786) the writer refuses by the leg's name and this step fails the
-Release PR, loudly, before a version number is spent. A floor file in
-the shape before #2143 is refused the same way, naming
-`mise run coverage:adopt`: a release never migrates it.
+#1786) it refuses by the leg's name and this step fails the Release PR,
+loudly, before a version number is spent. A floor file in the shape
+before #2143 is one `load` refuses, naming `mise run coverage:adopt`: a
+release never migrates it.
 
 The gate already measured this commit (#1622): the merge queue's run
 judged the tree that lands, and kept the leg lines coverage:check held
@@ -166,12 +170,15 @@ def derive(version: str) -> int:
     """Read or measure every leg, then re-derive the floor from them.
 
     Returns:
-        The step's exit status.
+        0: the floor is written, or there is none to re-derive. A floor
+        the law refuses, a failed measurement and a leg that would fall
+        each end the step at the launcher.
 
     """
     # Opt-in, unchanged and explicit (#652): a repository with no floor
     # has adopted no coverage ratchet and owes nothing.
-    if not coverage_floor.DEFAULT_PATH.is_file():
+    record = coverage_floor.load(coverage_floor.DEFAULT_PATH)
+    if record is None:
         emit("")
         return skipped(f"no {coverage_floor.DEFAULT_PATH}")
     sha = subprocess.run(
@@ -182,15 +189,9 @@ def derive(version: str) -> int:
     ).stdout.strip()
     legs = read(sha) or measured(sha)
     source = f"{legs}\n{extension(sha)}\n"
-    status = coverage_floor.derive(
-        coverage_floor.DEFAULT_PATH,
-        source,
-        f"v{version}",
-        adopt=False,  # pragma: no mutate -- None is as false to the writer
-    )
-    if status == 0:
-        emit(str(coverage_floor.DEFAULT_PATH))
-    return status
+    coverage_floor.derive(coverage_floor.DEFAULT_PATH, record, source, f"v{version}")
+    emit(str(coverage_floor.DEFAULT_PATH))
+    return 0
 
 
 def main(argv: list[str]) -> int:

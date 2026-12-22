@@ -174,6 +174,7 @@ def run_task(
             (tree / "target" / name / "old-compiler-test").write_text("")
     if facts["floor"] is not None:
         (tree / ".coverage-floor").write_text(facts["floor"])
+    if facts["floor"]:
         tracked.append(".coverage-floor")
 
     # The stubs stand in for the Rust toolchain, so rustup's own selection
@@ -214,6 +215,9 @@ LINE_RUN = "stable llvm-cov report --lcov --output-path <reports>/lcov.info"
 # What a row expects of the call log (or of the parse's problems), named
 # so each expected list carries its element type.
 EMPTY: list[str] = []
+# The floor coverage:adopt's `start` leaves for its `write`: empty, and
+# not tracked.
+STARTED = ""
 LINE_ONLY: list[str] = [LINE_RUN]
 BRANCH_ONLY: list[str] = [BRANCH_RUN]
 LINE_THEN_BRANCH: list[str] = [LINE_RUN, BRANCH_RUN]
@@ -382,12 +386,12 @@ def test_adopt_with_the_nightly_writes_a_derived_line(planted: Planted) -> None:
     """Both legs measured; the file parses with the branch line derived."""
     done, tree, calls = planted(
         "coverage:adopt",
-        floor=None,
+        floor=STARTED,
         branches="73.48",
     )
     assert done.returncode == 0, done.stderr
     assert (
-        "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0),"
+        "coverage-floor: wrote .coverage-floor: rust 88.0 (measured 90.0),"
         " rust-branches 71.4 (measured 73.4)\n"
     ) in done.stdout
     parsed, problems = cf.parse((tree / ".coverage-floor").read_text())
@@ -405,7 +409,7 @@ def test_adopt_without_the_nightly_writes_no_line(planted: Planted) -> None:
     """No FUZZ_TOOLCHAIN: the rust leg only, and the reason printed."""
     done, tree, calls = planted(
         "coverage:adopt",
-        floor=None,
+        floor=STARTED,
         toolchain=None,
     )
     assert done.returncode == 0, done.stderr
