@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, mutants_python, pytest_run
+from belt import findings, launcher, mutants_python, pytest_run, shard
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -216,6 +216,33 @@ def test_a_malformed_shard_is_red_with_the_readers_message(
         " is not a shard (k/n, 1 <= k <= n)\n"
     )
     assert not (tmp_path / "repo" / "mutants").exists()
+
+
+def test_a_shard_that_does_not_read_raises_as_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal is raised whole: the leg its subject, a usage error's status."""
+    monkeypatch.setenv("MUTANTS_SHARD", "first")
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.main([])
+    refused = raised.value
+    assert (refused.subject, refused.status) == ("python", 2)
+    assert str(refused) == "MUTANTS_SHARD='first' is not a shard (k/n, 1 <= k <= n)"
+
+
+def test_a_shard_refusals_detail_is_carried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader's own lines are kept when the leg names itself."""
+
+    def refuse(raw: str, variable: str) -> tuple[int, int] | None:
+        raise findings.RefusedError(f"{variable}={raw!r}", ["why", "remedy"])
+
+    monkeypatch.setenv("MUTANTS_SHARD", "first")
+    monkeypatch.setattr(shard, "parse", refuse)
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.main([])
+    assert raised.value.detail == ("why", "remedy")
 
 
 def test_no_configuration_skips_clean_by_name(

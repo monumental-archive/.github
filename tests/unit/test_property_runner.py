@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, pytest_run, shard
+from belt import decoded, findings, launcher, pytest_run, shard
 from belt.testing import property_runner
 from belt.tree import ROOT
 
@@ -153,7 +153,9 @@ def test_a_collection_that_failed_is_red_by_its_status(
     """Pytest could not collect (an import error): exit 1, its status named."""
     stub = Pytest((2, []))
     labelled("gate")
-    status = property_runner.run("gate", [Path("prop_x.py")], {}, pytest_main=stub)
+    status = launcher.ended(
+        lambda: property_runner.run("gate", [Path("prop_x.py")], {}, pytest_main=stub)
+    )
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == f"{GATE_LABEL}: pytest could not collect the files (exit 2)\n"
@@ -545,10 +547,28 @@ def test_a_shard_that_is_not_k_of_n_is_a_usage_error(
 ) -> None:
     """ORG_SHARD=3/2 is refused by name, exit 2, nothing run."""
     monkeypatch.setenv(shard.VARIABLE, "3/2")
-    assert property_runner.main(["gate", "prop_a.py"]) == property_runner.EXIT_USAGE
+    status = launcher.ended(lambda: property_runner.main(["gate", "prop_a.py"]))
+    assert status == property_runner.EXIT_USAGE
     assert capfd.readouterr().err == (
         f"{GATE_LABEL}: ORG_SHARD='3/2' is not a shard (k/n, 1 <= k <= n)\n"
     )
+    assert ran.calls == []
+
+
+def test_a_shard_refusals_detail_is_carried(
+    ran: Ran, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader's own lines are kept when the runner says it is usage."""
+
+    def refuse(raw: str) -> tuple[int, int] | None:
+        raise findings.RefusedError(f"{raw!r} is refused", ["why", "remedy"])
+
+    monkeypatch.setenv(shard.VARIABLE, "3/2")
+    monkeypatch.setattr(shard, "parse", refuse)
+    with pytest.raises(findings.RefusedError) as raised:
+        property_runner.main(["gate", "prop_a.py"])
+    refused = raised.value
+    assert (refused.detail, refused.status) == (("why", "remedy"), 2)
     assert ran.calls == []
 
 

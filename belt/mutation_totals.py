@@ -234,6 +234,9 @@ def main(argv: list[str]) -> int:
         0 when every shard reported and nothing survived, or when every
         shard skipped; 1 on any refusal or survivor.
 
+    Raises:
+        findings.RefusedError: no shard reported a summary.
+
     """
     parser = argparse.ArgumentParser(
         prog="belt mutation-totals",
@@ -254,10 +257,10 @@ def main(argv: list[str]) -> int:
     lang = args.language
     found = rows(Path(args.directory), lang)
     if not found:
-        findings.finding(
-            lang, "no shard reported a summary — every shard died before its last line"
+        raise findings.RefusedError(
+            "no shard reported a summary — every shard died before its last line",
+            subject=lang,
         )
-        return EXIT_RED
     tally = Tally(lang, found[0])
     for row in found:
         tally.add(row)

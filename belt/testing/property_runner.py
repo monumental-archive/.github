@@ -182,6 +182,9 @@ def run(
     Returns:
         0 when every property held, 1 otherwise.
 
+    Raises:
+        findings.RefusedError: pytest could not collect the files.
+
     """
     label = LABELS[profile]
     seed = None
@@ -213,8 +216,9 @@ def run(
     if said:
         return 1
     if collected != 0:
-        findings.finding("", f"pytest could not collect the files (exit {collected})")
-        return 1
+        raise findings.RefusedError(
+            f"pytest could not collect the files (exit {collected})"
+        )
     status = pytest_main(
         arguments(
             profile,
@@ -251,6 +255,10 @@ def main(argv: list[str]) -> int:
     Returns:
         The run's exit status.
 
+    Raises:
+        findings.RefusedError: ORG_SHARD names no shard, a usage
+            error's status.
+
     """
     parser = argparse.ArgumentParser(
         prog="belt property-runner", description="Run the property files"
@@ -269,8 +277,7 @@ def main(argv: list[str]) -> int:
     try:
         named = shard.parse(os.environ.get(shard.VARIABLE, ""))
     except findings.RefusedError as bad:
-        findings.finding("", str(bad))
-        return EXIT_USAGE
+        raise findings.RefusedError(str(bad), bad.detail, status=EXIT_USAGE) from bad
     chosen = files
     environ = dict(os.environ)
     if named is not None and named != (1, 1):

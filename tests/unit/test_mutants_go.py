@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, go_toolchain, mutants_go
+from belt import decoded, go_toolchain, launcher, mutants_go
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -340,7 +340,7 @@ class Planted:
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.chdir(self.tree)
         self.capfd.readouterr()
-        status = mutants_go.main([])
+        status = launcher.ended(lambda: mutants_go.main([]))
         out, err = self.capfd.readouterr()
         return Ran(status, out, err)
 
