@@ -62,7 +62,6 @@ import datetime as dt
 import re
 import subprocess
 import sys
-import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -357,8 +356,7 @@ def fetch(args: Args) -> int:
 
     Returns:
         0, having printed the predecessor's version where it was fetched;
-        `gh`'s status where the listing failed, 1 where extracting
-        failed.
+        `gh`'s status where the listing failed.
 
     """
     status, rows = listing(args.repo)
@@ -393,11 +391,7 @@ def fetch(args: Args) -> int:
             stream=sys.stderr,
         )
         return 0
-    try:
-        archives.extract(Path(args.tarball), Path(args.dest))
-    except tarfile.TarError as error:
-        print(f"{args.tarball}: {error}", file=sys.stderr)
-        return 1
+    archives.extract(Path(args.tarball), Path(args.dest))
     print(prev.version)
     return 0
 
