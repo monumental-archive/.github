@@ -53,15 +53,12 @@ own.
 ## Notes for consumers
 
 A repo joins the org's governance by copying the stubs in `scaffold/`
-(`scaffold/README.md` lists them) and adopting the CI workflow template
-— about six lines:
+(`scaffold/README.md` lists them) and adopting the gate: copy the
+workflow template, `workflow-templates/ci.yml`, whole, and replace its
+`$default-branch` with the default branch's name.
 
-```yaml
-jobs:
-  ci:
-    uses: monumental-archive/.github/.github/workflows/ci.yml@<commit-sha>
-```
-
+One line of the template calls the shared gate:
+`uses: monumental-archive/.github/.github/workflows/ci.yml@<commit-sha>`.
 The doubled `.github` in the path is correct: workflows must live under
 `.github/workflows/` and this repository is itself called `.github`. Pin
 by full commit SHA — `uses:` accepts no contexts or expressions.
