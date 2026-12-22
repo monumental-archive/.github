@@ -22,12 +22,11 @@ Exit status: 0 written, 1 refused, 2 usage.
 
 import argparse
 import json
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, workflow_command
+from belt import decoded, findings, inputs, workflow_command
 
 MAJOR = re.compile(r"^[0-9]+$")
 
@@ -85,21 +84,16 @@ class Cell:
         }
 
 
-def cell(crate_dir: Path, major: str, prefix: str | None) -> Cell:
+def cell(crate_dir: Path, major: str, prefix: str) -> Cell:
     """Name the cell this step plans.
 
     Returns:
         The cell.
 
     Raises:
-        findings.RefusedError: no prefix, or a major that is not a number.
+        findings.RefusedError: a major that is not a number.
 
     """
-    if not prefix:
-        raise findings.RefusedError(
-            "PLAN_DOC_PREFIX is unset — the class's planned prefix names the document",
-            annotate=True,
-        )
     if not MAJOR.match(major):
         raise findings.RefusedError(
             f"major {major!r} is not a Postgres major", annotate=True
@@ -118,6 +112,8 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Run the step.
 
+    A prefix not set is the input reader's refusal.
+
     Returns:
         The exit status: 0 written, 1 refused, 2 usage.
 
@@ -131,7 +127,12 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
-    one = cell(Path(args.crate_dir), args.major, os.environ.get("PLAN_DOC_PREFIX"))
+    prefix = inputs.required(
+        "PLAN_DOC_PREFIX",
+        "the class's planned prefix names the document",
+        annotate=True,
+    )
+    one = cell(Path(args.crate_dir), args.major, prefix)
     out = Path("plan")
     out.mkdir(exist_ok=True)
     entries: list[dict[str, object]] = [one.entry()]

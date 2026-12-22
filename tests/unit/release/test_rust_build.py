@@ -226,14 +226,11 @@ pytestmark = pytest.mark.usefixtures("_outside_mise")
 @pytest.mark.parametrize(
     ("inputs", "message"),
     [
-        ({"TARGET": ""}, "rust-build: TARGET is unset"),
-        ({"STAGE_DIR": ""}, "rust-build: STAGE_DIR is unset"),
+        ({"TARGET": ""}, "rust-build: TARGET must be set"),
+        ({"STAGE_DIR": ""}, "rust-build: STAGE_DIR must be set"),
         (
             {"PLAN_CLASS": "oci-image"},
-            (
-                "rust-build: PLAN_CLASS is set but PLAN_DOC_PREFIX is not"
-                " — a plan names a document"
-            ),
+            "rust-build: PLAN_DOC_PREFIX must be set (a plan names a document)",
         ),
     ],
 )
@@ -247,13 +244,28 @@ def test_a_missing_input_is_refused(
     assert run.log == []
 
 
-def test_a_class_with_no_prefix_raises_its_refusal() -> None:
-    """The plan's reader raises the refusal, annotated, status 1."""
+@pytest.mark.parametrize("name", ["TARGET", "STAGE_DIR"])
+def test_the_inputs_are_the_mapping_s(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name the mapping lacks is refused, whatever the environment holds."""
+    given = {"TARGET": GNU, "STAGE_DIR": "stage"}
+    monkeypatch.setenv(name, given.pop(name))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
+        rust_build.compile_and_stage(given)
+
+
+def test_a_class_with_no_prefix_raises_its_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The plan's reader refuses, annotated, whatever the environment holds."""
+    monkeypatch.setenv("PLAN_DOC_PREFIX", "sbom-image-")
     with pytest.raises(findings.RefusedError) as refused:
         rust_build.inventory({"PLAN_CLASS": "oci-image"})
     error = refused.value
     assert (str(error), error.subject, error.status, error.annotate) == (
-        "PLAN_CLASS is set but PLAN_DOC_PREFIX is not — a plan names a document",
+        "PLAN_DOC_PREFIX must be set (a plan names a document)",
         "",
         1,
         True,

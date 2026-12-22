@@ -200,7 +200,7 @@ def test_no_prefix_is_refused(plant: Plant, capfd: pytest.CaptureFixture[str]) -
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
-        "PLAN_DOC_PREFIX is unset — the class's planned prefix names the document",
+        "PLAN_DOC_PREFIX must be set (the class's planned prefix names the document)",
     )
 
 
@@ -213,7 +213,7 @@ def test_an_empty_prefix_is_refused(
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
         run,
-        "PLAN_DOC_PREFIX is unset — the class's planned prefix names the document",
+        "PLAN_DOC_PREFIX must be set (the class's planned prefix names the document)",
     )
 
 

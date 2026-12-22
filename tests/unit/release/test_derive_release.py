@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import findings
 from belt.release import derive_release
 from belt.tree import ROOT
 from tests.support import shared as support
@@ -157,6 +158,28 @@ def test_the_facts_are_derived_and_split(
     ]
 
 
+def test_a_blank_title_and_description_are_steles_to_default(stele: Stele) -> None:
+    """The caller's image inputs default to blank: passed on, not refused."""
+    env = {**FACTS_ENV, "IMAGE_TITLE": "", "IMAGE_DESCRIPTION": ""}
+    assert stele.derive("facts", {**env, "GITHUB_OUTPUT": str(stele.output)}) == 0
+    assert "\n--title\n\n--description\n\n" in stele.log.read_text()
+
+
+@pytest.mark.parametrize("name", [*FACTS_ENV, "GITHUB_OUTPUT"])
+def test_a_facts_input_not_set_is_refused(
+    stele: Stele, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name the mapping lacks is refused, and no output is written.
+
+    The environment holds it: the mapping handed over is the one read.
+    """
+    given = {**FACTS_ENV, "GITHUB_OUTPUT": str(stele.output)}
+    monkeypatch.setenv(name, given.pop(name))
+    with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
+        derive_release.facts(given)
+    assert not stele.output.read_text()
+
+
 def test_a_failing_facts_derivation_writes_nothing(
     capfd: pytest.CaptureFixture[str], stele: Stele
 ) -> None:
@@ -204,6 +227,30 @@ def test_a_basename_names_the_documents(stele: Stele, basename: str) -> None:
     (argv,) = stele.calls()
     assert "dist/edtf-1.2.3.spdx.json" in argv
     assert "dist/edtf-1.2.3.vex.openvex.json" in argv
+
+
+def test_no_basename_stated_names_the_repository(stele: Stele) -> None:
+    """SBOM_BASENAME is optional: not stated, the repository's name stands."""
+    given = vex_env("")
+    del given["SBOM_BASENAME"]
+    assert derive_release.vex(given) == 0
+    (argv,) = stele.calls()
+    assert "dist/repo-1.2.3.spdx.json" in argv
+
+
+@pytest.mark.parametrize("name", ["VERSION", "GITHUB_REPOSITORY", "SBOM_CREATED"])
+def test_a_vex_input_not_set_is_refused(
+    stele: Stele, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name the mapping lacks is refused before stele runs.
+
+    The environment holds it: the mapping handed over is the one read.
+    """
+    given = vex_env("")
+    monkeypatch.setenv(name, given.pop(name))
+    with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
+        derive_release.vex(given)
+    assert not stele.log.exists()
 
 
 def test_an_undecided_advisory_fails_the_step(stele: Stele) -> None:

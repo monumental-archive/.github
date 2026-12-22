@@ -19,7 +19,7 @@ their inputs and routes what stele prints.
   document name. Writes dist/<base>-<version>.vex.openvex.json; a
   gate-class advisory with no decision fails here.
 
-Exit status: stele's own.
+Exit status: 1 an input not set, else stele's own.
 """
 
 import argparse
@@ -28,6 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from belt import inputs
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -39,6 +40,8 @@ OUTPUTS = ("facts=", "epoch=")
 
 def facts(env: Mapping[str, str]) -> int:
     """Derive the facts, the outputs to GITHUB_OUTPUT.
+
+    An input not set is the reader's refusal.
 
     Returns:
         stele's exit status; nothing is written when it failed.
@@ -52,24 +55,24 @@ def facts(env: Mapping[str, str]) -> int:
             "--archetype",
             "versioned",
             "--version",
-            env["VERSION"],
+            inputs.required("VERSION", env=env),
             "--repo",
-            env["GITHUB_REPOSITORY"],
+            inputs.required("GITHUB_REPOSITORY", env=env),
             "--server-url",
-            env["GITHUB_SERVER_URL"],
+            inputs.required("GITHUB_SERVER_URL", env=env),
             "--git-dir",
             ".",
             "--title",
-            env["IMAGE_TITLE"],
+            inputs.stated("IMAGE_TITLE", env=env),
             "--description",
-            env["IMAGE_DESCRIPTION"],
+            inputs.stated("IMAGE_DESCRIPTION", env=env),
         ],
         stdout=subprocess.PIPE,
         text=True,
     )
     if done.returncode != 0:
         return done.returncode
-    with Path(env["GITHUB_OUTPUT"]).open("a") as out:
+    with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as out:
         for line in done.stdout.splitlines():
             if line.startswith(OUTPUTS):
                 out.write(f"{line}\n")
@@ -82,15 +85,17 @@ def vex(env: Mapping[str, str]) -> int:
     """Derive the release's VEX over every inventory in dist/.
 
     The documents' base is SBOM_BASENAME, or the repository's name, a
-    leading dot dropped either way, as the inventories were named.
+    leading dot dropped either way, as the inventories were named. An
+    input not set is the reader's refusal.
 
     Returns:
         stele's exit status.
 
     """
-    version = env["VERSION"]
-    _, repository = env["GITHUB_REPOSITORY"].split("/")
-    base = (env["SBOM_BASENAME"] or repository).removeprefix(".")
+    version = inputs.required("VERSION", env=env)
+    repo = inputs.required("GITHUB_REPOSITORY", env=env)
+    _, repository = repo.split("/")
+    base = (env.get("SBOM_BASENAME") or repository).removeprefix(".")
     return subprocess.run([
         "stele",
         "derive",
@@ -106,11 +111,11 @@ def vex(env: Mapping[str, str]) -> int:
         "--vex",
         f"{ROOT}/security/vex",
         "--repo",
-        env["GITHUB_REPOSITORY"],
+        repo,
         "--version",
         version,
         "--released",
-        env["SBOM_CREATED"],
+        inputs.required("SBOM_CREATED", env=env),
         "--out",
         f"dist/{base}-{version}.vex.openvex.json",
     ]).returncode

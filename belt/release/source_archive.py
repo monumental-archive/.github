@@ -9,11 +9,11 @@ The name is the repository's, after the owner, with a leading dot
 stripped: the .github repository would otherwise get a hidden-file
 basename, so its asset is visible and predictable.
 
-Two refusals. The second build must equal the first byte for byte, or
-the archive is not reproducible and nothing downstream can check it.
-And the archive must list more than half as many entries as the tree
-tracks: a smoke test that it holds the tagged tree, not an empty or
-truncated stream.
+Two refusals of the archive. The second build must equal the first byte
+for byte, or the archive is not reproducible and nothing downstream can
+check it. And the archive must list more than half as many entries as
+the tree tracks: a smoke test that it holds the tagged tree, not an
+empty or truncated stream.
 
 Exit status: 0 built, 1 refused, else git's own failing status.
 """
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-from belt import findings, workflow_command
+from belt import findings, inputs, workflow_command
 
 
 def git(*args: str) -> bytes:
@@ -60,6 +60,8 @@ def archive(base: str, version: str, out: Path) -> str:
 def build(env: Mapping[str, str]) -> str:
     """Build, rebuild, compare and count.
 
+    An input not set is the reader's refusal.
+
     Returns:
         The notice line for the step's log.
 
@@ -67,8 +69,8 @@ def build(env: Mapping[str, str]) -> str:
         findings.RefusedError: the builds differ, or the archive is too short.
 
     """
-    version = env["VERSION"]
-    _, repository = env["GITHUB_REPOSITORY"].split("/")
+    version = inputs.required("VERSION", env=env)
+    _, repository = inputs.required("GITHUB_REPOSITORY", env=env).split("/")
     base = f"{repository.removeprefix('.')}-{version}"
     dist = Path("dist")
     dist.mkdir(exist_ok=True)

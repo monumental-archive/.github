@@ -447,6 +447,36 @@ def test_a_version_that_is_not_the_tags_raises_its_refusal() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "name", ["UNTRUSTED_CRATE_DIR", "UNTRUSTED_VERSION", "GITHUB_REPOSITORY"]
+)
+def test_an_input_not_set_is_refused(pack: Pack, name: str) -> None:
+    """A name the mapping lacks is refused before npm runs.
+
+    The environment holds it: the mapping handed over is the one read.
+    """
+    packing = pack(package())
+    given = {k: v for k, v in os.environ.items() if k != name}
+    with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
+        pack_wasm.pack(given)
+    assert not packing.npm_log.exists()
+
+
+def test_no_output_file_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step's outputs have nowhere to go: refused by name."""
+    packing = pack(package())
+    monkeypatch.delenv("GITHUB_OUTPUT")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert (run.returncode, run.stderr) == (
+        1,
+        "pack-wasm: GITHUB_OUTPUT must be set\n",
+    )
+    assert not run.outputs
+
+
 # npm pack must leave bytes behind.
 def test_an_empty_tarball_is_refused(
     capfd: pytest.CaptureFixture[str], pack: Pack
