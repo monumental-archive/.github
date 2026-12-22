@@ -9,6 +9,7 @@ asserts the exact lines and exit status.
 """
 
 import shutil
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-LABEL = "audit:mutants: rust"
+LABEL = "mutation-totals: rust"
 
 
 class Totals:
@@ -65,7 +66,7 @@ def totals(
         The row's Totals.
 
     """
-    as_task("audit:mutants")
+    as_task("mutation-totals")
     return Totals(tmp_path, capsys)
 
 
@@ -82,15 +83,14 @@ def test_four_clean_shards_one_empty(totals: Totals) -> None:
 
 
 def test_a_survivor_in_one_shard_reds_the_total(totals: Totals) -> None:
-    """The measure is one answer: any survivor anywhere is red."""
+    """Any survivor anywhere is red, and the totals are the one finding (#2865)."""
     for k in range(1, 4):
         totals.shard(k, f"{k}/4\t3\t3\t0\t0\twhole")
     totals.shard(4, "4/4\t3\t2\t1\t0\twhole")
     assert totals.run_totals() == 1
     want = [f"{LABEL}: across 4 shards: 12 mutants, 11 killed, 1 survived, 0 excluded"]
-    assert totals.out == want
-    want = [f"{LABEL}: red — the survivors are named in their shards' logs"]
     assert totals.err == want
+    assert not totals.out
 
 
 @pytest.mark.parametrize("missing", [1, 3, 4])
@@ -105,25 +105,12 @@ def test_missing_shard_is_red_by_name(totals: Totals, missing: int) -> None:
     assert not totals.out
 
 
-def test_the_totals_reach_the_log_before_the_survivor_finding(
-    totals: Totals, flushed: Callable[[], support.Flushed]
-) -> None:
-    """The totals line is flushed, so the red after it never comes first."""
-    totals.shard(1, "1/1\t3\t2\t1\t0\twhole")
-    out = flushed()
-    assert mutation_totals.main([str(totals.dir), "rust"]) == 1
-    want = f"{LABEL}: across 1 shards: 3 mutants, 2 killed, 1 survived, 0 excluded\n"
-    assert out.at == [want]
-
-
-def test_a_survivor_beside_a_missing_shard_is_said_too(totals: Totals) -> None:
-    """A missing shard does not hide a survivor in a shard that reported."""
+def test_a_survivor_beside_a_missing_shard_states_no_totals(totals: Totals) -> None:
+    """The population is unknown, so the refusal is the one finding (#2865)."""
     totals.shard(1, "1/2\t3\t2\t1\t0\twhole")
     assert totals.run_totals() == 1
-    assert totals.err == [
-        f"{LABEL}: shard 2/2 reported nothing — it died or judged nothing",
-        f"{LABEL}: red — the survivors are named in their shards' logs",
-    ]
+    want = [f"{LABEL}: shard 2/2 reported nothing — it died or judged nothing"]
+    assert totals.err == want
     assert not totals.out
 
 
@@ -207,7 +194,7 @@ def test_shard_rows_sum_their_excluded_counts(totals: Totals) -> None:
     assert totals.run_totals("typescript") == 0, totals.err
     want = [
         (
-            "audit:mutants: typescript: across 3 shards:"
+            "mutation-totals: typescript: across 3 shards:"
             " 6 mutants, 5 killed, 0 survived, 3 excluded"
         )
     ]
@@ -222,7 +209,7 @@ def test_a_lone_shard_rows_excluded_count_is_read_as_a_number(
     assert totals.run_totals("typescript") == 0, totals.err
     want = [
         (
-            "audit:mutants: typescript: across 1 shards:"
+            "mutation-totals: typescript: across 1 shards:"
             " 4 mutants, 4 killed, 0 survived, 3 excluded"
         )
     ]
@@ -281,7 +268,7 @@ def test_no_mutant_in_any_shard_is_red(totals: Totals) -> None:
     assert totals.run_totals("typescript") == 1
     want = [
         (
-            "audit:mutants: typescript: no shard mutated anything"
+            "mutation-totals: typescript: no shard mutated anything"
             " — across 2 shards, 0 mutants"
         )
     ]
@@ -338,11 +325,11 @@ def test_only_the_named_language_is_totalled(totals: Totals) -> None:
     assert totals.run_totals("go") == 1
     want = [
         (
-            "audit:mutants: go: across 2 shards:"
+            "mutation-totals: go: across 2 shards:"
             " 10 mutants, 2 killed, 8 survived, 0 excluded"
         ),
     ]
-    assert totals.out == want
+    assert totals.err == want
 
 
 def test_rows_are_read_in_shard_order(totals: Totals) -> None:
@@ -366,13 +353,21 @@ def test_a_field_with_no_number_reads_as_zero(totals: Totals) -> None:
     assert totals.out == want
 
 
-def test_unnamed_task_is_audit_mutants(
+def test_a_workflow_step_records_under_the_command(
     totals: Totals, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A workflow step names no task: the findings are audit:mutants's."""
+    """A step names no task: the launcher's argv[0], the command, is it (#2865)."""
     monkeypatch.delenv("MISE_TASK_NAME")
+    monkeypatch.setattr(sys, "argv", ["mutation-totals", str(totals.dir), "rust"])
+    totals.shard(1, "1/1\t3\t2\t1\t0\twhole")
     assert totals.run_totals() == 1
-    assert totals.err[0].startswith(f"{LABEL}: no shard reported a summary")
+    want = [
+        (
+            "mutation-totals: rust: across 1 shards:"
+            " 3 mutants, 2 killed, 1 survived, 0 excluded"
+        )
+    ]
+    assert totals.err == want
 
 
 def test_language_is_required(totals: Totals) -> None:

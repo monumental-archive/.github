@@ -30,7 +30,10 @@ run judged nothing, writes no file), when shards disagree about n,
 about adoption, about what the excluded count covers, or about a
 `whole` excluded count, when the judged shards together hold no
 mutant (each shard may hold none; the population may not), and when
-any survivor exists. No language is written here.
+any survivor exists: the totals are then the finding, not a printed
+line. Past a refusal the population is unknown, so no totals are
+stated; the shards' own findings name their survivors. No language is
+written here.
 
 Numbers are read the way awk read them when this was shell: the
 leading integer of a field, or 0 where it has none.
@@ -40,14 +43,11 @@ from __future__ import annotations
 
 import argparse
 import itertools
-import os
 import re
 from pathlib import Path
 
 from belt import decoded, findings
 
-# The task this command reports for, where mise named none (#1934).
-TASK = "audit:mutants"
 EXIT_RED = 1
 COVERS = ("whole", "shard")
 _LEADING = re.compile(r"\s*([-+]?\d+)")
@@ -181,42 +181,50 @@ class Tally:
             if str(k) not in self.seen
         )
 
+    def totals(self) -> str:
+        """Word the one answer, printed when green and the finding when red.
 
-def verdict(tally: Tally, label: str) -> int:
-    """Say the totals, or each refusal and any survivor as a finding.
+        Returns:
+            The totals across the shards.
+
+        """
+        return (
+            f"across {self.n} shards: {self.mutants} mutants,"
+            f" {self.killed} killed, {self.survived} survived,"
+            f" {self.excluded} excluded"
+        )
+
+
+def verdict(tally: Tally) -> int:
+    """Say the totals, or what is red as findings.
 
     A refusal leaves the population unknown, so what only the whole
     population can say (not adopted, no mutant, the totals) is said
-    only past none; a survivor in a shard that reported is red
-    whatever else is.
+    only past none.
 
     Returns:
         0 when green or not adopted, else 1.
 
     """
-    lang, n = tally.language, tally.n
-    red = bool(tally.refusals)
-    for refusal in tally.refusals:
-        findings.finding(lang, refusal)
-    if not red:
-        if not any(tally.adopted):
-            print(f"{label}: not adopted, skipped in all {n} shards")
-        elif not tally.mutants:
-            findings.finding(
-                lang, f"no shard mutated anything — across {n} shards, 0 mutants"
-            )
-            red = True
-        else:
-            print(
-                f"{label}: across {n} shards: {tally.mutants} mutants,"
-                f" {tally.killed} killed, {tally.survived} survived,"
-                f" {tally.excluded} excluded",
-                flush=True,
-            )
+    lang = tally.language
+    label = f"{findings.task_name()}: {lang}"
+    if tally.refusals:
+        for refusal in tally.refusals:
+            findings.finding(lang, refusal)
+        return EXIT_RED
+    if not any(tally.adopted):
+        print(f"{label}: not adopted, skipped in all {tally.n} shards")
+        return 0
+    if not tally.mutants:
+        findings.finding(
+            lang, f"no shard mutated anything — across {tally.n} shards, 0 mutants"
+        )
+        return EXIT_RED
     if tally.survived:
-        findings.finding(lang, "red — the survivors are named in their shards' logs")
-        red = True
-    return EXIT_RED if red else 0
+        findings.finding(lang, tally.totals())
+        return EXIT_RED
+    print(f"{label}: {tally.totals()}")
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -243,7 +251,6 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    os.environ.setdefault("MISE_TASK_NAME", TASK)
     lang = args.language
     found = rows(Path(args.directory), lang)
     if not found:
@@ -255,4 +262,4 @@ def main(argv: list[str]) -> int:
     for row in found:
         tally.add(row)
     tally.close()
-    return verdict(tally, f"{TASK}: {lang}")
+    return verdict(tally)

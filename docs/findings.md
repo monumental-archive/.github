@@ -19,12 +19,14 @@ Nothing reads a finding back out of a log.
    `belt standing-issue --findings <dir>`, which reads every `*.jsonl`
    in the directory. A red job's issue lists the findings whose task
    one of its failing steps ran: named after `mise run` in the step's
-   name, in a `[<task>]` prefix of its output, or the file name of a
-   `.py` or `.sh` script the step's name runs. A finding whose task no
-   red job's failing step ran is listed in every red job's issue,
-   under `## Recorded outside this job's failing step`. Each task's
-   findings are listed new apart from those still red since the
-   issue's last body.
+   name, in a `[<task>]` prefix of its output, the file name of a
+   `.py` or `.sh` script the step's name runs, or the belt command the
+   step's name runs, whose record carries the command's name
+   (`mutation-totals`). A finding whose task no red job's failing step
+   ran is listed in every red job's issue, under
+   `## Recorded outside this job's failing step`. Each task's findings
+   are listed new apart from those still red since the issue's last
+   body.
 3. **A red leg always shows its failing step.** A leg whose step ran a
    task with a record points at its findings above the output; any
    other says no finding was recorded. The output is shown either way:
