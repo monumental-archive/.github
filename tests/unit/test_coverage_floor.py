@@ -228,19 +228,18 @@ def test_a_leg_measured_at_100_is_written_at_90(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The cap is every leg's (#1786): 100 measured, 90 held."""
-    with Tree(None) as tree:
-        status = cf.derive(
-            tree.path,
-            "plpgsql 100\nplpgsql-branches 87.5\n",
-            "coverage:adopt",
-            adopt=True,
+    with Tree("") as tree:
+        status = launcher.ended(
+            lambda: cf.adopt(
+                tree.path, "plpgsql 100\nplpgsql-branches 87.5\n", "coverage:adopt"
+            )
         )
         got = (status, *capfd.readouterr())
         text = tree.written()
     assert (
         0,
         (
-            f"coverage-floor: adopted {tree.path}: plpgsql 90 (measured "
+            f"coverage-floor: wrote {tree.path}: plpgsql 90 (measured "
             "100.0), plpgsql-branches 85.5 (measured 87.5)\n"
         ),
         "",
@@ -305,7 +304,7 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
         assert (status, *capfd.readouterr()) == (
             1,
             "",
-            refused + f"  {tree.path} measurement 'go high' is not `<leg> <percent>`\n",
+            refused + "  measurement 'go high' is not `<leg> <percent>`\n",
         )
         status = launcher.ended(lambda: cf.planned(tree.path, '"15"'))
         assert (status, *capfd.readouterr()) == (
@@ -316,10 +315,8 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
         )
 
 
-def test_no_floor_file_exits_0(
-    capfd: pytest.CaptureFixture[str], flushed: Callable[[], support.Flushed]
-) -> None:
-    """No `.coverage-floor`: every entry point owes nothing."""
+def test_no_floor_file_exits_0(capfd: pytest.CaptureFixture[str]) -> None:
+    """No `.coverage-floor`: every reader owes nothing."""
     with Tree(None) as tree:
         assert cf.load(tree.path) is None
         assert cf.floor_of(tree.path, "rust-branches") is None
@@ -330,10 +327,6 @@ def test_no_floor_file_exits_0(
         status = launcher.ended(lambda: cf.planned(tree.path, '["15"]'))
         out, err = capfd.readouterr()
         assert (status, out, err) == (0, "", "")
-        said = flushed()
-        status = cf.derive(tree.path, "go 85.4\n", "v1.0.0", adopt=False)
-        assert (status, capfd.readouterr().err) == (0, "")
-        assert said.at == [said.getvalue()] == [f"{TASK}: no {tree.path}, skipped\n"]
         assert tree.text() is None
 
 
@@ -361,8 +354,8 @@ def test_each_leg_is_derived_from_its_own_figure(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A weaker leg no longer sets a stronger leg's floor."""
-    with Tree(None) as tree:
-        cf.derive(tree.path, "go 85.4\nrust 61.5\n", "v0.21.0", adopt=True)
+    with Tree("") as tree:
+        launcher.ended(lambda: cf.adopt(tree.path, "go 85.4\nrust 61.5\n", "v0.21.0"))
         capfd.readouterr()
         parsed = clean(tree.written())
     assert (
@@ -825,7 +818,11 @@ def test_hand_edited_floor_is_refused_as_drift(
 def test_healthy_release_raises_the_floor(capfd: pytest.CaptureFixture[str]) -> None:
     """A ceiling that held rewrites the leg's floor upwards."""
     with Tree(record(PY)) as tree:
-        status = cf.derive(tree.path, "python 86.8\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 86.8\n", "v0.21.0"
+            )
+        )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert got == (0, "coverage-floor: python 83.4 -> 84.8 (measured 86.8)\n", "")
@@ -839,7 +836,11 @@ def test_below_a_legs_floor_fails_the_release(
     """A drop under one leg's floor refuses by name and changes nothing."""
     before = record(PY, planted("go", "80.0", "82.0"))
     with Tree(before) as tree:
-        status = cf.derive(tree.path, "python 82.0\ngo 90.0\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 82.0\ngo 90.0\n", "v0.21.0"
+            )
+        )
         got = (status, *capfd.readouterr())
         after = tree.text()
     assert (
@@ -847,23 +848,46 @@ def test_below_a_legs_floor_fails_the_release(
         "",
         (
             f"{TASK}: python: measured 82.0% is below its floor 83.4%. The"
-            " floor never falls, so this release FAILS rather than lowering"
-            " it: write the tests that put python back to 83.4%, or"
-            " consciously reset its floor by replacing the `python measured`"
+            " floor never falls, so it is not lowered: write the tests that"
+            " put python back to 83.4%, or consciously reset its floor by"
+            " replacing the `python measured`"
             f" line of {tree.path} with `python reset: <why>`\n"
         ),
     ) == got
     assert before == after
 
 
-def test_every_leg_below_is_named(capfd: pytest.CaptureFixture[str]) -> None:
-    """Two legs below their floors: two refusals, one run."""
-    with Tree(record(PY, planted("go", "80.0", "82.0"))) as tree:
-        status = cf.derive(tree.path, "python 82.0\ngo 79.0\n", "v1", adopt=False)
-        err = capfd.readouterr().err
-    assert status == 1
-    assert "python: measured 82.0% is below its floor 83.4%" in err
-    assert "go: measured 79.0% is below its floor 80.0%" in err
+def test_every_leg_that_does_not_hold_is_named(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Two legs below their floors and one not measured: one refusal, three lines."""
+    before = record(
+        PY, planted("go", "80.0", "82.0"), planted("plpgsql", "80.0", "82.0")
+    )
+    with Tree(before) as tree:
+        status = launcher.ended(
+            lambda: cf.derive(tree.path, clean(before), "python 82.0\ngo 79.0\n", "v1")
+        )
+        got = (status, *capfd.readouterr())
+        after = tree.text()
+    fallen = (
+        "{leg}: measured {figure}% is below its floor {floor}%. The floor never"
+        " falls, so it is not lowered: write the tests that put {leg} back to"
+        " {floor}%, or consciously reset its floor by replacing the"
+        f" `{{leg}} measured` line of {tree.path} with `{{leg}} reset: <why>`\n"
+    )
+    assert (
+        1,
+        "",
+        f"{TASK}: "
+        + fallen.format(leg="python", figure="82.0", floor="83.4")
+        + "  "
+        + fallen.format(leg="go", figure="79.0", floor="80.0")
+        + "  the floor records plpgsql and this derivation measured none. A leg"
+        " leaves the record only on purpose: restore what it measures, or add"
+        f" `# dropped: plpgsql <reason>` to {tree.path}\n",
+    ) == got
+    assert before == after
 
 
 @pytest.mark.parametrize("figure", ["85.3", "84.9", "83.4"])
@@ -878,7 +902,11 @@ def test_within_the_band_passes_and_keeps_the_record(
     """
     before = cf.render({"python": cf.fresh(Decimal("85.4"))}, "v0.20.0")
     with Tree(before) as tree:
-        status = cf.derive(tree.path, f"python {figure}\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), f"python {figure}\n", "v0.21.0"
+            )
+        )
         got = (status, *capfd.readouterr())
         after = tree.written()
     assert (
@@ -895,7 +923,11 @@ def test_within_the_band_passes_and_keeps_the_record(
 def test_one_leg_rises_while_another_holds(capfd: pytest.CaptureFixture[str]) -> None:
     """Each leg is ratcheted alone; the provenance is the new one."""
     with Tree(record(PY, planted("go", "80.0", "82.0"))) as tree:
-        status = cf.derive(tree.path, "python 85.0\ngo 90.0\n", "v1", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 85.0\ngo 90.0\n", "v1"
+            )
+        )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert got == (
@@ -916,7 +948,11 @@ def test_one_leg_rises_while_another_holds(capfd: pytest.CaptureFixture[str]) ->
 def test_exactly_at_the_band_holds_the_floor(capfd: pytest.CaptureFixture[str]) -> None:
     """The boundary rewrites the record, and the floor stays put."""
     with Tree(record(PY)) as tree:
-        status = cf.derive(tree.path, "python 85.4\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 85.4\n", "v0.21.0"
+            )
+        )
         err = capfd.readouterr().err
         parsed = clean(tree.written())
     assert (status, err) == (0, "")
@@ -927,7 +963,11 @@ def test_exactly_at_the_band_holds_the_floor(capfd: pytest.CaptureFixture[str]) 
 def test_one_tenth_below_the_floor_fails(capfd: pytest.CaptureFixture[str]) -> None:
     """The refusal is on the boundary, not near it."""
     with Tree(record(PY)) as tree:
-        status = cf.derive(tree.path, "python 83.3\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 83.3\n", "v0.21.0"
+            )
+        )
         err = capfd.readouterr().err
     assert status == 1
     assert "python: measured 83.3% is below its floor 83.4%" in err
@@ -938,7 +978,11 @@ def test_measurement_is_rounded_down_before_the_ratchet(
 ) -> None:
     """The compared number is the recorded one, not a wider float."""
     with Tree(record(PY)) as tree:
-        status = cf.derive(tree.path, "python 83.39999\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 83.39999\n", "v0.21.0"
+            )
+        )
         err = capfd.readouterr().err
     assert status == 1
     assert "measured 83.3%" in err
@@ -949,7 +993,11 @@ def test_a_reset_floor_ratchets_from_where_the_human_put_it(
 ) -> None:
     """A conscious reset is the floor the next release measures against."""
     with Tree(record(planted("python", "88", reset="workspace split"))) as tree:
-        status = cf.derive(tree.path, "python 90.0\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 90.0\n", "v0.21.0"
+            )
+        )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert got == (0, "coverage-floor: python 88 -> 88.0 (measured 90.0)\n", "")
@@ -961,7 +1009,11 @@ def test_a_reset_within_the_band_stays_a_reset(
 ) -> None:
     """A release that does not raise a reset floor keeps its reason."""
     with Tree(record(planted("python", "88", reset="workspace split"))) as tree:
-        status = cf.derive(tree.path, "python 89.0\n", "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 89.0\n", "v0.21.0"
+            )
+        )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert got == (
@@ -978,7 +1030,9 @@ def test_a_record_under_another_band_is_rewritten_under_the_orgs(
 ) -> None:
     """A leg held within the band is written agreeing with the file's band."""
     with Tree(record(planted("python", "82.4", "85.4"), band="3")) as tree:
-        status = cf.derive(tree.path, "python 83.0\n", "v1", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(tree.path, clean(tree.written()), "python 83.0\n", "v1")
+        )
         err = capfd.readouterr().err
         parsed = clean(tree.written())
     assert (status, err) == (0, "")
@@ -1002,7 +1056,11 @@ def test_a_floor_above_the_cap_is_drift(floor: str) -> None:
 def test_a_capped_floor_still_fails_below_it(capfd: pytest.CaptureFixture[str]) -> None:
     """Under 90 is under the floor."""
     with Tree(record(planted("python", "90", "94.3"))) as tree:
-        status = cf.derive(tree.path, "python 89.9\n", "v1.71.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 89.9\n", "v1.71.0"
+            )
+        )
         err = capfd.readouterr().err
     assert status == 1
     assert "python: measured 89.9% is below its floor 90%" in err
@@ -1015,7 +1073,11 @@ def test_the_incident_releases(capfd: pytest.CaptureFixture[str]) -> None:
     the release demanded 94.3 of a tree the gate had passed.
     """
     with Tree(record(planted("python", "90", "94.3"))) as tree:
-        status = cf.derive(tree.path, "python 94.2\n", "v1.71.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 94.2\n", "v1.71.0"
+            )
+        )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert got == (0, "coverage-floor: python 90 -> 90 (measured 94.2)\n", "")
@@ -1032,52 +1094,34 @@ def test_a_leg_read_off_the_gate_is_capped_too() -> None:
 # Who may write a floor, and who may not.
 def test_adopt_writes_the_first_floor(capfd: pytest.CaptureFixture[str]) -> None:
     """coverage:adopt turns a measurement into the repository's floor."""
-    with Tree(None) as tree:
-        status = cf.derive(tree.path, "python 85.44\n", "coverage:adopt", adopt=True)
+    with Tree("") as tree:
+        status = launcher.ended(
+            lambda: cf.adopt(tree.path, "python 85.44\n", "coverage:adopt")
+        )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert (
         0,
-        f"coverage-floor: adopted {tree.path}: python 83.4 (measured 85.4)\n",
+        f"coverage-floor: wrote {tree.path}: python 83.4 (measured 85.4)\n",
         "",
     ) == got
     assert floors({"python": held("83.4", "85.4")}) == parsed.floors
     assert parsed.derived == "coverage:adopt"
 
 
-def test_release_refuses_to_repair_the_old_shape(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The machinery does not silently migrate a floor it did not write."""
-    with Tree("90\n") as tree:
-        status = cf.derive(tree.path, "python 85.4\n", "v0.21.0", adopt=False)
-        got = (status, *capfd.readouterr())
-        after = tree.text()
-    assert (
-        1,
-        "",
-        (
-            f"{TASK}: {tree.path} states a bare floor line '90': {SHARED}\n"
-            f"{TASK}: a release does not repair a floor it did not write —"
-            " fix the file, then release\n"
-        ),
-    ) == got
-    assert after == "90\n"
-
-
 def test_adopt_migrates_the_old_shape(capfd: pytest.CaptureFixture[str]) -> None:
     """The other direction: `coverage:adopt` is the named rewrite."""
     legacy = "# band: 2\n# measured: 82.0\n# derived: v1\n# legs: go rust\n80.0\n"
     with Tree(legacy) as tree:
-        status = cf.derive(
-            tree.path, "go 95.0\nrust 82.0\n", "coverage:adopt", adopt=True
+        status = launcher.ended(
+            lambda: cf.adopt(tree.path, "go 95.0\nrust 82.0\n", "coverage:adopt")
         )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert (
         0,
         (
-            f"coverage-floor: rewrote {tree.path}: go 90 (measured 95.0), rust"
+            f"coverage-floor: wrote {tree.path}: go 90 (measured 95.0), rust"
             " 80.0 (measured 82.0)\n"
         ),
         "",
@@ -1095,7 +1139,9 @@ def test_adopt_cannot_lower_a_floor_that_parses(
     """`fix`-shaped is not an escape hatch from the ratchet."""
     before = record(PY)
     with Tree(before) as tree:
-        status = cf.derive(tree.path, "python 81.0\n", "coverage:adopt", adopt=True)
+        status = launcher.ended(
+            lambda: cf.adopt(tree.path, "python 81.0\n", "coverage:adopt")
+        )
         err = capfd.readouterr().err
         after = tree.text()
     assert status == 1
@@ -1106,8 +1152,8 @@ def test_adopt_cannot_lower_a_floor_that_parses(
 def test_adopt_adds_a_new_leg(capfd: pytest.CaptureFixture[str]) -> None:
     """A leg the file has no floor for joins at its own figure."""
     with Tree(record(PY)) as tree:
-        status = cf.derive(
-            tree.path, "python 85.4\nplpgsql 92.5\n", "coverage:adopt", adopt=True
+        status = launcher.ended(
+            lambda: cf.adopt(tree.path, "python 85.4\nplpgsql 92.5\n", "coverage:adopt")
         )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
@@ -1127,7 +1173,9 @@ def test_adopt_adds_a_new_leg(capfd: pytest.CaptureFixture[str]) -> None:
 def test_no_measurement_refuses(source: str, capfd: pytest.CaptureFixture[str]) -> None:
     """A derivation that reads nothing must not write a floor."""
     with Tree(record(PY)) as tree:
-        status = cf.derive(tree.path, source, "v0.21.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(tree.path, clean(tree.written()), source, "v0.21.0")
+        )
         got = (status, *capfd.readouterr())
         after = tree.text()
     assert (
@@ -1142,12 +1190,30 @@ def test_no_measurement_refuses(source: str, capfd: pytest.CaptureFixture[str]) 
 
 
 def test_a_malformed_leg_refuses(capfd: pytest.CaptureFixture[str]) -> None:
-    """One unreadable line refuses rather than deriving from the rest."""
+    """Unreadable lines refuse, each named, rather than deriving from the rest.
+
+    The fault is the measurement's, so no line names the floor file (#2893).
+    """
     with Tree(record(PY)) as tree:
-        status = cf.derive(tree.path, "python 85.4\nrust ???\n", "v0.21.0", adopt=False)
-        err = capfd.readouterr().err
-    assert status == 1
-    assert "is not `<leg> <percent>`" in err
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path,
+                clean(tree.written()),
+                "rust ???\npython 85.4\ngo\n",
+                "v0.21.0",
+            )
+        )
+        got = (status, *capfd.readouterr())
+        after = tree.text()
+    assert got == (
+        1,
+        "",
+        (
+            f"{TASK}: measurement 'rust ???' is not `<leg> <percent>`\n"
+            "  measurement 'go' is not `<leg> <percent>`\n"
+        ),
+    )
+    assert record(PY) == after
 
 
 BRANCH = planted("rust-branches", "70.4", "72.4")
@@ -1169,9 +1235,11 @@ def test_a_leg_with_no_line_has_no_floor() -> None:
 
 def test_the_line_is_not_in_the_legs_record(capfd: pytest.CaptureFixture[str]) -> None:
     """The gate never measures it, so the gate never demands it."""
-    with Tree(None) as tree:
-        cf.derive(
-            tree.path, "rust 86.0\nrust-branches 61.0\n", "coverage:adopt", adopt=True
+    with Tree("") as tree:
+        launcher.ended(
+            lambda: cf.adopt(
+                tree.path, "rust 86.0\nrust-branches 61.0\n", "coverage:adopt"
+            )
         )
         capfd.readouterr()
         parsed = clean(tree.written())
@@ -1182,7 +1250,9 @@ def test_the_line_is_not_in_the_legs_record(capfd: pytest.CaptureFixture[str]) -
 def test_a_release_carries_the_line_through(capfd: pytest.CaptureFixture[str]) -> None:
     """Stable measures no branches, so the release keeps what it found."""
     with Tree(record(planted("rust", "83.4", "85.4"), BRANCH)) as tree:
-        status = cf.derive(tree.path, "rust 86.0\n", "v1.2.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(tree.path, clean(tree.written()), "rust 86.0\n", "v1.2.0")
+        )
         got = (status, *capfd.readouterr())
         parsed = clean(tree.written())
     assert got == (
@@ -1200,8 +1270,10 @@ def test_the_line_never_falls(capfd: pytest.CaptureFixture[str]) -> None:
     """Below its floor, neither line is rewritten."""
     before = record(planted("rust", "83.4", "85.4"), BRANCH)
     with Tree(before) as tree:
-        status = cf.derive(
-            tree.path, "rust 86.0\nrust-branches 70.3\n", "coverage:adopt", adopt=True
+        status = launcher.ended(
+            lambda: cf.adopt(
+                tree.path, "rust 86.0\nrust-branches 70.3\n", "coverage:adopt"
+            )
         )
         err = capfd.readouterr().err
         after = tree.text()
@@ -1213,8 +1285,10 @@ def test_the_line_never_falls(capfd: pytest.CaptureFixture[str]) -> None:
 def test_the_line_rises(capfd: pytest.CaptureFixture[str]) -> None:
     """A higher branch figure raises the line."""
     with Tree(record(planted("rust", "83.4", "85.4"), BRANCH)) as tree:
-        status = cf.derive(
-            tree.path, "rust 86.0\nrust-branches 80.0\n", "coverage:adopt", adopt=True
+        status = launcher.ended(
+            lambda: cf.adopt(
+                tree.path, "rust 86.0\nrust-branches 80.0\n", "coverage:adopt"
+            )
         )
         out = capfd.readouterr().out
         parsed = clean(tree.written())
@@ -1283,7 +1357,11 @@ def test_a_derivation_that_drops_a_leg_fails_without_dropped(
     """A recorded leg the run did not measure refuses the derivation."""
     text = record(PY, planted("plpgsql", "80.0", "82.0"))
     with Tree(text) as tree:
-        status = cf.derive(tree.path, "python 86.0\n", "v1.2.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 86.0\n", "v1.2.0"
+            )
+        )
         got = (status, *capfd.readouterr())
         after = tree.text()
     assert (
@@ -1309,7 +1387,11 @@ def test_a_derivation_that_drops_a_leg_passes_with_dropped(
         extra=("# dropped: plpgsql moved out",),
     )
     with Tree(text) as tree:
-        status = cf.derive(tree.path, "python 86.0\n", "v1.2.0", adopt=False)
+        status = launcher.ended(
+            lambda: cf.derive(
+                tree.path, clean(tree.written()), "python 86.0\n", "v1.2.0"
+            )
+        )
         err = capfd.readouterr().err
         parsed = clean(tree.written())
     assert (status, err) == (0, "")
@@ -1676,22 +1758,15 @@ def test_two_fuzz_legs_are_each_named_once() -> None:
     ] == problems
 
 
-def test_the_gate_and_the_release_refuse_it_too(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """`hold` and a release's `write` read the same file the same way."""
-    text = record(PY) + planted(MARKER, "88", "90.0")
-    refused = f"{TASK}: {{path}} states {MARKER}: {LEFT}\n"
-    with Tree(text) as tree:
+def test_the_gate_refuses_it_too(capfd: pytest.CaptureFixture[str]) -> None:
+    """`hold` reads the same file the same way."""
+    with Tree(record(PY) + planted(MARKER, "88", "90.0")) as tree:
         status = launcher.ended(
             lambda: cf.hold(tree.path, "lbl", "python 86.0\n", GATE)
         )
-        gate = (status, *capfd.readouterr())
-        status = cf.derive(tree.path, "python 86.0\n", "v1", adopt=False)
-        release = (status, *capfd.readouterr())
-        assert (1, "", refused.format(path=tree.path)) == gate
-        assert release[0] == 1
-        assert release[2].startswith(refused.format(path=tree.path)), release[2]
+        got = (status, *capfd.readouterr())
+        refused = f"{TASK}: {tree.path} states {MARKER}: {LEFT}\n"
+    assert got == (1, "", refused)
 
 
 def test_a_fuzz_figure_in_a_measurement_is_no_leg_apart() -> None:
@@ -1793,8 +1868,8 @@ def test_a_new_leg_before_a_fallen_one_is_still_judged(
 ) -> None:
     """A leg joining the file does not end the ratchet's reading."""
     with Tree(record(PY)) as tree:
-        status = cf.derive(
-            tree.path, "plpgsql 92.5\npython 81.0\n", "coverage:adopt", adopt=True
+        status = launcher.ended(
+            lambda: cf.adopt(tree.path, "plpgsql 92.5\npython 81.0\n", "coverage:adopt")
         )
         err = capfd.readouterr().err
     assert status == 1

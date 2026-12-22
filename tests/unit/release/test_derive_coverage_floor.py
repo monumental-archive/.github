@@ -165,9 +165,9 @@ class Derive:
         self.tree.mkdir()
         (self.tree / "a.py").write_text("")
         self.outputs = self.base / "outputs"
-        assert not coverage_floor.derive(
-            self.tree / ".coverage-floor", LEGS, "v1.0.0", adopt=True
-        )
+        floor = self.tree / ".coverage-floor"
+        floor.touch()
+        coverage_floor.adopt(floor, LEGS, "v1.0.0")
         capfd.readouterr()
         environ = env(self.base / "home")
         for argv in (
@@ -580,19 +580,21 @@ def test_another_commits_major_is_refused(derive_state: Derive) -> None:
     assert "no figure read for the extension at pg17" in err
 
 
-def test_a_floor_a_release_did_not_write_is_not_repaired(
+def test_a_floor_the_law_refuses_is_refused_before_anything_is_measured(
     derive_state: Derive,
 ) -> None:
-    """No record to hold to: refused, never adopted over (#2143)."""
+    """No record to hold to: `load`'s refusal, and nothing asked (#2143, #2893)."""
     floor = derive_state.tree / ".coverage-floor"
     floor.write_text("python 90\n")
-    derive_state.offer("", LEGS)
-    status, _, err = derive_state.derive(measure=False)
-    assert status == 1
-    assert err.endswith(
-        "release:coverage-floor: a release does not repair a floor it did not"
-        " write — fix the file, then release\n"
+    status, out, err = derive_state.derive(measure=False)
+    assert (status, out) == (1, "")
+    assert err == (
+        "release:coverage-floor: .coverage-floor states no band. The floor is"
+        " derived state (#652) and this file carries no derivation record — write"
+        " one from a real measurement with `mise run coverage:adopt`\n"
     )
+    assert not (derive_state.base / "gh.log").exists()
+    assert not derive_state.measured()
     assert floor.read_text() == "python 90\n"
     assert derive_state.emitted() is None
 

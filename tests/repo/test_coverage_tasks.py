@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 from belt import (
     coverage_adopt,
     decoded,
+    launcher,
     pytest_env,
     workflow_yaml,
 )
@@ -420,8 +421,11 @@ def measure_task(
         in_tree(
             tree, laid.environ | {"MISE_TASK_NAME": measuring_step(task)}, monkeypatch
         )
+        # The floor the task's `start` leaves its `write`: empty where the
+        # tree has none, and not tracked.
+        (tree / ".coverage-floor").touch()
         capfd.readouterr()
-        status = coverage_adopt.main(["write"])
+        status = launcher.ended(lambda: coverage_adopt.main(["write"]))
         done = Measured(status, *capfd.readouterr())
     else:
         done = check_in(
@@ -766,7 +770,7 @@ def test_adopt_derives_each_python_leg_from_its_own_figure(
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
-        "coverage-floor: adopted .coverage-floor: python 88.0 (measured"
+        "coverage-floor: wrote .coverage-floor: python 88.0 (measured"
         " 90.0), python-branches 81.4 (measured 83.4)\n"
     )
     assert (tree / ".coverage-floor").is_file()

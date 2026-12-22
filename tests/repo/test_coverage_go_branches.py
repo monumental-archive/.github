@@ -18,7 +18,14 @@ from typing import TYPE_CHECKING, Protocol, Unpack
 import pytest
 
 from belt import coverage_floor as cf
-from tests.support.coverage_go_branches import BRANCH, EMPTY, MAIN, Plant, planted
+from tests.support.coverage_go_branches import (
+    BRANCH,
+    EMPTY,
+    MAIN,
+    STARTED,
+    Plant,
+    planted,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -94,10 +101,10 @@ def test_check_measures_statements_beside_a_go_branches_line(ran: Ran) -> None:
 
 def test_adopt_writes_a_derived_go_branches_line(ran: Ran) -> None:
     """Both legs measured; the file parses with the line derived."""
-    done, tmp, calls = ran("coverage:adopt", floor=None)
+    done, tmp, calls = ran("coverage:adopt", floor=STARTED)
     assert done.returncode == 0, done.stderr
     assert (
-        "coverage-floor: adopted .coverage-floor: go 90 (measured 95.0),"
+        "coverage-floor: wrote .coverage-floor: go 90 (measured 95.0),"
         " go-branches 82.0 (measured 84.0)\n"
     ) in done.stdout
     parsed, problems = cf.parse((tmp / "tree" / ".coverage-floor").read_text())
@@ -123,7 +130,7 @@ def test_adopt_cannot_lower_the_go_branches_line(ran: Ran) -> None:
 
 def test_adopt_with_gobco_missing_writes_nothing(ran: Ran) -> None:
     """A Go tree's adoption owes the line; a missing gobco is red."""
-    done, tmp, _ = ran("coverage:adopt", floor=None, gobco="missing")
+    done, tmp, _ = ran("coverage:adopt", floor=STARTED, gobco="missing")
     assert done.returncode == 1
     assert "coverage:adopt:write: gobco missing — the belt pins it lazy" in done.stderr
-    assert not (tmp / "tree" / ".coverage-floor").exists()
+    assert (tmp / "tree" / ".coverage-floor").read_text() == STARTED

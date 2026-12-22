@@ -29,6 +29,9 @@ BRANCH = """\
 # go-branches measured: 82.0
 go-branches 80.0
 """
+# The floor coverage:adopt's `start` leaves for its `write`: empty, and
+# not tracked.
+STARTED = ""
 # Two packages, 42 of 50 conditions taken both ways: 84%.
 COUNTS = "a=5/8 b=37/42"
 GO = """\
@@ -129,7 +132,7 @@ def plant_tree(tree: Path, pkgs: str, *, go_mod: bool, floor: str | None) -> lis
     """Write one directory per package, go.mod and the floor.
 
     Returns:
-        The paths to track.
+        The paths to track: a floor among them unless it is `STARTED`.
 
     """
     tree.mkdir()
@@ -143,6 +146,7 @@ def plant_tree(tree: Path, pkgs: str, *, go_mod: bool, floor: str | None) -> lis
         tracked.append("go.mod")
     if floor is not None:
         (tree / ".coverage-floor").write_text(floor)
+    if floor:
         tracked.append(".coverage-floor")
     return tracked
 
