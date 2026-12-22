@@ -73,8 +73,9 @@ shared lives here and nowhere else. Five layers:
    under every carrier, CI's included (#2236), the one file
    `lint:belt-link` allows under `.config/mise/`. There is no
    machine-wide belt: a
-   clone with no link has none, and `lefthook run post-checkout` makes
-   the link (#1739).
+   clone with no link has none, and
+   `mise x lefthook -- lefthook run post-checkout` makes the link
+   (#1739, #2928).
    The filename is load-bearing: both mise and Renovate's mise manager
    recognise `mise/config.toml` natively — do not rename.
 3. **The task contract**: the global `ci` task is the sum of three

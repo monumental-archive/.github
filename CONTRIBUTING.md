@@ -19,17 +19,27 @@ Every change arrives by pull request — nothing lands on `main` directly —
 and must pass the organisation's CI gate, which is the coding standard in
 executable form:
 
-1. Copy nothing, configure nothing: once per clone, run
-   `lefthook install && lefthook run post-checkout`, which links the clone
-   to the toolbelt its gate pins, then `mise trust && mise install`, and
-   the full toolchain arrives pinned. Every hook relinks before it runs
-   anything else (commit, push, checkout, merge and rebase), and every
-   belt task refuses, naming both shas, when the belt answering is not
-   the one the clone pins.
+1. Copy nothing, configure nothing: a clone needs mise and git, and
+   nothing else on the machine. Once per clone:
 
-   A clone that was never linked has no belt (`mise run ci` reports no
-   such task): there is no machine-wide belt to fall back on, and
-   `lefthook run post-checkout`, run in that clone, is its remedy.
+   ```bash
+   mise trust
+   mise x lefthook -- lefthook install
+   mise x lefthook -- lefthook run post-checkout
+   mise install
+   ```
+
+   The third line links the clone to the toolbelt its gate pins, and
+   the full toolchain arrives pinned. Every hook relinks before it
+   runs anything else (commit, push, checkout, merge and rebase),
+   and every belt task refuses, naming both shas, when the belt
+   answering is not the one the clone pins.
+
+   A tree that was never linked has no belt (`mise run ci` reports
+   no such task): there is no machine-wide belt to fall back on, and
+   the third line, run in that tree, is its remedy. `mise x` starts
+   the lefthook the tree's belt pins, and where no belt is linked
+   yet, the newest one the machine holds.
 
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes on
    your machine, it passes in CI. One exception: on a release commit in
@@ -49,7 +59,7 @@ executable form:
 
 4. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org)
    with imperative, lowercase subjects (`feat: add the widget`). The
-   `commit-msg` hook (`mise run hooks:install`) tells you immediately.
+   `commit-msg` hook tells you immediately.
 
 5. Pull requests are squash-merged: the **PR title becomes the commit
    subject and the PR body becomes the commit body**. Write them as the
