@@ -104,7 +104,7 @@ case "$1 ${2:-}" in
       none) echo '{}' ;;
       empty) echo '{"target_directory": ""}' ;;
       list) echo '[]' ;;
-      *) printf '{"target_directory": "%s/fuzz/target"}\\n' "${PWD}" ;;
+      *) printf '{"target_directory": "%s/target"}\\n' "${PWD}" ;;
     esac
     ;;
   "fuzz list")
@@ -260,7 +260,7 @@ esac
 """
 
 FUZZ_MANIFEST = (
-    '[package]\nname = "probe-fuzz"\nversion = "0.0.0"\n\n[workspace]\n\n'
+    '[package]\nname = "probe-fuzz"\nversion = "0.0.0"\n\n'
     '[[bin]]\nname = "parse_marker"\npath = "fuzz_targets/parse_marker.rs"\n'
 )
 SECOND_TARGET = '\n[[bin]]\nname = "parse_date"\npath = "fuzz_targets/parse_date.rs"\n'
@@ -430,8 +430,8 @@ class SearchCase:
         self.env["STUB_FINDS"] = str(self.finds)
 
     def rust(self) -> None:
-        """Plant a fuzz crate whose one target has one tracked seed."""
-        self.write("Cargo.toml", "[workspace]\n")
+        """Plant a fuzz member whose one target has one tracked seed."""
+        self.write("Cargo.toml", '[workspace]\nmembers = ["fuzz"]\n')
         self.write("src/lib.rs", "pub fn f() {}\n")
         self.write("fuzz/Cargo.toml", FUZZ_MANIFEST)
         self.write("fuzz/fuzz_targets/parse_marker.rs", "#![no_main]\n")
@@ -661,7 +661,7 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     coverage = next(
         c for c in search_case.log("cargo") if c.startswith("fuzz coverage")
     )
-    assert re.search(r"/fuzz/target/coverage-[0-9a-f]{16} parse_marker ", coverage)
+    assert re.search(r"/tree/target/coverage-[0-9a-f]{16} parse_marker ", coverage)
     # A fuzz/coverage the measurement made is gone.
     assert not (search_case.tree / "fuzz/coverage").exists()
 
@@ -2079,7 +2079,7 @@ def test_a_rust_measurement_asks_each_tool_once(measure: Measure) -> None:
     """
     measure.rust()
     assert measure.rust_figure() == ("10", "")
-    build = f"{measure.tree}/fuzz/target/coverage-{support.stand_in_digest()}"
+    build = f"{measure.tree}/target/coverage-{support.stand_in_digest()}"
     corpus = measure.tree / "fuzz/corpus/parse_marker"
     assert [
         (

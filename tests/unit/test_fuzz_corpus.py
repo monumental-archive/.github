@@ -6,15 +6,16 @@ pins no Rust) on a PATH of the row's own: the stub answers `metadata`
 with what the row plants and logs every call, which each row asserts,
 so a row cannot pass by stopping somewhere else.
 
+The harness is a member of the repository's one workspace (#2930): the
+stub answers `metadata --no-deps` with the members a row plants, as
+cargo 1.97.1 printed them for a root crate with a `fuzz` member.
+
 The cargo texts are measured, never written by hand. The stale-lock
-refusal was produced in a scratch crate whose parent version moved
-under its fuzz lock, under cargo 1.82.0, 1.90.0 and 1.97.1: the first
-two print one dialect, 1.97.1 the other, and both rows run. The
-resolution failure is the one #1290 reported, reproduced by nesting a
-crate with no `[workspace]` table under another workspace (cargo
-1.97.1). cargo-fuzz 0.13.2's `init` was measured too: it writes no
-`[workspace]` table, so the remedy printed is the empty table cargo's
-own error recommends, which edtf and release-lab carry.
+refusal was produced in a scratch crate whose version moved under its
+lock, under cargo 1.82.0, 1.90.0 and 1.97.1: the first two print one
+dialect, 1.97.1 the other, and both rows run. The unparsable manifest
+and the broken lockfile are cargo 1.97.1's, from a root crate with a
+`fuzz` member; `--no-deps` reads the first and never the second.
 
 The corpus rows (#1889) plant a git repository, because the lint reads
 the committed corpus through `git ls-files`: a target with no tracked
@@ -33,6 +34,7 @@ after it runs. A tree that tracks no fuzz/Cargo.toml is the skip
 is its one finding.
 """
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -42,10 +44,11 @@ import pytest
 from belt import findings, fuzz_corpus, launcher
 from tests.support import shared as support
 
-# Stands in for cargo. `metadata` succeeds when no refusal is planted and
-# otherwise prints the planted text on stderr and exits 101, as cargo
-# does; `fuzz build` and `fuzz list` answer as a two-target crate would,
-# unless PLANT_FAILS names one, which then exits 3 or 4.
+# Stands in for cargo. `metadata --no-deps` prints the planted workspace
+# and `metadata --locked` succeeds, unless a row plants a refusal of that
+# one, whose text goes to stderr with status 101, as cargo does. `fuzz
+# build` and `fuzz list` answer as a two-target crate would, unless
+# PLANT_FAILS names one, which then exits 3 or 4.
 # `fuzz run` logs the seeds in the directory it was given (relative, one
 # line) and exits 77 with a libFuzzer-shaped report when one holds CRASH.
 # Anything else is red, so a row that reaches for an unexpected command
@@ -53,6 +56,13 @@ from tests.support import shared as support
 CARGO_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${PLANT_LOG}"
 case "$1 ${2:-}" in
+  "metadata --no-deps")
+    if [[ -f ${PLANT_UNREAD} ]]; then
+      cat "${PLANT_UNREAD}" >&2
+      exit 101
+    fi
+    cat "${PLANT_WORKSPACE}"
+    ;;
   "metadata --locked")
     if [[ -f ${PLANT_REFUSAL} ]]; then
       cat "${PLANT_REFUSAL}" >&2
@@ -82,8 +92,9 @@ esac
 """
 CARGO_FUZZ_STUB = "#!/usr/bin/env bash\nexit 99\n"
 
-PROBE = "metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1"
-BUILT = [PROBE, "fuzz build -s none", "fuzz list"]
+ASKED = "metadata --no-deps --format-version 1 --locked --manifest-path Cargo.toml"
+PROBE = "metadata --locked --manifest-path Cargo.toml --format-version 1"
+BUILT = [ASKED, PROBE, "fuzz build -s none", "fuzz list"]
 
 MANIFEST = """\
 [package]
@@ -106,7 +117,6 @@ path = "fuzz_targets/parse.rs"
 name = "round_trip"
 path = "fuzz_targets/round_trip.rs"
 """
-WORKSPACE = "\n[workspace]\n"
 
 # cargo 1.82.0 and 1.90.0, byte for byte but the path.
 STALE_OLD = (
@@ -122,38 +132,53 @@ STALE_NEW = (
     "help: to generate the lock file without accessing the network, remove "
     "the --locked flag and use --offline instead.\n"
 )
-# cargo 1.97.1 in a nested worktree, byte for byte but the paths.
-NESTED = (
-    "error: current package believes it's in a workspace when it's not:\n"
-    "current:   {root}/fuzz/Cargo.toml\n"
-    "workspace: /outer/Cargo.toml\n"
+# cargo 1.97.1, byte for byte but the path.
+BROKEN_LOCK = (
+    "error: failed to parse lock file at: {lock}\n"
     "\n"
-    "this may be fixable by adding `inner/fuzz` to the `workspace.members` "
-    "array of the manifest located at: /outer/Cargo.toml\n"
-    "Alternatively, to keep it out of the workspace, add the package to the "
-    "`workspace.exclude` array, or add an empty `[workspace]` table to the "
-    "package's manifest.\n"
+    "Caused by:\n"
+    "  TOML parse error at line 15, column 9\n"
+    "     |\n"
+    "  15 | <<<<<<< x\n"
+    "     |         ^\n"
+    "  key with no value, expected `=`\n"
+)
+# cargo 1.97.1, byte for byte but the paths.
+UNPARSABLE = (
+    "error: unclosed table, expected `]`\n"
+    " --> fuzz/Cargo.toml:7:11\n"
+    "  |\n"
+    "7 | [workspace\n"
+    "  |           ^\n"
+    "error: failed to load manifest for workspace member `{root}/fuzz`\n"
+    "referenced by workspace at `{root}/Cargo.toml`\n"
 )
 
 STALE_HEAD = (
-    "lint:fuzz-build: fuzz/Cargo.lock is stale — it would be rewritten by the build\n"
+    "lint:fuzz-build: Cargo.lock is stale — it would be rewritten by the build\n"
 )
-STALE_REMEDY = (
-    "  fuzz/ is its own workspace: its lock names the parent crate's "
-    "version and\n"
-    "  the release step refreshes it (belt prepare-release)\n"
-    "  fix locally with: cargo update --workspace --manifest-path "
-    "fuzz/Cargo.toml\n"
+STALE_REMEDY = "  fix with: cargo update --workspace\n"
+SECOND_LOCK = (
+    "lint:fuzz-build: fuzz/Cargo.lock is committed — one dependency graph has "
+    "two lockfiles\n"
+    "  the harness is a member of the repository's workspace, locked by "
+    "Cargo.lock\n"
+    "  fix with: git rm fuzz/Cargo.lock\n"
 )
-NO_WORKSPACE = (
-    "lint:fuzz-build: fuzz/Cargo.toml declares no [workspace] table — its "
-    "resolution depends on where the checkout sits\n"
-    "  a workspace above the checkout (a nested worktree) claims the crate; "
-    "make it its own root\n"
-    "  the belt requires an empty [workspace] table in fuzz/Cargo.toml:\n"
-    "    [workspace]\n"
+SECOND_WORKSPACE = (
+    "lint:fuzz-build: fuzz/Cargo.toml declares a [workspace] table — the "
+    "harness is a second workspace\n"
+    "  the harness is a member of the repository's workspace: delete the "
+    'table, and name "fuzz" in the [workspace] members of Cargo.toml\n'
 )
-UNRESOLVED_HEAD = "lint:fuzz-build: the fuzz manifest does not resolve — cargo says:\n"
+NO_MEMBER = (
+    "lint:fuzz-build: fuzz/Cargo.toml is not a member of the repository's "
+    "workspace\n"
+    '  name "fuzz" in the [workspace] members of Cargo.toml, and not in its '
+    "exclude\n"
+)
+UNREAD = f"lint:fuzz-build: cargo {ASKED} exited {support.CARGO_FAILED}\n"
+UNRESOLVED_HEAD = "lint:fuzz-build: the workspace does not resolve — cargo says:\n"
 NO_CORPUS = (
     "lint:fuzz-build: fuzz target '{target}' has no committed corpus "
     "(no tracked file under fuzz/corpus/{target}/)\n"
@@ -178,7 +203,7 @@ NO_CARGO_FUZZ = (
     "never mid-run)\n"
 )
 NO_LOCK = (
-    "lint:fuzz-build: fuzz/Cargo.lock is not committed — an unlocked fuzz "
+    "lint:fuzz-build: Cargo.lock is not committed — an unlocked fuzz "
     "build is not deterministic\n"
 )
 UNCOPIED = "lint:fuzz-build: could not copy fuzz/corpus/parse/a out of the tree\n"
@@ -211,29 +236,34 @@ class FuzzBuild:
         *,
         env: support.Env,
     ) -> None:
-        """Plant a fuzz crate with a committed lock and the stubs; stand in it."""
+        """Plant a workspace with a fuzz member, its lock and the stubs; stand in it."""
         self.make_env = env
         self.capfd = capfd
         self.root = root / "repo"
         (self.root / "fuzz").mkdir(parents=True)
-        (self.root / "fuzz" / "Cargo.lock").write_text("")
+        (self.root / "Cargo.lock").write_text("")
         self.stubs = root / "bin"
         self.stubs.mkdir()
         for name, text in (("cargo", CARGO_STUB), ("cargo-fuzz", CARGO_FUZZ_STUB)):
             self.stub(name, text)
         self.log = self.stubs / "calls.log"
         self.refusal = self.stubs / "refusal.txt"
+        self.unread = self.stubs / "unread.txt"
+        self.workspace = self.stubs / "workspace.json"
+        self.members("Cargo.toml", "fuzz/Cargo.toml")
         for name, value in env().items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("PLANT_LOG", str(self.log))
         monkeypatch.setenv("PLANT_REFUSAL", str(self.refusal))
+        monkeypatch.setenv("PLANT_UNREAD", str(self.unread))
+        monkeypatch.setenv("PLANT_WORKSPACE", str(self.workspace))
         monkeypatch.setenv("PLANT_FAILS", "")
         monkeypatch.setenv("MISE_TASK_NAME", "lint:fuzz-build")
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.chdir(self.root)
         self.git("init", "-q")
-        self.git("add", "--", "fuzz/Cargo.lock")
+        self.git("add", "--", "Cargo.lock")
 
     def stub(self, name: str, text: str) -> None:
         """Plant an executable in the row's tool directory."""
@@ -263,6 +293,25 @@ class FuzzBuild:
         """Write fuzz/Cargo.toml and track it: the lint asks git (#2013)."""
         (self.root / "fuzz" / "Cargo.toml").write_text(text)
         self.git("add", "--", "fuzz/Cargo.toml")
+
+    def members(self, *manifests: str) -> None:
+        """Plant cargo's account of the root workspace, with these members."""
+        packages = [
+            {
+                "id": f"path+file://{(self.root / manifest).parent}#0.0.0",
+                "name": (self.root / manifest).parent.name,
+                "version": "0.0.0",
+                "manifest_path": str(self.root / manifest),
+            }
+            for manifest in manifests
+        ]
+        self.workspace.write_text(
+            json.dumps({
+                "packages": packages,
+                "workspace_members": [package["id"] for package in packages],
+                "workspace_root": str(self.root),
+            })
+        )
 
     def refuse(self, text: str) -> None:
         """Make the probe fail with cargo's `text` on stderr."""
@@ -335,19 +384,11 @@ def seeded(calls: list[str]) -> list[tuple[str, str]]:
     return [(target, seeds) for target, _, seeds in replays(calls)]
 
 
-@pytest.mark.parametrize(
-    "table",
-    [
-        "[workspace]\n",
-        '[workspace]\nmembers = ["."]\n',
-        "[workspace.metadata]\nx = 1\n",
-    ],
-)
-def test_a_current_lock_builds(fuzz_build: FuzzBuild, table: str) -> None:
-    """The probe passes, the build runs, the corpus replays, all reported."""
+def test_a_member_harness_builds(fuzz_build: FuzzBuild) -> None:
+    """A member with no lockfile of its own: built, replayed, all reported (#2930)."""
     fuzz_build.seed("parse", "a", "x")
     fuzz_build.seed("round_trip", "b", "y")
-    fuzz_build.manifest(MANIFEST + "\n" + table)
+    fuzz_build.manifest(MANIFEST)
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, err) == (0, "")
     assert out == (
@@ -359,7 +400,7 @@ def test_a_current_lock_builds(fuzz_build: FuzzBuild, table: str) -> None:
 
 def test_a_target_with_no_tracked_corpus_is_red(fuzz_build: FuzzBuild) -> None:
     """No tracked file under fuzz/corpus/<target>/ reds, naming it."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "x")
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out) == (1, "")
@@ -369,7 +410,7 @@ def test_a_target_with_no_tracked_corpus_is_red(fuzz_build: FuzzBuild) -> None:
 
 def test_an_untracked_corpus_is_no_corpus(fuzz_build: FuzzBuild) -> None:
     """A corpus on disk that git does not track is red: tracked files only."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "x")
     fuzz_build.seed("round_trip", "b", "y", track=False)
     status, out, err, calls = fuzz_build.run_lint()
@@ -380,7 +421,7 @@ def test_an_untracked_corpus_is_no_corpus(fuzz_build: FuzzBuild) -> None:
 
 def test_one_tracked_seed_per_target_passes(fuzz_build: FuzzBuild) -> None:
     """One seed is a corpus; an untracked sibling is never replayed."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "x")
     fuzz_build.seed("parse", "local-find", "CRASH", track=False)
     fuzz_build.seed("round_trip", "nested/b", "y")
@@ -395,7 +436,7 @@ def test_one_tracked_seed_per_target_passes(fuzz_build: FuzzBuild) -> None:
 
 def test_a_crashing_seed_is_red(fuzz_build: FuzzBuild) -> None:
     """A tracked seed the target fails on reds, naming the target."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "CRASH")
     fuzz_build.seed("round_trip", "b", "y")
     status, out, err, calls = fuzz_build.run_lint()
@@ -406,7 +447,7 @@ def test_a_crashing_seed_is_red(fuzz_build: FuzzBuild) -> None:
 
 def test_the_replay_reads_a_directory_outside_the_tree(fuzz_build: FuzzBuild) -> None:
     """The replay never gets fuzz/corpus, and its scratch copy is removed."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "x")
     fuzz_build.seed("round_trip", "b", "y")
     status, _, err, calls = fuzz_build.run_lint()
@@ -424,51 +465,76 @@ def test_the_replay_reads_a_directory_outside_the_tree(fuzz_build: FuzzBuild) ->
 @pytest.mark.parametrize("dialect", [STALE_OLD, STALE_NEW])
 def test_a_stale_lock_is_called_stale(fuzz_build: FuzzBuild, dialect: str) -> None:
     """Only cargo's lockfile refusal earns the stale message."""
-    lock = f"{fuzz_build.root}/fuzz/Cargo.lock"
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    lock = f"{fuzz_build.root}/Cargo.lock"
+    fuzz_build.manifest(MANIFEST)
     text = dialect.format(lock=lock)
     fuzz_build.refuse(text)
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out) == (1, "")
     assert err == STALE_HEAD + STALE_REMEDY + text
-    assert calls == [PROBE]
+    assert calls == [ASKED, PROBE]
 
 
-def test_no_workspace_table_reds_before_the_probe(fuzz_build: FuzzBuild) -> None:
-    """Resolution must not depend on where the checkout sits."""
+def test_a_second_lockfile_is_red(fuzz_build: FuzzBuild) -> None:
+    """A tracked fuzz/Cargo.lock locks the one graph twice (#2930)."""
     fuzz_build.manifest(MANIFEST)
+    (fuzz_build.root / "fuzz" / "Cargo.lock").write_text("")
+    fuzz_build.git("add", "--", "fuzz/Cargo.lock")
     status, out, err, calls = fuzz_build.run_lint()
-    assert (status, out, err) == (1, "", NO_WORKSPACE)
+    assert (status, out, err) == (1, "", SECOND_LOCK)
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "[workspace]\n",
+        '[workspace]\nmembers = ["."]\n',
+        "[workspace.metadata]\nx = 1\n",
+    ],
+)
+def test_a_workspace_table_is_red(fuzz_build: FuzzBuild, table: str) -> None:
+    """A harness that is its own workspace root is a second workspace (#2930)."""
+    fuzz_build.manifest(MANIFEST + "\n" + table)
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err) == (1, "", SECOND_WORKSPACE)
+    assert calls == []
+
+
+def test_a_harness_outside_the_workspace_is_red(fuzz_build: FuzzBuild) -> None:
+    """Unlisted or excluded: red before the probe, which would say stale."""
+    fuzz_build.manifest(MANIFEST)
+    fuzz_build.members("Cargo.toml")
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err) == (1, "", NO_MEMBER)
+    assert calls == [ASKED]
 
 
 def test_another_probe_failure_passes_cargo_through(fuzz_build: FuzzBuild) -> None:
     """Cargo's own error, with no lockfile remedy that cannot help."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
-    text = NESTED.format(root=fuzz_build.root)
+    fuzz_build.manifest(MANIFEST)
+    text = BROKEN_LOCK.format(lock=f"{fuzz_build.root}/Cargo.lock")
     fuzz_build.refuse(text)
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out) == (1, "")
     assert err == UNRESOLVED_HEAD + text
-    assert "stale" not in err
-    assert "cargo update" not in err
-    assert calls == [PROBE]
+    assert calls == [ASKED, PROBE]
 
 
 def test_an_unparsable_manifest_is_left_to_cargo(fuzz_build: FuzzBuild) -> None:
-    """The table check never claims a parse error as a missing table."""
+    """The table check never claims a parse error as a workspace table."""
     fuzz_build.manifest(MANIFEST + "[workspace\n")
-    text = "error: failed to parse manifest at `fuzz/Cargo.toml`\n"
-    fuzz_build.refuse(text)
-    status, _, err, calls = fuzz_build.run_lint()
-    assert status == 1
-    assert err == UNRESOLVED_HEAD + text
-    assert calls == [PROBE]
+    text = UNPARSABLE.format(root=fuzz_build.root)
+    fuzz_build.unread.write_text(text)
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out) == (support.CARGO_FAILED, "")
+    assert err == text + UNREAD
+    assert calls == [ASKED]
 
 
 def test_a_crash_artifact_lands_in_the_scratch_directory(fuzz_build: FuzzBuild) -> None:
     """LibFuzzer's -artifact_prefix names the scratch copy, never the tree."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "CRASH")
     fuzz_build.seed("round_trip", "b", "y")
     status, _, _, calls = fuzz_build.run_lint()
@@ -489,7 +555,7 @@ def test_cargo_fuzz_missing_is_red(
     fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No cargo-fuzz on PATH reds with the pin remedy, before any cargo call."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     (fuzz_build.stubs / "cargo-fuzz").unlink()
     # git stays: the command asks it whether fuzz/ is tracked first.
     monkeypatch.setenv("PATH", support.git_only(fuzz_build.stubs))
@@ -500,8 +566,8 @@ def test_cargo_fuzz_missing_is_red(
 
 def test_an_untracked_lock_is_red(fuzz_build: FuzzBuild) -> None:
     """A lockfile on disk that git does not track is no lockfile."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
-    fuzz_build.git("rm", "-q", "--cached", "--", "fuzz/Cargo.lock")
+    fuzz_build.manifest(MANIFEST)
+    fuzz_build.git("rm", "-q", "--cached", "--", "Cargo.lock")
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (1, "", NO_LOCK)
     assert calls == []
@@ -515,7 +581,7 @@ def test_a_failed_build_or_listing_ends_with_cargo_status(
     fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch, step: str, code: int
 ) -> None:
     """Cargo's own status and words; nothing after the failed step runs."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "x")
     fuzz_build.seed("round_trip", "b", "y")
     monkeypatch.setenv("PLANT_FAILS", step)
@@ -532,7 +598,7 @@ def test_a_failed_build_or_listing_ends_with_cargo_status(
 
 def test_a_seed_that_cannot_be_copied_is_red(fuzz_build: FuzzBuild) -> None:
     """A tracked seed missing from disk: the copy names it and nothing replays."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "x")
     fuzz_build.seed("round_trip", "b", "y")
     (fuzz_build.root / "fuzz" / "corpus" / "parse" / "a").unlink()
@@ -543,7 +609,7 @@ def test_a_seed_that_cannot_be_copied_is_red(fuzz_build: FuzzBuild) -> None:
 
 def test_two_seeds_of_one_target_are_both_replayed(fuzz_build: FuzzBuild) -> None:
     """A target's second seed lands beside its first in the scratch copy."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.seed("parse", "a", "x")
     fuzz_build.seed("parse", "b", "x")
     fuzz_build.seed("round_trip", "c", "y")
@@ -576,7 +642,7 @@ def test_a_corpus_git_cannot_list_is_refused(
 
 def test_a_tree_with_no_fuzz_crate_is_skipped(fuzz_build: FuzzBuild) -> None:
     """No fuzz/Cargo.toml tracked: the task's skip line, and no cargo call."""
-    (fuzz_build.root / "fuzz" / "Cargo.toml").write_text(MANIFEST + WORKSPACE)
+    (fuzz_build.root / "fuzz" / "Cargo.toml").write_text(MANIFEST)
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (0, "lint:fuzz-build: no fuzz/, skipped\n", "")
     assert calls == []
@@ -617,7 +683,7 @@ def test_the_help_says_what_the_lint_holds(
 
 def test_a_git_that_cannot_answer_is_red_not_skipped(fuzz_build: FuzzBuild) -> None:
     """Git exiting 128: its words are the one finding, never the skip (#2013)."""
-    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.manifest(MANIFEST)
     fuzz_build.stub("git", "#!/bin/sh\necho 'git: planted failure' >&2\nexit 128\n")
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err, calls) == (

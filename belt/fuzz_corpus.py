@@ -14,18 +14,21 @@ lint:fuzz-build's replay is made from it, so the corpus the gate
 replays and the corpus the search starts from cannot differ.
 
 `main` is lint:fuzz-build's logic (#2191); the task's comment in
-mise/config.toml has the reasons (#316, #374, #1290, #1889). In order:
+mise/config.toml has the reasons (#316, #374, #1889, #2930). In order:
 
   no fuzz/Cargo.toml tracked is the skip, `lint:fuzz-build: no fuzz/,
   skipped` (#2706);
   cargo-fuzz missing is red: the repository pins it, never installed
   mid-run;
-  fuzz/Cargo.lock untracked is red: an unlocked build is not
-  deterministic;
-  fuzz/Cargo.toml with no `workspace` key is red, because a workspace
-  above the checkout (a nested worktree) would claim the crate; a
-  manifest that does not parse is left to the probe, which reports
-  cargo's own parse error;
+  the harness is a member of the repository's one workspace (#2930), so
+  one dependency graph has one lockfile: a tracked fuzz/Cargo.lock is
+  red, and so is a `workspace` key in fuzz/Cargo.toml, each with its
+  remedy; a manifest that does not parse is left to cargo, which
+  reports its own parse error;
+  Cargo.lock untracked is red: an unlocked build is not deterministic;
+  a harness cargo does not name among the root workspace's members is
+  red, asked before the probe because cargo calls the lockfile such a
+  crate has not got a lockfile refusal too;
   `cargo metadata --locked` is the probe, which cannot write: a
   lockfile refusal (both measured dialects end "--locked was passed to
   prevent this") is called stale with its remedy, any other failure is
@@ -55,11 +58,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, tracked
+from belt import cargo_workspace, decoded, findings, gate_surface, tracked
 from belt.skipped import skipped
 
 MANIFEST = "fuzz/Cargo.toml"
-LOCK = "fuzz/Cargo.lock"
+ROOT = "Cargo.toml"
+LOCK = "Cargo.lock"
+SECOND_LOCK = "fuzz/Cargo.lock"
 VERSION = ("--format-version", "1")
 RUN = ("fuzz", "run", "-s", "none")
 STALE = "--locked was passed to prevent this"
@@ -69,19 +74,18 @@ PIN = (
         " (installed before tasks, never mid-run)"
     ),
 )
-ROOT = (
+ONE_LOCK = (
+    f"the harness is a member of the repository's workspace, locked by {LOCK}",
+    f"fix with: git rm {SECOND_LOCK}",
+)
+ONE_WORKSPACE = (
     (
-        "a workspace above the checkout (a nested worktree) claims the"
-        " crate; make it its own root"
+        "the harness is a member of the repository's workspace: delete the"
+        f' table, and name "fuzz" in the [workspace] members of {ROOT}'
     ),
-    f"the belt requires an empty [workspace] table in {MANIFEST}:",
-    "  [workspace]",
 )
-REFRESH = (
-    "fuzz/ is its own workspace: its lock names the parent crate's version and",
-    "the release step refreshes it (belt prepare-release)",
-    f"fix locally with: cargo update --workspace --manifest-path {MANIFEST}",
-)
+JOIN = (f'name "fuzz" in the [workspace] members of {ROOT}, and not in its exclude',)
+REFRESH = ("fix with: cargo update --workspace",)
 SEED = (
     (
         "commit seed inputs under fuzz/corpus/<target>/ — the gate replays"
@@ -131,27 +135,43 @@ def said(text: str) -> None:
     sys.stderr.write(text.rstrip("\n") + "\n")
 
 
-def rootless() -> bool:
-    """Ask whether fuzz/Cargo.toml parses and declares no workspace root.
+def rooted() -> bool:
+    """Ask whether fuzz/Cargo.toml declares a workspace of its own.
 
     Returns:
-        True when it parses with no `workspace` key; False when it has
-        one, or when TOML refuses it, which the probe then reports.
+        True when it parses with a `workspace` key; False when it has
+        none, or when TOML refuses it, which cargo then reports.
 
     """
     try:
         table = decoded.load_toml(Path(MANIFEST).read_bytes())
     except decoded.UndecodableError:
         return False
-    return "workspace" not in table
+    return "workspace" in table
+
+
+def member() -> bool:
+    """Ask cargo whether the root workspace names the harness a member.
+
+    Returns:
+        True when one of its members is fuzz/Cargo.toml's package.
+
+    """
+    root = cargo_workspace.workspace(("--manifest-path", ROOT))
+    harness = str(Path.cwd() / MANIFEST)
+    return any(
+        package.manifest_path == harness
+        for package in gate_surface.members(gate_surface.metadata(root))
+    )
 
 
 def guard() -> None:
-    """Hold the tool, the lockfile and the workspace table, before the probe.
+    """Hold the tool, the one lockfile and the membership, before the probe.
 
     Raises:
-        findings.RefusedError: cargo-fuzz is missing, the lockfile is
-            not tracked, or the manifest declares no workspace root.
+        findings.RefusedError: cargo-fuzz is missing, the harness has a
+            lockfile or a workspace of its own, the root lockfile is
+            not tracked, or the root workspace has no such member.
 
     """
     if shutil.which("cargo-fuzz") is None:
@@ -159,15 +179,24 @@ def guard() -> None:
             "fuzz/ exists but cargo-fuzz is missing — pin it as a build input:",
             PIN,
         )
+    if tracked.has(SECOND_LOCK):
+        raise findings.RefusedError(
+            f"{SECOND_LOCK} is committed — one dependency graph has two lockfiles",
+            ONE_LOCK,
+        )
+    if rooted():
+        raise findings.RefusedError(
+            f"{MANIFEST} declares a [workspace] table — the harness is a second"
+            " workspace",
+            ONE_WORKSPACE,
+        )
     if not tracked.has(LOCK):
         raise findings.RefusedError(
             f"{LOCK} is not committed — an unlocked fuzz build is not deterministic"
         )
-    if rootless():
+    if not member():
         raise findings.RefusedError(
-            f"{MANIFEST} declares no [workspace] table — its resolution depends"
-            " on where the checkout sits",
-            ROOT,
+            f"{MANIFEST} is not a member of the repository's workspace", JOIN
         )
 
 
@@ -179,7 +208,7 @@ def locked() -> bool:
 
     """
     probe = subprocess.run(
-        ["cargo", "metadata", "--locked", "--manifest-path", MANIFEST, *VERSION],
+        ["cargo", "metadata", "--locked", "--manifest-path", ROOT, *VERSION],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -193,7 +222,7 @@ def locked() -> bool:
             REFRESH,
         )
     else:
-        findings.finding("", "the fuzz manifest does not resolve — cargo says:")
+        findings.finding("", "the workspace does not resolve — cargo says:")
     said(probe.stderr)
     return False
 

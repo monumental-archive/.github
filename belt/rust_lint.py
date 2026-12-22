@@ -11,8 +11,8 @@ helper's language").
 
 Both run their cargo legs once per workspace the tree tracks (#2004),
 the roots named by belt/rust_workspaces.py, so a crate outside the root
-workspace (a cargo-fuzz crate is its own) is formatted, linted and
-fixed like any other, and a cargo-fuzz crate is built the way
+workspace is formatted, linted and fixed like any other, and a
+workspace rooted at a cargo-fuzz crate is built the way
 cargo-fuzz builds it, with `--cfg fuzzing` (#2093).
 
 The task's reasoning for each step rides beside the step below. The
@@ -487,10 +487,10 @@ def clippy_leg(installed: list[str]) -> int:
     flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
     # EVERY WORKSPACE IN THE TREE, not the root's alone (#2004). A
-    # tracked crate outside the root workspace — a cargo-fuzz crate is
-    # its own root — was never formatted or linted, and the population
-    # read as the whole tree. Each root is run even when an earlier one
-    # is red, and the task exits with the last red status.
+    # tracked crate outside the root workspace was never formatted or
+    # linted, and the population read as the whole tree. Each root is
+    # run even when an earlier one is red, and the task exits with the
+    # last red status.
     status = 0
     red: list[str] = []
     for root in trees:

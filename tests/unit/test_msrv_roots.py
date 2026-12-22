@@ -3,7 +3,7 @@
 Each row runs the task's helper, belt.msrv_lint's `main`, in this
 process, standing in a planted git tree of two workspaces: the root `Cargo.toml` (crate
 `app`) and `fuzz/Cargo.toml` (crate `app-fuzz`), each its own root, as
-a cargo-fuzz crate is. `cargo`, `rustup` and `mise` are stubs on PATH:
+a cargo-fuzz crate was before #2930. `cargo`, `rustup` and `mise` are stubs on PATH:
 cargo answers `locate-project` with the manifest it was given, and
 `metadata` with the planted document for the `--manifest-path` it was
 given, and logs every call; mise lists one pinned rust, 1.85.0. The

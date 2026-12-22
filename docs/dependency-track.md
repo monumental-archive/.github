@@ -41,16 +41,19 @@ vacuous green.
 (#2009).** The tree's workspace roots come from
 belt/rust_workspaces.py (#2004), and each root is checked with
 `--manifest-path` and `--config` naming the `deny.toml` beside it; every
-root runs past a red one. A cargo-fuzz crate is its own workspace with
-its own lock, and checking only the root left its graph (the
-`libfuzzer-sys` build script, its licence) outside the policy. The
-root's file cannot serve the second graph: its allowances are sized to
-the graph it was written for, and cargo-deny reds an allowance a graph
-never encounters. So an allowance only the fuzz harness needs is written
-in `fuzz/deny.toml` and never widens what the shipped graph may contain.
-The path is passed rather than found by cargo-deny's upward search, so a
-workspace that forgot its file is red by name instead of silently taking
-the parent's.
+root runs past a red one. The root's file cannot serve a second graph:
+its allowances are sized to the graph it was written for, and cargo-deny
+reds an allowance a graph never encounters. The path is passed rather
+than found by cargo-deny's upward search, so a workspace that forgot its
+file is red by name instead of silently taking the parent's.
+
+**A fuzz harness is in the one graph (#2930).** `lint:fuzz-build` holds
+a cargo-fuzz crate to be a member of the repository's workspace, so its
+crates are in the root `Cargo.lock` and under the root `deny.toml`. What
+only the harness needs is written there scoped to one crate: the
+`libfuzzer-sys` build script, and an NCSA `[[licenses.exceptions]]` for
+that crate alone. `scaffold/deny.toml` carries both, commented out, for
+a repository that has a harness.
 
 The policy, maximally defensible:
 
@@ -103,7 +106,7 @@ by the lock, so gate eligibility holds.
 `cargo deny check advisories`, once per workspace against the
 `deny.toml` beside it, the `lint:deny` loop — RustSec feed,
 network-bound, structurally outside the gate. stele's `--subject` is
-that workspace's lock (`Cargo.lock`, `fuzz/Cargo.lock`): a label, since
+that workspace's lock (`Cargo.lock` at the root): a label, since
 the join is on the package version. It runs on the Monday cadence but
 NOT in the canon's `org-settings.yml` beside settings drift: it is a per-repo
 obligation, so it runs from `repo-dependencies.yml` via each repo's

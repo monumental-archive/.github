@@ -12,16 +12,15 @@ inputs is the same category as fetching the toolchain. Advisories are
 deliberately NOT here: RustSec is a moving feed, so they live in
 audit:deny (belt/deny_audit.py).
 
-ONE RUN PER WORKSPACE (#2009). A second lockfile (a cargo-fuzz crate's
-fuzz/Cargo.lock) met no policy while only the root was checked. Each
-root R from belt/rust_workspaces.py (#2004) is checked against the
-deny.toml BESIDE ITS MANIFEST, passed by path: the policy is per
-dependency graph, the root's allowances are sized to the root's graph,
-and cargo-deny's own upward search would let a root that forgot its
-file silently take the parent's. `--config` goes before `check`;
-cargo-deny refuses it after (measured). Every root is run past a red
-one, a refusal written where it is met, and the task is red when any
-was.
+ONE RUN PER WORKSPACE (#2009). A second lockfile met no policy while
+only the root was checked. Each root R from belt/rust_workspaces.py
+(#2004) is checked against the deny.toml BESIDE ITS MANIFEST, passed by
+path: the policy is per dependency graph, the root's allowances are
+sized to the root's graph, and cargo-deny's own upward search would let
+a root that forgot its file silently take the parent's. `--config` goes
+before `check`; cargo-deny refuses it after (measured). Every root is
+run past a red one, a refusal written where it is met, and the task is
+red when any was.
 
 A REPOSITORY KEEPS NO ADVISORY IGNORE (#1926): belt/deny_advisories.py
 refuses one. The decision is written once, in the canon's

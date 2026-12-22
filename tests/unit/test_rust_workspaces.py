@@ -4,13 +4,13 @@
 `vendor/` to its workspace root with `cargo locate-project`, and
 `resolved()` hands the list to each helper that loops over it. Each row
 plants a tree with two roots, `Cargo.toml` and `fuzz/Cargo.toml` (its
-own workspace, as cargo-fuzz crates are in edtf, iiif-server and
-release-lab), a member of the first, and a vendored crate. cargo is a
-stub that records every manifest it is asked about and answers by path
-through a symlink to the tree, so a root is compared physically. A
-refusing row asserts its message, not only its status (#650): every
-manifest that cannot be placed is one `findings.RefusedError`, raised
-together as one `ExceptionGroup` once every manifest is asked (#2706).
+own workspace, as every cargo-fuzz crate was before #2930), a member of
+the first, and a vendored crate. cargo is a stub that records every
+manifest it is asked about and answers by path through a symlink to the
+tree, so a root is compared physically. A refusing row asserts its
+message, not only its status (#650): every manifest that cannot be
+placed is one `findings.RefusedError`, raised together as one
+`ExceptionGroup` once every manifest is asked (#2706).
 """
 
 import os

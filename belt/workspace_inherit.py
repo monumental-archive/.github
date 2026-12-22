@@ -34,9 +34,8 @@ belt/rust_workspaces.py's `resolved()`, and for each root `R` this runs
 `cargo fetch --locked --manifest-path R`, then reads cargo's account of
 `R` (belt/cargo_workspace.py's `workspace`, #2455), then the declared
 keys from the root manifest cargo names for `R`. Every root is judged
-even when an earlier one is red, and each line names its root. A
-cargo-fuzz crate is its own workspace, so a root workspace alone left
-its `[workspace.package]` unread.
+even when an earlier one is red, and each line names its root: the root
+workspace alone left a second one's `[workspace.package]` unread.
 """
 
 import argparse
