@@ -1570,6 +1570,27 @@ it (a data property, made a lint the id-token way); and
 `max-issues-per-linter`/`max-same-issues` are 0 — a capped report reads
 as complete when it is not.
 
+**gosec does not run on test files.** It models input an attacker
+controls reaching a path, a subprocess or a mode, and a test's inputs
+are its own. gosec's own command leaves test files out unless `-tests`
+is given; golangci-lint analyses them for every linter (`run.tests` is
+true by default), so a repository on the scaffold runs gosec where its
+authors do not. Measured 2026-12-22 in stele at golangci-lint 2.16.0
+(monumental-archive/stele#597): 105 of gosec's 167 findings were in
+`_test.go` files, each silenced by a comment, and with the exclusion
+below the linter reported those comments unused and nothing else new. A
+repository adds it to its own `.golangci.yml`, under
+`linters.exclusions.rules`, when gosec first fires in a test:
+
+```yaml
+- path: _test\.go
+  linters: [gosec]
+```
+
+The scaffold does not carry it: under `warn-unused: true` it would be
+reported unused in a repository with no test it applies to. Production
+code stays under every gosec rule.
+
 Like biome, **golangci-lint cannot be proven in this repository**: the
 canon tracks no Go, so `lint:go` skips clean here by construction and
 the rule set is exercised first in stele. Recorded rather than glossed,

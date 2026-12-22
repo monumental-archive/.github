@@ -5,11 +5,15 @@
 # Repo stub (lefthook.yml):
 #   remotes:
 #     - git_url: https://github.com/monumental-archive/.github
-#       ref: main            # pin to a tag once this repo cuts releases
+#       ref: vX.Y.Z
 #       refetch_frequency: 24h
 #       configs:
 #         - lefthook/org-hooks.yml
-# Then once per clone: lefthook install && lefthook run post-checkout
+# Then once per clone (CONTRIBUTING.md, requirement 1):
+#   mise trust
+#   mise x lefthook -- lefthook install
+#   mise x lefthook -- lefthook run post-checkout
+#   mise install
 #
 # Each tree states its own mise ceiling in a tracked .miserc.toml (#2439).
 
@@ -81,9 +85,8 @@
 # line naming both shas and the remedy. Both read the pin from the
 # TRACKED workflows (`git grep`), never a glob over the directory, so
 # an untracked stray in .github/workflows/ cannot choose the belt
-# (#2018). Once per clone, after
-# `lefthook install`:
-#   lefthook run post-checkout
+# (#2018). Run by hand, in a tree with no link or another pin's:
+#   mise x lefthook -- lefthook run post-checkout
 pre-commit:
   # Mid-merge/rebase trees are legitimately inconsistent; don't fail there.
   skip:

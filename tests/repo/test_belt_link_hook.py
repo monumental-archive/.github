@@ -16,12 +16,14 @@ the cache is a directory of the row's own (XDG_CACHE_HOME).
 Rows run the real lefthook, where it is installed: the command
 survives lefthook's own templating, and pre-commit, commit-msg and
 pre-push each relink a nested worktree to its own pin before mise runs,
-and stop when the link fails (#1988).
+and stop when the link fails (#1988). One row runs the remedy a refused
+task names as a machine with no lefthook on its PATH runs it (#2928).
 """
 
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -828,13 +830,40 @@ def test_a_job_stopped_before_the_statement_is_refused(
     assert stopped.statement() == stopped.stated(a)
     line = (
         f"the belt answering is {a}; this tree pins {b}."
-        " Run: lefthook run post-checkout"
+        " Run: mise x lefthook -- lefthook run post-checkout"
     )
     assert stopped.refused() == line
     as_mise = task_run("lint:probe", "#!/usr/bin/env bash\necho ran\n")
     given = as_mise.env | {"ORG_BELT_REFUSED": line}
     done = run(as_mise.argv, stopped.consumer, stopped.env(**given))
     assert (done.returncode, done.stdout, done.stderr) == (1, "", f"{line}\n")
+
+
+def test_the_remedy_runs_with_mise_and_git_alone(
+    stopped: StoppedBeforeTheStatement,
+) -> None:
+    """The refusal's own remedy links a tree that has no belt (#2928).
+
+    The machine holds a lefthook as mise installs one, in mise's data
+    directory, and its PATH does not. Fails before #2928: the remedy
+    was a bare `lefthook`.
+    """
+    if LEFTHOOK is None:
+        pytest.skip("lefthook is not installed")
+    remedy = shlex.split(stopped.refused().partition("Run: ")[2])
+    shutil.rmtree(stopped.consumer / ".config")
+    (stopped.consumer / "lefthook.yml").write_text(HOOKS.read_text())
+    install = stopped.tmp / "mise-data" / "installs" / "lefthook" / "1.0.0"
+    install.mkdir(parents=True)
+    (install / "lefthook").symlink_to(LEFTHOOK)
+    tools = stopped.tmp / "tools"
+    path = f"{support.git_only(tools)}:/usr/bin:/bin"
+    (tools / "mise").symlink_to(support.tool("mise"))
+    assert shutil.which("lefthook", path=path) is None
+    done = run(remedy, stopped.consumer, stopped.env(PATH=path))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert stopped.links() == stopped.linked(stopped.shas[1])
+    assert stopped.statement() == stopped.stated(stopped.shas[1])
 
 
 def test_the_next_hook_finishes_the_job(stopped: StoppedBeforeTheStatement) -> None:
