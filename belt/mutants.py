@@ -65,8 +65,10 @@ def main(argv: list[str]) -> int:
     """Run the selected legs, then name the red ones.
 
     Returns:
-        0 when every leg run is green; 1 when one is red, or when
-        MUTANTS_LEG names no leg.
+        0 when every leg run is green; 1 when one is red.
+
+    Raises:
+        findings.RefusedError: MUTANTS_LEG names no leg.
 
     """
     argparse.ArgumentParser(
@@ -76,11 +78,9 @@ def main(argv: list[str]) -> int:
     selected = os.environ.get(SELECT, "")
     run = [lang for lang in LEGS if selected in {"", lang}]
     if not run:
-        findings.finding(
-            "",
-            f"{SELECT}='{selected}' names no leg (belt mutants-<language>)",
+        raise findings.RefusedError(
+            f"{SELECT}='{selected}' names no leg (belt mutants-<language>)"
         )
-        return 1
     red = [lang for lang in run if leg(LEGS[lang]) != 0]
     if red:
         findings.finding("", f"red leg(s): {' '.join(red)}")

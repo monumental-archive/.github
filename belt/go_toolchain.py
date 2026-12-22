@@ -48,7 +48,7 @@ class GoRefusedError(findings.RefusedError):
     """Go, or a Go tool, cannot run.
 
     The one refusal, of the kind belt/mutants_go.py's leg tells apart:
-    it writes this kind under the language's name and lets any other
+    it raises this kind again under the language's name and lets any other
     refusal end the command as it is (#2706).
     """
 

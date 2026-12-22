@@ -22,29 +22,12 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, tree
+from belt import findings, launcher, tree
 from belt.testing import property_runner
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-
-def said(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record what the runner's finding writer is handed, writing nothing.
-
-    Returns:
-        The messages, in order, as the run gives them.
-
-    """
-    lines: list[str] = []
-
-    def record(subject: str, message: str, *detail: str) -> None:
-        del subject, detail
-        lines.append(message)
-
-    monkeypatch.setattr(findings, "finding", record)
-    return lines
 
 
 def recorder(
@@ -187,14 +170,17 @@ def test_the_shards_partition_the_files(files: list[str], n: int) -> None:
 )
 def test_a_malformed_shard_is_refused_by_name(spec: str) -> None:
     """R: a value that is not k/n is exit 2, the value named; k/n is read."""
-    with pytest.MonkeyPatch.context() as patched:
+    err = io.StringIO()
+    with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stderr(err):
         patched.setattr(property_runner, "run", nothing_run)
         patched.setenv("ORG_SHARD", spec)
         patched.setenv("ORG_SHARD_REPORTS", "")
         patched.setenv("ORG_FINDINGS", "")
-        lines = said(patched)
-        status = property_runner.main(["gate", "prop_x.py"])
+        status = launcher.ended(lambda: property_runner.main(["gate", "prop_x.py"]))
     if status == property_runner.EXIT_USAGE:
-        assert lines == [f"ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"]
+        refusal = findings.RefusedError(
+            f"ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"
+        )
+        assert err.getvalue() == f"{refusal.said()}\n"
     else:
-        assert (status, lines) == (0, [])
+        assert (status, err.getvalue()) == (0, "")
