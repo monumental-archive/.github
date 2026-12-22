@@ -238,7 +238,7 @@ own work and adds the task that runs it to its row.
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
 | 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]) |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
-| 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every runner the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
+| 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
 | 6 | Reproduces each bug before the fix | the same bug, twice | the regression line in every defect's Done-when; a weekly report; a backfill per repository | [#1335], the canon [#1360], [signer#86], [iiif-server#212] |
 
 [#1331]: https://github.com/monumental-archive/.github/issues/1331
@@ -430,9 +430,10 @@ coverage ratchet (`ci:test`) and the property tests
 the sum, and a task added to one leg does not slow the others. Each
 leg runs on as many runners as the repository splits it into: a
 runner per task of its `test`, and the shard counts in its own
-tracked `shards.toml` (#2160). The test leg runs whole on each runner
-that file names (#2932), side by side; the lints and the properties
-read the source, the same on every platform, and keep one. The canon
+tracked `shards.toml` (#2160). The test leg runs whole on each
+platform that file names (#2932), side by side; the lints and the
+properties read the source, the same on every platform, and keep one.
+The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split. Mutation testing, which
 repeats the suite once per mutant, runs on its own weekly mutation

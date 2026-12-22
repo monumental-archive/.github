@@ -35,9 +35,12 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 
-X64, ARM = "ubuntu-26.04", "ubuntu-26.04-arm"
+X64, ARM = "linux-x64", "linux-arm64"
+# Planted labels, never the delivered table's (#2940).
+IMAGES = {X64: "an-x64-image", ARM: "an-arm-image"}
 COSTS = gate_shard.Costs(
-    runners=[X64],
+    platforms=[X64],
+    images=IMAGES,
     lint_shards=4,
     ceiling=128,
     languages={
@@ -310,36 +313,38 @@ def test_a_row_is_named_for_its_job(row: tuple[str, str, int, int], want: str) -
     """
     leg, task, at, of = row
     cell = {"leg": leg, "task": task, "shard": at, "of": of}
-    assert gate_shard.label({**cell, "runner": X64}, X64) == want
-    assert gate_shard.label({**cell, "runner": ARM}, X64) == f"{want} on {ARM}"
+    assert gate_shard.label({**cell, "platform": X64}, X64) == want
+    assert gate_shard.label({**cell, "platform": ARM}, X64) == f"{want} on {ARM}"
 
 
-BOTH = f'runners = ["{X64}", "{ARM}"]\n'
+BOTH = f'platforms = ["{X64}", "{ARM}"]\n'
 
 
-def test_two_runners_run_the_whole_test_leg_each(plan_state: Plan) -> None:
-    """Two runners named: every test task and shard on both, nothing else (#2932)."""
+def test_two_platforms_run_the_whole_test_leg_each(plan_state: Plan) -> None:
+    """Two named: every test task and shard on both, each on its image (#2932)."""
     files = plan_state.plant(THREE, f'{BOTH}lint = 1\n[test]\n"test:py" = 2\n')
     rows = gate_shard.plan(COSTS, files, plan_state.tree)
-    assert [(r["label"], r["runner"]) for r in rows] == [
-        ("lint", X64),
-        ("test:py 1/2", X64),
-        ("test:py 2/2", X64),
-        ("test:rs", X64),
-        ("test:ts", X64),
-        (f"test:py 1/2 on {ARM}", ARM),
-        (f"test:py 2/2 on {ARM}", ARM),
-        (f"test:rs on {ARM}", ARM),
-        (f"test:ts on {ARM}", ARM),
-        ("properties", X64),
+    assert [(r["label"], r["platform"], r["image"]) for r in rows] == [
+        ("lint", X64, IMAGES[X64]),
+        ("test:py 1/2", X64, IMAGES[X64]),
+        ("test:py 2/2", X64, IMAGES[X64]),
+        ("test:rs", X64, IMAGES[X64]),
+        ("test:ts", X64, IMAGES[X64]),
+        (f"test:py 1/2 on {ARM}", ARM, IMAGES[ARM]),
+        (f"test:py 2/2 on {ARM}", ARM, IMAGES[ARM]),
+        (f"test:rs on {ARM}", ARM, IMAGES[ARM]),
+        (f"test:ts on {ARM}", ARM, IMAGES[ARM]),
+        ("properties", X64, IMAGES[X64]),
     ]
 
 
-@pytest.mark.parametrize("counts", [None, "lint = 4\n"], ids=["no file", "no runners"])
-def test_naming_no_runner_is_todays_matrix(
+@pytest.mark.parametrize(
+    "counts", [None, "lint = 4\n"], ids=["no file", "no platforms"]
+)
+def test_naming_no_platform_is_todays_matrix(
     counts: str | None, plan_state: Plan
 ) -> None:
-    """No `runners`: today's cells and labels, each on the canon's runner."""
+    """No `platforms`: today's cells and labels, each on the canon's own."""
     files = plan_state.plant(THREE, counts)
     rows = gate_shard.plan(COSTS, files, plan_state.tree)
     assert legs(rows) == [
@@ -356,10 +361,10 @@ def test_naming_no_runner_is_todays_matrix(
         "test:ts",
         "properties",
     ]
-    assert {r["runner"] for r in rows} == {X64}
+    assert {(r["platform"], r["image"]) for r in rows} == {(X64, IMAGES[X64])}
 
 
-def test_one_task_on_two_runners_is_a_split_leg(plan_state: Plan) -> None:
+def test_one_task_on_two_platforms_is_a_split_leg(plan_state: Plan) -> None:
     """No row runs `ci:test`: the coverage job judges the floor over both."""
     files = plan_state.plant('[tasks.test]\nrun = "echo t"\n', BOTH)
     rows = gate_shard.plan(COSTS, files, plan_state.tree)
@@ -369,28 +374,28 @@ def test_one_task_on_two_runners_is_a_split_leg(plan_state: Plan) -> None:
     ]
 
 
-def test_the_one_runner_named_runs_ci_test(plan_state: Plan) -> None:
+def test_the_one_platform_named_runs_ci_test(plan_state: Plan) -> None:
     """Arm alone: one row, whole, there; lint and properties stay on x64."""
-    files = plan_state.plant('[tasks.test]\nrun = "echo t"\n', f'runners = ["{ARM}"]')
+    files = plan_state.plant('[tasks.test]\nrun = "echo t"\n', f'platforms = ["{ARM}"]')
     rows = gate_shard.plan(COSTS, files, plan_state.tree)
-    assert [(r["task"], r["runner"]) for r in rows] == [
+    assert [(r["task"], r["platform"]) for r in rows] == [
         *[("ci:lint", X64)] * 4,
         ("ci:test", ARM),
         ("ci:properties", X64),
     ]
 
 
-def test_no_test_task_runs_ci_test_on_each_runner(plan_state: Plan) -> None:
+def test_no_test_task_runs_ci_test_on_each_platform(plan_state: Plan) -> None:
     """No `test` to split: `ci:test` whole on both, never a leg of no row."""
     files = plan_state.plant("", BOTH)
     rows = gate_shard.plan(COSTS, files, plan_state.tree)
-    assert [(r["task"], r["runner"]) for r in rows if r["leg"] == "test"] == [
+    assert [(r["task"], r["platform"]) for r in rows if r["leg"] == "test"] == [
         ("ci:test", X64),
         ("ci:test", ARM),
     ]
 
 
-def test_a_runner_the_lock_does_not_cover(planted_state: Planted) -> None:
+def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
     """The belt's lock holds one tool for x64 alone: arm is red, by name (#2932).
 
     A tool the lock covers there, and one the config no longer names,
@@ -411,8 +416,8 @@ def test_a_runner_the_lock_does_not_cover(planted_state: Planted) -> None:
     )
     assert planted_state.red(THREE, BOTH, belt) == [
         (
-            f"shards.toml: runners: {ARM}: the belt's mise.lock has no"
-            " linux-arm64 entry for jq@1.8.1"
+            f"shards.toml: platforms: {ARM}: the belt's mise.lock has no"
+            " entry there for jq@1.8.1"
         )
     ]
 
@@ -420,25 +425,25 @@ def test_a_runner_the_lock_does_not_cover(planted_state: Planted) -> None:
 @pytest.mark.parametrize(
     ("value", "said"),
     [
-        ("[]", ["runners = [] is not a list of runners"]),
-        (f'"{ARM}"', [f"runners = '{ARM}' is not a list of runners"]),
-        ("[1]", ["runners = [1] is not a list of runners"]),
+        ("[]", ["platforms = [] is not a list of platforms"]),
+        (f'"{ARM}"', [f"platforms = '{ARM}' is not a list of platforms"]),
+        ("[1]", ["platforms = [1] is not a list of platforms"]),
         (
-            '["ubuntu-latest", "macos-26"]',
+            f'["macos-x64", "{IMAGES[ARM]}"]',
             [
-                f"runners: ubuntu-latest: not a runner the gate has ({X64}, {ARM})",
-                f"runners: macos-26: not a runner the gate has ({X64}, {ARM})",
+                f"platforms: macos-x64: not a platform the gate has ({X64}, {ARM})",
+                f"platforms: {IMAGES[ARM]}: not a platform the gate has ({X64}, {ARM})",
             ],
         ),
-        (f'["{ARM}", "{ARM}"]', [f"runners: {ARM}: named 2 times"]),
+        (f'["{ARM}", "{ARM}"]', [f"platforms: {ARM}: named 2 times"]),
     ],
     ids=["empty", "a string", "a number", "unknown", "twice"],
 )
-def test_runners_that_are_none(
+def test_platforms_that_are_none(
     value: str, said: list[str], planted_state: Planted
 ) -> None:
-    """A list that is no set of the gate's runners: each defect red, by name."""
-    got = planted_state.red(THREE, f"runners = {value}\n")
+    """A list that is no set of the gate's platforms: each defect red, by name."""
+    got = planted_state.red(THREE, f"platforms = {value}\n")
     assert got == [f"shards.toml: {line}" for line in said]
 
 
@@ -534,12 +539,12 @@ def test_one_and_the_ceiling_are_counts() -> None:
 
 def test_no_file_holds_no_count() -> None:
     """An empty file is no count at all: the canon's defaults stand."""
-    assert gate_shard.counts_of({}, 8) == gate_shard.Counts()
+    assert gate_shard.counts_of({}, COSTS) == gate_shard.Counts()
 
 
 def test_a_count_of_one_needs_no_share() -> None:
     """A language with no shard support may still be counted once."""
-    got = gate_shard.counts_of({"deep-tests": {"typescript": 1}}, 8)
+    got = gate_shard.counts_of({"deep-tests": {"typescript": 1}}, COSTS)
     assert got == gate_shard.Counts(languages={"deep-tests": {"typescript": 1}})
 
 
@@ -571,9 +576,19 @@ def test_an_unknown_key(planted_state: Planted) -> None:
     assert got == [
         (
             "shards.toml: tests: not a key the file holds"
-            " (runners, lint, test, properties, mutants, deep-tests)"
+            " (platforms, lint, test, properties, mutants, deep-tests)"
         ),
         ("shards.toml: [mutants] cobol: not a language (rust, go, python, typescript)"),
+    ]
+
+
+def test_runners_is_no_key(planted_state: Planted) -> None:
+    """A repository names platforms, never runner labels (#2940): red, by name."""
+    assert planted_state.red(THREE, f'runners = ["{IMAGES[X64]}"]\n') == [
+        (
+            "shards.toml: runners: not a key the file holds"
+            " (platforms, lint, test, properties, mutants, deep-tests)"
+        )
     ]
 
 
@@ -844,9 +859,13 @@ def test_the_help_says_each_mode(
 # The defaults table's own refusals, on planted tables.
 TABLE = """
 [shards]
-runners = ["ubuntu-26.04"]
+platforms = ["linux-x64"]
 lint = 2
 ceiling = 8
+
+[shards.images]
+linux-x64 = "an-x64-image"
+linux-arm64 = "an-arm-image"
 
 [shards.mutants]
 rust = 1
@@ -904,12 +923,20 @@ def test_a_count_outside_the_ceiling_is_refused(shards: str, tmp_path: Path) -> 
     [
         ("shards = 1\n", "shards is not an object"),
         (
-            TABLE.replace('["ubuntu-26.04"]', '"ubuntu-26.04"'),
-            "shards.runners is not a list",
+            TABLE.replace('["linux-x64"]', '"linux-x64"'),
+            "shards.platforms is not a list",
         ),
         (
-            TABLE.replace('["ubuntu-26.04"]', "[1]"),
-            "shards.runners is not a string",
+            TABLE.replace('["linux-x64"]', "[1]"),
+            "shards.platforms is not a string",
+        ),
+        (
+            TABLE.replace("[shards.images]", "[x.images]"),
+            "shards.images is not an object",
+        ),
+        (
+            TABLE.replace('"an-arm-image"', "26"),
+            "shards.images.linux-arm64 is not a string",
         ),
         (TABLE.replace("lint = 2", 'lint = "2"', 1), "shards.lint is not an integer"),
         (
@@ -927,8 +954,10 @@ def test_a_count_outside_the_ceiling_is_refused(shards: str, tmp_path: Path) -> 
     ],
     ids=[
         "shards",
-        "shards.runners",
-        "a runner",
+        "shards.platforms",
+        "a platform",
+        "shards.images",
+        "an image",
         "shards.lint",
         "shards.ceiling",
         "a language table",
@@ -955,7 +984,8 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
     path = tmp_path / "gate-shards.toml"
     path.write_text(TABLE.replace("lint = 2\nceiling = 8", "lint = 256\nceiling = 256"))
     want = gate_shard.Costs(
-        runners=[X64],
+        platforms=[X64],
+        images=IMAGES,
         lint_shards=256,
         ceiling=256,
         languages={
@@ -1303,19 +1333,18 @@ def test_a_split_properties_leg_is_no_test_split(
     """Python and TypeScript properties tracked: the matrix, compact; split alone."""
     files = {"prop_codec.py": "", "web/codec.prop.test.mts": ""}
     gate.plant({**files, "pnpm-lock.yaml": FAST_CHECK}, track)
+    gate.monkeypatch.setattr(gate_shard, "load", lambda: COSTS)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
+    where = f'"platform":"{X64}","image":"{IMAGES[X64]}"'
     lint = ",".join(
-        f'{{"leg":"lint","task":"ci:lint","shard":{k},"of":4,"runner":"{X64}",'
+        f'{{"leg":"lint","task":"ci:lint","shard":{k},"of":4,{where},'
         f'"label":"lint {k}/4"}}'
         for k in range(1, 5)
     )
-    test = (
-        '{"leg":"test","task":"ci:test","shard":1,"of":1,'
-        f'"runner":"{X64}","label":"test"}}'
-    )
+    test = f'{{"leg":"test","task":"ci:test","shard":1,"of":1,{where},"label":"test"}}'
     properties = ",".join(
         f'{{"leg":"properties","task":"test:{language}-properties","shard":1,"of":1,'
-        f'"runner":"{X64}","label":"properties test:{language}-properties"}}'
+        f'{where},"label":"properties test:{language}-properties"}}'
         for language in ("python", "typescript")
     )
     assert capfd.readouterr().out.splitlines() == [
@@ -1469,7 +1498,7 @@ def test_a_sharded_task_that_reported_nothing_is_red(
 def ran(reports: Path, k: int, runner: str, units: list[str], *, timed: bool) -> None:
     """Write shard k of 2 of test:py's report, and its time report if timed.
 
-    `reports` is the shard's runner's own directory (#2932).
+    `reports` is the shard's platform's own directory (#2932).
     """
     reports.mkdir(parents=True, exist_ok=True)
     stem = f"test-py.{k}-of-2.{shard.slug(runner)}.1"
@@ -1551,27 +1580,27 @@ def test_a_shard_that_owes_no_times_passes_without_them(
 TWO = {"mise.toml": THREE, gate_shard.FILE: f'{BOTH}[test]\n"test:py" = 2\n'}
 
 
-def test_two_runners_of_the_same_shards_are_each_whole(
+def test_two_platforms_of_the_same_shards_are_each_whole(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Every runner runs every shard: no unit is counted as run twice (#2932)."""
+    """Every platform runs every shard: no unit is counted as run twice (#2932)."""
     gate.plant(TWO, track)
     reports = gate.tree.parent / "reports"
-    for runner in (X64, ARM):
-        ran(reports / runner, 1, "pytest", ["a"], timed=True)
-        ran(reports / runner, 2, "pytest", ["b"], timed=True)
+    for platform in (X64, ARM):
+        ran(reports / platform, 1, "pytest", ["a"], timed=True)
+        ran(reports / platform, 2, "pytest", ["b"], timed=True)
     assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 0
     said = "shard: every shard's share is its whole population: test:py\n"
     assert capfd.readouterr() == (said * 2, "")
 
 
-def test_a_shard_missing_on_one_runner_is_red_there(
+def test_a_shard_missing_on_one_platform_is_red_there(
     gate: Gate,
     track: support.Track,
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The other runner's report of the same shard does not stand in for it."""
+    """The other platform's report of the same shard does not stand in for it."""
     as_task("union")
     gate.plant(TWO, track)
     reports = gate.tree.parent / "reports"

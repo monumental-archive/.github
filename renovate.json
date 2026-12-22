@@ -35,6 +35,11 @@
       "semanticCommitType": "fix"
     },
     {
+      "description": "The gate's images are delivered to every caller of ci.yml from the canon tree (#2940), so moving one is a change to shipped bytes and mints `fix`, as the workflows' own `runs-on` literals do on the github-actions rule above, whose branch it shares. Selected by file, as the rust floor is: the regex manager that moves it is `custom.regex`.",
+      "matchFileNames": ["mise/gate-shards.toml"],
+      "semanticCommitType": "fix"
+    },
+    {
       "description": "The PL/pgSQL coverage leg's test database (#2163), docker/plpgsql-coverage-image.toml: its topic is the image's short name, because the owned template would render the full `ghcr.io/monumental-archive/monumental-archive-db` past 72 columns (92). Selected by file, the base-image rule's precedent. It is a test input, never shipped, so it keeps the preset's `chore`.",
       "matchFileNames": ["docker/plpgsql-coverage-image.toml"],
       "commitMessageTopic": "monumental-archive-db"
@@ -87,6 +92,15 @@
       "depNameTemplate": "jdx/mise",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "The hosted image that serves each platform the gate has (#2940). The github-actions manager reads a `runs-on` only where it is a literal, and the gate job's is its matrix row's, planned from mise/gate-shards.toml; so this claims each label there under that manager's own dependency names, `ubuntu` and `macos`, from the same datasource, and an image roll lands on the branch that moves the workflows' literals, in one pull request. tests/repo/test_gate_shard.py runs the pattern over the tracked file.",
+      "managerFilePatterns": ["/^mise/gate-shards\\.toml$/"],
+      "matchStrings": [
+        "# renovate: gate-image\\n[a-z0-9-]+ = \"(?<depName>[a-z]+)-(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-runners"
     }
   ]
 }
