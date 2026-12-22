@@ -2221,8 +2221,8 @@ dir = "{{cwd}}"
 # second pin is reachable by name, the audit:fuzz precedent for the
 # dated nightly.
 #
-# THE COMPILE SURFACE IS THE GATE'S: every workspace member, with no
-# exclusion (#2676). CLIPPY_FEATURES is read here rather than given an
+# WHAT IS COMPILED IS WHAT IS PROMISED: every member that publishes, with
+# no exclusion (#2676). CLIPPY_FEATURES is read here rather than given an
 # MSRV-flavoured twin, so a repo states the gate's features in ONE place
 # and this check moves with it. The name says clippy and the meaning is
 # wider — a wart worth keeping, because the alternative is a second
@@ -2233,25 +2233,32 @@ dir = "{{cwd}}"
 # harness, so a proptest or criterion that needs a newer rustc than the
 # crate does is not a broken promise and must not red the gate.
 #
-# WHAT THE PROMISE IS, not only that it is kept (#1850). A crate's
-# rust-version is EXACTLY the higher of the floor — the major.minor of
-# Debian stable's rustc, tracked in mise/rust-floor.toml and bumped by
-# Renovate's deb datasource — and the highest rust-version a non-member
-# package its normal and build dependencies reach declares. Exactly,
-# because an inequality is a number somebody still picks; a crate's own
-# code never raises it. msrv_plan.py reds a declared number that
-# differs, naming the one it should be and why, before anything
+# WHAT THE PROMISE IS, not only that it is kept (#1850). A publishing
+# crate's rust-version is EXACTLY the higher of the floor — the
+# major.minor of Debian stable's rustc, tracked in mise/rust-floor.toml
+# and bumped by Renovate's deb datasource — and the highest rust-version
+# a non-member package its normal and build dependencies reach declares.
+# Exactly, because an inequality is a number somebody still picks; a
+# crate's own code never raises it. msrv_plan.py reds a declared number
+# that differs, naming the one it should be and why, before anything
 # compiles; the pin check then holds the MSRV toolchain to it unchanged.
-# Every member of every workspace the tree tracks is held to it (#1909,
-# #2011: reading the root's alone held a crate outside it to nothing):
-# one that declares no rust-version is a
-# finding naming the number to declare and its workspace's manifest, so
-# a workspace declaring nothing is red rather than skipped. A dependency
-# that needs more than it declares fails the compile at the derived number, and the remedy says
-# the crate may not raise it: the dependency is held back. Moving a
-# promise can surface clippy's MSRV-gated lints (past 1.83,
-# missing_const_for_fn; edtf made five functions const in #1883): those
-# are fixed in code, never suppressed.
+# Every publishing member of every workspace the tree tracks is held to
+# it (#1909, #2011: reading the root's alone held a crate outside it to
+# nothing): one that declares no rust-version is a finding naming the
+# number to declare and its workspace's manifest.
+#
+# A MEMBER THAT DOES NOT PUBLISH DECLARES NONE (#2953). The promise is to
+# someone who compiles the crate on a toolchain of their own, and cargo's
+# `publish = false` says there is nobody: a clone builds at its pin. So
+# nothing is derived for it or compiled, and a number it declares is a
+# finding: each one is a toolchain to pin and install, and under resolver
+# 3 the lowest decides every version in the lockfile.
+#
+# A dependency that needs more than it declares fails the compile at the
+# derived number, and the remedy says the crate may not raise it: the
+# dependency is held back. Moving a promise can surface clippy's
+# MSRV-gated lints (past 1.83, missing_const_for_fn; edtf made five
+# functions const in #1883): those are fixed in code, never suppressed.
 #
 # Deterministic in the same sense lint:rust is: the outcome is a function
 # of the tree, the lock, the canon's floor file and two pinned

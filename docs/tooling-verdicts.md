@@ -67,7 +67,7 @@ honestly blocked on.
 | shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`. `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
 | clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus thirteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
-| a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate declaring `rust-version` is built at a pin of exactly that version, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
+| a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate that publishes is built at a pin of exactly the `rust-version` it declares, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
 | `github:unicode-org/icu` (repo-side, macOS only, TOFU checksum) | ICU's headers for building a pgrx extension on a Mac: the prebuilt Postgres is configured `--with-icu` and ships the dylibs without the headers, and pgrx binds every Postgres header from 0.19.3. `belt/pgrx_env.py` adds them per Postgres major, and holds one release per ICU major the pinned Postgres builds name: the single-table form for one, the array form for more (#1774) |
 | a canon-written check, no tool (`belt/vendored.py`, `belt vendored`) | Every tracked file under any `vendor/` directory pinned byte for byte to an upstream commit (`lint:vendored`), against the `PINNED.toml` beside it — the other half of every `:!vendor/**` in the belt |
@@ -524,8 +524,8 @@ silent breaking change. edtf carried an `msrv:` job as a **required**
 status check before its import; it vanished on conformance and nobody
 ruled that it should — the same class as #813, a check that stopped
 existing rather than one that went red. `lint:msrv` replaces it in the
-belt, applicability-guarded on a tracked `Cargo.toml` that declares a
-minimum and skipping clean otherwise.
+belt, applicability-guarded on a tracked `Cargo.toml` and skipping clean
+otherwise.
 
 *The repository pins its MSRV toolchain; the gate does not fetch one.*
 `cargo msrv verify` is the tool built for this and is refused on the
@@ -568,12 +568,37 @@ comment written beside it. An inert declaration is invisible to
 everything except a check that reads cargo's account rather than the
 file's text.
 
-*The compile surface is the gate's: every member.* No exclusion holds a
-member out of it (#2676), so every member that declares a minimum is
-compiled at it. `CLIPPY_FEATURES` is read here rather than given an
+*What is compiled is what is promised: every member that publishes.* No
+exclusion holds one out (#2676), so each is compiled at the minimum it
+declares. `CLIPPY_FEATURES` is read here rather than given an
 MSRV-flavoured twin, so a repo states the gate's features in one place.
 The name says clippy and the meaning is wider — a wart kept on purpose,
 because the alternative is a second setting that drifts.
+
+*A member that does not publish declares no minimum* (#2953,
+2026-12-22). A `rust-version` is a promise to someone who compiles the
+crate on a toolchain of their own. A crate with `publish = false` has no
+such person: whoever builds it builds a clone, on the toolchain the
+clone pins. So `lint:msrv` derives nothing for it, compiles it at no
+minimum, and reds a number it declares; a crate that publishes is held
+as before, one that declares none included (#1909). Measured that day at
+belt `.github@v1.84.0`: iiif-server publishes no crate, yet declared
+1.97 on all four members and pinned `1.97.0` beside its stable, and a
+std-only member (iiif-server#202) derived 1.85 and owed a third
+toolchain, 1.1 GB on macOS arm64. The number also governs the lockfile:
+under resolver 3 cargo resolves to the lowest `rust-version` in the
+workspace, so on a copy with that member at 1.85, `cargo update
+--dry-run` (cargo 1.100.1) locked to "highest Rust 1.85 compatible
+versions" and downgraded crc-fast and icu_collections; with none
+declared it locks to "highest Rust 1.100.1 compatible versions". #1909
+had refused an opt-out for an unpublished crate because a dependency's
+number already covers it: that answers a crate someone consumes, and
+this one has no consumer. The key is cargo's own, not a switch: a crate
+that sets it cannot reach a registry. *Refused:* one number per
+workspace, which would hold edtf-core's users (1.85) to edtf-postgres's
+1.99.1 for nothing; the workspace's number for such a member, verified
+for nobody and still in the resolution; and leaving it free to declare,
+which is a picked number again.
 
 **The gate compiles what the publish path builds** (#813). edtf's v1.3.0
 publish failed all ten pgrx jobs on a parse error, and the gate had been

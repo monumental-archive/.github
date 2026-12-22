@@ -31,17 +31,17 @@ asked. Measured while building this: mise publishes rust 1.82.0 and no bare
 1.82, so the padding is not a hypothetical — the org's declared form and
 the org's pinnable form differ by exactly this.
 
-THE COMPILE SURFACE IS THE GATE'S: every workspace member. No switch
-holds a member out of the gate (#2676 deleted the one that did), so every
-member that promises an MSRV is compiled at it.
+WHAT IS COMPILED IS WHAT IS PROMISED: every member that publishes, at the
+minimum it declares. No switch holds one out (#2676 deleted the one that
+did), and a member that does not publish promises nothing (#2953, below).
 
 WHAT THE NUMBER IS, AND NOT ONLY THAT IT IS KEPT (#1850). Every org crate
 picked a `rust-version`, none wrote down why, and none had a rule for when
 it moves: edtf promised 1.82, a version no supported distribution ships;
 release-lab promised 1.97 to crates whose dependencies needed 1.81; and a
 dependency raising the real minimum stayed green until a compile happened
-to catch it. So the number is derived, never chosen. A member's
-`rust-version` is EXACTLY the higher of:
+to catch it. So the number is derived, never chosen. A publishing
+member's `rust-version` is EXACTLY the higher of:
 
 - THE FLOOR, the major.minor of the rustc Debian stable ships, read from
   `mise/rust-floor.toml` in the canon tree. Debian stable because it is one
@@ -67,12 +67,28 @@ picks, and picking is how the numbers above happened. A crate's own code
 never raises it either. Code that needs a newer compiler waits for the
 floor or a dependency to move.
 
-EVERY MEMBER, DECLARING OR NOT (#1909). The rule's surface is every
-workspace member, not the compile surface: deriving a number compiles
-nothing. A member that declares no `rust-version` is a finding naming the
-number it must declare, since leaving the field out would otherwise be the
-one way to make no promise and pass; inheritance from `[workspace.package]`
-counts as declaring, as cargo metadata resolves it.
+EVERY PUBLISHING MEMBER, DECLARING OR NOT (#1909). One that declares no
+`rust-version` is a finding naming the number it must declare, since
+leaving the field out would otherwise be the one way to publish, make no
+promise and pass; inheritance from `[workspace.package]` counts as
+declaring, as cargo metadata resolves it.
+
+A MEMBER THAT DOES NOT PUBLISH DECLARES NONE (#2953). A `rust-version` is a
+promise to someone who compiles the crate in their own build, on their own
+toolchain, and a crate no registry takes has no such person: everyone who
+builds it builds a clone, on the toolchain the clone pins. So nothing is
+derived for it, it is compiled at no minimum, and declaring one is a
+finding. A number there is not harmless. Each distinct one is a toolchain
+pinned, locked and installed on every machine and runner, and under
+resolver 3 cargo resolves the whole lockfile to the lowest declared.
+Measured 2026-12-22 with cargo 1.100.1 on a copy of iiif-server, which
+publishes no crate: three members at 1.97 and one at 1.85, and `cargo
+update --dry-run` locks to "highest Rust 1.85 compatible versions",
+downgrading crc-fast and icu_collections; with none declared it locks to
+"highest Rust 1.100.1 compatible versions". Whether a member publishes is
+cargo's own `publish` key, read by belt/rust_api.py's `where`. It is no
+switch: a crate that sets `publish = false` cannot reach a registry, and
+one that publishes cannot set it.
 
 A DEPENDENCY THAT NEEDS MORE THAN IT DECLARES IS NOT TAKEN. The derived
 number stays where the declarations put it, and the compile at that number
@@ -94,7 +110,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_surface
+from belt import findings, gate_surface, rust_api
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -141,6 +157,13 @@ class Package:
     rust_version: str
     # Cargo's package id, the key of its resolve graph.
     id: str
+    # Whether a registry may take it: cargo's `publish` key.
+    publishes: bool
+
+    @property
+    def spec(self) -> str:
+        """The package as cargo's `-p` and every finding name it."""
+        return f"{self.name}@{self.version}"
 
     def order(self) -> tuple[str, str]:
         """Sort key: by name, then version.
@@ -245,6 +268,7 @@ def package(raw: object, where: str) -> Package:
         version=as_str(obj.get("version"), f"{where}.version"),
         rust_version=as_str(promise, f"{where}.rust_version") if promise else "",
         id=as_str(obj.get("id"), f"{where}.id"),
+        publishes=rust_api.where(obj.get("publish"), where) != "none",
     )
 
 
@@ -493,18 +517,18 @@ def derivations(
     workspace: list[Package],
     floor: Floor,
 ) -> list[str]:
-    """Compare every workspace member with the derived number.
+    """Hold every workspace member to what the rule has it declare.
 
-    Every member, not only those that declare one or that the gate
-    compiles (#1909): deriving a number compiles nothing, so the compile
-    surface has no say in who is held to it, and leaving the field out
-    is not a way to make no promise.
+    A member that publishes declares the derived number, and leaving the
+    field out is not a way to make no promise (#1909). A member that does
+    not publish has nobody to promise one to and declares none (#2953).
 
     Returns:
-        One line per member whose rust-version differs from the one the
-        rule derives, or that declares none, naming the derived number
-        and why. An UndecodableError from the graph or a reached
-        declaration passes through.
+        One line per publishing member whose rust-version differs from
+        the one the rule derives, or that declares none, naming the
+        derived number and why; and one per member that declares a
+        rust-version and does not publish. An UndecodableError from the
+        graph or a reached declaration passes through.
 
     """
     packages, edges = graph(metadata)
@@ -512,16 +536,22 @@ def derivations(
     outside = {i: p for i, p in packages.items() if i not in ours}
     found: list[str] = []
     for pkg in workspace:
+        if not pkg.publishes:
+            if pkg.rust_version:
+                found.append(
+                    f"{pkg.spec} declares rust-version {pkg.rust_version} and does "
+                    "not publish: it promises a minimum to nobody; remove the line",
+                )
+            continue
         want = derive(pkg.id, outside, edges, floor)
-        said = (
-            f"declares rust-version {pkg.rust_version}"
-            if pkg.rust_version
-            else "declares no rust-version"
-        )
-        if not pkg.rust_version or parse_version(pkg.rust_version) != want.version:
+        if parse_version(pkg.rust_version) != want.version:
+            said = (
+                f"declares rust-version {pkg.rust_version}"
+                if pkg.rust_version
+                else "declares no rust-version"
+            )
             found.append(
-                f"{pkg.name}@{pkg.version} {said}; the rule derives "
-                f"{want.written}: {want.reason}",
+                f"{pkg.spec} {said}; the rule derives {want.written}: {want.reason}",
             )
     return found
 
@@ -529,7 +559,10 @@ def derivations(
 def promises(
     packages: list[Package],
 ) -> tuple[dict[tuple[int, int, int], list[str]], list[str]]:
-    """Group the gate's compile surface by the minimum each member promises.
+    """Group the members that publish by the minimum each promises.
+
+    A member that does not publish promises none (#2953): what it
+    declares is `derivations`' finding, and is never compiled at.
 
     Returns:
         The members to check per declared minimum, and one line per
@@ -540,17 +573,16 @@ def promises(
     unreadable: list[str] = []
     for pkg in packages:
         promise = pkg.rust_version
-        spec = f"{pkg.name}@{pkg.version}"
-        if not promise:
+        if not (pkg.publishes and promise):
             continue
         version = parse_version(promise)
         if version is None:
             unreadable.append(
-                f'{spec} declares rust-version = "{promise}", which is not a '
+                f'{pkg.spec} declares rust-version = "{promise}", which is not a '
                 "bare version this check can pin a toolchain to",
             )
             continue
-        groups.setdefault(version, []).append(spec)
+        groups.setdefault(version, []).append(pkg.spec)
     return groups, unreadable
 
 
@@ -618,6 +650,7 @@ def rule_remedy() -> list[str]:
         "declare each rust-version in Cargo.toml as exactly the number",
         "derived, a crate declaring none included, and the MSRV pin in",
         "mise.toml to match it",
+        "declare none for a crate that does not publish (publish = false)",
         "the number is derived, never chosen: the higher of Debian stable's",
         "rustc (mise/rust-floor.toml in the canon) and the highest",
         "rust-version the crate's normal and build dependencies declare;",
@@ -683,13 +716,14 @@ def rule(
     floor_file: Path,
     root: str,
 ) -> None:
-    """Hold every workspace member to the derived number.
+    """Hold every workspace member to what the rule has it declare.
 
     `root` is the workspace's manifest, the finding's subject (#2011).
 
     Raises:
-        findings.RefusedError: a member declares no number or another
-            one, every such member named, or an input could not be read.
+        findings.RefusedError: a publishing member declares no number or
+            another one, or a member that does not publish declares one,
+            every such member named, or an input could not be read.
 
     """
     try:

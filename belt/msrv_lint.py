@@ -294,8 +294,7 @@ def main(argv: list[str]) -> int:
     # Both directions printed, the lint:rust precedent: a run that
     # verified nothing must not read like a run that verified everything.
     if checked == 0:
-        say("every declared minimum sits outside the gate's compile surface")
-        say("nothing verified — the exclusions above are what to remove")
+        say("no member publishes: no minimum is promised, nothing compiled")
         return 0
     say(f"{checked} declared minimum(s) compiled at the toolchain they name")
     return 0
