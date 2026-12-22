@@ -67,7 +67,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, inputs, tracked, typed_std
 from belt.release import forge
 from belt.tree import ROOT
 
@@ -627,19 +627,13 @@ def main(argv: list[str]) -> int:
         prog="belt security-release",
         description="Decide whether to release to remedy an advisory",
     ).parse_args(argv)
-    for name, unset in (
-        ("PLAN", "PLAN is unset — belt prepare-release writes it"),
-        ("GITHUB_REPOSITORY", "GITHUB_REPOSITORY is unset"),
-    ):
-        if not os.environ.get(name):
-            raise findings.RefusedError(unset)
+    plan = inputs.required("PLAN", "belt prepare-release writes it")
+    repo = inputs.required("GITHUB_REPOSITORY")
     for tool in ("gh", "stele"):
         if shutil.which(tool) is None:
             raise findings.RefusedError(f"{tool} missing from the belt")
     try:
-        number, reason = decide(
-            Path(os.environ["PLAN"]), os.environ["GITHUB_REPOSITORY"]
-        )
+        number, reason = decide(Path(plan), repo)
     except DeclinedError as no:
         print(f"security-release: no — {no}")
         emit("merge=false", f"reason={no}")

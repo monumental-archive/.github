@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import launcher
 from belt.release import repro_issue
 from tests.support import shared as support
 
@@ -189,6 +190,47 @@ def test_untyped_release_names_the_unscoped_population(
         " typing, so this pgrx-extension rebuild could not be scoped to its"
         " own class",
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "GITHUB_REPOSITORY",
+        "GITHUB_RUN_ID",
+        "GITHUB_SERVER_URL",
+        "TAG",
+        "CLASS",
+        "MANIFEST",
+        "COMPARE",
+    ],
+)
+def test_an_input_not_set_is_refused(
+    file_an_issue: FileAnIssue,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """The input is named, and no issue is filed (#2909)."""
+    file_an_issue.enter(monkeypatch, "failure")
+    monkeypatch.setenv("MISE_TASK_NAME", "")
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    monkeypatch.delenv(name)
+    assert launcher.ended(lambda: repro_issue.main([])) == 1
+    assert capfd.readouterr() == ("", f"{COMMAND}: {name} must be set\n")
+    assert not (file_an_issue.tmp / "gh-args").exists()
+
+
+def test_a_manifest_stated_blank_is_a_release_with_none(
+    file_an_issue: FileAnIssue,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolve hands on an empty manifest for an untyped release: it files."""
+    file_an_issue.enter(monkeypatch, "failure", manifest="")
+    status = repro_issue.main([])
+    title, body = file_an_issue.ran(status, capfd.readouterr())
+    assert title == VERDICT_TITLE
+    assert "it carries no per-class typing" in body
 
 
 def test_the_status_is_gh_issue_create_s(

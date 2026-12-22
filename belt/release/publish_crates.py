@@ -73,6 +73,7 @@ from belt import (
     crates_index,
     decoded,
     findings,
+    inputs,
     typed_std,
     workflow_command,
 )
@@ -242,8 +243,10 @@ def published_checksum(
     )
 
 
-def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
+def exchange_token(env: Mapping[str, str], user_agent: str, fetch: Fetch) -> str:
     """Mint the runner's OIDC token for crates.io and exchange it.
+
+    An `env` without the runner's token request is the reader's refusal.
 
     Returns:
         The short-lived crates.io token.
@@ -253,10 +256,9 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
             or with anything but a JSON object holding its token string.
 
     """
-    oidc = fetch(
-        env["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=crates.io",
-        {"Authorization": "bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
-    )
+    url = inputs.required("ACTIONS_ID_TOKEN_REQUEST_URL", env=env)
+    bearer = inputs.required("ACTIONS_ID_TOKEN_REQUEST_TOKEN", env=env)
+    oidc = fetch(f"{url}&audience=crates.io", {"Authorization": f"bearer {bearer}"})
     if oidc.status != HTTP_OK:
         raise findings.RefusedError(
             f"the runner's OIDC token endpoint answered {oidc.said}", annotate=True
@@ -265,7 +267,7 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
     payload: dict[str, str] = {"jwt": jwt}
     exchanged = fetch(
         EXCHANGE,
-        {"content-type": "application/json", "User-Agent": env["ORG_USER_AGENT"]},
+        {"content-type": "application/json", "User-Agent": user_agent},
         json.dumps(payload).encode(),
     )
     if exchanged.status != HTTP_OK:
@@ -308,7 +310,7 @@ def run(fetch: Fetch) -> int:
     Every command runs in the job's own environment and working
     directory. An unread workspace, index or exchange raises from the
     helpers above, each an annotated `findings.RefusedError` for the
-    launcher to write.
+    launcher to write; an input not set is the reader's refusal.
 
     Returns:
         The exit code: cargo publish's own, or 0 when nothing was left.
@@ -318,10 +320,11 @@ def run(fetch: Fetch) -> int:
         ExceptionGroup: a refusal per crate whose checksum differs.
 
     """
+    user_agent = inputs.required("ORG_USER_AGENT")
     target_dir, shipping = workspace()
     held: list[tuple[str, str, str]] = []
     for name, version in shipping:
-        cksum = published_checksum(name, version, os.environ["ORG_USER_AGENT"], fetch)
+        cksum = published_checksum(name, version, user_agent, fetch)
         if cksum is not None:
             held.append((name, version, cksum))
 
@@ -359,7 +362,7 @@ def run(fetch: Fetch) -> int:
         )
         return 0
 
-    token = exchange_token(os.environ, fetch)
+    token = exchange_token(os.environ, user_agent, fetch)
     workflow_command.mask(token)
     excludes = [flag for name in skipped for flag in ("--exclude", name)]
     publish = ["cargo", "publish", "--workspace", "--locked", "--no-verify", *excludes]

@@ -2966,6 +2966,32 @@ def test_the_step_reads_its_own_environment(
     assert run.returncode == 0, run.stdout
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "BASE_URL",
+        "ZENODO_TOKEN",
+        "ORG_USER_AGENT",
+        "UNTRUSTED_VERSION",
+        "TAG",
+        "GITHUB_REPOSITORY",
+        "GITHUB_STEP_SUMMARY",
+    ],
+)
+def test_an_input_not_set_is_refused(
+    capfd: pytest.CaptureFixture[str], one_id: OneId, name: str
+) -> None:
+    """The input is named before any request is made (#2909)."""
+    del one_id.minting.environ[name]
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
+    )
+    run = one_id.minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr == f"mint-doi: {name} must be set\n"
+    assert run.requests == []
+
+
 def test_a_create_that_fails_is_red_naming_the_request(
     capfd: pytest.CaptureFixture[str], mint: Mint
 ) -> None:

@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, override
 from urllib.parse import quote
 
-from belt import decoded, findings, typed_std, workflow_command
+from belt import decoded, findings, inputs, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -1112,6 +1112,8 @@ class Args(argparse.Namespace):
 def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     """Run the step from its environment.
 
+    An input not set ends it before any request (the reader's refusal).
+
     Returns:
         The exit status: 0 published (or converged).
 
@@ -1136,11 +1138,15 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
     mint = Mint(
         env=env,
-        zenodo=Zenodo(env["BASE_URL"], env["ZENODO_TOKEN"], env["ORG_USER_AGENT"]),
-        version=env["UNTRUSTED_VERSION"],
-        tag=env["TAG"],
-        repo=env["GITHUB_REPOSITORY"],
-        summary=env["GITHUB_STEP_SUMMARY"],
+        zenodo=Zenodo(
+            inputs.required("BASE_URL", env=env),
+            inputs.required("ZENODO_TOKEN", env=env),
+            inputs.required("ORG_USER_AGENT", env=env),
+        ),
+        version=inputs.required("UNTRUSTED_VERSION", env=env),
+        tag=inputs.required("TAG", env=env),
+        repo=inputs.required("GITHUB_REPOSITORY", env=env),
+        summary=inputs.required("GITHUB_STEP_SUMMARY", env=env),
     )
     try:
         return mint.run(args.pipeline)

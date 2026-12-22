@@ -45,7 +45,7 @@ import urllib.error
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std, workflow_command
+from belt import decoded, findings, inputs, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -115,19 +115,13 @@ class Registry:
         self.origin = origin
 
     def need(self, name: str) -> str:
-        """Read one variable of the step's env.
+        """Read one variable of the step's env; one not set is refused.
 
         Returns:
-            Its value.
-
-        Raises:
-            findings.RefusedError: it is not set.
+            Its value, which may be empty.
 
         """
-        value = self.env.get(name)
-        if value is None:
-            raise findings.RefusedError(f"{name} is not set", annotate=True)
-        return value
+        return inputs.stated(name, env=self.env, annotate=True)
 
     def run(
         self, *args: str, stdin: bytes | None, stdout: int | None
