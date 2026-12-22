@@ -88,19 +88,16 @@ public.
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, inputs
 from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
-from belt.release.release_pr import require
 
-INPUTS = (("GITHUB_REPOSITORY", ""),)
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
 
 
@@ -298,7 +295,7 @@ def mint(tag: str, version: str) -> None:
     print(f"pushed {tag} (signed)")
 
 
-def tag_release(plan_path: Path) -> None:
+def tag_release(repo: str, plan_path: Path) -> None:
     """Resume, or derive the plan, check it, mint the tag and cut the draft.
 
     Raises:
@@ -310,7 +307,6 @@ def tag_release(plan_path: Path) -> None:
     if already:
         print(f"already minted, nothing to do: {already}")
         return
-    repo = os.environ["GITHUB_REPOSITORY"]
     plan = derive(plan_path, repo)
     version, tag = field(plan, "version"), field(plan, "tag")
     if not tag or not version:
@@ -349,6 +345,8 @@ def tag_release(plan_path: Path) -> None:
 def main(argv: list[str]) -> int:
     """Tag the release commit and cut its draft release.
 
+    An input not set is the reader's refusal, before any other act.
+
     Returns:
         The step's exit status.
 
@@ -357,14 +355,15 @@ def main(argv: list[str]) -> int:
         prog="belt tag-release",
         description="Tag the merged Release PR and cut its draft release",
     ).parse_args(argv)
-    require(INPUTS)
+    repo = inputs.required("GITHUB_REPOSITORY")
     try:
         with tempfile.TemporaryDirectory() as scratch:
             tag_release(
+                repo,
                 Path(
                     scratch,
                     "tag-plan.json",  # pragma: no mutate -- only stele, handed the path, reads the name
-                )
+                ),
             )
     except subprocess.CalledProcessError as failed:
         return failed.returncode

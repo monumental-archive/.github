@@ -118,8 +118,6 @@ def stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Forge:
         (bin_dir / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("STUB", str(state))
-    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
-    monkeypatch.setenv("GITHUB_SHA", OID)
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.setattr(sys, "argv", [COMMAND])
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
@@ -206,21 +204,20 @@ def test_quietly_says_only_whether_the_call_succeeded(
 
 
 def test_the_planned_head_is_returned_when_main_is_still_there(stub: Forge) -> None:
-    """On a push the plan is GITHUB_SHA's; one GraphQL read of the head."""
+    """On a push the plan is the sha's; one GraphQL read of the head."""
     stub.answer(f"{OID}\n")
-    assert forge.planned_head() == OID
+    assert forge.planned_head(REPO, OID) == OID
     assert [c.argv for c in stub.calls()] == [HEAD_READ]
 
 
 def test_a_release_event_plans_from_the_commit_checked_out(
     monkeypatch: pytest.MonkeyPatch, stub: Forge
 ) -> None:
-    """GITHUB_SHA is the tag's commit; the plan is HEAD's."""
+    """The sha is the tag's commit; the plan is HEAD's."""
     monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
-    monkeypatch.setenv("GITHUB_SHA", MOVED)
     stub.answer(f"{OID}\n")
     stub.answer(f"{OID}\n")
-    assert forge.planned_head() == OID
+    assert forge.planned_head(REPO, MOVED) == OID
     assert [c.argv for c in stub.calls()] == [["git", "rev-parse", "HEAD"], HEAD_READ]
 
 
@@ -231,7 +228,7 @@ def test_a_checkout_that_names_no_head_ends_the_read(
     monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
     stub.answer(status=128)
     with pytest.raises(subprocess.CalledProcessError):
-        forge.planned_head()
+        forge.planned_head(REPO, OID)
     assert [c.argv for c in stub.calls()] == [["git", "rev-parse", "HEAD"]]
 
 
@@ -241,7 +238,7 @@ def test_a_moved_branch_writes_nothing_and_says_why(
     """MovedError carries the new head; the reason goes to stdout."""
     stub.answer(f"{MOVED}\n")
     with pytest.raises(forge.MovedError) as moved:
-        forge.planned_head()
+        forge.planned_head(REPO, OID)
     assert str(moved.value) == MOVED
     assert capfd.readouterr() == (
         (
@@ -264,20 +261,26 @@ def test_a_head_that_cannot_be_read_is_refused_by_name(
     stub.answer(out, status=status)
     message = f"could not read the default branch head of {REPO}"
     with pytest.raises(forge.RefusedError) as refused:
-        forge.planned_head()
+        forge.planned_head(REPO, OID)
     refused.value.write()
     assert (str(refused.value), refused.value.answer) == (message, "")
     assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")
 
 
-COMMIT = forge.Commit(
-    noun="release commit",
-    branch="release-please",
-    head=OID,
-    headline="chore: release v1.2.3",
-    body="the notes",
-    changes={"additions": [{"path": "VERSION", "contents": "MS4yLjMK"}]},
-)
+def test_the_sign_off_is_the_app_bot_s(stub: Forge) -> None:
+    """The login and the address both carry `[bot]`; the id is the public one."""
+    stub.answer(f"{HEADERS}4242\n")
+    assert forge.sign_off("org-tag-mint") == (
+        "Signed-off-by: org-tag-mint[bot]"
+        " <4242+org-tag-mint[bot]@users.noreply.github.com>"
+    )
+    read = ["gh", "api", "users/org-tag-mint%5Bbot%5D", "--jq", ".id", "--include"]
+    assert stub.calls() == [Call(read, None)]
+
+
+CHANGES: dict[str, object] = {
+    "additions": [{"path": "VERSION", "contents": "MS4yLjMK"}]
+}
 CREATE = [
     "gh",
     "api",
@@ -298,11 +301,31 @@ READ_BACK = [
 ]
 
 
-def test_a_signed_commit_is_written_and_proved(stub: Forge) -> None:
+@pytest.fixture
+def commit() -> forge.Commit:
+    """Give a row a commit to write.
+
+    Returns:
+        A release commit on `release-please`.
+
+    """
+    return forge.Commit(
+        noun="release commit",
+        branch="release-please",
+        head=OID,
+        headline="chore: release v1.2.3",
+        body="the notes",
+        changes=CHANGES,
+    )
+
+
+def test_a_signed_commit_is_written_and_proved(
+    stub: Forge, commit: forge.Commit
+) -> None:
     """One createCommitOnBranch, then the commit read back verified."""
     stub.answer(f"{HEADERS}{MOVED}\n")
     stub.answer(f"{HEADERS}true\n")
-    assert forge.signed_commit(COMMIT) == MOVED
+    assert forge.signed_commit(REPO, commit) == MOVED
     create, read_back = stub.calls()
     assert (create.argv, read_back) == (CREATE, Call(READ_BACK, None))
     assert decoded.load_json(create.stdin or b"") == {
@@ -318,7 +341,7 @@ def test_a_signed_commit_is_written_and_proved(stub: Forge) -> None:
                     "branchName": "release-please",
                 },
                 "message": {"headline": "chore: release v1.2.3", "body": "the notes"},
-                "fileChanges": COMMIT.changes,
+                "fileChanges": CHANGES,
                 "expectedHeadOid": OID,
             }
         },
@@ -337,13 +360,17 @@ def test_a_signed_commit_is_written_and_proved(stub: Forge) -> None:
     ids=["no-commit", "unsigned"],
 )
 def test_a_commit_not_proved_signed_is_refused_by_name(
-    answers: list[str], message: str, capfd: pytest.CaptureFixture[str], stub: Forge
+    answers: list[str],
+    message: str,
+    capfd: pytest.CaptureFixture[str],
+    stub: Forge,
+    commit: forge.Commit,
 ) -> None:
     """The finding and the error say the same; the forge said nothing more."""
     for answer in answers:
         stub.answer(answer)
     with pytest.raises(forge.RefusedError) as refused:
-        forge.signed_commit(COMMIT)
+        forge.signed_commit(REPO, commit)
     refused.value.write()
     assert (str(refused.value), refused.value.answer) == (message, "")
     assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")

@@ -88,44 +88,45 @@ def forge(
     return Forge(tmp_path, monkeypatch, capfd)
 
 
+# Each mode's inputs in the order it reads them, and each one's refusal.
+MODE_INPUTS = {
+    "staged": ("CANDIDATES", "GITHUB_OUTPUT", "KEY_PASSED"),
+    "check": ("CANDIDATES",),
+    "propose": (
+        "CANDIDATES",
+        "GH_TOKEN",
+        "GITHUB_REPOSITORY",
+        "DEFAULT_BRANCH",
+        "APP_SLUG",
+    ),
+}
+REFUSALS = {
+    "CANDIDATES": (
+        "CANDIDATES must be set (the downloaded mise-lock-candidates artifact)"
+    ),
+    "GITHUB_OUTPUT": "GITHUB_OUTPUT must be set",
+    "KEY_PASSED": "KEY_PASSED must be set (whether the caller passed app-private-key)",
+    "GH_TOKEN": "GH_TOKEN must be set (the release App token)",
+    "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
+    "DEFAULT_BRANCH": "DEFAULT_BRANCH must be set",
+    "APP_SLUG": "APP_SLUG must be set (the create-github-app-token app-slug output)",
+}
+
+
 @pytest.mark.parametrize(
-    ("mode", "missing", "said"),
-    [
-        (
-            "staged",
-            "CANDIDATES",
-            "CANDIDATES must be set (the downloaded mise-lock-candidates artifact)",
-        ),
-        ("staged", "GITHUB_OUTPUT", "GITHUB_OUTPUT must be set"),
-        (
-            "staged",
-            "KEY_PASSED",
-            "KEY_PASSED must be set (whether the caller passed app-private-key)",
-        ),
-        (
-            "check",
-            "CANDIDATES",
-            "CANDIDATES must be set (the downloaded mise-lock-candidates artifact)",
-        ),
-        ("propose", "GH_TOKEN", "GH_TOKEN must be set (the release App token)"),
-        ("propose", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY must be set"),
-        ("propose", "DEFAULT_BRANCH", "DEFAULT_BRANCH must be set"),
-        (
-            "propose",
-            "APP_SLUG",
-            "APP_SLUG must be set (the create-github-app-token app-slug output)",
-        ),
-    ],
+    ("mode", "first"),
+    [(mode, name) for mode, names in MODE_INPUTS.items() for name in names],
 )
-def test_each_required_input_is_named_when_it_is_missing(
-    forge: Forge, mode: str, missing: str, said: str
+def test_the_first_input_not_set_is_the_one_named(
+    forge: Forge, mode: str, first: str
 ) -> None:
-    """A mode refuses to run blind, naming the input; no forge call is made."""
+    """An input and every later one unset: it is named, before any other act."""
     forge.plant("mise.lock")
-    status, out, err = forge.run(mode, missing)
-    assert status == 1, out
-    assert err == f"{COMMAND}: {said}\n"
+    names = MODE_INPUTS[mode]
+    status, out, err = forge.run(mode, *names[names.index(first) :])
+    assert (status, out, err) == (1, "", f"{COMMAND}: {REFUSALS[first]}\n")
     assert forge.calls() == []
+    assert not (forge.tmp / "output").exists()
 
 
 def test_the_help_names_every_mode(
