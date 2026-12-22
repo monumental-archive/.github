@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, inputs
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -147,6 +147,8 @@ def read_manifest(path: Path) -> Manifest:
 def pack(env: Mapping[str, str]) -> list[str]:
     """Check the package, pack it and hash the tarball.
 
+    An input not set is the reader's refusal.
+
     Returns:
         The lines for $GITHUB_OUTPUT.
 
@@ -157,10 +159,10 @@ def pack(env: Mapping[str, str]) -> list[str]:
     """
     dist = Path("dist")
     dist.mkdir(exist_ok=True)
-    pkg = Path(env["UNTRUSTED_CRATE_DIR"]) / "pkg"
+    pkg = Path(inputs.required("UNTRUSTED_CRATE_DIR", env=env)) / "pkg"
     manifest = read_manifest(pkg / "package.json")
-    version = env["UNTRUSTED_VERSION"]
-    check(manifest, version, env["GITHUB_REPOSITORY"])
+    version = inputs.required("UNTRUSTED_VERSION", env=env)
+    check(manifest, version, inputs.required("GITHUB_REPOSITORY", env=env))
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball
     if not packed.is_file() or packed.stat().st_size == 0:
@@ -193,6 +195,6 @@ def main(argv: list[str]) -> int:
         outputs = pack(os.environ)
     except subprocess.CalledProcessError as e:
         return e.returncode
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
         out.write("".join(f"{x}\n" for x in outputs))
     return 0

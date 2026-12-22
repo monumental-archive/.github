@@ -49,7 +49,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure, decoded, findings
+from belt import coverage_floor, coverage_measure, decoded, findings, inputs
 from belt.release import coverage_figures as figures
 from belt.skipped import skipped
 
@@ -197,11 +197,10 @@ def derive(version: str) -> int:
 def main(argv: list[str]) -> int:
     """Re-derive the coverage floor for the release VERSION names.
 
+    No VERSION is the input reader's refusal.
+
     Returns:
         The step's exit status.
-
-    Raises:
-        findings.RefusedError: VERSION is not set.
 
     """
     argparse.ArgumentParser(
@@ -210,7 +209,4 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     # The task the step reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", LABEL)
-    version = os.environ.get("VERSION")
-    if not version:
-        raise findings.RefusedError("VERSION must be set (the version being released)")
-    return derive(version)
+    return derive(inputs.required("VERSION", "the version being released"))

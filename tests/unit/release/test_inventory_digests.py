@@ -12,6 +12,7 @@ its --output, the reference it was given stamped as the document name.
 A row can make it fail, or write a document with no name.
 """
 
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -171,6 +172,33 @@ def test_a_dist_an_earlier_step_left_is_written_into(
     Path("dist").mkdir()
     assert inventory_digests.main([]) == 0, capfd.readouterr()
     assert space.output.read_text().startswith(f"subjects={REF}=dist/amd64")
+
+
+@pytest.mark.parametrize("name", ["GITHUB_REPOSITORY", "GITHUB_ACTOR", "GH_TOKEN"])
+def test_an_input_not_set_is_refused(name: str, lay: Lay) -> None:
+    """A name the mapping lacks is refused before any tool runs.
+
+    The environment holds it: the mapping handed over is the one read.
+    """
+    space = lay({"amd64": SHA, "arm64": SHA})
+    given = {k: v for k, v in os.environ.items() if k != name}
+    with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
+        inventory_digests.inventory(given)
+    assert space.calls() == []
+
+
+def test_no_output_file_is_refused(
+    capfd: pytest.CaptureFixture[str], lay: Lay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `subjects` output has nowhere to go: refused by name."""
+    space = lay({"amd64": SHA, "arm64": SHA})
+    monkeypatch.delenv("GITHUB_OUTPUT")
+    assert launcher.ended(lambda: inventory_digests.main([])) == 1
+    assert capfd.readouterr() == (
+        "",
+        "inventory-digests: GITHUB_OUTPUT must be set\n",
+    )
+    assert not space.output.read_text()
 
 
 @pytest.mark.parametrize(

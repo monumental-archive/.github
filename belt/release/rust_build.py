@@ -148,7 +148,7 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, decoded, findings, workflow_command
+from belt import cargo_workspace, decoded, findings, inputs, workflow_command
 
 
 class Package(NamedTuple):
@@ -261,23 +261,19 @@ def stage(covered: list[Package], target: str, stage_dir: Path) -> int:
 def inventory(environ: dict[str, str]) -> Inventory | None:
     """Read the inventory plan the caller asked for.
 
+    A class with no document prefix is the input reader's refusal.
+
     Returns:
         The plan's class and document naming; None when PLAN_CLASS is
         empty, as on the repro legs, which prove bytes.
-
-    Raises:
-        findings.RefusedError: a class with no document prefix.
 
     """
     klass = environ.get("PLAN_CLASS")
     if not klass:
         return None
-    prefix = environ.get("PLAN_DOC_PREFIX")
-    if not prefix:
-        raise findings.RefusedError(
-            "PLAN_CLASS is set but PLAN_DOC_PREFIX is not — a plan names a document",
-            annotate=True,
-        )
+    prefix = inputs.required(
+        "PLAN_DOC_PREFIX", "a plan names a document", env=environ, annotate=True
+    )
     return Inventory(klass, prefix, environ.get("PLAN_ARTIFACT_SUFFIX"))
 
 
@@ -309,16 +305,11 @@ def plan(
 def compile_and_stage(environ: dict[str, str]) -> None:
     """Install the target, build it reproducibly, stage it and plan it.
 
-    Raises:
-        findings.RefusedError: an input is missing, or the build shipped nothing.
-
+    An input not set (the reader's refusal), before any tool runs, and a
+    build that shipped nothing (`stage`'s) each end it at the launcher.
     """
-    target = environ.get("TARGET")
-    if not target:
-        raise findings.RefusedError("TARGET is unset", annotate=True)
-    stage_dir = environ.get("STAGE_DIR")
-    if not stage_dir:
-        raise findings.RefusedError("STAGE_DIR is unset", annotate=True)
+    target = inputs.required("TARGET", env=environ, annotate=True)
+    stage_dir = inputs.required("STAGE_DIR", env=environ, annotate=True)
     asked = inventory(environ)
     flags, covered = scope(
         packages(), environ.get("PACKAGE"), environ.get("EXCLUDE", "")

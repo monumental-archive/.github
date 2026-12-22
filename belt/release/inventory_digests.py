@@ -13,8 +13,9 @@ Run from the job's workspace, with GITHUB_REPOSITORY, GITHUB_ACTOR,
 GH_TOKEN, GITHUB_OUTPUT, and digests/<arch> from the build legs.
 Writes dist/<arch>.spdx.json and the `subjects` output.
 
-Exit status: 0 inventoried and judged, 1 a partial image or an export
-with no name refused, else the failing tool's own status.
+Exit status: 0 inventoried and judged, 1 an input not set, a partial
+image or an export with no name refused, else the failing tool's own
+status.
 """
 
 import argparse
@@ -24,7 +25,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, inputs
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -85,14 +86,17 @@ def subject(document: str) -> str:
 def inventory(env: Mapping[str, str]) -> str:
     """Inventory both arches and judge them.
 
+    An input not set is the reader's refusal.
+
     Returns:
         The `subjects` value.
 
     """
-    image = f"ghcr.io/{env['GITHUB_REPOSITORY'].lower()}"
+    image = f"ghcr.io/{inputs.required('GITHUB_REPOSITORY', env=env).lower()}"
+    actor = inputs.required("GITHUB_ACTOR", env=env)
     subprocess.run(
-        ["docker", "login", "ghcr.io", "-u", env["GITHUB_ACTOR"], "--password-stdin"],
-        input=env["GH_TOKEN"],
+        ["docker", "login", "ghcr.io", "-u", actor, "--password-stdin"],
+        input=inputs.required("GH_TOKEN", env=env),
         text=True,
         check=True,
     )
@@ -143,6 +147,6 @@ def main(argv: list[str]) -> int:
         subjects = inventory(os.environ)
     except subprocess.CalledProcessError as e:
         return e.returncode
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
         out.write(f"subjects={subjects}\n")
     return 0
