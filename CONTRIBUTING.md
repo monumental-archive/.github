@@ -126,7 +126,9 @@ holds, in every repository, for every change.
 - **A failure carries its finding.** The code that finds a failure
   raises an error holding its words, and the file it concerns where
   there is one. One place writes it. Nothing relies on a finding
-  having been written before a raise.
+  having been written before a raise. A check's verdict on the tree is
+  a finding, written by the check (`docs/findings.md`); this rule is
+  for code that cannot go on.
 - **Idiomatic.** Every tool is used the way it is designed to be
   used, never wrapped or re-implemented, and there is one way to do
   each thing, so nothing drifts. Idiom is the tool's designed

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import levels_publish
+from belt import launcher, levels_publish
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -186,7 +186,7 @@ def test_a_missing_input_publishes_nothing(
 ) -> None:
     """An unset input is refused by name before git runs."""
     levels.enter(monkeypatch, unset=name)
-    status = levels_publish.main(["--investigate", "0"])
+    status = launcher.ended(lambda: levels_publish.main(["--investigate", "0"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == f"::error::levels-publish: {name}: parameter null or not set\n"

@@ -1490,15 +1490,17 @@ def rewrite_all(files: list[str]) -> int:
     """Format every literal `run:` block in files, in place.
 
     Returns:
-        The process exit status: 1 after a file yq cannot parse is
-        refused by name, never read as empty.
+        The process exit status.
+
+    Raises:
+        findings.RefusedError: yq cannot parse a file, by name: it is
+            never read as empty.
 
     """
     try:
         total = sum(rewrite(Path(f)) for f in files)
     except ValueError as err:
-        findings.finding("", str(err))
-        return 1
+        raise findings.RefusedError(str(err)) from err
     print(f"embedded-shell: reformatted {total} run: block(s)")
     return 0
 

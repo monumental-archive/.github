@@ -53,8 +53,11 @@ def main(argv: list[str]) -> int:
     """Commit the cells, force-push them, then refuse a regression.
 
     Returns:
-        0 when published with nothing to investigate; 1 for a missing
-        input or a regression (after the push).
+        0 when published with nothing to investigate; 1 for a
+        regression (after the push).
+
+    Raises:
+        findings.RefusedError: an input is not set, by name.
 
     """
     parser = argparse.ArgumentParser(
@@ -73,8 +76,9 @@ def main(argv: list[str]) -> int:
     )
     for name in ("GH_TOKEN", "GITHUB_REPOSITORY"):
         if not os.environ.get(name):
-            findings.finding("", f"{name}: parameter null or not set", annotate=True)
-            return 1
+            raise findings.RefusedError(
+                f"{name}: parameter null or not set", annotate=True
+            )
     token = os.environ["GH_TOKEN"]
     repository = os.environ["GITHUB_REPOSITORY"]
     git("init", "-q", "-b", LEVELS)

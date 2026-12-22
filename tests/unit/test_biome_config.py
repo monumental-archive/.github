@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome_config, biome_domains, decoded
+from belt import biome_config, biome_domains, decoded, findings, launcher
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -1054,7 +1054,7 @@ def test_an_org_config_it_cannot_read_is_refused_by_name(
     org = belt / "biome-org.json"
     org.write_text(text)
     args = arguments(tree, tree / "generated.json")
-    status = biome_config.run(args, [])
+    status = launcher.ended(lambda: biome_config.run(args, []))
     err = capfd.readouterr().err
     lines = err.splitlines()
     assert status == 1
@@ -1072,7 +1072,9 @@ def test_a_conforming_react_repository_generates(
         {"linter": {"domains": {"react": "all"}}},
         {"apps/web/package.json": {"dependencies": {"react": "19.2.8"}}},
     )
-    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
+    status = launcher.ended(
+        lambda: biome_config.run(arguments(tree, tree / "generated.json"), manifests)
+    )
     out, _err = capfd.readouterr()
     path = tree / "generated.json"
     assert status == 0
@@ -1088,7 +1090,9 @@ def test_a_repository_with_no_declaration_and_no_framework_generates(
 ) -> None:
     """The canon itself must keep working with no biome.json at all."""
     tree, manifests = declared(None, {})
-    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
+    status = launcher.ended(
+        lambda: biome_config.run(arguments(tree, tree / "generated.json"), manifests)
+    )
     _out, _err = capfd.readouterr()
     path = tree / "generated.json"
     assert status == 0
@@ -1339,9 +1343,7 @@ def test_the_rule_stays_on_at_the_top_level(
     assert "noNodejsModules" not in table_or_empty(top, "correctness")
 
 
-def test_a_repository_stating_the_rule_is_still_refused(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
+def test_a_repository_stating_the_rule_is_still_refused() -> None:
     """The repository writes nothing: its own override is refused as before."""
     stated = (
         {"linter": NODE_OFF},
@@ -1353,10 +1355,11 @@ def test_a_repository_stating_the_rule_is_still_refused(
         (tree / "biome.json").write_text(text)
         shown = {"apps/a/tsconfig.json": json.dumps(resolved(["node"])).encode()}
         generated = tree / "generated.json"
-        status = biome_config.run(arguments(tree, generated), [], shown)
-        _out, err = capfd.readouterr()
-        assert status == 1
-        assert "says more than a repository may say" in err
+        with pytest.raises(
+            findings.RefusedError, match="says more than a repository may say"
+        ) as refused:
+            biome_config.run(arguments(tree, generated), [], shown)
+        assert refused.value.status == 1
         assert not generated.exists()
 
 
@@ -1391,7 +1394,9 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         track(tree)
         monkeypatch.chdir(tree)
         generated = tree / "biome-org.generated.json"
-        status = biome_config.write_config(arguments(tree, generated))
+        status = launcher.ended(
+            lambda: biome_config.write_config(arguments(tree, generated))
+        )
         out, err = capfd.readouterr()
         assert status == 0, err
         assert "noNodejsModules off for 2 file(s) in 2 Node project(s)" in out
@@ -1436,7 +1441,7 @@ def test_a_malformed_nursery_row_is_refused_by_name(
     args = arguments(tmp_path, tmp_path / "generated.json")
     nursery = belt / "biome-nursery-domains.tsv"
     nursery.write_text("# rule, domain\nnoA\treact\nnoB\n")
-    status = biome_config.run(args, [])
+    status = launcher.ended(lambda: biome_config.run(args, []))
     out, err = capfd.readouterr()
     said = f"{TASK}: {nursery}:3: a nursery row has two columns: noB\n"
     assert (status, out, err) == (1, "", said)
@@ -1563,7 +1568,7 @@ def refusal(args: biome_config.Args, capfd: pytest.CaptureFixture[str]) -> list[
         The lines it printed to stderr.
 
     """
-    status = biome_config.run(args, [], {})
+    status = launcher.ended(lambda: biome_config.run(args, [], {}))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert not args.out.exists()
@@ -1606,7 +1611,7 @@ def test_an_unclaimed_domain_names_the_remedy(
     manifest = tmp_path / "package.json"
     manifest.write_text('{"dependencies": {"react": "19"}}')
     args = arguments(tmp_path, tmp_path / "generated.json")
-    status = biome_config.run(args, [manifest], {})
+    status = launcher.ended(lambda: biome_config.run(args, [manifest], {}))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert not args.out.exists()
@@ -1628,7 +1633,9 @@ def test_an_unreadable_resolved_tsconfig_names_the_remedy(
 ) -> None:
     """The tsconfig and the fault, then where the document came from."""
     args = arguments(tmp_path, tmp_path / "generated.json")
-    status = biome_config.run(args, [], {"apps/a/tsconfig.json": b"{"})
+    status = launcher.ended(
+        lambda: biome_config.run(args, [], {"apps/a/tsconfig.json": b"{"})
+    )
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert not args.out.exists()
@@ -1649,7 +1656,7 @@ def test_the_config_is_written_indented_and_the_claims_listed(
     body = {"linter": {"domains": {"vue": "all", "react": "all"}}}
     (tmp_path / "biome.json").write_text(declaration(body))
     args = arguments(tmp_path, tmp_path / "generated.json")
-    status = biome_config.run(args, [], {})
+    status = launcher.ended(lambda: biome_config.run(args, [], {}))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert "domains claimed: react, vue;" in out
@@ -1667,7 +1674,7 @@ def test_the_closing_line_counts_node_files_and_projects(
         "tsconfig.json": json.dumps(resolved(["node"], "./a.ts", "./b.ts")).encode(),
         "web/tsconfig.json": json.dumps(resolved([], "./x.ts")).encode(),
     }
-    status = biome_config.run(args, [], shown)
+    status = launcher.ended(lambda: biome_config.run(args, [], shown))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == (
@@ -1681,7 +1688,9 @@ def test_the_summary_is_flushed_as_it_is_printed(
 ) -> None:
     """The one line a generation prints is out before the task goes on."""
     out = flushed()
-    status = biome_config.run(arguments(tmp_path, tmp_path / "generated.json"), [])
+    status = launcher.ended(
+        lambda: biome_config.run(arguments(tmp_path, tmp_path / "generated.json"), [])
+    )
     assert status == 0
     assert out.at[-1] == out.getvalue()
     assert out.getvalue().startswith("biome-config: domains claimed: none;")
