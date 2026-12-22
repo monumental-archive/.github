@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import subprocess
 
@@ -213,6 +212,7 @@ def main(argv: list[str]) -> int:
         description="Attach and publish, or converge on a published release",
     ).parse_args(argv)
     tag, repo = inputs.required("TAG"), inputs.required("GITHUB_REPOSITORY")
+    dry_run = inputs.required("DRY_RUN") == "true"
     try:
         draft = subprocess.run(
             [
@@ -233,7 +233,7 @@ def main(argv: list[str]) -> int:
         if draft == b"false":
             converge(tag, repo)
         else:
-            publish(tag, repo, dry_run=os.environ.get("DRY_RUN") == "true")
+            publish(tag, repo, dry_run=dry_run)
     except subprocess.CalledProcessError as err:
         return err.returncode
     return 0
