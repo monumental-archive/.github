@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mutation_totals
+from belt import launcher, mutation_totals
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ class Totals:
             The command's status.
 
         """
-        status = mutation_totals.main([str(self.dir), lang])
+        status = launcher.ended(lambda: mutation_totals.main([str(self.dir), lang]))
         out, err = self.capsys.readouterr()
         self.out, self.err = out.splitlines(), err.splitlines()
         return status

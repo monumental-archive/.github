@@ -367,6 +367,10 @@ def judge(venv: str, mine: list[str], where: str) -> int:
         0 when every mutant was killed or the shard holds none, 1
         otherwise.
 
+    Raises:
+        findings.RefusedError: mutmut's run failed, or it generated no
+            mutant.
+
     """
     shutil.rmtree(COPY, ignore_errors=True)
     done = mutmut(venv, "run", *patterns(mine))
@@ -384,11 +388,11 @@ def judge(venv: str, mine: list[str], where: str) -> int:
         summary(where, "0\t0\t0\t0\tshard")
         return 0
     if done.returncode != 0:
-        findings.finding(LEG, f"mutmut run exited {done.returncode}; see above")
-        return EXIT_RED
+        raise findings.RefusedError(
+            f"mutmut run exited {done.returncode}; see above", subject=LEG
+        )
     if not every:
-        findings.finding(LEG, "mutmut generated no mutant")
-        return EXIT_RED
+        raise findings.RefusedError("mutmut generated no mutant", subject=LEG)
     killed = sum(1 for s in judged.values() if s in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = verdict(judged)
@@ -434,7 +438,11 @@ def main(argv: list[str]) -> int:
     """Run the leg, or say whether the repository adopts it.
 
     Returns:
-        The leg's status; 2 for a usage error.
+        The leg's status.
+
+    Raises:
+        findings.RefusedError: MUTANTS_SHARD names no shard, a usage
+            error's status.
 
     """
     parser = argparse.ArgumentParser(
@@ -451,7 +459,8 @@ def main(argv: list[str]) -> int:
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except findings.RefusedError as bad:
-        findings.finding(LEG, str(bad))
-        return EXIT_USAGE
+        raise findings.RefusedError(
+            str(bad), bad.detail, subject=LEG, status=EXIT_USAGE
+        ) from bad
     k, n = named or (1, 1)
     return run(f"{k}/{n}")

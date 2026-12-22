@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, pgrx_env, rust_task, semver_audit
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -804,3 +805,17 @@ def test_help_names_the_command_and_what_it_does(
         "",
         "Judge each published crate's API against crates.io",
     ]
+
+
+def test_the_tracked_manifests_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert semver_audit.manifests() == Skip("no Cargo.toml tracked")
+    planted = tmp_path / "Cargo.toml"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert semver_audit.manifests() == ["Cargo.toml"]

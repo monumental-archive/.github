@@ -49,7 +49,7 @@ from pathlib import Path
 
 from belt import findings, rust_workspaces, selections, stele_findings, tracked
 from belt.deny_lint import DENY, NO_CARGO, NO_POLICY, policy, walked
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tree import ROOT
 
 SCAN = ("--format", "json", "check", "advisories")
@@ -110,6 +110,16 @@ def audit_root(manifest: str, vex: Path, scan: Path) -> bool:
     )
 
 
+def locks() -> list[str] | Skip:
+    """List the tracked Cargo.locks the command works on: its first step.
+
+    Returns:
+        The paths, or the skip where none is tracked.
+
+    """
+    return selections.selected("cargo-locks") or Skip("no Cargo.lock tracked")
+
+
 def main(argv: list[str]) -> int:
     """Scan every workspace of the tree, past a red one.
 
@@ -126,8 +136,9 @@ def main(argv: list[str]) -> int:
         prog="belt deny-audit",
         description="Judge each Rust workspace's advisories against the canon's VEX",
     ).parse_args(argv)
-    if not selections.selected("cargo-locks"):
-        return skipped("no Cargo.lock tracked")
+    found = locks()
+    if isinstance(found, Skip):
+        return skipped(found.why)
     # The scan needs cargo and stele, and neither needs the other, so
     # each one missing is refused together (#2500); only the roots need
     # cargo, so they are asked once it is there.

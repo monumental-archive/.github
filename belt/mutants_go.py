@@ -779,6 +779,10 @@ def run(root: Path, named: tuple[int, int]) -> int:
     Returns:
         0 when nothing is unexplained or the leg skips, 1 otherwise.
 
+    Raises:
+        findings.RefusedError: Go or gomu cannot run, or the tree's own
+            suite fails, under the language's name.
+
     """
     k, n = named
     if not has(ADOPTION, root=root):
@@ -803,8 +807,7 @@ def run(root: Path, named: tuple[int, int]) -> int:
         with tempfile.TemporaryDirectory() as scratch:
             return mutated(root, named, Path(scratch))
     except GoRefusedError as bad:
-        findings.finding(LANGUAGE, str(bad), bad.detail)
-        return EXIT_RED
+        raise findings.RefusedError(str(bad), bad.detail, subject=LANGUAGE) from bad
 
 
 def main(argv: list[str]) -> int:
@@ -818,9 +821,5 @@ def main(argv: list[str]) -> int:
         prog="belt mutants-go", description="Run this shard's Go mutants"
     )
     parser.parse_args(argv)
-    try:
-        named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    except findings.RefusedError as bad:
-        findings.finding("", str(bad))
-        return EXIT_RED
+    named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     return run(Path.cwd().resolve(), named or (1, 1))

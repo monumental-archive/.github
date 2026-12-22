@@ -37,12 +37,12 @@ import subprocess
 from pathlib import PurePosixPath
 
 from belt import findings, hypothesis_imports, pytest_env, selections, tracked
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tree import ROOT
 
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
 # git's default pathspec lets `*` cross a slash, so this lists every
-# `*prop_*.py` at any depth; `properties` keeps the ones whose NAME
+# `*prop_*.py` at any depth; `property_files` keeps the ones whose NAME
 # starts prop_.
 PROPERTIES = (":!vendor/**", "*prop_*.py")
 # The belt's own file that imports Hypothesis and is no property file:
@@ -81,6 +81,17 @@ def leaks() -> list[str]:
     return hypothesis_imports.importers(ordinary)
 
 
+def property_files() -> list[str] | Skip:
+    """List the tracked property files: the command's first step.
+
+    Returns:
+        Every tracked `prop_*.py` outside vendor/, or the skip where none is.
+
+    """
+    files = [f for f in tracked.tracked(*PROPERTIES) if is_property(f)]
+    return files or Skip("no prop_*.py tracked")
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -110,9 +121,9 @@ def main(argv: list[str]) -> int:
     # The task this reports for, where mise named none (#1934); the
     # runner inherits it.
     os.environ.setdefault("MISE_TASK_NAME", label)
-    files = [f for f in tracked.tracked(*PROPERTIES) if is_property(f)]
-    if not files:
-        return skipped("no prop_*.py tracked")
+    files = property_files()
+    if isinstance(files, Skip):
+        return skipped(files.why)
     if args.profile == "gate":
         leaked = leaks()
         if leaked:

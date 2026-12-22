@@ -17,6 +17,7 @@ import pytest
 
 from belt import (
     findings,
+    launcher,
     mutants,
     mutants_go,
     mutants_python,
@@ -123,7 +124,7 @@ def test_unknown_leg_is_red_by_name(
 ) -> None:
     """A typo never runs nothing and passes."""
     monkeypatch.setenv("MUTANTS_LEG", "cobol")
-    assert mutants.main([]) == 1
+    assert launcher.ended(lambda: mutants.main([])) == 1
     said = capfd.readouterr()
     assert not said.out
     assert said.err.splitlines() == [

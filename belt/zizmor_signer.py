@@ -79,7 +79,7 @@ from dataclasses import dataclass
 
 from belt import decoded, findings, identity, selections
 from belt.decoded import UndecodableError
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.typed_std import required
 
 EXIT_REFUSED = 1
@@ -388,6 +388,16 @@ def audited(signer: str, args: list[str]) -> int:
     return judge(findings.task_name(), ran, signer)
 
 
+def workflows() -> list[str] | Skip:
+    """List the tracked workflows the command works on: its first step.
+
+    Returns:
+        The paths, or the skip where none is tracked.
+
+    """
+    return selections.selected("workflows") or Skip("no workflows")
+
+
 def main(argv: list[str]) -> int:
     """Audit the tracked workflows online, the signer's pins exempt.
 
@@ -402,8 +412,8 @@ def main(argv: list[str]) -> int:
     )
     # Every argument the parser does not name is zizmor's, in order.
     _, rest = parser.parse_known_args(argv)
-    workflows = selections.selected("workflows")
-    if not workflows:
-        return skipped("no workflows")
+    found = workflows()
+    if isinstance(found, Skip):
+        return skipped(found.why)
     signer = signer_repository(identity.field("signer-workflow"))
-    return audited(signer, [*rest, *workflows])
+    return audited(signer, [*rest, *found])

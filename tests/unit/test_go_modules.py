@@ -1,7 +1,8 @@
-"""belt/go_modules.py's `found`: the modules every Go task runs over (#2191).
+"""belt/go_modules.py: the modules every Go task runs over (#2191).
 
 Each row plants a git tree and stands in it, with a PATH that holds a
-`go` or does not, and calls `found` in this process.
+`go` or does not, and calls `found`, or `directories`, which asks for no
+go (#2885), in this process.
 """
 
 import subprocess
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from belt import findings, go_modules
+from belt.skipped import Skip
 from tests.support import shared as support
 
 
@@ -51,9 +53,18 @@ def test_each_module_s_directory_in_git_s_order(tree: Path) -> None:
 
 @pytest.mark.usefixtures("tree")
 def test_no_module_is_none_whether_or_not_go_is_there() -> None:
-    """Nothing tracked: no module, and no refusal for the missing go."""
+    """Nothing tracked: the skip, and no refusal for the missing go."""
     track("README.md")
-    assert go_modules.found() == []
+    assert go_modules.found() == Skip("no go.mod tracked")
+
+
+@pytest.mark.usefixtures("tree")
+def test_the_directories_are_read_with_no_go() -> None:
+    """The tree alone answers: the skip, then the module, no go on PATH."""
+    track("README.md")
+    assert go_modules.directories() == Skip("no go.mod tracked")
+    track("tools/go.mod")
+    assert go_modules.directories() == ["tools"]
 
 
 @pytest.mark.usefixtures("tree")

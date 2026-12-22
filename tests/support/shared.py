@@ -6,7 +6,7 @@ test of either suite asks for and needs no canon tree for: the
 environment a process it starts is given, the tools it runs, the
 stand-ins it plants, and their protocols. What reads the canon as a
 tree (its directories, its tracked files, its task files, a planted
-belt or canon, a command's guard) is tests/repo/support.py's, the
+belt or canon) is tests/repo/support.py's, the
 repository suite's alone, so a unit row cannot reach it.
 
 THE ENVIRONMENT A STARTED PROCESS IS GIVEN. A fixture's process inherits

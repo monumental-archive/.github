@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from belt import findings, launcher, lychee_findings
+from belt.skipped import Skip
 from belt.tree import MISE
 from tests.support import shared as support
 from tests.support.lychee_findings import NOT_FOUND, TASK, records
@@ -423,3 +424,17 @@ def test_no_lychee_raises_the_refusal(
         1,
         (),
     )
+
+
+def test_the_tracked_markdown_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2885): what the command works on, or its skip."""
+    monkeypatch.chdir(tmp_path)
+    track(tmp_path)
+    assert lychee_findings.markdown() == Skip("no markdown tracked")
+    planted = tmp_path / "docs/x.md"
+    planted.parent.mkdir(parents=True, exist_ok=True)
+    planted.write_text("")
+    track(tmp_path)
+    assert lychee_findings.markdown() == ["docs/x.md"]

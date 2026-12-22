@@ -26,8 +26,8 @@ import argparse
 import subprocess
 import sys
 
-from belt import findings, go_modules, selections
-from belt.skipped import skipped
+from belt import findings, go_modules
+from belt.skipped import Skip, skipped
 
 NAME = "lint:go-fuzz-seeds"
 TARGETS = "^Fuzz"
@@ -104,9 +104,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt go-fuzz-seeds", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if not selections.selected("go-modules"):
-        return skipped("no go.mod tracked")
     directories = go_modules.found()
+    if isinstance(directories, Skip):
+        return skipped(directories.why)
     total = sum(module(directory) for directory in directories)
     if total == 0:
         return skipped("no Go fuzz targets")
