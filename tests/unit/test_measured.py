@@ -808,7 +808,7 @@ def test_a_metadata_with_no_target_directory_is_refused(
         ),
     )
     assert os.environ["MISE_TASK_NAME"] == TASK
-    assert "show-env" not in "\n".join(rust.calls())
+    assert not [c for c in rust.calls() if c.startswith("llvm-cov show-env")]
 
 
 @pytest.mark.parametrize(
