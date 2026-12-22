@@ -527,13 +527,16 @@ def test_a_shard_reports_what_it_chose_from_and_kept(
 
 
 def test_a_shard_holding_no_file_says_so_and_runs_nothing(
-    ran: Ran, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ran: Ran,
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """3/3 of two files holds none: exit 0, said, nothing run."""
     monkeypatch.setenv(shard.VARIABLE, "3/3")
+    out = flushed()
     assert property_runner.main(["gate", "prop_a.py", "prop_b.py"]) == 0
-    held = "holds none of the 2 file(s), skipped"
-    assert capfd.readouterr().out == f"{GATE_LABEL}: shard 3/3 {held}\n"
+    line = f"{GATE_LABEL}: shard 3/3 holds none of the 2 file(s), skipped\n"
+    assert (out.at, out.getvalue()) == ([line], line)
     assert ran.calls == []
 
 

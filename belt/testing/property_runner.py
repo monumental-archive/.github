@@ -83,6 +83,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, pytest_run, shard
+from belt.skipped import skipped
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -280,9 +281,7 @@ def main(argv: list[str]) -> int:
         mine = shard.dealt(every, k, n)
         shard.report(REPORTED, label, every, mine)
         if not mine:
-            held = f"holds none of the {len(files)} file(s), skipped"
-            print(f"{label}: shard {k}/{n} {held}")
-            return 0
+            return skipped(f"shard {k}/{n} holds none of the {len(files)} file(s)")
         print(f"{label}: shard {k}/{n}, {len(mine)} of {len(files)} file(s)")
         chosen = [Path(f) for f in mine]
         # A named shard is one runner's share: it runs on one worker.
