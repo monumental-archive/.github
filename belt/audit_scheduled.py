@@ -5,9 +5,9 @@ comment in mise/config.toml has the history and the two halves' reasons
 (#704, #1355, #1858); this is its logic (#1911).
 
 Half 1, the BELT's audit tasks, only where the belt's config is
-(mise/config.toml in the working directory): each `[tasks."audit:<n>"]`
-header names a task, and each must appear as `mise run audit:<n>` in a
-workflow. Zero headers is red: the enumeration is broken.
+(mise/config.toml, tracked in the working directory): each one
+belt/own_audits.py's `belt_audits` reads from it must appear as `mise
+run audit:<n>` in a workflow. A config that names none is its refusal.
 
 Half 2, this repository's OWN audit tasks (belt/own_audits.py's
 `tasks`, read in process), everywhere: none is the ordinary answer;
@@ -26,8 +26,9 @@ Usage:
 
 The canon's OWNER/REPO (security/identity.toml, `identity.repository`) is
 read when there are own tasks and workflows. Each file is read as UTF-8,
-strictly. Exit 0 with each half's line, 1 on a finding or when the own
-tasks or the canon cannot be read, 2 on a read error. Stdlib only.
+strictly. Exit 0 with each half's line, 1 on a finding or when the
+belt's tasks, the own tasks or the canon cannot be read, 2 on a
+workflow that cannot be read. Stdlib only.
 """
 
 from __future__ import annotations
@@ -41,7 +42,6 @@ from belt import decoded, findings, identity, own_audits, selections, tracked
 EXIT_RED = 1
 EXIT_ERROR = 2
 CONFIG = Path("mise/config.toml")
-AUDIT = re.compile(r'^\[tasks\."audit:([a-z-]+)"\]')
 NAME = "lint:audit-scheduled"
 
 
@@ -75,18 +75,14 @@ def runs(lines: list[str], task: str) -> bool:
     return any(run.search(line) for line in lines)
 
 
-def belt_half(config: list[str], lines: list[str]) -> int:
-    """Hold the belt's audit tasks, `config`'s lines, to a scheduling workflow.
+def belt_half(audits: list[str], lines: list[str]) -> int:
+    """Hold the belt's audit tasks to a scheduling workflow.
 
     Returns:
         0 when every one is run, EXIT_RED otherwise.
 
     """
-    audits = [match.group(1) for line in config if (match := AUDIT.match(line))]
-    if not audits:
-        findings.finding("", "zero belt audit tasks enumerated — the grep is broken")
-        return EXIT_RED
-    bad = "".join(f" audit:{t}" for t in audits if not runs(lines, f"audit:{t}"))
+    bad = "".join(f" {t}" for t in audits if not runs(lines, t))
     if bad:
         findings.finding(
             "",
@@ -179,12 +175,12 @@ def canon_of() -> str:
 def main(argv: list[str]) -> int:
     """Run both halves over the tracked workflows.
 
-    A canon that cannot be named, or a file that cannot be read, is
-    its reader's refusal (`canon_of`, `read`).
+    A canon that cannot be named, a workflow that cannot be read, or
+    audit tasks that cannot be enumerated are their reader's refusal
+    (`canon_of`, `read`, belt/own_audits.py).
 
     Returns:
-        0 when both hold; EXIT_RED when one does not, or when the own
-        tasks cannot be read.
+        0 when both hold, EXIT_RED when one does not.
 
     """
     parser = argparse.ArgumentParser(prog="belt audit-scheduled")
@@ -196,7 +192,7 @@ def main(argv: list[str]) -> int:
     status = 0
     # The belt half applies where git tracks a belt config (#2013).
     if tracked.has(str(CONFIG), root=Path.cwd()):
-        status = belt_half(read(CONFIG), lines)
+        status = belt_half(sorted(own_audits.belt_audits(CONFIG)), lines)
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
         return status

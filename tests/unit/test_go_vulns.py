@@ -210,11 +210,11 @@ def test_every_module_is_judged_in_order(
     calls = tree.calls()
     first, second = scan_of(calls[2]), scan_of(calls[5])
     assert calls == [
-        scanned("a/b"),
         asked("a/b"),
+        scanned("a/b"),
         stele("example.com/two", first),
-        scanned("."),
         asked("."),
+        scanned("."),
         stele("example.com/one", second),
     ]
     assert err == 'scan {"scanned": "a/b"}\nscan {"scanned": "."}\n'
@@ -247,12 +247,13 @@ def test_every_red_module_is_said_with_the_first_status(
         f"{TASK}: example.com/one: undecided: GO-1\n"
     )
     assert [call[:2] for call in tree.calls()] == [
+        ["go", "a/b"],
         ["govulncheck", "a/b"],
-        ["govulncheck", "c"],
         ["go", "c"],
+        ["govulncheck", "c"],
         ["stele", "."],
-        ["govulncheck", "."],
         ["go", "."],
+        ["govulncheck", "."],
         ["stele", "."],
     ]
 
@@ -267,7 +268,25 @@ def test_an_incomplete_scan_is_red_with_its_status(
     assert err == (
         f"{TASK}: cmd/tool: govulncheck exited 3 — the scan did not complete\n"
     )
-    assert tree.calls() == [scanned("cmd/tool")]
+    assert tree.calls() == [asked("cmd/tool"), scanned("cmd/tool")]
+
+
+def test_a_module_stele_cannot_judge_does_not_end_the_walk(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two modules, a stele whose output is no report: one refusal each, red."""
+    tree.module(".", "example.com/one")
+    tree.module("a/b", "example.com/two")
+    tree.tool("stele", 'print("no report")\nsys.exit(4)\n')
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    refused = (
+        f"{TASK}: stele assert advisories exited 4: the output is not stele's report: "
+    )
+    first, second = err.splitlines()
+    assert first.startswith(refused), first
+    assert second == first
+    assert [call[0] for call in tree.calls()] == ["go", "govulncheck", "stele"] * 2
 
 
 def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:

@@ -18,7 +18,7 @@ and a refusal is raised, ended as the launcher ends it.
 Mutation-checked when the rows drove the shell, one mutant at a time:
 the exclusion emptied reds 5 rows; a filename match
 (`*schema.snapshot.sql`) in place of the derivation reds 4; the
-derivation's status swallowed reds 1; a root crate's path left as
+derivation's refusal swallowed reds 1; a root crate's path left as
 `./schema.snapshot.sql` reds 1.
 
 GIT ENVIRONMENT IS SCRUBBED (#857): every git here runs in
@@ -401,10 +401,7 @@ def test_only_belt_owned_sql_skips_without_sqlfluff(
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_a_red_derivation_reds_before_sqlfluff(
-    mode: str,
-    planted: Planted,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    mode: str, planted: Planted, run: Run
 ) -> None:
     """A broken cargo must not read as "the belt owns nothing"."""
     planted.member("crates/ext", pgrx=True)
@@ -412,13 +409,10 @@ def test_a_red_derivation_reds_before_sqlfluff(
     planted.sql("db/up.sql", CLEAN_SQL)
     # No metadata document: the shim exits 101.
     planted.packages.clear()
-    planted.enter(monkeypatch, f"{mode}:sql")
-    with pytest.raises(findings.RefusedError) as failed:
-        sql_lint.main([mode])
-    assert (str(failed.value), failed.value.status, capfd.readouterr().out) == (
-        f"{support.METADATA} exited {support.CARGO_FAILED}",
+    assert run(mode) == (
         support.CARGO_FAILED,
         "",
+        f"{mode}:sql: {support.METADATA} exited {support.CARGO_FAILED}\n",
     )
     assert planted.handed() == []
 
@@ -594,6 +588,23 @@ def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> N
     assert err.splitlines() == [
         f"lint:sql: {NO_CARGO}",
         'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
+        '  expected a comma-separated list of column names, e.g. "year,zone"',
+    ]
+    assert planted.handed() == []
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_a_bad_input_is_red_where_only_belt_sql_is_tracked(
+    mode: str, planted: Planted, run: Run
+) -> None:
+    """The value is read wherever SQL is tracked, before the belt-owned skip."""
+    planted.member("crates/ext", pgrx=True)
+    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
+    planted.env[sql_lint.INPUT] = 'year"'
+    status, out, err = run(mode)
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        f'{mode}:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
         '  expected a comma-separated list of column names, e.g. "year,zone"',
     ]
     assert planted.handed() == []

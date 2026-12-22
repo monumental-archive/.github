@@ -727,8 +727,7 @@ def test_derive_and_the_schema_snapshots_name_the_same_extensions(
     planted.packages.append(package("lab-pg-two", planted.tree, pgrx=True))
     planted.write_metadata()
     environ(planted.monkeypatch, planted.env | {"CLIPPY_EXCLUDE": "lab-pg"})
-    status, owned = pg_snapshots.derive()
-    assert status == 0
+    owned = pg_snapshots.derive()
     tested = [crate.name for crate in pgrx_test.derive().crates]
     assert tested == [snapshot.name for snapshot in owned] == ["lab-pg", "lab-pg-two"]
 

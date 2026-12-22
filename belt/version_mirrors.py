@@ -9,14 +9,14 @@ task's skip; a belt with no stele is refused by name.
 Usage:
   belt version-mirrors
 
-Exit 0 on a skip; 1 when stele is not on PATH; otherwise stele's own
+Exit 0 on a skip; 1 with no stele on PATH; otherwise stele's own
 status, its report its own words.
 """
 
 import argparse
 import shutil
 
-from belt import findings, tool_run
+from belt import findings, stele_findings, tool_run
 from belt.skipped import skipped
 from belt.tracked import has
 
@@ -31,7 +31,7 @@ def main(argv: list[str]) -> int:
         0 on a skip, else stele's status; argparse's 2 on a usage error.
 
     Raises:
-        findings.RefusedError: stele is not on PATH.
+        findings.RefusedError: there is no stele on PATH.
 
     """
     argparse.ArgumentParser(
@@ -40,5 +40,5 @@ def main(argv: list[str]) -> int:
     if not has(RELEASE):
         return skipped("no release.yml, not a versioned repo")
     if shutil.which("stele") is None:
-        raise findings.RefusedError("stele missing from the belt")
+        raise findings.RefusedError(stele_findings.NO_STELE)
     return tool_run.run(["stele", "derive", "bump", "--git-dir", ".", "--check"])

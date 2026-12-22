@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_assert, stele_findings
+from belt import canon_assert, launcher
 from tests.support import shared as support
 from tests.support.canon_assert import (
     ASSERT,
@@ -63,6 +63,7 @@ def planted(
     return Planted(tmp_path, request, env=env)
 
 
+NO_STELE = f"{TASK}: stele assert evidence: stele missing from the belt\n"
 ADVISED = ["--advice", "fix it", "--advice", "like this", "evidence"]
 
 
@@ -272,11 +273,23 @@ def test_no_stele_is_red(
     monkeypatch.setenv(
         "PATH", support.git_only(planted.tree.with_name(f"{planted.tree.name}-bin"))
     )
-    status = canon_assert.main(["evidence"])
-    out, err = capfd.readouterr()
-    assert status == stele_findings.EXIT_REFUSED
-    assert out == ""
-    assert err.splitlines() == [f"{TASK}: stele assert evidence: stele is not on PATH"]
+    status = launcher.ended(lambda: canon_assert.main(["evidence"]))
+    assert (status, *capfd.readouterr()) == (1, "", NO_STELE)
+
+
+def test_no_stele_adds_no_advice(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--advice` names the fix for a verdict: a run with none says none."""
+    planted.plant(canon_assert.IDENTITY)
+    planted.enter(monkeypatch)
+    monkeypatch.setenv(
+        "PATH", support.git_only(planted.tree.with_name(f"{planted.tree.name}-bin"))
+    )
+    status = launcher.ended(
+        lambda: canon_assert.main(["--advice", "fix it", "evidence"])
+    )
+    assert (status, *capfd.readouterr()) == (1, "", NO_STELE)
 
 
 def test_no_target_is_a_usage_error(

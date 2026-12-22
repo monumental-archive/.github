@@ -13,6 +13,7 @@ suite's `env`, never the caller's.
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,7 +28,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The task whose findings the derivation writes.
+# The task the derivation runs under.
 TASK = "lint:pg-schema"
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # Stands in for cargo: answers `metadata` with the planted document and
@@ -119,7 +120,7 @@ def planted(
     return Planted(tmp_path, monkeypatch, env=env)
 
 
-type Derived = Callable[[], tuple[int, list[Snapshot], str, str]]
+type Derived = Callable[[], tuple[list[Snapshot], str, str]]
 
 
 @pytest.fixture
@@ -127,14 +128,14 @@ def derived(capfd: pytest.CaptureFixture[str]) -> Derived:
     """Give a row the derivation and what it printed.
 
     Returns:
-        The runner: the status, the snapshots, stdout and stderr.
+        The runner: the snapshots, stdout and stderr.
 
     """
 
-    def called() -> tuple[int, list[Snapshot], str, str]:
-        status, owned = pg_snapshots.derive()
+    def called() -> tuple[list[Snapshot], str, str]:
+        owned = pg_snapshots.derive()
         out, err = capfd.readouterr()
-        return status, owned, out, err
+        return owned, out, err
 
     return called
 
@@ -145,7 +146,6 @@ def test_one_snapshot_per_extension(planted: Planted, derived: Derived) -> None:
     planted.member("crates/ext", pgrx=True)
     planted.member("crates/plain", pgrx=False)
     assert derived() == (
-        0,
         [
             Snapshot(path="schema.snapshot.sql", name="rootext", major=18, dir="."),
             Snapshot(path=SNAPSHOT, name="ext", major=18, dir="crates/ext"),
@@ -162,7 +162,6 @@ def test_an_extension_after_a_plain_crate_at_its_highest_of_three(
     planted.member("crates/plain", pgrx=False)
     planted.member("crates/ext", pgrx=True, majors=(16, 17, 18))
     assert derived() == (
-        0,
         [Snapshot(path=SNAPSHOT, name="ext", major=18, dir="crates/ext")],
         "",
         "",
@@ -174,17 +173,16 @@ def test_no_manifest_is_no_snapshot(planted: Planted, derived: Derived) -> None:
     (planted.root / "vendor" / "dep").mkdir(parents=True)
     (planted.root / "vendor" / "dep" / "Cargo.toml").write_text("[package]\n")
     (planted.shims / "cargo").unlink()
-    assert derived() == (0, [], "", "")
+    assert derived() == ([], "", "")
 
 
-def test_no_cargo_is_red(
-    planted: Planted, derived: Derived, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_no_cargo_is_red(planted: Planted, monkeypatch: pytest.MonkeyPatch) -> None:
     """A tracked Cargo.toml and no cargo: the pin is the remedy."""
     planted.member("crates/ext", pgrx=True)
     (planted.shims / "cargo").unlink()
     monkeypatch.setenv("PATH", support.git_only(planted.shims))
-    assert derived() == (pg_snapshots.EXIT_RED, [], "", f"{TASK}: {NO_CARGO}\n")
+    with pytest.raises(findings.RefusedError, match=f"^{re.escape(NO_CARGO)}$"):
+        pg_snapshots.derive()
 
 
 def test_a_failed_cargo_is_its_status(
@@ -218,14 +216,11 @@ def test_unreadable_metadata_is_the_reads_red(
     assert capfd.readouterr() == ("", "")
 
 
-def test_an_extension_with_no_directory_is_red(
-    planted: Planted, derived: Derived
-) -> None:
+def test_an_extension_with_no_directory_is_red(planted: Planted) -> None:
     """Cargo reports a manifest outside the workspace: no snapshot to name."""
     planted.member("crates/ext", pgrx=True, manifest="/elsewhere/Cargo.toml")
-    assert derived() == (
-        pg_snapshots.EXIT_RED,
-        [],
-        "",
-        f"{TASK}: ext@0.1.0 is a pgrx extension cargo reports no directory for\n",
-    )
+    with pytest.raises(
+        findings.RefusedError,
+        match=(r"^ext@0\.1\.0 is a pgrx extension cargo reports no directory for$"),
+    ):
+        pg_snapshots.derive()

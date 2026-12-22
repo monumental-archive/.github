@@ -26,7 +26,8 @@ it was packaged, before anything hashes it; and a crate it names that
 cargo did not write fails by name. That module is the one the
 publisher reads, so the subjects and the uploads are one set.
 
-Exit status: 0 packaged, 1 refused, else cargo's own failing status.
+Exit status: 0 packaged, 1 on a finding or a refusal, else cargo's own
+failing status, its refusal naming the command that failed.
 """
 
 import argparse
@@ -43,9 +44,16 @@ PACKAGE = Path("target") / "package"
 def cargo(*args: str) -> None:
     """Run cargo, its output straight to the step's log.
 
-    cargo exiting non-zero raises, having said why.
+    Raises:
+        findings.RefusedError: cargo exited non-zero, having said why,
+            with its status.
+
     """
-    subprocess.run(["cargo", *args], check=True)
+    status = subprocess.run(["cargo", *args]).returncode
+    if status != 0:
+        raise findings.RefusedError(
+            f"cargo {' '.join(args)} exited {status}", status=status
+        )
 
 
 def digests() -> dict[Path, str]:
@@ -65,7 +73,7 @@ def changed_unverified(verified: dict[Path, str]) -> list[str]:
     """Name each verified crate the --no-verify run rewrote differently.
 
     Returns:
-        One refusal per crate whose bytes moved.
+        One line per crate whose bytes moved.
 
     """
     lines = []
@@ -95,14 +103,21 @@ def package(flags: str) -> list[str]:
     """Package, compare, and cut the set to what crates.io receives.
 
     Returns:
-        The refusal lines; empty when the set is packaged and cut.
+        The verdict's lines, the crates that changed or the crates not
+        written; empty when the set is packaged and cut.
+
+    Raises:
+        findings.RefusedError: there is no crate to verify, or cargo's
+            metadata does not decode; a cargo that failed is `cargo`'s.
 
     """
     cargo("package", "--workspace", "--locked", *flags.split())
     if flags.strip():
         verified = digests()
         if not verified:
-            return ["cargo package wrote no crate to verify"]
+            raise findings.RefusedError(
+                "cargo package wrote no crate to verify", annotate=True
+            )
         cargo("package", "--workspace", "--locked", "--no-verify")
         changed = changed_unverified(verified)
         if changed:
@@ -110,7 +125,7 @@ def package(flags: str) -> list[str]:
     try:
         shipping = published()
     except decoded.UndecodableError as err:
-        return [str(err)]
+        raise findings.RefusedError(str(err), annotate=True) from err
     ships = set()
     missing = []
     for name, version in shipping:
@@ -136,20 +151,17 @@ def package(flags: str) -> list[str]:
 def main(argv: list[str]) -> int:
     """Run the Package step.
 
-    EXCLUDE_FLAGS not set ends it at the launcher (the reader's refusal).
+    EXCLUDE_FLAGS not set, and a set that cannot be packaged, end it at
+    the launcher (`inputs.stated`'s refusal, `package`'s).
 
     Returns:
-        The exit status: 0 packaged, 1 refused, else cargo's.
+        0 packaged, 1 when a crate changed or was not written.
 
     """
     argparse.ArgumentParser(
         prog="belt package-crates", description="Run the Package step"
     ).parse_args(argv)
-    flags = inputs.stated("EXCLUDE_FLAGS")
-    try:
-        refused = package(flags)
-    except subprocess.CalledProcessError as e:
-        return e.returncode
-    for line in refused:
+    red = package(inputs.stated("EXCLUDE_FLAGS"))
+    for line in red:
         findings.finding("", line, annotate=True)
-    return 1 if refused else 0
+    return 1 if red else 0

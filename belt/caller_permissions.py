@@ -9,7 +9,8 @@ task's comment in mise/config.toml has the history; this is its logic
 (#1911).
 
   no tracked workflow: skipped, by name, before anything runs;
-  no stele on PATH: red, by name, before anything runs;
+  a run stele cannot judge, no stele on PATH among them: its refusal
+  (belt/stele_findings.py), which names no fix for a grant;
   stele's assertion passes: its report, and exit 0;
   otherwise red: stele's findings (belt/stele_findings.py), then one
   more naming the fix.
@@ -29,7 +30,6 @@ on a usage error. Stdlib only, and stele on PATH.
 from __future__ import annotations
 
 import argparse
-import shutil
 
 from belt import findings, selections, stele_findings
 from belt.skipped import skipped
@@ -64,8 +64,9 @@ def main(argv: list[str]) -> int:
         2 on a usage error.
 
     Raises:
-        findings.RefusedError: stele is missing, or a grant falls short
-            (after stele's findings).
+        findings.RefusedError: a grant falls short (after stele's
+            findings); a run stele cannot judge is
+            belt/stele_findings.py's.
 
     """
     parser = argparse.ArgumentParser(
@@ -75,8 +76,6 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     if not selections.selected("workflows"):
         return skipped("no workflows")
-    if shutil.which("stele") is None:
-        raise findings.RefusedError("stele missing from the belt")
     if stele_findings.main(assertion()):
         raise findings.RefusedError(
             "see above — grant what the pinned canon's",

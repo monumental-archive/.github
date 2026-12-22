@@ -31,7 +31,14 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import adoption_population, decoded, findings, identity, tracked
+from belt import (
+    adoption_population,
+    decoded,
+    findings,
+    identity,
+    stele_findings,
+    tracked,
+)
 from belt.skipped import skipped
 
 TASK = "audit:adoption"
@@ -140,7 +147,7 @@ def preconditions() -> str:
         raise findings.RefusedError("gh missing")
     if shutil.which("stele") is None:
         raise findings.RefusedError(
-            "stele missing from the belt — it holds the population"
+            f"{stele_findings.NO_STELE} — it holds the population"
         )
     if not os.environ.get("GH_TOKEN"):
         raise findings.RefusedError(
