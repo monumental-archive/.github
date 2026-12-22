@@ -212,11 +212,13 @@ because it is the one case with no accepted form: `.expect("…")` is
 `unwrap_used`'s own remedy, while `assert!` satisfies `panic` and
 `.get()` satisfies `indexing_slicing`.
 
-Measured the same day on a scratch crate, each form in a target of its
-kind, at Rust 1.97.1, 1.99.1, 1.100.0 and 1.100.1 (clippy 0.1.97,
-0.1.99 and, for both 1.100s, 0.1.100). `$LADDER` is the words
-`flags()` in `belt/clippy_ladder.py` returns, and `$CONF` a directory
-holding `mise/clippy.toml`, with the setting and without it:
+Measured the same day on one scratch package in two shapes, at its
+workspace root and as the member `crates/probe` of a workspace, each
+form in a target of its kind, at Rust 1.97.1, 1.99.1, 1.100.0 and
+1.100.1 (clippy 0.1.97, 0.1.99 and, for both 1.100s, 0.1.100).
+`$LADDER` is the words `flags()` in `belt/clippy_ladder.py` returns, and
+`$CONF` a directory holding `mise/clippy.toml`, with the setting and
+without it:
 
 ```bash
 CLIPPY_CONF_DIR="$CONF" rustup run "$TOOLCHAIN" \
@@ -224,26 +226,46 @@ CLIPPY_CONF_DIR="$CONF" rustup run "$TOOLCHAIN" \
 ```
 
 Without the setting, every `.expect("…")` below is `expect_used` at all
-four. With it:
+four, in both shapes. With it, a row that names no shape reads the same
+in both:
 
 | Form | 1.97.1, 1.99.1 | 1.100.0, 1.100.1 |
 | --- | --- | --- |
 | `.expect("…")` in a `#[test]` function | accepted | accepted |
 | `.expect("…")` in a helper in a `#[cfg(test)]` module | accepted | accepted |
-| `.expect("…")` in a helper in a `tests/` file | `expect_used` | accepted |
+| `.expect("…")` in a helper in a `tests/` file, package at the workspace root | `expect_used` | accepted |
+| `.expect("…")` in a helper in a `tests/` file, workspace member | `expect_used` | `expect_used` |
 | `.expect("…")` in `benches/` (`harness = false`) or `examples/` | `expect_used` | `expect_used` |
 | `.unwrap()` in a `#[test]` function | `unwrap_used` | `unwrap_used` |
 
-The third row moved with the toolchain, not with the setting. Clippy's
-1.100 changelog names that change for `unwrap_used` alone
-([rust-lang/rust-clippy#16786](https://github.com/rust-lang/rust-clippy/pull/16786));
-that `expect_used` moved in the same release is measured here, not read
-there.
+The two `tests/` rows part on the path rustc is given. From 1.100
+clippy's `is_in_test` also accepts an integration test file, which it
+knows by a path that starts with `tests`
+([rust-lang/rust-clippy#16786](https://github.com/rust-lang/rust-clippy/pull/16786)).
+Cargo runs rustc from the workspace root, so a member's test file never
+matches:
 
-Two findings are the same at all four, with the setting and without it.
-A test that returns `Result` and uses `?` is `panic_in_result_fn` for
-its assertion and `missing_errors_doc`, so `?` is not the way out. And a
-test that only asserts is `missing_panics_doc`, because
+```text
+root:   rustc --crate-name t --edition=2021 tests/t.rs
+member: rustc --crate-name t --edition=2021 crates/probe/tests/t.rs
+```
+
+[rust-lang/rust-clippy#13981](https://github.com/rust-lang/rust-clippy/issues/13981),
+on test settings in integration tests, examples and benches, is open.
+Clippy's 1.100 changelog names the change for `unwrap_used` alone; that
+`expect_used` moved in the same release is measured here, not read
+there. Every org Rust package with a `tests/` directory is a workspace
+member, so the org's form is #2946's: a helper outside a test function
+returns its `Result` or `Option` to the test, which expects it there.
+`allow-expect-in-tests` is the only setting in `mise/clippy.toml` that
+is on and acts through `is_in_test`, so no other setting's record
+depends on this detection.
+
+Two findings are the same at all four, in both shapes, with the setting
+and without it. A test that returns `Result` and uses `?` is
+`panic_in_result_fn` for its assertion and `missing_errors_doc`, so `?`
+is not the way out. And a test that only asserts is
+`missing_panics_doc`, because
 `check-private-items = true` holds private functions to it.
 
 *The ladder was recalibrated against a real codebase (#687).* The 97
