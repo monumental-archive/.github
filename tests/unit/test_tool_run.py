@@ -4,7 +4,7 @@ The rows: no file is no invocation; a list that fits is one, the
 files in order; a list longer than the argument limit is two, every
 file handed once and in order; the worst status of the invocations is
 returned, a signal as the shell counts it; the tool's own output passes
-through; a tool not found, or not executable, ends as xargs ends it;
+through; a tool not found, or not executable, is refused by name;
 and the split itself at a limit the row names. A tool given an
 environment of its own sees it, and the limit counts that one.
 """
@@ -14,10 +14,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import tool_run
+from belt import findings, launcher, tool_run
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 # The stand-in tool: each invocation appends its arguments, one a line,
@@ -144,24 +145,24 @@ def test_the_tool_is_given_the_environment_named(
     assert capfd.readouterr() == ("mine a.yml\n", "")
 
 
-def test_a_tool_not_on_path_is_xargs_127(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """As `xargs -0` ends it: its line on standard error, and 127."""
+def test_a_tool_not_on_path_is_refused_as_127(tmp_path: Path) -> None:
+    """The refusal names the tool and why, with the shell's 127."""
     tool = str(tmp_path / "no-such-tool")
-    assert tool_run.over([tool], ["a.sql"]) == 127
-    assert capfd.readouterr() == ("", f"xargs: {tool}: No such file or directory\n")
+    with pytest.raises(
+        findings.RefusedError, match=r"^No such file or directory$"
+    ) as refused:
+        tool_run.over([tool], ["a.sql"])
+    assert (refused.value.subject, refused.value.status) == (tool, 127)
 
 
-def test_a_tool_that_cannot_run_is_xargs_126(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A file that is not executable: xargs' line, and 126."""
+def test_a_tool_that_cannot_run_is_refused_as_126(tmp_path: Path) -> None:
+    """A file that is not executable: its own reason, and 126."""
     tool = tmp_path / "tool"
     tool.write_text("#!/bin/sh\n")
     tool.chmod(0o644)
-    assert tool_run.over([str(tool)], ["a.sql"]) == 126
-    assert capfd.readouterr() == ("", f"xargs: {tool}: Permission denied\n")
+    with pytest.raises(findings.RefusedError, match=r"^Permission denied$") as refused:
+        tool_run.over([str(tool)], ["a.sql"])
+    assert (refused.value.subject, refused.value.status) == (str(tool), 126)
 
 
 def test_a_single_start_is_the_tool_s_own_status_and_output(
@@ -180,28 +181,27 @@ def test_a_single_start_a_signal_ends_is_128_and_its_number() -> None:
 
 def test_a_single_start_not_on_path_is_the_task_s_127(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """One line, named by the task that started it, and 127; no traceback."""
-    monkeypatch.setenv("MISE_TASK_NAME", "lint:trivy")
+    as_task("lint:trivy")
     tool = str(tmp_path / "no-such-tool")
-    assert tool_run.run([tool, "fs"]) == 127
+    assert launcher.ended(lambda: tool_run.run([tool, "fs"])) == 127
     assert capfd.readouterr() == (
         "",
         f"lint:trivy: {tool}: No such file or directory\n",
     )
 
 
-def test_a_single_start_that_cannot_run_is_126_named_by_its_starter(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Not executable: the starter named, its line, and 126."""
+def test_a_single_start_that_cannot_run_is_refused_as_126(tmp_path: Path) -> None:
+    """Not executable: the same refusal, and 126."""
     tool = tmp_path / "tool"
     tool.write_text("#!/bin/sh\n")
     tool.chmod(0o644)
-    assert tool_run.run([str(tool)], starter="belt") == 126
-    assert capfd.readouterr() == ("", f"belt: {tool}: Permission denied\n")
+    with pytest.raises(findings.RefusedError, match=r"^Permission denied$") as refused:
+        tool_run.run([str(tool)])
+    assert (refused.value.subject, refused.value.status) == (str(tool), 126)
 
 
 def test_a_tool_s_own_127_does_not_stop_the_invocations(

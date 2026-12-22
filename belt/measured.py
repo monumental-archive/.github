@@ -107,6 +107,7 @@ import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import (
     coverage_js_runner,
@@ -118,14 +119,14 @@ from belt import (
     pytest_run,
     shard,
     shard_runner,
+    tool_run,
     tracked,
 )
 from belt.tree import ROOT
 
-USAGE = (
-    'measured: no command — usage: "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}" measured <test command> [<argument>…]\n'
-)
+if TYPE_CHECKING:
+    from typing import NoReturn
+
 # This process's standard output: the go reader's pipe goes in its place.
 STDOUT = 1
 # A Python, by the name a pytest run's command starts it with.
@@ -619,16 +620,13 @@ class Args(argparse.Namespace):
     command: list[str]
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str]) -> NoReturn:
     """Run the test command, measured where the run and the floor say so.
 
-    A command refused, or a measurement that failed, ends at the
-    launcher in its own words (#2675).
-
-    Returns:
-        2 with no command, 127 or 126 as a shell's `exec` when it cannot
-        be run; otherwise it does not return: this process becomes the
-        command.
+    It does not return: this process becomes the command, or ends in
+    argparse's 2 with no command or in a refusal. A command refused, a
+    measurement that failed, or a command that cannot be run
+    (`tool_run.unstarted`) ends at the launcher in its own words (#2675).
 
     """
     parser = argparse.ArgumentParser(
@@ -640,8 +638,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     ).command
     if not command:
-        sys.stderr.write(USAGE)
-        return 2
+        parser.error("no command")
     env = dict(os.environ)
     command, times = prepared(command, env)
     sys.stdout.flush()
@@ -651,5 +648,4 @@ def main(argv: list[str]) -> int:
     try:
         os.execvpe(command[0], command, env)
     except OSError as err:
-        sys.stderr.write(f"measured: {command[0]}: {err.strerror}\n")
-        return 127 if isinstance(err, FileNotFoundError) else 126
+        tool_run.unstarted(err, command[0])

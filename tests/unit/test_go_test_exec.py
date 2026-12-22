@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 
-from belt import go_test_exec
+from belt import findings, go_test_exec, launcher
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 # The leading arguments go 1.27.4 hands a test binary (measured).
@@ -33,6 +34,8 @@ LEAD = [
 ]
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
+# The task whose `go test` starts the program, by go's `-exec`.
+TASK = "test"
 
 
 class ExecdError(Exception):
@@ -98,22 +101,18 @@ def test_a_test_binary_with_no_arguments_is_handed_the_run(
 
 @pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
 def test_no_run_directory_is_refused(
-    value: str | None,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    value: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Without the belt's run directory there is nowhere to measure into."""
     if value is not None:
         monkeypatch.setenv("ORG_COVERAGE_RUN", value)
     monkeypatch.setattr(os, "execvp", recorded)
-    assert go_test_exec.main(["a.test", *LEAD]) == 1
-    assert capsys.readouterr() == (
-        "",
-        (
-            "go-test-exec: ORG_COVERAGE_RUN: unset — the belt names the run"
-            " directory (#1667)\n"
-        ),
-    )
+    with pytest.raises(
+        findings.RefusedError,
+        match=r"^unset — the belt names the run directory \(#1667\)$",
+    ) as refused:
+        go_test_exec.main(["a.test", *LEAD])
+    assert (refused.value.subject, refused.value.status) == ("ORG_COVERAGE_RUN", 1)
 
 
 def test_a_test_binary_with_no_flag_of_gos_is_handed_the_run_first(
@@ -148,7 +147,7 @@ def test_help_names_the_binary_and_its_arguments(
     out, err = capsys.readouterr()
     assert (ended.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt go-test-exec [-h] [binary] ...", said[0]
+    assert said[0] == "usage: belt go-test-exec [-h] binary ...", said[0]
     assert (
         "The program `go` runs each binary through under a measured run (#1651)."
         in said
@@ -167,35 +166,45 @@ def test_a_program_is_handed_no_test_flag(monkeypatch: pytest.MonkeyPatch) -> No
     ]
 
 
-def test_no_binary_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
-    """Called with nothing, it says how go calls it."""
-    assert go_test_exec.main([]) == support.USAGE
-    assert capsys.readouterr().err == (
-        "go-test-exec: no binary — go runs it as <binary> [<argument>…]\n"
+def test_no_binary_is_a_usage_error(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Called with nothing: argparse requires the binary."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        go_test_exec.main([])
+    out, err = capsys.readouterr()
+    assert (ended.value.code, out) == (support.USAGE, "")
+    assert err.splitlines()[-1].startswith(
+        "belt go-test-exec: error: the following arguments are required: binary"
     )
 
 
 def test_a_binary_not_found_is_a_shells_127(
-    capsys: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """No such binary: 127, as a shell's `exec`, with the reason."""
-    assert go_test_exec.main(["/gone/prog"]) == support.NOT_FOUND
+    as_task(TASK)
+    ended = launcher.ended(lambda: go_test_exec.main(["/gone/prog"]))
+    assert ended == support.NOT_FOUND
     assert capsys.readouterr().err == (
-        "go-test-exec: /gone/prog: No such file or directory\n"
+        f"{TASK}: /gone/prog: No such file or directory\n"
     )
 
 
 def test_a_name_on_path_that_is_not_executable_is_126(
     tmp_path: Path,
+    as_task: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Found on PATH and not executable: 126, as a shell's `exec`."""
+    as_task(TASK)
     (tmp_path / "prog").write_text("#!/bin/sh\n")
     (tmp_path / "prog").chmod(0o644)
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert go_test_exec.main(["prog"]) == NOT_EXECUTABLE
-    assert capsys.readouterr().err == "go-test-exec: prog: Permission denied\n"
+    assert launcher.ended(lambda: go_test_exec.main(["prog"])) == NOT_EXECUTABLE
+    assert capsys.readouterr().err == f"{TASK}: prog: Permission denied\n"
 
 
 @pytest.mark.parametrize(
@@ -209,6 +218,7 @@ def test_a_name_on_path_that_is_not_executable_is_126(
 def test_a_binary_exec_refuses_is_a_shells_status(
     error: OSError,
     status: int,
+    as_task: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -217,6 +227,7 @@ def test_a_binary_exec_refuses_is_a_shells_status(
     def refused(*_args: object) -> NoReturn:
         raise error
 
+    as_task(TASK)
     monkeypatch.setattr(os, "execvp", refused)
-    assert go_test_exec.main(["/gone/prog"]) == status
-    assert capsys.readouterr().err == f"go-test-exec: /gone/prog: {error.strerror}\n"
+    assert launcher.ended(lambda: go_test_exec.main(["/gone/prog"])) == status
+    assert capsys.readouterr().err == f"{TASK}: /gone/prog: {error.strerror}\n"

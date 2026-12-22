@@ -16,16 +16,15 @@ its number. A tool that needs a variable of its own is handed the
 environment whole (`env`), and the limit counts that environment.
 `xargs` ended 123 when a tool was red; mise and the gate
 read only zero or not (#2706, the one change of behaviour B names).
-A tool that cannot be started ends it as `xargs` ends it: a tool not
-found is xargs' line on standard error and 127, one found but not
-executable its line and 126, and no later invocation is made.
+A tool that cannot be started is a refusal (`unstarted`), naming the
+tool and the system's reason, with the shell's status: 127 for a tool
+not found, 126 for one found but not executable. No later invocation
+is made.
 
 A command that starts a tool once, with no file list (gitleaks over
 the history, trivy over a scratch tree), starts it with `run`, the one
 start `over` makes per invocation. A tool that cannot be started is
-the same one line and status, named by what started it: `xargs` for
-`over`, as it was; the task for a single start, as bash named its
-script, with 127 as bash's "command not found" (#2706).
+the same refusal.
 
 No file is no invocation and 0: a tool started with no file argument
 walks the directory, and a belt linter lints tracked files only
@@ -41,12 +40,13 @@ from belt import findings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from typing import NoReturn
 
 # POSIX's headroom below ARG_MAX, which `xargs` keeps too.
 HEADROOM = 2048
 # What a string costs the argument area: its terminator and its pointer.
 POINTER = 8
-# xargs' statuses for a tool it could not start: not found, not executable.
+# The shell's statuses for a tool it cannot start: not found, not executable.
 NOT_FOUND = 127
 NOT_EXECUTABLE = 126
 
@@ -112,8 +112,7 @@ def over(
     Each invocation is given `env`, this process's own unless named.
 
     Returns:
-        The worst status of its invocations; 0 for no file; xargs' 127
-        or 126, after its line, for a tool that could not be started.
+        The worst status of its invocations; 0 for no file.
 
     """
     worst = 0
@@ -121,7 +120,7 @@ def over(
         try:
             worst = max(worst, started([*command, *batch], env))
         except OSError as err:
-            return unstarted(err, command[0], "xargs")
+            unstarted(err, command[0])
     return worst
 
 
@@ -129,21 +128,18 @@ def run(
     command: list[str],
     env: Mapping[str, str] = os.environ,
     *,
-    starter: str = "",
     stdin: bytes | None = None,
 ) -> int:
     """Start the tool once, its output its own, `stdin` its standard input.
 
     Returns:
-        Its status as the shell reads it; for a tool that cannot be
-        started, `unstarted`'s line and status, named by the starter,
-        the task unless named.
+        Its status as the shell reads it.
 
     """
     try:
         return started(command, env, stdin)
     except OSError as err:
-        return unstarted(err, command[0], starter or findings.task_name())
+        unstarted(err, command[0])
 
 
 def started(
@@ -162,12 +158,13 @@ def started(
     return status(subprocess.run(command, env=env, input=stdin).returncode)
 
 
-def unstarted(err: OSError, tool: str, starter: str) -> int:
-    """Say why a tool could not be started, as its starter says it.
+def unstarted(err: OSError, tool: str) -> NoReturn:
+    """Refuse a tool that could not be started, for the system's reason.
 
-    Returns:
-        127 for a tool not found, 126 for any other refusal to start it.
+    Raises:
+        findings.RefusedError: always, naming the tool; its status 127
+            for a tool not found, 126 for any other refusal to start it.
 
     """
-    print(f"{starter}: {tool}: {err.strerror}", file=sys.stderr)
-    return NOT_FOUND if isinstance(err, FileNotFoundError) else NOT_EXECUTABLE
+    code = NOT_FOUND if isinstance(err, FileNotFoundError) else NOT_EXECUTABLE
+    raise findings.RefusedError(str(err.strerror), subject=tool, status=code) from err

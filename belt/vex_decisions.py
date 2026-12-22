@@ -26,7 +26,7 @@ import argparse
 import os
 from pathlib import Path
 
-from belt import tracked, vex_one_per_merge, workflow_command
+from belt import findings, tracked, vex_one_per_merge, workflow_command
 from belt.vex_one_per_merge import DECISIONS
 
 NO_RANGE = "no changed statements"
@@ -45,7 +45,10 @@ def main(argv: list[str]) -> int:
     """Write this run's decisions, as stele's arguments, to OUT.
 
     Returns:
-        0 written or nothing to sign; 1 a push of more than one.
+        0, written or nothing to sign.
+
+    Raises:
+        findings.RefusedError: a push of more than one decision.
 
     """
     parser = argparse.ArgumentParser(
@@ -67,14 +70,13 @@ def main(argv: list[str]) -> int:
         mode = ["--unsigned-only", "--store", args.store]
         none = NO_STATE
         files = tracked.tracked(DECISIONS)
-    # Nothing to sign ends here, with nothing printed: no output is `any`
+    # Nothing to sign ends here, OUT left empty: the step then leaves `any`
     # unset, which every consumer reads as false.
     if not files:
         workflow_command.notice(none)
         return 0
     if not mode and len(files) != 1:
-        workflow_command.error(vex_one_per_merge.SENTENCE)
-        return 1
+        raise findings.RefusedError(vex_one_per_merge.SENTENCE, annotate=True)
     words = [*mode, *(f"--decision={name}" for name in files)]
     args.out.write_bytes(b"".join(os.fsencode(word) + b"\0" for word in words))
     return 0

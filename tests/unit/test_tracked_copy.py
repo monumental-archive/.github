@@ -9,10 +9,11 @@ no rsync is one line naming the task, and 127 (belt/tool_run.py `run`).
 
 from typing import TYPE_CHECKING
 
-from belt import tracked_copy
+from belt import launcher, tracked_copy
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     import pytest
@@ -73,6 +74,7 @@ def test_no_rsync_is_one_line_and_127(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
+    as_task: Callable[[str], None],
 ) -> None:
     """A machine with no rsync: the task's one line, 127, no traceback."""
     tree, scratch = tmp_path / "tree", tmp_path / "scratch"
@@ -80,10 +82,10 @@ def test_no_rsync_is_one_line_and_127(
     scratch.mkdir()
     (tree / "a.txt").write_text("a\n")
     track(tree)
-    monkeypatch.setenv("MISE_TASK_NAME", "lint:trivy")
+    as_task("lint:trivy")
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     monkeypatch.chdir(tree)
-    assert tracked_copy.copied(scratch) == 127
+    assert launcher.ended(lambda: tracked_copy.copied(scratch)) == 127
     assert capfd.readouterr() == (
         "",
         "lint:trivy: rsync: No such file or directory\n",

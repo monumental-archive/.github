@@ -27,8 +27,8 @@ def copied(scratch: Path) -> int:
     """Copy every tracked file into `scratch`, a link as a link.
 
     Returns:
-        rsync's status, read as the shell reads it; 127, in one line, for
-        no rsync (belt/tool_run.py `run`).
+        rsync's status, read as the shell reads it. No rsync is refused
+        (belt/tool_run.py `run`).
 
     """
     listing = b"".join(os.fsencode(path) + b"\0" for path in tracked())

@@ -25,7 +25,10 @@ test flag. Built with `-cover`, it writes its counters into GOCOVERDIR
 itself.
 
 It ends in `os.execvp` (#2313): this process becomes the binary, so the
-exit status and the signals are the binary's, as go reads them.
+exit status and the signals are the binary's, as go reads them. A
+binary that cannot be run is refused with the shell's status
+(belt/tool_run.py `unstarted`), and a test binary with no run directory
+is refused by name.
 """
 
 from __future__ import annotations
@@ -33,6 +36,12 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from typing import TYPE_CHECKING
+
+from belt import findings, tool_run
+
+if TYPE_CHECKING:
+    from typing import NoReturn
 
 
 def handed(binary: str, arguments: list[str], run: str) -> list[str]:
@@ -58,47 +67,42 @@ def handed(binary: str, arguments: list[str], run: str) -> list[str]:
 class Args(argparse.Namespace):
     """The arguments, each typed as parsed."""
 
-    binary: str | None
+    binary: str
     arguments: list[str]
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str]) -> NoReturn:
     """Run the binary, a test binary into the run's directory.
 
-    Returns:
-        2 with no binary, 1 with no run directory for a test binary,
-        127 or 126 as a shell's `exec` when the binary cannot be run;
-        otherwise it does not return: this process becomes the binary.
+    It does not return: this process becomes the binary, or ends in
+    argparse's 2 with no binary or in a refusal, `tool_run.unstarted`'s
+    when the binary cannot be run.
+
+    Raises:
+        findings.RefusedError: a test binary with no run directory.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt go-test-exec", description=__doc__.splitlines()[0]
     )
-    parser.add_argument("binary", nargs="?", help="the binary go built")
+    parser.add_argument("binary", help="the binary go built")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="its arguments")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    if args.binary is None:
-        sys.stderr.write(
-            "go-test-exec: no binary — go runs it as <binary> [<argument>…]\n"
-        )
-        return 2
     command = [args.binary, *args.arguments]
     if args.binary.endswith(".test"):
         run = os.environ.get("ORG_COVERAGE_RUN")
         if not run:
-            sys.stderr.write(
-                "go-test-exec: ORG_COVERAGE_RUN: unset — the belt names the run"
-                " directory (#1667)\n"
+            raise findings.RefusedError(
+                "unset — the belt names the run directory (#1667)",
+                subject="ORG_COVERAGE_RUN",
             )
-            return 1
         command = handed(args.binary, args.arguments, run)
     sys.stdout.flush()
     sys.stderr.flush()
     try:
         os.execvp(command[0], command)
     except OSError as err:
-        sys.stderr.write(f"go-test-exec: {command[0]}: {err.strerror}\n")
-        return 127 if isinstance(err, FileNotFoundError) else 126
+        tool_run.unstarted(err, command[0])
