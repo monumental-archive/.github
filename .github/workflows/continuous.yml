@@ -383,7 +383,7 @@ jobs:
           # Captured as well as streamed, so the verdict reaches the job
           # summary either way: the next step writes it.
           stele derive vex \
-            --policy .org-canon/slsa/assert-policy.json \
+            --policy .org-canon/slsa/policy.json \
             --inventories dist --vex .org-canon/security/vex \
             --repo "${GITHUB_REPOSITORY}" --run "${GITHUB_RUN_ID}" \
             --released "${released}" \
@@ -575,7 +575,7 @@ jobs:
         run: |
           set -euo pipefail
           stele emit decision \
-            --policy .org-canon/slsa/verify-policy.json \
+            --policy .org-canon/slsa/policy.json \
             --stream --classes oci-image \
             --proof "inventory and advisory triage=${SBOM_RESULT}" \
             --covered inventory \

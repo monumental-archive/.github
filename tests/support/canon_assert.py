@@ -52,8 +52,6 @@ FAIL: dict[str, object] = {
         }
     ],
 }
-ASSERT = "slsa/assert-policy.json"
-VERIFY = "slsa/verify-policy.json"
 # What audit:attestations' file hands stele, after `--json`.
 EVIDENCE = [
     "assert",
@@ -62,11 +60,9 @@ EVIDENCE = [
     "--org",
     OWNER,
     "--policy",
-    ASSERT,
+    stele_findings.POLICY,
     "--depth",
     "full",
-    "--verify-policy",
-    VERIFY,
 ]
 SKIPPED = [f"{TASK}: no tracked security/identity.toml, not the canon, skipped"]
 ONE = "on the canon, and the input this leg reads is missing:"

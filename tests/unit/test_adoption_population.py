@@ -26,6 +26,7 @@ import pytest
 
 from belt import adoption_population as ap
 from belt import findings
+from belt.stele_findings import SCHEMA
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -65,7 +66,7 @@ def member(
 
 def document(
     *members: object,
-    schema: object = 9,
+    schema: object = SCHEMA,
     undeclared: Sequence[object] = (),
     unlisted: Sequence[object] = (),
 ) -> dict[str, object]:
@@ -230,20 +231,20 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
     ("not an object", [], "population document is not a JSON object"),
     (
         "another epoch",
-        document(member(), schema=8),
+        document(member(), schema=SCHEMA + 1),
         (
-            "population document schema is 8, this reader reads 9 — move the"
-            " reader with the stele pin"
+            f"population document schema is {SCHEMA + 1}, this reader reads"
+            f" {SCHEMA} — move the reader with the stele pin"
         ),
     ),
     (
         "no schema",
         {"members": [member()]},
-        "population document schema is None, this reader reads 9",
+        f"population document schema is None, this reader reads {SCHEMA}",
     ),
     (
         "members not a list",
-        {"schema": 9, "members": {}},
+        {"schema": SCHEMA, "members": {}},
         "population document members is absent or not a list",
     ),
     (
@@ -256,7 +257,7 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
     ),
     (
         "no reconciliation",
-        {"schema": 9, "members": [member()]},
+        {"schema": SCHEMA, "members": [member()]},
         (
             "population document reconciliation.undeclared is absent or not a"
             " list of strings"

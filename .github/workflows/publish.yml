@@ -351,7 +351,7 @@ jobs:
               "dispatching from a branch would attest a moving pointer"
             exit 1
           fi
-          out=$(stele derive classes --policy .org-canon/slsa/assert-policy.json \
+          out=$(stele derive classes --policy .org-canon/slsa/policy.json \
             --classes "${UNTRUSTED_CLASSES}" --given "binary-crate=${UNTRUSTED_BINARY_CRATE}")
           version="${GITHUB_REF#refs/tags/v}"
           printf 'version=%s\n%s\n' "${version}" "${out}" >> "${GITHUB_OUTPUT}"
@@ -582,7 +582,7 @@ jobs:
         # from them; or the shipped binaries' own inventory; or, for a
         # tree tracking no manifest, the forge's dependency graph. Which
         # inventory each class owes is its `inventory` declaration in
-        # slsa/assert-policy.json, every document is held to the one
+        # slsa/policy.json, every document is held to the one
         # PURL admissibility rule, and the decision population is
         # printed. The released commit's own instant dates every
         # document, never the run describing it.
@@ -597,7 +597,7 @@ jobs:
           opts=()
           [[ -z ${BINARIES_DIR:-} ]] || opts+=(--binaries-dir "${BINARIES_DIR}")
           [[ -z ${VARIANTS} ]] || opts+=(--variants "${VARIANTS}")
-          list=$(stele derive inventories --policy .org-canon/slsa/assert-policy.json --classes "${CLASSES}" \
+          list=$(stele derive inventories --policy .org-canon/slsa/policy.json --classes "${CLASSES}" \
             --evidence-classes "${EVIDENCE_CLASSES}" --machinery-version "${machinery}" \
             --repo "${GITHUB_REPOSITORY}" --name "${SBOM_BASENAME}" --version "${VERSION}" --created "${created}" \
             --tree . --out-dir dist ${opts[@]+"${opts[@]}"} ${plans[@]+"${plans[@]}"})
@@ -617,7 +617,7 @@ jobs:
           VERSION: ${{ needs.guard.outputs.version }}
           SBOM_BASENAME: ${{ inputs.sbom-basename }}
         # The ecosystems, the document id and the release view's product
-        # are the policies' (stele#397, #1372); the helper has the rest.
+        # are the policy's (stele#397, #1372); the helper has the rest.
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-release vex'
       - name: Triage the tagged lock against the advisory feed
         # Dependency L2's own wording — triage all known vulnerabilities
@@ -1435,7 +1435,7 @@ jobs:
       # rebuild), and refuses a declared class one build produced
       # nothing for and a gate that compared nothing. Whether a class
       # ships files or pushes digests is the class's `subjects` in the
-      # assert policy. The list is the guard's expanded one, so an
+      # policy. The list is the guard's expanded one, so an
       # extension's image class and a crate's image class arrive by
       # name; each class's outputs are FIRST_/REBUILD_<class> below, a
       # manifest written to a file or a digest directory passed as it
@@ -1481,7 +1481,7 @@ jobs:
             done
           done
           stele verify repro --repo "${GITHUB_REPOSITORY}" --tag "v${VERSION}" --classes "${CLASSES}" \
-            --assert-policy .org-canon/slsa/assert-policy.json --rehearsal="${DRY_RUN}" ${args[@]+"${args[@]}"}
+            --policy .org-canon/slsa/policy.json --rehearsal="${DRY_RUN}" ${args[@]+"${args[@]}"}
   # The commitment barrier (#349 finding 1). Both proofs are class-
   # independent — the SBOM/triage job runs for every release, and the
   # repro gate derives its own required build set from `inputs.classes` —
@@ -1578,7 +1578,7 @@ jobs:
       # the verifier's own decision reader. A planned inventory decides
       # for itself and names nothing else; with no plan, one decision
       # covers the whole release. The type and the conclusion are the
-      # verify policy's, so the signing step takes the type from here.
+      # policy's, so the signing step takes the type from here.
       - name: Decide over every required proof and the inventory covered
         id: decision
         env:
@@ -1588,7 +1588,7 @@ jobs:
         run: |
           set -euo pipefail
           stele emit decision \
-            --policy .org-canon/slsa/verify-policy.json \
+            --policy .org-canon/slsa/policy.json \
             --tag "v${VERSION}" --classes "${UNTRUSTED_CLASSES}" \
             --proof "sbom and advisory triage=${SBOM_RESULT}" \
             --proof "repro gate=${REPRO_RESULT}" \
@@ -1638,7 +1638,7 @@ jobs:
   # release and a published release takes no further asset. It reads no
   # release — only the tag and its commit's chain link — and hands the
   # envelope to attach as a `release-*` artifact, which ships it under
-  # the name the assert policy declares. Never on a dry-run: a rehearsal
+  # the name the policy declares. Never on a dry-run: a rehearsal
   # has no sealed release to carry it, and the mode refuses one. Every
   # verdict leg below reads the published envelope back.
   # phase: attest

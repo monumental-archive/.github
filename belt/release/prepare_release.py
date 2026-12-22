@@ -33,8 +33,8 @@ one Cargo.lock, its fuzz harness in it (#2930).
 
 THE RELEASE BRANCH is the caller's fact, not the plan's: the engine is
 told it and echoes it back only when there is something to release (a
-nothing plan is `{"schema":9,"release":false}`, measured on stele
-v0.28.1). The step that closes a Release PR left with nothing to
+nothing plan is `{"schema":10,"release":false}`, measured on stele
+v0.29.0). The step that closes a Release PR left with nothing to
 release needs it on exactly that path (#1260), so it is spelled here,
 once, and emitted on both paths. One branch, never one per version:
 see belt/release/release_pr.py.

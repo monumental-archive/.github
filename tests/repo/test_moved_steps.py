@@ -47,16 +47,14 @@ def run(
     )
 
 
-def plant(root: Path, *, policy: bool = True, canon: repo_support.Canon) -> Path:
-    """Plant a canon tree with the action, the writer and the policy.
+def plant(root: Path, *, canon: repo_support.Canon) -> Path:
+    """Plant a canon tree with the action and the writer.
 
     Returns:
         The script's path in the tree.
 
     """
-    canon(root, ".github/actions/source-attest", "slsa/verify-policy.json")
-    if not policy:
-        (root / "slsa" / "verify-policy.json").unlink()
+    canon(root, ".github/actions/source-attest")
     return root / ".github" / "actions" / "source-attest" / "resolve.sh"
 
 
@@ -169,27 +167,6 @@ def test_the_canon_calling_itself_names_the_running_commit(
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"SA_CANON_REF={'c' * 40}\n" in source_attest_resolve.github_env.read_text()
-
-
-def test_a_tree_without_the_policy_is_refused(
-    source_attest_resolve: SourceAttestResolve, canon: repo_support.Canon
-) -> None:
-    """No slsa/verify-policy.json: not a canon tree to attest with."""
-    root = (
-        source_attest_resolve.tmp
-        / "_actions"
-        / "monumental-archive"
-        / ".github"
-        / "v1.2.3"
-    )
-    done = source_attest_resolve.resolve(
-        plant(root, policy=False, canon=canon), "claims"
-    )
-    assert done.returncode == 1
-    assert done.stderr == (
-        f"::error::resolve.sh: resolved canon tree at '{root}' has no"
-        " slsa/verify-policy.json\n"
-    )
 
 
 # A stub that appends its argv, one argument per line and a blank line
@@ -320,13 +297,13 @@ def test_the_chain_is_emitted_against_the_canon_policy(
     done = source_attest_chain.chain("false")
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
     tmp = source_attest_chain.tmp
-    policy = "monumental-archive/.github/blob/v1.2.3/slsa/verify-policy.json"
+    policy = "monumental-archive/.github/blob/v1.2.3/slsa/policy.json"
     expected = [
         "stele",
         "emit",
         "chain",
         "--policy",
-        f"{tmp}/canon/slsa/verify-policy.json",
+        f"{tmp}/canon/slsa/policy.json",
         "--repo",
         "someone/consumer",
         "--clone",

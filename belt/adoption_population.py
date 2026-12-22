@@ -76,12 +76,7 @@ shapes the live org does not contain.
 from dataclasses import dataclass
 from typing import Self
 
-from belt import decoded, findings
-
-# The population document's epoch this reader was written against
-# (stele docs/population.md). A different one is refused, never read
-# as if nothing had changed.
-SCHEMA = 9
+from belt import decoded, findings, stele_findings
 
 # artifact -> acceptable workflow filenames. The canon's self-* variants
 # and gate.yml satisfy the same obligations under alternate names.
@@ -191,8 +186,9 @@ def load(document: bytes) -> Population:
         The population, its members in the document's order.
 
     Raises:
-        findings.RefusedError: the document cannot be read, is another epoch, or
-            a member lacks a field the obligations read.
+        findings.RefusedError: the document cannot be read, is not of
+            stele_findings.SCHEMA (stele docs/population.md), or a member
+            lacks a field the obligations read.
 
     """
     try:
@@ -201,10 +197,10 @@ def load(document: bytes) -> Population:
         raise findings.RefusedError(f"population document is not JSON — {exc}") from exc
     if not decoded.is_object(doc):
         raise findings.RefusedError("population document is not a JSON object")
-    if doc.get("schema") != SCHEMA:
+    if doc.get("schema") != stele_findings.SCHEMA:
         raise findings.RefusedError(
             f"population document schema is {doc.get('schema')!r}, this reader"
-            f" reads {SCHEMA} — move the reader with the stele pin"
+            f" reads {stele_findings.SCHEMA} — move the reader with the stele pin"
         )
     members = doc.get("members")
     if not decoded.is_array(members):

@@ -297,7 +297,7 @@ jobs:
           EXPECTED: ${{ needs.plan.outputs.expected }}
         run: |
           set -euo pipefail
-          stele derive subjects --policy .org-canon/slsa/assert-policy.json \
+          stele derive subjects --policy .org-canon/slsa/policy.json \
             --class pgrx-extension-image --expected /dev/stdin --dir digests \
             --registry-subjects-out "${RUNNER_TEMP}/registry" <<< "${EXPECTED}"
           images=$(jq -sc '.' digests/*.json)

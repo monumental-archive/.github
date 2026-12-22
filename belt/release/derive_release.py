@@ -12,12 +12,12 @@ their inputs and routes what stele prints.
   lines are the step's outputs; its other lines print.
 - `vex`: run from the job's workspace, the inventories in dist/, with
   VERSION, SBOM_BASENAME (empty names the repository), SBOM_CREATED and
-  GITHUB_REPOSITORY. The ecosystems and the author are the assert
-  policy's (blastRadius), the document id its vexId template, and the
-  release view's product the verify policy's resourceUri (stele#397,
-  #1372). Every other inventory in dist/ is covered under its own
-  document name. Writes dist/<base>-<version>.vex.openvex.json; a
-  gate-class advisory with no decision fails here.
+  GITHUB_REPOSITORY. The ecosystems and the author are the policy's
+  (blastRadius), the document id its vexId template, and the release
+  view's product its build.resourceUri (stele#397, #1372). Every other
+  inventory in dist/ is covered under its own document name. Writes
+  dist/<base>-<version>.vex.openvex.json; a gate-class advisory with
+  no decision fails here.
 
 Exit status: 1 an input not set, else stele's own.
 """
@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs
+from belt import inputs, stele_findings
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -101,9 +101,7 @@ def vex(env: Mapping[str, str]) -> int:
         "derive",
         "vex",
         "--policy",
-        f"{ROOT}/slsa/assert-policy.json",
-        "--verify-policy",
-        f"{ROOT}/slsa/verify-policy.json",
+        f"{ROOT}/{stele_findings.POLICY}",
         "--inventories",
         "dist",
         "--release-view",

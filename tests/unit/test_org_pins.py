@@ -7,7 +7,7 @@ out, and makes each clone a real git tree of the files the row plants,
 so the references are read from tracked files as on the runner. Every
 call is recorded with the environment it carried. The canon is
 `acme/.github` (a dot, so an unescaped pattern would over-match), the
-roster a tracked `slsa/assert-policy.json` in the row's own tree, which
+roster a tracked `slsa/policy.json` in the row's own tree, which
 tracks `security/identity.toml` as the canon does (#738). A refusal is
 ended as the launcher ends it (`launcher.ended`), several at once a
 group written in order (#2706).
@@ -182,7 +182,7 @@ class Org:
         members: list[object] = [{"repo": n} for n in names]
         population: dict[str, object] = {"repositories": members}
         body: dict[str, object] = {"population": population}
-        policy = self.tree / "slsa" / "assert-policy.json"
+        policy = self.tree / "slsa" / "policy.json"
         policy.parent.mkdir(exist_ok=True)
         policy.write_text(json.dumps(body))
         self.track(self.tree)
@@ -441,7 +441,7 @@ def test_an_unreadable_roster_is_refused(org: Org) -> None:
         2,
         "",
         red(
-            "slsa/assert-policy.json names no repositories — an empty roster",
+            "slsa/policy.json names no repositories — an empty roster",
             "reconciles against nothing.",
         ),
     )

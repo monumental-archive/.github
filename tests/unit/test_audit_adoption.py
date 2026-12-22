@@ -34,6 +34,7 @@ from belt import (
     findings,
     identity,
     launcher,
+    stele_findings,
     tracked,
 )
 from tests.support import shared as support
@@ -97,7 +98,7 @@ def document(
 
     """
     return {
-        "schema": 9,
+        "schema": stele_findings.SCHEMA,
         "members": list(members),
         "reconciliation": {
             "undeclared": undeclared or [],
@@ -149,7 +150,7 @@ class Planted:
         (self.tree / "security").mkdir(parents=True)
         (self.tree / "slsa").mkdir()
         (self.tree / "security" / "identity.toml").write_text(IDENTITY)
-        (self.tree / "slsa" / "assert-policy.json").write_text("{}\n")
+        (self.tree / "slsa" / "policy.json").write_text("{}\n")
         self.make_env = tools.env
         self.env = self.make_env(
             tmp_path,
@@ -158,7 +159,7 @@ class Planted:
             STUBS=str(tmp_path / "stubs"),
         )
         self.git("init", "-q")
-        self.git("add", "security/identity.toml", "slsa/assert-policy.json")
+        self.git("add", "security/identity.toml", "slsa/policy.json")
         self.stubs = tmp_path / "stubs"
         self.bin = tmp_path / "bin"
         for where in (self.stubs, self.bin):
@@ -248,7 +249,7 @@ def test_a_clean_org_passes_and_counts(org: Planted) -> None:
     done = org.run_audit()
     assert (done.returncode, done.stdout, done.stderr) == (0, CLEAN, "")
     argv = (org.stubs / "stele.argv").read_text()
-    assert argv == f"derive population --policy slsa/assert-policy.json --org {OWNER}\n"
+    assert argv == f"derive population --policy slsa/policy.json --org {OWNER}\n"
 
 
 def test_gh_is_asked_for_each_members_workflows(org: Planted) -> None:
@@ -290,9 +291,9 @@ def test_an_unread_member_does_not_end_the_judging() -> None:
 
 def test_an_untracked_roster_is_red(org: Planted) -> None:
     """The roster IS the population: missing, it reds (#693, #738)."""
-    org.git("rm", "-q", "--cached", "slsa/assert-policy.json")
+    org.git("rm", "-q", "--cached", "slsa/policy.json")
     org.red(
-        f"{TASK}: slsa/assert-policy.json missing — the roster IS the population,",
+        f"{TASK}: slsa/policy.json missing — the roster IS the population,",
         "  so without it there is nothing to walk (#693); a canon-only audit",
         "  reds on a missing input, never skips (#738)",
     )
@@ -486,8 +487,7 @@ def test_a_disagreeing_roster_names_both_directions(org: Planted) -> None:
         "  stray",
         "  The roster is the org's statement of its own shape, so a",
         "  repository missing from it is walked by nothing and covered by",
-        "  no claim. Declare it in slsa/assert-policy.json — with its tracks, or"
-        " with an",
+        "  no claim. Declare it in slsa/policy.json — with its tracks, or with an",
         "  empty track list and a reason if it is an exclusion — or",
         "  transfer it out (#266, #693).",
         f"{TASK}: declared in the roster and NOT in the org listing:",

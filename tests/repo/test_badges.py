@@ -7,7 +7,7 @@ branch, the splice, the drift and the stray shield. The rows that read
 none of the canon's files are tests/unit/test_badges.py's.
 
 The planted stubs are the canon's real templates and the policy its
-real `slsa/assert-policy.json`, except where a row plants one without
+real `slsa/policy.json`, except where a row plants one without
 the `continuous` block, so neither the predicate nor the templates can
 drift from these rows. A red row asserts the message, not only the
 status: a planted row scored on exit alone can pass for the wrong
@@ -84,12 +84,12 @@ def policy() -> dict[str, object]:
     """Read the canon's real policy.
 
     Returns:
-        `slsa/assert-policy.json`, parsed.
+        `slsa/policy.json`, parsed.
 
     """
     return decoded.as_object(
-        decoded.load_json((CANON / "slsa" / "assert-policy.json").read_bytes()),
-        "assert-policy.json",
+        decoded.load_json((CANON / "slsa" / "policy.json").read_bytes()),
+        "policy.json",
     )
 
 
@@ -921,7 +921,7 @@ def fake_canon(tmp_path: Path, policy: object, *, identity_toml: bool) -> Path:
     """
     canon = tmp_path / "canon"
     (canon / "slsa").mkdir(parents=True)
-    (canon / "slsa" / "assert-policy.json").write_text(
+    (canon / "slsa" / "policy.json").write_text(
         policy if isinstance(policy, str) else json.dumps(policy)
     )
     if identity_toml:
@@ -976,7 +976,7 @@ def test_a_policy_without_the_predicate_refuses(
     monkeypatch.setattr(badges, "ROOT", canon)
     refused(
         render({}),
-        f"{FIX}: {canon}/slsa/assert-policy.json declares no evidence.continuous"
+        f"{FIX}: {canon}/slsa/policy.json declares no evidence.continuous"
         " stubPath and stubUses",
     )
 
@@ -989,9 +989,9 @@ def test_a_policy_that_does_not_parse_refuses(
     monkeypatch.setattr(badges, "ROOT", canon)
     done = render({})
     assert (done.status, done.err) == (0, "")
-    assert done.out.startswith(
-        f"{FIX}: {canon}/slsa/assert-policy.json does not parse: "
-    ), done.out
+    assert done.out.startswith(f"{FIX}: {canon}/slsa/policy.json does not parse: "), (
+        done.out
+    )
 
 
 def test_an_image_with_no_identity_refuses(

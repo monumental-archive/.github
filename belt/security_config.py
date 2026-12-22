@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from belt import decoded, findings, identity, tracked, typed_std
+from belt import decoded, findings, identity, stele_findings, tracked, typed_std
 from belt.skipped import skipped
 
 TAG = "audit:security-config"
@@ -495,10 +495,9 @@ def report(verdict: Verdict) -> int:
 
 
 # The inputs, read from the canon's tree, where the task runs.
-RECORD = Path("security/org-default.json")
-PRIVATE_RECORD = Path("security/org-private.json")
-ROSTER = Path("slsa/assert-policy.json")
-INPUTS = (RECORD, PRIVATE_RECORD, ROSTER)
+RECORD = "security/org-default.json"
+PRIVATE_RECORD = "security/org-private.json"
+INPUTS = (RECORD, PRIVATE_RECORD, stele_findings.POLICY)
 
 
 def main(argv: list[str], fetch: Fetch | None = None) -> int:
@@ -535,10 +534,10 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
         owner = identity.field("owner")
     except identity.IdentityError as err:
         refused.append(findings.RefusedError(str(err)))
-    loaded: dict[Path, object] = {}
+    loaded: dict[str, object] = {}
     for path in INPUTS:
         try:
-            loaded[path] = decoded.load_json(path.read_bytes())
+            loaded[path] = decoded.load_json(Path(path).read_bytes())
         except (OSError, decoded.UndecodableError) as err:
             refused.append(findings.RefusedError(f"cannot read an input: {err}"))
     if fetch is None or owner is None or refused:
@@ -547,7 +546,7 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
         records = read_records(
             public=loaded[RECORD],
             private=loaded[PRIVATE_RECORD],
-            roster=loaded[ROSTER],
+            roster=loaded[stele_findings.POLICY],
         )
         verdict = Audit(owner, records, fetch).run()
     except (OSError, decoded.UndecodableError) as err:

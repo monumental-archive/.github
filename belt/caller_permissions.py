@@ -48,7 +48,7 @@ def assertion() -> list[str]:
         "permissions",
         "--",
         "--policy",
-        str(ROOT / "slsa" / "assert-policy.json"),
+        str(ROOT / stele_findings.POLICY),
         "--tree",
         str(ROOT),
         "--callers",

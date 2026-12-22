@@ -13,7 +13,7 @@ with its name and the action it owes. No message here tells the reader
 to edit a number; there is no number.
 
 The roster is `.population.repositories[].repo` in
-slsa/assert-policy.json, the canon's file. An import edits it and
+slsa/policy.json, the canon's file. An import edits it and
 nothing else. Each caller calls `reconcile` in process; the finding
 names the caller's task.
 """
@@ -23,12 +23,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, tracked
+from belt.stele_findings import POLICY
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
-ROSTER = "slsa/assert-policy.json"
 # Equal sets; a difference, each named; a roster that cannot be read,
 # which is a refusal and never a fallback to trusting the listing.
 EQUAL = 0
@@ -36,7 +36,7 @@ DIFFERENT = 1
 REFUSED = 2
 
 
-def members(root: Path, roster: str = ROSTER) -> set[str]:
+def members(root: Path) -> set[str]:
     """Read the names the roster lists.
 
     Returns:
@@ -47,15 +47,15 @@ def members(root: Path, roster: str = ROSTER) -> set[str]:
             names none, ending REFUSED.
 
     """
-    if not tracked.has(roster, root):
+    if not tracked.has(POLICY, root):
         raise findings.RefusedError(
-            f"no roster at {roster} — the population is named there, and",
+            f"no roster at {POLICY} — the population is named there, and",
             ["without it an unseen repository cannot be told from a clean one."],
             status=REFUSED,
         )
     try:
         policy = decoded.as_object(
-            decoded.load_json((root / roster).read_bytes()), "the policy"
+            decoded.load_json((root / POLICY).read_bytes()), "the policy"
         )
         population = decoded.as_object(policy.get("population"), "population")
         listed = decoded.as_array(population.get("repositories"), "repositories")
@@ -65,19 +65,19 @@ def members(root: Path, roster: str = ROSTER) -> set[str]:
         }
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
-            f"{roster} has no readable .population.repositories[].repo: {err}",
+            f"{POLICY} has no readable .population.repositories[].repo: {err}",
             status=REFUSED,
         ) from err
     if not names:
         raise findings.RefusedError(
-            f"{roster} names no repositories — an empty roster",
+            f"{POLICY} names no repositories — an empty roster",
             ["reconciles against nothing."],
             status=REFUSED,
         )
     return names
 
 
-def reconcile(listing: Iterable[str], root: Path, roster: str = ROSTER) -> int:
+def reconcile(listing: Iterable[str], root: Path) -> int:
     """Compare the token's listing with the roster in `root`, by name.
 
     A blank name in the listing is no name; a roster that cannot be
@@ -88,7 +88,7 @@ def reconcile(listing: Iterable[str], root: Path, roster: str = ROSTER) -> int:
         named.
 
     """
-    named = members(root, roster)
+    named = members(root)
     seen = {name for name in listing if name.strip()}
     for repo in sorted(seen - named):
         findings.finding(

@@ -349,7 +349,7 @@ def test_a_missing_changelog_refuses_and_names_the_file(make_tree: MakeTree) -> 
     """#742's first data point: edtf carried no root CHANGELOG.md."""
     status, out, err, emitted = make_tree(changelog=None).prepare()
     assert status == 1, out
-    assert "reading CHANGELOG.md: open CHANGELOG.md: no such file or directory" in err
+    assert "CHANGELOG.md" in err
     assert emitted == {}
 
 

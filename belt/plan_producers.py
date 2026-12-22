@@ -1,6 +1,6 @@
 """Join the policy's planned SBOM obligations to the legs that produce them.
 
-Org canon — the mechanism half of #833. `slsa/assert-policy.json` declares,
+Org canon — the mechanism half of #833. `slsa/policy.json` declares,
 per evidence class, the inventory documents a release owes:
 `assetPrefixes` entries carrying `"planned": true`. The build legs are what
 produce them, each emitting an inventory plan naming its class and the
@@ -44,7 +44,7 @@ without one. A marker is only ever a name for something both files already
 say.
 
 Deterministic: two sets of tracked files, no network, no runner. The
-command reads them itself: the tracked assert policy, and the tracked
+command reads them itself: the tracked policy, and the tracked
 build-*.yml legs and publish.yml. With no policy tracked it skips
 (#2706). An input that does not read, and a join that disagrees, are
 each a `findings.RefusedError`, for the launcher to write.
@@ -55,11 +55,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, stele_findings, tracked, typed_std
 from belt.skipped import skipped
 
 NAME = "plan-producers"
-POLICY = "slsa/assert-policy.json"
 # The legs that produce plans, and the orchestrator that guards them.
 WORKFLOWS = (".github/workflows/build-*.yml", ".github/workflows/publish.yml")
 
@@ -94,7 +93,7 @@ MARKER_WORDS = 2
 
 @dataclass(frozen=True)
 class Policy:
-    """The assert policy, as this check reads it."""
+    """The policy, as this check reads it."""
 
     classes: frozenset[str]  # every evidence class it declares
     planned: frozenset[tuple[str, str]]  # (class, prefix) planned obligations
@@ -119,10 +118,10 @@ def _entry(value: object, where: str) -> tuple[str, bool]:
 
 
 def read_policy(value: object) -> Policy:
-    """Decode the assert policy into the classes and obligations it declares.
+    """Decode the policy into the classes and obligations it declares.
 
     Args:
-        value: the decoded `slsa/assert-policy.json`.
+        value: the decoded `slsa/policy.json`.
 
     Returns:
         The policy. Only `planned` entries are obligations: an
@@ -149,10 +148,10 @@ def read_policy(value: object) -> Policy:
 
 
 def obligations(policy: Policy) -> set[tuple[str, str]]:
-    """Read the planned obligations out of the assert policy.
+    """Read the planned obligations out of the policy.
 
     Args:
-        policy: the decoded assert policy.
+        policy: the decoded policy.
 
     Returns:
         Every (class, prefix) pair the policy declares as planned.
@@ -193,7 +192,7 @@ def emitted(text: str, policy: Policy | None = None) -> set[str]:
 
     Args:
         text: the file's contents.
-        policy: the decoded assert policy, which names the prefix a
+        policy: the decoded policy, which names the prefix a
             stele-written plan is emitted under; without it a stele call
             emits nothing this reader can name.
 
@@ -271,7 +270,7 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
     """Read the markers and hold each to the policy it names.
 
     Args:
-        policy: the decoded assert policy.
+        policy: the decoded policy.
         files: workflow path to contents.
 
     Returns:
@@ -297,7 +296,7 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
             if klass not in classes:
                 found.append(
                     f"{path}: marker names class {klass!r}, which "
-                    f"slsa/assert-policy.json does not declare",
+                    f"{stele_findings.POLICY} does not declare",
                 )
             elif (klass, prefix) not in declared:
                 found.append(
@@ -322,7 +321,7 @@ def production(
     """Read the prefixes the legs actually emit under.
 
     Args:
-        policy: the decoded assert policy, for stele-written plans.
+        policy: the decoded policy, for stele-written plans.
         files: workflow path to contents.
 
     Returns:
@@ -354,7 +353,7 @@ def judge(policy: Policy, files: dict[str, str]) -> list[str]:
     """Join the policy's planned obligations to the workflows' producers.
 
     Args:
-        policy: the decoded assert policy.
+        policy: the decoded policy.
         files: workflow path to contents.
 
     Returns:
@@ -455,9 +454,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(prog="belt plan-producers", description=__doc__).parse_args(
         argv
     )
-    if not tracked.has(POLICY):
-        return skipped("no committed assert policy")
-    policy, files = read(POLICY, tracked.tracked(*WORKFLOWS))
+    if not tracked.has(stele_findings.POLICY):
+        return skipped("no committed policy")
+    policy, files = read(stele_findings.POLICY, tracked.tracked(*WORKFLOWS))
 
     declared = obligations(policy)
     if not declared:

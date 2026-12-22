@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, launcher, stele_findings
+from belt.stele_findings import SCHEMA
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -43,7 +44,7 @@ DETAIL = (
     " carrying one gates on a set it cannot see"
 )
 QUOTED: dict[str, object] = {
-    "schema": 9,
+    "schema": SCHEMA,
     "target": "assert inventory",
     "subject": "a.spdx.json",
     "verdict": "FAIL",
@@ -94,7 +95,7 @@ QUOTED_RECORD: dict[str, object] = {
 }
 
 
-def report(verdict: str, *entries: dict[str, object], schema: int = 9) -> str:
+def report(verdict: str, *entries: dict[str, object], schema: int = SCHEMA) -> str:
     """Write a report document as stele prints it.
 
     Returns:
@@ -264,16 +265,18 @@ def test_another_schema_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Schema 10: refused, both numbers named, exit 1, only that recorded."""
-    adapter.answer(monkeypatch, report("PASS", schema=10), 0)
+    adapter.answer(monkeypatch, report("PASS", schema=SCHEMA + 1), 0)
     status = launcher.ended(
         lambda: stele_findings.main(["assert", "inventory", "a.spdx.json"])
     )
     out, err = capfd.readouterr()
     assert status == 1, err
-    assert "the report is schema 10; this adapter reads schema 9" in err
+    assert (
+        f"the report is schema {SCHEMA + 1}; this adapter reads schema {SCHEMA}" in err
+    )
     subject, message = adapter.refusal()
     assert subject == ""
-    assert "the report is schema 10" in message
+    assert f"the report is schema {SCHEMA + 1}" in message
     assert out == ""
 
 
@@ -318,7 +321,7 @@ def test_a_report_with_no_findings_key_is_its_verdict(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A PASS document without `findings`: no record, the verdict, exit 0."""
-    document = {"schema": 9, "subject": "the population", "verdict": "PASS"}
+    document = {"schema": SCHEMA, "subject": "the population", "verdict": "PASS"}
     adapter.answer(monkeypatch, json.dumps(document), 0)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
@@ -328,7 +331,7 @@ def test_a_report_with_no_findings_key_is_its_verdict(
 
 
 ENTRY: dict[str, object] = {"subject": "a", "assertion": "b"}
-FAILED: dict[str, object] = {"schema": 9, "subject": "s", "verdict": "FAIL"}
+FAILED: dict[str, object] = {"schema": SCHEMA, "subject": "s", "verdict": "FAIL"}
 
 
 @pytest.mark.parametrize(
@@ -337,15 +340,15 @@ FAILED: dict[str, object] = {"schema": 9, "subject": "s", "verdict": "FAIL"}
         pytest.param([], "the report is not an object", id="a list"),
         pytest.param({"schema": "9"}, "schema is not an integer", id="schema"),
         pytest.param(
-            {"schema": 9, "findings": {}}, "findings is not a list", id="findings"
+            {"schema": SCHEMA, "findings": {}}, "findings is not a list", id="findings"
         ),
         pytest.param(
-            {"schema": 9, "subject": 1, "verdict": "PASS"},
+            {"schema": SCHEMA, "subject": 1, "verdict": "PASS"},
             "subject is not a string",
             id="subject",
         ),
         pytest.param(
-            {"schema": 9, "subject": "s", "verdict": 1},
+            {"schema": SCHEMA, "subject": "s", "verdict": 1},
             "verdict is not a string",
             id="verdict",
         ),
@@ -389,14 +392,14 @@ def test_a_field_that_does_not_decode_is_refused_by_name(
 def test_another_schema_is_a_refusal_naming_both(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Schema 10 is the belt's one refusal, both numbers in its words."""
+    """Another schema is the belt's one refusal, both numbers in its words."""
     monkeypatch.setenv("MISE_TASK_NAME", TASK)
     with pytest.raises(stele_findings.NotAReportError) as refused:
-        stele_findings.read_report(report("PASS", schema=10).encode())
+        stele_findings.read_report(report("PASS", schema=SCHEMA + 1).encode())
     got = refused.value
     assert isinstance(got, findings.RefusedError)
     assert (str(got), got.subject, got.status, got.task) == (
-        "the report is schema 10; this adapter reads schema 9",
+        f"the report is schema {SCHEMA + 1}; this adapter reads schema {SCHEMA}",
         "",
         1,
         TASK,

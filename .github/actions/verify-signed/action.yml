@@ -63,7 +63,7 @@ runs:
         cache: false
         install: false
     # The derivation is `stele derive signer-digest` (stele#392): the
-    # verify policy names the signer workflow, and the `uses:` lines of
+    # policy names the signer workflow, and the `uses:` lines of
     # the calling workflow's text are read as the platform runs them —
     # one pin derived, none or two refused by name, a ref that is not a
     # full commit refused. The action tree IS a canon tree (`uses:`
@@ -86,7 +86,7 @@ runs:
           | base64 -d > "${caller}"
         digest=$(MISE_GLOBAL_CONFIG_FILE="${canon}/mise/config.toml" MISE_TRUSTED_CONFIG_PATHS="${canon}" \
           MISE_LOCKED=1 mise exec github:monumental-archive/stele -- stele derive signer-digest \
-          --policy "${canon}/slsa/verify-policy.json" --workflow "${caller}" --repo "${GITHUB_REPOSITORY}")
+          --policy "${canon}/slsa/policy.json" --workflow "${caller}" --repo "${GITHUB_REPOSITORY}")
         echo "signer digest, derived from ${path}: ${digest}"
         echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
     - name: Verify each artifact under both identity flags

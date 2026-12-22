@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import canon_assert, launcher
+from belt.stele_findings import POLICY
 from tests.support import shared as support
 from tests.support.canon_assert import (
-    ASSERT,
     EVIDENCE,
     FAIL,
     NEVER_SKIPS,
@@ -28,7 +28,6 @@ from tests.support.canon_assert import (
     SEVERAL,
     SKIPPED,
     TASK,
-    VERIFY,
     Planted,
 )
 
@@ -37,6 +36,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 STELE_FAILED = 3  # the stub stele's status, which the task passes on
+# A second input a call may name, beside the policy.
+DEBT = "security/attestation-debt.txt"
 
 
 @pytest.fixture
@@ -101,7 +102,7 @@ def test_an_untracked_identity_is_not_the_canon(
     """An identity on disk that git does not track: still a skip."""
     planted.plant(canon_assert.IDENTITY, track=False)
     planted.enter(monkeypatch)
-    status = canon_assert.main(["--needs", ASSERT, "evidence"])
+    status = canon_assert.main(["--needs", POLICY, "evidence"])
     out, err = capfd.readouterr()
     assert status == 0, err
     assert (out.splitlines(), err) == (SKIPPED, "")
@@ -124,29 +125,29 @@ def test_the_skip_is_flushed_as_it_is_said(
     "row",
     [
         pytest.param(
-            ([ASSERT], [], f"{ONE} {ASSERT}"),
+            ([POLICY], [], f"{ONE} {POLICY}"),
             id="the one input",
         ),
         pytest.param(
             (
-                [ASSERT, VERIFY],
-                [ASSERT],
-                f"{SEVERAL} {VERIFY}",
+                [POLICY, DEBT],
+                [POLICY],
+                f"{SEVERAL} {DEBT}",
             ),
             id="one of two",
         ),
         pytest.param(
             (
-                [ASSERT, VERIFY],
+                [POLICY, DEBT],
                 [],
-                f"{SEVERAL} {ASSERT} {VERIFY}",
+                f"{SEVERAL} {POLICY} {DEBT}",
             ),
             id="both of two",
         ),
         pytest.param(
             (
-                [ASSERT, "security/vex"],
-                [ASSERT],
+                [POLICY, "security/vex"],
+                [POLICY],
                 f"{SEVERAL} security/vex",
             ),
             id="a directory tracking nothing",
@@ -221,12 +222,12 @@ def test_a_missing_input_and_no_owner_are_both_said(
     planted.plant(canon_assert.IDENTITY)
     planted.enter(monkeypatch)
     monkeypatch.delenv(canon_assert.OWNER)
-    status = canon_assert.main(["--needs", ASSERT, "evidence"])
+    status = canon_assert.main(["--needs", POLICY, "evidence"])
     out, err = capfd.readouterr()
     assert status == canon_assert.EXIT_RED
     assert out == ""
     expected = [
-        f"{TASK}: {ONE} {ASSERT}",
+        f"{TASK}: {ONE} {POLICY}",
         NEVER_SKIPS,
         (
             f"{TASK}: GITHUB_REPOSITORY_OWNER: this audit walks an org the"
@@ -241,14 +242,14 @@ def test_stele_red_is_the_status(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A FAIL from stele: its findings, its verdict, and its status."""
-    planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
+    planted.plant(canon_assert.IDENTITY, POLICY, DEBT)
     planted.answer(FAIL, STELE_FAILED)
     planted.enter(monkeypatch)
     status = canon_assert.main([
         "--needs",
-        ASSERT,
+        POLICY,
         "--needs",
-        VERIFY,
+        DEBT,
         "evidence",
         "--",
         *EVIDENCE[5:],
@@ -298,7 +299,7 @@ def test_no_target_is_a_usage_error(
     """No target: argparse's exit 2 and its error, nothing run."""
     planted.enter(monkeypatch)
     with pytest.raises(SystemExit) as ended:
-        canon_assert.main(["--needs", ASSERT])
+        canon_assert.main(["--needs", POLICY])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt canon-assert "), err

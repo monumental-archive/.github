@@ -14,7 +14,7 @@
 # checkpoint, verifies the tree head and its consistency with the last
 # one, reconciles every match against the forge, rewrites the checkpoint
 # after each done chunk, and seals a report. The log, the signer and its
-# callers are policy (slsa/assert-policy.json, `signerCertificates`).
+# callers are policy (slsa/policy.json, `signerCertificates`).
 # This workflow keeps the checkpoint between legs and runs, and says who
 # is told. It used to build a patched sigstore/rekor-monitor and judge in
 # Python; that reader held the whole range in memory and kept nothing
@@ -230,7 +230,7 @@ jobs:
           START_AT: ${{ matrix.leg == 1 && inputs.start-at || '' }}
         run: |
           set -euo pipefail
-          args=(--policy slsa/assert-policy.json --checkpoint checkpoint.json
+          args=(--policy slsa/policy.json --checkpoint checkpoint.json
             --org "${GITHUB_REPOSITORY_OWNER}" --budget 40m --json)
           if [[ -n ${START_AT} ]]; then
             args+=(--start-at "${START_AT}")

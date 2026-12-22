@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, identity, launcher
+from belt import decoded, identity, launcher, stele_findings
 from belt import security_config as sc
 from tests.repo import support as repo_support
 from tests.support import shared as support
@@ -144,7 +144,7 @@ def records() -> sc.Records:
     return sc.read_records(
         public=load(TREE / "security" / "org-default.json"),
         private=load(TREE / "security" / "org-private.json"),
-        roster=load(TREE / "slsa" / "assert-policy.json"),
+        roster=load(TREE / "slsa" / "policy.json"),
     )
 
 
@@ -570,7 +570,7 @@ def canon(
         The tree, the working directory, holding the three inputs.
 
     """
-    for name in (sc.RECORD, sc.PRIVATE_RECORD, sc.ROSTER):
+    for name in (sc.RECORD, sc.PRIVATE_RECORD, stele_findings.POLICY):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes((TREE / name).read_bytes())
     (tmp_path / sc.IDENTITY).write_text("")
@@ -596,7 +596,7 @@ def test_main_reports_a_refusal_as_an_unreadable_input(
     canon: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The refusal exits as the audit's other input errors exit."""
-    (canon / sc.ROSTER).write_text('{"population": {"repositories": [{}]}}')
+    (canon / stele_findings.POLICY).write_text('{"population": {"repositories": [{}]}}')
     assert launcher.ended(lambda: sc.main([], Live())) == 1
     assert capfd.readouterr().err == (
         f"{TASK}: cannot read an input: "

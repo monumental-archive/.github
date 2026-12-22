@@ -183,8 +183,8 @@ osv-scanner run, the exact `(advisory, package@version)` VEX join that
 is also the version-drift guard, the loud zero-package failure (exit
 128), and the canary that proves the scanner can see — is `stele
 assert blast-radius`, specified and table-tested in stele
-(`docs/assert-policy-schema.md` there; stele#39 for the port record).
-The org's conventions are data in `slsa/assert-policy.json`: the
+(`docs/policy-schema.md` there; stele#39 for the port record).
+The org's conventions are data in `slsa/policy.json`: the
 ecosystem classes, the canary pin (RUSTSEC-2021-0127 in
 `release-lab@v0.17.0`), and where decisions live (`security/vex/`).
 
@@ -205,7 +205,7 @@ as before and the report names the repository under
 can widen one; and it is a statement about which findings need a
 judgment, never a claim that an old release is unaffected — no VEX is
 derived from it. The rule and its table live in stele
-(`docs/assert-policy-schema.md`, "Superseded releases").
+(`docs/policy-schema.md`, "Superseded releases").
 
 What stays org policy here: on the supported release, red always means
 *new and undecided* —
@@ -388,7 +388,7 @@ identity,
 and not by the org signer: the signer isolates provenance, and the
 commit point runs no caller code. The roster therefore names both
 workflows in a continuous surface's `identity` pattern
-(`slsa/assert-policy.json`), because that pattern only says whose
+(`slsa/policy.json`), because that pattern only says whose
 bundles the level walk reads; who may sign provenance is a separate
 field and is not widened by it. Each document is in its standard form
 under its standard type, so a stranger reads the decisions with

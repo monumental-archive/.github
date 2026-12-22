@@ -1033,7 +1033,7 @@ def reconcile(names: list[str]) -> int:
     Refuses to claim from a blind read (#290 finding 7): a token that
     sees an empty or partial population runs the checks zero or few
     times and exits 0 with no output, a clean check indistinguishable
-    from no check. The roster is slsa/assert-policy.json's, so a
+    from no check. The roster is slsa/policy.json's, so a
     narrowed AUDIT_TOKEN selection is red with the unseen names, and an
     import edits the roster and nothing here. Asked of the repository
     the task runs in, by the path git tracks it under (#2013), as

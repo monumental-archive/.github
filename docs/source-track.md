@@ -163,7 +163,7 @@ existed since 2026-08-12 (#207), and all eight properties emit live in
 every chain link.
 
 **The executable table now lives in the policy** — the `source.claims`
-section of `slsa/verify-policy.json` declares each property's scope and
+section of `slsa/policy.json` declares each property's scope and
 matcher, `stele derive claims` derives the claims from it against the
 live rules API, and the loader cross-checks it against
 `requiredProperties` so a property a branch requires but the table
@@ -247,7 +247,7 @@ starts at that revision.
 
 The machinery landed with #207: the canon's `source-attest` action
 (since the stele#24 cutover, a thin orchestration around `stele emit
-chain`; the org policy is `slsa/verify-policy.json`, `since` times
+chain`; the org policy is `slsa/policy.json`, `since` times
 from the ledger above), the activated
 `workflow-templates/source-attest.yml`, and the `audit:source-vsa`
 Monday walk. Activation is per repo, lab first:

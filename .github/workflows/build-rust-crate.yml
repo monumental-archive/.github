@@ -181,7 +181,7 @@ jobs:
         # bytes, not inventories.
         #
         # One call (stele#396, #1371). The class's `inventory`
-        # declaration in slsa/assert-policy.json (kind `crates`, suffix
+        # declaration in slsa/policy.json (kind `crates`, suffix
         # `-crate`) names each document `<prefix><crate>-crate`, under
         # the class's ONE planned prefix — so the producer and `stele
         # assert plans` read one name, and a source crate's document
@@ -195,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p plan
-          stele derive inventory-plan --class rust-crate --policy .org-canon/slsa/assert-policy.json \
+          stele derive inventory-plan --class rust-crate --policy .org-canon/slsa/policy.json \
             --dir target/package --version "${UNTRUSTED_VERSION}" --out plan/plan.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.repro }}

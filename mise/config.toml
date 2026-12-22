@@ -164,7 +164,7 @@ ORG_BELT_DIR = "{{ env.ORG_BELT_DIR | default(value=get_env(name='MISE_GLOBAL_CO
 ORG_BELT_REFUSED = '''{{ exec(command=`c='` ~ cwd | replace(from=`'`, to=`'"'"'`) ~ `'; n="${ORG_BELT_PIN:-}"; if [ -z "${MISE_GLOBAL_CONFIG_FILE:-}" ] && [ -n "$n" ] && cd "$c" 2>/dev/null; then t=$(unset $(git rev-parse --local-env-vars 2>/dev/null || true); git rev-parse --show-toplevel 2>/dev/null || true); if [ -n "$t" ] && { [ ! -f "$t/mise/config.toml" ] || [ ! -f "$t/mise/clippy.toml" ]; }; then p=$(unset $(git rev-parse --local-env-vars 2>/dev/null || true); git -C "$t" grep -h -I -e '' -- '.github/workflows/*.y*ml' 2>/dev/null | grep -oE 'uses:[[:space:]]*[^[:space:]/]+/[^[:space:]/]+/[.]github/workflows/ci[.]ya?ml@[0-9a-f]+' | sed -n 1p || true); p="${p##*@}"; if [ -n "$p" ] && [ "$n" != "$p" ]; then echo "the belt answering is $n; this tree pins $p. Run: mise x lefthook -- lefthook run post-checkout"; fi; fi; fi`) }}'''
 # WHERE THE CANON TREE IS, derived from the belt and never resolved a
 # second time. The belt is one directory inside the canon; the tasks
-# that need the canon proper need what sits BESIDE it — slsa/ policies,
+# that need the canon proper need what sits BESIDE it — the slsa/ policy,
 # release/, security/. Every carrier states a belt inside a full canon
 # tree by construction: CI's `$/.github/actions/canon` refuses any tree
 # with no mise/config.toml before linking it, the canon's checkout is
@@ -2822,9 +2822,9 @@ dir = "{{cwd}}"
 # affected package? The walk, the verify-before-trust of every SBOM
 # asset, the osv scan, the exact (advisory, package, version) VEX join,
 # the canary that proves the scanner can see, and the loud zero-package
-# failure mode all live in stele (docs/assert-policy-schema.md there);
+# failure mode all live in stele (docs/policy-schema.md there);
 # the org's conventions — ecosystem classes, the canary pin, where
-# decisions live — are data in slsa/assert-policy.json. Red means NEW
+# decisions live — are data in slsa/policy.json. Red means NEW
 # AND UNDECIDED; a decision matching no finding surfaces as stale, a
 # retirement candidate.
 #
@@ -2841,8 +2841,8 @@ dir = "{{cwd}}"
 # publish.yml-at-the-tag adapter for history), store-resident VSAs
 # (#209), the continuous-digest and base-approval halves, the
 # legacy/debt/burned taxonomy — is stele's evidence walk, specified in
-# its docs/assert-policy-schema.md; the org's conventions are data in
-# slsa/assert-policy.json and security/attestation-debt.txt. A zero
+# its docs/policy-schema.md; the org's conventions are data in
+# slsa/policy.json and security/attestation-debt.txt. A zero
 # population or a missed canary is CANNOT_JUDGE, never PASS: the
 # 200-with-empty-body degraded read the 2026-08-17 outage served is
 # answered by refusing to judge (stele#69). The store halves verify
@@ -2859,7 +2859,7 @@ dir = "{{cwd}}"
 # for evidence gaps. The whole walk is `stele assert chains` (stele#94):
 # the population is the org listing, never the enrolled set (#266); a
 # repository with no founded chain is a finding unless a declared
-# exception in slsa/assert-policy.json (chains.exceptions) names it
+# exception in slsa/policy.json (chains.exceptions) names it
 # with a written reason — and an exception excuses absence alone,
 # structurally never a founded chain's defect. Each founded chain is
 # walked cloneless over the forge's API and verified end to end per
@@ -3926,13 +3926,13 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tracks"
 description = "Every release tag org-wide: mint tagger, signature from the epoch on, source link on the target (network, canon only)"
 dir = "{{cwd}}"
 # S4 of #349, mechanism now stele's tag audit (its
-# docs/assert-policy-schema.md, tags section): for every release tag
+# docs/policy-schema.md, tags section): for every release tag
 # in every org repo, the tagger is the policy-declared minting role,
 # the tag from the repo's signing epoch onward carries a gitsign
 # signature verified NATIVELY against the trusted root (CMS over the
 # tag payload — no gitsign binary here; the mint still uses its own),
 # and the tag's target carries a source chain link. The epochs are
-# policy data (slsa/assert-policy.json tags.epochs, absorbing the
+# policy data (slsa/policy.json tags.epochs, absorbing the
 # retired security/tag-signing-epoch.txt); the legacy bound is derived
 # from the chain itself. GitHub's own verification field is still
 # never consulted: it cannot judge x509-in-the-PGP-slot and would
@@ -4043,7 +4043,7 @@ dir = "{{cwd}}"
 # hand (finding 8). Absence plus silence is the only red state —
 # "deliberate" survives as a written exception, never as a gap.
 #
-# The POPULATION is slsa/assert-policy.json's roster, not the forge
+# The POPULATION is slsa/policy.json's roster, not the forge
 # listing (#693). It used to be the listing, and a roster-declared
 # EXCLUSION was therefore invisible: the only way to stop the walk
 # demanding evidence of a repository that owes none was a written
@@ -4681,7 +4681,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/audit-scheduled"
 
 [tasks."lint:policy-load"]
-description = "Every committed policy document loads against the pinned engine (#617)"
+description = "The committed policy document loads against the pinned engine (#617)"
 dir = "{{cwd}}"
 # The guard the epoch move needed and did not have (#617). A committed
 # policy declares a `schema`; the pinned stele implements one epoch;
@@ -4717,7 +4717,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/policy-load"
 [tasks."lint:plan-producers"]
 description = "Every planned SBOM obligation has a build leg that produces it (#833)"
 dir = "{{cwd}}"
-# The join nothing made (#833). `slsa/assert-policy.json` declares, per
+# The join nothing made (#833). `slsa/policy.json` declares, per
 # evidence class, the inventory documents a release owes — `assetPrefixes`
 # entries carrying `planned: true` — and the build legs are what produce
 # them. Two committed files, and until this task nothing compared them.

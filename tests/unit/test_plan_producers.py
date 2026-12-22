@@ -8,7 +8,7 @@ emitted for forty releases.
 
 The rows on the delivered tree itself (the canon's own policy and its own
 workflows must join clean as they stand, so a class added to
-`slsa/assert-policy.json` without a producer reds a row too, not only the
+`slsa/policy.json` without a producer reds a row too, not only the
 gate) are tests/repo/test_plan_producers.py's. The command's rows plant a
 tracked tree, stand in it, and call `main` ended as the launcher ends it.
 
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher
+from belt import decoded, findings, launcher, stele_findings
 from belt import plan_producers as pp
 
 if TYPE_CHECKING:
@@ -44,7 +44,7 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-POLICY = "slsa/assert-policy.json"
+POLICY = stele_findings.POLICY
 
 # The smallest policy carrying the shape under test: one class owing one
 # planned document, one owing an unplanned asset, one owing nothing.
@@ -392,7 +392,7 @@ class Tree:
         self.track(self.root)
 
     def policy(self, doc: object) -> None:
-        """Plant the assert policy, `doc` as JSON."""
+        """Plant the policy, `doc` as JSON."""
         self.plant({POLICY: json.dumps(doc)})
 
     def unread(self, *names: str) -> None:
@@ -431,11 +431,11 @@ def planted(
 
 
 def test_no_policy_tracked_is_the_task_s_skip(planted: Tree) -> None:
-    """No tracked assert policy: the skip by name, the workflows unread."""
-    planted.plant({**WHOLE, "assert-policy.json": json.dumps(POLICY_DOC)})
+    """No tracked policy: the skip by name, the workflows unread."""
+    planted.plant({**WHOLE, "policy.json": json.dumps(POLICY_DOC)})
     assert planted.judged() == (
         0,
-        "lint:plan-producers: no committed assert policy, skipped\n",
+        "lint:plan-producers: no committed policy, skipped\n",
         "",
     )
 

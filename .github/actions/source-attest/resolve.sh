@@ -43,10 +43,6 @@ case "${root}" in
     canon_ref="${GITHUB_SHA}"
     ;;
 esac
-if [[ ! -f "${root}/slsa/verify-policy.json" ]]; then
-  org_finding_annotated "" "resolved canon tree at '${root}' has no slsa/verify-policy.json"
-  exit 1
-fi
 work="${RUNNER_TEMP}/source-attest"
 mkdir -p "${work}"
 {

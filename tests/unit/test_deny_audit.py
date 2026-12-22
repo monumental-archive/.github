@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import deny_audit, findings, launcher
+from belt import deny_audit, findings, launcher, stele_findings
 from belt.deny_lint import NO_CARGO
 from belt.skipped import Skip
 from tests.support import shared as support
@@ -78,7 +78,7 @@ def report(verdict: str, found: list[dict[str, str]]) -> str:
 
     """
     return json.dumps({
-        "schema": 9,
+        "schema": stele_findings.SCHEMA,
         "target": "assert advisories",
         "subject": "Cargo.lock",
         "verdict": verdict,

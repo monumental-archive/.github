@@ -9,7 +9,7 @@ token and input it carried. No row makes a live settings read or
 write; the apply rows prove what would be written, never write it.
 
 The clean org every row starts from is built from the canon's own
-files: the roster in `slsa/assert-policy.json`, the keys and labels in
+files: the roster in `slsa/policy.json`, the keys and labels in
 `settings/repo-baseline.json`, and the ruleset in
 `settings/merge-queue.json`. A row then changes one thing and asserts
 the command's own words about it. The listing is reconciled against
@@ -75,12 +75,12 @@ def baseline() -> Baseline:
     Returns:
         `settings/repo-baseline.json` split into its keys and its labels,
         `settings/merge-queue.json` and its name, and the population
-        `slsa/assert-policy.json` names, in the policy's order.
+        `slsa/policy.json` names, in the policy's order.
 
     """
     whole = read_object(HERE / "repo-baseline.json")
     queue = read_object(HERE / "merge-queue.json")
-    policy = read_object(repo_support.CANON / "slsa" / "assert-policy.json")
+    policy = read_object(repo_support.CANON / "slsa" / "policy.json")
     population = decoded.as_object(policy["population"], "population")
     listed = decoded.as_array(population["repositories"], "repositories")
     return Baseline(

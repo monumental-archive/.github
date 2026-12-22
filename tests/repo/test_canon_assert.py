@@ -18,9 +18,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import canon_assert
+from belt.stele_findings import POLICY
 from tests.repo import support as repo_support
 from tests.support.canon_assert import (
-    ASSERT,
     EVIDENCE,
     FAIL,
     NEVER_SKIPS,
@@ -29,7 +29,6 @@ from tests.support.canon_assert import (
     SEVERAL,
     SKIPPED,
     TASK,
-    VERIFY,
     Planted,
 )
 
@@ -100,8 +99,8 @@ def test_the_task_skips_off_the_canon(planted: TaskPlanted) -> None:
 
 
 def test_the_task_asserts_the_evidence(planted: TaskPlanted) -> None:
-    """The canon with both policies: the task's file calls stele, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
+    """The canon with the policy: the task's file calls stele, PASS."""
+    planted.plant(canon_assert.IDENTITY, POLICY)
     done = planted.task()
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == [f"{TASK}: stele: PASS"]
@@ -111,17 +110,17 @@ def test_the_task_asserts_the_evidence(planted: TaskPlanted) -> None:
 
 def test_the_task_asserts_the_blast_radius(planted: TaskPlanted) -> None:
     """audit:blast-radius' file: the policy and the VEX directory, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT, "security/vex/one.json")
+    planted.plant(canon_assert.IDENTITY, POLICY, "security/vex/one.json")
     done = planted.task("audit:blast-radius")
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == ["audit:blast-radius: stele: PASS"]
-    call = ["assert", "blast-radius", "--json", "--org", OWNER, "--policy", ASSERT]
+    call = ["assert", "blast-radius", "--json", "--org", OWNER, "--policy", POLICY]
     assert planted.logged() == ["\t".join([*call, "--vex", "security/vex"])]
 
 
 def test_the_blast_radius_reds_on_no_vex(planted: TaskPlanted) -> None:
     """audit:blast-radius' file with no VEX tracked: red, stele never runs."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
+    planted.plant(canon_assert.IDENTITY, POLICY)
     done = planted.task("audit:blast-radius")
     assert done.returncode == canon_assert.EXIT_RED
     expected = [f"audit:blast-radius: {SEVERAL} security/vex", NEVER_SKIPS]
@@ -137,7 +136,7 @@ GRANTS = [
     "--org",
     OWNER,
     "--policy",
-    ASSERT,
+    POLICY,
     "--tree",
     ".",
 ]
@@ -145,7 +144,7 @@ GRANTS = [
 
 def test_the_task_asserts_the_grants(planted: TaskPlanted) -> None:
     """audit:caller-permissions' file: the policy and the tree, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
+    planted.plant(canon_assert.IDENTITY, POLICY)
     done = planted.task(PERMISSIONS)
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == [f"{PERMISSIONS}: stele: PASS"]
@@ -154,7 +153,7 @@ def test_the_task_asserts_the_grants(planted: TaskPlanted) -> None:
 
 def test_a_short_grant_names_the_fix(planted: TaskPlanted) -> None:
     """audit:caller-permissions' file on a FAIL: stele's, then the fix."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
+    planted.plant(canon_assert.IDENTITY, POLICY)
     planted.answer(FAIL, 1)
     done = planted.task(PERMISSIONS)
     assert done.returncode == 1
@@ -175,11 +174,11 @@ TAGS = "audit:release-tags"
 
 def test_the_task_asserts_the_tags(planted: TaskPlanted) -> None:
     """audit:release-tags' file: the policy alone, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT)
+    planted.plant(canon_assert.IDENTITY, POLICY)
     done = planted.task(TAGS)
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == [f"{TAGS}: stele: PASS"]
-    call = ["assert", "tags", "--json", "--org", OWNER, "--policy", ASSERT]
+    call = ["assert", "tags", "--json", "--org", OWNER, "--policy", POLICY]
     assert planted.logged() == ["\t".join(call)]
 
 
@@ -188,7 +187,7 @@ def test_the_tags_red_on_no_policy(planted: TaskPlanted) -> None:
     planted.plant(canon_assert.IDENTITY)
     done = planted.task(TAGS)
     assert done.returncode == canon_assert.EXIT_RED
-    assert done.stderr.splitlines() == [f"{TAGS}: {ONE} {ASSERT}", NEVER_SKIPS]
+    assert done.stderr.splitlines() == [f"{TAGS}: {ONE} {POLICY}", NEVER_SKIPS]
     assert planted.logged() == []
 
 
@@ -196,22 +195,19 @@ CHAINS = "audit:source-vsa"
 
 
 def test_the_task_asserts_the_chains(planted: TaskPlanted) -> None:
-    """audit:source-vsa's file: both policies, PASS."""
-    planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
+    """audit:source-vsa's file: the policy alone, PASS."""
+    planted.plant(canon_assert.IDENTITY, POLICY)
     done = planted.task(CHAINS)
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == [f"{CHAINS}: stele: PASS"]
-    call = ["assert", "chains", "--json", "--org", OWNER, "--policy", ASSERT]
-    assert planted.logged() == ["\t".join([*call, "--verify-policy", VERIFY])]
+    call = ["assert", "chains", "--json", "--org", OWNER, "--policy", POLICY]
+    assert planted.logged() == ["\t".join(call)]
 
 
 def test_the_chains_red_on_no_policy(planted: TaskPlanted) -> None:
-    """audit:source-vsa's file with neither policy tracked: red, stele never runs."""
+    """audit:source-vsa's file with no policy tracked: red, stele never runs."""
     planted.plant(canon_assert.IDENTITY)
     done = planted.task(CHAINS)
     assert done.returncode == canon_assert.EXIT_RED
-    assert done.stderr.splitlines() == [
-        f"{CHAINS}: {SEVERAL} {ASSERT} {VERIFY}",
-        NEVER_SKIPS,
-    ]
+    assert done.stderr.splitlines() == [f"{CHAINS}: {ONE} {POLICY}", NEVER_SKIPS]
     assert planted.logged() == []

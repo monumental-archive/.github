@@ -67,7 +67,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import decoded, findings, inputs, tracked, typed_std
+from belt import decoded, findings, inputs, stele_findings, tracked, typed_std
 from belt.release import forge
 from belt.tree import ROOT
 
@@ -248,9 +248,9 @@ def blast_radius(repo: str) -> dict[str, object]:
         findings.RefusedError: stele gave no verdict.
 
     """
-    canonical = ROOT / "slsa" / "assert-policy.json"
+    canonical = ROOT / stele_findings.POLICY
     policy = decoded.as_object(
-        read_json(canonical.read_bytes(), "the assert policy"), "the policy"
+        read_json(canonical.read_bytes(), "the policy"), "the policy"
     )
     blast = policy.get("blastRadius")
     if decoded.is_object(blast):
