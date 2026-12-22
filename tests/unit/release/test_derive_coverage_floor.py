@@ -589,9 +589,10 @@ def test_a_floor_the_law_refuses_is_refused_before_anything_is_measured(
     status, out, err = derive_state.derive(measure=False)
     assert (status, out) == (1, "")
     assert err == (
-        "release:coverage-floor: .coverage-floor states no band. The floor is"
-        " derived state (#652) and this file carries no derivation record — write"
-        " one from a real measurement with `mise run coverage:adopt`\n"
+        "release:coverage-floor: .coverage-floor records no `legs:` line: the"
+        " line names every leg the gate measures, and each has a floor of its own"
+        " (#2143). Write the file from a real measurement with"
+        " `mise run coverage:adopt`\n"
     )
     assert not (derive_state.base / "gh.log").exists()
     assert not derive_state.measured()

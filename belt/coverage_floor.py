@@ -84,14 +84,12 @@ if TYPE_CHECKING:
 NAME = "coverage-floor"
 DEFAULT_PATH = Path(".coverage-floor")
 
-# The band, pinned here because it is org policy rather than a repository
-# setting: two points of working room between releases. It is stated in
-# every file this script writes so the number is readable where it
-# applies, but the RATCHET reads this constant — a band a repository
-# could widen by editing its own floor file is not a policy, it is a
-# suggestion. A file recording a different band still parses (the
-# agreement law below uses the file's own band, so changing this constant
-# is not a flag day); the next release rewrites it.
+# The band: two points of working room between releases. Org policy, so a
+# constant the law reads, and no file states it as a record (#2904): a
+# band the file supplied would be part of the law the file is checked by.
+# A floor that agrees with its measurement only under another band is
+# drift, so changing this constant makes every floor file drift, as
+# changing the cap does.
 BAND = Decimal(2)
 
 # One decimal place, rounded DOWN. Go's `go tool cover` already reports
@@ -112,13 +110,12 @@ FLOOR_MAX = Decimal(100)
 FLOOR_CAP = Decimal(90)
 
 # The record fields a file states once.
-BAND_KEY = "band"
 DERIVED_KEY = "derived"
 # The legs the gate measures (#1666): written by every derivation, read
 # by `coverage:check`, and left only through a `dropped:` line.
 LEGS_KEY = "legs"
 DROPPED_KEY = "dropped"
-KEYS = frozenset({BAND_KEY, DERIVED_KEY, LEGS_KEY})
+KEYS = frozenset({DERIVED_KEY, LEGS_KEY})
 # The record fields each leg states, one of the two: `<leg> measured:`
 # for a derived floor, `<leg> reset:` for one a human consciously re-set.
 MEASURED_KEY = "measured"
@@ -173,7 +170,7 @@ TEMPLATE = """\
 # Coverage floor -- DERIVED STATE, not a number to edit (#652).
 #
 # The release machinery re-derives this file at every release. Each leg
-# has a floor of its own (#2143), floor = min({cap}, measured - band),
+# has a floor of its own (#2143), floor = min({cap}, measured - {band}),
 # and no floor ever falls. A release whose measurement of a leg falls
 # below that leg's floor FAILS, loudly; the resolution is tests, or a
 # conscious reset recorded in place of the leg's derivation (replace
@@ -183,7 +180,6 @@ TEMPLATE = """\
 # (#1666): a leg it names that a run measures nothing of is red, and a
 # leg leaves it only through a line `dropped: <leg> <why>`.
 #
-# band: {band}
 {derived}# legs: {legs}
 """
 
@@ -237,7 +233,6 @@ class Held(NamedTuple):
 class Record(NamedTuple):
     """A parsed `.coverage-floor`: each leg's floor, and the file's record."""
 
-    band: Decimal
     derived: str | None
     # The gate-measured legs the record names (#1666), in its order.
     legs: tuple[str, ...]
@@ -248,14 +243,14 @@ class Record(NamedTuple):
     dropped: dict[str, str]
 
 
-def derive_floor(measured: Decimal, band: Decimal = BAND) -> Decimal:
+def derive_floor(measured: Decimal) -> Decimal:
     """Cut a floor from a measurement: the one statement of the law.
 
     Returns:
-        `measured - band`, never below 0 and never above the cap.
+        `measured - BAND`, never below 0 and never above the cap.
 
     """
-    return min(FLOOR_CAP, max(FLOOR_MIN, measured - band))
+    return min(FLOOR_CAP, max(FLOOR_MIN, measured - BAND))
 
 
 def quantise(value: Decimal) -> Decimal:
@@ -372,32 +367,6 @@ def fields(text: str) -> Fields:
     return split
 
 
-def band_of(record: dict[str, str]) -> tuple[Decimal | None, list[str]]:
-    """Read the band the file was derived under.
-
-    The file's own band, not this script's: changing the org's band is
-    then a rewrite at the next release rather than a flag day across
-    every repository that has adopted a floor.
-
-    Returns:
-        The band, or None with the problem that refused it.
-
-    """
-    stated = record.get(BAND_KEY)
-    if stated is None:
-        return None, [
-            (
-                "states no band. The floor is derived state (#652) and "
-                "this file carries no derivation record — write one from "
-                "a real measurement with `mise run coverage:adopt`"
-            ),
-        ]
-    band = number(stated)
-    if band is None or band < 0:
-        return None, [f"band {stated!r} is not a number of points"]
-    return band, []
-
-
 def legs_of(record: dict[str, str]) -> tuple[tuple[str, ...] | None, list[str]]:
     """Read the `legs:` record: the gate-measured legs the floor holds.
 
@@ -432,7 +401,6 @@ def held_of(
     leg: str,
     lines: list[str],
     records: dict[str, list[str]],
-    band: Decimal,
 ) -> tuple[Held | None, list[str]]:
     """Read one leg's line and record, and hold the floor to the record.
 
@@ -460,12 +428,12 @@ def held_of(
     measured = percent(value)
     if measured is None:
         return None, [f"{leg} measured {value!r} is not a percentage"]
-    if floor != derive_floor(measured, band):
+    if floor != derive_floor(measured):
         return None, [
             (
                 f"{leg} floor {floor} disagrees with its own record: "
-                f"measured {measured} under band {band} and the cap "
-                f"{FLOOR_CAP} derives {derive_floor(measured, band)}. A "
+                f"measured {measured} under band {BAND} and the cap "
+                f"{FLOOR_CAP} derives {derive_floor(measured)}. A "
                 "floor found wrong is evidence the machinery was bypassed, "
                 "so this is refused as drift and never repaired — restore "
                 "the derivation, or record a conscious reset by replacing "
@@ -494,9 +462,7 @@ def reset_of(leg: str, floor: Decimal, reason: str) -> tuple[Held | None, list[s
 
 
 def floors_of(
-    split: Fields,
-    named: tuple[str, ...],
-    band: Decimal,
+    split: Fields, named: tuple[str, ...]
 ) -> tuple[dict[str, Held] | None, list[str]]:
     """Read every leg's floor: each leg `legs:` names, and each one apart.
 
@@ -521,7 +487,7 @@ def floors_of(
     ]
     for leg in (*named, *(leg for leg in SEPARATE if leg in stated)):
         held, refused = held_of(
-            leg, split.lines.get(leg, []), split.leg_records.get(leg, {}), band
+            leg, split.lines.get(leg, []), split.leg_records.get(leg, {})
         )
         if held is None:
             problems.extend(refused)
@@ -556,17 +522,14 @@ def lawful(text: str) -> tuple[Record | None, list[str]]:
 
     """
     split = fields(text)
-    band, problems = band_of(split.record)
-    if band is None:
-        return None, problems
     named, problems = legs_of(split.record)
     if named is None:
         return None, problems
-    floors, problems = floors_of(split, named, band)
+    floors, problems = floors_of(split, named)
     dropped, unread = dropped_of(text)
     if floors is None or unread:
         return None, problems + unread
-    return Record(band, split.record.get(DERIVED_KEY), named, floors, dropped), []
+    return Record(split.record.get(DERIVED_KEY), named, floors, dropped), []
 
 
 def shared_left(text: str) -> list[str]:
@@ -678,23 +641,19 @@ def legs(text: str) -> tuple[list[tuple[str, Decimal]], list[str]]:
     return measured, problems
 
 
-def render(
-    floors: dict[str, Held],
-    provenance: str | None,
-    band: Decimal = BAND,
-) -> str:
+def render(floors: dict[str, Held], provenance: str | None) -> str:
     """Write the file the derivation describes.
 
     Returns:
-        The whole file: the band, the provenance, the `legs:` record of
-        every leg the gate measures, and a line and record for each leg,
-        the gate's in the order given and then each SEPARATE one held.
+        The whole file: the provenance, the `legs:` record of every leg
+        the gate measures, and a line and record for each leg, the
+        gate's in the order given and then each SEPARATE one held.
 
     """
     named = [leg for leg in floors if not apart(leg)]
     text = TEMPLATE.format(
         cap=FLOOR_CAP,
-        band=band,
+        band=BAND,
         derived=DERIVED_RECORD.format(provenance=provenance) if provenance else "",
         legs=" ".join(named),
     )
@@ -836,19 +795,6 @@ def unmeasured(record: Record, measured: dict[str, Decimal], path: Path) -> list
     ]
 
 
-def rederived(held: Held) -> Held:
-    """Write a leg's record as it stands, its floor under the org's band.
-
-    A record stated under another band is rewritten under this one, so
-    the file written agrees with itself; a reset stands as it is.
-
-    Returns:
-        The leg's floor to write.
-
-    """
-    return held if held.measured is None else fresh(held.measured)
-
-
 def carried(
     record: Record, measured: dict[str, Decimal], provenance: str
 ) -> tuple[dict[str, Held], str | None, list[str]]:
@@ -874,7 +820,7 @@ def carried(
         new = fresh(figure)
         old = record.floors.get(leg)
         if old is not None and new.floor < old.floor:
-            floors[leg] = rederived(old)
+            floors[leg] = old
             said.append(
                 f"{leg} {old.floor} held (measured {new.measured}, "
                 f"within the {BAND}-point band)",
@@ -886,7 +832,7 @@ def carried(
         said.append(f"{leg} {rise} {new.floor} (measured {new.measured})")
     for leg in SEPARATE:
         if leg in record.floors and leg not in measured:
-            floors[leg] = rederived(record.floors[leg])
+            floors[leg] = record.floors[leg]
             said.append(f"{leg} {floors[leg].floor} carried (not measured here)")
     return floors, derived, said
 

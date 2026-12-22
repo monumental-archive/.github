@@ -108,7 +108,7 @@ def test_a_floor_off_its_record_is_refused_unmeasured(row: Row) -> None:
     """A floor that does not hold to its law is red before anything runs."""
     status, out, err, calls = checked(row, "go 90.0\n", "go 95.0", UPLOAD)
     assert (status, out, calls) == (1, "", 0)
-    assert err.startswith(f"{TASK}: .coverage-floor states no band."), err
+    assert err.startswith(f"{TASK}: .coverage-floor records no `legs:` line"), err
 
 
 def test_each_leg_is_held_and_the_upload_printed_last(row: Row, go_floor: str) -> None:

@@ -41,13 +41,14 @@ def planted(
 def record(
     *sections: str,
     legs: str | None = None,
-    band: str | None = "2",
+    band: str | None = None,
     derived: str | None = "v0.20.0",
     extra: tuple[str, ...] = (),
 ) -> str:
     """Build a floor file with the fields a row wants stated.
 
-    `legs` defaults to every section's leg that the gate measures.
+    `legs` defaults to every section's leg that the gate measures. `band`
+    is for a row about a line no reader takes.
 
     Returns:
         The file text: the comment record, then each leg's section.
