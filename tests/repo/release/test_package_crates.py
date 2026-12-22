@@ -42,11 +42,14 @@ lib.rs is `compile_error!`, one with `publish = false`):
 
 and the issue's own measurement on edtf 32a8e84: the verified run of
 `edtf-postgres` fails compiling `pgrx-pg-sys`, the `--no-verify` run
-writes six crates. So the stub refuses a verified run that reaches
-the uncompilable member, writes every member not `--exclude`d, and on
-`--no-verify` writes every member - from STUB_SECOND when a row plants
-different bytes there, which is the one way the equality check can be
-reached at all.
+writes six crates. Measured 2026-12-22, cargo 1.97.1 (#2960): the
+`--no-verify` run that reaches a cargo-fuzz harness depending on its
+crate by a bare path exits 101, "all dependencies must have a version
+requirement specified when packaging". So the stub refuses a verified run that reaches
+the uncompilable member, refuses any run that reaches a harness, and
+writes every member not `--exclude`d - on `--no-verify` from
+STUB_SECOND when a row plants different bytes there, which is the one
+way the equality check can be reached at all.
 """
 
 import hashlib
@@ -71,6 +74,7 @@ WORKFLOW = CANON / ".github" / "workflows" / "build-rust-crate.yml"
 VERSION = "1.3.4"
 MEMBERS = ("edtf-core", "edtf-cli", "edtf-postgres")
 UNCOMPILABLE = "edtf-postgres"
+HARNESS = "edtf-core-fuzz"
 COMMAND = "package-crates"
 STEPS = (
     "Compute the subject manifest",
@@ -80,7 +84,8 @@ STEPS = (
 CARGO_STUB = """#!/usr/bin/env bash
 # Stub `cargo`, in cargo's measured shape. `metadata` answers
 # STUB_METADATA. `package`: a verified run that reaches
-# STUB_UNCOMPILABLE fails the way the pgrx crate does; every member not
+# STUB_UNCOMPILABLE fails the way the pgrx crate does; any run that
+# reaches STUB_HARNESS fails on its bare path; every member not
 # --exclude'd is written whatever its `publish` key says (cargo package
 # does not read it); --no-verify writes from STUB_SECOND when the row
 # planted bytes there; a member in STUB_UNWRITTEN is never written.
@@ -100,6 +105,10 @@ done
 mkdir -p target/package
 for m in ${STUB_MEMBERS}; do
   if [[ ${excluded} == *" ${m} "* ]]; then continue; fi
+  if [[ ${m} == "${STUB_HARNESS}" ]]; then
+    echo "error: all dependencies must have a version requirement" >&2
+    exit 101
+  fi
   if [[ " ${STUB_UNWRITTEN} " == *" ${m} "* ]]; then continue; fi
   if [[ ${verify} -eq 1 && ${m} == "${STUB_UNCOMPILABLE}" ]]; then
     echo "error: failed to compile pgrx-pg-sys" >&2
@@ -195,13 +204,20 @@ def metadata(publish: dict[str, list[str] | None]) -> dict[str, object]:
     """Build `cargo metadata --no-deps` for a workspace, as cargo shapes it.
 
     Returns:
-        The fields the helper reads: members, ids, versions, `publish`.
+        The fields the helper reads: members, ids, versions, `publish`,
+        and cargo-fuzz's marker on HARNESS.
 
     """
     ids = {m: f"path+file:///work/{m}#{VERSION}" for m in publish}
     return {
         "packages": [
-            {"name": m, "version": VERSION, "id": ids[m], "publish": key}
+            {
+                "name": m,
+                "version": VERSION,
+                "id": ids[m],
+                "publish": key,
+                "metadata": {"cargo-fuzz": True} if m == HARNESS else None,
+            }
             for m, key in publish.items()
         ],
         "workspace_members": list(ids.values()),
@@ -337,6 +353,7 @@ def package(
             STUB_LOG=str(log),
             STUB_MEMBERS=" ".join(job.members),
             STUB_UNCOMPILABLE=UNCOMPILABLE,
+            STUB_HARNESS=HARNESS,
             STUB_VERSION=VERSION,
             STUB_FIRST=str(first),
             STUB_SECOND=str(planted),
@@ -417,6 +434,41 @@ def test_an_excluded_member_is_packaged_hashed_and_planned(
         "params": {"cargoPackage": UNCOMPILABLE},
     } in run.plan
     assert len(MEMBERS) == len(run.plan)
+
+
+def test_the_second_run_leaves_a_harness_out(
+    capfd: pytest.CaptureFixture[str], package: Package
+) -> None:
+    """It packages what the caller excluded, and no fuzz harness (#2960)."""
+    packaging = package(
+        f"{EXCLUDE} --exclude {HARNESS}",
+        members=(*MEMBERS, HARNESS),
+        publish={HARNESS: []},
+    )
+    status = launcher.ended(lambda: package_crates.main([]))
+    run = packaging.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.cargo == [
+        f"package --workspace --locked --exclude {UNCOMPILABLE} --exclude {HARNESS}",
+        f"package --workspace --locked --no-verify --exclude {HARNESS}",
+    ]
+    assert run.packaged == ALL
+
+
+def test_a_harness_alone_starts_no_second_run(
+    capfd: pytest.CaptureFixture[str], package: Package
+) -> None:
+    """With nothing the caller excluded, there is nothing left to package."""
+    packaging = package(
+        f"--exclude {HARNESS}",
+        members=("edtf-core", "edtf-cli", HARNESS),
+        publish={HARNESS: []},
+    )
+    status = launcher.ended(lambda: package_crates.main([]))
+    run = packaging.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.cargo == [f"package --workspace --locked --exclude {HARNESS}"]
+    assert run.packaged == [f"edtf-cli-{VERSION}.crate", f"edtf-core-{VERSION}.crate"]
 
 
 def test_a_crate_rewritten_differently_fails_naming_both(

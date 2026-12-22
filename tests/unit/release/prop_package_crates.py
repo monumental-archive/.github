@@ -3,8 +3,8 @@
 The property of `test_package_crates.py`'s fixed rows (#1556), over
 generated workspaces. `cargo` is replaced in-process: the verified run
 writes the verified members' crates, the `--no-verify` run writes every
-member's — the verified ones again, each maybe changed — and the
-crates.io member list names every member.
+member's — the verified ones again, each maybe changed — and cargo's
+account of the workspace has every member publish to crates.io.
 
 - V: any byte difference in a verified crate between the two runs — a
   flipped bit, a byte added, a byte lost — is a refusal naming that
@@ -24,6 +24,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import cargo_workspace
 from belt.release import package_crates as crates
 
 MEMBER = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
@@ -108,6 +109,22 @@ def fake_cargo(drawn: Workspace) -> FakeCargo:
     return cargo
 
 
+def described(versions: dict[str, str]) -> dict[str, object]:
+    """Describe the drawn members as cargo metadata does.
+
+    Returns:
+        The document, each member's `publish` key unset.
+
+    """
+    return {
+        "packages": [
+            {"id": name, "name": name, "version": version}
+            for name, version in versions.items()
+        ],
+        "workspace_members": list(versions),
+    }
+
+
 def digest(data: bytes) -> str:
     """Hash bytes as the step does.
 
@@ -133,16 +150,16 @@ ONE_BIT: Workspace = (
 def test_refused_exactly_on_moved_bytes(data: st.DataObject | None) -> None:
     """Each moved crate is named with both digests; no other is."""
     drawn = workspaces(data) if data else ONE_BIT
-    _, first, second, moved = drawn
+    versions, first, second, moved = drawn
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(crates, "cargo", fake_cargo(drawn))
-        patched.setattr(crates, "published", lambda: list(drawn[0].items()))
+        patched.setattr(cargo_workspace, "workspace", lambda: described(versions))
         patched.chdir(tmp)
         crates.PACKAGE.mkdir(parents=True)
-        refused = crates.package(" --exclude x")
+        refused = crates.package("--exclude x")
     want = [
         f"{name} changed when packaged again without verifying:"
         f" {digest(first[name])} verified, {digest(second[name])} now"

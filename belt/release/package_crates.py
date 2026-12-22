@@ -7,14 +7,22 @@ root, with EXCLUDE_FLAGS as belt/release/exclude_flags.py prints it
 
 VERIFIED, THEN WITHOUT VERIFYING (#1273). `exclude` means only "this job
 cannot compile it", so an excluded member is still packaged: the
-verified `cargo package` leaves it out, and a second run, `--no-verify`
-over every member, writes its .crate without compiling it (its compile
-check is the class that owns it, pgrx-extension). That run rewrites the
+verified `cargo package` leaves it out, and a second run, `--no-verify`,
+writes its .crate without compiling it (its compile check is the class
+that owns it, pgrx-extension). That run rewrites the
 verified crates too, so each must come out byte-identical, or the bytes
 hashed and published would not be the bytes that were verified.
 Measured on a fixture workspace, cargo 1.97.1: the second run
 reproduces the first byte for byte. No --allow-dirty anywhere: omitting
 the flag is what refuses a dirty tree.
+
+A FUZZ HARNESS IS IN NEITHER RUN (#2960). No class ships one, so
+EXCLUDE_FLAGS names it for the verified run, and the second run leaves
+it out by the same function, belt/release/exclude_flags.py's `left_out`.
+Packaging it would also fail: a harness may depend on its crate by a
+bare path, which `cargo package` refuses, verifying or not (measured,
+cargo 1.97.1). The second run exists for the caller's own exclusions, so
+a harness alone does not start it.
 
 THE SUBJECT SET IS CRATES.IO'S (#1310). `cargo package` does not read
 the `publish` key, so it writes a crate for a `publish = false` member
@@ -36,7 +44,7 @@ import subprocess
 from pathlib import Path
 
 from belt import cargo_workspace, decoded, findings, inputs
-from belt.release import crates_io_members
+from belt.release import crates_io_members, exclude_flags
 
 PACKAGE = Path("target") / "package"
 
@@ -87,20 +95,11 @@ def changed_unverified(verified: dict[Path, str]) -> list[str]:
     return lines
 
 
-def published() -> list[tuple[str, str]]:
-    """Read the members crates.io receives, as the publisher does.
-
-    A read that fails ends the step at the launcher (#2444).
-
-    Returns:
-        (name, version) per member, in cargo metadata's order.
-
-    """
-    return crates_io_members.members(cargo_workspace.workspace())
-
-
 def package(flags: str) -> list[str]:
     """Package, compare, and cut the set to what crates.io receives.
+
+    A workspace cargo cannot describe ends the step at the launcher
+    (#2444).
 
     Returns:
         The verdict's lines, the crates that changed or the crates not
@@ -111,19 +110,22 @@ def package(flags: str) -> list[str]:
             metadata does not decode; a cargo that failed is `cargo`'s.
 
     """
-    cargo("package", "--workspace", "--locked", *flags.split())
-    if flags.strip():
+    left = flags.split()
+    cargo("package", "--workspace", "--locked", *left)
+    document = cargo_workspace.workspace()
+    harnesses = exclude_flags.flags(exclude_flags.left_out(document, ""))
+    if left != harnesses:
         verified = digests()
         if not verified:
             raise findings.RefusedError(
                 "cargo package wrote no crate to verify", annotate=True
             )
-        cargo("package", "--workspace", "--locked", "--no-verify")
+        cargo("package", "--workspace", "--locked", "--no-verify", *harnesses)
         changed = changed_unverified(verified)
         if changed:
             return changed
     try:
-        shipping = published()
+        shipping = crates_io_members.members(document)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), annotate=True) from err
     ships = set()
