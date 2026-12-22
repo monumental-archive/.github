@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, go_toolchain, launcher, mutants_go
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -388,6 +389,24 @@ def test_no_gomuignore_skips_clean_by_name(
     assert not got.stderr
     assert not planted.log.read_text()
     assert (folder / "go.tsv").read_text() == "1/1\tskipped\n"
+
+
+def test_the_adopting_file_or_the_skip(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2895): the tracked file, or its skip, here and at a root."""
+    bare, adopting = tmp_path / "bare", tmp_path / "adopting"
+    for tree in (bare, adopting):
+        tree.mkdir()
+    (adopting / ".gomuignore").touch()
+    track(bare)
+    track(adopting)
+    monkeypatch.chdir(bare)
+    assert mutants_go.adoption() == Skip("no .gomuignore tracked")
+    assert mutants_go.adoption(adopting) == ".gomuignore"
+    monkeypatch.chdir(adopting)
+    assert mutants_go.adoption() == ".gomuignore"
+    assert mutants_go.adoption(bare) == Skip("no .gomuignore tracked")
 
 
 def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> None:

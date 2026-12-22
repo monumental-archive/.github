@@ -32,8 +32,8 @@ jobs:
   # whether it would skip here (#2885). Each conditional job's `if:`
   # reads one output, so a repository without its language shows it
   # skipped, not run-and-skipped, and a job nobody answered for runs. A
-  # job of its own because `hashFiles` is step-only (repo-mutants.yml's
-  # `adoption`).
+  # job of its own because a job's `if:` reads another job's outputs and
+  # runs nothing.
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04

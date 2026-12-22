@@ -1505,8 +1505,7 @@ def test_a_script_handed_to_script_is_followed(
 ) -> None:
     """`script()` reaches a script; a string or a docstring does not (#2037).
 
-    A file name in a constant, a message or a table runs nothing:
-    testing_adoption.py names the mutation scripts and runs none.
+    A file name in a constant, a message or a table runs nothing.
     """
     nxt = "ruff check .\n"
     located = (

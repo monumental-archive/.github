@@ -33,6 +33,7 @@ import pytest
 
 from belt import decoded, findings, launcher, pgrx_env
 from belt import mutants_rust as helper
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -413,6 +414,16 @@ def test_no_config_skips_clean_by_name(
     line = f"{LABEL}: no {CONFIG} tracked, skipped\n"
     assert (out.at, out.getvalue()) == ([line], line)
     assert ran.log == []
+
+
+def test_the_adopting_config_or_the_skip(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step (#2895): the tracked config, or its skip."""
+    monkeypatch.chdir(planted.tree)
+    assert helper.adoption() == Skip(f"no {CONFIG} tracked")
+    planted.track(CONFIG, "")
+    assert helper.adoption() == CONFIG
 
 
 def test_untracked_config_is_not_adoption(planted: Planted) -> None:

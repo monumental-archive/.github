@@ -4,7 +4,7 @@ The leg's own decisions, each row asserting its exact words: a pragma
 with no reason or a region form red before anything runs, every
 refusal said at once with the missing pytest after them, a malformed
 shard, a configuration that does not parse or names nothing to
-mutate, the skip and the adoption output, a shard that holds no
+mutate, the first step's files or its skip, a shard that holds no
 module, and a run whose list names no mutant. How the leg starts
 mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
 its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
@@ -22,10 +22,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, mutants_python, pytest_run, shard
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+NO_SECTION = Skip("no mutmut configuration tracked (setup.cfg [mutmut])")
 
 
 @pytest.fixture
@@ -273,55 +276,31 @@ def test_no_configuration_skips_clean_by_name(
 
 
 @pytest.mark.parametrize(
-    "row",
+    ("setup", "want"),
     [
-        pytest.param((support.MUTMUT_SETUP, "adopted=true\n"), id="a mutmut section"),
-        pytest.param(("[metadata]\nname = x\n", "adopted=false\n"), id="none"),
+        pytest.param(
+            support.MUTMUT_SETUP,
+            ["pkg/__init__.py", "pkg/calc.py"],
+            id="a mutmut section",
+        ),
+        pytest.param("[metadata]\nname = x\n", NO_SECTION, id="another section"),
+        pytest.param("", NO_SECTION, id="no setup.cfg"),
     ],
 )
-def test_adopted_says_whether_the_section_is_tracked(
-    row: tuple[str, str],
+def test_the_adopted_files_or_the_skip(
+    setup: str,
+    want: list[str] | Skip,
     tmp_path: Path,
     leg: support.Enter,
     track: support.Track,
-    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The adoption job's output: true only for a tracked [mutmut]."""
-    setup, said = row
+    """The first step (#2895): the files the section mutates, or its skip."""
     leg(
         support.package_tree(
             tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
         )
     )
-    status = mutants_python.main(["adopted"])
-    out = capfd.readouterr().out
-    assert status == 0
-    assert out == said
-
-
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        pytest.param(
-            ["plan"],
-            (
-                "belt mutants-python: error: argument mode: invalid choice: 'plan' "
-                "(choose from 'adopted')"
-            ),
-            id='["plan"]',
-        ),
-    ],
-)
-def test_an_unknown_argument_is_a_usage_error(
-    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Only `adopted` is a verb: argparse's exit 2 and its error."""
-    with pytest.raises(SystemExit) as ended:
-        mutants_python.main(argv)
-    out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt mutants-python "), err
-    assert err.splitlines()[-1] == error
+    assert mutants_python.adoption() == want
 
 
 @pytest.mark.parametrize(
@@ -349,22 +328,20 @@ def test_a_modules_pattern_reaches_none_of_a_submodules_mutants() -> None:
     ]
 
 
-@pytest.mark.parametrize("argv", [[], ["adopted"]], ids=["the leg", "adopted"])
 def test_a_setup_cfg_that_does_not_parse_is_red_by_name(
-    argv: list[str],
     tmp_path: Path,
     leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The file named, then configparser's own words, in both commands."""
+    """The file named, then configparser's own words."""
     setup = "[mutmut]\n[mutmut]\n"
     leg(
         support.package_tree(
             tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
         )
     )
-    status = launcher.ended(lambda: mutants_python.main(argv))
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -474,18 +451,15 @@ def test_mutmut_runs_the_shards_modules_and_lists_every_mutant(
 def test_the_help_is_argparses(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`--help` names the command, what it does and its one verb."""
+    """`--help` names the command and what it does."""
     monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit) as ended:
         mutants_python.main(["--help"])
     assert ended.value.code == 0
     assert capfd.readouterr() == (
         (
-            "usage: belt mutants-python [-h] {adopted} ...\n\n"
+            "usage: belt mutants-python [-h]\n\n"
             "Run this shard's Python mutants\n\n"
-            "positional arguments:\n"
-            "  {adopted}\n"
-            "    adopted   print whether the tree adopted mutation\n\n"
             "options:\n"
             "  -h, --help  show this help message and exit\n"
         ),

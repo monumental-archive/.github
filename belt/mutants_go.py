@@ -114,7 +114,7 @@ from pathlib import Path
 
 from belt import decoded, findings, go_toolchain, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
 from belt.typed_std import required
 
@@ -412,8 +412,7 @@ def listing(root: Path, tools: Toolchain) -> list[Package]:
     """
     done = run_tool([tools.go, "list", "-f", LISTING, "./..."], tools.env, root)
     if done.returncode != 0:
-        msg = f"go list exited {done.returncode}"
-        raise GoRefusedError(msg)
+        raise GoRefusedError(f"go list exited {done.returncode}")
     packages = []
     for line in sorted(done.stdout.splitlines()):
         fields = line.split("\t")
@@ -481,8 +480,9 @@ def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -
     )
     if done.returncode != 0:
         sys.stderr.write(done.stdout)
-        msg = f"the suite fails before any mutant (go test exited {done.returncode})"
-        raise GoRefusedError(msg)
+        raise GoRefusedError(
+            f"the suite fails before any mutant (go test exited {done.returncode})"
+        )
     return done.stdout
 
 
@@ -773,6 +773,16 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path) -> int:
     return judge(shard_, runs, named)
 
 
+def adoption(root: Path | None = None) -> str | Skip:
+    """Find the tracked file that adopts the leg: its first step (#2895).
+
+    Returns:
+        The file, or the skip where the tree does not track it.
+
+    """
+    return ADOPTION if has(ADOPTION, root=root) else Skip(f"no {ADOPTION} tracked")
+
+
 def run(root: Path, named: tuple[int, int]) -> int:
     """Run the leg on this shard.
 
@@ -785,9 +795,10 @@ def run(root: Path, named: tuple[int, int]) -> int:
 
     """
     k, n = named
-    if not has(ADOPTION, root=root):
+    adopted = adoption(root)
+    if isinstance(adopted, Skip):
         summary(f"{k}/{n}\tskipped")
-        return skipped(f"no {ADOPTION} tracked", subject=findings.leg(LABEL))
+        return skipped(adopted.why, subject=findings.leg(LABEL))
     found = patterns(root)
     for hit in found:
         findings.finding(

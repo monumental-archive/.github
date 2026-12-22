@@ -35,11 +35,11 @@
 # final ` (…)` dropped, so a language has one issue, whatever made its
 # legs red (#2865).
 #
-# A language's jobs run only where `adoption` finds its config tracked:
-# a repository without it shows them skipped, not run-and-skipped. The
-# guard is a job of its own because `hashFiles` is step-only — measured,
-# actionlint refuses it in `jobs.<id>.if` ("only available in
-# jobs.<job_id>.steps.*").
+# A language's jobs run only where its leg would not skip: `adoption`
+# asks each leg's own command (`belt audit-legs repo-mutants`, #2895),
+# so a repository without a language shows its jobs skipped, not
+# run-and-skipped, and a leg that refuses its config (a StrykerJS config
+# it cannot read) reds that job by name.
 #
 # Every language is sharded, and the counts are the repository's
 # (#2160): its tracked shards.toml `[mutants]` names one per language,
@@ -63,16 +63,14 @@ jobs:
   adoption:
     name: mutants / which languages adopt
     runs-on: ubuntu-26.04
-    # One output per language: "true" when that tool's own config is in
-    # the checkout — a fresh checkout holds tracked files only, so this
-    # is the leg's own test (git ls-files). `hashFiles` is allowed in a
-    # step's env, never a job's `if`. A language adds one step and one
-    # output line.
+    # One output per language: "false" where its leg would skip. A
+    # language adds one output line here and one entry to
+    # belt/audit_legs.py's ASKS.
     outputs:
-      rust: ${{ steps.rust.outputs.adopted }}
-      go: ${{ steps.go.outputs.adopted }}
-      python: ${{ steps.python.outputs.adopted }}
-      typescript: ${{ steps.typescript.outputs.adopted }}
+      rust: ${{ steps.adoption.outputs.rust }}
+      go: ${{ steps.adoption.outputs.go }}
+      python: ${{ steps.adoption.outputs.python }}
+      typescript: ${{ steps.adoption.outputs.typescript }}
       rust-shards: ${{ steps.shards.outputs.rust-shards }}
       rust-of: ${{ steps.shards.outputs.rust-of }}
       go-shards: ${{ steps.shards.outputs.go-shards }}
@@ -100,29 +98,9 @@ jobs:
         id: shards
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
 
-      # mutmut's own section, read from the tracked file (#2177): a
-      # setup.cfg tracked for anything else adopts nothing.
-      - name: Python adopts with mutmut's own configuration, tracked at the root
-        id: python
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-python adopted >> "${GITHUB_OUTPUT}"'
-
-      - name: Rust adopts with a tracked .cargo/mutants.toml
-        id: rust
-        env:
-          ADOPTED: ${{ hashFiles('.cargo/mutants.toml') != '' }}
-        run: echo "adopted=${ADOPTED}" >> "${GITHUB_OUTPUT}"
-
-      - name: Go adopts with a tracked root .gomuignore
-        id: go
-        env:
-          ADOPTED: ${{ hashFiles('.gomuignore') != '' }}
-        run: echo "adopted=${ADOPTED}" >> "${GITHUB_OUTPUT}"
-
-      - name: TypeScript adopts with a tracked root stryker.config.json
-        id: typescript
-        env:
-          ADOPTED: ${{ hashFiles('stryker.config.json') != '' }}
-        run: echo "adopted=${ADOPTED}" >> "${GITHUB_OUTPUT}"
+      - name: Ask each language's leg whether the tree adopts it
+        id: adoption
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -137,7 +115,7 @@ jobs:
   mutants-rust:
     name: mutants / rust (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.rust == 'true'
+    if: needs.adoption.outputs.rust != 'false'
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): the repository's `[mutants] rust`,
     # else the canon's default, four. No fail-fast: every shard reports
@@ -218,10 +196,8 @@ jobs:
     # The measure is one answer across the shards: no unexplained
     # survivor in the whole population. Runs whatever the shards did,
     # wherever Rust adopts.
-    needs:
-      - adoption
-      - mutants-rust
-    if: always() && needs.adoption.outputs.rust == 'true'
+    needs: mutants-rust
+    if: always() && needs.mutants-rust.result != 'skipped'
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -251,7 +227,7 @@ jobs:
   mutants-go:
     name: mutants / go (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.go == 'true'
+    if: needs.adoption.outputs.go != 'false'
     runs-on: ubuntu-26.04
     # Go's own count, the plan's (#2160): `[mutants] go`, else four;
     # move both together. The leg runs gomu with ONE worker (#1356: four
@@ -325,10 +301,8 @@ jobs:
     name: mutants / go (totals)
     # One answer across Go's shards, whatever they did, wherever Go
     # adopts.
-    needs:
-      - adoption
-      - mutants-go
-    if: always() && needs.adoption.outputs.go == 'true'
+    needs: mutants-go
+    if: always() && needs.mutants-go.result != 'skipped'
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -358,7 +332,7 @@ jobs:
   mutants-python:
     name: mutants / python (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.python == 'true'
+    if: needs.adoption.outputs.python != 'false'
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): `[mutants] python`, else the
     # canon's one, mutmut's one run over the package (#2405). mutmut
@@ -432,10 +406,8 @@ jobs:
     # One answer across Python's shards, whatever they did, wherever
     # Python adopts. A shard whose run failed writes no counts and is
     # named here.
-    needs:
-      - adoption
-      - mutants-python
-    if: always() && needs.adoption.outputs.python == 'true'
+    needs: mutants-python
+    if: always() && needs.mutants-python.result != 'skipped'
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -465,7 +437,7 @@ jobs:
   mutants-typescript:
     name: mutants / typescript (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.typescript == 'true'
+    if: needs.adoption.outputs.typescript != 'false'
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): `[mutants] typescript`, else the
     # canon's eight. No fail-fast: every shard reports its own
@@ -551,10 +523,8 @@ jobs:
     # One answer across TypeScript's shards, whatever they did, wherever
     # TypeScript adopts. A shard that judged nothing writes no counts
     # and is named here.
-    needs:
-      - adoption
-      - mutants-typescript
-    if: always() && needs.adoption.outputs.typescript == 'true'
+    needs: mutants-typescript
+    if: always() && needs.mutants-typescript.result != 'skipped'
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)

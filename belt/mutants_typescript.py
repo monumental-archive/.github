@@ -135,7 +135,7 @@ from typing import NamedTuple
 
 from belt import decoded, findings, tracked
 from belt import shard as shard_
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 
 KILLED = frozenset({"Killed", "Timeout"})
 NO_REASON = "Ignored using a comment"
@@ -945,6 +945,44 @@ def mutated(mutate: str, shard: str, summary_dir: str | None) -> None:
         raise ExceptionGroup(LABEL, refused)
 
 
+def strays() -> list[findings.RefusedError]:
+    """Refuse each tracked StrykerJS config the leg cannot read.
+
+    Returns:
+        One refusal per config in another form than the adoption's.
+
+    """
+    return [
+        findings.RefusedError(
+            f"a StrykerJS config the leg cannot read: {item}",
+            [f"the leg reads {ADOPTION} only; move the config there"],
+            subject=LANGUAGE,
+        )
+        for item in tracked.tracked(*OTHER_CONFIGS)
+        if item != ADOPTION
+    ]
+
+
+def adoption() -> str | Skip:
+    """Find the tracked config that adopts the leg: its first step (#2895).
+
+    Returns:
+        The file, or the skip where no StrykerJS config is tracked.
+
+    Raises:
+        ExceptionGroup: the tree tracks a StrykerJS config, and only in
+            a form the leg cannot read; each is a
+            `findings.RefusedError`.
+
+    """
+    if tracked.has(ADOPTION):
+        return ADOPTION
+    refused = strays()
+    if refused:
+        raise ExceptionGroup(LABEL, refused)
+    return Skip(f"no {ADOPTION} tracked")
+
+
 def run() -> int:
     """Run the leg on this shard.
 
@@ -958,20 +996,13 @@ def run() -> int:
     """
     shard = os.environ.get(SHARD) or "1/1"
     summary_dir = os.environ.get(SUMMARY)
-    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
-        findings.RefusedError(
-            f"a StrykerJS config the leg cannot read: {item}",
-            [f"the leg reads {ADOPTION} only; move the config there"],
-            subject=LANGUAGE,
-        )
-        for item in tracked.tracked(*OTHER_CONFIGS)
-        if item != ADOPTION
-    ]
-    if not tracked.has(ADOPTION):
-        if refused:
-            raise ExceptionGroup(LABEL, refused)
+    adopted = adoption()
+    if isinstance(adopted, Skip):
         summary(summary_dir, f"{shard}\tskipped")
-        return skipped(f"no {ADOPTION} tracked", subject=findings.leg(LABEL))
+        return skipped(adopted.why, subject=findings.leg(LABEL))
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
+        *strays()
+    ]
     try:
         held()
     except* findings.RefusedError as group:

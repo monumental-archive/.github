@@ -46,8 +46,8 @@ jobs:
   # whether it would skip here (#2885). Each conditional job's `if:`
   # reads one output, so a repository without its language shows it
   # skipped, not run-and-skipped, and a job nobody answered for runs. A
-  # job of its own because `hashFiles` is step-only (repo-mutants.yml's
-  # `adoption`). `fuzz-targets` is the fuzz job's matrix (#1899): every
+  # job of its own because a job's `if:` reads another job's outputs and
+  # runs nothing. `fuzz-targets` is the fuzz job's matrix (#1899): every
   # fuzz target the tree declares, and `fuzz` is false where there are
   # none.
   applies:

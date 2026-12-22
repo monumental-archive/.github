@@ -16,11 +16,14 @@ its task cannot disagree. A first step starts no tool but git, so each
 workflow's first job, `applies`, runs this with no toolchain installed,
 and each conditional job carries
 `if: needs.applies.outputs.<job> != 'false'`: GitHub skips it without
-starting a runner, and a job nobody answered for runs.
+starting a runner, and a job nobody answered for runs. In
+repo-mutants.yml that first job is `adoption`, and it answers for each
+language: `rust` is the `mutants-rust` job's (#2895).
 
 A first step that refuses (a `.coverage-floor` off its law, a README
-whose shields name two entries, a lockfile that is not UTF-8) ends this
-command with its refusal: the `applies` job is red by name.
+whose shields name two entries, a lockfile that is not UTF-8, a
+StrykerJS config the leg cannot read) ends this command with its
+refusal: the workflow's first job is red by name.
 
 A job that runs one runner per entry of a list read from the tree
 (MATRICES) applies only where the list is not empty, and the list is an
@@ -58,6 +61,10 @@ from belt import (
     lock_arch,
     lock_idempotent,
     lychee_findings,
+    mutants_go,
+    mutants_python,
+    mutants_rust,
+    mutants_typescript,
     pinact_findings,
     python_properties,
     rust_properties,
@@ -199,8 +206,8 @@ def owner(package: str, modules: list[str]) -> str | None:
     return "." if owning else None
 
 
-# Workflow stem to job id to the first step of the job's command: what it
-# works on, or its `Skip`.
+# Workflow stem to job id (`repo-mutants`: language) to the first step of
+# the job's command: what it works on, or its `Skip`.
 ASKS: dict[str, dict[str, Callable[[], object]]] = {
     "repo-dependencies": {
         "deny": deny_audit.locks,
@@ -218,6 +225,12 @@ ASKS: dict[str, dict[str, Callable[[], object]]] = {
             typescript_properties.population, "audit"
         ),
         "rust-properties": rust_properties.proptests,
+    },
+    "repo-mutants": {
+        "rust": mutants_rust.adoption,
+        "go": mutants_go.adoption,
+        "python": mutants_python.adoption,
+        "typescript": mutants_typescript.adoption,
     },
     "repo-public-api": {
         "semver": semver_audit.manifests,

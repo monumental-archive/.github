@@ -9,8 +9,9 @@ it proves redundant, kill it with an assertion, or (the code must stay
 and no input can tell) exclude its line with a reason at the site.
 
 ADOPTION IS MUTMUT'S OWN CONFIGURATION, tracked at the repository's
-root: a `[mutmut]` section in `setup.cfg`, the one file
-`lint:test-adoption` names. Without one the leg skips clean, by name.
+root: a `[mutmut]` section in `setup.cfg`. Without one the leg skips
+clean, by name; `adoption` is the one test of it, and
+`lint:test-adoption` and repo-mutants.yml ask it (#2895).
 mutmut reads the section itself, and the leg reads only what is
 mutated (`source_paths`). The section names the rest, each the
 repository's own fact (#2706): the tests that judge the package
@@ -66,8 +67,7 @@ shard that holds no module is. A list naming one of this shard's is
 judged by the run's exit and then the verdict; a list naming no mutant
 at all is red. The totals job holds that the population is not empty.
 
-    belt mutants-python adopted      `adopted=true|false`, for GITHUB_OUTPUT
-    belt mutants-python              run the leg
+    belt mutants-python      run the leg on this shard
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ from belt import (
     shard,
     typed_std,
 )
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
 
 LABEL = "audit:mutants: python"
@@ -110,29 +110,28 @@ RESULT = re.compile(r"\s*(\S+): (.+)")
 MUTANT = re.compile(r"(?P<module>.+)\.x[_ǁ](?P<function>[^.]+)__mutmut_[0-9]+")
 
 
-def configuration() -> tuple[str, dict[str, str]] | None:
+def configuration() -> dict[str, str] | Skip:
     """Read the repository's tracked `setup.cfg` [mutmut] section.
 
     Returns:
-        The file and its keys (each value as text), or None when the
-        repository tracks no section.
+        Its keys (each value as text), or the skip where the repository
+        tracks no section.
 
     Raises:
         findings.RefusedError: the file does not parse.
 
     """
-    if not has(SETUP):
-        return None
     parser = configparser.ConfigParser()
-    try:
-        parser.read_string(decoded.load_text(Path(SETUP).read_bytes()))
-    except (OSError, configparser.Error) as bad:
-        raise findings.RefusedError(
-            f"{SETUP} does not parse: {bad}", subject=LEG
-        ) from bad
+    if has(SETUP):
+        try:
+            parser.read_string(decoded.load_text(Path(SETUP).read_bytes()))
+        except (OSError, configparser.Error) as bad:
+            raise findings.RefusedError(
+                f"{SETUP} does not parse: {bad}", subject=LEG
+            ) from bad
     if not parser.has_section("mutmut"):
-        return None
-    return SETUP, dict(parser.items("mutmut"))
+        return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
+    return dict(parser.items("mutmut"))
 
 
 def source_paths(keys: dict[str, str]) -> list[str]:
@@ -257,17 +256,6 @@ def summary(where: str, row: str) -> None:
     (Path(folder) / "python.tsv").write_text(f"{where}\t{row}\n")
 
 
-def adopted() -> int:
-    """Print whether the repository adopts the leg, for GITHUB_OUTPUT.
-
-    Returns:
-        0.
-
-    """
-    print(f"adopted={'true' if configuration() else 'false'}")
-    return 0
-
-
 def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
     """Run mutmut in the pytest environment, every pytest run under the belt's config.
 
@@ -285,39 +273,38 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def adoption() -> list[str] | None:
-    """Read what the repository adopts, and hold it to the leg's rules.
+def adoption() -> list[str] | Skip:
+    """Read what the repository adopts: the leg's first step (#2895).
 
     Returns:
-        The tracked Python files under the source paths, or None when
-        the repository adopts nothing.
+        The tracked Python files under the source paths, or the skip
+        where the repository adopts nothing.
 
     Raises:
         findings.RefusedError: the configuration does not parse, or
             names nothing to mutate.
 
     """
-    found = configuration()
-    if found is None:
-        return None
-    name, keys = found
+    keys = configuration()
+    if isinstance(keys, Skip):
+        return keys
     sources = source_paths(keys)
     if not sources:
         raise findings.RefusedError(
-            f"{name} [mutmut] names no source_paths", subject=LEG
+            f"{SETUP} [mutmut] names no source_paths", subject=LEG
         )
     return tracked(*(str(Path(s) / "*.py") for s in sources))
 
 
-def prepare() -> list[str] | None:
+def prepare() -> list[str] | Skip:
     """Read the adoption and hold it to the leg's rules, before anything runs.
 
     A refused tree still says the tool it lacks (#2500): every refusal
     is said at once, the pytest environment's last.
 
     Returns:
-        The tracked Python files under the source paths, or None when
-        the repository adopts nothing.
+        The tracked Python files under the source paths, or the skip
+        where the repository adopts nothing.
 
     Raises:
         ExceptionGroup: each refusal, a `findings.RefusedError`, in the
@@ -330,8 +317,8 @@ def prepare() -> list[str] | None:
     except findings.RefusedError as refusal:
         refused.append(refusal)
     else:
-        if files is None:
-            return None
+        if isinstance(files, Skip):
+            return files
         if mutation_pragmas.main(files) != 0:
             refused.append(
                 findings.RefusedError(
@@ -411,12 +398,9 @@ def run(where: str) -> int:
 
     """
     files = prepare()
-    if files is None:
+    if isinstance(files, Skip):
         summary(where, "skipped")
-        return skipped(
-            f"no mutmut configuration tracked ({SETUP} [mutmut])",
-            subject=findings.leg(LABEL),
-        )
+        return skipped(files.why, subject=findings.leg(LABEL))
     venv = pytest_env.python(LABEL)
     every = sorted({module_of(f) for f in files})
     k, n = (int(x) for x in where.split("/"))
@@ -428,14 +412,8 @@ def run(where: str) -> int:
     return judge(venv, mine, where)
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    mode: str | None
-
-
 def main(argv: list[str]) -> int:
-    """Run the leg, or say whether the repository adopts it.
+    """Run the leg on the shard MUTANTS_SHARD names.
 
     Returns:
         The leg's status.
@@ -445,17 +423,9 @@ def main(argv: list[str]) -> int:
             error's status.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt mutants-python", description="Run this shard's Python mutants"
-    )
-    modes = parser.add_subparsers(dest="mode")
-    modes.add_parser("adopted", help="print whether the tree adopted mutation")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
-    if args.mode == "adopted":
-        return adopted()
+    ).parse_args(argv)
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except findings.RefusedError as bad:
