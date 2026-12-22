@@ -2197,13 +2197,13 @@ def test_an_argument_an_untracked_file_and_inline_code_are_not_starts(
         "          git ls-files '*.py' | wc -l\n"
         "          ./caller-build.py --release\n"
         "          python3 -c 'print(1)'\n"
-        '          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-tools'
+        '          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard'
         " --helper registry.py\n"
         '          # python3 -I "${ORG_CANON_DIR:?}" registry tag\n'
     )
     assert (
         interpreter_findings(
-            {".github/workflows/x.yml": text}, {"registry.py", "gate_tools.py"}, env=env
+            {".github/workflows/x.yml": text}, {"registry.py", "gate_shard.py"}, env=env
         )
         == []
     )

@@ -14,9 +14,8 @@ coverage:adopt derives it (belt/coverage_adopt.py calls `measure` in
 process). Never the gate: it re-runs the suite instrumented, one package
 at a time, at 6.15 times `go test` (measured on stele).
 
-A command of its own, not a selector of `belt coverage-measure`, so
-that the gate's tool derivation (#1410), which reads every call in the
-scripts a gate task runs, sees gobco called by the audit task alone (#1546's
+A command of its own, not a selector of `belt coverage-measure`, which
+the gate runs: gobco is the audit's and the adoption's alone (#1546's
 ruling).
 
 Both callers measure only where go.mod is tracked, and skip before it;

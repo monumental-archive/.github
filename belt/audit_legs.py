@@ -11,9 +11,8 @@ workflows, the tracked-file condition under which its task does not
 skip. Each workflow's first job, `applies`, runs this helper over the
 tracked files (belt/tracked.py) with no toolchain installed, and each
 conditional job carries `if: needs.applies.outputs.<job> == 'true'`, so GitHub skips it
-without starting a runner. The pathspec meaning and the tracked-file
-listing are #1410's (`gate_tools.matches`, belt/tracked.py's `tracked`):
-one matcher, not two.
+without starting a runner. A pathspec has git's default meaning
+(`matches`).
 
 A job applies when:
 
@@ -48,6 +47,7 @@ and an `if:` on it.
 """
 
 import argparse
+import fnmatch
 import json
 import posixpath
 import re
@@ -57,7 +57,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import coverage_floor, decoded, findings, gate_tools, rust_properties
+from belt import coverage_floor, decoded, findings, rust_properties
 from belt.tracked import tracked as git_tracked
 from belt.tree import MISE
 
@@ -163,6 +163,20 @@ def recorded(root: Path, tracked: list[str], leg: str) -> str | None:
     return f"no {leg} line in {FLOOR}"
 
 
+def matches(pattern: str, path: str) -> bool:
+    """Match a path against one pathspec, with git's default meaning.
+
+    Returns:
+        True when the pattern names the path, a directory above it, or
+        (with a glob character) matches it with `*` crossing `/`.
+
+    """
+    if any(c in pattern for c in "*?["):
+        return fnmatch.fnmatchcase(path, pattern)
+    base = pattern.rstrip("/")
+    return path == base or path.startswith(base + "/")
+
+
 def applies(rows: dict[str, Row], root: Path, tracked: list[str]) -> dict[str, str]:
     """Decide which jobs apply to the tree, and why.
 
@@ -175,9 +189,7 @@ def applies(rows: dict[str, Row], root: Path, tracked: list[str]) -> dict[str, s
         if row.when is None:
             reasons[job] = "applies: every repository"
             continue
-        hit = next(
-            (p for p in tracked for w in row.when if gate_tools.matches(w, p)), None
-        )
+        hit = next((p for p in tracked for w in row.when if matches(w, p)), None)
         if hit is None:
             reasons[job] = "skipped: nothing it reads is tracked"
             continue

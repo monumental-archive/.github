@@ -1,12 +1,11 @@
 """Read what a Python helper runs, exactly, from its syntax tree (#2037).
 
-Two laws ask what a belt or release helper runs: the release job
-installs (tests/repo/release/test_job_installs.py, #1333) and the gate's install
-table (tests/repo/test_gate_tools.py, #1410). The first holds a list to
-cover its calls; the second is held equal to its callers, so a reader
-that guesses is red there in both directions. Both read a helper here,
-and nothing here guesses: a helper names what it runs in shapes that
-say so, and only those shapes are read.
+Two readers ask what a belt or release helper runs: the release job
+installs (tests/repo/release/test_job_installs.py, #1333), which hold a
+job's list to cover its calls, and the readers of a task's guard
+(tests/repo/guards.py, #1410), which follow the scripts it runs. Both
+read a helper here, and nothing here guesses: a helper names what it
+runs in shapes that say so, and only those shapes are read.
 
 - A SCRIPT runs when it is the literal name handed to
   `belt_scripts.script(home, "x.sh")`, the one way a helper reaches a
@@ -21,16 +20,15 @@ say so, and only those shapes are read.
   string constant reads as that string. A list headed `cargo` whose
   second element is a literal word also calls
   `cargo-<word>`: `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov
-  plugin, as gate_tools.py reads `cargo llvm-cov` in shell.
+  plugin.
 - A TASK runs when it is a string inside a subprocess call's
   arguments (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
 
 A tool named only in a message string, a docstring, a comment, a
 variable or a function name is no call. A command computed at run
-time is not read at all, and needs no list: the gate table is held
-both ways, so a row the reader cannot charge is red, and a tool the
-table omits is not installed, so the task fails in the gate.
+time is not read at all: a tool only such a command starts, and the
+job's list omits, is not installed, so the job fails by name.
 
 Stdlib plus belt/call_names.py.
 """

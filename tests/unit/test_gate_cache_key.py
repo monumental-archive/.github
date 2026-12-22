@@ -122,25 +122,6 @@ def test_mise_env_joins_with_dashes() -> None:
     assert "-2026.11.6-ci-linux-p692-" in out["key"]
 
 
-def test_the_left_out_digest_goes_last() -> None:
-    """A narrowed belt (#1410) moves the key and keeps the prefix."""
-    env = {**RUNNER, "ORG_GATE_BELT_DIGEST": "0123456789ab"}
-    out = gate_cache_key.names(
-        "mise-v2", env, gate_cache_key.Facts("2026.11.6", "linux-x64", WHEN, BELT)
-    )
-    assert f"{LOGGED}-b{BELT}-off0123456789ab" == out["key"]
-    assert out["key"].startswith(out["prefix"])
-
-
-def test_nothing_left_out_adds_nothing() -> None:
-    """An empty digest is the full belt: no suffix."""
-    env = {**RUNNER, "ORG_GATE_BELT_DIGEST": ""}
-    out = gate_cache_key.names(
-        "mise-v2", env, gate_cache_key.Facts("2026.11.6", "linux-x64", WHEN, BELT)
-    )
-    assert f"{LOGGED}-b{BELT}" == out["key"]
-
-
 # The version and target are read, never assumed.
 def test_one_version() -> None:
     """Every pin agrees: that is the version."""

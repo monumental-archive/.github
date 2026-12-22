@@ -4,8 +4,7 @@ The task's comment in mise/config.toml has the invariant (#813); the
 check is belt/gate_surface.py's `invariant`, and this is the command
 that feeds it (#2191), the task's one command (#2706). It skips, by
 name, where no .github/workflows/publish.yml is tracked, and where no
-Cargo.toml is tracked outside vendor/; the gate-tools table reads those
-two guards (mise/gate-tools.toml, #1410). After them, in order:
+Cargo.toml is tracked outside vendor/. After those two guards, in order:
 
   a tracked Cargo.toml with no cargo on PATH is red: rust is a build
   input there, and skipping would be the vacuous success;

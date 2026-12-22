@@ -7,8 +7,7 @@ Each `typed` row plants a git tree and a belt directory (the canon's
 row says: they hold the command's wiring, which mypy cannot see. The
 REAL rows run the belt's pinned mypy over planted files, for what the
 delivered config makes mypy refuse; they run where that mypy is
-installed and skip where the gate disables it: a tree with no tracked
-`.py` or `.pyi`, by its gate-tools row.
+installed and skip where it is not.
 
 The last rows run the real mypy and ruff, under the delivered
 `mise/mypy.ini` and `mise/ruff.toml`, on a test file as its libraries

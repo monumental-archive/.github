@@ -42,10 +42,7 @@ git's pathspec `*` crosses `/`, so `*/go.mod` names a module at any
 depth. Tracked files only (belt/tracked.py, #1986), never a walker,
 and vendor/ is not ours to lint. A task that names particular
 workflows (`build-*.yml`, `publish.yml`) is not selecting "the
-workflows" and names its own. mise/gate-tools.toml's `when` rows are
-literal lists, held to these by tests/repo/test_gate_tools.py; the action
-rows name the wider `*action.y*ml`, so the gate installs pinact and
-zizmor wherever this selects a file.
+workflows" and names its own.
 
 Exit 0 with the list (empty when nothing is tracked), 2 on a usage
 error; a git that cannot list is belt/launcher.py's finding, in git's

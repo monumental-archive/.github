@@ -2,14 +2,14 @@
 
 The repository rows of tests/unit/test_gate_shard.py: ci.yml runs the
 plan, the canon's own file shards its `test`, and each property task's
-APPLIES pattern is in its task's guard, read as the gate's install
-table reads it.
+APPLIES pattern is in its task's guard, as tests/repo/guards.py reads
+it.
 """
 
 from belt import gate_shard
 from belt.tracked import tracked
+from tests.repo import guards as reading
 from tests.repo import support as repo_support
-from tests.repo import test_gate_tools as reading
 from tests.support.gate_shard import legs
 
 HERE = repo_support.MISE
@@ -26,10 +26,10 @@ def test_the_workflow_runs_the_plan() -> None:
 def test_the_applies_table_is_each_tasks_guard() -> None:
     """Each pattern is in the task's own guard, which lists that population.
 
-    The guard is read as the gate's install table reads it, in the
-    task's shell or in its command (tests/repo/test_gate_tools.py `guard`,
-    #2706). The TypeScript leg's population is its module's own
-    PROPERTY_FILES, which APPLIES names rather than restates.
+    The guard is read in the task's shell or in its command
+    (tests/repo/guards.py `guard`, #2706). The TypeScript leg's
+    population is its module's own PROPERTY_FILES, which APPLIES names
+    rather than restates.
     """
     guarded = ["test:python-properties"]
     assert sorted([*guarded, "test:typescript-properties"]) == sorted(

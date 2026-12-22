@@ -7,14 +7,14 @@ a table is that a task's guard widens and the row does not, so the job
 is skipped where its task would have run. These rows move that into the
 canon's own gate: for every job of every subject workflow they read the
 `mise run audit:*` tasks its steps run, and every belt script those run,
-with `tests/repo/test_gate_tools.py`'s readers (#1410), find the guard each
+with `tests/repo/guards.py`'s readers (#1410), find the guard each
 skips on, and fail when the row is narrower than the guard or the job
 carries no `if:` on it.
 
 A GUARD is what a task tests before its first "skipped" exit, or, for
 a task whose file is one command, what the command's `main` tests
 before it returns `skipped(...)` (#2706; the reading is
-test_gate_tools.py's `guard`). A task with neither, or one whose guard
+guards.py's `guard`). A task with neither, or one whose guard
 names no pathspec, runs everywhere, and its job must be
 unconditional. A job that runs no task (the seed draw) exists for the
 jobs that need it and takes their guards. A belt command a task starts
@@ -40,13 +40,12 @@ import pytest
 from belt import (
     audit_legs,
     decoded,
-    gate_tools,
     launcher,
     python_runs,
     workflow_yaml,
 )
+from tests.repo import guards as reading
 from tests.repo import support as repo_support
-from tests.repo import test_gate_tools as reading
 from tests.support.audit_legs import Table, applies
 
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
@@ -271,7 +270,7 @@ def table_drift(
         missing = sorted(
             p
             for p in guard.paths
-            if not any(w == p or gate_tools.matches(w, p) for w in when)
+            if not any(w == p or audit_legs.matches(w, p) for w in when)
         )
         if missing:
             out.append(

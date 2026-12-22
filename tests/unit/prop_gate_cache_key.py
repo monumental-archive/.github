@@ -72,7 +72,6 @@ ENV: st.SearchStrategy[dict[str, str]] = st.fixed_dictionaries(
         "ImageOS": st.sampled_from(["ubuntu24", "macos15"]),
         "MISE_ENV": st.sampled_from(["ci", "a,b"]),
         "ORG_MISE_CONFIG_HASH": HEX,
-        "ORG_GATE_BELT_DIGEST": HEX,
     },
 )
 
