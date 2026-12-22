@@ -33,8 +33,8 @@ of a split test leg also runs `build` (where the tree has one) and
 SHARD COUNTS ARE THE REPOSITORY'S CONTENT, in one tracked file it owns
 at its root, `shards.toml` (FILE):
 
-    runners = ["ubuntu-26.04", "ubuntu-26.04-arm"]
-                                      the test leg's runners (#2932)
+    platforms = ["linux-x64", "linux-arm64"]
+                                      the test leg's platforms (#2932)
     lint = 4                          the lint leg's shards
     [test]
     "test:unit" = 4                   a test task's shards
@@ -46,7 +46,7 @@ at its root, `shards.toml` (FILE):
     python = 8                        repo-deep-tests.yml's properties
 
 Anything the file does not name gets the canon's default from
-mise/gate-shards.toml: its runner, one job per task, and its lint and
+mise/gate-shards.toml: its platform, one job per task, and its lint and
 per-language counts. A repository with no file plans as it does today. The file is
 read by the plan only, never a workflow input. A count is an exact
 integer from 1 to the canon's ceiling; anything else, an unknown key, a
@@ -64,16 +64,23 @@ The plan can fail a gate, never pass one: the first row of a split leg
 re-reads the closure from mise itself and reds when it differs from the
 one the plan read.
 
-THE TEST LEG RUNS ON EVERY RUNNER THE FILE NAMES (#2932): one row per
-runner, per task and per shard of one, each runner running the whole
+THE TEST LEG RUNS ON EVERY PLATFORM THE FILE NAMES (#2932): one row per
+platform, per task and per shard of one, each platform running the whole
 leg. The lint and properties legs read the source, the same on every
-platform, and keep the canon's own runner, the first of its default
-list. A test leg on two runners is a split leg, so its floor is judged
-once, over what every runner measured. A runner is one PLATFORMS names,
-whose platform the belt's lock covers; any other is red by name. A row
-on a runner other than the canon's own says so in its label. Each
-runner's rows report under a directory of its own name, and `union`
-holds each runner's shards to the population that runner reported.
+platform, and keep the canon's own, the first of its default list. A
+test leg on two platforms is a split leg, so its floor is judged once,
+over what every platform measured. A row on a platform other than the
+canon's own says so in its label. Each platform's rows report under a
+directory of its own name, and `union` holds each platform's shards to
+the population that platform reported.
+
+THE CANON ALONE NAMES IMAGES (#2940). A repository names a platform,
+mise's own lock platform name. mise/gate-shards.toml maps each one the
+gate has to the hosted image that serves it, the one place a label
+is written, and Renovate moves it there; a row carries both, `runs-on`
+reads the image, and everything a person reads names the platform. A
+platform that table does not hold, or the belt's lock does not cover, is
+red by name.
 
 THE LINT DEAL is belt/shard.py's `deal`, longest first by the times the
 default branch kept (#2664): each lint shard's one `mise run` writes its
@@ -128,9 +135,6 @@ BELT = MISE / "config.toml"
 FILE = "shards.toml"
 LINTS = "lint:*"
 LEGS = ("lint", "test", "properties")
-# Each hosted runner the test leg may name, and the platform mise locks
-# its tools under there (#2932).
-PLATFORMS = {"ubuntu-26.04": "linux-x64", "ubuntu-26.04-arm": "linux-arm64"}
 # The root mise configs a repository's tasks are defined in.
 CONFIGS = ("mise.toml", ".mise.toml", ".config/mise.toml", ".config/mise/config.toml")
 # Where each split leg's closure starts, and whether the start's own run
@@ -161,9 +165,14 @@ ADAPTED = {
 
 @dataclass(frozen=True)
 class Costs:
-    """mise/gate-shards.toml as decoded: the canon's defaults."""
+    """mise/gate-shards.toml as decoded: the canon's defaults.
 
-    runners: list[str]
+    `images` is each platform the gate has, and the hosted runner label
+    that serves it.
+    """
+
+    platforms: list[str]
+    images: dict[str, str]
     lint_shards: int
     ceiling: int
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
@@ -173,7 +182,7 @@ class Costs:
 class Counts:
     """The repository's shards.toml as decoded; empty where it has none."""
 
-    runners: list[str] = field(default_factory=list)
+    platforms: list[str] = field(default_factory=list)
     lint: int | None = None
     tasks: dict[str, dict[str, int]] = field(default_factory=dict)
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
@@ -183,7 +192,7 @@ def load(path: Path = TABLE) -> Costs:
     """Read the canon's defaults.
 
     Returns:
-        Its shard defaults and ceiling.
+        Its platforms, their images, its shard defaults and ceiling.
 
     Raises:
         findings.RefusedError: a field is missing, or not the type it
@@ -192,8 +201,14 @@ def load(path: Path = TABLE) -> Costs:
     """
     doc = decoded.load_toml(path.read_bytes())
     shards = decoded.as_object(doc.get("shards"), "shards")
-    named = decoded.as_array(shards.get("runners"), "shards.runners")
-    runners = [decoded.as_str(r, "shards.runners") for r in named]
+    named = decoded.as_array(shards.get("platforms"), "shards.platforms")
+    platforms = [decoded.as_str(p, "shards.platforms") for p in named]
+    images = {
+        platform: decoded.as_str(image, f"shards.images.{platform}")
+        for platform, image in decoded.as_object(
+            shards.get("images"), "shards.images"
+        ).items()
+    }
     lint_shards = decoded.as_int(shards.get("lint"), "shards.lint")
     ceiling = decoded.as_int(shards.get("ceiling"), "shards.ceiling")
     languages: dict[str, dict[str, int]] = {}
@@ -212,28 +227,28 @@ def load(path: Path = TABLE) -> Costs:
             "shards: every count from 1 to the ceiling, and the ceiling at"
             f" most {MATRIX_LIMIT}"
         )
-    return Costs(runners, lint_shards, ceiling, languages)
+    return Costs(platforms, images, lint_shards, ceiling, languages)
 
 
-def runners_of(value: object, red: list[str]) -> list[str]:
-    """Read the test leg's runners from the repository's file.
+def platforms_of(value: object, images: dict[str, str], red: list[str]) -> list[str]:
+    """Read the test leg's platforms from the repository's file.
 
     Returns:
-        The runners, in the file's order; none after naming why the
-        value is not a list of them.
+        The platforms, in the file's order; none after naming why the
+        value is not a list of ones `images` serves.
 
     """
     if not decoded.is_strings(value) or not value:
-        red.append(f"{FILE}: runners = {value!r} is not a list of runners")
+        red.append(f"{FILE}: platforms = {value!r} is not a list of platforms")
         return []
-    known = ", ".join(PLATFORMS)
+    known = ", ".join(images)
     defects = [
-        f"{FILE}: runners: {name}: not a runner the gate has ({known})"
+        f"{FILE}: platforms: {name}: not a platform the gate has ({known})"
         for name in value
-        if name not in PLATFORMS
+        if name not in images
     ]
     defects += [
-        f"{FILE}: runners: {name}: named {n} times"
+        f"{FILE}: platforms: {name}: named {n} times"
         for name, n in collections.Counter(value).items()
         if n > 1
     ]
@@ -281,8 +296,8 @@ def table_of(key: str, value: object, ceiling: int, red: list[str]) -> dict[str,
     return out
 
 
-def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
-    """Read the repository's file, as decoded.
+def counts_of(doc: dict[str, object], costs: Costs) -> Counts:
+    """Read the repository's file, as decoded, within the canon's bounds.
 
     Returns:
         Its counts.
@@ -293,20 +308,20 @@ def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
 
     """
     red: list[str] = []
-    runners: list[str] = []
+    platforms: list[str] = []
     lint = None
     tasks: dict[str, dict[str, int]] = {}
     languages: dict[str, dict[str, int]] = {}
     for key, value in doc.items():
-        if key == "runners":
-            runners = runners_of(value, red)
+        if key == "platforms":
+            platforms = platforms_of(value, costs.images, red)
         elif key == "lint":
-            lint = count(value, "lint", ceiling, red)
+            lint = count(value, "lint", costs.ceiling, red)
         elif key in STARTS or key in LANGUAGES:
             into = (tasks if key in STARTS else languages).setdefault(key, {})
-            into.update(table_of(key, value, ceiling, red))
+            into.update(table_of(key, value, costs.ceiling, red))
         else:
-            known = ", ".join(("runners", "lint", *STARTS, *LANGUAGES))
+            known = ", ".join(("platforms", "lint", *STARTS, *LANGUAGES))
             red.append(f"{FILE}: {key}: not a key the file holds ({known})")
     for leg, table in languages.items():
         for name, got in sorted(table.items()):
@@ -319,10 +334,10 @@ def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
         raise ExceptionGroup(
             f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
         )
-    return Counts(runners, lint, tasks, languages)
+    return Counts(platforms, lint, tasks, languages)
 
 
-def read_counts(files: list[str], root: Path, ceiling: int) -> Counts:
+def read_counts(files: list[str], root: Path, costs: Costs) -> Counts:
     """Read the repository's file where it is tracked.
 
     Returns:
@@ -339,7 +354,7 @@ def read_counts(files: list[str], root: Path, ceiling: int) -> Counts:
         doc = decoded.load_toml((root / FILE).read_bytes())
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(str(err), subject=FILE) from err
-    return counts_of(doc, ceiling)
+    return counts_of(doc, costs)
 
 
 type Task = dict[str, object]
@@ -603,13 +618,13 @@ def leg_tasks(
 
 
 def leg_shares(
-    leg: str, named: dict[str, int], tasks: dict[str, Task], runners: int
+    leg: str, named: dict[str, int], tasks: dict[str, Task], platforms: int
 ) -> tuple[list[tuple[str, int]], list[str]]:
     """Split one leg into its tasks, each with its shards.
 
     Returns:
         Each task and its count, or `ci:<leg>` whole where the leg is one
-        row on one runner or no task applies; and the defects of the
+        row on one platform or no task applies; and the defects of the
         tasks and of the counts the file names for them.
 
     """
@@ -630,30 +645,27 @@ def leg_shares(
                 " every shard would run all of it"
             )
     shares = [(t, named.get(t, 1)) for t in names]
-    if not shares or runners * sum(n for _, n in shares) == 1:
+    if not shares or platforms * sum(n for _, n in shares) == 1:
         shares = [(f"ci:{leg}", 1)]
     return shares, red
 
 
-def unlocked(runners: list[str], belt: Path) -> list[str]:
-    """Name each runner whose platform the belt's lock does not cover (#2932).
+def unlocked(platforms: list[str], belt: Path) -> list[str]:
+    """Name each platform the belt's lock does not cover (#2932).
 
     Returns:
-        One line per such runner, with the tools its lock lacks there.
+        One line per such platform, with the tools its lock lacks there.
 
     """
-    if not runners:
+    if not platforms:
         return []
     lock = belt.with_name("mise.lock")
-    platforms = {name: PLATFORMS[name] for name in runners}
-    missing = lock_platforms.lacking(
-        *lock_platforms.installed(belt, lock), platforms.values()
-    )
+    missing = lock_platforms.lacking(*lock_platforms.installed(belt, lock), platforms)
     return [
-        f"{FILE}: runners: {name}: the belt's {lock.name} has no {key} entry for"
-        f" {', '.join(f'{tool}@{version}' for tool, version in missing[key])}"
-        for name, key in platforms.items()
-        if key in missing
+        f"{FILE}: platforms: {name}: the belt's {lock.name} has no entry there for"
+        f" {', '.join(f'{tool}@{version}' for tool, version in missing[name])}"
+        for name in platforms
+        if name in missing
     ]
 
 
@@ -667,28 +679,35 @@ def plan(
 
     Raises:
         ExceptionGroup: a refusal for each defect in the task graph, and
-            each runner the belt's lock does not cover; the repository's
+            each platform the belt's lock does not cover; the repository's
             file is read_counts' refusal.
 
     """
-    counts = read_counts(files, root, costs.ceiling)
+    counts = read_counts(files, root, costs)
     tasks = task_table(files, root, belt)
-    red = unlocked(counts.runners, belt)
-    home = costs.runners[0]
+    red = unlocked(counts.platforms, belt)
+    home = costs.platforms[0]
     shares = {"lint": [("ci:lint", counts.lint or costs.lint_shards)]}
-    runners = {
+    platforms = {
         "lint": [home],
-        "test": counts.runners or costs.runners,
+        "test": counts.platforms or costs.platforms,
         "properties": [home],
     }
     for leg in STARTS:
         named = counts.tasks.get(leg, {})
-        shares[leg], defects = leg_shares(leg, named, tasks, len(runners[leg]))
+        shares[leg], defects = leg_shares(leg, named, tasks, len(platforms[leg]))
         red += defects
     rows: list[dict[str, object]] = [
-        {"leg": leg, "task": task, "shard": k, "of": of, "runner": runner}
+        {
+            "leg": leg,
+            "task": task,
+            "shard": k,
+            "of": of,
+            "platform": platform,
+            "image": costs.images[platform],
+        }
         for leg in LEGS
-        for runner in runners[leg]
+        for platform in platforms[leg]
         for task, of in shares[leg]
         for k in range(1, of + 1)
     ]
@@ -711,12 +730,12 @@ def label(row: dict[str, object], home: str) -> str:
 
     A task named as its leg is (the canon's one `test`) is said once,
     and so is a task whose name begins with its leg's and a colon
-    (#2407): `test:unit` already says its leg. A row on any runner but
-    `home`, the canon's own, says which (#2932).
+    (#2407): `test:unit` already says its leg. A row on any platform
+    but `home`, the canon's own, says which (#2932).
 
     Returns:
         `lint 2/4`, `test`, `test 3/8`, `test:unit`, `test:unit 3/4`,
-        `test:unit 3/4 on ubuntu-26.04-arm`.
+        `test:unit 3/4 on linux-arm64`.
 
     """
     leg, task, at, of = row["leg"], row["task"], row["shard"], row["of"]
@@ -727,7 +746,7 @@ def label(row: dict[str, object], home: str) -> str:
     else:
         name = f"{leg} {task}"
     share = f" {at}/{of}" if of != 1 else ""
-    where = f" on {row['runner']}" if row["runner"] != home else ""
+    where = f" on {row['platform']}" if row["platform"] != home else ""
     return f"{name}{share}{where}"
 
 
@@ -740,7 +759,7 @@ def plan_languages(
         Each language's count: the repository's where it names one.
 
     """
-    counts = read_counts(files, root, costs.ceiling)
+    counts = read_counts(files, root, costs)
     return costs.languages[leg] | counts.languages.get(leg, {})
 
 
@@ -1002,33 +1021,33 @@ def untimed(directory: Path) -> list[str]:
 def union(directory: str) -> int:
     """Hold every row's shard reports to the plan's tasks, and to their times.
 
-    Each runner's rows report under `<directory>/<runner>`, and are held
-    on their own (#2932): every runner runs the whole test leg.
+    Each platform's rows report under `<directory>/<platform>`, and are
+    held on their own (#2932): every platform runs the whole test leg.
 
     Returns:
         0 when every sharded task's union is its whole population on
-        every runner, and every shard that ran units left its time
+        every platform, and every shard that ran units left its time
         report.
 
     Raises:
         ExceptionGroup: a refusal for each shard that left no time
-            report and each union that is not whole, naming its runner.
+            report and each union that is not whole, naming its platform.
 
     """
     planned: dict[str, dict[str, int]] = {}
     for row in plan(load(), tracked(), Path.cwd()):
         if row["leg"] != "lint":
-            counts = planned.setdefault(str(row["runner"]), {})
+            counts = planned.setdefault(str(row["platform"]), {})
             counts[str(row["task"])] = int(str(row["of"]))
     red: list[str] = []
-    for runner, counts in planned.items():
-        reports = Path(directory) / runner
-        red += [f"{runner}: {line}" for line in untimed(reports)]
+    for platform, counts in planned.items():
+        reports = Path(directory) / platform
+        red += [f"{platform}: {line}" for line in untimed(reports)]
         shares = [f"{task}={n}" for task, n in sorted(counts.items())]
         try:
             shard.main(["union", str(reports), *shares])
         except ExceptionGroup as group:
-            red += [f"{runner}: {refusal}" for refusal in group.exceptions]
+            red += [f"{platform}: {refusal}" for refusal in group.exceptions]
     if red:
         raise ExceptionGroup(
             "the shards' reports", [findings.RefusedError(line) for line in red]

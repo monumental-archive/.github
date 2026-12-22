@@ -10,7 +10,7 @@
 # sharded is the repository's own content, in its tracked root
 # `shards.toml` (belt/gate_shard.py reads it, in the plan only); these
 # are what a repository gets for anything its file does not name.
-# `runners` are the test leg's (#2932), the whole leg on each; the lint
+# `platforms` are the test leg's (#2932), the whole leg on each; the lint
 # and properties legs run on the first, whatever a repository names. The
 # lint leg's shards; one shard per test or properties task, so no test
 # count lives here; and one count per language for repo-mutants.yml and
@@ -18,9 +18,22 @@
 # be, here or in a repository's file, so every matrix stays under
 # GitHub's 256 jobs.
 [shards]
-runners = ["ubuntu-26.04"]
+platforms = ["linux-x64"]
 lint = 4
 ceiling = 128
+
+# The hosted image that serves each platform the gate has (#2940), the
+# one place a label for the gate's rows is written. A platform is mise's
+# own lock platform name, and a repository names only that. Renovate
+# moves each label through the marker above it (renovate.json), on the
+# branch that moves the workflows' `runs-on` literals.
+[shards.images]
+# renovate: gate-image
+linux-x64 = "ubuntu-26.04"
+# renovate: gate-image
+linux-arm64 = "ubuntu-26.04-arm"
+# renovate: gate-image
+macos-arm64 = "macos-26"
 
 # Rust and Go four, round-robin (edtf #107 set Rust's from its first
 # run); Python one: mutmut is one run over the package, and a

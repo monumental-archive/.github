@@ -169,8 +169,8 @@ jobs:
       # leg's shards, then one row per test or properties task and per
       # shard of one, as the repository splits its own work (its tasks)
       # and shards it (its tracked shards.toml), the test leg's rows once
-      # per runner that file names (#2932). belt/gate_shard.py says how;
-      # a defect in the file, or a runner the belt's lock does not cover,
+      # per platform that file names (#2932). belt/gate_shard.py says how;
+      # a defect in the file, or a platform the belt's lock does not cover,
       # is red here, by name.
       - name: Plan the gate's shards
         id: shards
@@ -230,15 +230,16 @@ jobs:
   # the `coverage` job below judges the floor once, over all of it, and
   # holds the shards' union to each task's whole population.
   #
-  # THE TEST LEG'S RUNNERS ARE THE REPOSITORY'S (#2932): `runners` in its
-  # shards.toml, else the canon's default in mise/gate-shards.toml. Each
-  # runs the whole leg. The lint and properties legs read the source, the
-  # same on every platform, and keep the canon's own runner. Every row
-  # carries its runner.
+  # THE TEST LEG'S PLATFORMS ARE THE REPOSITORY'S (#2932): `platforms` in
+  # its shards.toml, else the canon's default in mise/gate-shards.toml.
+  # Each runs the whole leg. The lint and properties legs read the source,
+  # the same on every platform, and keep the canon's own. Every row
+  # carries its platform, which names it, and the image that serves it,
+  # which the canon's file alone says (#2940).
   gate:
     name: gate (${{ matrix.label }})
     needs: plan
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.legs) }}
@@ -622,9 +623,9 @@ jobs:
             ${{ matrix.leg == 'test' && matrix.task != 'ci:test'
             && format('{0}/coverage-run', runner.temp) || '' }}
           # Where each shard writes what it ran (#2160, belt/shard.py),
-          # and each unit's time beside it (#2664): under its runner's
-          # name, since two runners run the same shards (#2932).
-          ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.runner }}
+          # and each unit's time beside it (#2664): under its
+          # platform's name, since two platforms run the same shards (#2932).
+          ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
