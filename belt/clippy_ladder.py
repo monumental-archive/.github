@@ -7,14 +7,21 @@ above it said nine, and `docs/best-practices.md` answered
 `warnings_strict` with nine. One list, every caller, no way for them
 to disagree.
 
-LEVELS ARE STATED AS GROUPS MINUS NAMED EXCLUSIONS, never as a list of
-lints to enable. Both forms measured identically at standup (97
-findings on release-lab) and they fail in opposite directions: an
+THE STABLE GROUPS ARE STATED AS GROUPS MINUS NAMED EXCLUSIONS, never as
+a list of lints to enable. Both forms measured identically at standup
+(97 findings on release-lab) and they fail in opposite directions: an
 enable list is fail-OPEN, so a restriction group that grows leaves
 enforcement quietly behind; the exclusion form is fail-CLOSED, so a new
 lint arrives already enforced and a renamed exclusion stops applying
 and goes red where someone reads it. `docs/tooling-verdicts.md` carries
 the reasoning for each name.
+
+NURSERY IS NAMED LINT BY LINT (#2931). It is clippy's unstable group,
+and a remedy there can change what a program does or costs, so a lint a
+Rust bump adds is off until its page is read and its remedy probed, as
+a biome nursery rule is (#2813). What keeps that list from falling
+behind is belt/clippy_nursery.py, which holds it against the lints the
+toolchain's own clippy has in the group.
 
 The two allows that are NOT contradictions are in `GROUPS` with their
 own reasons, because they are properties of how the org runs clippy
@@ -65,8 +72,6 @@ GROUPS = (
     "-D",
     "clippy::pedantic",
     "-D",
-    "clippy::nursery",
-    "-D",
     "clippy::cargo",
     "-D",
     "clippy::restriction",
@@ -76,13 +81,92 @@ GROUPS = (
     "clippy::multiple_crate_versions",
 )
 
+# THE NURSERY LINTS THAT ARE ON: every one clippy has at Rust 1.100.1. A
+# name a toolchain does not know is an error under `-D warnings`
+# (E0602), so a lint a bump adds is named once every repository's pin
+# has it.
+NURSERY = (
+    "as_ptr_cast_mut",
+    "branches_sharing_code",
+    "clear_with_drain",
+    "coerce_container_to_any",
+    "collection_is_never_read",
+    "debug_assert_with_mut_call",
+    "derive_partial_eq_without_eq",
+    "doc_link_code",
+    "empty_enums",
+    "equatable_if_let",
+    "fallible_impl_from",
+    "future_not_send",
+    "imprecise_flops",
+    "iter_on_empty_collections",
+    "iter_on_single_items",
+    "iter_with_drain",
+    "large_stack_frames",
+    "literal_string_with_formatting_args",
+    "missing_const_for_fn",
+    "needless_collect",
+    "needless_pass_by_ref_mut",
+    "needless_type_cast",
+    "non_send_fields_in_send_ty",
+    "option_if_let_else",
+    "or_fun_call",
+    "path_buf_push_overwrite",
+    "read_zero_byte_vec",
+    "redundant_clone",
+    "redundant_pub_crate",
+    "search_is_some",
+    "set_contains_or_insert",
+    "significant_drop_in_scrutinee",
+    "significant_drop_tightening",
+    "single_option_map",
+    "string_lit_as_bytes",
+    "suboptimal_flops",
+    "suspicious_operation_groupings",
+    "too_long_first_doc_paragraph",
+    "trailing_empty_array",
+    "trait_duplication_in_bounds",
+    "transmute_undefined_repr",
+    "trivial_regex",
+    "tuple_array_conversions",
+    "type_repetition_in_bounds",
+    "uninhabited_references",
+    "unnecessary_struct_initialization",
+    "unused_peekable",
+    "unused_rounding",
+    "use_self",
+    "useless_let_if_seq",
+    "volatile_composites",
+    "while_float",
+)
+
+# The nursery lints that are off, each with its reason. Clippy allows
+# the group by default, so an entry here is a verdict and no flag.
+NURSERY_OFF: dict[str, str] = {}
+
 
 def flags() -> list[str]:
     """Spell the ladder as the words that ride clippy's `--`.
 
     Returns:
-        The groups, then an `-A` for each named contradiction.
+        The groups, a `-D` for each named nursery lint, then an `-A` for
+        each named contradiction.
 
     """
+    denied = [word for name in NURSERY for word in ("-D", f"clippy::{name}")]
     allowed = [word for name in CONTRADICTIONS for word in ("-A", f"clippy::{name}")]
-    return [*GROUPS, *allowed]
+    return [*GROUPS, *denied, *allowed]
+
+
+def described() -> str:
+    """Say what the ladder holds, for the line a clean task prints.
+
+    Returns:
+        The stable groups with the count of named contradictions, then
+        the count of named nursery lints.
+
+    """
+    return (
+        f"every stable group (restriction minus {len(CONTRADICTIONS)} named"
+        f" contradictions) and {len(NURSERY)} named nursery lints"
+    )

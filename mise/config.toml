@@ -2057,22 +2057,24 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/deny"
 
 [tasks."lint:rust"]
-description = "Rust lint + format check (clippy at every group, restriction minus named contradictions; rustfmt at its stable maximum)"
+description = "Rust lint + format check (clippy at every stable group, restriction minus named contradictions, and each named nursery lint; rustfmt at its stable maximum)"
 dir = "{{cwd}}"
 # The Rust half of the language layer (#445). clippy compiles PACKAGES
 # through cargo, not a file list, so `org_tracked` cannot feed it — the
 # lint:go situation exactly, and safe for the same reason: an untracked
 # .rs file inside a tracked crate is a build input rustc would also see.
 #
-# LEVELS ARE STATED AS GROUPS MINUS NAMED EXCLUSIONS, never as a list of
-# lints to enable. The two forms measure identically today (97 findings
+# THE STABLE GROUPS ARE STATED AS GROUPS MINUS NAMED EXCLUSIONS, never as
+# a list of lints to enable. The two forms measure identically today (97 findings
 # on release-lab either way) and fail in opposite directions. An enable
 # list is fail-OPEN: the restriction group grew by N lints in the last
 # toolchain bump, none of them are in our list, and enforcement quietly
 # fails to grow. The exclusion form is fail-CLOSED: a new lint arrives
 # already enforced with no canon edit, and if one of the excluded names
 # is ever renamed away the exclusion stops applying, the contradiction
-# fires, and the gate goes red where someone will read it.
+# fires, and the gate goes red where someone will read it. Nursery,
+# clippy's unstable group, is named lint by lint in the ladder instead
+# (#2931), so a nursery lint a bump adds is off until it is named.
 #
 # THE EXCLUSIONS ARE MECHANICAL CONTRADICTIONS, not taste. No count is
 # spelled here, and none should be: the run counts the flags it applied
