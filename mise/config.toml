@@ -3622,19 +3622,18 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/coverage-exclusions"
 
 [tasks."lint:test-adoption"]
-description = "A repository that ships Rust, Go, Python or TypeScript tracks its mutation file and a .coverage-floor (#1910)"
+description = "A repository that ships Rust, Go, Python or TypeScript adopts its mutation leg and tracks a .coverage-floor (#1910)"
 dir = "{{cwd}}"
 # audit:mutants and coverage:check are adopted by a tracked file, and
 # each skips clean, by name, where the file is absent: a repository
 # could ship a language with no mutation run and no floor, green
-# (#1910). The tree says what a repository ships, so the rule reads it
-# — file names only, nothing opened — and names, per missing file, the
-# language, one file that ships it, and the remedy. The language table
-# and each row's mutation leg live in belt/testing_adoption.py; its
-# test reads each leg's guard, so the two cannot name different files.
-# What an adoption file must contain stays each leg's business. No
-# repository list and no small-code exemption: a repository that does
-# not want the obligation does not ship the language.
+# (#1910). The tree's file names say what a repository ships, and each
+# shipped language's mutation command says whether its leg would skip
+# (#2895): the rule names the language, one file that ships it, the
+# leg's own words, and the remedy. The language table is
+# belt/testing_adoption.py's. No repository list and no small-code
+# exemption: a repository that does not want the obligation does not
+# ship the language.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/test-adoption"
 
 [tasks."coverage:check"]

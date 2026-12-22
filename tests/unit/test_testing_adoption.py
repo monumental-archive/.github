@@ -4,12 +4,12 @@ A repository could ship a language with no mutation file and no
 `.coverage-floor`, and every leg skipped clean, by name, green. Each
 row tracks the named files in a tree of its own and runs the judgment
 there, in this process, ended as the launcher ends it: the command
-reads the tracked files itself (#2706).
+reads the tracked files itself (#2706), and asks each mutation leg's
+own first step whether the tree adopts it (#2895).
 
 Each red row asserts its message, not just the exit status: a planted
 row scored on exit alone can pass for the wrong reason. The task's
-file over the canon's own tree, and the table held to the legs'
-guards, are tests/repo/test_testing_adoption.py's.
+file over the canon's own tree is tests/repo/test_testing_adoption.py's.
 """
 
 from typing import TYPE_CHECKING, NamedTuple, Protocol
@@ -17,17 +17,17 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 import pytest
 
 from belt import launcher, testing_adoption
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support import shared as support
-
 TASK = "lint:test-adoption"
 FLOOR = ".coverage-floor"
 MUTATION = "tracking it adopts the leg; docs/tooling-verdicts.md says what it holds"
 ADOPT = "mise run coverage:adopt writes it"
+NO_MUTMUT = "no mutmut configuration tracked (setup.cfg [mutmut])"
 SKIPPED = f"{TASK}: ships none of Rust, Go, Python, TypeScript, skipped\n"
 
 
@@ -42,8 +42,11 @@ class Judged(NamedTuple):
 class Lint(Protocol):
     """Judge a tracked tree of the named files, in this process."""
 
-    def __call__(self, files: list[str]) -> Judged:
-        """Judge the files, with a README beside them, all tracked."""
+    def __call__(self, files: list[str], setup: str = support.MUTMUT_SETUP) -> Judged:
+        """Judge the files, with a README beside them, all tracked.
+
+        Each is empty but `setup.cfg`, which holds `setup`.
+        """
         ...
 
 
@@ -64,11 +67,11 @@ def lint(
     as_task(TASK)
     monkeypatch.chdir(tmp_path)
 
-    def judged(files: list[str]) -> Judged:
+    def judged(files: list[str], setup: str = support.MUTMUT_SETUP) -> Judged:
         for name in ["README.md", *files]:
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.touch()
+            path.write_text(setup if name == "setup.cfg" else "")
         track(tmp_path)
         status = launcher.ended(lambda: testing_adoption.main([]))
         out, err = capfd.readouterr()
@@ -84,8 +87,17 @@ def test_rust_without_its_mutation_file_is_red(lint: Lint) -> None:
     assert done.returncode == 1, done.stdout
     assert not done.stdout
     assert (
-        f"{TASK}: ships Rust (Cargo.toml) but tracks no"
-        f" .cargo/mutants.toml — {MUTATION}\n"
+        f"{TASK}: ships Rust (Cargo.toml) but no"
+        f" .cargo/mutants.toml tracked — {MUTATION}\n"
+    ) == done.stderr
+
+
+def test_go_without_a_gomuignore_is_red(lint: Lint) -> None:
+    """`go.mod` with no `.gomuignore`: red, in the Go leg's words."""
+    done = lint(["go.mod", FLOOR])
+    assert done.returncode == 1, done.stdout
+    assert (
+        f"{TASK}: ships Go (go.mod) but no .gomuignore tracked — {MUTATION}\n"
     ) == done.stderr
 
 
@@ -101,10 +113,9 @@ def test_each_missing_file_is_its_own_line(lint: Lint) -> None:
     done = lint(["crates/b/Cargo.toml", "Cargo.toml", "tools/x.py"])
     assert done.returncode == 1, done.stdout
     assert (
-        f"{TASK}: ships Rust (Cargo.toml) but tracks no"
-        f" .cargo/mutants.toml — {MUTATION}\n"
-        f"{TASK}: ships Python (tools/x.py) but tracks no"
-        f" setup.cfg — {MUTATION}\n"
+        f"{TASK}: ships Rust (Cargo.toml) but no"
+        f" .cargo/mutants.toml tracked — {MUTATION}\n"
+        f"{TASK}: ships Python (tools/x.py) but {NO_MUTMUT} — {MUTATION}\n"
         f"{TASK}: ships Rust (Cargo.toml), Python (tools/x.py)"
         f" but tracks no {FLOOR} — {ADOPT}\n"
     ) == done.stderr
@@ -117,13 +128,45 @@ def test_python_tests_alone_ship_no_python(lint: Lint) -> None:
     assert done.stdout == SKIPPED
 
 
-def test_python_without_a_mutmut_section_is_red(lint: Lint) -> None:
+def test_python_without_a_setup_cfg_is_red(lint: Lint) -> None:
     """One non-test `.py` is shipped Python: red without `setup.cfg`."""
     done = lint(["tools/x.py", FLOOR])
     assert done.returncode == 1, done.stdout
     assert (
-        f"{TASK}: ships Python (tools/x.py) but tracks no setup.cfg — {MUTATION}\n"
+        f"{TASK}: ships Python (tools/x.py) but {NO_MUTMUT} — {MUTATION}\n"
     ) == done.stderr
+
+
+def test_a_setup_cfg_with_no_mutmut_section_is_red(lint: Lint) -> None:
+    """A `setup.cfg` tracked for another tool adopts nothing (#2895)."""
+    done = lint(["tools/x.py", "setup.cfg", FLOOR], setup="[flake8]\n")
+    assert done == (
+        1,
+        "",
+        f"{TASK}: ships Python (tools/x.py) but {NO_MUTMUT} — {MUTATION}\n",
+    )
+
+
+def test_a_leg_that_refuses_is_said_beside_the_rest(lint: Lint) -> None:
+    """A refused configuration, in the leg's words, hides no other line (#2500)."""
+    done = lint(
+        ["Cargo.toml", "tools/x.py", "setup.cfg", "src/a.ts", "stryker.config.mjs"],
+        setup="[mutmut]\n",
+    )
+    assert done == (
+        1,
+        "",
+        (
+            f"{TASK}: ships Rust (Cargo.toml) but no"
+            f" .cargo/mutants.toml tracked — {MUTATION}\n"
+            f"{TASK}: python: setup.cfg [mutmut] names no source_paths\n"
+            f"{TASK}: typescript: a StrykerJS config the leg cannot read:"
+            " stryker.config.mjs\n"
+            "  the leg reads stryker.config.json only; move the config there\n"
+            f"{TASK}: ships Rust (Cargo.toml), Python (tools/x.py), TypeScript"
+            f" (src/a.ts) but tracks no {FLOOR} — {ADOPT}\n"
+        ),
+    )
 
 
 def test_typescript_without_stryker_is_red(lint: Lint) -> None:
@@ -131,8 +174,8 @@ def test_typescript_without_stryker_is_red(lint: Lint) -> None:
     done = lint(["src/a.ts", FLOOR])
     assert done.returncode == 1, done.stdout
     assert (
-        f"{TASK}: ships TypeScript (src/a.ts) but tracks no"
-        f" stryker.config.json — {MUTATION}\n"
+        f"{TASK}: ships TypeScript (src/a.ts) but no"
+        f" stryker.config.json tracked — {MUTATION}\n"
     ) == done.stderr
 
 
@@ -181,8 +224,8 @@ def test_the_shallowest_file_is_named_before_the_first_by_name(lint: Lint) -> No
     done = lint(["a/b/Cargo.toml", "z/Cargo.toml", FLOOR])
     assert done.returncode == 1, done.stdout
     assert (
-        f"{TASK}: ships Rust (z/Cargo.toml) but tracks no"
-        f" .cargo/mutants.toml — {MUTATION}\n"
+        f"{TASK}: ships Rust (z/Cargo.toml) but no"
+        f" .cargo/mutants.toml tracked — {MUTATION}\n"
     ) == done.stderr
 
 

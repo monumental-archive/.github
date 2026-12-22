@@ -108,7 +108,7 @@ from belt import (
     shard,
     typed_std,
 )
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
 
 if TYPE_CHECKING:
@@ -908,6 +908,16 @@ def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
         return judge(leg.log, found)
 
 
+def adoption() -> str | Skip:
+    """Find the tracked config that adopts the leg: its first step (#2895).
+
+    Returns:
+        The file, or the skip where it is not tracked.
+
+    """
+    return ADOPTION if has(ADOPTION) else Skip(f"no {ADOPTION} tracked")
+
+
 def run(named: tuple[int, int]) -> int:
     """Run the leg on this shard of the tree in the working directory.
 
@@ -923,9 +933,10 @@ def run(named: tuple[int, int]) -> int:
 
     """
     k, n = named
-    if not has(ADOPTION):
+    adopted = adoption()
+    if isinstance(adopted, Skip):
         summary(f"{k}/{n}\tskipped")
-        return skipped(f"no {ADOPTION} tracked", subject=findings.leg(LABEL))
+        return skipped(adopted.why, subject=findings.leg(LABEL))
     reasons()
     marked = skips()
     if marked:

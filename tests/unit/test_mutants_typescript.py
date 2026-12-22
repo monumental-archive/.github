@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import findings, launcher, mutants_typescript
+from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -265,6 +266,41 @@ def test_no_config_skips_clean_by_name(
     assert not done.stderr
     assert log == []
     assert planted_state.counts() == "1/1\tskipped\n"
+
+
+def test_the_adopting_config_or_the_skip(planted_state: Planted) -> None:
+    """The first step (#2895): the tracked config, or its skip."""
+    assert mutants_typescript.adoption() == Skip("no stryker.config.json tracked")
+    planted_state.track("stryker.config.json", "{}")
+    assert mutants_typescript.adoption() == "stryker.config.json"
+
+
+def test_a_stray_config_alone_is_refused_by_the_first_step(
+    planted_state: Planted,
+) -> None:
+    """Another StrykerJS config and no `stryker.config.json`: each refused (#2895)."""
+    planted_state.track("stryker.conf.js", "")
+    planted_state.track(".stryker.conf.json", "{}")
+    with pytest.RaisesGroup(stray(".stryker.conf.json"), stray("stryker.conf.js")):
+        mutants_typescript.adoption()
+
+
+def stray(item: str) -> pytest.RaisesExc[findings.RefusedError]:
+    """Expect one stray config's refusal: its words, the leg's subject.
+
+    Returns:
+        The matcher.
+
+    """
+    said = (
+        f"a StrykerJS config the leg cannot read: {item}",
+        ("the leg reads stryker.config.json only; move the config there",),
+        "typescript",
+    )
+    return pytest.RaisesExc(
+        findings.RefusedError,
+        check=lambda refused: (str(refused), refused.detail, refused.subject) == said,
+    )
 
 
 def test_an_untracked_config_is_not_adoption(planted_state: Planted) -> None:

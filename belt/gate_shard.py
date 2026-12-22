@@ -18,9 +18,9 @@ so does `test`'s own run if it has one. A repository that wants its slow
 suite on a runner of its own makes that suite a task of its own. The
 properties leg is the closure of `ci:properties`, split the same way,
 and a belt task there gets a row only where its command's own first
-step finds something to run (APPLIES, #2885): the rule
-repo-mutants.yml's adoption keeps, decided before any tool is
-installed. A leg of one row, or of none, is today's `ci:<leg>`.
+step finds something to run (APPLIES, #2885), asked before any tool is
+installed, as belt/audit_legs.py asks each scheduled job's. A leg of
+one row, or of none, is today's `ci:<leg>`.
 
 A row runs `mise run <task>`, its own depends included: a dependency
 that is also a row of its own runs twice, and that is accepted (ruled

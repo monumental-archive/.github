@@ -222,6 +222,12 @@ def test_an_empty_tree_runs_no_job(asked: Asked) -> None:
             "rust-properties": f"{none} tracked Cargo.lock locks proptest",
             "fuzz": f"{none} fuzz target is declared",
         },
+        "repo-mutants": {
+            "rust": f"{none} .cargo/mutants.toml tracked",
+            "go": f"{none} .gomuignore tracked",
+            "python": f"{none} mutmut configuration tracked (setup.cfg [mutmut])",
+            "typescript": f"{none} stryker.config.json tracked",
+        },
         "repo-public-api": {"semver": f"{none} Cargo.toml tracked"},
         "repo-records": {
             "links": f"{none} markdown tracked",
@@ -239,6 +245,17 @@ def test_a_lockfile_with_no_property_file_skips_the_job(asked: Asked) -> None:
     assert got.reasons["typescript-properties"] == (
         "skipped: no *.prop.test.{ts,tsx,mts,cts} tracked"
     )
+
+
+def test_a_mutmut_section_alone_runs_pythons_mutants(asked: Asked) -> None:
+    """One language's config tracked: its job runs, and no other's (#2895)."""
+    got = asked({"setup.cfg": support.MUTMUT_SETUP}, "repo-mutants")
+    assert got.outputs == {
+        "rust": "false",
+        "go": "false",
+        "python": "true",
+        "typescript": "false",
+    }
 
 
 def test_a_readme_with_no_shield_skips_the_job(
@@ -337,6 +354,23 @@ def test_a_first_step_that_refuses_is_red_by_name(
     assert "bestpractices=" not in out
     assert err.splitlines()[-1].endswith(
         "README shields name more than one entry: 1, 2"
+    ), err
+
+
+@pytest.mark.usefixtures("_step")
+def test_a_stray_stryker_config_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A config the TypeScript leg cannot read ends the adoption job (#2895)."""
+    planted({"stryker.config.mjs": "export default {};\n"})
+    status = launcher.ended(lambda: audit_legs.main(["repo-mutants"]))
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert "typescript=" not in out
+    assert err.endswith(
+        f"{STEP}: typescript: a StrykerJS config the leg cannot read:"
+        " stryker.config.mjs\n"
+        "  the leg reads stryker.config.json only; move the config there\n"
     ), err
 
 
@@ -606,6 +640,6 @@ def test_a_workflow_with_no_job_to_ask_is_a_usage_error(
     assert ended.value.code == support.USAGE
     assert err.endswith(
         "argument workflow: invalid choice: 'repo-own-audits' (choose from"
-        " 'repo-deep-tests', 'repo-dependencies', 'repo-public-api',"
-        " 'repo-records')\n"
+        " 'repo-deep-tests', 'repo-dependencies', 'repo-mutants',"
+        " 'repo-public-api', 'repo-records')\n"
     ), err
