@@ -44,7 +44,7 @@ honestly blocked on.
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
 | biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"` and every nursery rule the org names (a nursery rule is on only when named, #2813), domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Four stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Seven nursery rules are off (2026-12-06, biome 2.6.9, four #2562, one #2564, one #2570): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
-| ruff (`aqua:astral-sh/ruff`) | Python lint + format in the gate (`lint:python`) at `select = ["ALL"]` + named preview rules |
+| ruff (`aqua:astral-sh/ruff`) | Python and ruff config lint + format in the gate (`lint:python`) at `select = ["ALL"]` + named preview rules |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
@@ -1235,29 +1235,35 @@ were on, generated once from that listing. `preview = true` and
 `select = ["ALL"]` stay. A bump adds no preview rule: one arrives
 when ruff promotes it to stable, through `ALL`, or when a change
 names it with its page read and probed. One ruff removes is an
-unknown selector, and the bump is red by name; one it renames is
-remapped without a word from a config file, and 0.17.7's 197 renames
-went red only where a test reads a rule's name from ruff's output
-(#2848). The list is kept in ruff's current names. A rule's name in
-the list is its record that it was read and stays; there is no entry
-here for each. The 140 pages were read in full and each candidate
-probed: `unused-self` fires on a pytest test method in a class, and
-the tree has no test class; `reimplemented-starmap`'s own page says
-`starmap` is the slower form since Python 3.12, and the tree's two
-sites are a form a reviewer could choose; the twelve
-`suspicious-*-import` rules are audit prompts like `S404`, with no
-site in the tree that meets one; `compare-to-empty-string` keeps the
-scope of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10).
+unknown selector, and the bump is red by name. One it renames is
+remapped without a word in the config ruff runs under: 0.17.7 renamed
+197 rules, and its bump went red only where a test reads a rule's
+name from ruff's output (#2848). So `lint:python` hands ruff every
+tracked ruff config as an input beside the Python (#2851), and
+`renamed-rule`, one of the named rules, is red on an old name;
+`fix:python` writes the new one. A rule's name in the list is its record
+that it was read and stays; there is no entry here for each. The 140
+pages were read in full and each candidate probed: `unused-self` fires
+on a pytest test method in a class, and the tree has no test class;
+`reimplemented-starmap`'s own page says `starmap` is the slower form
+since Python 3.12, and the tree's two sites are a form a reviewer could
+choose; the twelve `suspicious-*-import` rules are audit prompts like
+`S404`, with no site in the tree that meets one;
+`compare-to-empty-string` keeps the scope of #2602;
+`pytest-fixture-autouse` stays (owner, 2026-12-10).
 `tests/unit/test_ruff_config.py` plants an autouse fixture, red by name.
 Ruff is pre-1.0 and its **minor versions may change lint results
 deliberately** (rules promoted to stable, behaviour changed).
 
-The measurement that justifies `lint:python` demanding a tracked config:
-the same script yields **48 findings under `ALL` and zero under ruff's
-defaults** (E4/E7/E9/F). A repo that forgets `ruff.toml` does not get a
-weaker gate — it gets a green one that looked at almost nothing. Unlike
-biome, a nested ruff config is harmless: ruff's config
-discovery is hierarchical by design, so it needs no `.stub` rename.
+The config is the belt's, delivered (#445), never ruff's default
+selection: the same script yields **48 findings under `ALL` and zero
+under ruff's defaults** (E4/E7/E9/F), a green gate that looked at almost
+nothing. `lint:python` and `fix:python` both pass
+`--config mise/ruff.toml`, and neither checks for a config of the
+repository's own. One that is there sets nothing: probed 2026-12-22 on
+ruff 0.17.7, a `pkg/ruff.toml` ignoring `unused-import` leaves an unused
+import in `pkg/m.py` red under that call. It is read only as an input,
+linted like any other (#2851).
 
 The settings below are not preferences:
 

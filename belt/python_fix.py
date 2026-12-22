@@ -1,10 +1,13 @@
-"""fix:python: ruff's safe fixes, then ruff's format, over the tracked Python.
+"""fix:python: ruff's safe fixes, then its format, over what lint:python reads.
 
 The task's comment in mise/config.toml has the rule; this is its body
-(#2706). Reads the Python (belt/selections.py) and hands it to ruff at
-the delivered config, `mise/ruff.toml` in the package's own tree:
-`ruff check --fix --exit-zero`, then `ruff format`, the formatter last
-(#2496). No Python tracked is the task's skip.
+(#2706). Reads the Python and ruff's configuration files
+(belt/selections.py) and hands them to ruff at the delivered config,
+`mise/ruff.toml` in the package's own tree: `ruff check --fix
+--exit-zero`, then `ruff format`, the formatter last (#2496). In a
+configuration file the fix writes a renamed or coded selector as the
+rule's current name (#2851), and the formatter changes nothing. No
+Python and no ruff config tracked is the task's skip.
 
 Usage:
   belt python-fix
@@ -21,7 +24,7 @@ from belt.tree import MISE
 
 
 def main(argv: list[str]) -> int:
-    """Fix, then format, the tracked Python.
+    """Fix, then format, the tracked Python and ruff configs.
 
     Returns:
         0 on a skip or when both ran clean, else the first red ruff's
@@ -31,9 +34,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt python-fix", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = selections.selected("python")
+    files = selections.selected("python") + selections.selected("ruff-configs")
     if not files:
-        return skipped("no Python tracked")
+        return skipped("no Python or ruff config tracked")
     config = str(MISE / "ruff.toml")
     status = tool_run.over(
         ["ruff", "check", "--config", config, "--fix", "--exit-zero"], files

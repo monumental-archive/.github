@@ -33,7 +33,10 @@ SELECTION names, in the order given, for mise/tracked.sh's
 - `cargo-manifests`, `cargo-locks`, `mise-locks`: every `Cargo.toml`,
   `Cargo.lock` or `mise.lock`, at the root and below it;
 - `markdown`: `*.md` and `*.markdown`; `sql`: `*.sql`; `python`:
-  `*.py` and `*.pyi`.
+  `*.py` and `*.pyi`;
+- `ruff-configs`: every `ruff.toml`, `.ruff.toml` or `pyproject.toml`,
+  at the root and below it: the configuration files ruff reads as
+  input beside the Python (#2851).
 
 git's pathspec `*` crosses `/`, so `*/go.mod` names a module at any
 depth. Tracked files only (belt/tracked.py, #1986), never a walker,
@@ -86,6 +89,14 @@ SELECTIONS: dict[str, tuple[str, ...]] = {
     "mise-locks": ("mise.lock", "*/mise.lock"),
     "sql": ("*.sql",),
     "python": ("*.py", "*.pyi"),
+    "ruff-configs": (
+        "ruff.toml",
+        "*/ruff.toml",
+        ".ruff.toml",
+        "*/.ruff.toml",
+        "pyproject.toml",
+        "*/pyproject.toml",
+    ),
 }
 
 

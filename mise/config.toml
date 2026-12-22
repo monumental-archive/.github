@@ -1641,15 +1641,18 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/biome-domains"
 # lint:markdown — ruff covers exactly one language. (lint:biome is
 # tool-named because biome covers five.)
 [tasks."lint:python"]
-description = "Python lint + format check (ruff, select ALL + named preview rules)"
+description = "Python and ruff config lint + format check (ruff, select ALL + named preview rules)"
 dir = "{{cwd}}"
-# A tracked ruff config is REQUIRED once Python is tracked, for the same
-# reason biome's config is generated rather than defaulted, and with a
-# sharper edge: ruff's DEFAULT selection is E4/E7/E9/F, a few dozen rules
-# out of ~900. Measured at standup on this repo's own script — 48
-# findings under `ALL`, ZERO under the defaults. A repo that forgets the
-# config does not get a weaker gate, it gets a green one that checked
-# almost nothing.
+# Reads every tracked `*.py` and `*.pyi`, and every tracked `ruff.toml`,
+# `.ruff.toml` and `pyproject.toml`: ruff's configuration files are
+# inputs too, because ruff remaps a selector it has renamed without a
+# word from the config it runs under, and its `renamed-rule` is red on
+# one only in a file it is handed (#2851).
+#
+# The config is the belt's, `mise/ruff.toml`, never ruff's default
+# selection, which is E4/E7/E9/F, a few dozen rules out of ~900. Measured
+# at standup on this repo's own script: 48 findings under `ALL`, ZERO
+# under the defaults.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/python"
 
 [tasks."lint:python-types"]
@@ -1694,9 +1697,12 @@ lock = "worktree"
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/actions"
 
 [tasks."fix:python"]
-description = "Apply ruff's safe fixes and rewrite Python to canonical format"
+description = "Apply ruff's safe fixes to Python and ruff configs, and rewrite Python to canonical format"
 dir = "{{cwd}}"
 lock = "worktree"
+# Reads what lint:python reads: in a ruff config the fix writes a renamed
+# or coded selector as the rule's current name (#2851).
+#
 # Safe fixes only: --unsafe-fixes is never wired into a belt task, on the
 # same rule as fix:biome — a fixer must be runnable without reading its
 # diff first.

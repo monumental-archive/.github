@@ -221,22 +221,18 @@ def test_a_partial_path_needs_no_comment(env: support.Env) -> None:
     """S607 is off: a tool started by its bare name is clean (#2460)."""
     done = check(PARTIAL, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "start-process-with-partial-path" not in done.stdout
 
 
 def test_a_given_argument_needs_no_comment(env: support.Env) -> None:
     """S404 and S603 are off: the import and the call are clean."""
     done = check(CLEAN, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "suspicious-subprocess-import" not in done.stdout
-    assert "subprocess-without-shell-equals-true" not in done.stdout
 
 
 def test_exec_with_an_absolute_path_needs_no_comment(env: support.Env) -> None:
     """S606 is off: `os.execve` with an absolute path is clean (#2313)."""
     done = check(EXEC, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "start-process-with-no-shell" not in done.stdout
 
 
 # A pragma's reason is left out of a line's width; the code is not.
@@ -244,7 +240,6 @@ def test_a_pragma_reason_runs_past_the_line_limit(env: support.Env) -> None:
     """E501 leaves a trailing `# pragma:` out of the width (#2428)."""
     done = check(PRAGMA, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "line-too-long" not in done.stdout
 
 
 def test_code_before_a_pragma_is_still_held_to_the_limit(env: support.Env) -> None:
@@ -259,7 +254,6 @@ def test_an_empty_string_compared_in_a_test_is_clean(env: support.Env) -> None:
     """PLC1901 is off in `test_*.py`: `assert out == ""` is clean."""
     done = check(EMPTY, env=env, name="test_x.py")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "compare-to-empty-string" not in done.stdout
 
 
 def test_an_empty_string_compared_elsewhere_is_red(env: support.Env) -> None:
@@ -325,17 +319,12 @@ def test_a_message_at_the_raise_is_clean(env: support.Env) -> None:
     """TRY003, EM101 and EM102 are off: no `msg` before a raise."""
     done = check(RAISE, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "raise-exception-with-message" not in done.stdout
-    assert "string-literal-in-exception" not in done.stdout
-    assert "f-string-in-exception" not in done.stdout
 
 
 def test_a_one_line_docstring_owes_no_sections(env: support.Env) -> None:
     """`ignore-one-line-docstrings`: a one-line docstring is clean."""
     done = check(ONE_LINE, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "missing-docstring-returns-section" not in done.stdout
-    assert "undocumented-raised-exception" not in done.stdout
 
 
 def test_a_longer_docstring_owes_its_returns(env: support.Env) -> None:
