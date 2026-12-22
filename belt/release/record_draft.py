@@ -56,12 +56,11 @@ Needs `gh` on PATH and a `GH_TOKEN` that may edit the release.
 from __future__ import annotations
 
 import argparse
-import collections
 import datetime as dt
 import os
 from dataclasses import dataclass
 
-from belt import decoded, findings
+from belt import decoded, findings, inputs
 from belt.release import forge
 
 # The marker every record opens with; audit:drafts reads it.
@@ -85,17 +84,12 @@ class Draft:
 
 
 def checked(draft: Draft) -> None:
-    """Refuse a draft the inputs do not name, or a kind of record not kept.
+    """Refuse a kind of record not kept.
 
     Raises:
-        findings.RefusedError: REPO or TAG is unset, or KIND is neither
-            kind.
+        findings.RefusedError: KIND is neither kind.
 
     """
-    if not draft.repo:
-        raise findings.RefusedError("REPO is unset")
-    if not draft.tag:
-        raise findings.RefusedError("TAG is unset")
     if draft.kind not in KINDS:
         raise findings.RefusedError(
             f"KIND must be burn or rehearsal, got '{draft.kind}'"
@@ -310,22 +304,21 @@ def main(argv: list[str]) -> int:
     """Record the draft the environment names.
 
     Returns:
-        The exit status, 0: a refusal is the launcher's to end.
+        The exit status, 0: a refusal, the reader's of an input not set
+        among them, is the launcher's to end.
 
     """
     argparse.ArgumentParser(
         prog="belt record-draft", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    # An unset input reads as empty, as a step's unset variable does.
-    env = collections.defaultdict(str, os.environ)
     record(
         Draft(
-            repo=env["REPO"] or env["GITHUB_REPOSITORY"],
-            tag=env["TAG"],
-            kind=env["KIND"],
-            run_url=env["RUN_URL"],
-            fixed_forward=env["FIXED_FORWARD"],
-            registries=env["REGISTRIES"],
+            repo=os.environ.get("REPO") or inputs.required("GITHUB_REPOSITORY"),
+            tag=inputs.required("TAG"),
+            kind=inputs.required("KIND"),
+            run_url=os.environ.get("RUN_URL", ""),
+            fixed_forward=os.environ.get("FIXED_FORWARD", ""),
+            registries=os.environ.get("REGISTRIES", ""),
         )
     )
     return 0

@@ -1383,7 +1383,12 @@ def test_an_unset_input_is_named(
     )
     out = "".join(capfd.readouterr())
     assert code == 1, out
-    assert f"::error::registry: {'UNTRUSTED_IMAGES is not set'}\n" in out
+    assert out == "::error::registry: UNTRUSTED_IMAGES must be set\n"
+
+
+def test_an_input_stated_blank_is_blank() -> None:
+    """A name the step states empty is its value, not a refusal (#2909)."""
+    assert not registry.Registry({"FACTS": ""}).need("FACTS")
 
 
 HELP = {

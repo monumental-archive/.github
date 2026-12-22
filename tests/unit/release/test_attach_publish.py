@@ -371,6 +371,30 @@ def test_rehearsal_stays_a_draft_and_records_it(
     assert "https://github.com/example/project/actions/runs/42" in notes
 
 
+@pytest.mark.parametrize(
+    ("name", "made"),
+    [
+        ("TAG", []),
+        ("GITHUB_REPOSITORY", []),
+        ("GITHUB_SERVER_URL", ["release view", "release upload"]),
+        ("GITHUB_RUN_ID", ["release view", "release upload"]),
+    ],
+)
+def test_an_input_not_set_is_refused(
+    attach_and_publish: AttachAndPublish,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    made: list[str],
+) -> None:
+    """A rehearsal names the input, and claims no draft (#2909)."""
+    attach_and_publish.enter(monkeypatch, "true", dry_run="true")
+    monkeypatch.delenv(name)
+    assert launcher.ended(lambda: attach_publish.main([])) == 1
+    assert capfd.readouterr() == ("", f"{COMMAND}: {name} must be set\n")
+    assert subcommands(attach_and_publish.calls()) == made
+
+
 # Each `gh` call a run makes, by the draft state that reaches it: the
 # subcommand, and how many calls the run has made when it fails.
 FAILING: list[tuple[str, str, int]] = [

@@ -602,6 +602,38 @@ def test_a_refused_oidc_request_names_the_status(
     assert publish_crates.EXCHANGE not in urls
 
 
+@pytest.mark.parametrize(
+    ("name", "ran"),
+    [
+        ("ORG_USER_AGENT", []),
+        (
+            "ACTIONS_ID_TOKEN_REQUEST_URL",
+            ["metadata --no-deps --format-version 1 --locked"],
+        ),
+        (
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+            ["metadata --no-deps --format-version 1 --locked"],
+        ),
+    ],
+)
+def test_an_input_not_set_is_refused(
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    publish: Publish,
+    name: str,
+    ran: list[str],
+) -> None:
+    """The input is named, and nothing is exchanged or published (#2909)."""
+    publishing = publish(WASM)
+    monkeypatch.delenv(name)
+    status = launcher.ended(lambda: publish_crates.main([]))
+    run = publishing.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == f"publish-crates: {name} must be set\n"
+    assert run.cargo == ran
+    assert all(url.startswith("https://index.") for url, _ in run.curl)
+
+
 def test_an_oidc_answer_with_no_token_is_refused() -> None:
     """An OIDC answer that is not an object holding a string value (#1682)."""
     rows = [
@@ -624,17 +656,15 @@ def test_an_oidc_answer_with_no_token_is_refused() -> None:
         env = {
             "ACTIONS_ID_TOKEN_REQUEST_URL": OIDC_URL,
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t",
-            "ORG_USER_AGENT": USER_AGENT,
         }
         with pytest.raises(findings.RefusedError) as refused:
-            publish_crates.exchange_token(env, fetch)
+            publish_crates.exchange_token(env, USER_AGENT, fetch)
         assert str(refused.value).startswith(said), refused.value
 
 
 EXCHANGE_ENV = {
     "ACTIONS_ID_TOKEN_REQUEST_URL": OIDC_URL,
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t",
-    "ORG_USER_AGENT": USER_AGENT,
 }
 
 
@@ -664,7 +694,7 @@ def test_an_exchange_answer_with_no_token_is_refused() -> None:
         publish_crates.Response(200, b'{"token": null}'),
     )
     with pytest.raises(findings.RefusedError) as refused:
-        publish_crates.exchange_token(EXCHANGE_ENV, fetch)
+        publish_crates.exchange_token(EXCHANGE_ENV, USER_AGENT, fetch)
     assert (
         str(refused.value)
         == "the crates.io token exchange's answer's token is not a string"
@@ -688,7 +718,7 @@ def test_a_host_that_never_answered_is_named_as_nothing(
         publish_crates.Response(exchanged, b'{"token": "t"}'),
     )
     with pytest.raises(findings.RefusedError) as refused:
-        publish_crates.exchange_token(EXCHANGE_ENV, fetch)
+        publish_crates.exchange_token(EXCHANGE_ENV, USER_AGENT, fetch)
     assert str(refused.value).startswith(said), refused.value
 
 

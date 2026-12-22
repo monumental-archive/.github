@@ -28,12 +28,11 @@ stdlib only.
 from __future__ import annotations
 
 import argparse
-import os
 import pathlib
 import re
 import subprocess
 
-from belt import decoded, findings, workflow_command
+from belt import decoded, findings, inputs, workflow_command
 
 CHECKSUMS = pathlib.Path("checksums.txt")
 MANIFEST = pathlib.Path("evidence-manifest.json")
@@ -175,8 +174,8 @@ def resolve(repo: str) -> tuple[str, str]:
 def main(argv: list[str]) -> int:
     """Resolve the release and hand its facts to the next jobs.
 
-    A release that cannot be resolved is refused, and the launcher
-    writes the refusal.
+    A release that cannot be resolved is refused, as is an input not
+    set, and the launcher writes the refusal.
 
     Returns:
         The step's exit status: 0 resolved, else `gh`'s.
@@ -187,10 +186,10 @@ def main(argv: list[str]) -> int:
         description="Resolve the release and hand its facts to the next jobs",
     ).parse_args(argv)
     try:
-        tag, outputs = resolve(os.environ["GITHUB_REPOSITORY"])
+        tag, outputs = resolve(inputs.required("GITHUB_REPOSITORY"))
     except subprocess.CalledProcessError as failed:
         return failed.returncode
-    with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+    with pathlib.Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
         out.write(outputs)
     workflow_command.notice(f"proving {tag} reproduces")
     return 0

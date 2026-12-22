@@ -196,15 +196,15 @@ def refused(recorder: Recorder, message: str, **inputs: str) -> None:
 @pytest.mark.parametrize(
     ("inputs", "message"),
     [
-        ({"TAG": "v1.0.0", "KIND": "burn"}, "REPO is unset"),
-        ({"REPO": "o/r", "KIND": "burn"}, "TAG is unset"),
+        ({"TAG": "v1.0.0", "KIND": "burn"}, "GITHUB_REPOSITORY must be set"),
+        ({"REPO": "o/r", "KIND": "burn"}, "TAG must be set"),
         (
             {"REPO": "o/r", "TAG": "v1.0.0", "KIND": "cleanup"},
             "KIND must be burn or rehearsal, got 'cleanup'",
         ),
         (
             {"REPO": "o/r", "TAG": "v1.0.0"},
-            "KIND must be burn or rehearsal, got ''",
+            "KIND must be set",
         ),
         (
             {

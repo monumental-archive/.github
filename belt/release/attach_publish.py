@@ -44,7 +44,7 @@ import os
 import pathlib
 import subprocess
 
-from belt import decoded, findings, workflow_command
+from belt import decoded, findings, inputs, workflow_command
 from belt.release import record_draft
 
 DIST = pathlib.Path("dist")
@@ -176,7 +176,8 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> None:
         check=True,
     )
     if dry_run:
-        server, run_id = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_RUN_ID"]
+        server = inputs.required("GITHUB_SERVER_URL")
+        run_id = inputs.required("GITHUB_RUN_ID")
         record_draft.record(
             record_draft.Draft(
                 repo=repo,
@@ -199,9 +200,9 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> None:
 def main(argv: list[str]) -> int:
     """Attach and publish, or converge on a published release.
 
-    A refusal (rebuilt assets that differ, a manifest that cannot be
-    read, a rehearsal's record that cannot be written) is the
-    launcher's to write.
+    A refusal (an input not set, rebuilt assets that differ, a manifest
+    that cannot be read, a rehearsal's record that cannot be written) is
+    the launcher's to write.
 
     Returns:
         The step's exit status: a failing `gh`'s own, else 0.
@@ -211,7 +212,7 @@ def main(argv: list[str]) -> int:
         prog="belt attach-publish",
         description="Attach and publish, or converge on a published release",
     ).parse_args(argv)
-    tag, repo = os.environ["TAG"], os.environ["GITHUB_REPOSITORY"]
+    tag, repo = inputs.required("TAG"), inputs.required("GITHUB_REPOSITORY")
     try:
         draft = subprocess.run(
             [

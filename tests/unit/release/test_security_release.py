@@ -795,8 +795,8 @@ def test_an_engine_that_crashes_is_not_a_verdict(repo: Repo) -> None:
 @pytest.mark.parametrize(
     ("name", "message"),
     [
-        ("PLAN", "PLAN is unset — belt prepare-release writes it"),
-        ("GITHUB_REPOSITORY", "GITHUB_REPOSITORY is unset"),
+        ("PLAN", "PLAN must be set (belt prepare-release writes it)"),
+        ("GITHUB_REPOSITORY", "GITHUB_REPOSITORY must be set"),
     ],
 )
 def test_each_input_is_required(repo: Repo, name: str, message: str) -> None:
@@ -813,7 +813,7 @@ def test_an_unset_input_is_raised_as_the_refusal(
     with pytest.raises(findings.RefusedError) as refused:
         security_release.main([])
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "PLAN is unset — belt prepare-release writes it",
+        "PLAN must be set (belt prepare-release writes it)",
         "",
         1,
     )

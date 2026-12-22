@@ -32,9 +32,10 @@ stdlib only.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 from dataclasses import dataclass
+
+from belt import inputs
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,8 @@ def issue(run: Run) -> tuple[str, str]:
 def main(argv: list[str]) -> int:
     """File the issue.
 
+    An input not set ends it at the launcher (the reader's refusal).
+
     Returns:
         `gh issue create`'s exit status.
 
@@ -107,16 +110,17 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt repro-issue", description="File the issue"
     ).parse_args(argv)
-    env = os.environ
-    repo, run_id = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"]
+    repo = inputs.required("GITHUB_REPOSITORY")
+    run_id = inputs.required("GITHUB_RUN_ID")
+    server = inputs.required("GITHUB_SERVER_URL")
     title, body = issue(
         Run(
-            tag=env["TAG"],
-            cls=env["CLASS"],
-            manifest=env["MANIFEST"],
-            compare=env["COMPARE"],
+            tag=inputs.required("TAG"),
+            cls=inputs.required("CLASS"),
+            manifest=inputs.stated("MANIFEST"),
+            compare=inputs.required("COMPARE"),
             run_id=run_id,
-            run_url=f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{run_id}",
+            run_url=f"{server}/{repo}/actions/runs/{run_id}",
         )
     )
     return subprocess.run([

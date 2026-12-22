@@ -199,6 +199,33 @@ def test_typed_release_hands_its_manifest_on(
     )
 
 
+def test_no_repository_is_refused(
+    read_the_latest_release: ReadTheLatestRelease,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without GITHUB_REPOSITORY nothing is asked of the forge (#2909)."""
+    read_the_latest_release.enter(monkeypatch)
+    monkeypatch.delenv("GITHUB_REPOSITORY")
+    assert launcher.ended(lambda: repro_resolve.main([])) == 1
+    assert capfd.readouterr() == ("", f"{COMMAND}: GITHUB_REPOSITORY must be set\n")
+    assert not (read_the_latest_release.tmp / "gh-calls").exists()
+
+
+def test_no_outputs_file_is_refused(
+    read_the_latest_release: ReadTheLatestRelease,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without GITHUB_OUTPUT the release is never said to be proven (#2909)."""
+    read_the_latest_release.enter(monkeypatch)
+    monkeypatch.delenv("GITHUB_OUTPUT")
+    assert launcher.ended(lambda: repro_resolve.main([])) == 1
+    out, err = capfd.readouterr()
+    assert err == f"{COMMAND}: GITHUB_OUTPUT must be set\n"
+    assert "proving" not in out
+
+
 def test_schema_one_manifest_is_not_handed_on(
     read_the_latest_release: ReadTheLatestRelease,
     capfd: pytest.CaptureFixture[str],
