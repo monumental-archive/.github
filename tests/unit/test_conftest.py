@@ -1,28 +1,36 @@
 """The hooks every test runs under, each run on a planted test (#2177).
 
 Each row plants a test with pytester and runs it in this process, with
-a planted conftest that takes the two hooks from tests/conftest.py,
-so the row sees each do its work: the environment cleared, the working
-directory held. The `flushed` fixture's rows run in this process: a
+a planted conftest that takes the three hooks from tests/conftest.py,
+so the row sees each do its work: the environment cleared for a test
+and for its file's import, and given back after; the working directory
+held. The `flushed` fixture's rows run in this process: a
 line printed with `flush=True` is kept, one printed bare is not, and
 the stand-in is standard output only while the row runs.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    import pytest
 
     from tests.support import shared as support
 
 # What a hook in a linked worktree inherits, and any other job variable.
 PLANTED = ("GIT_DIR", "GIT_INDEX_FILE", "ORG_PLANTED_BY_THE_JOB")
-CONFTEST = "from tests.conftest import pytest_runtest_setup, pytest_runtest_teardown\n"
+CONFTEST = """\
+from tests.conftest import (
+    pytest_collection,
+    pytest_runtest_setup,
+    pytest_runtest_teardown,
+)
+"""
 
 
 def test_a_variable_the_job_sets_never_reaches_a_test(
@@ -70,6 +78,48 @@ def test_without_the_hooks_the_variable_would_reach_it(
         monkeypatch.setenv(name, str(pytester.path / "leaked"))
     result = pytester.runpytest_inprocess()
     result.assert_outcomes(failed=1)
+
+
+@pytest.mark.parametrize(
+    "workers",
+    [pytest.param((), id="in process"), pytest.param(("-n", "2"), id="two workers")],
+)
+def test_a_job_variable_does_not_reach_a_test_files_import(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, workers: tuple[str, ...]
+) -> None:
+    """A test file's import, alone or in a worker, sees no job variable (#2886)."""
+    pytester.makepyfile(
+        test_reads="""
+        import os
+
+        AT_IMPORT = dict(os.environ)
+
+
+        def test_reads():
+            assert "ORG_PLANTED_BY_THE_JOB" not in AT_IMPORT
+        """
+    )
+    pytester.makeconftest(CONFTEST)
+    monkeypatch.setenv("ORG_PLANTED_BY_THE_JOB", "leaked")
+    result = pytester.runpytest_inprocess(*workers)
+    result.assert_outcomes(passed=1)
+
+
+def test_the_environment_is_restored_after_collection(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run's own machinery keeps the job's variables (#2886).
+
+    Collection alone, so no test's teardown restores them: a later
+    pytest run in this process still reads its `PYTEST_ADDOPTS`.
+    """
+    pytester.makepyfile(test_reads="def test_reads():\n    pass\n")
+    pytester.makeconftest(CONFTEST)
+    monkeypatch.setenv("ORG_PLANTED_BY_THE_JOB", "kept")
+    before = dict(os.environ)
+    result = pytester.runpytest_inprocess("--collect-only", "-q")
+    result.stdout.fnmatch_lines(["test_reads.py::test_reads"])
+    assert dict(os.environ) == before
 
 
 def test_a_test_that_leaves_the_directory_moved_fails_by_name(

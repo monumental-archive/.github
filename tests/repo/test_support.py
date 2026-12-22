@@ -7,8 +7,7 @@ task file runs under bash with the finding writer (#1934, #2189);
 a checkout tracks (#1618), and an empty listing is red. `source` reads
 a canon file from git's index. The belt and canon planters link every
 tracked file and stub only what a row names. The law: no test file in
-the suite's discovery root builds a fixture's environment by copying
-the caller's or by hand, plants the belt or the canon itself, or asks
+the suite's discovery root plants the belt or the canon itself, or asks
 git for a plain listing of what a tree tracks instead of calling
 repo_support.tracked (#1618). The environment's other rows, the tool
 lookups, the stand-ins and the law's own readers, each on planted
@@ -25,8 +24,6 @@ from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support.laws import (
     PLANTED,
-    Environments,
-    copies,
     git,
     plain_listings,
     plants_from_tree,
@@ -46,17 +43,6 @@ def source_text(path: str) -> str:
 
     """
     return (CANON / path).read_text()
-
-
-def support_module(name: str) -> str | None:
-    """Read a tests/support module of the canon by its dotted name.
-
-    Returns:
-        Its text, or None for a name that is no such module.
-
-    """
-    path = CANON / f"{name.replace('.', '/')}.py"
-    return path.read_text() if path.is_file() else None
 
 
 def listed_test_files() -> list[str]:
@@ -337,29 +323,6 @@ def test_a_canon_holds_mise_release_and_what_the_row_names(
         assert CANON / name == (tree / name).readlink()
     assert not (tree / "slsa").exists()
     assert not (tree / "release" / "planted.py").is_symlink()
-
-
-# No test file copies the caller's environment (#1514 item 3).
-def test_no_test_file_copies_the_callers_environment() -> None:
-    """Every fixture environment is built through repo_support.environment."""
-    offenders = [
-        f"{path}:{line}"
-        for path in listed_test_files()
-        if path not in EXCEPTED
-        for line in copies(source_text(path))
-    ]
-    assert offenders == []
-
-
-def test_no_test_builds_a_child_environment_by_hand() -> None:
-    """Every child environment starts from repo_support.environment (#1542)."""
-    offenders = [
-        f"{path}:{line}"
-        for path in listed_test_files()
-        if path not in EXCEPTED
-        for line in Environments(source_text(path), support_module).built_by_hand()
-    ]
-    assert offenders == []
 
 
 def test_no_test_file_plants_the_belt_or_canon_itself() -> None:

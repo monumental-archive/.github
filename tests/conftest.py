@@ -1,18 +1,25 @@
 """The hooks every belt test runs under, and its fixtures (#2177, #2706).
 
-Two hooks hold every test of both suites, unasked. They are hooks,
-`tryfirst` and `trylast`, because they must run before any fixture the
-test takes is set up and after every one is torn down: a fixture,
-autouse or not, is ordered among the others, and a session fixture set
-up first would read the job's environment before it was cleared
-(probed on pytest 9.2.0, #2706).
+Three hooks hold every test of both suites, unasked: one around
+collection, two around each test. The two are hooks, `tryfirst` and
+`trylast`, because they must run before any fixture the test takes is
+set up and after every one is torn down: a fixture, autouse or not, is
+ordered among the others, and a session fixture set up first would read
+the job's environment before it was cleared (probed on pytest 9.2.0,
+#2706).
 
-- THE ENVIRONMENT (#1508, #857). Before a test runs, `os.environ` is
-  cleared to `support.environment()`: the variables INHERITED names, HOME and
-  a git identity. In-process code sees nothing from the job the suite
-  runs in (a release job's `VERSION`, a hook's `GIT_DIR`, the gate's
-  `MISE_TASK_NAME` and `ORG_FINDINGS`), and a process the test starts
-  inherits the same set. Restored at its teardown.
+- THE ENVIRONMENT (#1508, #857, #2886). While the test files are
+  collected, and again while each test runs, `os.environ` is cleared to
+  `support.environment()`: the variables INHERITED names, HOME and a
+  git identity. A test file's import, a `parametrize` list, a collection
+  hook, a fixture and a test see nothing from the job the suite runs in
+  (a release job's `VERSION`, a hook's `GIT_DIR`, the gate's
+  `MISE_TASK_NAME` and `ORG_FINDINGS`), and a process one of them starts
+  inherits the same set. Restored when collection ends and at each
+  test's teardown, never cleared for the whole run: the run's own
+  machinery reads the job's variables (coverage reaches the xdist
+  workers through one, and mutmut's next pytest run takes its arguments
+  from `PYTEST_ADDOPTS`).
 - THE WORKING DIRECTORY (#1491). A test that changes directory and
   does not change back fails, by name, at its teardown (after its
   fixtures, so `monkeypatch.chdir` has been undone), and the suite's
@@ -59,7 +66,7 @@ pytest.register_assert_rewrite("tests.support")
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
 
 # The fixture tests run pytest on planted trees (tests/unit/test_conftest.py,
 # tests/unit/test_pytest_config.py).
@@ -68,6 +75,35 @@ pytest_plugins = ("pytester",)
 
 ENVIRON: pytest.StashKey[dict[str, str]] = pytest.StashKey()
 DIRECTORY: pytest.StashKey[str] = pytest.StashKey()
+
+
+def replace_environment(wanted: dict[str, str]) -> None:
+    """Make this process's environment `wanted` and nothing else."""
+    os.environ.clear()
+    os.environ.update(wanted)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_collection() -> Generator[None, object, object]:
+    """Clear the environment while the test files are collected (#2886).
+
+    Outermost, so every import, `parametrize` list and collection hook
+    sees what a test sees. Under xdist each worker collects for itself;
+    the controller has started them by now, in the job's environment.
+
+    Returns:
+        What collection returned.
+
+    Yields:
+        Nothing: collection runs in the cleared environment.
+
+    """
+    saved = dict(os.environ)
+    replace_environment(support.environment())
+    try:
+        return (yield)
+    finally:
+        replace_environment(saved)
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -80,9 +116,7 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
     """
     item.stash[DIRECTORY] = str(Path.cwd())
     item.stash[ENVIRON] = dict(os.environ)
-    wanted = support.environment()
-    os.environ.clear()
-    os.environ.update(wanted)
+    replace_environment(support.environment())
 
 
 @pytest.hookimpl(trylast=True)
@@ -94,9 +128,7 @@ def pytest_runtest_teardown(item: pytest.Item) -> None:
     A test that moved it fails through `pytest.fail`, named.
 
     """
-    os.environ.clear()
-    saved: dict[str, str] = item.stash[ENVIRON]
-    os.environ.update(saved)
+    replace_environment(item.stash[ENVIRON])
     start = item.stash[DIRECTORY]
     try:
         now = str(Path.cwd())
