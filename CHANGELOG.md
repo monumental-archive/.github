@@ -10,6 +10,57 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.84.0](https://github.com/monumental-archive/.github/compare/v1.83.7...v1.84.0) - 2026-12-22
+
+### Added
+
+- run the test leg on the runners a repository names ([#2937](https://github.com/monumental-archive/.github/pull/2937))
+- accept expect in a Rust test ([#2948](https://github.com/monumental-archive/.github/pull/2948))
+
+### Changed
+
+- ask each audit command whether its job applies ([#2898](https://github.com/monumental-archive/.github/pull/2898))
+
+### Fixed
+
+- raise the refusals of the mutation and property commands ([#2900](https://github.com/monumental-archive/.github/pull/2900))
+- raise the refusal where a release command cannot go on ([#2901](https://github.com/monumental-archive/.github/pull/2901))
+- read the coverage floor in each command, only ratchet it ([#2902](https://github.com/monumental-archive/.github/pull/2902))
+- raise where a belt command cannot go on ([#2906](https://github.com/monumental-archive/.github/pull/2906))
+- update monumental-archive/stele to v0.28.4 ([#2907](https://github.com/monumental-archive/.github/pull/2907))
+- ask each mutation leg whether the tree adopts it ([#2908](https://github.com/monumental-archive/.github/pull/2908))
+- raise where a belt command ended red in its own words ([#2912](https://github.com/monumental-archive/.github/pull/2912))
+- refuse an archive that does not read whole ([#2911](https://github.com/monumental-archive/.github/pull/2911))
+- name gofumpt's three extra rules ([#2915](https://github.com/monumental-archive/.github/pull/2915))
+- read a belt input and refuse it unset in one call ([#2916](https://github.com/monumental-archive/.github/pull/2916))
+- hold every coverage floor to the one band ([#2919](https://github.com/monumental-archive/.github/pull/2919))
+- raise where a belt function could not judge ([#2918](https://github.com/monumental-archive/.github/pull/2918))
+- read the reporting commands' inputs through the one reader ([#2920](https://github.com/monumental-archive/.github/pull/2920))
+- refuse an unset input of the release's build steps by name ([#2921](https://github.com/monumental-archive/.github/pull/2921))
+- refuse a release record's or publisher's unset input ([#2922](https://github.com/monumental-archive/.github/pull/2922))
+- read each release proposer's inputs once and hand them down ([#2924](https://github.com/monumental-archive/.github/pull/2924))
+- read the gate's inputs through the one reader ([#2923](https://github.com/monumental-archive/.github/pull/2923))
+- refuse to attach a release when DRY_RUN is not set ([#2925](https://github.com/monumental-archive/.github/pull/2925))
+- set up and repair a tree with mise and git alone ([#2936](https://github.com/monumental-archive/.github/pull/2936))
+- name each clippy nursery lint in the ladder ([#2944](https://github.com/monumental-archive/.github/pull/2944))
+- hold the fuzz harness to the repository's one workspace ([#2942](https://github.com/monumental-archive/.github/pull/2942))
+- update monumental-archive/signer to 14c6b3a ([#2951](https://github.com/monumental-archive/.github/pull/2951))
+- have a repository name platforms, not runner images ([#2950](https://github.com/monumental-archive/.github/pull/2950))
+
+### Documentation
+
+- record that gosec does not run on test files ([#2934](https://github.com/monumental-archive/.github/pull/2934))
+- name the gate template instead of a line count ([#2947](https://github.com/monumental-archive/.github/pull/2947))
+
+### Testing
+
+- ask the stub log's reader which command ran ([#2949](https://github.com/monumental-archive/.github/pull/2949))
+
+### Dependencies
+
+- update monumental-archive-db to b722d21 ([#2914](https://github.com/monumental-archive/.github/pull/2914))
+- update monumental-archive-db to a510949 ([#2945](https://github.com/monumental-archive/.github/pull/2945))
+
 ## [1.83.7](https://github.com/monumental-archive/.github/compare/v1.83.6...v1.83.7) - 2026-12-22
 
 ### Changed
