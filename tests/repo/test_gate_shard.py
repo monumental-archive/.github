@@ -25,6 +25,20 @@ def test_the_workflow_runs_the_plan() -> None:
     assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
 
 
+def test_each_row_runs_and_reports_on_its_own_runner() -> None:
+    """The gate job runs on the row's runner, its reports under that name (#2932)."""
+    gate = CI.read_text().split("\n  gate:\n")[1].split("\n  pgrx:\n")[0]
+    assert "\n    runs-on: ${{ matrix.runner }}\n" in gate
+    reports = "${{ runner.temp }}/shard-reports"
+    assert f"ORG_SHARD_REPORTS: {reports}/${{{{ matrix.runner }}}}\n" in gate
+    assert f"          path: {reports}\n" in gate
+
+
+def test_the_belts_lock_covers_every_runner() -> None:
+    """Each runner a repository may name installs from the belt's lock (#2932)."""
+    assert gate_shard.unlocked([*gate_shard.PLATFORMS], gate_shard.BELT) == []
+
+
 def test_the_canon_shards_its_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     """The canon's own file shards its `test` on eight runners."""
     monkeypatch.chdir(HERE.parent)

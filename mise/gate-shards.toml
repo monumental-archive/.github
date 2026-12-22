@@ -9,13 +9,16 @@
 # The canon's DEFAULTS (#2160). How a repository's work is split and
 # sharded is the repository's own content, in its tracked root
 # `shards.toml` (belt/gate_shard.py reads it, in the plan only); these
-# are what a repository gets for anything its file does not name. The
-# lint leg's shards; one runner per test or properties task, so no test
+# are what a repository gets for anything its file does not name.
+# `runners` are the test leg's (#2932), the whole leg on each; the lint
+# and properties legs run on the first, whatever a repository names. The
+# lint leg's shards; one shard per test or properties task, so no test
 # count lives here; and one count per language for repo-mutants.yml and
 # repo-deep-tests.yml's properties. `ceiling` is the most any count may
 # be, here or in a repository's file, so every matrix stays under
 # GitHub's 256 jobs.
 [shards]
+runners = ["ubuntu-26.04"]
 lint = 4
 ceiling = 128
 

@@ -33,7 +33,8 @@ with no change of its own.
   `extends` consumers is breaking. Every hook's first job makes the belt
   link and statement above, so the link is derived at every hook (#1988) and checked
   at every task (`ORG_BELT_REFUSED`); a clone runs the job once by hand
-  after `lefthook install` (`lefthook run post-checkout`).
+  (`mise x lefthook -- lefthook run post-checkout`, the third of
+  `CONTRIBUTING.md`'s once-per-clone lines).
 - **The Renovate preset** (`default.json`): its observable behaviour —
   automerge classes, age gates, custom managers. Narrowing automerge or
   removing a manager consumers rely on is breaking.

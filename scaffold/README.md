@@ -111,7 +111,8 @@ it and never will; see the entry below.
 - `renovate.json` — extends the org preset
 
 - `lefthook.yml` — pulls the org git hooks by remote. Once per clone:
-  `lefthook install`, then `lefthook run post-checkout`, which links
+  `mise x lefthook -- lefthook install`, then
+  `mise x lefthook -- lefthook run post-checkout`, which links
   `.config/mise/` to the belt the gate stub pins (#1686); every hook
   relinks first after that, and every belt task refuses another pin's
   belt (#1988)
@@ -301,7 +302,10 @@ Plus, from the Actions tab, the **Org CI gate** workflow template (or copy
 Then once per clone:
 
 ```bash
-mise trust && mise install && mise run hooks:install
+mise trust
+mise x lefthook -- lefthook install
+mise x lefthook -- lefthook run post-checkout
+mise install
 ```
 
 And per migration: attach the org security configuration (transferred
