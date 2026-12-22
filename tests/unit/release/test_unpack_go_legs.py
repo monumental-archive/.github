@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import launcher
 from belt.release import unpack_go_legs
 from tests.support import shared as support
 
@@ -98,7 +99,7 @@ def test_no_archive_is_refused_by_name(
     if made:
         (work / "shipped-archives").mkdir()
         (work / "shipped-archives" / "notes.txt").write_text("x")
-    assert unpack_go_legs.main([]) == 1
+    assert launcher.ended(lambda: unpack_go_legs.main([])) == 1
     assert capfd.readouterr() == ("", NO_ARCHIVES)
     assert not (work / "shipped").exists()
 

@@ -89,18 +89,17 @@ class Args(argparse.Namespace):
     leg: str
 
 
-def unset(inputs: tuple[tuple[str, str], ...]) -> bool:
-    """Name the first input the step did not set, as a finding.
+def require(inputs: tuple[tuple[str, str], ...]) -> None:
+    """Refuse a step that did not set each input, naming the first.
 
-    Returns:
-        True when an input is unset or empty.
+    Raises:
+        findings.RefusedError: an input is unset or empty.
 
     """
     for name, why in inputs:
         if not os.environ.get(name):
-            findings.finding("", f"{name} must be set" + (f" ({why})" if why else ""))
-            return True
-    return False
+            msg = f"{name} must be set" + (f" ({why})" if why else "")
+            raise findings.RefusedError(msg)
 
 
 def run(*args: str) -> str:
@@ -463,6 +462,9 @@ def open_release(plan_path: str) -> int:
     Returns:
         The step's exit status.
 
+    Raises:
+        findings.RefusedError: the plan leaves out a field.
+
     """
     plan = decoded.as_object(
         decoded.load_json(Path(plan_path).read_bytes()), "the plan"
@@ -476,8 +478,8 @@ def open_release(plan_path: str) -> int:
     }
     missing = next((field for field, value in stated.items() if not value), None)
     if missing:
-        findings.finding("", f"the plan states no {missing}")
-        return 1
+        msg = f"the plan states no {missing}"
+        raise findings.RefusedError(msg)
     sha = os.environ["GITHUB_SHA"]
     try:
         head = forge.planned_head()
@@ -506,6 +508,9 @@ def close_release() -> int:
     Returns:
         The step's exit status.
 
+    Raises:
+        findings.RefusedError: the list could not be read.
+
     """
     repo, branch = forge.repository(), os.environ["RELEASE_BRANCH"]
     try:
@@ -527,8 +532,8 @@ def close_release() -> int:
         ".[].number",
     )
     if done.returncode != 0:
-        findings.finding("", f"could not list the open pull requests on {branch}")
-        return 1
+        msg = f"could not list the open pull requests on {branch}"
+        raise findings.RefusedError(msg)
     numbers = done.stdout.decode().split()
     if not numbers:
         print(f"no open Release PR on {branch}; nothing to close")
@@ -566,9 +571,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.leg == "open":
-        if unset(OPEN_INPUTS):
-            return 1
+        require(OPEN_INPUTS)
         return open_release(os.environ["PLAN"])
-    if unset(CLOSE_INPUTS):
-        return 1
+    require(CLOSE_INPUTS)
     return close_release()

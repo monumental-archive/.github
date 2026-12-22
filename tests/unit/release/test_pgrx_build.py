@@ -31,6 +31,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from belt import launcher
 from belt.release.pgrx import previous_release
 from belt.tree import RELEASE
 from tests.support import shared as support
@@ -439,7 +440,9 @@ def test_a_missing_upgrade_path_is_refused(
     previous_release_state.forge([release("v1.1.0", DEMO_CELL)], "v1.1.0")
     previous_release_state.graph("demo_ext--1.0.0--1.1.0.sql")
     previous_release_state.enter(monkeypatch)
-    status = previous_release.main(previous_release_state.previous("guard"))
+    status = launcher.ended(
+        lambda: previous_release.main(previous_release_state.previous("guard"))
+    )
     err = capfd.readouterr().err
     assert status == 1
     assert err == (
@@ -649,7 +652,11 @@ def test_the_guard_refuses_from_the_imported_predecessor(
     """No 1.2.3--1.3.0 path: refused, naming the release that carries 1.2.3."""
     one_predecessor.edtf("edtf-releases.json", "v1.2.3", "edtf-postgres-v1.2.3")
     one_predecessor.enter(monkeypatch)
-    status = previous_release.main(one_predecessor.previous("guard", version="1.3.0"))
+    status = launcher.ended(
+        lambda: previous_release.main(
+            one_predecessor.previous("guard", version="1.3.0")
+        )
+    )
     err = capfd.readouterr().err
     assert status == 1, err
     assert err == (

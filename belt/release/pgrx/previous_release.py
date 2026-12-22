@@ -298,8 +298,11 @@ def guard(repo: str, version: str, crate_dir: str) -> int:
     """Refuse a release whose predecessor has no upgrade path to it.
 
     Returns:
-        1 on the refusal, 0 on every path that needs no upgrade script,
-        or `gh`'s own status where reading the listing failed.
+        0 on every path that needs no upgrade script, or `gh`'s own
+        status where reading the listing failed.
+
+    Raises:
+        findings.RefusedError: the predecessor has no upgrade path.
 
     """
     status, rows = listing(repo)
@@ -307,8 +310,7 @@ def guard(repo: str, version: str, crate_dir: str) -> int:
         return status
     verdict = judge(rows, scripts_in(Path(crate_dir) / "sql"), crate_dir, version)
     if verdict.refused:
-        findings.finding("", verdict.message, annotate=True)
-        return 1
+        raise findings.RefusedError(verdict.message, annotate=True)
     workflow_command.notice(verdict.message)
     return 0
 

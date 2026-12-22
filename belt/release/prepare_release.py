@@ -156,6 +156,9 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
     Returns:
         The step's exit status.
 
+    Raises:
+        findings.RefusedError: the tree tracks a retired --next.sql stub.
+
     """
     locks = tuple(lock for lock in LOCKFILES if tracked.has(lock))
     status = derive(repo, plan_path, locks)
@@ -180,15 +183,14 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         return status
     stubs = tracked.tracked("*--next.sql")
     if stubs:
-        findings.finding(
-            "",
-            "--next.sql stubs are retired; upgrade scripts are derived by",
+        msg = "--next.sql stubs are retired; upgrade scripts are derived by"
+        raise findings.RefusedError(
+            msg,
             [
                 f"belt generate-pgrx-upgrade. Delete: {' '.join(stubs)}",
                 "(A data migration for this cycle belongs in sql/next-data.sql.)",
             ],
         )
-        return 1
     emit(
         outputs,
         "release=true",
@@ -209,6 +211,9 @@ def main(argv: list[str]) -> int:
     Returns:
         The step's exit status.
 
+    Raises:
+        findings.RefusedError: an input is unset or empty.
+
     """
     argparse.ArgumentParser(
         prog="belt prepare-release",
@@ -216,8 +221,8 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     for name in INPUTS:
         if not os.environ.get(name):
-            findings.finding("", f"{name} must be set")
-            return 1
+            msg = f"{name} must be set"
+            raise findings.RefusedError(msg)
     return prepare(
         os.environ["GITHUB_REPOSITORY"],
         Path(os.environ["RUNNER_TEMP"]) / "release-plan.json",

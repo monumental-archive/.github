@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt.release import release_pr
 from tests.support import shared as support
 
@@ -526,6 +526,19 @@ def test_each_required_input_is_named_when_it_is_missing(
     said = f"{missing} must be set" + (f" ({why})" if why else "")
     assert (status, out, err) == (1, "", f"{COMMAND}: {said}\n")
     assert forge.calls() == []
+
+
+def test_an_input_not_set_raises_the_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`require` raises for the first input not set, holding its reason."""
+    (name, why), *rest = release_pr.OPEN_INPUTS
+    monkeypatch.delenv(name, raising=False)
+    for other, _ in rest:
+        monkeypatch.setenv(other, "set")
+    with pytest.raises(findings.RefusedError) as refused:
+        release_pr.require(release_pr.OPEN_INPUTS)
+    assert str(refused.value) == f"{name} must be set ({why})"
 
 
 @pytest.mark.parametrize("field", ["version", "title", "branch", "staging"])

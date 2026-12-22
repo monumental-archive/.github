@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import prepare_release
 
 if TYPE_CHECKING:
@@ -35,7 +35,7 @@ def test_each_runner_input_is_required(
     monkeypatch.delenv(name)
     monkeypatch.setenv("ORG_FINDINGS", "")
     monkeypatch.setattr(sys, "argv", [COMMAND])
-    status = prepare_release.main([])
+    status = launcher.ended(lambda: prepare_release.main([]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", f"{COMMAND}: {name} must be set\n")
 
