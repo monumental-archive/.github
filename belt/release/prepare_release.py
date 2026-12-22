@@ -184,9 +184,8 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         return status
     stubs = tracked.tracked("*--next.sql")
     if stubs:
-        msg = "--next.sql stubs are retired; upgrade scripts are derived by"
         raise findings.RefusedError(
-            msg,
+            "--next.sql stubs are retired; upgrade scripts are derived by",
             [
                 f"belt generate-pgrx-upgrade. Delete: {' '.join(stubs)}",
                 "(A data migration for this cycle belongs in sql/next-data.sql.)",

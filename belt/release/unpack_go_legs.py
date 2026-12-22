@@ -52,7 +52,8 @@ def main(argv: list[str]) -> int:
         description="Unpack the go-binary legs the release SBOM describes",
     ).parse_args(argv)
     if unpack(ARCHIVES, SHIPPED) == 0:
-        msg = "the go-binary build artifact holds no archives"
-        raise findings.RefusedError(msg, annotate=True)
+        raise findings.RefusedError(
+            "the go-binary build artifact holds no archives", annotate=True
+        )
     print(f"BINARIES_DIR={SHIPPED.resolve()}")
     return 0

@@ -130,20 +130,20 @@ def run(package: str) -> int:
     """
     have = npm("--version").stdout.strip()
     if version_key(have) < version_key(NEED):
-        msg = (
+        raise findings.RefusedError(
             f"npm {have} < {NEED}; trusted publishing needs {NEED}+"
-            " — bump the pin in this repository's mise config"
+            " — bump the pin in this repository's mise config",
+            annotate=True,
         )
-        raise findings.RefusedError(msg, annotate=True)
     if not os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL") or not os.environ.get(
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
     ):
-        msg = (
+        raise findings.RefusedError(
             "the OIDC token endpoint is absent from this job's environment,"
             " so npm cannot use trusted publishing — every job in the call chain must"
-            " grant id-token: write, including the caller's own job in its repository"
+            " grant id-token: write, including the caller's own job in its repository",
+            annotate=True,
         )
-        raise findings.RefusedError(msg, annotate=True)
     say(f"trusted publishing: npm {have}, OIDC endpoint present")
 
     if npm("view", package, "version").returncode == 0:
@@ -157,8 +157,9 @@ def run(package: str) -> int:
         str(p) for p in Path("dist").glob("*.tgz") if not p.name.startswith(".")
     )
     if len(tarballs) != 1:
-        msg = f"expected exactly one tarball, found {len(tarballs)}"
-        raise findings.RefusedError(msg, annotate=True)
+        raise findings.RefusedError(
+            f"expected exactly one tarball, found {len(tarballs)}", annotate=True
+        )
 
     rc = npm(
         "publish", f"./{tarballs[0]}", "--provenance", "--access", "public"

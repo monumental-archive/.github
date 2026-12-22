@@ -98,8 +98,9 @@ def require(inputs: tuple[tuple[str, str], ...]) -> None:
     """
     for name, why in inputs:
         if not os.environ.get(name):
-            msg = f"{name} must be set" + (f" ({why})" if why else "")
-            raise findings.RefusedError(msg)
+            raise findings.RefusedError(
+                f"{name} must be set" + (f" ({why})" if why else "")
+            )
 
 
 def run(*args: str) -> str:
@@ -478,8 +479,7 @@ def open_release(plan_path: str) -> int:
     }
     missing = next((field for field, value in stated.items() if not value), None)
     if missing:
-        msg = f"the plan states no {missing}"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(f"the plan states no {missing}")
     sha = os.environ["GITHUB_SHA"]
     try:
         head = forge.planned_head()
@@ -532,8 +532,9 @@ def close_release() -> int:
         ".[].number",
     )
     if done.returncode != 0:
-        msg = f"could not list the open pull requests on {branch}"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            f"could not list the open pull requests on {branch}"
+        )
     numbers = done.stdout.decode().split()
     if not numbers:
         print(f"no open Release PR on {branch}; nothing to close")
