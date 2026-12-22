@@ -113,8 +113,9 @@ def check(candidates: Path) -> list[str]:
     files = proposal.check(candidates, lock_path_refusal)
     summary = lock_idempotent.summary(candidates)
     if summary.is_symlink() or not summary.is_file():
-        msg = f"{summary} is not the lock audit's summary; nothing is committed"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            f"{summary} is not the lock audit's summary; nothing is committed"
+        )
     return files
 
 

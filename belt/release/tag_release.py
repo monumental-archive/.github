@@ -177,9 +177,8 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
         ],
     )
     if done.returncode != 0:
-        msg = "the release plan was refused — see the refusal above"
         raise findings.RefusedError(
-            msg,
+            "the release plan was refused — see the refusal above",
             [
                 "Nothing was minted and no version was spent. A 'tag-taken'",
                 "refusal means the namespace already carries this version:",
@@ -216,9 +215,8 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
     status, rows = previous_release.listing(repo)
     if status != 0:
         _, name = previous_release.control_parts(controls[0])
-        msg = f"refusing to mint {tag} — the release listing could not be read"
         raise findings.RefusedError(
-            msg,
+            f"refusing to mint {tag} — the release listing could not be read",
             [f"to find {name}'s predecessor; nothing was minted, re-run this job."],
         )
     for control in controls:
@@ -229,12 +227,9 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
             continue
         upgrade = f"{Path(control).parent}/sql/{name}--{prev.version}--{version}.sql"
         if not Path(upgrade).is_file():
-            msg = (
-                f"refusing to mint {tag} — no upgrade path {upgrade}"
-                f" from published {prev.version} ({prev.tag})"
-            )
             raise findings.RefusedError(
-                msg,
+                f"refusing to mint {tag} — no upgrade path {upgrade}"
+                f" from published {prev.version} ({prev.tag})",
                 [
                     (
                         f"The Release PR derived its path before {prev.tag}"
@@ -262,8 +257,9 @@ def mint(tag: str, version: str) -> None:
     """
     gitsign = shutil.which("gitsign")
     if gitsign is None:
-        msg = f"gitsign is not on PATH, so {tag} cannot be signed; nothing was minted"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(
+            f"gitsign is not on PATH, so {tag} cannot be signed; nothing was minted"
+        )
     git(
         "-c",
         "gpg.format=x509",
@@ -282,7 +278,7 @@ def mint(tag: str, version: str) -> None:
     push = subprocess.run(argv, stderr=subprocess.PIPE, text=True)
     if push.returncode != 0 and WORKFLOW_REFUSAL in push.stderr:
         git("tag", "-d", tag)
-        msg = (
+        raise findings.RefusedError(
             f"the push of {tag} was refused: a workflow-changing commit reached"
             " the default branch after the release commit, so its workflow files"
             " differ from the release commit's, and GitHub will not let the"
@@ -290,17 +286,15 @@ def mint(tag: str, version: str) -> None:
             f" been minted and {version} is not spent. Land one change on the"
             " default branch that makes its workflow files equal to the release"
             " commit's again (the commit that moved them, reverted), then re-run"
-            " this job (docs/runbook.md)."
-        )
-        raise findings.RefusedError(
-            msg,
+            " this job (docs/runbook.md).",
             annotate=True,
         )
     sys.stderr.write(push.stderr)
     sys.stderr.flush()
     if push.returncode != 0:
-        msg = f"{' '.join(argv)} exited {push.returncode}"
-        raise findings.RefusedError(msg, status=push.returncode)
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {push.returncode}", status=push.returncode
+        )
     print(f"pushed {tag} (signed)")
 
 
@@ -320,17 +314,14 @@ def tag_release(plan_path: Path) -> None:
     plan = derive(plan_path, repo)
     version, tag = field(plan, "version"), field(plan, "tag")
     if not tag or not version:
-        msg = "the plan names no tag to mint"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError("the plan names no tag to mint")
     subject = field(plan, "commit", "subject")
     if not subject:
-        msg = f"the plan names no release commit for {tag}"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(f"the plan names no release commit for {tag}")
     (head_subject,) = git("log", "-1", "--pretty=%s").splitlines()
     if not head_subject.startswith(subject):
-        msg = f"HEAD is not the release commit for {tag}"
         raise findings.RefusedError(
-            msg,
+            f"HEAD is not the release commit for {tag}",
             [f"expected: {subject}", f"subject:  {head_subject}"],
         )
     check_upgrade_paths(repo, tag, version)

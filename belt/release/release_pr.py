@@ -117,8 +117,7 @@ def run(*args: str) -> str:
     """
     done = forge.gh(*args)
     if done.returncode != 0:
-        msg = f"gh {' '.join(args[:2])} exited {done.returncode}"
-        raise findings.RefusedError(msg)
+        raise findings.RefusedError(f"gh {' '.join(args[:2])} exited {done.returncode}")
     return forge.output(done.stdout.decode())
 
 
@@ -368,8 +367,9 @@ class Release:
         """
         done = forge.gh("pr", "view", self.branch, "--json", "number,id,body")
         if done.returncode != 0:
-            msg = f"could not read the queued pull request for {self.branch}"
-            raise findings.RefusedError(msg)
+            raise findings.RefusedError(
+                f"could not read the queued pull request for {self.branch}"
+            )
         where = "the pull request"
         pr = decoded.as_object(decoded.load_json(done.stdout), where)
         number = decoded.as_int(pr.get("number"), f"{where}'s number")
