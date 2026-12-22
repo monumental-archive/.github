@@ -132,9 +132,10 @@ linters:
 
 formatters:
   enable:
-    # gofumpt is a strict superset of gofmt; extra-rules adds the
-    # stricter set (parameter grouping, no naked returns, call-site
-    # closing parens).
+    # gofumpt is a strict superset of gofmt; its three extra rules are
+    # on by name: group-params (parameters of one type grouped),
+    # clothe-returns (no naked returns) and balance-calls (a multi-line
+    # call's closing paren on its own line).
     - gofumpt
     # gci over goimports: deterministic import grouping (std, external,
     # this module) where goimports only sorts within groups it finds.
@@ -144,7 +145,10 @@ formatters:
     - gci
   settings:
     gofumpt:
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
+        balance-calls: true
       module-path: <module-path>
     gci:
       sections:
