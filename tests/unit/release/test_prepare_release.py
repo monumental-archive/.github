@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import prepare_release
 
 if TYPE_CHECKING:
@@ -25,17 +25,17 @@ COMMAND = "prepare-release"
 
 # The step's inputs are the runner's: each is named when it is missing,
 # before anything runs.
-@pytest.mark.parametrize("name", prepare_release.INPUTS)
+@pytest.mark.parametrize("name", [name for name, _ in prepare_release.INPUTS])
 def test_each_runner_input_is_required(
     name: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No repository, no scratch or no outputs file: named, nothing run."""
-    for each in prepare_release.INPUTS:
+    for each, _ in prepare_release.INPUTS:
         monkeypatch.setenv(each, "set")
     monkeypatch.delenv(name)
     monkeypatch.setenv("ORG_FINDINGS", "")
     monkeypatch.setattr(sys, "argv", [COMMAND])
-    status = prepare_release.main([])
+    status = launcher.ended(lambda: prepare_release.main([]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", f"{COMMAND}: {name} must be set\n")
 

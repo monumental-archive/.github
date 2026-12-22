@@ -48,7 +48,7 @@ from pathlib import Path
 
 from belt import decoded, fuzz_search
 from belt.release import proposal
-from belt.release.release_pr import unset
+from belt.release.release_pr import require
 
 BRANCH = "fuzz-corpus"
 TITLE = "test(fuzz): add inputs that reach new code"
@@ -236,7 +236,7 @@ def main(argv: list[str]) -> int:
     """Run one mode of the proposal.
 
     Returns:
-        The step's exit status: 1 when an input is unset.
+        The mode's exit status.
 
     """
     parser = argparse.ArgumentParser(
@@ -251,6 +251,5 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     mode, inputs, _ = MODES[args.mode]
-    if unset(inputs):
-        return 1
+    require(inputs)
     return mode()

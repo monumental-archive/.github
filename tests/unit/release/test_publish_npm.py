@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
+from belt import launcher
 from belt.release import publish_npm
 
 if TYPE_CHECKING:
@@ -222,7 +223,7 @@ def test_npm_below_the_required_version(
 ) -> None:
     """An npm of 11.5.0 cannot do trusted publishing: bump the pin."""
     job = npm(version="11.5.0")
-    status = publish_npm.run(PACKAGE)
+    status = launcher.ended(lambda: publish_npm.run(PACKAGE))
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -258,7 +259,7 @@ def test_no_oidc_endpoint_in_the_environment(
 ) -> None:
     """#907's second half: npm can, but the runner did not offer it."""
     job = npm(oidc=False)
-    status = publish_npm.run(PACKAGE)
+    status = launcher.ended(lambda: publish_npm.run(PACKAGE))
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -283,7 +284,7 @@ def test_half_an_oidc_endpoint_is_none(
     """The URL without its token, or the token without its URL, refuses."""
     job = npm(oidc=False)
     monkeypatch.setenv(offered, "offered")
-    status = publish_npm.run(PACKAGE)
+    status = launcher.ended(lambda: publish_npm.run(PACKAGE))
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert "the OIDC token endpoint is absent" in run.stderr
@@ -299,7 +300,7 @@ def test_not_exactly_one_tarball(
 ) -> None:
     """None, or two, is refused with the count."""
     job = npm(tarballs=tarballs)
-    status = publish_npm.run(PACKAGE)
+    status = launcher.ended(lambda: publish_npm.run(PACKAGE))
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr.endswith(

@@ -67,6 +67,7 @@ from pathlib import Path
 
 from belt import decoded, findings, tracked
 from belt.release.notes import GROUPS, ORDER
+from belt.release.release_pr import require
 
 RELEASE_BRANCH = "release/next"
 # Each cargo lockfile the release refreshes, and where cargo finds its
@@ -75,7 +76,7 @@ LOCKFILES = {
     "Cargo.lock": (),
     "fuzz/Cargo.lock": ("--manifest-path", "fuzz/Cargo.toml"),
 }
-INPUTS = ("GITHUB_REPOSITORY", "RUNNER_TEMP", "GITHUB_OUTPUT")
+INPUTS = (("GITHUB_REPOSITORY", ""), ("RUNNER_TEMP", ""), ("GITHUB_OUTPUT", ""))
 
 
 def run(*argv: str, quiet: bool = False) -> int:
@@ -156,6 +157,9 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
     Returns:
         The step's exit status.
 
+    Raises:
+        findings.RefusedError: the tree tracks a retired --next.sql stub.
+
     """
     locks = tuple(lock for lock in LOCKFILES if tracked.has(lock))
     status = derive(repo, plan_path, locks)
@@ -180,15 +184,13 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         return status
     stubs = tracked.tracked("*--next.sql")
     if stubs:
-        findings.finding(
-            "",
+        raise findings.RefusedError(
             "--next.sql stubs are retired; upgrade scripts are derived by",
             [
                 f"belt generate-pgrx-upgrade. Delete: {' '.join(stubs)}",
                 "(A data migration for this cycle belongs in sql/next-data.sql.)",
             ],
         )
-        return 1
     emit(
         outputs,
         "release=true",
@@ -214,10 +216,7 @@ def main(argv: list[str]) -> int:
         prog="belt prepare-release",
         description="Derive the release plan and write the tree it describes",
     ).parse_args(argv)
-    for name in INPUTS:
-        if not os.environ.get(name):
-            findings.finding("", f"{name} must be set")
-            return 1
+    require(INPUTS)
     return prepare(
         os.environ["GITHUB_REPOSITORY"],
         Path(os.environ["RUNNER_TEMP"]) / "release-plan.json",

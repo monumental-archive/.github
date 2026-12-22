@@ -66,7 +66,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import pytest
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import prepare_release
 from tests.repo import support as repo_support
 from tests.support import shared as support
@@ -312,7 +312,7 @@ class Tree:
         self.monkeypatch.setattr(sys, "argv", [COMMAND])
         self.monkeypatch.chdir(self.root)
         self.capfd.readouterr()
-        status = prepare_release.main([])
+        status = launcher.ended(lambda: prepare_release.main([]))
         out, err = self.capfd.readouterr()
         emitted = {}
         for line in self.outputs.read_text().splitlines():

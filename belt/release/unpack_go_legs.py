@@ -41,7 +41,10 @@ def main(argv: list[str]) -> int:
     """Unpack the legs and name their directory.
 
     Returns:
-        The step's exit status.
+        0: the legs are unpacked.
+
+    Raises:
+        findings.RefusedError: the artifact holds no archive.
 
     """
     argparse.ArgumentParser(
@@ -49,9 +52,8 @@ def main(argv: list[str]) -> int:
         description="Unpack the go-binary legs the release SBOM describes",
     ).parse_args(argv)
     if unpack(ARCHIVES, SHIPPED) == 0:
-        findings.finding(
-            "", "the go-binary build artifact holds no archives", annotate=True
+        raise findings.RefusedError(
+            "the go-binary build artifact holds no archives", annotate=True
         )
-        return 1
     print(f"BINARIES_DIR={SHIPPED.resolve()}")
     return 0
