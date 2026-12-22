@@ -3,15 +3,15 @@
 # `preview = true` alone it took every one ruff shipped, the day a bump
 # shipped it: nine arrived in four of seven bumps from 0.15.22 to
 # 0.17.6, patch releases among them, and the belt's Python was then
-# written to whatever arrived (#2746). So `explicit-preview-rules`
-# below makes a preview rule on only when `extend-select` names it,
-# after its own page is read and its remedy probed. A bump adds no
-# preview rule: one arrives when ruff promotes it to stable, through
-# `ALL`, or when a change names it. One ruff removes is an unknown
-# selector, and the bump is red by name; one it renames is remapped
-# without a word from a config file: 0.17.7 renamed 197, and its bump
-# went red only where a test reads a rule's name from ruff's output.
-# The list is kept in ruff's current names. Ruff is pre-1.0 and its
+# written to whatever arrived (#2746). So `explicit-preview-rules` below
+# makes a preview rule on only when `extend-select` names it, after its
+# own page is read and its remedy probed. A bump adds no preview rule:
+# one arrives when ruff promotes it to stable, through `ALL`, or when a
+# change names it. One ruff removes is an unknown selector, and the bump
+# is red by name. One it renames is remapped without a word in the
+# config ruff runs under, so this file is also an input of
+# `lint:python`: `renamed-rule`, named below, is red on the old name,
+# and `fix:python` writes the new one (#2851). Ruff is pre-1.0 and its
 # minor versions may change lint results by design.
 #
 # Biome's nursery follows the same rule (#2813). Its `preset: "all"`
@@ -196,144 +196,153 @@ ignore = [
   # output `ruff format` will not produce, and `ruff format` emits a
   # warning on every run while they are enabled. Not a preference —
   # two halves of one tool contradicting each other. The list's three
-  # preview rules (E111, E114, E117) are not named above, so they are
-  # off without an entry here (#2746).
-  "W191",
-  "D206",
-  "D300",
-  "Q000",
-  "Q001",
-  "Q002",
-  "Q003",
-  "Q004",
-  "COM812",
-  "COM819",
-  "ISC002",
+  # preview rules (`indentation-with-invalid-multiple`,
+  # `indentation-with-invalid-multiple-comment` and `over-indented`)
+  # are not named above, so they are off without an entry here (#2746).
+  "tab-indentation",
+  "docstring-tab-indentation",
+  "unconventional-docstring-quotes",
+  "bad-quotes-inline-string",
+  "bad-quotes-multiline-string",
+  "bad-quotes-docstring",
+  "avoidable-escaped-quote",
+  "unnecessary-escaped-quote",
+  "missing-trailing-comma",
+  "unnecessary-trailing-comma",
+  "multi-line-implicit-string-concatenation",
   # Ruff already disables both of these itself: each is one half of a
-  # mutually-exclusive docstring pair (D203/D211, D212/D213) and `ALL`
-  # selects both halves. Naming them changes no enforcement whatsoever —
-  # it only stops ruff printing two "are incompatible" warnings on every
-  # check and every format run, in the gate, forever.
-  "D203",
-  "D213",
+  # mutually-exclusive docstring pair (the other halves are
+  # `blank-line-before-class-docstring` and
+  # `multiline-docstring-summary-on-separate-line`) and `ALL` selects
+  # both halves. Naming them changes no enforcement whatsoever — it only
+  # stops ruff printing two "are incompatible" warnings on every check
+  # and every format run, in the gate, forever.
+  "incorrect-blank-line-before-class-docstring",
+  "multiline-docstring-summary-on-first-line",
   # Per-file copyright headers are refused org-wide: the licence is
   # declared once in REUSE.toml and proven in the gate by lint:reuse, so
   # a header is a second copy of a machine-verified fact with nothing to
   # gain and drift to lose — which is exactly how an MIT header reached a
   # 0BSD tree (#316). Scaffold files make it worse: they are copied into
   # repos that are deliberately licensed differently.
-  "CPY001",
+  "missing-copyright-notice",
   # `print` is this tool's output mechanism, not a debugging leftover.
-  # T201 exists to catch strays in library code; the belt's Python is a
-  # CLI check that emits its findings on stdout and stderr by design.
-  "T201",
+  # The rule exists to catch strays in library code; the belt's Python
+  # is a CLI check that emits its findings on stdout and stderr by
+  # design.
+  "print",
   # Three ports of bandit's audit prompts (B404, B603, B606): "a process
   # starts here, have someone look". None is a finding code can fix.
-  # S404 fires on `import subprocess` itself, and is a preview rule left
-  # unnamed above, so it is off with no entry here (#2746). S603 on any
-  # process call
-  # whose argv is not all string literals, and ruff does not trace where
-  # an argument came from, so it cannot tell a trusted one from an
-  # untrusted one: a module constant or a path is enough to fire it.
-  # Every site answered with a comment, 460 of the tree's 534 (#1838).
-  # S606 fires on every `os.exec*`, `os.spawn*` and `os.startfile`, an
-  # absolute path included (probed 2026-12-04): a command wrapper that
-  # must become its command cannot pass it, and imitating exec with a
-  # child and signal handlers dropped signals, red in the merge queue
-  # three times and 21 of 400 local runs (#2313). The shell rules stay
-  # on: shell=True (S602, S604, S605) is a finding code can pass.
-  "S603",
-  "S606",
-  # S607 asks for a full path to every program. The belt's tools are
+  # `suspicious-subprocess-import` fires on `import subprocess` itself,
+  # and is a preview rule left unnamed above, so it is off with no entry
+  # here (#2746). `subprocess-without-shell-equals-true` fires on any
+  # process call whose argv is not all string literals, and ruff does
+  # not trace where an argument came from, so it cannot tell a trusted
+  # one from an untrusted one: a module constant or a path is enough to
+  # fire it. Every site answered with a comment, 460 of the tree's 534
+  # (#1838). `start-process-with-no-shell` fires on every `os.exec*`,
+  # `os.spawn*` and `os.startfile`, an absolute path included (probed
+  # 2026-12-04): a command wrapper that must become its command cannot
+  # pass it, and imitating exec with a child and signal handlers dropped
+  # signals, red in the merge queue three times and 21 of 400 local runs
+  # (#2313). The rules on `shell=True` stay on
+  # (`subprocess-popen-with-shell-equals-true`,
+  # `call-with-shell-equals-true`, `start-process-with-a-shell`): each
+  # is a finding code can pass.
+  "subprocess-without-shell-equals-true",
+  "start-process-with-no-shell",
+  # This one asks for a full path to every program. The belt's tools are
   # installed by mise at a path per machine and found on PATH, so the
-  # path cannot be written, and the lookup that silences the rule is
-  # the one Python already does on the child's own PATH (#2460).
-  "S607",
-  # PLW1510 asks for `check=` on every `subprocess.run`, and PLW1514
-  # (preview, unnamed above, so off with no entry here, #2746) for
-  # `encoding=` on every text read and write. Each asks for a default
-  # to be written out (`check=False`; UTF-8, the pinned interpreter's
-  # default under PEP 686), and the written default is a mutant no
-  # test can tell from its absence (#2460).
-  "PLW1510",
-  # S311 is an audit prompt on any use of `random`. `random` is the
-  # tool for a value that is not a secret: a file-name suffix, a test
-  # seed (#2460).
-  "S311",
-  # TRY003 asks for an exception's message to be defined in its class,
+  # path cannot be written, and the lookup that silences the rule is the
+  # one Python already does on the child's own PATH (#2460).
+  "start-process-with-partial-path",
+  # `subprocess-run-without-check` asks for `check=` on every
+  # `subprocess.run`, and `unspecified-encoding` (preview, unnamed
+  # above, so off with no entry here, #2746) for `encoding=` on every
+  # text read and write. Each asks for a default to be written out
+  # (`check=False`; UTF-8, the pinned interpreter's default under PEP
+  # 686), and the written default is a mutant no test can tell from its
+  # absence (#2460).
+  "subprocess-run-without-check",
+  # An audit prompt on any use of `random`, which is the tool for a
+  # value that is not a secret: a file-name suffix, a test seed (#2460).
+  "suspicious-non-cryptographic-random-usage",
+  # This one asks for an exception's message to be defined in its class,
   # one class per message; the belt has one refusal with its words at
   # the raise (#2706). It fires on
   # `raise RefusedError(f"{path} is not tracked by git here")` and is
   # silent when the same words are bound to `msg` first, which does
   # nothing the rule asks (#2746).
-  "TRY003",
-  # EM101, EM102 and EM103 share one page, whose only reason is a
-  # message printed twice in a traceback, and whose remedy is
-  # `msg = ...` then `raise X(msg)`: two statements for one raise. A
-  # belt refusal is written by the launcher as a finding and reaches
-  # no traceback (#2746).
-  "EM101",
-  "EM102",
-  "EM103",
+  "raise-exception-with-message",
+  # These three share one page, whose only reason is a message printed
+  # twice in a traceback, and whose remedy is `msg = ...` then
+  # `raise X(msg)`: two statements for one raise. A belt refusal is
+  # written by the launcher as a finding and reaches no traceback
+  # (#2746).
+  "string-literal-in-exception",
+  "f-string-in-exception",
+  "str-format-in-exception",
 ]
 # A mutation pragma sits on the mutant's own line with its reason,
-# `# pragma: no mutate -- <reason>` (#1872), and E501 counted it: at 88
-# columns a reason fits only after code shorter than ~50. Ruff leaves
-# its own trailing directives (`# noqa`, `# type:`) out of a line's
-# width but not `# pragma:`, so `pragma` joins ruff's three default
-# task tags, and the setting below leaves a trailing comment that
-# starts with one out of the width. Code before it still counts, so no
-# code line grows (#2428).
+# `# pragma: no mutate -- <reason>` (#1872), and `line-too-long`
+# counted it: at 88 columns a reason fits only after code shorter than ~50. Ruff
+# leaves its own trailing directives (`# noqa`, `# type:`) out of a
+# line's width but not `# pragma:`, so `pragma` joins ruff's three
+# default task tags, and the setting below leaves a trailing comment
+# that starts with one out of the width. Code before it still counts, so
+# no code line grows (#2428).
 task-tags = ["TODO", "FIXME", "XXX", "pragma"]
 
 [lint.pycodestyle]
 # With `pragma` a task tag above, this is what lets the mutation
-# pragma's reason fit on its own line: E501 measures the code before a
-# trailing task-tag comment, not the comment (#2428).
+# pragma's reason fit on its own line: `line-too-long` measures the code
+# before a trailing task-tag comment, not the comment (#2428).
 ignore-overlong-task-comments = true
 
 [lint.pydoclint]
 # A one-line docstring owes no sections: `"""Return a doubled."""`
-# already says what is returned, and DOC201 asked it to say so twice.
-# Ruff's own setting, and pydoclint's default; a docstring of more than
-# one line still owes `Returns:` and `Raises:` (#2746). It covers every
-# DOC rule and has no per-rule form.
+# already says what is returned, and `missing-docstring-returns-section`
+# asked it to say so twice. Ruff's own setting, and pydoclint's default;
+# a docstring of more than one line still owes `Returns:` and `Raises:`
+# (#2746). It covers every DOC rule and has no per-rule form.
 ignore-one-line-docstrings = true
 
 [lint.per-file-ignores]
 # Tests assert with a bare `assert`, pytest's idiom (#2177), and under
-# `ALL` a bare assert trips S101, which is written for production code
-# that `python -O` would strip it from. A test is never run that way,
-# so S101 is off for test and property files, and for every file under
-# a `tests/` directory: the helpers a suite shares assert as its rows do
-# (#2706), and nothing there is production code. It stays on everywhere
-# else.
-# PT009 and PT027 stay on: a `self.assertEqual` or `self.assertRaises`
-# is red, so a suite cannot keep the unittest idiom beside pytest's.
+# `ALL` a bare assert trips the `assert` rule, which is written for
+# production code that `python -O` would strip it from. A test is never
+# run that way, so the rule is off for test and property files, and for
+# every file under a `tests/` directory: the helpers a suite shares
+# assert as its rows do (#2706), and nothing there is production code.
+# It stays on everywhere else. `pytest-unittest-assertion` and
+# `pytest-unittest-raises-assertion` stay on: a `self.assertEqual` or
+# `self.assertRaises` is red, so a suite cannot keep the unittest idiom
+# beside pytest's.
 #
-# PLC1901 is off for the same files (#2602). Its remedy for
-# `out == ""` is `not out`, and a test asserts the exact outcome:
-# `assert not out` passes on `None`, `[]` or `0`, where
-# `assert out == ""` fails and prints the difference. Ruff's own page
-# for the rule says the two are not equivalent where the value can be
-# another falsy thing, and calls its false-positive rate high. It
-# stays on everywhere else.
+# `compare-to-empty-string` is off for the same files (#2602). Its
+# remedy for `out == ""` is `not out`, and a test asserts the exact
+# outcome: `assert not out` passes on `None`, `[]` or `0`, where
+# `assert out == ""` fails and prints the difference. Ruff's own page for the
+# rule says the two are not equivalent where the value can be another
+# falsy thing, and calls its false-positive rate high. It stays on
+# everywhere else.
 #
-# PLR2004 is off for the same files, for the same reason (#2706): a
-# test asserts the exact outcome, and the literal it compares with is
-# the expected value. Its remedy, a module constant holding one small
-# number, names nothing a reader needs named. A constant stays where it
-# does (`support.USAGE`, a tool's exit status). It stays on everywhere
-# else.
-"**/test_*.py" = ["S101", "PLC1901", "PLR2004"]
-"**/prop_*.py" = ["S101", "PLC1901", "PLR2004"]
-"**/tests/**" = ["S101"]
-# E402 is off for conftest.py alone (#2706): pytest's
-# `register_assert_rewrite` must run before the registered package's
-# first import, and pytest documents the call as belonging in the root
-# conftest ("Assertion Rewriting", in pytest's how-to on writing
-# plugins), so a module import follows it. It stays on everywhere else.
-"**/conftest.py" = ["E402"]
+# `magic-value-comparison` is off for the same files, for the same
+# reason (#2706): a test asserts the exact outcome, and the literal it
+# compares with is the expected value. Its remedy, a module constant
+# holding one small number, names nothing a reader needs named. A
+# constant stays where it does (`support.USAGE`, a tool's exit status).
+# It stays on everywhere else.
+"**/test_*.py" = ["assert", "compare-to-empty-string", "magic-value-comparison"]
+"**/prop_*.py" = ["assert", "compare-to-empty-string", "magic-value-comparison"]
+"**/tests/**" = ["assert"]
+# `module-import-not-at-top-of-file` is off for conftest.py alone
+# (#2706): pytest's `register_assert_rewrite` must run before the
+# registered package's first import, and pytest documents the call as
+# belonging in the root conftest ("Assertion Rewriting", in pytest's
+# how-to on writing plugins), so a module import follows it. It stays on
+# everywhere else.
+"**/conftest.py" = ["module-import-not-at-top-of-file"]
 
 [format]
 docstring-code-format = true

@@ -218,6 +218,14 @@ KINDS = {
     "belt/x.py": "",
     "belt/x.pyi": "",
     "belt/x.pyc": "",
+    "ruff.toml": "",
+    "a/ruff.toml": "",
+    "a/my-ruff.toml": "",
+    ".ruff.toml": "",
+    "a/.ruff.toml": "",
+    "pyproject.toml": "",
+    "a/b/pyproject.toml": "",
+    "vendor/z/pyproject.toml": "",
 }
 
 
@@ -258,6 +266,18 @@ KINDS = {
         ),
         pytest.param("sql", ["db/schema.sql"], id="sql"),
         pytest.param("python", ["belt/x.py", "belt/x.pyi"], id="python"),
+        pytest.param(
+            "ruff-configs",
+            [
+                ".ruff.toml",
+                "a/.ruff.toml",
+                "a/b/pyproject.toml",
+                "a/ruff.toml",
+                "pyproject.toml",
+                "ruff.toml",
+            ],
+            id="ruff-configs",
+        ),
     ],
 )
 def test_each_kind_selects_its_own(

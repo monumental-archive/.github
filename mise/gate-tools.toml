@@ -144,7 +144,17 @@ when = [
 
 [tools.ruff]
 tasks = ["lint:python", "lint:scaffold-assembly"]
-when = ["*.py", "*.pyi", "scaffold/"]
+when = [
+  "*.py",
+  "*.pyi",
+  "ruff.toml",
+  "*/ruff.toml",
+  ".ruff.toml",
+  "*/.ruff.toml",
+  "pyproject.toml",
+  "*/pyproject.toml",
+  "scaffold/",
+]
 
 [tools."github:biomejs/biome"]
 # Every repository: lint:biome's guard is belt/biome.py's (#2191), and

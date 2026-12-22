@@ -56,7 +56,7 @@ RUMDL = ["rumdl", "check", "--config", str(MISE / "rumdl.toml")]
 RUFF = str(MISE / "ruff.toml")
 WORKFLOWS = [".github/workflows/w.yml", "x/action.yml"]
 MARKDOWN = ["a.md", "b.markdown"]
-PYTHON = ["a.py", "b.pyi"]
+PYTHON = ["a.py", "b.pyi", "x/ruff.toml"]
 YAML = ["a.yml", "b.yaml"]
 FIX_MARKDOWN = (
     "findings above — run fix:markdown for the fixable ones; the rest by hand"
@@ -129,7 +129,7 @@ ROWS = {
             ["ruff", "format", "--config", RUFF],
         ],
         PYTHON,
-        "fix:python: no Python tracked, skipped\n",
+        "fix:python: no Python or ruff config tracked, skipped\n",
         "",
     ),
     "lint:python": Row(
@@ -142,7 +142,7 @@ ROWS = {
             ["ruff", "format", "--config", RUFF, "--check"],
         ],
         PYTHON,
-        "lint:python: no Python tracked, skipped\n",
+        "lint:python: no Python or ruff config tracked, skipped\n",
         "",
     ),
     "fix:toml": Row(
