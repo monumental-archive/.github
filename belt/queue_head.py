@@ -58,7 +58,7 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings
+from belt import decoded, findings, inputs
 
 # The queue's branch for one entry. The base branch may hold slashes;
 # the entry's own segment is the last one.
@@ -78,21 +78,21 @@ class Group(NamedTuple):
 def group() -> Group:
     """Read the merge group from the event file the runner names.
 
+    No event file named is the reader's refusal.
+
     Returns:
         The group's base, head (the group commit) and queue ref.
 
     Raises:
-        findings.RefusedError: There is no event file, it cannot be read or decoded,
-            or it names no merge group with all three.
+        findings.RefusedError: The event file cannot be read or decoded, or it
+            names no merge group with all three.
 
     """
-    path = os.environ.get("GITHUB_EVENT_PATH")
-    if not path:
-        raise findings.RefusedError(
-            "GITHUB_EVENT_PATH is not set, so the merge group is unknown and"
-            " unverified",
-            annotate=True,
-        )
+    path = inputs.required(
+        "GITHUB_EVENT_PATH",
+        "without it the merge group is unknown and unverified",
+        annotate=True,
+    )
     try:
         event = decoded.as_object(
             decoded.load_json(Path(path).read_bytes()), "the event"

@@ -437,7 +437,7 @@ def test_no_repository(
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert harness.gh_calls() == []
-    assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY is not set"
+    assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY must be set"
 
 
 def test_a_search_answer_that_is_not_a_list_of_issues(
@@ -629,7 +629,7 @@ def test_repository_unset(
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert harness.gh_calls() == []
-    assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY is not set"
+    assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY must be set"
 
 
 def test_help_names_the_command_and_what_it_does(

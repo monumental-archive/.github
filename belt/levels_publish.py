@@ -10,17 +10,17 @@ judged before that cannot be judged now (stele level's exit 4, read
 into `investigate` by the step before) is refused after the push.
 
 Run from the job's workspace, with the rendered cells in `levels/`.
-Inputs: `GH_TOKEN` and `GITHUB_REPOSITORY` from the environment, and
-`--investigate`, stele level's status (0 or 4).
+Inputs: `GH_TOKEN` and `GITHUB_REPOSITORY` from the environment, each
+refused by name before git runs, and `--investigate`, stele level's
+status (0 or 4).
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 
-from belt import findings
+from belt import findings, inputs
 
 LEVELS = "levels"
 BOT_NAME = "github-actions[bot]"
@@ -52,12 +52,11 @@ def git(*args: str) -> None:
 def main(argv: list[str]) -> int:
     """Commit the cells, force-push them, then refuse a regression.
 
+    An input not set is the reader's refusal, before git runs.
+
     Returns:
         0 when published with nothing to investigate; 1 for a
         regression (after the push).
-
-    Raises:
-        findings.RefusedError: an input is not set, by name.
 
     """
     parser = argparse.ArgumentParser(
@@ -74,13 +73,8 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    for name in ("GH_TOKEN", "GITHUB_REPOSITORY"):
-        if not os.environ.get(name):
-            raise findings.RefusedError(
-                f"{name}: parameter null or not set", annotate=True
-            )
-    token = os.environ["GH_TOKEN"]
-    repository = os.environ["GITHUB_REPOSITORY"]
+    token = inputs.required("GH_TOKEN", annotate=True)
+    repository = inputs.required("GITHUB_REPOSITORY", annotate=True)
     git("init", "-q", "-b", LEVELS)
     git(
         "config",

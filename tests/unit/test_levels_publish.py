@@ -41,13 +41,10 @@ class LevelsPublish:
         (self.work / "levels" / CELL).write_text('{"level": 3}\n')
         self.remote = tmp_path / "remote.git"
 
-    def enter(
-        self, monkeypatch: pytest.MonkeyPatch, *, remote: bool = True, unset: str = ""
-    ) -> None:
+    def enter(self, monkeypatch: pytest.MonkeyPatch, *, remote: bool = True) -> None:
         """Set the step's world: its inputs, the URL's rewrite, the cwd.
 
-        `remote` False leaves the URL reaching nothing; `unset` names an
-        input the step does not set.
+        `remote` False leaves the URL reaching nothing.
         """
         if remote:
             subprocess.run(
@@ -73,8 +70,6 @@ class LevelsPublish:
         )
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        if unset:
-            monkeypatch.delenv(unset)
         # The runner names no identity, so the bot's the step configures
         # is the one that commits; the harness's would override it.
         for role in ("AUTHOR", "COMMITTER"):
@@ -177,19 +172,30 @@ def test_a_failed_push_ends_with_gits_status(
     assert "::error::" not in err
 
 
-@pytest.mark.parametrize("name", ["GH_TOKEN", "GITHUB_REPOSITORY"])
+@pytest.mark.parametrize(
+    "missing",
+    [("GH_TOKEN",), ("GITHUB_REPOSITORY",), ("GH_TOKEN", "GITHUB_REPOSITORY")],
+    ids=["token", "repository", "both"],
+)
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
 def test_a_missing_input_publishes_nothing(
-    name: str,
+    missing: tuple[str, ...],
+    value: str | None,
     levels: LevelsPublish,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """An unset input is refused by name before git runs."""
-    levels.enter(monkeypatch, unset=name)
+    """An input unset or empty is refused before git runs, the token first."""
+    levels.enter(monkeypatch)
+    for name in missing:
+        if value is None:
+            monkeypatch.delenv(name)
+        else:
+            monkeypatch.setenv(name, value)
     status = launcher.ended(lambda: levels_publish.main(["--investigate", "0"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err == f"::error::levels-publish: {name}: parameter null or not set\n"
+    assert err == f"::error::levels-publish: {missing[0]} must be set\n"
     assert not (levels.work / "levels" / ".git").exists()
 
 

@@ -98,9 +98,9 @@ A workflow runs it through the canon action
 .github/actions/standing-issue (#2224), never as a command line of its
 own. The repository is GITHUB_REPOSITORY, the server GITHUB_SERVER_URL, the
 API GITHUB_API_URL (https://api.github.com when unset).
-Exit 0 when the issues were kept (or nothing was to change), 2 when a
-read or write failed. Stdlib only, and `gh` on PATH for every read but
-the logs.
+Exit 0 when the issues were kept (or nothing was to change), 2 when no
+repository was named or a read or write failed. Stdlib only, and `gh`
+on PATH for every read but the logs.
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, findings, launcher, typed_std
+from belt import decoded, findings, inputs, launcher, typed_std
 
 EXIT_ERROR = 2
 LABEL = "red-check"
@@ -1264,12 +1264,14 @@ def default_branch(repo: str, given: str | None) -> str:
 def main(argv: list[str]) -> int:
     """Report one scheduled run in an issue per red job.
 
+    No repository named is the reader's refusal, at EXIT_ERROR.
+
     Returns:
         0 when kept or nothing was to change.
 
     Raises:
-        findings.RefusedError: GITHUB_REPOSITORY is not set, or a read
-            or write failed and nothing was filed, ending EXIT_ERROR.
+        findings.RefusedError: a read or write failed and nothing was
+            filed, ending EXIT_ERROR.
 
     """
     parser = argparse.ArgumentParser(
@@ -1284,9 +1286,7 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- the namespace types the answer for mypy; argparse fills any namespace the same
     )
-    repo = os.environ.get("GITHUB_REPOSITORY")
-    if not repo:
-        raise findings.RefusedError("GITHUB_REPOSITORY is not set", status=EXIT_ERROR)
+    repo = inputs.required("GITHUB_REPOSITORY", status=EXIT_ERROR)
     server = os.environ.get("GITHUB_SERVER_URL") or "https://github.com"
     run_url = f"{server}/{repo}/actions/runs/{args.run_id}"
     try:

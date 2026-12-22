@@ -1502,7 +1502,7 @@ def test_no_repository_is_named(
     status = reported(argv)
     out, err = capfd.readouterr()
     assert (status, out) == (2, "")
-    assert err == f"{TASK}: GITHUB_REPOSITORY is not set\n"
+    assert err == f"{TASK}: GITHUB_REPOSITORY must be set\n"
     assert stubbed.gh_calls() == []
 
 
@@ -2231,14 +2231,14 @@ def test_two_open_is_the_one_refusal() -> None:
 def test_no_repository_is_refused_before_any_call(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No GITHUB_REPOSITORY: the refusal ends EXIT_ERROR and nothing is asked."""
-    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    """GITHUB_REPOSITORY empty: the refusal ends EXIT_ERROR, nothing is asked."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "")
     monkeypatch.setattr(sys, "argv", [TASK])
     argv = ["--workflow", WORKFLOW, "--run-id", RUN_ID, "--ref", "refs/heads/main"]
     with pytest.raises(findings.RefusedError) as refused:
         standing.main(argv)
     assert (str(refused.value), refused.value.status) == (
-        "GITHUB_REPOSITORY is not set",
+        "GITHUB_REPOSITORY must be set",
         standing.EXIT_ERROR,
     )
     assert capfd.readouterr() == ("", "")
