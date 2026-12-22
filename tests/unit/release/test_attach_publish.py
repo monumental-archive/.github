@@ -395,6 +395,21 @@ def test_an_input_not_set_is_refused(
     assert subcommands(attach_and_publish.calls()) == made
 
 
+def test_no_dry_run_stated_publishes_nothing(
+    attach_and_publish: AttachAndPublish,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unset or blank, DRY_RUN is refused, never read as a release (#2909)."""
+    attach_and_publish.enter(monkeypatch, "true", dry_run="")
+    assert launcher.ended(lambda: attach_publish.main([])) == 1
+    assert capfd.readouterr() == ("", f"{COMMAND}: DRY_RUN must be set\n")
+    monkeypatch.delenv("DRY_RUN")
+    assert launcher.ended(lambda: attach_publish.main([])) == 1
+    assert capfd.readouterr() == ("", f"{COMMAND}: DRY_RUN must be set\n")
+    assert attach_and_publish.calls() == []
+
+
 # Each `gh` call a run makes, by the draft state that reaches it: the
 # subcommand, and how many calls the run has made when it fails.
 FAILING: list[tuple[str, str, int]] = [
