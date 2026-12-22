@@ -81,9 +81,9 @@ of lints to enable.* Both forms measured identically at standup — 97
 findings on release-lab either way — and they fail in opposite
 directions. A list of lints to enable is fail-open: when a toolchain bump
 adds restriction lints, they are absent from the list, so enforcement
-quietly fails to grow and nothing goes red. Stated as `-D
-clippy::restriction` minus named exclusions it is fail-closed: a new lint
-arrives already enforced with no canon edit, and a name that upstream
+quietly fails to grow and nothing goes red. Stated as
+`-D clippy::restriction` minus named exclusions it is fail-closed: a new
+lint arrives already enforced with no canon edit, and a name that upstream
 renames away stops excluding anything, so the contradiction it was hiding
 fires and the gate reddens where someone reads it. The same reasoning
 should govern any future belt list of stable rules; an unstable group is
