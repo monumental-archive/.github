@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mutants
+from belt import decoded, mutants, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -380,6 +380,22 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     assert f"MUTANTS_LEG: {lang}\n" in own
     summaries = '"${SUMMARIES}"'
     assert f"ORG_CANON_DIR:?}}\" mutation-totals {summaries} {lang}'\n" in own
+
+
+@pytest.mark.parametrize("lang", leg_files())
+def test_each_language_is_one_reported_job(lang: str) -> None:
+    """A language's shards and its totals are legs of one job (#2865).
+
+    The report keeps one red-check issue per job name, so two names
+    here are two issues for one red.
+    """
+    path = BELT.parent / ".github" / "workflows" / "repo-mutants.yml"
+    jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    shards, totals = (
+        standing_issue.job_name(decoded.as_str(jobs[job]["name"], "name"), "mutants")
+        for job in (f"mutants-{lang}", f"mutants-{lang}-totals")
+    )
+    assert shards == totals
 
 
 def test_every_leg_is_one_name_of_the_task() -> None:

@@ -29,9 +29,14 @@
 # EACH LANGUAGE HAS ITS OWN JOBS (owner's ruling): a shard matrix and a
 # totals job per language, each running only its language's leg
 # (MUTANTS_LEG). Two adopted languages are two ticks, two shard counts
-# and two timeouts, and a red names its language at the job level. A
-# language's jobs run only where `adoption` finds its config tracked: a
-# repository without it shows them skipped, not run-and-skipped. The
+# and two timeouts, and a red names its language at the job level. The
+# totals job is named as a leg of its language's job, `(totals)` beside
+# `(shard k)`: the report keeps one red-check issue per job name, a
+# final ` (…)` dropped, so a language has one issue, whatever made its
+# legs red (#2865).
+#
+# A language's jobs run only where `adoption` finds its config tracked:
+# a repository without it shows them skipped, not run-and-skipped. The
 # guard is a job of its own because `hashFiles` is step-only — measured,
 # actionlint refuses it in `jobs.<id>.if` ("only available in
 # jobs.<job_id>.steps.*").
@@ -227,7 +232,7 @@ jobs:
           retention-days: 1
 
   mutants-rust-totals:
-    name: mutants / rust totals
+    name: mutants / rust (totals)
     # The measure is one answer across the shards: no unexplained
     # survivor in the whole population. Runs whatever the shards did,
     # wherever Rust adopts.
@@ -336,7 +341,7 @@ jobs:
           retention-days: 1
 
   mutants-go-totals:
-    name: mutants / go totals
+    name: mutants / go (totals)
     # One answer across Go's shards, whatever they did, wherever Go
     # adopts.
     needs:
@@ -443,7 +448,7 @@ jobs:
           retention-days: 1
 
   mutants-python-totals:
-    name: mutants / python totals
+    name: mutants / python (totals)
     # One answer across Python's shards, whatever they did, wherever
     # Python adopts. A shard whose run failed writes no counts and is
     # named here.
@@ -563,7 +568,7 @@ jobs:
           retention-days: 1
 
   mutants-typescript-totals:
-    name: mutants / typescript totals
+    name: mutants / typescript (totals)
     # One answer across TypeScript's shards, whatever they did, wherever
     # TypeScript adopts. A shard that judged nothing writes no counts
     # and is named here.
