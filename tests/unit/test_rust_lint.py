@@ -496,8 +496,9 @@ def stub_major(major: str, _env: object) -> dict[str, str]:
 
 
 def plant_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the org's ladder one flag and no contradiction, for a row's log."""
+    """Make the org's ladder one flag and no named lint, for a row's log."""
     monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
+    monkeypatch.setattr(clippy_ladder, "NURSERY", ())
     monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
 
 
@@ -1154,7 +1155,7 @@ def test_no_clippy_leaves_the_format_checked(
     assert planted_state.finding(*NO_CLIPPY) in err
     assert planted_state.finding(UNFORMATTED) in err
     assert "cargo clippy" not in "\n".join(planted_state.logged())
-    assert "clean at every group" not in out
+    assert "clean at every stable group" not in out
 
 
 def test_a_feature_finding_does_not_hide_an_unknown_lint(
@@ -1231,7 +1232,10 @@ def test_a_clean_workspace_prints_its_population(
         "lint:rust: Cargo.toml: formatting clean",
         "lint:rust: Cargo.toml: 2 crate(s) linted: a b",
         "lint:rust: Cargo.toml: pgrx extension(s), linted by lint:pg-clippy: ext",
-        ("lint:rust: clean at every group (restriction minus 0 named contradictions)"),
+        (
+            "lint:rust: clean at every stable group"
+            " (restriction minus 0 named contradictions) and 0 named nursery lints"
+        ),
     ]
     assert said == out.splitlines()
     clippy = (
@@ -1331,7 +1335,7 @@ def test_an_unknown_lint_name_is_red(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """E0602: the exclusion list names a lint this toolchain lacks."""
+    """E0602: the ladder names a lint this toolchain lacks."""
     planted_state.enter(monkeypatch, STUB_CLIPPY_OUT="warning[E0602]: unknown lint\n")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     out, err = capfd.readouterr()
@@ -1342,10 +1346,7 @@ def test_an_unknown_lint_name_is_red(
                 "Cargo.toml: a lint name above is unknown to this toolchain"
                 " (see E0602/renamed above)"
             ),
-            (
-                "clippy renamed or removed it — update the exclusion list"
-                " in mise/config.toml"
-            ),
+            "clippy renamed or removed it — update its name in belt/clippy_ladder.py",
         )
         in err
     )

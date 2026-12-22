@@ -65,7 +65,7 @@ honestly blocked on.
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
 | shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`. `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
-| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every group at deny, restriction minus thirteen named contradictions, `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004) — plus `fix:rust` |
+| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus thirteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate declaring `rust-version` is built at a pin of exactly that version, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
@@ -76,17 +76,46 @@ honestly blocked on.
 belt's Rust gate, `lint:rust`. Three rulings worth keeping, because each
 was reached by running the tool rather than reading about it.
 
-*Levels are stated as groups minus exclusions, never as a list of lints
-to enable.* Both forms measured identically at standup — 97 findings on
-release-lab either way — and they fail in opposite directions. A list of
-lints to enable is fail-open: when a toolchain bump adds restriction
-lints, they are absent from the list, so enforcement quietly fails to
-grow and nothing goes red. Stated as `-D clippy::restriction` minus named
-exclusions it is fail-closed: a new lint arrives already enforced with no
-canon edit, and a name that upstream renames away stops excluding
-anything, so the contradiction it was hiding fires and the gate reddens
-where someone reads it. The same reasoning should govern any future belt
-list.
+*The stable groups are stated as groups minus exclusions, never as a list
+of lints to enable.* Both forms measured identically at standup — 97
+findings on release-lab either way — and they fail in opposite
+directions. A list of lints to enable is fail-open: when a toolchain bump
+adds restriction lints, they are absent from the list, so enforcement
+quietly fails to grow and nothing goes red. Stated as
+`-D clippy::restriction` minus named exclusions it is fail-closed: a new
+lint arrives already enforced with no canon edit, and a name that upstream
+renames away stops excluding anything, so the contradiction it was hiding
+fires and the gate reddens where someone reads it. The same reasoning
+should govern any future belt list of stable rules; an unstable group is
+the opposite case, next.
+
+*Nursery is named lint by lint (#2931).* It is clippy's unstable group,
+and until 2026-12-22 the ladder denied it whole, so a lint a Rust bump
+added was enforced in every Rust repository before anyone had read its
+page or probed its remedy. `belt/clippy_ladder.py` now names each one,
+as `mise/biome-org.json` names biome's (#2813). The list is all 52 lints
+`clippy-driver -W help` prints for the group at Rust 1.100.1. A nursery
+lint is on only when it is named: one a bump adds is off until a change
+reads its page, probes its remedy on a real tree and names it, with the
+verdict here. A named lint that clippy promotes out of nursery stays on
+through its new group.
+
+Two things measured with the list. The group is not the same 52 at every
+toolchain: from 1.97.1 to 1.99.1 `empty_enums` came in from pedantic and
+`nonstandard_macro_braces` left for style, so a repository on 1.97.1
+does not enforce the second until it moves. And a name a toolchain does
+not know is an error under `-D warnings` (E0602), so a new lint is named
+only once every Rust repository's pin has it.
+
+`suboptimal_flops` is on by the owner's ruling (2026-12-22). Its remedy,
+`mul_add`, was probed on iiif-server's rotation sampler at 1.100.1. It
+changes output bytes: of 36 rotated outputs, the 45°, 135° and 225° ones
+differ, 12 to 70 pixels each, by one level in one channel. On an x86-64
+musl build, whose baseline CPU has no fused multiply, rotating a
+2000×2000 image went from about 800 ms to about 1,010 ms (emulated on an
+arm64 host, so the ratio is indicative); on arm64 there was no
+difference. The lint stands: the cost is a question about that build
+target, and is iiif-server's.
 
 *The thirteen exclusions are mechanical, not taste.* clippy's own book says
 the restriction group must not be enabled wholesale, because its lints
@@ -391,9 +420,10 @@ wrapping comments.
 it is a rustup component of each repo's own toolchain, so repos can in
 principle run different clippy versions and a Rust bump changes what is
 enforced with no canon change. Renovate bumping every repo to the same
-version is what keeps them level in practice, and the levels being
-stated as groups means a newer toolchain is strictly stricter rather
-than differently strict — so the skew is bounded in the safe direction,
+version is what keeps them level in practice, and the stable levels
+being stated as groups means a newer toolchain is strictly stricter
+rather than differently strict (nursery is named, #2931, so there a
+newer one adds nothing) — so the skew is bounded in the safe direction,
 and a guard asserting version equality would be machinery policing
 machinery. Rust also stays out of the belt deliberately: the belt carries
 what the *belt* needs to run (Go for `go run stele`, Python for the
