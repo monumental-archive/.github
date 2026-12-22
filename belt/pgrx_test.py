@@ -211,10 +211,13 @@ def held_floor() -> bool:
     return record is not None and bool(record.legs)
 
 
-def ready_to_measure(env: Mapping[str, str]) -> None:
+def ready_to_measure(env: Mapping[str, str]) -> str:
     """Refuse a measured run with no llvm-tools or no run to claim for.
 
     No run to claim for is the reader's refusal.
+
+    Returns:
+        The run each major's build directory is claimed for.
 
     Raises:
         findings.RefusedError: llvm-tools is missing.
@@ -224,7 +227,7 @@ def ready_to_measure(env: Mapping[str, str]) -> None:
         raise findings.RefusedError(LLVM_TOOLS[0], [LLVM_TOOLS[1]])
     # The run each major's build directory is claimed for (#2062). The
     # belt's `[env]` always names it, so empty means outside the belt.
-    inputs.required(
+    return inputs.required(
         "ORG_COVERAGE_RUN",
         "the run a measured build directory is claimed for; the belt's [env]"
         " names it, so run this through mise",
@@ -249,8 +252,10 @@ def runs_of(
     ]
 
 
-def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
-    """Prepare one major's instrumented build, claimed and cleaned.
+def measured_env(
+    run: Run, root: str, env: Mapping[str, str], claimant: str
+) -> dict[str, str]:
+    """Prepare one major's instrumented build, claimed for `claimant` and cleaned.
 
     A target directory of its own (#1652, measured): the instrumentation
     rides RUSTC_WRAPPER, which cargo's fingerprint does not see, so in a
@@ -293,7 +298,6 @@ def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
         )
     # Claimed for this run before it is cleaned (#2062): a second run
     # measuring in this checkout is refused by name, never mixed in.
-    claimant = inputs.required("ORG_COVERAGE_RUN", env=out)
     coverage_owner.main(["claim", target, claimant])
     # The workspace's own artifacts and old profiles go (#2061): `report`
     # reads every workspace executable in the directory, and one an
@@ -556,13 +560,17 @@ def reports_dir(stack: contextlib.ExitStack, env: Mapping[str, str]) -> Path:
 
 @dataclass(frozen=True)
 class Owed:
-    """What this invocation owes: its suites, and whether they are measured."""
+    """What this invocation owes: its suites, and the run they are measured for.
+
+    `claimant` is that run, which claims each major's build directory
+    (#2062); None where the suites run unmeasured.
+    """
 
     plan: Plan
     runs: tuple[Run, ...]
     majors: tuple[int, ...]
     floor: bool
-    measured: bool
+    claimant: str | None
 
 
 def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
@@ -587,9 +595,7 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
         skipped("no pgrx extension tracked")
         return None
     floor = not measure and held_floor()
-    measured = measure or floor
-    if measured:
-        ready_to_measure(env)
+    claimant = ready_to_measure(env) if measure or floor else None
     only = env.get("ORG_PGRX_MAJOR")
     if only and only not in declared.split(","):
         raise findings.RefusedError(
@@ -601,7 +607,7 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
         runs=tuple(runs_of(plan.crates, majors)),
         majors=majors,
         floor=floor,
-        measured=measured,
+        claimant=claimant,
     )
 
 
@@ -644,7 +650,9 @@ def said(runs: list[Run]) -> None:
         print(f"{LABEL}: {len(runs)} suite run(s):{tested}")
 
 
-def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> list[str]:
+def execute(
+    job: Owed, base: Mapping[str, str], env: Mapping[str, str], claimant: str
+) -> list[str]:
     """Run every suite owed, measured, alone or side by side; hold its figures.
 
     A step that refuses raises findings.RefusedError, named, through this.
@@ -657,7 +665,7 @@ def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> list[
     root = job.plan.root
     with contextlib.ExitStack() as stack:
         reports = reports_dir(stack, env)
-        prepared = [(run, measured_env(run, root, base)) for run in runs]
+        prepared = [(run, measured_env(run, root, base, claimant)) for run in runs]
         every_suite(prepared, measured=True)
         lines = [figure(run, one, reports) for run, one in prepared]
         hold(lines, runs, floor=job.floor)
@@ -680,6 +688,22 @@ def plain(job: Owed, base: Mapping[str, str]) -> None:
     said(runs)
 
 
+def carry_out(job: Owed, env: Mapping[str, str]) -> list[str]:
+    """Provision once, then run every suite owed, measured or plain.
+
+    A step that refuses raises findings.RefusedError, named, through this.
+
+    Returns:
+        The leg lines, `pgrx-pgNN <percent>`; none from a plain run.
+
+    """
+    base = provisioned(job, env)
+    if job.claimant is None:
+        plain(job, base)
+        return []
+    return execute(job, base, env, job.claimant)
+
+
 def test(env: Mapping[str, str]) -> None:
     """Run the suites this invocation owes, measured where the floor asks.
 
@@ -689,13 +713,8 @@ def test(env: Mapping[str, str]) -> None:
         env,
         measure=False,  # pragma: no mutate -- every reader tests it for truth: None reads as False does
     )
-    if job is None:
-        return
-    base = provisioned(job, env)
-    if job.measured:
-        execute(job, base, env)
-    else:
-        plain(job, base)
+    if job is not None:
+        carry_out(job, env)
 
 
 def measure(env: Mapping[str, str]) -> list[str]:
@@ -710,7 +729,7 @@ def measure(env: Mapping[str, str]) -> list[str]:
     job = owed(env, measure=True)
     if job is None:
         return []
-    return execute(job, provisioned(job, env), env)
+    return carry_out(job, env)
 
 
 def main(argv: list[str]) -> int:
