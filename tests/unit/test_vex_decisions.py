@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import vex_decisions, vex_one_per_merge
+from belt import launcher, vex_decisions, vex_one_per_merge
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -30,8 +30,10 @@ C = "security/vex/RUSTSEC-0000-0003.openvex.json"
 README = "security/vex/README.md"
 STORE = "o/r"
 STATE = ["--unsigned-only", "--store", STORE]
+TASK = "vex-decisions"
 NO_RANGE = "::notice::no changed statements\n"
 NO_STATE = "::notice::security/vex/ holds no decisions\n"
+REFUSED = f"::error::{TASK}: {vex_one_per_merge.SENTENCE}\n"
 
 
 class Tree:
@@ -102,13 +104,14 @@ class Tree:
         """Run the command in the tree, as the plan step does.
 
         Returns:
-            Its status.
+            Its status, as the launcher ends it.
 
         """
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.dir)
-        return vex_decisions.main(["--before", before, "--store", STORE, str(self.out)])
+        argv = ["--before", before, "--store", STORE, str(self.out)]
+        return launcher.ended(lambda: vex_decisions.main(argv))
 
     def args(self) -> list[str]:
         """Read the arguments written for stele.
@@ -183,13 +186,16 @@ def test_a_push_of_one_decision_signs_it(
 
 
 def test_a_push_of_two_decisions_is_refused_by_name(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tree: Tree,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The one sentence lint:vex-one-per-merge prints, as an error."""
+    as_task(TASK)
     before = tree.commit(A, C)
     status = tree.decisions(monkeypatch, before)
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, f"::error::{vex_one_per_merge.SENTENCE}\n"), err
+    assert (status, capfd.readouterr()) == (1, ("", REFUSED))
     assert not tree.args()
 
 
@@ -295,13 +301,13 @@ def test_the_count_and_the_signing_list_agree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One range, one reader (#1615): the lint reds and the push refuses."""
+    as_task(TASK)
     tree.git("update-ref", "refs/remotes/origin/main", "HEAD")
     tree.git("switch", "-q", "-c", "feature")
     tree.commit(A)
     tree.commit(C)
     status = tree.decisions(monkeypatch, "origin/main")
-    out, _ = capfd.readouterr()
-    assert (status, out) == (1, f"::error::{vex_one_per_merge.SENTENCE}\n")
+    assert (status, capfd.readouterr()) == (1, ("", REFUSED))
     as_task(vex_one_per_merge.NAME)
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     status = vex_one_per_merge.main([])

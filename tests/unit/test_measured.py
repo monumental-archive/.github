@@ -102,11 +102,18 @@ def test_outside_a_repository_the_command_runs_unchanged(row: Measured) -> None:
     assert seen.env == os.environ
 
 
-def test_no_command_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
-    """`measured` with nothing to run says how it is used."""
-    assert launcher.ended(lambda: measured.main([])) == support.USAGE
-    assert capsys.readouterr().err == measured.USAGE
-    assert measured.USAGE.startswith("measured: no command — usage: ")
+def test_no_command_is_refused(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`measured` with nothing to run is argparse's usage error."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        measured.main([])
+    assert ended.value.code == support.USAGE
+    assert capsys.readouterr() == (
+        "",
+        "usage: belt measured [-h] ...\nbelt measured: error: no command\n",
+    )
 
 
 def test_help_names_the_command_and_what_it_does(
@@ -139,7 +146,7 @@ def test_a_command_not_found_is_a_shells_127(
         launcher.ended(lambda: measured.main(["no-such-command"])) == support.NOT_FOUND
     )
     assert capsys.readouterr().err == (
-        "measured: no-such-command: No such file or directory\n"
+        f"{TASK}: no-such-command: No such file or directory\n"
     )
 
 
@@ -152,7 +159,7 @@ def test_a_command_on_path_that_cannot_run_is_a_shells_126(
     (tmp_path / "suite").write_text("#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     assert launcher.ended(lambda: measured.main(["suite"])) == NOT_EXECUTABLE
-    assert capsys.readouterr().err == "measured: suite: Permission denied\n"
+    assert capsys.readouterr().err == f"{TASK}: suite: Permission denied\n"
 
 
 @pytest.mark.parametrize(
@@ -176,7 +183,7 @@ def test_a_command_exec_refuses_is_a_shells_status(
 
     monkeypatch.setattr(os, "execvpe", refused)
     assert launcher.ended(lambda: measured.main(["/gone/command"])) == status
-    assert capsys.readouterr().err == f"measured: /gone/command: {error.strerror}\n"
+    assert capsys.readouterr().err == f"{TASK}: /gone/command: {error.strerror}\n"
 
 
 # A shard first (#2160): the runner is handed its share.
