@@ -51,7 +51,7 @@ from belt.tracked import has
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 NAME = "lint:lock-platforms"
 # The canon's publish workflow, whose inputs declare the default targets.
@@ -92,6 +92,8 @@ COMMENT = re.compile(r"\s+#.*$")
 
 Span = tuple[int, int, str]
 Rows = list[tuple[str | None, list[str] | None]]
+# A lock entry: its tool, its version, the platform keys it carries.
+Entry = tuple[str, str, set[str]]
 
 
 # Where a mise config may sit, in the order mise's own task looked.
@@ -362,7 +364,7 @@ def installs_on(rows: Rows, version: str, key: str) -> bool:
     return bool(allowed & {os_name, f"{os_name}-{arch}", f"{os_name}/{arch}"})
 
 
-def lock_entries(path: pathlib.Path) -> list[tuple[str, str, set[str]]]:
+def lock_entries(path: pathlib.Path) -> list[Entry]:
     """Read every lock entry that carries platform tables.
 
     Returns:
@@ -372,7 +374,7 @@ def lock_entries(path: pathlib.Path) -> list[tuple[str, str, set[str]]]:
 
     """
     data = load_toml(path.read_bytes())
-    out: list[tuple[str, str, set[str]]] = []
+    out: list[Entry] = []
     for tool, entries in as_object(data.get("tools", {}), "tools").items():
         listed: list[object] = entries if is_array(entries) else [entries]
         for index, raw in enumerate(listed):
@@ -454,30 +456,57 @@ def located() -> tuple[pathlib.Path, pathlib.Path] | None:
     return pathlib.Path(config), lock
 
 
-def covered(
-    config: pathlib.Path, lock: pathlib.Path, platforms: dict[str, list[str]]
-) -> int:
-    """Hold the lock's configured entries to the declared platforms.
+def installed(
+    config: pathlib.Path, lock: pathlib.Path
+) -> tuple[dict[str, Rows], list[Entry]]:
+    """Read a config's tools, and the lock's entries for them.
 
-    The config or the lock that cannot be read is refused
-    (`readable`).
+    Only what an install takes: a lock entry for a tool the config no
+    longer names is stale and never installed. edtf v1.3.0's lock
+    carried nine such entries without macos-x64, and the leg named only
+    the two configured ones.
+
+    The config or the lock that cannot be read is refused (`readable`).
 
     Returns:
-        0 when every entry covers them, 1 when one does not.
+        The configured tools, and each configured entry that carries
+        platform tables.
 
     """
-    # Only what the leg installs: a lock entry for a tool the config no
-    # longer names is stale and never installed — edtf v1.3.0's lock
-    # carried nine such entries without macos-x64, and the leg named only
-    # the two configured ones.
     tools = readable(config, configured)
     locked = readable(lock, lock_entries)
-    entries = [e for e in locked if e[0] in tools]
+    return tools, [e for e in locked if e[0] in tools]
+
+
+def lacking(
+    tools: dict[str, Rows], entries: list[Entry], platforms: Iterable[str]
+) -> dict[str, list[tuple[str, str]]]:
+    """Name each platform's entries that install there and are not locked for it.
+
+    Returns:
+        platform key -> (tool, version) of each such entry; no key for a
+        platform every entry covers.
+
+    """
     missing: dict[str, list[tuple[str, str]]] = {}
     for tool, version, keys in entries:
         for key in sorted(platforms):
             if key not in keys and installs_on(tools[tool], version, key):
                 missing.setdefault(key, []).append((tool, version))
+    return missing
+
+
+def covered(
+    config: pathlib.Path, lock: pathlib.Path, platforms: dict[str, list[str]]
+) -> int:
+    """Hold the lock's configured entries to the declared platforms.
+
+    Returns:
+        0 when every entry covers them, 1 when one does not.
+
+    """
+    tools, entries = installed(config, lock)
+    missing = lacking(tools, entries, platforms)
     if missing:
         report(lock, platforms, missing)
         return 1
