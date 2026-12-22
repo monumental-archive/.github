@@ -114,6 +114,7 @@ from pathlib import Path
 
 from belt import decoded, findings, go_toolchain, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
+from belt.skipped import skipped
 from belt.tracked import has, tracked
 from belt.typed_std import required
 
@@ -781,9 +782,8 @@ def run(root: Path, named: tuple[int, int]) -> int:
     """
     k, n = named
     if not has(ADOPTION, root=root):
-        print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(f"{k}/{n}\tskipped")
-        return 0
+        return skipped(f"no {ADOPTION} tracked", subject=findings.leg(LABEL))
     found = patterns(root)
     for hit in found:
         findings.finding(

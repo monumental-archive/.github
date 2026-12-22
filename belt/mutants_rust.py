@@ -108,6 +108,7 @@ from belt import (
     shard,
     typed_std,
 )
+from belt.skipped import skipped
 from belt.tracked import has, tracked
 
 if TYPE_CHECKING:
@@ -923,16 +924,15 @@ def run(named: tuple[int, int]) -> int:
     """
     k, n = named
     if not has(ADOPTION):
-        print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(f"{k}/{n}\tskipped")
-        return 0
+        return skipped(f"no {ADOPTION} tracked", subject=findings.leg(LABEL))
     reasons()
-    skipped = skips()
-    if skipped:
+    marked = skips()
+    if marked:
         raise findings.RefusedError(
             "#[mutants::skip] in the tree:",
             [
-                *skipped,
+                *marked,
                 f"record an equivalent mutant at its site instead: {SPELLING}",
             ],
             subject=LANGUAGE,

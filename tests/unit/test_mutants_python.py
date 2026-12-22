@@ -222,7 +222,7 @@ def test_no_configuration_skips_clean_by_name(
     tmp_path: Path,
     leg: support.Enter,
     track: support.Track,
-    capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
 ) -> None:
     """No [mutmut] tracked: 0, the skip named, and a skipped row for the totals."""
     root = support.package_tree(
@@ -234,13 +234,14 @@ def test_no_configuration_skips_clean_by_name(
         track=track,
     )
     leg(root, "1/2")
+    out = flushed()
     status = launcher.ended(lambda: mutants_python.main([]))
-    out = capfd.readouterr().out
     assert status == 0
-    assert out == (
+    line = (
         "audit:mutants: python: no mutmut configuration tracked"
         " (setup.cfg [mutmut]), skipped\n"
     )
+    assert (out.at, out.getvalue()) == ([line], line)
     assert (tmp_path / "summary" / "python.tsv").read_text() == "1/2\tskipped\n"
 
 

@@ -24,6 +24,17 @@ def test_the_skip_is_the_task_s_line_and_clean(
     )
 
 
+def test_a_subject_follows_the_task(
+    as_task: Callable[[str], None], flushed: Callable[[], support.Flushed]
+) -> None:
+    """`<task>: <subject>: <why>, skipped`, flushed, and 0 (#2887)."""
+    as_task("lint:x")
+    out = flushed()
+    status = skipped.skipped("no file", subject="go")
+    line = "lint:x: go: no file, skipped\n"
+    assert (status, out.at, out.getvalue()) == (0, [line], line)
+
+
 def test_unnamed_the_skip_names_the_running_program(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
