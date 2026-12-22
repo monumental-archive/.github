@@ -73,6 +73,7 @@ from belt import (
     findings,
     gate_cache_key,
     gate_surface,
+    inputs,
     pgrx_env,
     selections,
 )
@@ -87,10 +88,6 @@ FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
     "the extension is measured here and llvm-tools is missing — declare it with the",
     'rust pin in mise.toml: rust = { version = "1.xx.x", components = "llvm-tools" }',
-)
-NO_RUN = (
-    "ORG_COVERAGE_RUN is empty — the run a measured build directory is",
-    "claimed for; the belt's [env] names it, so run this through mise",
 )
 PLAN_DETAIL = (
     "the legs are planned before the toolchain exists and checked here, where it",
@@ -217,16 +214,22 @@ def held_floor() -> bool:
 def ready_to_measure(env: Mapping[str, str]) -> None:
     """Refuse a measured run with no llvm-tools or no run to claim for.
 
+    No run to claim for is the reader's refusal.
+
     Raises:
-        findings.RefusedError: either is missing, named.
+        findings.RefusedError: llvm-tools is missing.
 
     """
     if not has(installed_components(), "llvm-tools"):
         raise findings.RefusedError(LLVM_TOOLS[0], [LLVM_TOOLS[1]])
     # The run each major's build directory is claimed for (#2062). The
     # belt's `[env]` always names it, so empty means outside the belt.
-    if not env.get("ORG_COVERAGE_RUN"):
-        raise findings.RefusedError(NO_RUN[0], [NO_RUN[1]])
+    inputs.required(
+        "ORG_COVERAGE_RUN",
+        "the run a measured build directory is claimed for; the belt's [env]"
+        " names it, so run this through mise",
+        env=env,
+    )
 
 
 def runs_of(
@@ -290,7 +293,8 @@ def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
         )
     # Claimed for this run before it is cleaned (#2062): a second run
     # measuring in this checkout is refused by name, never mixed in.
-    coverage_owner.main(["claim", target, out["ORG_COVERAGE_RUN"]])
+    claimant = inputs.required("ORG_COVERAGE_RUN", env=out)
+    coverage_owner.main(["claim", target, claimant])
     # The workspace's own artifacts and old profiles go (#2061): `report`
     # reads every workspace executable in the directory, and one an
     # earlier build left (a version bump renames them all) joins the
@@ -382,7 +386,7 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
         findings.RefusedError: no profile, no report or no total, named.
 
     """
-    profiles = Path(env["LLVM_PROFILE_FILE"]).parent
+    profiles = Path(inputs.required("LLVM_PROFILE_FILE", env=env)).parent
     if not any(profiles.glob("*.profraw")):
         raise findings.RefusedError(
             f"{run.leg}: the suite passed and wrote no coverage profile — an extension",

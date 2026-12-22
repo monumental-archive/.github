@@ -138,7 +138,7 @@ from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, inputs
 from belt.decoded import UndecodableError, as_array, as_object, load_json
 from belt.typed_std import required
 
@@ -539,17 +539,14 @@ def collect(conninfo: str, client: tuple[str, ...]) -> None:
 
     The file is created exclusively under a fresh name in the directory
     ORG_PLPGSQL_COVERAGE names, so two teardowns running at once write
-    two reports and neither replaces the other (#2163).
+    two reports and neither replaces the other (#2163). With no
+    directory named, the reader refuses before the database is read.
 
     Raises:
-        findings.RefusedError: there is nowhere to write it.
+        findings.RefusedError: what it names is not a directory.
 
     """
-    target = os.environ.get(ENV)
-    if not target:
-        raise findings.RefusedError(
-            f"{ENV} is not set — the leg sets it; call collect only then"
-        )
+    target = inputs.required(ENV, "the leg sets it; call collect only then")
     text = encode(gather(client, conninfo))
     directory = Path(target)
     try:

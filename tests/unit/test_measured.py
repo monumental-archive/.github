@@ -24,6 +24,7 @@ from belt import (
     coverage_js_runner,
     coverage_merge,
     coverage_owner,
+    coverage_run,
     decoded,
     findings,
     launcher,
@@ -755,6 +756,19 @@ def test_the_clean_runs_in_this_process(
     assert seen == [(rust.target, str(rust.target))]
     assert not [c for c in rust.calls() if c.startswith("llvm-cov clean")]
     assert (rust.row.tmp / "run" / "rust").is_dir()
+
+
+def test_no_target_directory_is_refused(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A derivation that names no CARGO_TARGET_DIR: the reader's refusal."""
+
+    def derived(_label: str) -> dict[str, str]:
+        return {}
+
+    monkeypatch.setattr(coverage_run, "rust_env", derived)
+    assert rust.refused(["cargo", "test"]) == 1
+    assert capsys.readouterr().err == f"{TASK}: CARGO_TARGET_DIR must be set\n"
 
 
 def test_two_compilers_measure_into_two_directories(

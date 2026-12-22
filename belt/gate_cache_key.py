@@ -140,7 +140,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, selections, tracked, typed_std
+from belt import decoded, findings, inputs, selections, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -407,8 +407,8 @@ def clang_driver(env: dict[str, str]) -> str | None:
         `clang` on PATH elsewhere; None when there is none.
 
     """
-    if env.get("CLANG_PATH"):
-        return env["CLANG_PATH"]
+    if named := env.get("CLANG_PATH"):
+        return named
     if platform.system() != "Darwin":
         return shutil.which("clang")
     if shutil.which("xcrun") is None:
@@ -525,9 +525,9 @@ def parse(argv: list[str] | None) -> Args:
 
 
 def write_outputs(env: dict[str, str], out: dict[str, str]) -> None:
-    """Append a step's outputs to GITHUB_OUTPUT."""
+    """Append a step's outputs to GITHUB_OUTPUT, which the runner names."""
     lines = "".join(f"{k}={v}\n" for k, v in out.items())
-    with Path(env["GITHUB_OUTPUT"]).open("a") as fh:
+    with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as fh:
         fh.write(lines)
 
 
@@ -544,11 +544,11 @@ def cargo(env: dict[str, str], canon_ref: str | None) -> int:
     try:
         verbose = rustc_verbose()
         digest = rustc_digest(verbose)
-        inputs = cargo_inputs(Path.cwd(), env, canon_ref)
+        contents = cargo_inputs(Path.cwd(), env, canon_ref)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
-    write_outputs(env, {"digest": digest, "inputs": inputs})
-    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {inputs}")
+    write_outputs(env, {"digest": digest, "inputs": contents})
+    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {contents}")
     return 0
 
 

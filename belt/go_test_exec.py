@@ -38,7 +38,7 @@ import os
 import sys
 from typing import TYPE_CHECKING
 
-from belt import findings, tool_run
+from belt import inputs, tool_run
 
 if TYPE_CHECKING:
     from typing import NoReturn
@@ -75,12 +75,9 @@ def main(argv: list[str]) -> NoReturn:
     """Run the binary, a test binary into the run's directory.
 
     It does not return: this process becomes the binary, or ends in
-    argparse's 2 with no binary or in a refusal, `tool_run.unstarted`'s
-    when the binary cannot be run.
-
-    Raises:
-        findings.RefusedError: a test binary with no run directory.
-
+    argparse's 2 with no binary or in a refusal: the reader's for a test
+    binary with no run directory, `tool_run.unstarted`'s when the binary
+    cannot be run.
     """
     parser = argparse.ArgumentParser(
         prog="belt go-test-exec", description=__doc__.splitlines()[0]
@@ -93,12 +90,9 @@ def main(argv: list[str]) -> NoReturn:
     )
     command = [args.binary, *args.arguments]
     if args.binary.endswith(".test"):
-        run = os.environ.get("ORG_COVERAGE_RUN")
-        if not run:
-            raise findings.RefusedError(
-                "unset — the belt names the run directory (#1667)",
-                subject="ORG_COVERAGE_RUN",
-            )
+        run = inputs.required(
+            "ORG_COVERAGE_RUN", "the belt names the run directory (#1667)"
+        )
         command = handed(args.binary, args.arguments, run)
     sys.stdout.flush()
     sys.stderr.flush()

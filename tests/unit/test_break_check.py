@@ -348,14 +348,21 @@ def test_unset_title_is_red_by_name(the_declaration: TheDeclaration) -> None:
     with pytest.raises(findings.RefusedError) as raised:
         break_check.main([])
     assert (raised.value.subject, raised.value.status) == ("", 1)
-    assert str(raised.value) == break_check.UNSET
     done, log = the_declaration.run_check(None)
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
-        f"{LABEL}: PR_TITLE is unset — the gate step sets it from the pull"
-        " request, and without it there is no declaration to hold\n"
+        f"{LABEL}: PR_TITLE must be set (the gate step sets it from the pull"
+        " request, and without it there is no declaration to hold)\n"
     )
     assert log == []
+
+
+def test_a_blank_title_is_measured(the_declaration: TheDeclaration) -> None:
+    """PR_TITLE stated blank declares nothing, and is not refused."""
+    the_declaration.crates([package("core")], [package("core")])
+    done, log = the_declaration.run_check("")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert measurements(log) == [measured("core")]
 
 
 def test_no_break_is_green(planted: Planted) -> None:

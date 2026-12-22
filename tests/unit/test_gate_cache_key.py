@@ -938,6 +938,16 @@ def test_no_globs_is_red(
     assert "ORG_MISE_CONFIG_GLOBS is unset" in err
 
 
+def test_no_output_file_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No GITHUB_OUTPUT in the mapping handed in, whatever the process has."""
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    with pytest.raises(findings.RefusedError, match=r"^GITHUB_OUTPUT must be set$"):
+        gate_cache_key.write_outputs({}, {"key": "k"})
+    assert not (tmp_path / "out").exists()
+
+
 @pytest.mark.parametrize(
     "env", [{}, {"ORG_MISE_CONFIG_GLOBS": " \n\n"}], ids=["unset", "blank lines"]
 )
