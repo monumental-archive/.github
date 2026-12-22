@@ -384,7 +384,7 @@ def test_a_floor_off_its_law_is_red_by_name(
     out, err = capfd.readouterr()
     assert status == 1
     assert "coverage-go-branches=" not in out
-    assert f"{STEP}: .coverage-floor states no band." in err, err
+    assert f"{STEP}: .coverage-floor records no `legs:` line" in err, err
 
 
 def test_a_go_test_not_utf8_is_refused_by_name(
