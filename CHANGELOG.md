@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.84.2](https://github.com/monumental-archive/.github/compare/v1.84.1...v1.84.2) - 2026-12-22
+
+### Fixed
+
+- leave a member fuzz harness out of every release class ([#2961](https://github.com/monumental-archive/.github/pull/2961))
+
 ## [1.84.1](https://github.com/monumental-archive/.github/compare/v1.84.0...v1.84.1) - 2026-12-22
 
 ### Fixed
