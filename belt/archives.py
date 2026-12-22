@@ -55,9 +55,7 @@ def extract(archive: Path | bytes, into: Path) -> None:
                 into,
                 filter="data",  # pragma: no mutate -- since Python 3.14 the default filter is "data"
             )
-            while stream.read(
-                io.DEFAULT_BUFFER_SIZE,  # pragma: no mutate -- the block's size bounds memory; every size reads to the end
-            ):
+            while stream.read1():
                 pass
     except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as error:
         raise findings.RefusedError(str(error), subject=subject) from error
