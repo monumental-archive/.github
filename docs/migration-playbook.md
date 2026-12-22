@@ -27,7 +27,7 @@ a fresh session **started in the target repo's checkout**.
 - [ ] **Org-wide tooling survey** (its own session): inventory every
       tool, config, and CI job across all candidate repos. Verdict each:
       **belt** (docs-first standup here, org-wide), **repo-specific**
-      (stays, e.g. atlas), or **retire** (duplicates a belt tool —
+      (stays, e.g. pgrx), or **retire** (duplicates a belt tool —
       e.g. codespell vs typos, markdownlint vs rumdl, taskfile vs mise).
       Migrations execute against a settled belt.
 

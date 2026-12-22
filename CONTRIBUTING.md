@@ -442,9 +442,8 @@ its "Done when" description, because work is done from sealed issues.
 ### Run every test a repository already has
 
 A test the gate does not collect is not a test. A suite under a task
-name that `ci` never collects runs only when someone remembers it:
-monumental-archive's Atlas schema tests under `schema:*` are the case
-in hand, monumental-archive#337.
+name that `ci` never collects runs only when someone remembers it
+(found in monumental-archive#337).
 
 ## Licensing
 
