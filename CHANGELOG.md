@@ -10,6 +10,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [2.0.0](https://github.com/monumental-archive/.github/compare/v1.84.2...v2.0.0) - 2026-12-23
+
+### Breaking
+
+- the `exclude` input of the shared release workflows is
+removed. The release derives what it leaves out: every pgrx extension
+and every cargo-fuzz harness. A caller that passes `exclude` deletes the
+line when it takes this pin.
+--------- ([#2984](https://github.com/monumental-archive/.github/pull/2984))
+
+### Added
+
+- run the image smoke hook through one action ([#2980](https://github.com/monumental-archive/.github/pull/2980))
+
+### Fixed
+
+- read one policy document through stele v0.29.0 ([#2957](https://github.com/monumental-archive/.github/pull/2957))
+- update monumental-archive/signer to 23d7532 ([#2969](https://github.com/monumental-archive/.github/pull/2969))
+- update aqua:astral-sh/uv to 0.13.16 ([#2973](https://github.com/monumental-archive/.github/pull/2973))
+- update jdx/mise-action to v5.6.2 ([#2974](https://github.com/monumental-archive/.github/pull/2974))
+- update hypothesis to ==6.177.0 ([#2978](https://github.com/monumental-archive/.github/pull/2978))
+- name what holds a deep-tests subject, never the day ([#2979](https://github.com/monumental-archive/.github/pull/2979))
+
+### Dependencies
+
+- update monumental-archive-db to 6ff7e49 ([#2968](https://github.com/monumental-archive/.github/pull/2968))
+
 ## [1.84.2](https://github.com/monumental-archive/.github/compare/v1.84.1...v1.84.2) - 2026-12-22
 
 ### Fixed
