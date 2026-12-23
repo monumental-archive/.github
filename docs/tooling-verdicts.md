@@ -3358,7 +3358,7 @@ and `source=` and `shell=` stay legal. The law SC2310 stood in for, and
 that no linter reads: **a function whose status is read checks each
 of its own steps and returns a status for each failure**, because
 bash suspends `set -e` inside it. Tests are what reach that property —
-`settings/test_repo_baseline.py` serves a publish.yml that does not
+`tests/unit/test_repo_baseline.py` serves a publish.yml that does not
 decode — not a directive at the call.
 
 **editorconfig-checker, and the `.editorconfig` it lands with** (#403).
@@ -3745,7 +3745,7 @@ and mutation, and that command's code is tested in process too
   `pytest_add_cli_args_test_selection = tests/unit/`, whose rows import
   the package and call it, and `also_copy`, the tracked top-level paths
   those rows read beside it (`.github/`, `docker/`, `mise/`,
-  `release/`, `security/`); the repository rows
+  `release/`, `security/`, `settings/`); the repository rows
   under `tests/repo/` are copied and never run. Second,
   `PYTEST_ADDOPTS`, pytest's own variable, carries the belt's `-c
   mise/pytest.toml` after a caller's value, since the belt's place

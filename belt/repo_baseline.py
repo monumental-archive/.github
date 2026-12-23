@@ -96,6 +96,9 @@ def gh(
 ) -> Answer:
     """Run one `gh` call, the token replaced when `token` is given.
 
+    What was printed so far is flushed first, so a long run is read as
+    it goes, in order with the findings on stderr.
+
     Returns:
         Its status, its standard output as gh wrote it, and the first
         line of its standard error.
@@ -644,18 +647,223 @@ class Apply(Baseline):
         return f"applied: {repo}"
 
 
+def check_oidc(repo: str) -> None:
+    """Hold the OIDC sub claim to immutable."""
+
+    def customisation(found: object) -> dict[str, object]:
+        return decoded.as_object(found, "the customisation")
+
+    _, sub = shaped(
+        f"{repo}'s OIDC subject customisation",
+        "Administration: read",
+        f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
+        customisation,
+    )
+    if sub is None:
+        return
+    flag = sub.get("use_immutable_subject")
+    if flag is not True:
+        findings.finding("", f"{repo} OIDC sub claim is not immutable ({raw(flag)})")
+
+
+def check_publish(repo: str) -> None:
+    """Hold a repository with an entry publish.yml to a publish environment.
+
+    Two reads, two absences, and they mean opposite things: no
+    publish.yml is clean, no publish environment under one is drift.
+    Neither may be inferred from a failed read (#862).
+    """
+    if publish_entry(repo) is not Read.FOUND:
+        return
+    read, _ = probe(
+        f"{repo}'s publish environment",
+        "Administration: read",
+        f"repos/{ORG}/{repo}/environments/publish",
+        absent="Not Found",
+    )
+    if read is Read.ABSENT:
+        findings.finding("", f"{repo} has publish.yml but no publish environment")
+
+
+def check_protection(repo: str, branch: str) -> None:
+    """Report CLASSIC branch protection on the default branch (#761).
+
+    A different API object from the org rulesets, so it survives a
+    transfer and the import-time ruleset sweep cannot see it.
+    Measured 2026-08-21: iiif-server arrived requiring five contexts
+    from its deleted pipeline, and its PR #119 sat BLOCKED with every
+    ruleset rule satisfied. Not the branch object's `protected` flag:
+    that is true on every repository here because the ORG RULESETS
+    make it true, while `/branches/main/protection` 404s.
+
+    Reported, never deleted: the org rulesets are the enforcement
+    (docs/rulesets.md), so classic protection is always redundant
+    with them or contradicting them, and the remedy is the settings
+    page.
+    """
+
+    def contexts(found: object) -> str:
+        # Both shapes: `contexts` is the legacy list and `checks` the
+        # app-aware one, and a protection can carry either.
+        checks = decoded.as_object(found, "the protection").get(
+            "required_status_checks"
+        )
+        required = decoded.as_object(checks or {}, "required_status_checks")
+        named = [
+            raw(c) for c in decoded.as_array(required.get("contexts") or [], "contexts")
+        ]
+        named += [
+            raw(decoded.as_object(c, "a check").get("context"))
+            for c in decoded.as_array(required.get("checks") or [], "checks")
+        ]
+        return ", ".join(sorted(set(named)))
+
+    _, listed = shaped(
+        f"{repo}'s classic branch protection",
+        "Administration: read",
+        f"repos/{ORG}/{repo}/branches/{branch}/protection",
+        contexts,
+        absent="Branch not protected",
+    )
+    if listed is None:
+        return
+    findings.finding(
+        "",
+        f"{repo} has CLASSIC branch protection on {branch}",
+        [
+            f"required contexts: {listed or '(none)'}",
+            "delete it in Settings -> Branches. The org rulesets are",
+            "the enforcement; a context no workflow reports blocks",
+            "every PR with nothing able to satisfy it (#761).",
+        ],
+    )
+
+
+def check_apps() -> None:
+    """Hold every App installation to all repositories (#751).
+
+    The org's grant model is all-repositories, for every
+    installation and every org secret alike: an arriving repository
+    is granted them by arriving, and no import carries a tick step
+    (Carl, 2026-08-21). A regression is caught here, on a Monday,
+    rather than at a transferred repository's first release, where
+    it presented as `GET /repos/…/installation` 404 followed by
+    `Token is not set` (#757). Check only, by ruling: a script that
+    silently widens a third party's reach is the wrong kind of
+    convenient.
+
+    No pagination: this endpoint answers with an OBJECT. Unreadable
+    is drift that reports THAT and nothing else: three "not
+    installed" lines nothing measured would be a check that invents
+    findings.
+    """
+
+    def selections(found: object) -> dict[str, str]:
+        listed = decoded.as_object(found, "the installations").get("installations")
+        installs = [
+            decoded.as_object(i, "an installation")
+            for i in decoded.as_array(listed, "installations")
+        ]
+        return {
+            raw(i.get("app_slug")): raw(i.get("repository_selection")) for i in installs
+        }
+
+    _, selected = shaped(
+        "the org's App installations",
+        "an org owner's token (check AUDIT_TOKEN)",
+        f"orgs/{ORG}/installations?per_page=100",
+        selections,
+    )
+    if selected is None:
+        return
+    for app in APPS:
+        selection = selected.get(app)
+        if selection is None:
+            findings.finding(
+                "",
+                f"App {app} is not installed on the org",
+                ["install it across all repositories:", INSTALLATIONS],
+            )
+        elif selection != "all":
+            findings.finding(
+                "",
+                f"App {app} installation is '{selection}', not 'all'",
+                [
+                    "set it back to All repositories:",
+                    INSTALLATIONS,
+                    "A selected installation strands every repo off the list —",
+                    "its first release dies on an unreadable 404 (#757).",
+                ],
+            )
+
+
+def check_packages() -> None:
+    """Hold every container package of a public repository to public.
+
+    Check only, and not by choice: the Packages REST API offers GET,
+    DELETE and restore, and no way to SET visibility. A package
+    pushed to GHCR is PRIVATE by default, even from a public
+    repository, and a private image cannot be pulled by a consumer,
+    verified by a stranger or seen by Scorecard.
+
+    Its own credential, deliberately: fine-grained PATs offer no
+    Packages permission (measured 2026-08-12), so PACKAGES_TOKEN is a
+    classic PAT holding read:packages and nothing else. Unreadable is
+    drift, never a silent skip: a check that quietly does nothing
+    manufactures the impression of coverage.
+    """
+    endpoint = f"orgs/{ORG}/packages?package_type=container&per_page=100"
+    answer = gh(
+        ["api", endpoint, "--paginate", "--slurp"],
+        token=os.environ.get("PACKAGES_TOKEN", ""),
+    )
+    if answer.status != 0:
+        findings.finding(
+            "", "cannot read org packages (is PACKAGES_TOKEN set, with read:packages?)"
+        )
+        return
+
+    def packages(body: object) -> list[tuple[str, str, object]]:
+        found: list[tuple[str, str, object]] = []
+        for page in decoded.as_array(body, "the pages"):
+            for raw_package in decoded.as_array(page, "a page"):
+                package = decoded.as_object(raw_package, "a package")
+                repository = package.get("repository")
+                private = (
+                    decoded.as_object(repository, "its repository").get("private")
+                    if repository is not None
+                    else None
+                )
+                found.append((
+                    raw(package.get("name")),
+                    raw(package.get("visibility")),
+                    private,
+                ))
+        return found
+
+    try:
+        listed = packages(decoded.load_json(answer.body))
+    except decoded.UndecodableError as err:
+        unshaped("org packages", endpoint, err)
+        return
+    for name, visibility, private in listed:
+        # Only a repository the API says is public: a package with no
+        # repository, or no `private`, is not judged public.
+        if private is False and visibility != "public":
+            findings.finding(
+                "",
+                f"package {name} is {visibility}, but its repository is public",
+                ["fix in the package settings — no API sets this"],
+            )
+
+
 class Check(Baseline):
-    """The check half: every repository compared with the baseline."""
+    """The check half: every repository compared with the baseline.
 
-    def __init__(self) -> None:
-        """Start with nothing drifted."""
-        super().__init__()
-        self.drift = False  # pragma: no mutate -- None is as false
-
-    def red(self, message: str, detail: Sequence[str] = ()) -> None:
-        """Report one drift."""
-        findings.finding("", message, detail)
-        self.drift = True
+    Drift is a finding, and so is every read that failed (`probe`), so
+    a check keeps no verdict of its own: `main` asks whether one was
+    written.
+    """
 
     def check(self, repo: str) -> None:
         """Compare one repository with the baseline, reporting each drift."""
@@ -670,26 +878,28 @@ class Check(Baseline):
             repository,
         )
         # Every check below reads this body, so an unreadable repository
-        # skips to the next one: counted as drift, never passed over.
+        # skips to the next one: a finding of the read's, never passed over.
         if actual is None:
-            self.drift = True
             return
         for key, want in sorted(self.settings.items()):
             have = raw(actual.get(key))
             if have != raw(want):
-                self.red(f"{repo}.{key} = {have} (baseline: {raw(want)})")
+                findings.finding("", f"{repo}.{key} = {have} (baseline: {raw(want)})")
         self.check_labels(repo)
-        self.check_oidc(repo)
-        self.check_publish(repo)
+        check_oidc(repo)
+        check_publish(repo)
         # Web-UI commit signoff is enforced at the org level, and once it
         # is, the repos API refuses the key outright (422 on PATCH, even
         # to the enforced value), so it cannot live in the baseline JSON.
         # Asserted here instead: if the org setting regresses, this reds.
         signoff = actual.get("web_commit_signoff_required")
         if signoff is not True:
-            regressed = "(org enforcement regressed?)"
-            self.red(f"{repo} web commit signoff is {raw(signoff)} {regressed}")
-        self.check_protection(repo, raw(actual.get("default_branch")))
+            findings.finding(
+                "",
+                f"{repo} web commit signoff is {raw(signoff)}"
+                " (org enforcement regressed?)",
+            )
+        check_protection(repo, raw(actual.get("default_branch")))
         self.check_rulesets(repo, raw(actual.get("visibility")))
 
     def check_labels(self, repo: str) -> None:
@@ -711,114 +921,15 @@ class Check(Baseline):
                 what, "Issues: read", endpoint, stated, absent="Not Found"
             )
             if read is Read.ABSENT:
-                self.red(f"{repo} has no {name} label — {APPLY}")
-                continue
+                findings.finding("", f"{repo} has no {name} label — {APPLY}")
             if have is None:
-                self.drift = True
                 continue
             want = pretty({k: label.get(k) for k in ("name", "color", "description")})
             if want != pretty(have):
-                self.red(f"{repo}'s {name} label is not the baseline's", [f"— {APPLY}"])
+                findings.finding(
+                    "", f"{repo}'s {name} label is not the baseline's", [f"— {APPLY}"]
+                )
                 print("\n".join(differences(want, pretty(have))))
-
-    def check_oidc(self, repo: str) -> None:
-        """Hold the OIDC sub claim to immutable."""
-
-        def customisation(found: object) -> dict[str, object]:
-            return decoded.as_object(found, "the customisation")
-
-        _, sub = shaped(
-            f"{repo}'s OIDC subject customisation",
-            "Administration: read",
-            f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
-            customisation,
-        )
-        if sub is None:
-            self.drift = True
-            return
-        flag = sub.get("use_immutable_subject")
-        if flag is not True:
-            self.red(f"{repo} OIDC sub claim is not immutable ({raw(flag)})")
-
-    def check_publish(self, repo: str) -> None:
-        """Hold a repository with an entry publish.yml to a publish environment.
-
-        Two reads, two absences, and they mean opposite things: no
-        publish.yml is clean, no publish environment under one is drift.
-        Neither may be inferred from a failed read (#862).
-        """
-        entry = publish_entry(repo)
-        if entry is Read.UNREAD:
-            self.drift = True
-            return
-        if entry is Read.ABSENT:
-            return
-        read, _ = probe(
-            f"{repo}'s publish environment",
-            "Administration: read",
-            f"repos/{ORG}/{repo}/environments/publish",
-            absent="Not Found",
-        )
-        if read is Read.ABSENT:
-            self.red(f"{repo} has publish.yml but no publish environment")
-        elif read is Read.UNREAD:
-            self.drift = True
-
-    def check_protection(self, repo: str, branch: str) -> None:
-        """Report CLASSIC branch protection on the default branch (#761).
-
-        A different API object from the org rulesets, so it survives a
-        transfer and the import-time ruleset sweep cannot see it.
-        Measured 2026-08-21: iiif-server arrived requiring five contexts
-        from its deleted pipeline, and its PR #119 sat BLOCKED with every
-        ruleset rule satisfied. Not the branch object's `protected` flag:
-        that is true on every repository here because the ORG RULESETS
-        make it true, while `/branches/main/protection` 404s.
-
-        Reported, never deleted: the org rulesets are the enforcement
-        (docs/rulesets.md), so classic protection is always redundant
-        with them or contradicting them, and the remedy is the settings
-        page.
-        """
-
-        def contexts(found: object) -> str:
-            # Both shapes: `contexts` is the legacy list and `checks` the
-            # app-aware one, and a protection can carry either.
-            checks = decoded.as_object(found, "the protection").get(
-                "required_status_checks"
-            )
-            required = decoded.as_object(checks or {}, "required_status_checks")
-            named = [
-                raw(c)
-                for c in decoded.as_array(required.get("contexts") or [], "contexts")
-            ]
-            named += [
-                raw(decoded.as_object(c, "a check").get("context"))
-                for c in decoded.as_array(required.get("checks") or [], "checks")
-            ]
-            return ", ".join(sorted(set(named)))
-
-        read, listed = shaped(
-            f"{repo}'s classic branch protection",
-            "Administration: read",
-            f"repos/{ORG}/{repo}/branches/{branch}/protection",
-            contexts,
-            absent="Branch not protected",
-        )
-        if read is Read.ABSENT:
-            return
-        if listed is None:
-            self.drift = True
-            return
-        self.red(
-            f"{repo} has CLASSIC branch protection on {branch}",
-            [
-                f"required contexts: {listed or '(none)'}",
-                "delete it in Settings -> Branches. The org rulesets are",
-                "the enforcement; a context no workflow reports blocks",
-                "every PR with nothing able to satisfy it (#761).",
-            ],
-        )
 
     def check_rulesets(self, repo: str, visibility: str) -> None:
         """Report a repository's OWN rulesets, the merge queue excepted (#876).
@@ -839,14 +950,14 @@ class Check(Baseline):
         offered = self.queue_offered(visibility)
         rows = own_rulesets(repo)
         if rows is None:
-            self.drift = True
             return
         for row in rows:
             name = raw(row.get("name"))
             if row.get("name") is None or not name:
                 continue
             if name != self.queue_name:
-                self.red(
+                findings.finding(
+                    "",
                     f"{repo} carries its OWN ruleset '{name}'",
                     [
                         (
@@ -860,7 +971,8 @@ class Check(Baseline):
                     ],
                 )
             elif offered is Offer.NOT_OFFERED:
-                self.red(
+                findings.finding(
+                    "",
                     f"{repo} carries the merge queue but GitHub no longer offers",
                     [
                         (
@@ -874,12 +986,14 @@ class Check(Baseline):
                 self.check_queue(repo, raw(row.get("id")))
         held = any(row.get("name") == self.queue_name for row in rows)
         if offered is Offer.OFFERED and not held:
-            self.red(
+            findings.finding(
+                "",
                 f"{repo} has no {self.queue_name} ruleset, so its pull requests",
                 [f"still need a rebase to merge — {APPLY}"],
             )
         if offered is Offer.UNKNOWN:
-            self.red(
+            findings.finding(
+                "",
                 f"cannot tell whether GitHub offers {repo} the merge queue",
                 [f"({visibility}, org plan unreadable)"],
             )
@@ -900,131 +1014,15 @@ class Check(Baseline):
             shape,
         )
         if have is None:
-            self.drift = True
             return
         want = pretty(queue_shape(self.queue, QUEUE.name))
         if want != pretty(have):
-            self.red(
+            findings.finding(
+                "",
                 f"{repo}'s {self.queue_name} ruleset is not the baseline's",
                 [f"(settings/merge-queue.json) — {APPLY}"],
             )
             print("\n".join(differences(want, pretty(have))))
-
-    def check_apps(self) -> None:
-        """Hold every App installation to all repositories (#751).
-
-        The org's grant model is all-repositories, for every
-        installation and every org secret alike: an arriving repository
-        is granted them by arriving, and no import carries a tick step
-        (Carl, 2026-08-21). A regression is caught here, on a Monday,
-        rather than at a transferred repository's first release, where
-        it presented as `GET /repos/…/installation` 404 followed by
-        `Token is not set` (#757). Check only, by ruling: a script that
-        silently widens a third party's reach is the wrong kind of
-        convenient.
-
-        No pagination: this endpoint answers with an OBJECT. Unreadable
-        is drift that reports THAT and nothing else: three "not
-        installed" lines nothing measured would be a check that invents
-        findings.
-        """
-
-        def selections(found: object) -> dict[str, str]:
-            listed = decoded.as_object(found, "the installations").get("installations")
-            installs = [
-                decoded.as_object(i, "an installation")
-                for i in decoded.as_array(listed, "installations")
-            ]
-            return {
-                raw(i.get("app_slug")): raw(i.get("repository_selection"))
-                for i in reversed(installs)
-            }
-
-        _, selected = shaped(
-            "the org's App installations",
-            "an org owner's token (check AUDIT_TOKEN)",
-            f"orgs/{ORG}/installations?per_page=100",
-            selections,
-        )
-        if selected is None:
-            self.drift = True
-            return
-        for app in APPS:
-            selection = selected.get(app)
-            if selection is None:
-                self.red(
-                    f"App {app} is not installed on the org",
-                    ["install it across all repositories:", INSTALLATIONS],
-                )
-            elif selection != "all":
-                self.red(
-                    f"App {app} installation is '{selection}', not 'all'",
-                    [
-                        "set it back to All repositories:",
-                        INSTALLATIONS,
-                        "A selected installation strands every repo off the list —",
-                        "its first release dies on an unreadable 404 (#757).",
-                    ],
-                )
-
-    def check_packages(self) -> None:
-        """Hold every container package of a public repository to public.
-
-        Check only, and not by choice: the Packages REST API offers GET,
-        DELETE and restore, and no way to SET visibility. A package
-        pushed to GHCR is PRIVATE by default, even from a public
-        repository, and a private image cannot be pulled by a consumer,
-        verified by a stranger or seen by Scorecard.
-
-        Its own credential, deliberately: fine-grained PATs offer no
-        Packages permission (measured 2026-08-12), so PACKAGES_TOKEN is a
-        classic PAT holding read:packages and nothing else. Unreadable is
-        drift, never a silent skip: a check that quietly does nothing
-        manufactures the impression of coverage.
-        """
-        endpoint = f"orgs/{ORG}/packages?package_type=container&per_page=100"
-        answer = gh(
-            ["api", endpoint, "--paginate", "--slurp"],
-            token=os.environ.get("PACKAGES_TOKEN", ""),
-        )
-        if answer.status != 0:
-            self.red(
-                "cannot read org packages (is PACKAGES_TOKEN set, with read:packages?)"
-            )
-            return
-
-        def packages(body: object) -> list[tuple[str, str, object]]:
-            found: list[tuple[str, str, object]] = []
-            for page in decoded.as_array(body, "the pages"):
-                for raw_package in decoded.as_array(page, "a page"):
-                    package = decoded.as_object(raw_package, "a package")
-                    repository = package.get("repository")
-                    private = (
-                        decoded.as_object(repository, "its repository").get("private")
-                        if repository is not None
-                        else None
-                    )
-                    found.append((
-                        raw(package.get("name")),
-                        raw(package.get("visibility")),
-                        private,
-                    ))
-            return found
-
-        try:
-            listed = packages(decoded.load_json(answer.body))
-        except decoded.UndecodableError as err:
-            unshaped("org packages", endpoint, err)
-            self.drift = True
-            return
-        for name, visibility, private in listed:
-            # Only a repository the API says is public: a package with no
-            # repository, or no `private`, is not judged public.
-            if private is False and visibility != "public":
-                self.red(
-                    f"package {name} is {visibility}, but its repository is public",
-                    ["fix in the package settings — no API sets this"],
-                )
 
 
 def reconcile(names: list[str]) -> int:
@@ -1046,7 +1044,7 @@ def reconcile(names: list[str]) -> int:
     return roster.reconcile(names, Path.cwd())
 
 
-def covered(baseline: Check, repos: int) -> str:
+def covered(baseline: Baseline, repos: int) -> str:
     """Say what a clean check covered (#310 finding 2).
 
     The population guard makes a silent pass sound, but a reader of a
@@ -1099,11 +1097,12 @@ def main(argv: list[str]) -> int:
         for repo in names:
             baseline.apply(repo)
         return 0
+    before = findings.written()
     for repo in names:
         baseline.check(repo)
-    baseline.check_apps()
-    baseline.check_packages()
-    if baseline.drift:
+    check_apps()
+    check_packages()
+    if findings.written() > before:
         return 1
     print(covered(baseline, len(names)))
     return 0
