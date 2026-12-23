@@ -1071,7 +1071,7 @@ def planned_majors(text: str) -> list[str]:
     return majors
 
 
-def planned(path: Path, majors_json: str) -> int:
+def planned(majors_json: str) -> int:
     """Hold the floor's record to this run's plan (#1875).
 
     Every recorded leg must have its owning job planned: the gate job
@@ -1101,11 +1101,11 @@ def planned(path: Path, majors_json: str) -> int:
         )
         # The floor is read all the same, so one run says both.
         try:
-            load(path)
+            load(DEFAULT_PATH)
         except findings.RefusedError as unread:
             raise ExceptionGroup("the plan refused", [undecoded, unread]) from None
         raise undecoded from None
-    record = load(path)
+    record = load(DEFAULT_PATH)
     if record is None:
         return 0
     jobs = {GATE_JOB} | {f"pgrx:{major}" for major in majors}
@@ -1127,7 +1127,6 @@ def planned(path: Path, majors_json: str) -> int:
 class Args(argparse.Namespace):
     """The subcommand's arguments, each typed as parsed."""
 
-    path: Path
     command: str
     majors_json: str
 
@@ -1146,7 +1145,6 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt coverage-floor", description="the derived coverage floor"
     )
-    parser.add_argument("--path", type=Path, default=DEFAULT_PATH)
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser(
         "planned",
@@ -1161,4 +1159,4 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    return planned(args.path, args.majors_json)
+    return planned(args.majors_json)
