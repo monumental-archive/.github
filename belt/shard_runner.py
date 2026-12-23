@@ -92,7 +92,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 # go test's flags that take a value as the next argument (`go help
-# testflag`, `go help build`): the word after one is not a package.
+# test`, `go help testflag`, `go help build`): the word after one is not
+# a package.
 GO_VALUED = frozenset({
     "-run",
     "-skip",
@@ -112,8 +113,11 @@ GO_VALUED = frozenset({
     "-coverprofile",
     "-cpuprofile",
     "-memprofile",
+    "-memprofilerate",
     "-blockprofile",
+    "-blockprofilerate",
     "-mutexprofile",
+    "-mutexprofilefraction",
     "-trace",
     "-outputdir",
     "-o",
@@ -139,7 +143,8 @@ GO_VALUED = frozenset({
 
 
 # pytest's options that take a value as the next argument (`pytest
-# --help`, 9.2.0, and pytest-xdist's): the word after one is not a path.
+# --help`, 9.2.0, with the belt's pytest-xdist and Hypothesis): the word
+# after one is not a path.
 PYTEST_VALUED = frozenset({
     "-c",
     "-k",
@@ -147,20 +152,67 @@ PYTEST_VALUED = frozenset({
     "-n",
     "-o",
     "-p",
+    "-r",
     "-W",
+    "--assert",
     "--basetemp",
+    "--capture",
+    "--code-highlight",
+    "--color",
     "--confcutdir",
+    "--config-file",
     "--deselect",
     "--dist",
+    "--doctest-glob",
+    "--doctest-report",
     "--durations",
     "--durations-min",
+    "--hypothesis-profile",
+    "--hypothesis-seed",
+    "--hypothesis-verbosity",
     "--ignore",
     "--ignore-glob",
+    "--import-mode",
+    "--junit-prefix",
+    "--junit-xml",
+    "--junitprefix",
+    "--junitxml",
+    "--last-failed-no-failures",
+    "--lfnf",
+    "--log-auto-indent",
+    "--log-cli-date-format",
+    "--log-cli-format",
+    "--log-cli-level",
+    "--log-date-format",
+    "--log-disable",
+    "--log-file",
+    "--log-file-date-format",
+    "--log-file-format",
+    "--log-file-level",
+    "--log-file-mode",
+    "--log-format",
+    "--log-level",
+    "--max-warnings",
+    "--max-worker-restart",
     "--maxfail",
     "--maxprocesses",
+    "--maxschedchunk",
     "--numprocesses",
+    "--override-ini",
+    "--pastebin",
+    "--pdbcls",
+    "--px",
+    "--pythonwarnings",
+    "--ramp",
+    "--report-chars",
     "--rootdir",
+    "--rsyncdir",
+    "--rsyncignore",
+    "--show-capture",
     "--tb",
+    "--testrunuid",
+    "--tx",
+    "--verbosity",
 })
 # A file's line in pytest's `-qq` collection listing: `<file>: <count>`.
 COUNTED = re.compile(r"(.+\.py): [0-9]+")
@@ -198,7 +250,13 @@ def handing(runner: str, files: Sequence[str]) -> dict[str, str]:
         What the run's environment gains: SHARE, naming the file.
 
     """
-    share = shard.recording(runner, ".share") or Path(tempfile.mkdtemp()) / "share"
+    share = (
+        shard.recording(runner, ".share")
+        or Path(
+            tempfile.mkdtemp(),
+            "share",  # pragma: no mutate -- a scratch file's name; the sequencer reads the path from SHARE
+        )
+    )
     share.write_text("\n".join(files))
     return {SHARE: str(share)}
 
@@ -308,10 +366,8 @@ def nextest(command: Sequence[str], k: int, n: int) -> Handed | None:
     at = next(
         (
             i
-            for i in range(len(words) - 2)
-            if Path(words[i]).name == "cargo"
-            and words[i + 1] == "nextest"
-            and words[i + 2] == "run"
+            for i, word in enumerate(words)
+            if Path(word).name == "cargo" and words[i + 1 : i + 3] == ["nextest", "run"]
         ),
         None,
     )
@@ -339,9 +395,9 @@ def junit() -> list[str]:
 
     """
     config = shard.recording("nextest", ".nextest.toml")
-    report = shard.recording("nextest", ".nextest.xml")
-    if config is None or report is None:
+    if config is None:
         return []
+    report = config.with_suffix(".xml")
     config.write_text(f"[profile.{PROFILE}.junit]\npath = {json.dumps(str(report))}\n")
     return ["--tool-config-file", f"{PROFILE}:{config}", "--profile", PROFILE]
 
@@ -384,15 +440,15 @@ def go_test(command: Sequence[str], k: int, n: int) -> Handed | None:
     at = next(
         (
             i
-            for i in range(len(words) - 1)
-            if Path(words[i]).name == "go" and words[i + 1] == "test"
+            for i, word in enumerate(words)
+            if Path(word).name == "go" and words[i + 1 : i + 2] == ["test"]
         ),
         None,
     )
     if at is None:
         return None
     rest = words[at + 2 :]
-    end = rest.index("-args") if "-args" in rest else len(rest)
+    end = next((i for i, w in enumerate(rest) if w in {"-args", "--args"}), len(rest))
     flags, patterns = parted(rest[:end], go_valued)
     tags = [
         w for flag in flags if flag[0].startswith(("-tags", "--tags")) for w in flag
@@ -419,8 +475,7 @@ def go_valued(flag: str) -> bool:
         True for a flag GO_VALUED names, by one dash or two.
 
     """
-    name = flag.lstrip("-")  # pragma: no mutate -- no go flag's name starts with X
-    return "-" + name in GO_VALUED
+    return flag in GO_VALUED or flag[1:] in GO_VALUED
 
 
 def parted(
