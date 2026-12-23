@@ -55,7 +55,7 @@ def test_the_policy_declares_planned_obligations(
 ) -> None:
     """An empty obligation set would make every row above vacuous."""
     policy, _ = delivered
-    assert pp.obligations(policy)
+    assert policy.planned
 
 
 def test_the_crate_class_is_among_them(
@@ -67,11 +67,11 @@ def test_the_crate_class_is_among_them(
     class, and the prefix is the policy's own, read back here.
     """
     policy, files = delivered
-    assert ("rust-crate", "sbom-cargo-") in pp.obligations(policy)
+    assert ("rust-crate", "sbom-cargo-") in policy.planned
     crate = files[".github/workflows/build-rust-crate.yml"]
     assert ("rust-crate", "sbom-cargo-") in pp.markers(crate)[0]
     assert "sbom-cargo-" in pp.emitted(crate, policy)
-    assert pp.emitted(crate) == set()
+    assert pp.emitted(crate, pp.Policy(frozenset(), frozenset())) == set()
 
 
 def test_the_task_joins_the_canon_through_the_belt(

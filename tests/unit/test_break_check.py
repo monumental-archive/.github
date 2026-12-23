@@ -601,6 +601,7 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
             findings.RefusedError, match=r"^HEAD has 1 parent\(s\), not 2"
         ),
         pytest.RaisesExc(findings.RefusedError, match=r"^Cargo\.toml present but"),
+        match=r"^HEAD or cargo cannot be measured$",
     ):
         break_check.main([])
     done, log = planted.run_check()
@@ -685,6 +686,24 @@ def test_every_break_is_kept(planted: Planted) -> None:
         f"{LABEL}: ext: feature pg14 removed",
         f"{LABEL}: schema.snapshot.sql: lost CREATE FUNCTION b();",
         REMEDY,
+    ]
+
+
+def test_a_red_verdict_raises_each_refusal_and_its_remedy(planted: Planted) -> None:
+    """What could not be measured, what broke, then the remedy of each."""
+    both = [package("a"), package("b")]
+    planted.crates(both, both)
+    planted.red("a", 100)
+    planted.red("b", 1)
+    planted.enter()
+    with pytest.RaisesGroup(*(findings.RefusedError,) * 4) as raised:
+        break_check.main([])
+    assert raised.value.message == "the change breaks or was not measured"
+    assert [str(refused) for refused in raised.value.exceptions] == [
+        "could not be measured (cargo-semver-checks exited 1)",
+        "cargo-semver-checks measured a break (above)",
+        REMEDY.removeprefix(f"{LABEL}: "),
+        UNMEASURED.removeprefix(f"{LABEL}: "),
     ]
 
 
