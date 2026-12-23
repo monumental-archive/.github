@@ -600,6 +600,16 @@ def test_an_unrelated_push_failure_keeps_gits_own_output(mint: Mint) -> None:
     assert not mint.tags(mint.remote)
 
 
+def test_a_push_that_cannot_reach_origin_keeps_gits_status(mint: Mint) -> None:
+    """The step ends with git's own status, not 1: here 128, no such remote."""
+    mint.history("chore: release v1.1.0")
+    mint.git(mint.repo, "remote", "remove", "origin")
+    status, out, err = mint.run()
+    assert (status, out) == (128, "")
+    assert err.endswith(f"{COMMAND}: git push origin v1.1.0 exited 128\n")
+    assert not mint.draft.exists()
+
+
 def test_an_accepted_push_says_so_and_cuts_the_draft(mint: Mint) -> None:
     """The baseline: the signed tag lands, and the draft carries the notes."""
     mint.history("chore: release v1.1.0")

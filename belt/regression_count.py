@@ -15,11 +15,12 @@ It prints the four lists and the ratio test added / (test added + no
 test), and with `--summary` (by default `GITHUB_STEP_SUMMARY`, when the
 runner names one) writes the report the weekly audit leg puts in the
 job summary: the ratio over the window and the "no test" fixes since
-`--recent`. A report, not a gate (#1335): every outcome exits 0, and a
-directory that is no git repository is skipped. Only a usage or git
-error exits non-zero, because a ratio read from a repository this
-could not read is not a measurement: git's is a refusal, status 2,
-written by the launcher (#2706).
+`--recent`. A report, not a gate (#1335): every outcome exits 0. Only
+a usage or git error exits non-zero, because a ratio read from a
+repository this could not read is not a measurement: git's is a
+refusal in its own words, status 2, written by the launcher (#2706),
+whatever its reason, a directory that is no repository included. What
+git says is read from its status, never from its words (#2803).
 
 A merge commit is classified on its diff against its first parent, the
 change it brought to the branch; it is counted only if its own subject
@@ -40,7 +41,6 @@ import sys
 from typing import TYPE_CHECKING
 
 from belt import findings, typed_std
-from belt.skipped import skipped
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -173,6 +173,8 @@ PIN_TOKENS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 # The status when git could not read the repository: nothing measured.
 UNREAD = 2
+# The status git answers a question "no" with.
+NO = 1
 
 TEST_ADDED = "test added"
 NO_TEST = "no test"
@@ -201,11 +203,14 @@ class Change:
 
 
 class GitError(findings.RefusedError):
-    """git could not answer, so nothing here is a measurement.
+    """git exited non-zero: a refusal in its words, holding its status."""
 
-    A kind of refusal of its own (#2706): `has_commits` and
-    `is_repository` read it as an answer.
-    """
+    def __init__(
+        self, args: tuple[str, ...], done: subprocess.CompletedProcess[str]
+    ) -> None:
+        """Say what git was asked and what it said; nothing was measured."""
+        super().__init__(f"git {' '.join(args)}: {done.stderr.strip()}", status=UNREAD)
+        self.returncode = done.returncode
 
 
 def git(repo: pathlib.Path, *args: str) -> str:
@@ -215,46 +220,50 @@ def git(repo: pathlib.Path, *args: str) -> str:
         git's standard output.
 
     Raises:
-        GitError: git exited non-zero; its stderr is the message, and
-            the status UNREAD.
+        GitError: git exited non-zero.
 
     """
-    proc = subprocess.run(
+    done = subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
         errors="replace",
     )
-    if proc.returncode != 0:
-        raise GitError(f"git {' '.join(args)}: {proc.stderr.strip()}", status=UNREAD)
-    return proc.stdout
+    if done.returncode != 0:
+        raise GitError(args, done)
+    return done.stdout
 
 
-def is_repository(repo: pathlib.Path) -> bool:
-    """Ask whether git finds a repository at `repo`.
+def asked(repo: pathlib.Path, *args: str) -> str | None:
+    """Ask git a question it answers "no" to with status 1.
 
     Returns:
-        False for a directory that is no repository, nor in one.
+        git's standard output; None when the answer is no.
+
+    Raises:
+        GitError: git exited with any other status than 0.
 
     """
     try:
-        git(repo, "rev-parse", "--git-dir")
-    except GitError:
-        return False
-    return True
+        return git(repo, *args)
+    except GitError as refused:
+        if refused.returncode != NO:
+            raise
+        return None
 
 
-def has_commits(repo: pathlib.Path) -> bool:
-    """Ask whether HEAD names a commit yet.
+def unborn(repo: pathlib.Path) -> bool:
+    """Ask whether the current branch has no commits yet.
+
+    A detached HEAD is on no branch: it names a commit itself.
 
     Returns:
-        False for a repository whose branch has no commits.
+        True when HEAD names a branch and no ref by that name exists.
 
     """
-    try:
-        git(repo, "rev-parse", "HEAD")
-    except GitError:
+    branch = asked(repo, "symbolic-ref", "-q", "HEAD")
+    if branch is None:
         return False
-    return True
+    return asked(repo, "show-ref", "--verify", "--quiet", branch.strip()) is None
 
 
 def is_test_path(path: str) -> bool:
@@ -425,7 +434,7 @@ def fix_commits(
         (sha, first parent or the empty tree, date, subject, scope).
 
     """
-    if rev == "HEAD" and not has_commits(repo):
+    if rev == "HEAD" and unborn(repo):
         return  # a branch with no commits yet has no fixes to count
     args = ["log", "-z", "--format=%H%x1f%P%x1f%cs%x1f%s"]
     if since:
@@ -541,8 +550,7 @@ def main(argv: list[str]) -> int:
     """Classify, print, and optionally write the job summary.
 
     Returns:
-        0 for every measurement, whatever the ratio, and for a directory
-        that is no repository.
+        0 for every measurement, whatever the ratio.
 
     Raises:
         findings.RefusedError: the clone is shallow, or git could not
@@ -571,15 +579,13 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    if not is_repository(args.repo):
-        return skipped("not a git repository")
-    window = f"since {args.since}" if args.since else "all history"
     if git(args.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
         raise findings.RefusedError(
             "the clone is shallow, so the window is cut"
             " short and the ratio would be a guess; fetch full history",
             status=UNREAD,
         )
+    window = f"since {args.since}" if args.since else "all history"
     commits = measure(args.repo, args.rev, args.since, args.until)
     recent = (
         measure(args.repo, args.rev, args.recent, args.until)

@@ -90,9 +90,7 @@ def broken(canon: str) -> tuple[list[str], list[str]]:
         except ValueError as err:
             refused.append(str(err))
             continue
-        if calls_workflow(document):
-            continue
-        if not called(document, canon, stub):
+        if not calls_workflow(document) and not called(document, canon, stub):
             bad.append(f"{stub}(no pinned org uses)")
     return bad, refused
 

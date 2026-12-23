@@ -132,3 +132,19 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         trivy.main(["x"])
     assert ended.value.code == 2
     assert capfd.readouterr().err.startswith("usage: belt trivy")
+
+
+def test_help_names_the_command_and_its_rule(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is the usage and the rule, the module's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        trivy.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr().out == (
+        "usage: belt trivy [-h]\n\n"
+        "lint:trivy: misconfiguration and committed-secret scan of the tracked"
+        " files.\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
+    )

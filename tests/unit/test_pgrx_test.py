@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, ClassVar
 import pytest
 
 from belt import (
+    coverage_run,
     findings,
     gate_cache_key,
     launcher,
@@ -356,6 +357,7 @@ def test_a_plain_suite_that_fails_is_its_status(planted: Planted) -> None:
     """One plain run: cargo's own status, as the shell's `set -e` gave it."""
     done = planted.run_pgrx(PLANT_FAIL="1")
     assert done.returncode == support.CARGO_FAILED
+    assert done.stderr.endswith(f"{LABEL}: crates/lab-pg at pg18 failed\n")
     assert "suite run" not in done.stdout
 
 
@@ -484,6 +486,9 @@ def test_a_failed_report_is_its_status(planted: Planted) -> None:
     planted.floor()
     done = planted.run_pgrx(PLANT_REPORT_FAIL="1")
     assert done.returncode == REPORT_FAILED
+    assert done.stderr.endswith(
+        f"{LABEL}: pgrx-pg18: llvm-cov report exited {REPORT_FAILED}\n"
+    )
     assert "pgrx-pg18" not in done.stdout
 
 
@@ -492,6 +497,9 @@ def test_a_failed_show_env_is_its_status(planted: Planted) -> None:
     planted.floor()
     done = planted.run_pgrx(PLANT_SHOW_ENV_FAIL="1")
     assert done.returncode == SHOW_ENV_FAILED
+    assert done.stderr == (
+        f"{LABEL}: {' '.join(coverage_run.SHOW_ENV)} exited {SHOW_ENV_FAILED}\n"
+    )
     assert suites(done.log) == []
 
 
@@ -624,6 +632,19 @@ def test_no_rustc_names_why(planted: Planted) -> None:
     done = planted.run_pgrx()
     assert done.returncode == 1
     assert done.stderr == f"{LABEL}: no rustc on PATH: planted\n"
+
+
+def test_a_rustc_that_cannot_be_started_names_why(planted: Planted) -> None:
+    """A rustc whose interpreter is gone: the system's words, nothing built."""
+    planted.floor()
+    (planted.bins / "rustc").write_text("#!/nonexistent/interpreter\n")
+    git_only = support.git_only(planted.tmp / "git-only")
+    # No other directory holds a rustc: the start tries each one on PATH.
+    alone = os.pathsep.join((str(planted.bins), git_only, "/usr/bin", "/bin"))
+    done = planted.run_pgrx(PATH=alone)
+    assert done.returncode == 1
+    assert done.stderr == f"{LABEL}: [Errno 2] No such file or directory: 'rustc'\n"
+    assert suites(done.log) == []
 
 
 def test_no_major_named_runs_every_major(planted: Planted) -> None:
@@ -791,6 +812,7 @@ def test_a_failed_fetch_is_its_status(planted: Planted) -> None:
     status = 7
     done = planted.run_pgrx(PLANT_FETCH_STATUS=str(status))
     assert done.returncode == status
+    assert done.stderr == f"{LABEL}: cargo fetch --locked exited {status}\n"
     assert suites(done.log) == []
 
 
@@ -828,6 +850,9 @@ def test_an_unpinned_major_compiles_nothing(planted: Planted) -> None:
     planted.pins = None
     done = planted.run_pgrx()
     assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: {PLANTED}\n{LABEL}: the majors 18 could not be readied (above)\n"
+    )
     assert suites(done.log) == []
 
 

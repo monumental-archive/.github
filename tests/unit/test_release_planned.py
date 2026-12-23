@@ -284,6 +284,7 @@ def test_a_bad_trailer_and_no_parent_raise_a_refusal_each(repo: History) -> None
     repo.release("f" * 12)
     with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
         release_planned.main([])
+    assert raised.value.message == "the release commit cannot be judged"
     assert [
         (str(refused), refused.detail, refused.status)
         for refused in raised.value.exceptions
@@ -315,7 +316,7 @@ def test_a_bad_trailer_and_no_parent_are_both_red(repo: History) -> None:
 def test_the_help_says_what_the_command_judges(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """--help: the usage, then the description; argv is the one read."""
+    """--help: the usage, the description and the mode; argv is the one read."""
     monkeypatch.setenv("COLUMNS", "200")
     monkeypatch.setenv("PYTHON_COLORS", "0")
     monkeypatch.setattr(sys, "argv", ["belt"])
@@ -328,6 +329,9 @@ def test_the_help_says_what_the_command_judges(
         "",
         "A release commit lands on the commit it was planned at",
     ]
+    assert "  planned     print release=true or release=false, for GITHUB_OUTPUT" in (
+        out.splitlines()
+    )
 
 
 def test_a_word_that_is_not_a_mode_is_a_usage_error(

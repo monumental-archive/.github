@@ -37,7 +37,6 @@ EXIT_ERROR = 2
 # The orchestrators, as the task names them; each is judged only where
 # it declares workflow_call.
 ORCHESTRATORS = (".github/workflows/publish.yml", ".github/workflows/continuous.yml")
-NONE_HERE = "no workflow_call release orchestrator here"
 PHASES = ("admit", "build", "prove", "commit-point", "publish", "attest", "record")
 PRE_BARRIER = ("admit", "build", "prove")
 MARKER = "phase: "
@@ -323,6 +322,22 @@ def rejudged(found: Graph) -> list[str]:
     ]
 
 
+def orchestrator(name: str) -> Graph | None:
+    """Read one tracked workflow as an orchestrator.
+
+    A workflow yq cannot read, or one not of a workflow's shape, is a
+    ValueError.
+
+    Returns:
+        Its graph, or None when it declares no workflow_call.
+
+    """
+    document = workflow_yaml.document(name)
+    if not calls_workflow(document):
+        return None
+    return graph(document, workflow_yaml.comments(name))
+
+
 def problems(found: Graph) -> list[str]:
     """Judge one orchestrator against every rule.
 
@@ -353,21 +368,16 @@ def main(argv: list[str]) -> int:
         prog="belt release-phases",
         description="Judge each release orchestrator's commitment barrier",
     ).parse_args(argv)
-    names = tracked.tracked(*ORCHESTRATORS)
-    if not names:
-        return skipped(NONE_HERE)
-    judging = 0
+    intact: list[str] = []
     refused: list[findings.RefusedError] = []
-    for name in names:
+    for name in tracked.tracked(*ORCHESTRATORS):
         try:
-            document = workflow_yaml.document(name)
-            if not calls_workflow(document):
-                continue
-            found = graph(document, workflow_yaml.comments(name))
+            found = orchestrator(name)
         except ValueError as err:
             refused.append(findings.RefusedError(str(err), status=EXIT_ERROR))
             break
-        judging += 1
+        if found is None:
+            continue
         bad = problems(found)
         if bad:
             refused.append(
@@ -378,11 +388,11 @@ def main(argv: list[str]) -> int:
                 )
             )
         else:
-            print(
-                f"lint:release-phases: {name}: {len(found.jobs)} jobs, barrier intact"
-            )
+            intact.append(f"{name}: {len(found.jobs)} jobs, barrier intact")
+    for line in intact:
+        print(f"lint:release-phases: {line}")
     if refused:
         raise ExceptionGroup("lint:release-phases is red", refused)
-    if not judging:
-        return skipped(NONE_HERE)
+    if not intact:
+        return skipped("no workflow_call release orchestrator here")
     return 0

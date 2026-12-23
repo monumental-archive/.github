@@ -158,6 +158,8 @@ LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 REGEX_META = str.maketrans({c: f"\\{c}" for c in "[]\\.*^$+?(){}|"})
 NO_SOURCE = re.compile(r"No source for code: '([^']*)'")
 TS_FIGURE = re.compile(r"[0-9.]+")
+# A tracefile's count of lines found (LF) or hit (LH) in one file.
+LINE_COUNT = re.compile(r"(LF|LH):\s*(\d+)\s*")
 # `go tool cover -func`'s total line: `total: (statements) <percent>%`,
 # the percent its third word, as awk's `$3`.
 COVER_TOTAL = 2
@@ -569,11 +571,8 @@ def lcov_percent(report: Path) -> str:
         return ""
     counts = {"LF": 0, "LH": 0}
     for line in text.splitlines():
-        match line.split(":"):
-            case [("LF" | "LH") as key, value] if value.strip().isdecimal():
-                counts[key] += int(value)
-            case _:
-                continue
+        if count := LINE_COUNT.fullmatch(line):
+            counts[count.group(1)] += int(count.group(2))
     found, hit = counts["LF"], counts["LH"]
     return f"{hit * 100 / found:.16g}" if found > 0 else ""
 
@@ -979,7 +978,7 @@ def python_leg(leg: Leg) -> list[str]:
             "the test task ran no measured Python — a measurement",
             ["that reads nothing must not become a floor"],
         ) from err
-    summary = leg.out / "coverage.json"  # pragma: no mutate -- only coverage reads it
+    summary = leg.out / "coverage.json"
     py_report(python, "json", rc, "--quiet", "-o", str(summary))
     totals = at(json_file(summary, "the Python report"), "totals")
     summary.unlink(missing_ok=True)
@@ -1184,7 +1183,7 @@ def upload(leg: Leg) -> list[str]:
     # measurement instead of measuring the same commit again.
     (out / FIGURES).write_text("".join(f"{line}\n" for line in measured))
     files = [str(out / name) for name in REPORTS if (out / name).is_file()]
-    legs = [words[0] for words in map(str.split, measured) if words]
+    legs = [line.split()[0] for line in measured]
     named = [leg for leg in legs if leg in FORMATLESS]
     writers = any(leg not in FORMATLESS for leg in legs)
     if named:

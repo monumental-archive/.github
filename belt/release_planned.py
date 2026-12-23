@@ -51,7 +51,7 @@ def trailers() -> list[str] | None:
         in a checkout with no HEAD.
 
     """
-    read = git("log", "-1", "--format=%B", "HEAD")
+    read = git("log", "-1", "--format=%B")
     if read.returncode:
         return None
     return [line for line in read.stdout.split("\n") if line.startswith(TRAILER)]

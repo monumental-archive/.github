@@ -517,7 +517,7 @@ def test_a_script_name_off_the_pattern_is_refused(
 ) -> None:
     """A path the pathspec's `*` matched across a `/` is no script name."""
     paths = [f"{SQL}/{NAME}--1.0--1.1/stray.sql"]
-    assert judged(tmp_path, monkeypatch, track, paths) == pg_upgrade_path.EXIT_REFUSED
+    assert judged(tmp_path, monkeypatch, track, paths) == 1
     assert capfd.readouterr() == (
         "",
         (
@@ -612,7 +612,7 @@ def test_a_crate_version_cargo_cannot_resolve_is_refused(
 ) -> None:
     """No version is never read as a graph to judge against nothing."""
     status = judged(tmp_path, monkeypatch, track, scripts(PLANTED), version="")
-    assert status == pg_upgrade_path.EXIT_REFUSED
+    assert status == 1
     out, err = capfd.readouterr()
     assert err == (
         f"{ERROR}could not resolve the {NAME} crate version from {EXT}/Cargo.toml\n"
@@ -777,6 +777,15 @@ def test_a_version_reached_two_ways_is_walked_past() -> None:
     assert not graph.reaches("2.0", "1.0")
 
 
+def test_a_cycle_of_versions_is_walked_once() -> None:
+    """A downgrade script beside its upgrade closes a loop, and the walk ends."""
+    graph = pg_upgrade_path.Graph(
+        NAME, [f"{NAME}--1.0--1.1.sql", f"{NAME}--1.1--1.0.sql"]
+    )
+    assert graph.reaches("1.0", "1.1")
+    assert not graph.reaches("1.0", "2.0")
+
+
 # cargo itself: what `cargo pkgid` says, and what it cannot.
 def cargo_saying(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
     """Make the only cargo on PATH a stub that runs `body`."""
@@ -869,7 +878,7 @@ def test_a_refused_graph_is_a_finding_per_line_under_the_task(
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Each refused line is an annotated finding, recorded, ending EXIT_REFUSED.
+    """Each refused line is an annotated finding, recorded, ending 1.
 
     Before #2706 the lines were annotations alone, on standard output,
     with no task's name and no record.
@@ -879,7 +888,7 @@ def test_a_refused_graph_is_a_finding_per_line_under_the_task(
     tree = tmp_path / "tree"
     tree.mkdir()
     paths = [f"{SQL}/{NAME}--1.0--1.1/stray.sql"]
-    assert judged(tree, monkeypatch, track, paths) == pg_upgrade_path.EXIT_REFUSED
+    assert judged(tree, monkeypatch, track, paths) == 1
     lines = [
         "cannot parse upgrade script name: stray.sql",
         f"expected {NAME}--<from>--<to>.sql",

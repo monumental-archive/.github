@@ -41,7 +41,6 @@ import os
 import re
 import subprocess
 import tempfile
-import urllib.error
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -181,28 +180,24 @@ class Registry:
             The body and the response's Content-Type, "" when it names none.
 
         Raises:
-            findings.RefusedError: no answer, an answer that is not 2xx, or one that
-                is not an HTTP response.
+            findings.RefusedError: no answer, one that dropped before its end, one
+                that is not 2xx, or one that is not an HTTP response.
 
         """
         try:
             req = typed_std.request(url, data=body, headers=headers, method=method)
-            with typed_std.urlopen(req, timeout=60) as resp:
-                ctype = resp.getheader(
-                    "Content-Type",  # pragma: no mutate -- http.client finds a header by its name in any case
-                )
-                return resp.read(), ctype or ""
+            answer = typed_std.answered(req, timeout=60)
         except typed_std.NotAResponseError as e:
             raise findings.RefusedError(str(e), annotate=True) from None
-        except urllib.error.HTTPError as e:
-            e.close()
-            raise findings.RefusedError(
-                f"{method} {url} answered {e.code}", annotate=True
-            ) from None
-        except urllib.error.URLError as e:
+        except typed_std.NoAnswerError as e:
             raise findings.RefusedError(
                 f"{method} {url}: {e.reason}", annotate=True
             ) from None
+        if not answer.ok:
+            raise findings.RefusedError(
+                f"{method} {url} answered {answer.status}", annotate=True
+            )
+        return answer.body, answer.content_type
 
     def token(self, name: str) -> str:
         """Exchange the Actions token for a pull+push token on one package.
@@ -458,10 +453,25 @@ def push(reg: Registry, args: Args) -> int:
     return 0
 
 
-def read_arch_digests(digests: Path, arches: list[str]) -> list[str]:
-    """Read one digest per architecture, refusing a partial set.
+def read_digest(path: Path) -> str | None:
+    """Read the digest one build leg recorded in a file of its own.
 
     Trailing newlines are dropped, as `$(cat f)` dropped them.
+
+    Returns:
+        The digest, or None when the file is missing or holds anything else.
+
+    """
+    try:
+        text = decoded.load_text(path.read_bytes())
+    except OSError, decoded.UndecodableError:
+        return None
+    digest = text.rstrip("\n")
+    return digest if DIGEST.fullmatch(digest) else None
+
+
+def read_arch_digests(digests: Path, arches: list[str]) -> list[str]:
+    """Read one digest per architecture, refusing a partial set.
 
     Returns:
         The digests, in `arches` order.
@@ -472,16 +482,13 @@ def read_arch_digests(digests: Path, arches: list[str]) -> list[str]:
     """
     out = []
     for arch in arches:
-        try:
-            d = decoded.load_text((digests / arch).read_bytes()).rstrip("\n")
-        except OSError:
-            d = ""
-        if not DIGEST.fullmatch(d):
+        digest = read_digest(digests / arch)
+        if digest is None:
             raise findings.RefusedError(
                 "a per-architecture digest is missing; refusing to tag a partial image",
                 annotate=True,
             )
-        out.append(d)
+        out.append(digest)
     return out
 
 

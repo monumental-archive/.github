@@ -34,7 +34,6 @@ from belt import findings, selections
 from belt.dockerfile_bases import bases
 from belt.skipped import skipped
 
-EXIT_RED = 1
 DIGEST = "@sha256:"
 
 
@@ -46,7 +45,7 @@ def main(argv: list[str]) -> int:
 
     Raises:
         findings.RefusedError: a file `bases` refuses, with its
-            EXIT_REFUSED; an unpinned base, with EXIT_RED.
+            EXIT_REFUSED; an unpinned base, with 1.
 
     """
     argparse.ArgumentParser(
@@ -63,7 +62,6 @@ def main(argv: list[str]) -> int:
         raise findings.RefusedError(
             "FROM without a digest pin:" + "".join(f" {one}" for one in bad),
             ["pin as image:tag@sha256:… — Renovate rolls tag and digest together"],
-            status=EXIT_RED,
         )
     print(f"{findings.task_name()}: ok", flush=True)
     return 0

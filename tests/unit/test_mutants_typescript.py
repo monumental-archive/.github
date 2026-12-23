@@ -1027,10 +1027,15 @@ def test_an_unreadable_config_is_red(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No file: red, never an empty share."""
+    config = share_out.tree / "none.json"
     with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.share(str(share_out.tree / "none.json"), "1/1", "")
+        mutants_typescript.share(str(config), "1/1", "")
     refusal = raised.value
-    assert (refusal.subject, refusal.status) == ("typescript", 1)
+    assert (str(refusal), refusal.subject, refusal.status) == (
+        f"[Errno 2] No such file or directory: '{config}'",
+        "typescript",
+        1,
+    )
     assert capfd.readouterr() == ("", "")
 
 
@@ -1874,10 +1879,16 @@ def test_a_test_the_report_does_not_name_is_its_id(
             'files["src/add.ts"].mutants[0].coveredBy[0] is not a string',
         ),
         ("testFiles", [], "testFiles is not an object"),
+        ("testFiles", {"t.ts": 3}, 'testFiles["t.ts"] is not an object'),
         (
             "testFiles",
             {"t.ts": {"tests": {}}},
             'testFiles["t.ts"].tests is not a list',
+        ),
+        (
+            "testFiles",
+            {"t.ts": {"tests": [1]}},
+            'testFiles["t.ts"].tests[0] is not an object',
         ),
         (
             "testFiles",

@@ -218,7 +218,7 @@ def field(document: dict[str, object], *path: str) -> str:
     """
     value: object = document
     for key in path:
-        value = value.get(key) if isinstance(value, dict) else None
+        value = value.get(key) if decoded.is_object(value) else None
     return value if isinstance(value, str) else ""
 
 

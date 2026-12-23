@@ -11,14 +11,14 @@ this file runs under the belt's tools (`mise run test`, or `mise x --`).
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import hadolint, launcher
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    import pytest
 
 # Pinned by tag and asked for a package with no version: DL3018 and no
 # other finding (measured on hadolint 2.15.1), with the comment that
@@ -48,3 +48,18 @@ def test_the_escape_is_not_honoured(
     out, err = capfd.readouterr()
     assert status != 0, out + err
     assert "DL3018" in out, out + err
+
+
+def test_help_names_the_command_and_its_rule(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is the usage and the rule, the module's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        hadolint.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr().out == (
+        "usage: belt hadolint [-h]\n\n"
+        "lint:hadolint: every tracked Dockerfile, every severity a failure.\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
+    )

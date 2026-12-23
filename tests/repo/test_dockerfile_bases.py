@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import from_digests
 from tests.support.dockerfile_bases import HINT, PINNED, TASK
 
 if TYPE_CHECKING:
@@ -29,7 +28,7 @@ if TYPE_CHECKING:
         pytest.param(
             (
                 "FROM rust:1\n",
-                from_digests.EXIT_RED,
+                1,
                 [],
                 [f"{TASK}: FROM without a digest pin: Dockerfile(rust:1)", HINT],
             ),

@@ -63,9 +63,7 @@ import hashlib
 import json
 import os
 import subprocess
-import urllib.error
 from dataclasses import dataclass
-from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -123,22 +121,15 @@ def http(url: str, headers: Mapping[str, str], data: bytes | None = None) -> Res
     """
     try:
         req = typed_std.request(url, data=data, headers=headers)
-        try:
-            with (
-                typed_std.urlopen(
-                    req,
-                    timeout=TIMEOUT,  # pragma: no mutate -- None waits forever where TIMEOUT stops at a minute; no row can wait either out
-                ) as resp
-            ):
-                return Response(resp.status, resp.read())
-        except urllib.error.HTTPError as e:
-            # The error is the response: read it, then close it.
-            with e:
-                return Response(e.code, e.read())
+        answer = typed_std.answered(
+            req,
+            timeout=TIMEOUT,  # pragma: no mutate -- None waits forever where TIMEOUT stops at a minute; no row can wait either out
+        )
     except typed_std.NotAResponseError as e:
         raise findings.RefusedError(str(e), annotate=True) from None
-    except OSError, HTTPException:
+    except typed_std.NoAnswerError:
         return Response(None, b"")
+    return Response(answer.status, answer.body)
 
 
 class Fetch(Protocol):
