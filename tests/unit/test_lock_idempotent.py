@@ -287,6 +287,28 @@ def test_a_failed_lock_cannot_judge(
     assert [Path(str(c["cwd"])).name for c in tree.calls()] == ["a", "b"]
 
 
+@pytest.mark.parametrize("gone", ["a/mise.lock", "a/mise.toml"])
+def test_a_tracked_file_gone_from_the_disk_leaves_the_rest_judged(
+    tree: Tree, capfd: pytest.CaptureFixture[str], gone: str
+) -> None:
+    """A lock or config the tree lacks: refused by name, the next lock judged."""
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", "[tools]\n")
+    tree.add("b/mise.lock", LOCK)
+    tree.add("b/mise.toml", "[tools]\n")
+    (tree.dir / gone).unlink()
+    assert judged(capfd) == (
+        1,
+        f"{TASK}: b/mise.lock is what `mise lock` writes today\n",
+        (
+            f"{TASK}: cannot read {gone} — [Errno 2] No such file or directory:"
+            f" '{gone}'\n"
+            "  a file this cannot read is not one it may pass\n"
+        ),
+    )
+    assert [Path(str(c["cwd"])).name for c in tree.calls()] == ["b"]
+
+
 def test_a_drifted_lock_names_the_entries_that_moved(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

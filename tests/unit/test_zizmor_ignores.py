@@ -335,7 +335,7 @@ def test_zizmor_s_own_run_is_offline_auditor_over_the_files(tree: Path) -> None:
     """The lint run: the tool's maximum that reads only the files, over them."""
     args = tree / "args"
     stub(tree, 'echo "[]"', lint=f'printf "%s\\n" "$@" > "{args}"; exit 0')
-    assert run() == zi.EXIT_RED
+    assert run() == 1
     assert args.read_text().splitlines() == [*zi.LINT[1:], W]
 
 
@@ -374,7 +374,7 @@ def test_a_run_with_no_json_is_red_with_its_stderr(
 ) -> None:
     """Zizmor's exit is not read; what it printed is."""
     stub(tree, "echo 'error: no audit' >&2; exit 3")
-    assert run() == zi.EXIT_RED
+    assert run() == 1
     assert capfd.readouterr().err == (
         f"{TASK}: zizmor printed no report (exit 3):"
         " Expecting value: line 1 column 1 (char 0)\n  error: no audit\n"
@@ -382,14 +382,26 @@ def test_a_run_with_no_json_is_red_with_its_stderr(
 
 
 def test_no_report_is_refused_where_it_is_found(tree: Path) -> None:
-    """The refusal carries zizmor's status in its words, its stderr, EXIT_RED."""
+    """The refusal carries zizmor's status in its words, its stderr, 1."""
     stub(tree, "echo 'error: no audit' >&2; exit 3")
     with pytest.raises(findings.RefusedError) as refused:
         zi.report([W])
     assert (str(refused.value), refused.value.detail, refused.value.status) == (
         "zizmor printed no report (exit 3): Expecting value: line 1 column 1 (char 0)",
         ("error: no audit",),
-        zi.EXIT_RED,
+        1,
+    )
+
+
+def test_a_stderr_that_is_not_utf8_is_written_replaced(
+    tree: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal still says what zizmor said, never a traceback (#2803)."""
+    stub(tree, "printf 'bad \\377 byte\\n' >&2; exit 3")
+    assert run() == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: zizmor printed no report (exit 3):"
+        " Expecting value: line 1 column 1 (char 0)\n  bad \ufffd byte\n"
     )
 
 
@@ -398,7 +410,7 @@ def test_a_report_of_the_wrong_shape_is_red_with_the_reason(
 ) -> None:
     """A JSON document zizmor never writes is refused, never a traceback."""
     stub(tree, "echo '[{\"ident\": 1}]'; exit 14")
-    assert run() == zi.EXIT_RED
+    assert run() == 1
     assert capfd.readouterr().err == (
         f"{TASK}: zizmor printed no report (exit 14): ident is not a string\n"
     )
@@ -409,7 +421,7 @@ def test_a_report_that_is_not_utf8_is_red_with_the_reason(
 ) -> None:
     """The bytes reach the loader as zizmor wrote them, and it names the fault."""
     stub(tree, "printf '\\377[]'")
-    assert run() == zi.EXIT_RED
+    assert run() == 1
     assert capfd.readouterr().err == (
         f"{TASK}: zizmor printed no report (exit 0):"
         " not UTF-8: byte 0 cannot be decoded\n"
@@ -434,7 +446,7 @@ def test_a_zizmor_config_file_is_red_by_name(
     (tree / config).write_text("rules: {}\n")
     track(tree)
     stub(tree, "echo '[]'")
-    assert run() == zi.EXIT_RED
+    assert run() == 1
     assert capfd.readouterr().err == (
         f"{TASK}: {config}: {CONFIG_FOUND}\n"
         f"{TASK}: {W}:1: `# zizmor: ignore[a]` suppresses nothing — delete it\n"
@@ -449,7 +461,7 @@ def test_a_config_file_alone_is_red(
     track(tree)
     report = [{"ident": "a", "locations": [location(W, 0, 0)]}]
     stub(tree, f"echo '{json.dumps(report)}'")
-    assert run() == zi.EXIT_RED
+    assert run() == 1
     assert capfd.readouterr().err == f"{TASK}: zizmor.yml: {CONFIG_FOUND}\n"
 
 
@@ -467,7 +479,7 @@ def test_the_run_is_offline_auditor_with_ignores_off(tree: Path) -> None:
     """The command the probe measured, over exactly the files selected."""
     args = tree / "args"
     stub(tree, f'printf "%s\\n" "$@" > "{args}"; echo "[]"')
-    assert run() == zi.EXIT_RED
+    assert run() == 1
     assert args.read_text().splitlines() == [*zi.COMMAND, W]
 
 

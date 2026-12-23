@@ -91,8 +91,8 @@ def test_rejects_the_right_arch_on_the_wrong_os() -> None:
     assert not re.search(pattern, "committed-v1.1.11-aarch64-unknown-linux-musl.tar.gz")
 
 
-def test_is_a_valid_ere() -> None:
-    """The caller hands this to grep -E; it must compile."""
+def test_every_pair_is_a_valid_expression() -> None:
+    """Every OS and architecture the locks name builds one that compiles."""
     for os_family in ("macos", "linux", "windows"):
         for arch in ("x64", "arm64"):
             re.compile(lock_arch.native_regex(os_family, arch))
@@ -556,17 +556,25 @@ def test_gh_missing_ends_as_one_finding(
     assert tree.run(capfd) == (1, "", want)
 
 
-def test_agreeing_and_absent_locks_are_ok(
+def test_an_agreeing_lock_is_ok(
     planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No candidate asks nothing; a tracked lock gone from the tree passes."""
+    """No candidate asks nothing: green."""
     tree = planted(None)
     tree.add(tree.lock, DEFECT.replace(ASSET, NATIVE))
-    gone = pathlib.Path("gone/mise.lock")
-    tree.add(gone, DEFECT)
-    tree.track(tree.root)
-    (tree.root / gone).unlink()
     assert tree.run(capfd) == (0, OK, "")
+
+
+def test_a_tracked_lock_gone_from_the_disk_is_red_and_named(
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A lock git tracks and the tree lacks cannot be read: not judged, not passed."""
+    tree = planted(None)
+    tree.track(tree.root)
+    (tree.root / tree.lock).unlink()
+    status = launcher.ended(lambda: lock_arch.main([]))
+    said = "[Errno 2] No such file or directory: 'mise.lock'"
+    assert (status, capfd.readouterr()) == (1, ("", cannot_read(tree.lock, said)))
 
 
 def test_a_tree_with_no_lock_skips(

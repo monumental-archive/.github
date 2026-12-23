@@ -20,13 +20,21 @@ different files.
   or not: an untracked file is absent, a tracked file deleted from the
   working tree present. Raises `GitUnanswerableError` on any git status
   but 0 and 1, so a failed git is never read as absent.
+- `unborn(root=None)`: whether the current branch has no commit yet
+  (#2803), read from git's statuses, never its words. Raises
+  `GitUnanswerableError` as `has` does: a branch git cannot follow, or
+  a directory that is no repository, is not one with no commit.
+- `answer(what, command, root=None)`: git's standard output for any
+  other command, as bytes, the environment as `tracked`'s. Raises
+  `GitUnanswerableError` on any git status but 0, saying git could not
+  do `what`.
 - `stdin_paths()`: the list a task body piped in from `org_tracked`,
   NUL-separated on standard input (`typed_std.stdin_bytes`), decoded
   the same way.
 
-`tracked`, `untracked` and `has` raise the one error, its message carrying git's
-status and git's own words, and no caller catches it: belt/launcher.py
-ends the task with it as one finding (#2453).
+Every one but `stdin_paths` raises the one error, its message carrying
+git's status and git's own words, and no caller catches it:
+belt/launcher.py ends the task with it as one finding (#2453).
 
 A linter reads exactly these files and never walks the tree itself, so
 an untracked file (a tool's output, a scratch note) never reaches a
@@ -42,6 +50,7 @@ from typing import TYPE_CHECKING
 from belt import typed_std
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 
@@ -56,17 +65,48 @@ def split(listing: bytes) -> list[str]:
 
 
 class GitUnanswerableError(RuntimeError):
-    """Git could not list the tracked files, or say whether a path is one."""
+    """Git could not answer: a listing, or a yes or no, it owed a caller."""
 
 
-def _said(stderr: bytes) -> str:
-    """Read git's own words.
+def _said(what: str, done: subprocess.CompletedProcess[bytes]) -> str:
+    """Say what git could not do, its status and its own words.
 
     Returns:
-        Its stderr, decoded as a file name is and stripped.
+        The one error's message.
 
     """
-    return os.fsdecode(stderr).strip()
+    words = os.fsdecode(done.stderr).strip()
+    return f"git could not {what} (exit {done.returncode}): {words}"
+
+
+def answer(what: str, command: Sequence[str], root: Path | None = None) -> bytes:
+    """Run a git command that answers with its standard output.
+
+    Returns:
+        Its standard output.
+
+    Raises:
+        GitUnanswerableError: git exited with any status but 0, so it
+            could not do `what`.
+
+    """
+    done = _run(command, root)
+    if done.returncode != 0:
+        raise GitUnanswerableError(_said(what, done))
+    return done.stdout
+
+
+def _run(
+    command: Sequence[str], root: Path | None
+) -> subprocess.CompletedProcess[bytes]:
+    """Run git, in `root` where one is given.
+
+    Returns:
+        The finished process, whatever its status.
+
+    """
+    where, env = _where(root)
+    return subprocess.run(["git", *where, *command], capture_output=True, env=env)
 
 
 def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
@@ -94,26 +134,14 @@ def _listed(
 ) -> list[str]:
     """Run `git ls-files -z` with `options` over the pathspecs.
 
+    A git that cannot list them is `answer`'s refusal, naming the `kind`.
+
     Returns:
         The paths it lists, decoded, in git's order.
 
-    Raises:
-        GitUnanswerableError: git exited with any status but 0, naming
-            the `kind` of files it could not list.
-
     """
-    where, env = _where(root)
-    done = subprocess.run(
-        ["git", *where, "ls-files", "-z", *options, "--", *pathspecs],
-        capture_output=True,
-        env=env,
-    )
-    if done.returncode != 0:
-        raise GitUnanswerableError(
-            f"git could not list the {kind} files (exit {done.returncode}):"
-            f" {_said(done.stderr)}"
-        )
-    return split(done.stdout)
+    command = ["ls-files", "-z", *options, "--", *pathspecs]
+    return split(answer(f"list the {kind} files", command, root))
 
 
 def _where(root: Path | None) -> tuple[list[str], dict[str, str] | None]:
@@ -133,24 +161,47 @@ def has(path: str, root: Path | None = None) -> bool:
     """Say whether git tracks `path`.
 
     Returns:
-        True when git exits 0, False when it exits 1.
-
-    Raises:
-        GitUnanswerableError: git exited with any other status.
+        True when git exits 0, False when it exits 1; any other status
+        is `_asked`'s refusal.
 
     """
-    where, env = _where(root)
-    done = subprocess.run(
-        ["git", *where, "ls-files", "--error-unmatch", "--", path],
-        capture_output=True,
-        env=env,
-    )
-    if done.returncode in {0, 1}:
-        return done.returncode == 0
-    raise GitUnanswerableError(
-        f"git could not say whether {path} is tracked (exit {done.returncode}):"
-        f" {_said(done.stderr)}"
-    )
+    question = ["ls-files", "--error-unmatch", "--", path]
+    return _asked(f"{path} is tracked", question, root) is not None
+
+
+def unborn(root: Path | None = None) -> bool:
+    """Say whether the current branch has no commit yet.
+
+    A detached HEAD is on no branch: it names a commit itself. A git
+    that cannot say is `_asked`'s refusal.
+
+    Returns:
+        True when HEAD names a branch and no ref by that name exists.
+
+    """
+    head = _asked("HEAD is on a branch", ["symbolic-ref", "-q", "HEAD"], root)
+    if head is None:
+        return False
+    branch = os.fsdecode(head).strip()
+    question = ["show-ref", "--verify", "--quiet", branch]
+    return _asked(f"{branch} has a commit", question, root) is None
+
+
+def _asked(what: str, question: Sequence[str], root: Path | None) -> bytes | None:
+    """Ask git a question it answers "no" to with status 1.
+
+    Returns:
+        What git printed with its yes, status 0; None for a no.
+
+    Raises:
+        GitUnanswerableError: git exited with any other status, so it
+            did not say `what`.
+
+    """
+    done = _run(question, root)
+    if done.returncode not in {0, 1}:
+        raise GitUnanswerableError(_said(f"say whether {what}", done))
+    return done.stdout if done.returncode == 0 else None
 
 
 def stdin_paths() -> list[str]:

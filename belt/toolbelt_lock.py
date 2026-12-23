@@ -25,45 +25,34 @@ the same tool however its key is quoted.
 Exit 0 with one summary line on stdout when every pinned tool has a
 lock entry, or on a skip. Exit 1 with a finding when one has none, or
 when the config pins no tool at all: a check that checked nothing does
-not pass. Exit 2 when the config or the lock is not TOML, or its
-`tools` is not a table: a refusal naming the file, and when both are,
-the two refusals together, each named (#2706).
+not pass. Exit 2 when the config or the lock cannot be read, is not
+TOML, or its `tools` is not a table: a refusal naming the file, and
+when both are, the two refusals together, each named (#2706).
 """
 
 import argparse
 from typing import TYPE_CHECKING
 
 from belt import findings
-from belt.decoded import UndecodableError, as_object, load_toml
-from belt.lock_platforms import located
+from belt.decoded import as_object, load_toml
+from belt.lock_platforms import located, readable
 
 if TYPE_CHECKING:
     import pathlib
 
 NAME = "lint:toolbelt-lock"
-EXIT_ERROR = 2
 
 
 def tools_of(path: pathlib.Path) -> list[str]:
     """Read the tool names a mise config or lock declares, in order.
 
     Returns:
-        The keys of the document's `tools` table.
-
-    Raises:
-        findings.RefusedError: the file is not TOML, or its `tools` is not
-            a table, the loader's words beside its name; status EXIT_ERROR.
+        The keys of the document's `tools` table. A document that is not
+        TOML, or whose `tools` is not a table, is refused by `decoded`.
 
     """
-    try:
-        doc = load_toml(path.read_bytes())
-        return list(as_object(doc.get("tools", {}), "tools"))
-    except UndecodableError as err:
-        raise findings.RefusedError(
-            f"cannot read {path} — {err}",
-            ["a file this cannot read is not one it may pass"],
-            status=EXIT_ERROR,
-        ) from err
+    doc = load_toml(path.read_bytes())
+    return list(as_object(doc.get("tools", {}), "tools"))
 
 
 def main(argv: list[str]) -> int:
@@ -90,7 +79,7 @@ def main(argv: list[str]) -> int:
     unread: list[findings.RefusedError] = []
     for path in (config, lock):
         try:
-            tools[path] = tools_of(path)
+            tools[path] = readable(path, tools_of)
         except findings.RefusedError as refused:
             unread.append(refused)
     if unread:

@@ -127,3 +127,22 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         reuse_lint.main(["x"])
     assert ended.value.code == 2
     assert capfd.readouterr().err.startswith("usage: belt reuse-lint")
+
+
+def test_help_names_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        reuse_lint.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt reuse-lint [-h]\n\n"
+            "lint:reuse: the tracked files comply with the REUSE specification.\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

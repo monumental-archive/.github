@@ -78,6 +78,17 @@ def test_the_repository_is_the_owner_and_the_repo() -> None:
     assert identity.repository() == "monumental-archive/.github"
 
 
+@pytest.mark.usefixtures("declared")
+def test_the_repository_of_a_tree_handed_in_is_that_trees(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Both halves come from that tree, neither from the package's."""
+    other = tmp_path_factory.mktemp("other")
+    (other / "security").mkdir()
+    (other / "security" / "identity.toml").write_text('owner = "o"\nrepo = "r"\n')
+    assert identity.repository(other) == "o/r"
+
+
 def test_a_repository_with_a_half_undeclared_is_refused(tmp_path: Path) -> None:
     """A missing `repo` is `field`'s refusal, never `owner/` (#579)."""
     (tmp_path / "security").mkdir()

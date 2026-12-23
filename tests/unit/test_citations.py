@@ -12,18 +12,17 @@ both from git (#2013): an untracked docs/ is a missing one.
 import itertools
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import citations, decoded, launcher
+from belt import citations, decoded, findings, launcher
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 TASK = "audit:citations"
 OWNER = "monumental-archive"
@@ -132,20 +131,14 @@ DOC = {"docs/a.md": "# A\n\nNothing cited.\n"}
 
 # docs/ is read from git, and a missing one is red by name.
 def test_an_untracked_docs_is_missing(
-    env: support.Env,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """docs/ on disk, nothing tracked under it: the missing-input red."""
-    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp) / "repo"
-        tree.mkdir()
-        plant(tree, {**CANON, "README.md": "x\n"}, env=env)
-        (tree / "docs").mkdir()
-        (tree / "docs" / "a.md").write_text("x\n")
-        status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
-        err = capfd.readouterr().err
+    tree = repo({"README.md": "x\n"})
+    (tree / "docs").mkdir()
+    (tree / "docs" / "a.md").write_text("x\n")
+    status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
+    err = capfd.readouterr().err
     assert status == 1
     assert (
         f"{TASK}: on the canon, and the input this leg walks is missing: docs/\n"
@@ -216,6 +209,16 @@ def test_a_missing_docs_and_no_owner_are_both_named(
         "  a canon-only audit reds on a missing input, never skips (#738).\n"
         f"{TASK}: {citations.OWNER_UNSET}\n"
     ) == err
+
+
+def test_an_owner_never_set_is_red(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset is as missing as empty, and the inputs are one group."""
+    tree = repo(DOC)
+    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        citations.started(tree, Org())
+    assert raised.value.message == "audit:citations cannot start"
+    assert [str(e) for e in raised.value.exceptions] == [citations.OWNER_UNSET]
 
 
 # The org listing is the population; a broken one resolves nothing.

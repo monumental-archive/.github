@@ -321,6 +321,7 @@ def test_each_finding_is_its_own_refusal(
     with pytest.RaisesGroup(
         refusal(f"{WF}/a.yml:7", cold_attested.NO_STEP),
         refusal(f"{WF}/a.yml:6", default("mise-action")),
+        match=r"^lint:cold-attested$",
     ):
         cold_attested.main([])
     assert cold_attested_state.run(capfd) == (
