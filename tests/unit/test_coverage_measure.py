@@ -307,8 +307,8 @@ def test_a_failed_rust_environment_is_red(row: Row) -> None:
     """The environment's own refusal ends the leg, nothing measured."""
     rust_row(row)
 
-    def refused(_label: str) -> dict[str, str]:
-        raise findings.RefusedError(PLANTED)
+    def refused(*, subject: str) -> dict[str, str]:
+        raise findings.RefusedError(PLANTED, subject=subject)
 
     row.monkeypatch.setattr(coverage_run, "rust_env", refused)
     status, out, err = row.main()

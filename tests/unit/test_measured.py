@@ -833,7 +833,7 @@ def test_no_target_directory_is_refused(
 ) -> None:
     """A derivation that names no CARGO_TARGET_DIR: the reader's refusal."""
 
-    def derived(_label: str) -> dict[str, str]:
+    def derived() -> dict[str, str]:
         return {}
 
     monkeypatch.setattr(coverage_run, "rust_env", derived)
