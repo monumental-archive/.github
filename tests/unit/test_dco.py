@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import dco
+from belt import dco, launcher
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -214,6 +214,47 @@ def test_a_failing_git_ends_the_run(tree: Tree) -> None:
     tree.git("checkout", "-q", "--orphan", "unborn")
     with pytest.raises(subprocess.CalledProcessError):
         dco.main([])
+
+
+def test_a_git_that_cannot_answer_is_never_the_skip(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An unreadable config is not `no origin/main`: red, in git's words."""
+    with (tree.dir / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    assert launcher.ended(lambda: dco.main([])) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.startswith(
+        f"{TASK}: git could not say whether refs/remotes/origin/main exists"
+        " (exit 128): fatal: bad config line "
+    ), err
+
+
+@pytest.mark.parametrize(
+    ("held", "said"),
+    [
+        pytest.param(
+            "",
+            "say whether refs/remotes/origin/main exists (exit 1): error: ",
+            id="no id",
+        ),
+        pytest.param(
+            f"{'01' * 20}\n",
+            "list the commits ahead of origin/main (exit 128): fatal: ",
+            id="no such object",
+        ),
+    ],
+)
+def test_a_broken_origin_main_is_red_in_gits_words(
+    held: str, said: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A ref that is there and leads nowhere is not `no origin/main` (#2803)."""
+    (tree.dir / ".git" / "refs" / "remotes" / "origin" / "main").write_text(held)
+    assert launcher.ended(lambda: dco.main([])) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.startswith(f"{TASK}: git could not {said}"), err
 
 
 def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:

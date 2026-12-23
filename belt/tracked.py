@@ -24,6 +24,10 @@ different files.
   (#2803), read from git's statuses, never its words. Raises
   `GitUnanswerableError` as `has` does: a branch git cannot follow, or
   a directory that is no repository, is not one with no commit.
+- `ref(name, root=None)`: whether the full ref name exists (#2803), a
+  path or a commit of that name being no ref. Raises
+  `GitUnanswerableError` as `has` does. `ORIGIN_MAIN` is the default
+  branch's, which the commit lints ask for.
 - `answer(what, command, root=None)`: git's standard output for any
   other command, as bytes, the environment as `tracked`'s. Raises
   `GitUnanswerableError` on any git status but 0, saying git could not
@@ -62,6 +66,10 @@ def split(listing: bytes) -> list[str]:
 
     """
     return [os.fsdecode(entry) for entry in listing.split(b"\0") if entry]
+
+
+# The default branch as the last fetch left it, by its full name.
+ORIGIN_MAIN = "refs/remotes/origin/main"
 
 
 class GitUnanswerableError(RuntimeError):
@@ -183,12 +191,29 @@ def unborn(root: Path | None = None) -> bool:
     if head is None:
         return False
     branch = os.fsdecode(head).strip()
-    question = ["show-ref", "--verify", "--quiet", branch]
-    return _asked(f"{branch} has a commit", question, root) is None
+    return not ref(branch, root)
 
 
-def _asked(what: str, question: Sequence[str], root: Path | None) -> bytes | None:
-    """Ask git a question it answers "no" to with status 1.
+def ref(name: str, root: Path | None = None) -> bool:
+    """Say whether a ref exists, by its full name.
+
+    `--exists` alone tells a ref that is not there, 2, from one git
+    cannot read, 1: `--verify` answers 1 to both. A ref naming an object
+    git does not hold exists, and the next command to follow it refuses.
+
+    Returns:
+        True when git exits 0, False when it exits 2; any other status
+        is `_asked`'s refusal.
+
+    """
+    question = ["show-ref", "--exists", name]
+    return _asked(f"{name} exists", question, root, no=2) is not None
+
+
+def _asked(
+    what: str, question: Sequence[str], root: Path | None, *, no: int = 1
+) -> bytes | None:
+    """Ask git a question it answers "no" to with status `no`.
 
     Returns:
         What git printed with its yes, status 0; None for a no.
@@ -199,7 +224,7 @@ def _asked(what: str, question: Sequence[str], root: Path | None) -> bytes | Non
 
     """
     done = _run(question, root)
-    if done.returncode not in {0, 1}:
+    if done.returncode not in {0, no}:
         raise GitUnanswerableError(_said(f"say whether {what}", done))
     return done.stdout if done.returncode == 0 else None
 

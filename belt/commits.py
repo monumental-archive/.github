@@ -46,7 +46,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -55,12 +54,11 @@ from belt.skipped import skipped
 from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
-MAIN = "refs/remotes/origin/main"
 SCOPE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # A merge commit's `rev-list --parents` line: itself and two parents.
 MERGE = 3
 # The author email GitHub gives an App's commits: `<id>+<slug>[bot]@...`.
-BOT_EMAIL = "[bot]@users.noreply.github.com"
+BOT_EMAIL = b"[bot]@users.noreply.github.com"
 
 
 class Args(argparse.Namespace):
@@ -107,26 +105,6 @@ def composed(rules: str, scopes: str | None) -> str:
     return rules + "\n".join(lines) + "\n"
 
 
-def git(*args: str, answers: tuple[int, ...] = (0,)) -> tuple[int, str]:
-    """Ask git one question in the working directory.
-
-    Returns:
-        Its status, one of `answers`, and what it printed, a byte that is
-        not UTF-8 kept as `os.fsdecode` keeps it.
-
-    Raises:
-        tracked.GitUnanswerableError: git exited with any other status.
-
-    """
-    done = subprocess.run(["git", *args], capture_output=True)
-    if done.returncode not in answers:
-        raise tracked.GitUnanswerableError(
-            f"git could not read the commits to judge (exit {done.returncode}):"
-            f" {os.fsdecode(done.stderr).strip()}"
-        )
-    return done.returncode, os.fsdecode(done.stdout)
-
-
 def run(config: Path, *args: str, stdin: bytes | None = None) -> int:
     """Run committed on the composed config.
 
@@ -152,14 +130,15 @@ def queued(config: Path) -> int:
         base = queue_head.commit(queue_head.group().base, "base")
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err)) from err
-    _, log = git("log", "--format=%ae%x00%s", f"{base}..HEAD")
+    command = ["log", "--format=%ae%x00%s", f"{base}..HEAD"]
+    log = tracked.answer("list the queued commits", command)
     # One line per commit; a subject holds no newline and no NUL.
-    authored = [line.split("\0") for line in log.split("\n") if line]
+    authored = [line.split(b"\0") for line in log.split(b"\n") if line]
     subjects = [subject for email, subject in authored if not email.endswith(BOT_EMAIL)]
     refused = [
         subject
         for subject in subjects
-        if run(config, "--commit-file", "-", stdin=os.fsencode(subject)) != 0
+        if run(config, "--commit-file", "-", stdin=subject) != 0
     ]
     if refused:
         return 1
@@ -178,14 +157,13 @@ def branch(config: Path) -> int:
         committed's own status over a branch range.
 
     """
-    # show-ref's 1 is a ref that is not there; every other red is git's own.
-    absent, _ = git("show-ref", "--verify", "--quiet", MAIN, answers=(0, 1))
-    if absent:
+    if not tracked.ref(tracked.ORIGIN_MAIN):
         return skipped("no origin/main")
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         return queued(config)
-    _, parents = git("rev-list", "--parents", "-n", "1", "HEAD")
-    tip = "HEAD^2" if len(parents.split()) >= MERGE else "HEAD"
+    command = ["rev-list", "--parents", "-n", "1", "HEAD"]
+    parents = tracked.answer("read HEAD's parents", command).split()
+    tip = "HEAD^2" if len(parents) >= MERGE else "HEAD"
     return run(config, f"origin/main..{tip}")
 
 

@@ -117,8 +117,7 @@ def test_a_branch_whose_commit_is_gone_is_refused(
     git(tmp_path, "checkout", "-qb", "side")
     (tmp_path / ".git" / "refs" / "heads" / "side").write_text("1" * 40 + "\n")
     assert refused().startswith(
-        "lint:gitleaks: git could not say whether refs/heads/side has a commit"
-        " (exit 128): fatal: "
+        "lint:gitleaks: git could not walk HEAD's history (exit 128): fatal: "
     )
 
 

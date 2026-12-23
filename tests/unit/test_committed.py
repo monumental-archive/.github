@@ -487,9 +487,34 @@ def test_a_git_that_cannot_answer_is_never_the_skip(
     out, err = capfd.readouterr()
     assert not out
     assert err.startswith(
-        f"{TASK}: git could not read the commits to judge (exit 128):"
-        " fatal: not a git repository"
+        f"{TASK}: git could not say whether refs/remotes/origin/main exists"
+        " (exit 128): fatal: not a git repository"
     ), err
+
+
+def test_an_origin_main_that_holds_no_id_is_never_the_skip(
+    repo: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A ref file cut short is there: git's words, not `no origin/main`."""
+    (repo / ".git" / "refs" / "remotes" / "origin" / "main").write_text("")
+    assert launcher.ended(lambda: commits.main([])) == 1
+    assert capfd.readouterr().err.startswith(
+        f"{TASK}: git could not say whether refs/remotes/origin/main exists"
+        " (exit 1): error: failed to look up reference"
+    )
+
+
+def test_an_origin_main_naming_no_object_is_red_in_committeds_words(
+    repo: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The ref is there, so the range is committed's to read, and to refuse."""
+    (repo / ".git" / "refs" / "remotes" / "origin" / "main").write_text(
+        f"{'01' * 20}\n"
+    )
+    assert launcher.ended(lambda: commits.main([])) != 0
+    out, err = capfd.readouterr()
+    assert "skipped" not in out
+    assert "object not found" in out + err
 
 
 def test_a_head_git_cannot_read_is_red_in_its_words(
@@ -501,7 +526,7 @@ def test_a_head_git_cannot_read_is_red_in_its_words(
     out, err = capfd.readouterr()
     assert not out
     assert err.startswith(
-        f"{TASK}: git could not read the commits to judge (exit 128): fatal: "
+        f"{TASK}: git could not read HEAD's parents (exit 128): fatal: "
     ), err
     assert err.count("\n") == 1
 
