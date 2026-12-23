@@ -17,6 +17,7 @@ it.
 
 import functools
 import json
+import re
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, NoReturn, override
 
 import pytest
 
-from belt import biome_rules, launcher, typed_std
+from belt import biome_rules, findings, launcher, typed_std
 from tests.support import dropping_host
 
 if TYPE_CHECKING:
@@ -73,16 +74,19 @@ def group(name: str, rules: list[str]) -> dict[str, object]:
     }
 
 
-def schema(rules: list[str], stable: list[str] | None = None) -> object:
+def schema(
+    rules: list[str], stable: list[str] | None = None, last: list[str] | None = None
+) -> object:
     """Build a schema as biome publishes it, as far as this reads it.
 
-    `rules` are nursery's; `stable`, when given, are one stable group's.
+    `rules` are nursery's; `stable` and `last`, when given, are the first
+    and the last stable group's.
 
     Returns:
         The document.
 
     """
-    groups = {"nursery": "Nursery", "style": "Style"}
+    groups = {"nursery": "Nursery", "style": "Style", "suspicious": "Suspicious"}
     named: dict[str, object] = {"preset": {"type": "string"}}
     for key, name in groups.items():
         named[key] = {
@@ -94,6 +98,7 @@ def schema(rules: list[str], stable: list[str] | None = None) -> object:
             "Rules": {"properties": named},
             **group("Nursery", rules),
             **group("Style", stable or []),
+            **group("Suspicious", last or []),
         }
     }
 
@@ -362,6 +367,28 @@ def test_everything_named_passes(
     planted.table.write_text(f"{TABLE}vue\tidentity\tx\tvue\n")
     said = f"{TASK}: every domain the 3 stable rules of {VERSION} carry is named\n"
     assert run(capfd) == (0, said, "")
+
+
+def test_every_stable_group_s_rules_are_held(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two stable groups: the rules of both are counted, and both asked about."""
+    planted.publish(schema([], ["useS"], ["noT"]))
+    planted.carry("useS", ["project"])
+    planted.carry("noT", ["react"])
+    said = f"{TASK}: every domain the 2 stable rules of {VERSION} carry is named\n"
+    assert run(capfd) == (0, said, "")
+
+
+def test_the_refusals_are_one_group_named_for_the_table(planted: Planted) -> None:
+    """The unexplained rules, then the unnamed domain, in the table's group."""
+    planted.carry("useV", ["vue"])
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r" its own schema names:$"),
+        pytest.RaisesExc(findings.RefusedError, match=r" does not name:$"),
+        match=f"^{re.escape(str(planted.table))}$",
+    ):
+        biome_rules.domains_named(VERSION, ["useS", "useV"], planted.table)
 
 
 def test_an_unnamed_nursery_rule_passes(

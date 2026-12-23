@@ -115,7 +115,7 @@ def _line_at(text: str, i: int) -> int:
         The line, from 1.
 
     """
-    return text.count("\n", 0, i) + 1  # pragma: no mutate -- None starts at 0 too
+    return text[:i].count("\n") + 1
 
 
 def _brace(char: str, stack: list[int]) -> None:

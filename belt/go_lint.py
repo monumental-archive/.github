@@ -96,11 +96,11 @@ def fix(directories: list[str], env: dict[str, str]) -> int:
     return 0
 
 
-def lint(directories: list[str], env: dict[str, str]) -> int:
-    """Lint and format-check each module.
+def lint(directories: list[str], env: dict[str, str]) -> None:
+    """Lint and format-check each module, past a red one.
 
-    Returns:
-        0 all clean, 1 with a finding.
+    A red module is a finding, which the launcher reds (#2280); the
+    modules are counted when none is.
 
     Raises:
         ExceptionGroup: the linter or its config is missing, one
@@ -119,7 +119,7 @@ def lint(directories: list[str], env: dict[str, str]) -> int:
         )
     if missing:
         raise ExceptionGroup("lint:go cannot run", missing)
-    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+    before = findings.written()
     for directory in directories:
         if golangci(directory, env, "run"):
             findings.finding(
@@ -127,18 +127,15 @@ def lint(directories: list[str], env: dict[str, str]) -> int:
                 "findings above — run fix:go for the fixable ones and the format;"
                 " the rest by hand",
             )
-            red = True
-    if red:
-        return 1
-    print(f"lint:go: {len(directories)} module(s) linted and format-checked")
-    return 0
+    if findings.written() == before:
+        print(f"lint:go: {len(directories)} module(s) linted and format-checked")
 
 
 def main(argv: list[str]) -> int:
     """Lint, or with `--fix` fix, every tracked Go module.
 
     Returns:
-        The task's status.
+        The fix's status; 0 for the lint, whose red is its findings.
 
     """
     parser = argparse.ArgumentParser(
@@ -153,4 +150,7 @@ def main(argv: list[str]) -> int:
     if isinstance(directories, Skip):
         return skipped(directories.why)
     env = {**os.environ, "GOLANGCI_LINT_CACHE": cache()}
-    return fix(directories, env) if args.fix else lint(directories, env)
+    if args.fix:
+        return fix(directories, env)
+    lint(directories, env)
+    return 0

@@ -787,9 +787,9 @@ def test_an_unset_seed_is_random_and_printed(leg: Leg) -> None:
 
 
 def test_a_failure_says_where_the_example_lands(leg: Leg) -> None:
-    """Red at a seed: the seed and the remedy, on stderr."""
-    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "1"})
-    assert done.returncode == 1
+    """Red at a seed: vitest's status, the seed and the remedy on stderr."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "3"})
+    assert done.returncode == 3
     assert done.stderr == (
         "audit:typescript-properties: seed 7 — commit each counterexample above"
         " as a fixed\n"
@@ -1390,6 +1390,42 @@ def test_a_curried_test_with_no_second_call_is_read_as_one() -> None:
     assert tp.test_calls(code) == [[(10, 20)]]
 
 
+def test_a_name_that_is_not_called_is_no_test_call() -> None:
+    """`test` imported, compared or a member's name: no call to read."""
+    code = 'import { test } from "vitest";\nit = test;\nvi.test(1);\nlatest(2);\n'
+    assert tp.test_calls(tp.masked(code)) == []
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "test",
+        "it.concurrent",
+        "test.each(rows)",
+        "test.prop([fc.nat()])",
+        "test.concurrent.prop([fc.nat()])",
+        "test.skipIf(ci)",
+        "test.runIf(ci)",
+        "test.skipIf(ci).each(rows)",
+        "test.each<number>(rows)",
+        "test.each<Array<() => void>>(rows)",
+        "test.each`a | b\n${1} | ${`x`}\n`",
+        "test.each<{ a: number }>`a\n${1}\n`",
+    ],
+)
+def test_a_test_s_own_arguments_end_its_chain(head: str) -> None:
+    """However the test is built, the last call's third argument is its timeout."""
+    found = tp.time_bounds("a.prop.test.ts", f'{head}("x", f, 5000);\nf(1, 2, 3);\n')
+    line = head.count("\n") + 1
+    assert found == [
+        (
+            f"a.prop.test.ts:{line}: restates a per-test timeout (test()'s third"
+            " argument); the belt's seed, run count and time bound own every"
+            " property"
+        )
+    ]
+
+
 def test_a_comment_across_lines_keeps_its_newline() -> None:
     """A block comment over two lines blanks to spaces, the newline kept."""
     assert tp.masked("a /* b\nc */ d") == "a     \n     d"
@@ -1528,8 +1564,20 @@ REPORT_AND_ONE_MORE = (
             "a.prop.test.ts\nsub/a.prop.test.ts\n",
             ["sub/a.prop.test.ts: ran outside this shard's share"],
         ),
+        (
+            REPORT_AND_ONE_MORE.replace("sub/", "../"),
+            "a.prop.test.ts\n../a.prop.test.ts\n",
+            ["../a.prop.test.ts: ran outside this shard's share"],
+        ),
     ],
-    ids=["ran seeded", "ran unseeded", "ran no test", "no results", "ran outside"],
+    ids=[
+        "ran seeded",
+        "ran unseeded",
+        "ran no test",
+        "no results",
+        "ran outside",
+        "ran outside the tree",
+    ],
 )
 def test_unproven_holds_every_file_to_a_seeded_run(
     report: str,

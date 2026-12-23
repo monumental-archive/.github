@@ -13,6 +13,7 @@ and observed to fail. A floor check that admits a weaker config looks
 exactly like a floor check that works.
 """
 
+import json
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,7 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, tsconfig_dials
-from tests.support.tsconfig_dials import FLAGS_FILE, TASK, command, judged
+from tests.support.tsconfig_dials import FLAGS_FILE, TASK, command, judged, passed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -339,6 +340,19 @@ def test_a_flags_file_the_check_cannot_read_fails(
     )
 
 
+def test_a_level_not_read_whole_judges_no_dial(
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """The level's refusal alone: a dial it does name is not held either."""
+    as_task(TASK)
+    level = flags("--strict", "--target es2025")
+    status = judged({"compilerOptions": {}}, level)
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", f"{TASK}: {level} has a flag this check cannot read\n  {UNCOMPARABLE}\n"),
+    )
+
+
 def test_a_broken_level_and_a_broken_config_are_both_said(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -386,6 +400,17 @@ def test_no_tracked_tsconfig_is_a_skip(
     status = command()
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{TASK}: no tsconfig.json tracked, skipped\n", "")
+
+
+def test_a_project_at_the_level_is_green(
+    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[dict[str, str]], None],
+    required: dict[str, bool],
+) -> None:
+    """Every dial stated: its one line, and 0 from the command itself."""
+    planted({"tsconfig.json": json.dumps({"compilerOptions": required})})
+    status = tsconfig_dials.main([])
+    assert (status, capfd.readouterr()) == (0, (passed(), ""))
 
 
 def test_a_project_below_the_level_is_named_then_counted(

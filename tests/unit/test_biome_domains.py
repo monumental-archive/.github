@@ -15,7 +15,9 @@ tests/repo/test_biome_domains.py's.
 """
 
 import os
+import re
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -35,7 +37,6 @@ from tests.support.biome_domains import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 ARGV = [DOMAINS, NURSERY, CONFIG]
 DOMAINS_ADVICE = (
@@ -717,6 +718,18 @@ def test_a_malformed_row_raises_the_refusal(
         "",
         1,
     )
+
+
+@pytest.mark.usefixtures("planted")
+def test_the_nursery_s_refusals_are_one_group_named_for_its_table() -> None:
+    """Drift, then a row whose domain has no row, in the table's own group."""
+    Path(CONFIG).write_text("{}")
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r" name different rules$"),
+        pytest.RaisesExc(findings.RefusedError, match=r" has no row for$"),
+        match=f"^{re.escape(NURSERY)}$",
+    ):
+        biome_domains.judge_nursery(Path(NURSERY), Path(CONFIG), frozenset())
 
 
 def test_a_config_that_is_not_json_raises_the_refusal_naming_it(

@@ -170,13 +170,20 @@ RESTATED = re.compile(
 # everywhere else (`fc.assert`'s parameters, `test.prop`'s first call).
 TIMEOUT = re.compile(r"\btimeout\b\s*[:,}]")
 
-# The head of a vitest test call: `test(`, `it(`, and any chain on them
-# (`test.prop([...])(`, `it.concurrent(`, `test.each(rows)(`). Read on
-# the masked source, for structure only: a finding is never decided
-# by it, since a quote in a regex literal masks to the end of a line.
-TEST_CALL = re.compile(r"(?<![\w$.])(?:test|it)(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\(")
-# Chain members whose own call comes before the test's arguments.
-CURRIED = ("prop", "each", "for")
+# A vitest test by its name, `test` or `it`, and the next call of the
+# chain on it: its members, its type arguments, a tagged template, and
+# the parenthesis (`test.prop([...])(`, `it.concurrent(`,
+# `test.each<Row>(rows)(`, `` test.each`...`( ``). Read on the masked
+# source, for structure only: a quote in a regex literal masks to the
+# end of a line.
+TEST = re.compile(r"(?<![\w$.])(?:test|it)(?![\w$])")
+CALL = re.compile(
+    r"(?:\s*\.\s*[A-Za-z_$][\w$]*)*"
+    r"(?:\s*<.*?(?<!=)>(?=\s*[(`]))?"
+    r"(?:\s*`.*?`(?=\s*\())?"
+    r"\s*\(",
+    re.DOTALL,
+)
 # vitest's third argument: a test's timeout, or its options.
 TEST_ARGS_TIMEOUT = 2
 
@@ -372,7 +379,7 @@ def _code_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
         stack.append("`")
     elif text[i] == "{" and stack:
         stack.append("}")
-    elif stack and text[i] == stack[-1]:
+    elif text[i] == "}" and stack:
         stack.pop()
     return i + 1, i, i
 
@@ -431,22 +438,23 @@ def arguments_of(code: str, start: int) -> tuple[list[tuple[int, int]], int]:
 def test_calls(code: str) -> list[list[tuple[int, int]]]:
     """Find each vitest test call's own arguments in the masked source.
 
+    A chain can call more than once before the test itself
+    (`test.prop([...])(name, fn)`, `test.skipIf(ci)(name, fn)`): the
+    test's arguments are the last call's.
+
     Returns:
-        Each call's argument spans, the curried calls skipped.
+        Each test's argument spans, none for a name nothing calls.
 
     """
-    calls = []
-    for match in TEST_CALL.finditer(code):
-        head: list[str] = re.findall(r"[\w$]+", typed_std.required(match))
-        at = match.end() - 1
-        args, after = arguments_of(code, at)
-        for _ in range(sum(word in CURRIED for word in head)):
-            nxt = re.compile(r"\s*\(").match(code, after)
-            if nxt is None:
-                break
-            args, after = arguments_of(code, nxt.end() - 1)
-        calls.append(args)
-    return calls
+    tests: list[list[tuple[int, int]]] = []
+    for name in TEST.finditer(code):
+        calls: list[list[tuple[int, int]]] = []
+        after = name.end()
+        while call := CALL.match(code, after):
+            args, after = arguments_of(code, call.end() - 1)
+            calls.append(args)
+        tests += calls[-1:]
+    return tests
 
 
 def time_bounds(name: str, text: str) -> list[str]:

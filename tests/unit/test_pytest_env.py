@@ -192,14 +192,28 @@ def test_the_label_adds_what_follows_the_task_s_name(
     assert findings.leg(label) == subject
 
 
-def test_the_leg_heads_the_finding(
+@pytest.mark.parametrize(
+    ("tools", "says"),
+    [
+        pytest.param([UV], "python3 missing — ", id="no python3"),
+        pytest.param([PYTHON3], "uv missing — ", id="no uv"),
+        pytest.param([PYTHON3, UV], "the pytest environment (", id="not built"),
+    ],
+)
+def test_the_leg_heads_every_refusal(
+    tools: list[str],
+    says: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A caller's leg is the finding's subject, after the task's name."""
-    monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3))
+    """A caller's leg is the finding's subject, after the task's name.
+
+    The planted belt has no project, so uv cannot build one.
+    """
+    monkeypatch.setattr(pytest_env, "MISE", tmp_path)
+    monkeypatch.setenv("PATH", path_of(tmp_path, *tools))
     with pytest.raises(findings.RefusedError) as refused:
         pytest_env.python(f"{TASK}: python")
     refused.value.write()
-    assert capfd.readouterr().err.startswith(f"{TASK}: python: uv missing — ")
+    assert capfd.readouterr().err.startswith(f"{TASK}: python: {says}")

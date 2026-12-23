@@ -224,15 +224,14 @@ def main(argv: list[str]) -> int:
     if not configs:
         return skipped("no tsconfig.json tracked")
     tsconfig.require()
-    below: list[str] = []
+    before = findings.written()
     for cfg in configs:
         try:
             check(MISE / "tsc-flags.txt", cfg, tsconfig.resolve(cfg))
         except* findings.RefusedError as group:
             for refusal in launcher.leaves(group):
                 refusal.write()
-            below.append(cfg)
-    if below:
+    if findings.written() > before:
         raise findings.RefusedError(
             f"{len(configs)} config(s) checked, at least one below the org's level"
         )
