@@ -34,6 +34,7 @@ from belt import (
 from belt.tree import MISE, ROOT
 from tests.support import shared as support
 from tests.support.measured import TASK, VENV, Measured, Rust, reached
+from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -504,19 +505,6 @@ def test_the_plpgsql_reports_land_in_the_run_directory(
     # Created by the teardown's collect, never by measured: a run that
     # collected nothing leaves no directory to read.
     assert not (row.run_dir / "plpgsql-coverage").exists()
-
-
-def dead_pid() -> int:
-    """Start a process and wait for it to end.
-
-    Returns:
-        A pid no process holds any more.
-
-    """
-    done = subprocess.run(
-        ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
-    )
-    return int(done.stdout)
 
 
 # The first call in a run removes run directories whose mise is gone.
