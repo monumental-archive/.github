@@ -1,8 +1,9 @@
 """Rows for the Python producer of the tracked-file list (#1986).
 
 `belt/tracked.py` lists exactly what git tracks (`tracked`), what it
-does not (`untracked`, #2706), and whether it tracks one path (`has`,
-#2013), NUL-separated and unquoted: a name with a space or a non-ASCII
+does not (`untracked`, #2706), whether it tracks one path (`has`,
+#2013) and whether its branch has no commit (`unborn`, #2803),
+NUL-separated and unquoted: a name with a space or a non-ASCII
 letter is one entry, spelled as on disk. A git that cannot answer
 raises the one error, with git's status and its own words (#2453).
 Each row plants a repository in its own directory and calls the module
@@ -237,3 +238,76 @@ def test_python_raises_on_a_git_that_cannot_answer(
         ),
     ):
         tracked.has("kept", root=index)
+
+
+@pytest.fixture
+def born(tmp_path: Path, env: support.Env) -> Path:
+    """Make a repository whose branch `main` holds one commit.
+
+    Returns:
+        The tree.
+
+    """
+    tree = plant(tmp_path / "repo", ["kept"], [], env=env)
+    environ = env(tmp_path / "home")
+    for command in (["checkout", "-qB", "main"], ["commit", "-qm", "one"]):
+        subprocess.run(["git", *command], cwd=tree, env=environ, check=True)
+    return tree
+
+
+def test_a_branch_with_no_commit_is_unborn(names: Path) -> None:
+    """Files staged and nothing committed: no history yet (#2803)."""
+    assert tracked.unborn(root=names)
+
+
+def test_a_branch_with_a_commit_is_not_unborn(born: Path) -> None:
+    """One commit is a history."""
+    assert not tracked.unborn(root=born)
+
+
+def test_a_detached_head_is_not_unborn(born: Path, env: support.Env) -> None:
+    """HEAD on no branch names a commit itself."""
+    environ = env(born.parent / "home")
+    subprocess.run(
+        ["git", "checkout", "-q", "--detach"], cwd=born, env=environ, check=True
+    )
+    assert not tracked.unborn(root=born)
+
+
+@pytest.mark.parametrize(
+    ("ref", "what"),
+    [
+        # `show-ref --quiet` exits 1 on it, as on no ref at all, but
+        # `symbolic-ref` has refused it first.
+        pytest.param("x\n", "HEAD is on a branch", id="no id"),
+        pytest.param(
+            f"{'01' * 20}\n", "refs/heads/main has a commit", id="no such object"
+        ),
+    ],
+)
+def test_a_branch_git_cannot_follow_is_not_unborn(
+    born: Path, ref: str, what: str
+) -> None:
+    """A broken ref is git's refusal, never "no commit yet" (#2803)."""
+    (born / ".git" / "refs" / "heads" / "main").write_text(ref)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not say whether {what} \(exit 128\): fatal: ",
+    ):
+        tracked.unborn(root=born)
+
+
+def test_no_repository_is_not_an_unborn_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The working directory is no repository: git's status and its words."""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether HEAD is on a branch \(exit 128\):"
+            r" fatal: not a git repository"
+        ),
+    ):
+        tracked.unborn()
