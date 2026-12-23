@@ -43,23 +43,37 @@ printf '\\n[GNUPG:] SIG_CREATED ' >&2
 printf -- '-----BEGIN SIGNED MESSAGE-----\\nAA==\\n-----END SIGNED MESSAGE-----\\n'
 """
 
-# The forge: the release listing from a captured fixture, and the draft
-# release, whose arguments and notes are kept in ${STUB_DRAFT} (an empty
-# STUB_DRAFT refuses it, as an empty STUB_LISTING refuses the listing).
+# The forge: its releases are those of ${STUB_LISTING}, a captured
+# listing, and the drafts made here, kept in ${STUB_DRAFTS}, each with the
+# arguments and the notes that last wrote it. As GitHub does, a second
+# create for one tag makes a second draft. It refuses, with a status of
+# its own, a call that starts with ${STUB_REFUSES}.
 MINT_FORGE_STUB = """#!/usr/bin/env bash
+set -euo pipefail
 printf '%s\\n' "$*" >> "${STUB_GH_LOG}"
-if [[ $1 == release && $2 == create ]]; then
-  [[ -n ${STUB_DRAFT:-} ]] || { echo "HTTP 502" >&2; exit 1; }
-  { printf '%s ' "$@" | sed 's/ $//'; echo; cat; } > "${STUB_DRAFT}"
-  exit 0
+if [[ -n ${STUB_REFUSES} && $* == "${STUB_REFUSES}"* ]]; then
+  echo "HTTP 502" >&2
+  exit 4
 fi
-expr="."
-while (($#)); do
-  if [[ $1 == --jq ]]; then expr="$2"; shift; fi
-  shift
-done
-[[ -n ${STUB_LISTING:-} ]] || { echo "HTTP 502" >&2; exit 1; }
-jq -r "${expr}" "${STUB_LISTING}"
+written() {
+  jq --arg tag "$3" --arg argv "$*" --rawfile body /dev/stdin "${write}" \\
+    "${STUB_DRAFTS}" > "${STUB_DRAFTS}.new"
+  mv "${STUB_DRAFTS}.new" "${STUB_DRAFTS}"
+}
+case "$1 $2" in
+  "release create")
+    write='. + [{tag_name: $tag, draft: true, assets: [], $argv, $body}]'
+    written "$@"
+    ;;
+  "release edit")
+    write='map(if .tag_name == $tag then . + {$argv, $body} else . end)'
+    written "$@"
+    ;;
+  *)
+    while [[ $1 != --jq ]]; do shift; done
+    jq -s add "${STUB_LISTING}" "${STUB_DRAFTS}" | jq -r "$2"
+    ;;
+esac
 """
 
 
@@ -99,6 +113,10 @@ PLAN_DOCUMENT: dict[str, object] = {
 }
 PLAN = json.dumps(PLAN_DOCUMENT)
 
+# The arguments that make a draft and those that bring it up to date.
+CREATED = "release create v1.1.0 --draft --title v1.1.0 --notes-file -"
+EDITED = "release edit v1.1.0 --notes-file -"
+
 URL = "https://github.com/monumental-archive/under-test"
 
 TAG_REFUSED = (
@@ -127,6 +145,8 @@ class Mint:
         """Lay out the stubs; each row builds the history it is about."""
         if not STELE:
             pytest.skip("stele derives the plan the command reads")
+        if not JQ:
+            pytest.skip("jq drives the forge stub")
         self.tmp = tmp_path
         self.monkeypatch = monkeypatch
         self.capfd = capfd
@@ -140,7 +160,11 @@ class Mint:
         self.stubs.mkdir()
         self.stub("gitsign", GITSIGN_STUB)
         self.stub("gh", MINT_FORGE_STUB)
-        self.draft = tmp_path / "draft"
+        (self.stubs / "jq").symlink_to(JQ)
+        self.releases = tmp_path / "releases.json"
+        self.releases.write_text("[]")
+        self.made = tmp_path / "drafts.json"
+        self.made.write_text("[]")
         self.git(tmp_path, "init", "-q", "--bare", str(self.remote))
         self.git(self.repo, "init", "-q", ".")
         self.git(self.repo, "config", "commit.gpgSign", "false")
@@ -151,7 +175,9 @@ class Mint:
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("GITHUB_REPOSITORY", "monumental-archive/under-test")
-        monkeypatch.setenv("STUB_DRAFT", str(self.draft))
+        monkeypatch.setenv("STUB_LISTING", str(self.releases))
+        monkeypatch.setenv("STUB_DRAFTS", str(self.made))
+        monkeypatch.setenv("STUB_REFUSES", "")
         monkeypatch.setenv("STUB_GH_LOG", str(tmp_path / "gh.log"))
         monkeypatch.setenv("STUB_STELE_LOG", str(tmp_path / "stele.log"))
         monkeypatch.setenv("ORG_FINDINGS", "")
@@ -232,6 +258,23 @@ class Mint:
         out, err = self.capfd.readouterr()
         return status, out.rpartition(STELE_SUMMARY_END)[2], err
 
+    def drafts(self) -> list[tuple[str, str]]:
+        """Read the drafts the forge holds.
+
+        Returns:
+            For each, the `gh` arguments that last wrote it and its notes.
+
+        """
+        made = decoded.as_array(decoded.load_json(self.made.read_bytes()), "drafts")
+        drafts = [decoded.as_object(draft, "a draft") for draft in made]
+        return [
+            (
+                decoded.as_str(draft["argv"], "its arguments"),
+                decoded.as_str(draft["body"], "its notes"),
+            )
+            for draft in drafts
+        ]
+
     def tags(self, where: Path) -> str:
         """List a repository's v1.1.0 tag.
 
@@ -278,15 +321,14 @@ def test_a_release_commit_behind_the_tip_is_tagged(mint: Mint) -> None:
     status, out, err = mint.run()
     assert (status, out) == (
         0,
-        "pushed v1.1.0 (signed)\ncreated draft release v1.1.0\n",
+        "created draft release v1.1.0\npushed v1.1.0 (signed)\n",
     ), err
     assert mint.git(mint.remote, "rev-parse", "v1.1.0^{commit}").strip() == release
     assert release != tip
-    draft = mint.draft.read_text()
-    assert draft.startswith(
-        "release create v1.1.0 --draft --title v1.1.0 --notes-file -\n"
-    )
-    assert "a merge behind the release" not in draft
+    ((argv, notes),) = mint.drafts()
+    assert argv == CREATED
+    assert "a change" in notes
+    assert "a merge behind the release" not in notes
 
 
 def test_a_reverted_release_commit_is_not_tagged(mint: Mint) -> None:
@@ -302,7 +344,7 @@ def test_a_reverted_release_commit_is_not_tagged(mint: Mint) -> None:
         f" CHANGELOG.md, is not a release commit: {subject}\n"
     )
     assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
-    assert not mint.draft.exists()
+    assert not mint.drafts()
 
 
 def test_a_tagged_release_commit_awaits_nothing(mint: Mint) -> None:
@@ -319,7 +361,7 @@ def test_a_tagged_release_commit_awaits_nothing(mint: Mint) -> None:
     )
     assert mint.git(mint.repo, "tag", "--list") == "v1.0.0\nv1.1.0\nv1.1.1\n"
     assert not mint.git(mint.remote, "tag", "--list")
-    assert not mint.draft.exists()
+    assert not mint.drafts()
 
 
 def test_a_tree_with_no_changelog_writer_awaits_nothing(mint: Mint) -> None:
@@ -348,7 +390,7 @@ def test_an_ordinary_commit_is_not_a_release_commit(mint: Mint) -> None:
         " CHANGELOG.md, is not a release commit: feat: an ordinary change\n"
     )
     assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
-    assert not mint.draft.exists()
+    assert not mint.drafts()
 
 
 def test_a_writer_with_nothing_to_release_is_passed_over(mint: Mint) -> None:
@@ -363,7 +405,7 @@ def test_a_writer_with_nothing_to_release_is_passed_over(mint: Mint) -> None:
         " CHANGELOG.md, is not a release commit: docs: amend the changelog\n"
     )
     assert mint.git(mint.repo, "tag", "--list") == "v1.0.0\n"
-    assert not mint.draft.exists()
+    assert not mint.drafts()
 
 
 def test_a_release_commit_on_a_merged_branch_is_not_tagged(mint: Mint) -> None:
@@ -393,7 +435,7 @@ def test_a_tag_that_names_no_release_is_not_its_tag(mint: Mint) -> None:
     status, out, err = mint.run()
     assert (status, out) == (
         0,
-        "pushed v1.1.0 (signed)\ncreated draft release v1.1.0\n",
+        "created draft release v1.1.0\npushed v1.1.0 (signed)\n",
     ), err
     assert mint.tags(mint.remote) == "v1.1.0\n"
 
@@ -412,7 +454,7 @@ def test_a_refused_plan_is_reported_as_one(mint: Mint) -> None:
         "  the release is done, or the tag was minted outside this job.\n"
     )
     assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
-    assert not mint.draft.exists()
+    assert not mint.drafts()
 
 
 @pytest.mark.parametrize(
@@ -479,7 +521,7 @@ def test_stele_and_gh_are_handed_the_repository_and_the_plan(
     status, out, err = mint.run()
     assert (status, out) == (
         0,
-        "pushed v1.1.0 (signed)\ncreated draft release v1.1.0\n",
+        "created draft release v1.1.0\npushed v1.1.0 (signed)\n",
     ), err
     argv = (mint.tmp / "stele.log").read_text().split("\0")[:-1]
     assert argv[:-1] == [
@@ -501,10 +543,12 @@ def test_stele_and_gh_are_handed_the_repository_and_the_plan(
         f"{URL}/pull/",
         "--out",
     ]
-    assert mint.draft.read_text() == (
-        "release create v1.1.0 --draft --title v1.1.0 --notes-file -\n"
-        "## v1.1.0\n\n- a change\n"
+    assert mint.drafts() == [(CREATED, "## v1.1.0\n\n- a change\n")]
+    listed = (
+        "api --paginate repos/monumental-archive/under-test/releases"
+        ' --jq .[] | select(.tag_name == "v1.1.0") | .draft'
     )
+    assert (mint.tmp / "gh.log").read_text() == f"{listed}\n{CREATED}\n"
 
 
 def test_no_gitsign_on_path_mints_nothing(
@@ -517,7 +561,7 @@ def test_no_gitsign_on_path_mints_nothing(
     mint.history("chore: release v1.1.0")
     monkeypatch.setenv("PATH", f"{mint.stubs}{os.pathsep}/usr/bin{os.pathsep}/bin")
     status, out, err = mint.run()
-    assert (status, out) == (1, "")
+    assert (status, out) == (1, "created draft release v1.1.0\n")
     assert err == (
         f"{COMMAND}: gitsign is not on PATH, so v1.1.0 cannot be signed;"
         " nothing was minted\n"
@@ -551,7 +595,7 @@ def test_an_unrelated_push_failure_keeps_gits_own_output(mint: Mint) -> None:
     assert "[remote rejected] v1.1.0 -> v1.1.0" in err
     assert err.endswith(f"{COMMAND}: git push origin v1.1.0 exited 1\n")
     assert "::error::" not in err
-    assert not out
+    assert out == "created draft release v1.1.0\n"
     assert mint.tags(mint.repo) == "v1.1.0\n"
     assert not mint.tags(mint.remote)
 
@@ -561,25 +605,79 @@ def test_an_accepted_push_says_so_and_cuts_the_draft(mint: Mint) -> None:
     mint.history("chore: release v1.1.0")
     status, out, err = mint.run()
     assert status == 0, err
-    assert out == "pushed v1.1.0 (signed)\ncreated draft release v1.1.0\n"
+    assert out == "created draft release v1.1.0\npushed v1.1.0 (signed)\n"
     assert mint.tags(mint.remote) == "v1.1.0\n"
     assert "-----BEGIN SIGNED MESSAGE-----" in mint.git(
         mint.remote, "cat-file", "tag", "v1.1.0"
     )
-    draft = mint.draft.read_text().splitlines()
-    assert draft[0] == "release create v1.1.0 --draft --title v1.1.0 --notes-file -"
-    assert "a change" in "\n".join(draft[1:])
+    ((argv, notes),) = mint.drafts()
+    assert argv == CREATED
+    assert "a change" in notes
 
 
-def test_a_draft_the_forge_refuses_fails_the_step(
+def test_a_draft_the_forge_refuses_mints_nothing(
     mint: Mint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The tag is pushed; the draft's failure is still the step's."""
-    monkeypatch.setenv("STUB_DRAFT", "")
+    """The draft comes before the tag, so its failure spends nothing (#3043)."""
+    monkeypatch.setenv("STUB_REFUSES", "release create")
     mint.history("chore: release v1.1.0")
+    status, out, err = mint.run()
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
+    assert (status, out) == (4, "")
+    assert err.endswith("HTTP 502\n")
+    assert not mint.drafts()
+
+
+def test_a_push_that_fails_after_the_draft_is_finished_by_the_next_run(
+    mint: Mint,
+) -> None:
+    """The next run updates the draft it finds and pushes the tag (#3043)."""
+    mint.history("chore: release v1.1.0")
+    mint.hook(WORKFLOW_REFUSAL)
     status, out, _ = mint.run()
-    assert (status, out) == (1, "pushed v1.1.0 (signed)\n")
+    assert (status, out) == (1, "created draft release v1.1.0\n")
+    ((created, notes),) = mint.drafts()
+    assert created == CREATED
+    assert not mint.tags(mint.remote)
+    (mint.remote / "hooks" / "pre-receive").unlink()
+    status, out, err = mint.run()
+    assert (status, out) == (
+        0,
+        "updated draft release v1.1.0\npushed v1.1.0 (signed)\n",
+    ), err
+    assert mint.drafts() == [(EDITED, notes)]
     assert mint.tags(mint.remote) == "v1.1.0\n"
+
+
+def test_a_listing_that_fails_mints_nothing(
+    mint: Mint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing that could not be read is never read as "no release"."""
+    monkeypatch.setenv("STUB_REFUSES", "api ")
+    mint.history("chore: release v1.1.0")
+    status, out, err = mint.run()
+    assert (status, out) == (4, "")
+    assert err.endswith("HTTP 502\n")
+    assert not mint.drafts()
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
+
+
+def test_a_published_release_with_no_tag_is_refused(mint: Mint) -> None:
+    """No run of this job makes one, so it is named and left alone."""
+    mint.releases.write_text(
+        '[{"tag_name": "v1.0.0", "draft": false, "assets": []},'
+        ' {"tag_name": "v1.1.0", "draft": false, "assets": []}]'
+    )
+    mint.history("chore: release v1.1.0")
+    status, out, err = mint.run()
+    assert (status, out) == (1, "")
+    assert err.endswith(
+        f"{COMMAND}: refusing to mint v1.1.0 — a published release already"
+        " names it\n"
+        "  This job publishes nothing, so that release was made outside it.\n"
+    )
+    assert not mint.drafts()
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
 
 
 def test_a_tag_the_signer_cannot_sign_is_not_minted(mint: Mint) -> None:
@@ -587,7 +685,7 @@ def test_a_tag_the_signer_cannot_sign_is_not_minted(mint: Mint) -> None:
     mint.stub("gitsign", "#!/usr/bin/env bash\nexit 1\n")
     mint.history("chore: release v1.1.0")
     status, out, _ = mint.run()
-    assert (status, out) == (128, "")
+    assert (status, out) == (128, "created draft release v1.1.0\n")
     assert not mint.tags(mint.repo)
     assert not mint.tags(mint.remote)
 
@@ -597,8 +695,6 @@ class UpgradePath:
 
     def __init__(self, mint: Mint, monkeypatch: pytest.MonkeyPatch) -> None:
         """Lay out edtf's extension in the row's repository."""
-        if not JQ:
-            pytest.skip("jq drives the forge stub")
         self.mint = mint
         self.monkeypatch = monkeypatch
         self.sql = mint.repo / "crates" / "edtf-postgres" / "sql"
@@ -620,9 +716,10 @@ class UpgradePath:
             (self.sql / name).write_text("")
         for name in extra:
             (self.sql / name).write_text("")
-        self.monkeypatch.setenv(
-            "STUB_LISTING", str(TESTDATA / listing) if listing else ""
-        )
+        if listing:
+            self.monkeypatch.setenv("STUB_LISTING", str(TESTDATA / listing))
+        else:
+            self.monkeypatch.setenv("STUB_REFUSES", "api ")
         self.mint.history(subject, first=sql_at)
         status, out, err = self.mint.run()
         return status, out, err, self.mint.git(self.mint.remote, "tag", "--list")

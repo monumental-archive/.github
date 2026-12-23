@@ -127,7 +127,7 @@ jobs:
           private-key: ${{ secrets.app-private-key }}
           permission-contents: write
 
-      - name: Tag and cut the draft release
+      - name: Cut the draft release and push the tag
         env:
           # The App token, and the only one this step carries: gh reads
           # GH_TOKEN in preference to GITHUB_TOKEN, so the `gh release`

@@ -395,8 +395,10 @@ consumer runs.
 
 ### A draft explains itself
 
-`belt tag-release` cuts the release as a **draft** and phase 2 publishes it.
-Anything that stops in between leaves the draft behind: the tag is already
+`belt tag-release` cuts the release as a **draft**, then pushes the tag,
+and phase 2 publishes the draft. A run that stops before the push has spent
+nothing: the next run brings the same draft up to date and tags it (#3043).
+Anything that stops after it leaves the draft behind: the tag is already
 minted and immutable, so the version number is spent and the release is
 correctly *burned* — but the draft is outside that taxonomy, and until
 [#597](https://github.com/monumental-archive/.github/issues/597) nothing

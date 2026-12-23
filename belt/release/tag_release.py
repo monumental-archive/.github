@@ -1,8 +1,8 @@
 """Tag the merged Release PR and cut its draft release (release phase 1).
 
 `belt tag-release` is release phase 1, step 2: where the default branch
-holds a release commit without a tag, it tags that commit and cuts the
-draft release. It publishes nothing:
+holds a release commit without a tag, it cuts the draft release and
+tags that commit. It publishes nothing:
 pushing the tag is what starts phase 2 (the repository's publish
 workflow), which builds, proves, signs and fills the draft. Org canon;
 docs/release.md says where it sits.
@@ -89,8 +89,19 @@ that tags it. A refused push mints nothing and spends nothing, so the
 local tag is dropped with it. Any other push failure keeps git's own
 output and status.
 
-THE DRAFT. The notes are the plan's changelog section, the text
-reviewers approved in the Release PR. Draft, always: immutability
+THE DRAFT COMES FIRST, THE TAG LAST (#3043). The tag is the irreversible
+act: it spends the version and starts phase 2, which needs the draft to
+be there, and once it exists no run looks at the commit again. So
+nothing follows the push, and a run that stops anywhere before it leaves
+the commit awaiting its tag for the next run to finish. That run finds
+the draft in the release listing and brings its notes up to date: a
+second `gh release create` for the same tag would make a second draft.
+The draft names no target. GitHub does not use one once the tag exists,
+and a target whose workflow files differ from the default branch's needs
+the permission the App does not hold.
+
+THE DRAFT'S NOTES are the plan's changelog section, the text reviewers
+approved in the Release PR. Draft, always: immutability
 applies when a release is published, so a release made public now could
 never receive phase 2's assets, and a phase 2 that dies leaves nothing
 public.
@@ -269,6 +280,45 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
             )
 
 
+def draft(repo: str, tag: str, notes: str) -> None:
+    """Make the tag's draft release, or bring an earlier run's up to date.
+
+    Raises:
+        findings.RefusedError: a published release already names the tag.
+
+    """
+    sys.stdout.flush()
+    named = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{repo}/releases",
+            "--jq",
+            f'.[] | select(.tag_name == "{tag}") | .draft',
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    ).stdout.split()
+    if "false" in named:
+        raise findings.RefusedError(
+            f"refusing to mint {tag} — a published release already names it",
+            ["This job publishes nothing, so that release was made outside it."],
+        )
+    if named:
+        verb, done = ["edit", tag], "updated"
+    else:
+        verb, done = ["create", tag, "--draft", "--title", tag], "created"
+    subprocess.run(
+        ["gh", "release", *verb, "--notes-file", "-"],
+        input=notes,
+        text=True,
+        check=True,
+    )
+    print(f"{done} draft release {tag}")
+
+
 def mint(tag: str, version: str) -> None:
     """Sign the tag with gitsign and push it.
 
@@ -321,7 +371,7 @@ def mint(tag: str, version: str) -> None:
 
 
 def tag_release(repo: str, plan_path: Path) -> None:
-    """Tag the release commit awaiting one and cut its draft, if there is one.
+    """Cut the draft of the release commit awaiting a tag, then tag it.
 
     Raises:
         findings.RefusedError: a refusal or a failed step, with the
@@ -344,29 +394,12 @@ def tag_release(repo: str, plan_path: Path) -> None:
     if not tag or not version:
         raise findings.RefusedError("the plan names no tag to mint")
     check_upgrade_paths(repo, tag, version)
+    draft(repo, tag, field(plan, "notes") + "\n")
     mint(tag, version)
-    sys.stdout.flush()
-    subprocess.run(
-        [
-            "gh",
-            "release",
-            "create",
-            tag,
-            "--draft",
-            "--title",
-            tag,
-            "--notes-file",
-            "-",
-        ],
-        input=field(plan, "notes") + "\n",
-        text=True,
-        check=True,
-    )
-    print(f"created draft release {tag}")
 
 
 def main(argv: list[str]) -> int:
-    """Tag the release commit awaiting a tag and cut its draft release.
+    """Cut the draft of the release commit awaiting a tag, then tag it.
 
     An input not set is the reader's refusal, before any other act.
 
