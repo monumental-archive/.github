@@ -2,10 +2,12 @@
 
 The block rewrite on text alone, a row per form, to the byte; and the
 command standing in a tree of its own, with the canon's identity
-planted as the package's tree: no workflow (the skip), a workflow that
-is not UTF-8 and no identity (the one refusal, the launcher's
-finding), and its help and usage error. The rows on the canon's own
-stub, linted after, are tests/repo/test_gate_stub_fix.py's.
+planted as the package's tree: a caller rewritten, one left byte for
+byte, callers with no block named together, a workflow that is no gate
+caller passed over, no workflow (the skip), a workflow that is not
+UTF-8 and no identity (the one refusal, the launcher's finding), and
+its help and usage error. The rows on the canon's own stub, linted
+after, are tests/repo/test_gate_stub_fix.py's.
 """
 
 from typing import TYPE_CHECKING
@@ -23,6 +25,15 @@ if TYPE_CHECKING:
 TASK = "fix:gate-stub"
 GROUP = f"  group: {gate_stub_fix.GROUP}\n"
 CANCEL = f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n"
+WORKFLOWS = ".github/workflows"
+PULL_REQUEST = "on:\n  pull_request:\n"
+JOB = "jobs:\n  ci:\n    uses: monumental-archive/.github/.github/workflows/ci.yml@v1\n"
+# A gate caller whose two lines are both wrong, one with a comment, and
+# what the fixer makes of it.
+WRONG = (
+    PULL_REQUEST + "concurrency:\n  group: x # why\n  cancel-in-progress: true\n" + JOB
+)
+RIGHT = PULL_REQUEST + "concurrency:\n" + GROUP.replace("\n", " # why\n") + CANCEL + JOB
 
 
 @pytest.fixture
@@ -47,6 +58,19 @@ def tree(
     planted = tmp_path_factory.mktemp("tree")
     monkeypatch.chdir(planted)
     return planted
+
+
+@pytest.fixture
+def flows(tree: Path) -> Path:
+    """Give the tree a workflow directory.
+
+    Returns:
+        It, empty.
+
+    """
+    made = tree / WORKFLOWS
+    made.mkdir(parents=True)
+    return made
 
 
 # A block whose lines the lint takes, in forms other than the wanted ones:
@@ -75,6 +99,11 @@ TAB_CANCEL = CANCEL.replace("  ", "\t", 1)
             "concurrency:\n\njobs: {}\n",
             "concurrency:\n" + GROUP + CANCEL + "\njobs: {}\n",
             id="before the blank lines that end it",
+        ),
+        pytest.param(
+            "on: push\nconcurrency:\n" + GROUP + "\n\njobs: {}\n",
+            "on: push\nconcurrency:\n" + GROUP + CANCEL + "\n\njobs: {}\n",
+            id="after its last line and before the blank lines",
         ),
         pytest.param(
             "concurrency:\n" + GROUP.rstrip("\n"),
@@ -120,6 +149,104 @@ def test_the_block_is_rewritten_and_nothing_else(text: str, want: str) -> None:
     assert gate_stub_fix.fix(text) == want
 
 
+def test_a_text_with_no_top_level_block_has_no_rewrite() -> None:
+    """None, a job's own concurrency block included, which is not the workflow's."""
+    text = PULL_REQUEST + JOB + "    concurrency:\n      group: x\n"
+    assert gate_stub_fix.fix(text) is None
+
+
+def test_a_wrong_caller_is_rewritten_and_named(
+    tree: Path, flows: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both lines become the wanted ones, the comment and the rest kept (#1617)."""
+    gate = flows / "gate.yml"
+    gate.write_text(WRONG)
+    track(tree)
+    assert gate_stub_fix.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            f"{TASK}: rewrote the concurrency lines in {WORKFLOWS}/gate.yml\n"
+            f"{TASK}: ok\n"
+        ),
+        "",
+    )
+    assert gate.read_text() == RIGHT
+
+
+def test_a_right_caller_is_left_byte_for_byte(
+    tree: Path, flows: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A caller with nothing to rewrite is not written: its CRLFs stay."""
+    gate = flows / "gate.yml"
+    right = RIGHT.replace("\n", "\r\n").encode()
+    gate.write_bytes(right)
+    track(tree)
+    assert gate_stub_fix.main([]) == 0
+    assert capfd.readouterr() == (f"{TASK}: ok\n", "")
+    assert gate.read_bytes() == right
+
+
+def test_callers_with_no_block_are_named_together_and_left(
+    tree: Path, flows: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One message naming both, 0 and no ok; the caller between is fixed (#2496)."""
+    blockless = PULL_REQUEST + JOB
+    first, wrong, last = (flows / name for name in ("a.yml", "b.yml", "c.yml"))
+    first.write_text(blockless)
+    wrong.write_text(WRONG)
+    last.write_text(blockless)
+    track(tree)
+    assert gate_stub_fix.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            f"{TASK}: rewrote the concurrency lines in {WORKFLOWS}/b.yml\n"
+            f"{TASK}: no top-level concurrency block to rewrite, so none was"
+            " written; add one by hand under the triggers:\n"
+            f"  concurrency:\n  {GROUP}  {CANCEL}"
+            f"  in: {WORKFLOWS}/a.yml {WORKFLOWS}/c.yml\n"
+        ),
+        "",
+    )
+    assert (first.read_text(), last.read_text()) == (blockless, blockless)
+    assert wrong.read_text() == RIGHT
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(WRONG.replace("ci.yml", "slsa.yml"), id="another workflow"),
+        pytest.param(
+            WRONG.replace("uses: monumental-archive/", "uses: other/"),
+            id="another repository's ci.yml",
+        ),
+        pytest.param(WRONG.replace("pull_request:", "push:"), id="no pull_request"),
+    ],
+)
+def test_a_workflow_that_is_no_gate_caller_is_passed_over(
+    text: str,
+    tree: Path,
+    flows: Path,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """It is left as it is, and the caller after it is still fixed."""
+    other = flows / "check.yml"
+    other.write_text(text)
+    gate = flows / "gate.yml"
+    gate.write_text(WRONG)
+    track(tree)
+    assert gate_stub_fix.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            f"{TASK}: rewrote the concurrency lines in {WORKFLOWS}/gate.yml\n"
+            f"{TASK}: ok\n"
+        ),
+        "",
+    )
+    assert other.read_text() == text
+    assert gate.read_text() == RIGHT
+
+
 def test_no_workflow_is_skipped(
     tree: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -130,11 +257,9 @@ def test_no_workflow_is_skipped(
 
 
 def test_a_workflow_not_utf8_is_the_launchers_finding(
-    tree: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
+    tree: Path, flows: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The loader's refusal, uncaught, is a finding and never a traceback (#2706)."""
-    flows = tree / ".github" / "workflows"
-    flows.mkdir(parents=True)
     (flows / "gate.yml").write_bytes(b"on: \xff\n")
     track(tree)
     assert launcher.ended(lambda: gate_stub_fix.main([])) == 1
@@ -145,17 +270,15 @@ def test_a_workflow_not_utf8_is_the_launchers_finding(
 
 
 def test_no_identity_is_the_launchers_finding(
-    tree: Path,
+    flows: Path,
     tmp_path: Path,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The canon is the identity's, never a default: its refusal, exit 1 (#579)."""
-    flows = tree / ".github" / "workflows"
-    flows.mkdir(parents=True)
     (flows / "gate.yml").write_text("on: push\n")
-    track(tree)
+    track(flows.parents[1])
     monkeypatch.setattr(identity, "ROOT", tmp_path)
     assert launcher.ended(lambda: gate_stub_fix.main([])) == 1
     declaration = tmp_path / "security" / "identity.toml"

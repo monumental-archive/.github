@@ -1,14 +1,18 @@
-"""Table tests for audit:security-config (#1213), on inputs a row writes.
+"""Table tests for audit:security-config (#1213).
 
-The report, the record comparison, the readers of the records, the
-roster and gh's answers, each on a value the row writes, and the
-command's skip and refusals on a tree the row makes. Every red is a
-refusal, those of one run raised together and written by the launcher
-(#2706). The rows over the tree's own records and roster, and the
-answers fetched from the live org, are
-tests/repo/test_security_config.py's.
+The readers of the records, the roster and gh's answers, the record
+comparison, the audit of one org and the command that runs it. The
+records and the live answers a row judges are recorded ones
+(tests/testdata/security-config/, through
+tests/support/security_config.py), the roster is written here, and
+each red case changes one thing and asserts every line the audit
+collects. A red is a refusal, those of one run raised together and
+written by the launcher (#2706): the rows on `report` and on `main`
+hold that, the others read the verdict. The row over the tree's own
+records and roster is tests/repo/test_security_config.py's.
 """
 
+import json
 import os
 import sys
 from typing import TYPE_CHECKING, Protocol
@@ -18,6 +22,16 @@ import pytest
 from belt import decoded, findings, identity, launcher, stele_findings
 from belt import security_config as sc
 from tests.support import shared as support
+from tests.support.security_config import (
+    ATTACHED,
+    DEFAULTS,
+    LISTING,
+    OWNER,
+    PRIVATE_ATTACHED,
+    PRIVATE_CID,
+    Live,
+    recorded,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,6 +42,23 @@ TASK = "audit:security-config"
 # A roster with a name, for the rows whose record is the one refused.
 NAMED = {"population": {"repositories": [{"repo": "x"}]}}
 NAMES = sc.roster_names
+# The roster the recorded answers cover: the public members, then the
+# private one.
+PUBLIC = (
+    "edtf",
+    "iiif-server",
+    "monumental-archive-db",
+    "monumental-archive-ledger",
+    "release-lab",
+    "signer",
+    ".github",
+    "stele",
+)
+ROSTER = {
+    "population": {
+        "repositories": [{"repo": name} for name in (*PUBLIC, "monumental-archive")]
+    }
+}
 
 
 @pytest.fixture
@@ -73,6 +104,18 @@ def test_a_report_ends_with_what_to_do(capfd: pytest.CaptureFixture[str]) -> Non
             {},
             ['r.json states k="on"; configuration 7 has no k'],
             id="a stated field live lacks",
+        ),
+        pytest.param(
+            {"a": 1, "b": 2},
+            {"a": 1, "b": 3},
+            ["r.json states b=2; configuration 7 has 3"],
+            id="a field after one that agrees",
+        ),
+        pytest.param(
+            {},
+            {"k": {"b": 1, "a": 2}},
+            ['configuration 7 sets k={"a":2,"b":1}, which r.json does not state'],
+            id="a live field the record does not state",
         ),
     ],
 )
@@ -289,6 +332,7 @@ def test_each_red_and_blind_read_is_a_refusal_of_its_own() -> None:
     verdict.blind.append("a blind read")
     with pytest.RaisesGroup(*(findings.RefusedError,) * 4) as caught:
         sc.report(verdict)
+    assert caught.value.message == "the records and live disagree"
     said = [
         (str(e), e.status)
         for e in caught.value.exceptions
@@ -321,21 +365,544 @@ def test_every_input_that_cannot_be_read_is_a_refusal_of_its_own(
 ) -> None:
     """No gh, no owner and three unread inputs: five refusals, in that order."""
     (tmp_path / "security").mkdir()
-    (tmp_path / sc.IDENTITY).write_text("")
+    (tmp_path / identity.DECLARATION).write_text("")
     track(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     monkeypatch.setattr(identity, "ROOT", tmp_path)
     with pytest.RaisesGroup(*(findings.RefusedError,) * 5) as caught:
         sc.main([])
+    assert caught.value.message == "an input cannot be read"
     assert [str(e) for e in caught.value.exceptions] == [
         "gh missing",
         (
-            f"field 'owner' missing from {tmp_path / sc.IDENTITY} — declare it;"
-            " a task never defaults an identity (#579)"
+            f"field 'owner' missing from {tmp_path / identity.DECLARATION} — declare"
+            " it; a task never defaults an identity (#579)"
         ),
         *(
             f"cannot read an input: [Errno 2] No such file or directory: '{path}'"
             for path in (sc.RECORD, sc.PRIVATE_RECORD, stele_findings.POLICY)
         ),
     ]
+
+
+@pytest.fixture
+def records() -> sc.Records:
+    """Read the recorded records, and the roster beside them.
+
+    Returns:
+        The inputs, a row's own to edit.
+
+    """
+    return sc.read_records(
+        public=recorded("org-default.json"),
+        private=recorded("org-private.json"),
+        roster=ROSTER,
+    )
+
+
+@pytest.fixture
+def live() -> Live:
+    """Stand in for `gh api`, answering what agrees with the records.
+
+    Returns:
+        The stand-in, its answers a row's own to edit.
+
+    """
+    return Live(decoded.as_object(recorded("org-private.json"), "org-private.json"))
+
+
+def without(rows: list[object], name: str) -> list[object]:
+    """Drop one repository from an attachment list.
+
+    Returns:
+        The other rows.
+
+    """
+    return [
+        row
+        for row in rows
+        if decoded.as_object(row, "a row")["repository"]
+        != {"name": name, "private": False}
+    ]
+
+
+def attachment(name: str, *, private: bool) -> dict[str, object]:
+    """Write one enforced row of an attachment list.
+
+    Returns:
+        The row.
+
+    """
+    return {"status": "enforced", "repository": {"name": name, "private": private}}
+
+
+def judged(records: sc.Records, live: Live) -> tuple[list[str], list[str]]:
+    """Audit the org.
+
+    Returns:
+        Every red line, and every blind one.
+
+    """
+    verdict = sc.Audit(OWNER, records, live).run()
+    return verdict.red, verdict.blind
+
+
+def test_agreement_passes_with_a_line_per_repository(
+    records: sc.Records, live: Live
+) -> None:
+    """The live answers agree with the records; lists are paginated.
+
+    The live configurations carry the server's own fields and another
+    name and description, and none of those is a finding.
+    """
+    verdict = sc.Audit(OWNER, records, live).run()
+    assert (verdict.red, verdict.blind) == ([], [])
+    assert live.calls == [
+        (LISTING, True),
+        (DEFAULTS, False),
+        (ATTACHED, True),
+        (PRIVATE_ATTACHED, True),
+    ]
+    assert verdict.passed == [
+        (
+            "org-default.json: 23 fields equal configuration 265775 "
+            "(the default for new public repositories), nothing unstated"
+        ),
+        (
+            f"org-private.json: 22 fields equal configuration {PRIVATE_CID} "
+            "(the default for new private repositories), nothing unstated"
+        ),
+        *(
+            f"{repo}: public, attached to configuration 265775, enforced"
+            for repo in PUBLIC
+        ),
+        (
+            f"monumental-archive: private, attached to configuration {PRIVATE_CID},"
+            " enforced"
+        ),
+    ]
+
+
+def test_changed_record_field_reds(records: sc.Records, live: Live) -> None:
+    """A record value that differs from live names both values."""
+    records.public["dependabot_reachability"] = "disabled"
+    assert judged(records, live) == (
+        [
+            (
+                'org-default.json states dependabot_reachability="disabled"; '
+                'configuration 265775 has "enabled"'
+            )
+        ],
+        [],
+    )
+
+
+def test_unstated_live_field_reds(records: sc.Records, live: Live) -> None:
+    """A live field the record does not state is red."""
+    del records.public["secret_scanning_generic_secrets_push_protection"]
+    assert judged(records, live) == (
+        [
+            (
+                "configuration 265775 sets "
+                'secret_scanning_generic_secrets_push_protection="disabled", '
+                "which org-default.json does not state"
+            )
+        ],
+        [],
+    )
+
+
+def test_changed_private_record_field_reds(records: sc.Records, live: Live) -> None:
+    """A private record value the live configuration does not equal."""
+    records.private["code_scanning_default_setup"] = "enabled"
+    assert judged(records, live) == (
+        [
+            (
+                'org-private.json states code_scanning_default_setup="enabled"; '
+                f'configuration {PRIVATE_CID} has "disabled"'
+            )
+        ],
+        [],
+    )
+
+
+def test_unattached_public_repository_reds(records: sc.Records, live: Live) -> None:
+    """A public roster member missing from the attachment list is named."""
+    live.answers[ATTACHED] = (200, without(live.rows(ATTACHED), "stele"))
+    assert judged(records, live) == (
+        ["stele: public and not attached to configuration 265775"],
+        [],
+    )
+
+
+def test_unenforced_public_repository_reds(records: sc.Records, live: Live) -> None:
+    """Attached but not enforced is red with its status."""
+    decoded.as_object(live.rows(ATTACHED)[0], "edtf's row")["status"] = "failed"
+    assert judged(records, live) == (
+        [
+            (
+                "edtf: public and attached to configuration 265775 "
+                "with status failed, not enforced"
+            )
+        ],
+        [],
+    )
+
+
+def test_private_repository_attached_to_public_shape_reds(
+    records: sc.Records, live: Live
+) -> None:
+    """A private member on the public configuration bills, and is named."""
+    live.rows(ATTACHED).append(attachment("monumental-archive", private=True))
+    live.answers[PRIVATE_ATTACHED] = (200, [])
+    assert judged(records, live) == (
+        [
+            (
+                "monumental-archive: private and attached to the public "
+                "configuration 265775 — on a private repository that bills"
+            )
+        ],
+        [],
+    )
+
+
+def test_unattached_private_repository_reds(records: sc.Records, live: Live) -> None:
+    """A private member attached to nothing is named.
+
+    Red before #2223: the repository-level reads passed it.
+    """
+    live.answers[PRIVATE_ATTACHED] = (200, [])
+    assert judged(records, live) == (
+        [
+            (
+                "monumental-archive: private and not attached to configuration"
+                f" {PRIVATE_CID}"
+            )
+        ],
+        [],
+    )
+
+
+def test_public_repository_attached_to_private_shape_reds(
+    records: sc.Records, live: Live
+) -> None:
+    """A public member on the private configuration is named."""
+    live.answers[ATTACHED] = (200, without(live.rows(ATTACHED), "stele"))
+    live.rows(PRIVATE_ATTACHED).append(attachment("stele", private=False))
+    assert judged(records, live) == (
+        [f"stele: public and attached to the private configuration {PRIVATE_CID}"],
+        [],
+    )
+
+
+def test_default_for_all_reds(records: sc.Records, live: Live) -> None:
+    """A default of `all` hands a new private repository the public shape.
+
+    It is no shape's own default either, so the public record then
+    describes nothing.
+    """
+    row = decoded.as_object(live.rows(DEFAULTS)[0], "[0]")
+    row["default_for_new_repos"] = "all"
+    assert judged(records, live) == (
+        [
+            (
+                "configuration 265775 is the default for new repositories of "
+                "every visibility (all); it hands a new private repository the "
+                "public shape, which bills"
+            ),
+            (
+                "0 configurations are the default for new public repositories; "
+                "org-default.json describes exactly one"
+            ),
+        ],
+        [],
+    )
+
+
+def test_a_default_for_all_with_no_configuration_names_none(
+    records: sc.Records, live: Live
+) -> None:
+    """A row for `all` whose configuration is not an object still reds."""
+    live.rows(DEFAULTS).append({"default_for_new_repos": "all"})
+    assert judged(records, live) == (
+        [
+            (
+                "configuration None is the default for new repositories of every "
+                "visibility (all); it hands a new private repository the public "
+                "shape, which bills"
+            )
+        ],
+        [],
+    )
+
+
+def test_no_private_default_reds(records: sc.Records, live: Live) -> None:
+    """With no default for new private repositories there is nothing to describe."""
+    live.answers[DEFAULTS] = (200, live.rows(DEFAULTS)[:1])
+    assert judged(records, live) == (
+        [
+            (
+                "0 configurations are the default for new private repositories; "
+                "org-private.json describes exactly one"
+            )
+        ],
+        [],
+    )
+
+
+def test_two_public_defaults_red(records: sc.Records, live: Live) -> None:
+    """Two defaults for one visibility: which one is described is not guessed."""
+    live.rows(DEFAULTS).append(live.rows(DEFAULTS)[0])
+    assert judged(records, live) == (
+        [
+            (
+                "2 configurations are the default for new public repositories; "
+                "org-default.json describes exactly one"
+            )
+        ],
+        [],
+    )
+
+
+def test_refused_defaults_still_check_the_roster(
+    records: sc.Records, live: Live
+) -> None:
+    """A refused org read is never a pass, names the grant, and hides nothing."""
+    live.answers[DEFAULTS] = (403, None)
+    live.answers[LISTING] = (200, live.rows(LISTING)[:-1])
+    verdict = sc.Audit(OWNER, records, live).run()
+    assert (verdict.red, verdict.blind, verdict.passed) == (
+        [
+            (
+                "stele: in the roster and not in the org listing — gone, or the "
+                "token cannot see it"
+            )
+        ],
+        [
+            (
+                f"CANNOT_JUDGE {DEFAULTS} (HTTP 403) — needs organisation "
+                "permission Administration: read"
+            )
+        ],
+        [],
+    )
+
+
+def test_blind_listing_still_compares_the_records(
+    records: sc.Records, live: Live
+) -> None:
+    """A refused listing does not hide a record that disagrees (#2500)."""
+    live.answers[LISTING] = (403, None)
+    records.public["dependabot_reachability"] = "disabled"
+    assert judged(records, live) == (
+        [
+            (
+                'org-default.json states dependabot_reachability="disabled"; '
+                'configuration 265775 has "enabled"'
+            )
+        ],
+        [
+            (
+                f"CANNOT_JUDGE {LISTING} (HTTP 403) — needs repository permission "
+                "Metadata: read"
+            )
+        ],
+    )
+
+
+def test_no_http_status_is_cannot_judge_saying_so(
+    records: sc.Records, live: Live
+) -> None:
+    """A read gh reported no status for is blind, and says it had none."""
+    live.answers[LISTING] = (0, None)
+    assert judged(records, live) == (
+        [],
+        [
+            (
+                f"CANNOT_JUDGE {LISTING} (no HTTP status) — needs repository "
+                "permission Metadata: read"
+            )
+        ],
+    )
+
+
+def test_refused_attachments_still_judge_the_other_shape(
+    records: sc.Records, live: Live
+) -> None:
+    """The public attachments refused: blind, and the private member still judged."""
+    live.answers[ATTACHED] = (403, None)
+    live.answers[PRIVATE_ATTACHED] = (200, [])
+    assert judged(records, live) == (
+        [
+            (
+                "monumental-archive: private and not attached to configuration"
+                f" {PRIVATE_CID}"
+            )
+        ],
+        [
+            (
+                f"CANNOT_JUDGE {ATTACHED} (HTTP 403) — needs organisation "
+                "permission Administration: read"
+            )
+        ],
+    )
+
+
+LIVE_ANSWERS_ROWS: list[tuple[str, object, str]] = [
+    (LISTING, {}, f"{LISTING} is not a list"),
+    (DEFAULTS, {}, f"{DEFAULTS} is not a list"),
+    (ATTACHED, {}, f"{ATTACHED} is not a list"),
+    (LISTING, [1], f"{LISTING}: [0] is not an object"),
+    (LISTING, [{"name": "x"}], f"{LISTING}: [0].private is not a boolean"),
+    (ATTACHED, [1], f"{ATTACHED}: [0] is not an object"),
+    (
+        ATTACHED,
+        [{"repository": {"name": "x"}}],
+        f"{ATTACHED}: [0].status is not a string",
+    ),
+    (
+        LISTING,
+        [{"name": "x", "private": "no"}],
+        f"{LISTING}: [0].private is not a boolean",
+    ),
+    (LISTING, [{"private": True}], f"{LISTING}: [0].name is not a string"),
+    (DEFAULTS, ["x"], f"{DEFAULTS}: [0] is not an object"),
+    (
+        ATTACHED,
+        [{"status": "enforced"}],
+        f"{ATTACHED}: [0].repository is not an object",
+    ),
+    (
+        ATTACHED,
+        [{"repository": {"name": 1}}],
+        f"{ATTACHED}: [0].repository.name is not a string",
+    ),
+    (
+        ATTACHED,
+        [{"repository": {"name": "x"}, "status": 2}],
+        f"{ATTACHED}: [0].status is not a string",
+    ),
+]
+
+
+# A live answer of the wrong shape is refused by name.
+@pytest.mark.parametrize(("endpoint", "body", "message"), LIVE_ANSWERS_ROWS)
+def test_live_answers(
+    records: sc.Records, live: Live, endpoint: str, body: object, message: str
+) -> None:
+    """Each live field the audit reads, wrongly shaped in turn."""
+    live.answers[endpoint] = (200, body)
+    with pytest.raises(decoded.UndecodableError) as cm:
+        sc.Audit(OWNER, records, live).run()
+    assert str(cm.value) == message
+
+
+@pytest.fixture
+def canon(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, track: support.Track
+) -> Path:
+    """Plant the command's inputs in a canon tree it runs in.
+
+    The tree tracks an identity declaration, which makes it the canon;
+    the owner is the package's own (`identity.field`).
+
+    Returns:
+        The tree, the working directory, holding the three inputs.
+
+    """
+    for path, document in (
+        (sc.RECORD, recorded("org-default.json")),
+        (sc.PRIVATE_RECORD, recorded("org-private.json")),
+        (stele_findings.POLICY, ROSTER),
+    ):
+        (tmp_path / path).parent.mkdir(exist_ok=True)
+        (tmp_path / path).write_text(json.dumps(document))
+    (tmp_path / identity.DECLARATION).write_text("")
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.mark.usefixtures("canon")
+def test_main_judges_the_tree_as_the_canon_owner(
+    live: Live, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The inputs come from the tree, the owner from identity.toml."""
+    assert launcher.ended(lambda: sc.main([], live)) == 0
+    out, err = capfd.readouterr()
+    assert (len(out.splitlines()), out.splitlines()[-1], err) == (
+        len(PUBLIC) + 3,
+        (
+            f"{TASK}: monumental-archive: private, attached to configuration"
+            f" {PRIVATE_CID}, enforced"
+        ),
+        "",
+    )
+
+
+def test_main_reports_a_refusal_as_an_unreadable_input(
+    canon: Path, live: Live, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal exits as the audit's other input errors exit."""
+    (canon / stele_findings.POLICY).write_text('{"population": {"repositories": [{}]}}')
+    assert launcher.ended(lambda: sc.main([], live)) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: cannot read an input: "
+        "population.repositories[0].repo is not a string\n"
+    )
+
+
+def test_main_names_a_missing_input(
+    canon: Path, live: Live, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A missing record is red by its path, never a skip (#738)."""
+    (canon / sc.PRIVATE_RECORD).unlink()
+    assert launcher.ended(lambda: sc.main([], live)) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: cannot read an input: [Errno 2] No such file or directory: "
+        "'security/org-private.json'\n"
+    )
+
+
+def test_main_names_an_input_that_is_not_json(
+    canon: Path, live: Live, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A record that does not decode is red in the decoder's words."""
+    (canon / sc.RECORD).write_text('{"a": 1, "a": 2}')
+    assert launcher.ended(lambda: sc.main([], live)) == 1
+    assert capfd.readouterr().err == (
+        f'{TASK}: cannot read an input: duplicate key "a"\n'
+    )
+
+
+@pytest.mark.usefixtures("canon")
+def test_main_without_gh_is_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """With no fetch handed in, gh is required on PATH."""
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    assert launcher.ended(lambda: sc.main([])) == 1
+    assert capfd.readouterr().err == f"{TASK}: gh missing\n"
+
+
+@pytest.mark.usefixtures("canon")
+def test_main_reads_live_through_gh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """With gh on PATH, its answers (empty here) are what is judged."""
+    bin_dir = tmp_path / "gh"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text("#!/bin/sh\nprintf '[]'\n")
+    (bin_dir / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    assert launcher.ended(lambda: sc.main([])) == 1
+    first = capfd.readouterr().err.splitlines()[0]
+    assert first == (
+        f"{TASK}: 0 configurations are the default for new public"
+        " repositories; org-default.json describes exactly one"
+    )

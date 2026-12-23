@@ -42,6 +42,7 @@ import difflib
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlencode
 
 from belt import (
     citation,
@@ -187,30 +188,22 @@ class States:
         return values[0] if values else ""
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class Tree:
-    """What the render reads about the repository, read once."""
+    """What the render reads about the repository, read once.
+
+    `workflows` is each tracked workflow's text by its path, in git's
+    order: a path that is not a key is not the repository's (#2013).
+    """
 
     org_path: str
     states: States
-    workflows: list[str]
-    texts: dict[str, str] = dataclasses.field(default_factory=dict)
+    workflows: dict[str, str]
 
     @property
     def repo(self) -> str:
         """The repository's name, the download location's last segment."""
         return self.org_path.rpartition("/")[2]
-
-    def workflow_text(self, path: str) -> str:
-        """Read one tracked workflow, once.
-
-        Returns:
-            Its text ("" when not on disk).
-
-        """
-        if path not in self.texts:
-            self.texts[path] = read(path)
-        return self.texts[path]
 
     def any_workflow(self, pattern: re.Pattern[str]) -> bool:
         """Say whether a tracked workflow carries a matching line.
@@ -219,7 +212,37 @@ class Tree:
             Whether one does.
 
         """
-        return any(pattern.search(self.workflow_text(w)) for w in self.workflows)
+        return any(pattern.search(text) for text in self.workflows.values())
+
+    def publish_stubs(self) -> list[str]:
+        """Read the publish stubs, the canon's own beside a consumer's.
+
+        Returns:
+            Each tracked stub's text.
+
+        """
+        return [
+            self.workflows[stub] for stub in PUBLISH_STUBS if stub in self.workflows
+        ]
+
+    def publishes(self, name: str) -> bool:
+        """Say whether a publish stub's `classes:` names an artifact class.
+
+        Returns:
+            Whether one does.
+
+        """
+        return any(name in first(CLASSES, stub) for stub in self.publish_stubs())
+
+    def bestpractices(self) -> str:
+        """Read the Best Practices entry's id.
+
+        Returns:
+            It, or "" while the human step is pending.
+
+        """
+        entry = self.states.get("bestpractices")
+        return "" if entry == "pending" else entry
 
 
 def org_path(config: dict[str, object]) -> str:
@@ -250,8 +273,8 @@ def gate(tree: Tree) -> list[str]:
 
     """
     for wf in ("ci.yml", "gate.yml"):
-        path = f".github/workflows/{wf}"
-        if has(path) and not REUSABLE.search(read(path)):
+        text = tree.workflows.get(f".github/workflows/{wf}")
+        if text is not None and not REUSABLE.search(text):
             actions = f"https://github.com/{tree.org_path}/actions/workflows/{wf}"
             return [f"[![ci]({actions}/badge.svg)]({actions})"]
     return []
@@ -264,7 +287,7 @@ def scorecard(tree: Tree) -> list[str]:
         The shield, or none.
 
     """
-    if not has(".github/workflows/scorecard.yml"):
+    if ".github/workflows/scorecard.yml" not in tree.workflows:
         return []
     return [
         (
@@ -290,23 +313,27 @@ def levels(tree: Tree) -> list[str]:
         The shields, in the stub's order.
 
     """
-    stub = next(
-        (w for w in tree.workflows if LEVEL_CALL.search(tree.workflow_text(w))), None
+    for text in tree.workflows.values():
+        if LEVEL_CALL.search(text):
+            return [level(tree, track) for track in first(TRACKS, text).split()]
+    return []
+
+
+def level(tree: Tree, track: str) -> str:
+    """Render one track's shield from the judgment on the `levels` branch.
+
+    Returns:
+        The shield, linked to the track's report.
+
+    """
+    judged = (
+        f"https://raw.githubusercontent.com/{tree.org_path}/levels/{tree.repo}/{track}"
     )
-    if stub is None:
-        return []
-    raw = f"https://raw.githubusercontent.com/{tree.org_path}/levels"
-    name = tree.org_path.partition("/")[2]
-    shields: list[str] = []
-    for track in first(TRACKS, tree.workflow_text(stub)).split():
-        # shields.io wants the url parameter percent-encoded.
-        url = f"{raw}/{name}/{track}.shield.json"
-        enc = url.replace(":", "%3A").replace("/", "%2F")
-        shields.append(
-            f"[![SLSA {track}](https://img.shields.io/endpoint?url={enc})]"
-            f"({raw}/{name}/{track}.report.json)"
-        )
-    return shields
+    endpoint = urlencode({"url": f"{judged}.shield.json"})
+    return (
+        f"[![SLSA {track}](https://img.shields.io/endpoint?{endpoint})]"
+        f"({judged}.report.json)"
+    )
 
 
 def bestpractices(tree: Tree) -> list[str]:
@@ -319,8 +346,8 @@ def bestpractices(tree: Tree) -> list[str]:
         The two shields, or the pending comment.
 
     """
-    bp = tree.states.get("bestpractices")
-    if not bp or bp == "pending":
+    bp = tree.bestpractices()
+    if not bp:
         return [
             (
                 "<!-- pending (human step): OpenSSF Best Practices — answer the form"
@@ -410,7 +437,7 @@ def coverage(tree: Tree, refused: list[UnderivedError]) -> list[str]:
                     "add under the gate stub's ci job:",
                     "  secrets:",
                     # The ci job's `secrets:` in workflow-templates/ci.yml,
-                    # which test_badges.py decodes and compares (#1923).
+                    # which tests/repo/test_badges.py decodes and compares (#1923).
                     "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
                 ],
             )
@@ -429,7 +456,7 @@ def doi(tree: Tree, *, cited: bool) -> list[str]:
         The shield, the pending comment, or none.
 
     """
-    concept = citation.concept_doi(read("CITATION.cff").split("\n")) if cited else ""
+    concept = citation.concept_doi(read("CITATION.cff").splitlines()) if cited else None
     if concept:
         return [
             (
@@ -456,7 +483,7 @@ def release(tree: Tree) -> list[str]:
         The shield, the pending comment, or none.
 
     """
-    if not has(".github/workflows/release.yml"):
+    if ".github/workflows/release.yml" not in tree.workflows:
         return []
     if tree.states.get("release") == "pending":
         return [
@@ -472,21 +499,6 @@ def release(tree: Tree) -> list[str]:
             f"(https://github.com/{tree.org_path}/releases/latest)"
         )
     ]
-
-
-def classes() -> str:
-    """Read the publish stubs' `classes:` lines.
-
-    Returns:
-        Each tracked stub's first value, quotes removed, space-joined.
-
-    """
-    found = [
-        first(CLASSES, read(stub)).replace('"', "").replace("'", "")
-        for stub in PUBLISH_STUBS
-        if has(stub)
-    ]
-    return "".join(f" {each}" for each in found)
 
 
 def continuous_image(tree: Tree) -> str:
@@ -514,19 +526,20 @@ def continuous_image(tree: Tree) -> str:
     for key in ("evidence", "continuous"):
         found = found.get(key) if decoded.is_object(found) else None
     block = found if decoded.is_object(found) else {}
-    path, uses = block.get("stubPath"), block.get("stubUses")
-    if not (isinstance(path, str) and path and isinstance(uses, str) and uses):
+    path = citation.supplied(block, "stubPath")
+    uses = citation.supplied(block, "stubUses")
+    if not path or not uses:
         raise UnderivedError(
             f"{policy} declares no evidence.continuous stubPath and stubUses"
         )
-    if not has(path):
+    if path not in tree.workflows:
         return ""
     call = f"{uses}{path}@"
-    calls = any(call in line.group(0) for line in USES.finditer(read(path)))
+    calls = any(call in line.group(0) for line in USES.finditer(tree.workflows[path]))
     return tree.repo.lower() if calls else ""
 
 
-def crate_images() -> list[str]:
+def crate_images(tree: Tree) -> list[str]:
     """Name the pgrx extensions' images (#1172).
 
     Each is the basename of the stub's extension-crate-dir, lowercased:
@@ -537,10 +550,8 @@ def crate_images() -> list[str]:
 
     """
     images: list[str] = []
-    for stub in PUBLISH_STUBS:
-        if not has(stub):
-            continue
-        value = first(CRATE_DIR, read(stub))
+    for stub in tree.publish_stubs():
+        value = first(CRATE_DIR, stub)
         value = re.sub(r"[ \t]*#.*", "", value).replace('"', "").replace("'", "")
         if value:
             images.append(value.rpartition("/")[2].lower())
@@ -566,9 +577,7 @@ class Org:
 
         """
         try:
-            return cls(
-                identity.field("owner", ROOT), identity.field("shield-ghcr", ROOT)
-            )
+            return cls(identity.field("owner"), identity.field("shield-ghcr"))
         except identity.IdentityError as error:
             raise UnderivedError(str(error)) from None
 
@@ -586,58 +595,73 @@ def registries(tree: Tree, refused: list[UnderivedError]) -> list[str]:
         crates.io and docs.rs, npm, and one per ghcr image.
 
     """
-    published = classes()
-    shields: list[str] = []
-    if "rust-crate" in published:
-        crate = tree.states.get("crates")
-        if not crate:
-            refused.append(
-                UnderivedError(
-                    "classes include rust-crate but .badge-states names no crate"
-                    " ('crates <name>')"
-                )
-            )
-        else:
-            shields = [
-                (
-                    f"[![crates.io](https://img.shields.io/crates/v/{crate}.svg)]"
-                    f"(https://crates.io/crates/{crate})"
-                ),
-                (
-                    f"[![docs.rs](https://img.shields.io/docsrs/{crate})]"
-                    f"(https://docs.rs/{crate})"
-                ),
-            ]
-    cont_img = continuous_image(tree)
-    imaged = any(c in published for c in ("oci-image", "pgrx-extension")) or cont_img
-    if "wasm-npm" not in published and not imaged:
+    shields = crates(tree, refused) if tree.publishes("rust-crate") else []
+    continuous = continuous_image(tree)
+    packaged = tree.publishes("wasm-npm")
+    imaged = bool(continuous) or any(
+        tree.publishes(name) for name in ("oci-image", "pgrx-extension")
+    )
+    if not packaged and not imaged:
         return shields
     org = Org.load()
-    if "wasm-npm" in published:
-        pkg = tree.states.get("npm")
-        if not pkg:
-            refused.append(
-                UnderivedError(
-                    "classes include wasm-npm but .badge-states names no package"
-                    " ('npm <name>')"
-                )
-            )
-        else:
-            shields.append(
-                f"[![npm](https://img.shields.io/npm/v/%40{org.owner}%2F{pkg}.svg)]"
-                f"(https://www.npmjs.com/package/@{org.owner}/{pkg})"
-            )
+    if packaged:
+        shields += npm(tree, org, refused)
     if imaged:
-        shields += images(tree, org, published, cont_img, refused)
+        shields += images(tree, org, continuous, refused)
     return shields
 
 
+def crates(tree: Tree, refused: list[UnderivedError]) -> list[str]:
+    """Render the crates.io and docs.rs shields of the crate the tree names.
+
+    Returns:
+        The two shields, or none when the name is refused as not stated.
+
+    """
+    crate = tree.states.get("crates")
+    if not crate:
+        refused.append(
+            UnderivedError(
+                "classes include rust-crate but .badge-states names no crate"
+                " ('crates <name>')"
+            )
+        )
+        return []
+    return [
+        (
+            f"[![crates.io](https://img.shields.io/crates/v/{crate}.svg)]"
+            f"(https://crates.io/crates/{crate})"
+        ),
+        f"[![docs.rs](https://img.shields.io/docsrs/{crate})](https://docs.rs/{crate})",
+    ]
+
+
+def npm(tree: Tree, org: Org, refused: list[UnderivedError]) -> list[str]:
+    """Render the npm shield of the package the tree names.
+
+    Returns:
+        The shield, or none when the name is refused as not stated.
+
+    """
+    pkg = tree.states.get("npm")
+    if not pkg:
+        refused.append(
+            UnderivedError(
+                "classes include wasm-npm but .badge-states names no package"
+                " ('npm <name>')"
+            )
+        )
+        return []
+    return [
+        (
+            f"[![npm](https://img.shields.io/npm/v/%40{org.owner}%2F{pkg}.svg)]"
+            f"(https://www.npmjs.com/package/@{org.owner}/{pkg})"
+        )
+    ]
+
+
 def images(
-    tree: Tree,
-    org: Org,
-    published: str,
-    cont_img: str,
-    refused: list[UnderivedError],
+    tree: Tree, org: Org, continuous: str, refused: list[UnderivedError]
 ) -> list[str]:
     """Render one ghcr shield per image, each once.
 
@@ -654,9 +678,9 @@ def images(
         The shields.
 
     """
-    names = [tree.repo] if "oci-image" in published else []
-    if "pgrx-extension" in published:
-        names += crate_images()
+    names = [tree.repo] if tree.publishes("oci-image") else []
+    if tree.publishes("pgrx-extension"):
+        names += crate_images(tree)
         # Before the continuous image is added, so it cannot stand in
         # for the extension-crate-dir this asks for.
         if not names:
@@ -666,8 +690,8 @@ def images(
                     " extension-crate-dir"
                 )
             )
-    if cont_img:
-        names.append(cont_img)
+    if continuous:
+        names.append(continuous)
     names += tree.states.all("ghcr")
     package = f"https://github.com/orgs/{org.owner}/packages/container/package"
     return [
@@ -727,23 +751,25 @@ def fair(*, registry: bool, cited: bool, checklist: bool) -> str:
         The shield.
 
     """
-    dots = [FULL_DOT, FULL_DOT] + [
-        FULL_DOT if filled else EMPTY_DOT for filled in (registry, cited, checklist)
-    ]
-    colour = "green" if all((registry, cited, checklist)) else "orange"
+    facts = (True, True, registry, cited, checklist)
+    dots = [FULL_DOT if filled else EMPTY_DOT for filled in facts]
+    colour = "green" if all(facts) else "orange"
     return (
         f"[![fair-software](https://img.shields.io/badge/fair--software.eu-"
         f"{'%20'.join(dots)}-{colour})](https://fair-software.eu)"
     )
 
 
-def block(config: dict[str, object]) -> list[str]:
+def derive() -> list[str]:
     """Derive the block from the working directory's tree.
 
     Every refusal that leaves the others readable is collected, and
     the derivation refuses once (#2500): one refusal as it is, several
     as one naming each. The identity is read first, since every shield
-    after it spells it.
+    after it spells it. REUSE.toml must be tracked; the caller asks. An
+    UnderivedError is the caller's to say, in its half's way; a
+    REUSE.toml or an annotation the reader cannot read is its
+    findings.RefusedError, red in either half (#2690).
 
     Returns:
         Its lines, in render order.
@@ -752,10 +778,10 @@ def block(config: dict[str, object]) -> list[str]:
         UnderivedError: a fact the render needs is absent or contradicted.
 
     """
+    config = project_licence.reuse()
+    workflows = selections.selected("workflows", root=Path.cwd())
     tree = Tree(
-        org_path(config),
-        States.load(),
-        selections.selected("workflows", root=Path.cwd()),
+        org_path(config), States.load(), {path: read(path) for path in workflows}
     )
     refused: list[UnderivedError] = []
     lines = gate(tree) + scorecard(tree) + levels(tree)
@@ -780,24 +806,12 @@ def block(config: dict[str, object]) -> list[str]:
                 for line in (str(each), *(f"  {d}" for d in each.detail))
             ],
         )
-    live = tree.states.get("bestpractices") not in {"", "pending"}
-    lines.append(fair(registry=bool(published), cited=cited, checklist=live))
+    lines.append(
+        fair(
+            registry=bool(published), cited=cited, checklist=bool(tree.bestpractices())
+        )
+    )
     return lines
-
-
-def derive() -> list[str]:
-    """Derive the block.
-
-    REUSE.toml must be tracked; the caller asks. An UnderivedError is
-    the caller's to say, in its half's way; a REUSE.toml or an
-    annotation the reader cannot read is its findings.RefusedError,
-    red in either half (#2690).
-
-    Returns:
-        The block's lines.
-
-    """
-    return block(project_licence.reuse())
 
 
 def unadopted(text: str) -> str:
