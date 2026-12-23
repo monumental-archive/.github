@@ -20,6 +20,7 @@ somewhere else.
 
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -577,12 +578,123 @@ def test_a_change_to_the_leg_itself_judges_every_file(
     )
 
 
-def test_progress_reaches_the_job_log_as_it_runs(planted_state: Planted) -> None:
-    """StrykerJS's output is on stdout, not only in the scratch file."""
+@pytest.fixture
+def _free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the tree's filesystem a byte under 2048 MiB free."""
+    usage = shutil.disk_usage(".")._replace(free=2048 * 2**20 - 1)
+    monkeypatch.setattr(shutil, "disk_usage", {".": usage}.__getitem__)
+
+
+@pytest.mark.usefixtures("_free")
+def test_a_progress_line_is_copied_with_the_free_disk(planted_state: Planted) -> None:
+    """Each progress line says the disk's free space; no other line does (#2994)."""
     planted_state.plant(*KILLED)
-    done, _ = planted_state.run_leg(PLANT_OUTPUT="Mutation testing 50% (elapsed: ~1m)")
+    progress = (
+        "Mutation testing 50% (elapsed: ~1m, remaining: ~1m)"
+        " 5/10 tested (1 survived, 0 timed out)"
+    )
+    other = "INFO Instrumenter Instrumented 1 source file(s) with 10 mutant(s)"
+    done, _ = planted_state.run_leg(PLANT_OUTPUT=f"{other}\n{progress}")
     assert done.returncode == 0, done.stderr
-    assert "Mutation testing 50% (elapsed: ~1m)" in done.stdout.splitlines()
+    assert done.stdout.splitlines()[1:3] == [
+        other,
+        f"{progress}, disk free: 2047 MiB",
+    ]
+
+
+# A `docker` that answers with its arguments, or refuses them.
+DOCKER_STUB = """#!/bin/sh
+echo "answer: $*"
+exit "${PLANT_STATUS:-0}"
+"""
+
+
+@pytest.fixture
+def docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Put the stub `docker` on the path, alone: never the machine's own.
+
+    Returns:
+        The stub.
+
+    """
+    stub = tmp_path / "bin" / "docker"
+    stub.parent.mkdir()
+    stub.write_text(DOCKER_STUB)
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(stub.parent))
+    return stub
+
+
+@pytest.mark.usefixtures("_free", "docker")
+def test_the_disk_and_what_docker_holds_are_said(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Three headings, each over its reading (#2994)."""
+    assert launcher.ended(lambda: mutants_typescript.main(["disk"])) == 0
+    out, err = capfd.readouterr()
+    assert out.splitlines() == [
+        "::group::disk",
+        "disk free: 2047 MiB",
+        "::endgroup::",
+        "::group::docker system df -v",
+        "answer: system df -v",
+        "::endgroup::",
+        "::group::docker ps --size",
+        "answer: ps --size",
+        "::endgroup::",
+    ]
+    assert not err
+
+
+@pytest.mark.usefixtures("_free")
+def test_without_docker_the_free_disk_is_said_alone(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No `docker` on the path: the free space, and nothing of Docker's."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert launcher.ended(lambda: mutants_typescript.main(["disk"])) == 0
+    out, err = capfd.readouterr()
+    assert out == "::group::disk\ndisk free: 2047 MiB\n::endgroup::\n"
+    assert not err
+
+
+@pytest.mark.usefixtures("_free", "docker")
+def test_a_docker_that_refuses_is_said_and_ends_clean(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each reading `docker` refuses is said under its heading: exit 0."""
+    monkeypatch.setenv("PLANT_STATUS", "3")
+    assert launcher.ended(lambda: mutants_typescript.main(["disk"])) == 0
+    out, err = capfd.readouterr()
+    df, ps = (
+        subprocess.CalledProcessError(3, asked)
+        for asked in (["docker", "system", "df", "-v"], ["docker", "ps", "--size"])
+    )
+    assert out.splitlines()[3:] == [
+        "::group::docker system df -v",
+        "answer: system df -v",
+        f"not read: {df}",
+        "::endgroup::",
+        "::group::docker ps --size",
+        "answer: ps --size",
+        f"not read: {ps}",
+        "::endgroup::",
+    ]
+    assert not err
+
+
+def test_a_docker_that_cannot_start_is_said_and_ends_clean(
+    docker: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A `docker` the system cannot run is said in the system's words: exit 0."""
+    docker.write_text("#!/nonexistent/interpreter\n")
+    assert launcher.ended(lambda: mutants_typescript.main(["disk"])) == 0
+    out, err = capfd.readouterr()
+    refused = "not read: [Errno 2] No such file or directory: 'docker'"
+    assert out.splitlines().count(refused) == 2
+    assert not err
 
 
 def test_a_ranged_entry_is_red_before_the_run(planted_state: Planted) -> None:
@@ -1252,6 +1364,7 @@ def test_output_that_is_not_utf8_is_copied_replaced(planted_state: Planted) -> N
     assert "out\ufffd" in done.stdout.splitlines()
 
 
+@pytest.mark.usefixtures("_free")
 def test_progress_is_flushed_as_it_arrives(
     planted_state: Planted, flushed: Callable[[], support.Flushed]
 ) -> None:
@@ -1260,7 +1373,7 @@ def test_progress_is_flushed_as_it_arrives(
     planted_state.monkeypatch.setenv("PLANT_OUTPUT", "Mutation testing 50%")
     out = flushed()
     assert launcher.ended(lambda: mutants_typescript.main([])) == 0
-    assert out.at == [f"{SHARED}\nMutation testing 50%\n"]
+    assert out.at == [f"{SHARED}\nMutation testing 50%, disk free: 2047 MiB\n"]
 
 
 def test_a_tree_git_cannot_read_after_the_run_ends_the_leg(
@@ -1284,13 +1397,13 @@ def test_an_empty_report_file_is_no_report(planted_state: Planted) -> None:
 
 @pytest.mark.usefixtures("planted_state")
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """Not the leg's one mode: argparse's usage error, and nothing runs."""
+    """Not one of the leg's modes: argparse's usage error, and nothing runs."""
     with pytest.raises(SystemExit) as stopped:
         mutants_typescript.main(["verdict"])
     assert stopped.value.code == support.USAGE
     err = capfd.readouterr().err
     assert err.endswith(
-        "error: argument mode: invalid choice: 'verdict' (choose from 'gate')\n"
+        "error: argument mode: invalid choice: 'verdict' (choose from 'gate', 'disk')\n"
     ), err
 
 
@@ -1683,12 +1796,13 @@ def test_the_help_names_the_command_and_its_purpose(
     out, _err = capfd.readouterr()
     assert ended.value.code == 0
     assert out == (
-        "usage: belt mutants-typescript [-h] {gate} ...\n\n"
+        "usage: belt mutants-typescript [-h] {gate,disk} ...\n\n"
         "The TypeScript mutation leg: would the suite fail? (#1358, #2977).\n\n"
         "positional arguments:\n"
-        "  {gate}\n"
-        "    gate      judge the lines the change adds\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
+        "  {gate,disk}\n"
+        "    gate       judge the lines the change adds\n"
+        "    disk       say what is on the disk\n\n"
+        "options:\n  -h, --help   show this help message and exit\n"
     )
 
 
