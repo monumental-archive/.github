@@ -10,6 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [2.1.0](https://github.com/monumental-archive/.github/compare/v2.0.0...v2.1.0) - 2026-12-23
+
+### Added
+
+- mutate the rust, go and typescript a change touches ([#2983](https://github.com/monumental-archive/.github/pull/2983))
+- refuse a rust pin that names no rustup profile ([#2987](https://github.com/monumental-archive/.github/pull/2987))
+
+### Fixed
+
+- describe fuzzing as the belt runs it ([#2985](https://github.com/monumental-archive/.github/pull/2985))
+- update jdx/mise to 2026.12.10 ([#2989](https://github.com/monumental-archive/.github/pull/2989))
+- build every rust mutant incrementally under ci ([#2991](https://github.com/monumental-archive/.github/pull/2991))
+
 ## [2.0.0](https://github.com/monumental-archive/.github/compare/v1.84.2...v2.0.0) - 2026-12-23
 
 ### Breaking
