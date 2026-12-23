@@ -23,6 +23,7 @@ import pytest
 
 from belt import decoded, lock_idempotent
 from belt.release import propose_mise_lock
+from tests.support import shared as support
 from tests.unit.release import stub_forge
 
 COMMAND = "propose-mise-lock"
@@ -127,6 +128,16 @@ def test_the_first_input_not_set_is_the_one_named(
     assert (status, out, err) == (1, "", f"{COMMAND}: {REFUSALS[first]}\n")
     assert forge.calls() == []
     assert not (forge.tmp / "output").exists()
+
+
+def test_a_mode_is_required(forge: Forge) -> None:
+    """No mode is argparse's usage error, naming what is missing."""
+    with pytest.raises(SystemExit) as stopped:
+        propose_mise_lock.main([])
+    assert stopped.value.code == support.USAGE
+    assert forge.capfd.readouterr().err.endswith(
+        "error: the following arguments are required: mode\n"
+    )
 
 
 def test_the_help_names_every_mode(
@@ -287,6 +298,21 @@ def test_a_proposal_commits_on_mise_lock_and_opens_its_pr(forge: Forge) -> None:
         f"https://github.com/{REPO}/pull/18\n"
         "opened the mise lock PR\n"
     )
+
+
+@pytest.mark.parametrize(
+    "last",
+    ["aqua:x/FOX\n\n", "aqua:x/y  \n", "aqua:x/y"],
+    ids=["capital", "blank", "unended"],
+)
+def test_a_summary_loses_only_its_trailing_newlines(forge: Forge, last: str) -> None:
+    """The summary's own last characters stay, and the fence closes on its line."""
+    forge.plant("mise.lock")
+    forge.summary.write_text(f"{SAID}{last}")
+    status, _, err = forge.run("propose")
+    assert status == 0, err
+    said = f"{SAID}{last}".rstrip("\n")
+    assert f"```text\n{said}\n```\n\n" in (forge.state / "body").read_text()
 
 
 def test_a_second_run_updates_the_open_pr(forge: Forge) -> None:
