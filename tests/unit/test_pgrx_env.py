@@ -419,7 +419,7 @@ def test_a_home_another_task_holds_is_used(postgres_case: PostgresCase) -> None:
 
 
 def test_a_home_that_cannot_be_published_is_red(
-    postgres_case: PostgresCase,
+    postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A file holds the name: the rename fails, nothing is left beside it."""
     home = postgres_case.cache / "org-belt" / "pgrx-home"
@@ -428,6 +428,9 @@ def test_a_home_that_cannot_be_published_is_red(
     refused(built)
     names = [p.name for p in home.parent.iterdir()]
     assert names == ["pgrx-home"]
+    (err,) = capsys.readouterr().err.splitlines()
+    assert err.startswith(f"{TASK}: could not publish pgrx-home.")
+    assert err.endswith(f" as {home}: no directory holds the name")
 
 
 def test_no_target_directory_is_red(
@@ -1221,6 +1224,34 @@ def test_not_the_source_archive(
         assert reason == capsys.readouterr().err.splitlines()
 
 
+def test_an_unusable_pin_after_a_missing_one_names_both(
+    mixed_icu_set: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """pg17's pin is missing and pg18's holds no headers: one pin to add."""
+    mixed_icu_set.icu({"79.1": False})
+    refused(lambda: icu_check("17,18"))
+    where = mixed_icu_set.root / "icu" / "79.1"
+    want = [
+        f"{TASK}: no ICU headers for ICU 78, 79",
+        other_pinned(17, 78, "79.1"),
+        WRONG_MAJOR,
+        (
+            f"  ICU 79.1 at {where} carries no headers"
+            " under source/common and source/i18n"
+        ),
+        (
+            "  the pin must be ICU's SOURCE archive"
+            ' (asset_pattern = "icu4c-*-sources.tgz")'
+        ),
+        PIN_HEAD,
+        '  "github:unicode-org/icu" = [',
+        f'    {{ version = "79.1", {KEYS} }},',
+        f'    {{ version = "78.<minor>", {KEYS} }},',
+        "  ]",
+    ]
+    assert want == capsys.readouterr().err.splitlines()
+
+
 def test_not_macos_adds_nothing_and_reads_nothing(one_icu_major: IcuCase) -> None:
     """Any kernel but Darwin: no SDK, no headers, no listing read, no red."""
     one_icu_major.kernel("Linux")
@@ -1293,6 +1324,63 @@ def test_a_failed_icu_listing_is_red(
     refused(lambda: icu_check("18"))
     refused(lambda: per_major(18))
     assert "pin them" not in capsys.readouterr().err
+
+
+def handed_in(monkeypatch: pytest.MonkeyPatch, empty: Path) -> dict[str, str]:
+    """Take the row's environment, and leave this process no command on PATH.
+
+    Returns:
+        The environment to hand in, the only one the stand-ins are on.
+
+    """
+    env = dict(os.environ)
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    return env
+
+
+def test_the_icu_reads_run_under_the_given_environment(
+    one_icu_major: IcuCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """xcrun, mise and pg_config are all the given environment's."""
+    one_icu_major.icu({"78.3": True})
+    env = handed_in(monkeypatch, one_icu_major.root / "empty")
+    assert pgrx_env.check("18", env) == {
+        "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /sdk parent-b",
+        "CFLAGS": "-isysroot /sdk parent-c",
+    }
+    assert pgrx_env.icu_env("18", env) == one_icu_major.exported("78.3")
+
+
+def test_the_pin_to_add_is_read_under_the_given_environment(
+    one_icu_major: IcuCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal lists the pins again, in the given environment too."""
+    env = handed_in(monkeypatch, one_icu_major.root / "empty")
+    for call in (pgrx_env.icu_check, pgrx_env.icu_env):
+        with pytest.raises(findings.RefusedError) as refusal:
+            call("18", env)
+        assert str(refusal.value) == "no ICU headers for ICU 78"
+
+
+def test_the_clone_is_found_under_the_given_environment(
+    postgres_case: PostgresCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Postgres pins are the given environment's; the clone is there."""
+    made = pgrx_env.postgres("16", os.environ)
+    env = handed_in(monkeypatch, postgres_case.root / "empty")
+    assert pgrx_env.postgres("16", env) == made
+
+
+def test_provision_runs_under_the_given_environment(
+    provision_state: Provision, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """cargo, xcrun and mise are all the given environment's."""
+    provision_state.plant(ext=["pg18"])
+    monkeypatch.setattr(pgrx_env, "kernel", lambda: "Darwin")
+    stubs(provision_state.root / "bin", xcrun=XCRUN_STUB)
+    env = handed_in(monkeypatch, provision_state.root / "empty")
+    assert pgrx_env.provision(env) == "18"
 
 
 def no_postgres(_major: str, _env: object) -> dict[str, str]:
@@ -1475,6 +1563,16 @@ def test_a_command_that_fails_silently_is_refused_naming_it(tmp_path: Path) -> N
     with pytest.raises(findings.RefusedError) as refused:
         pgrx_env.captured([str(script), "a"], env)
     assert str(refused.value) == f"{script} a exited 3"
+
+
+def test_an_environment_with_no_path_holds_no_cargo(
+    postgres_case: PostgresCase,
+) -> None:
+    """No PATH given: refused, and never this process's cargo."""
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.account({})
+    assert str(refused.value) == "cargo is not on PATH ()"
+    assert postgres_case.cargo() == []
 
 
 def test_cargo_is_looked_for_on_the_given_path(
