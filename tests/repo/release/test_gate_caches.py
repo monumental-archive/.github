@@ -16,7 +16,8 @@ use. These rows hold each cache step in ci.yml to the shape that fixes it:
   fallback restored and saved back on the default branch is the growth
   #1285 and #1330 measured;
 - every restore is paired with a save of the same paths under the
-  restore's own primary key, and only the gate's three jobs hold caches;
+  restore's own primary key, and only the gate's own jobs (CACHE_JOBS)
+  hold caches;
 - in the gate's matrix (#1740), the lint and test legs each keep their
   own cargo and Go caches, keyed by leg, and the test leg alone saves
   the tool cache every leg restores;
@@ -64,8 +65,10 @@ CI = CANON / ".github" / "workflows" / "ci.yml"
 # builds nothing since #1528. A cache anywhere else is a new cache, and
 # the design conditions say no release, publish or continuous job gains
 # one. The coverage job (#2049) restores and saves the gate's tool cache
-# under the gate's key, to judge a sharded test leg's floor.
-CACHE_JOBS = {"coverage", "gate", "pgrx"}
+# under the gate's key, to judge a sharded test leg's floor. The Rust
+# mutation job (#2977) keeps the gate's tools and cargo-mutants, which is
+# compiled from source, under a name of its own.
+CACHE_JOBS = {"coverage", "gate", "pgrx", "rust-mutants"}
 # A workflow with nothing to report.
 NONE: list[str] = []
 
@@ -293,7 +296,7 @@ def test_ci_conforms() -> None:
 
 
 def test_every_job_has_its_caches() -> None:
-    """The two jobs each restore and save their tool cache."""
+    """Each job of CACHE_JOBS restores and saves its tool cache."""
     for job_id in CACHE_JOBS:
         job = workflow_yaml.jobs(parsed(real()))[job_id]
         names = job_installs.names(job)
@@ -325,8 +328,8 @@ def test_a_save_conditioned_on_something_else() -> None:
     assert_named(text, "saves a cache without the default-branch condition")
 
 
-def test_a_save_in_a_fourth_job() -> None:
-    """A save step added to the plan job is a cache outside the three."""
+def test_a_save_in_another_job() -> None:
+    """A save step added to the plan job is a cache outside CACHE_JOBS."""
     # The plan job's last step ends where the gate job's header begins:
     # the save goes in as the plan job's final step, after whatever
     # its run block holds.
@@ -343,7 +346,7 @@ def test_a_save_in_a_fourth_job() -> None:
     assert_named(
         plant(gate, save + gate),
         "plan: 'Save the plan cache (default branch only)' is a cache outside"
-        " ['coverage', 'gate', 'pgrx']",
+        " ['coverage', 'gate', 'pgrx', 'rust-mutants']",
     )
 
 

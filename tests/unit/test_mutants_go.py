@@ -330,7 +330,7 @@ class Planted:
         self.report("a", ("KILLED", 4, "arithmetic"), ("KILLED", 8, "conditional"))
         self.report("b", ("KILLED", 4, "arithmetic"))
 
-    def run_leg(self) -> Ran:
+    def run_leg(self, *argv: str) -> Ran:
         """Run the leg in the planted tree, in this process.
 
         Returns:
@@ -341,7 +341,7 @@ class Planted:
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.chdir(self.tree)
         self.capfd.readouterr()
-        status = launcher.ended(lambda: mutants_go.main([]))
+        status = launcher.ended(lambda: mutants_go.main([*argv]))
         out, err = self.capfd.readouterr()
         return Ran(status, out, err)
 
@@ -1138,7 +1138,7 @@ def test_the_leg_reads_the_tree_it_is_handed_from_anywhere(planted: Planted) -> 
         planted.monkeypatch.setenv(name, value)
     planted.monkeypatch.chdir(planted.tmp)
     planted.capfd.readouterr()
-    assert mutants_go.run(planted.root, (1, 1)) == 0
+    assert mutants_go.run(planted.root, (1, 1), gating=False) == 0
     out, err = planted.capfd.readouterr()
     assert (out, err) == (measuring() + summary_line((3, 3, 0, 0, 0, 0)), "")
     go = f"{planted.goroot}/bin/go"
@@ -1359,19 +1359,149 @@ def test_help_names_the_command_and_what_it_does(
         mutants_go.main(["--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt mutants-go [-h]",
-        "",
-        "Run this shard's Go mutants",
-    ]
+    assert out == (
+        "usage: belt mutants-go [-h] {gate} ...\n\n"
+        "Run this shard's Go mutants\n\n"
+        "positional arguments:\n"
+        "  {gate}\n"
+        "    gate      judge the files the change touches\n\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    )
 
 
 def test_an_argument_is_a_usage_error(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The leg takes none: the words it is given, not the process's."""
+    """Not the leg's one mode: the words it is given, not the process's."""
     monkeypatch.setattr("sys.argv", ["belt"])
     with pytest.raises(SystemExit) as ended:
         mutants_go.main(["go"])
     assert ended.value.code == support.USAGE
-    assert "unrecognized arguments: go" in capfd.readouterr().err
+    assert "invalid choice: 'go' (choose from 'gate')" in capfd.readouterr().err
+
+
+# What a change touches, judged in the gate (#2977): the leg under its
+# gate task, on a change committed on origin/main's tip.
+GATE = "test:go-mutants"
+GATED = f"{GATE}: go"
+TAIL = "--incremental=false --output json --fail-on-gate=false"
+
+
+@pytest.fixture
+def gated(planted: Planted, as_task: Callable[[str], None]) -> Planted:
+    """Plant the adopting module as origin/main, no event named.
+
+    Package `a` holds a second file, and its tests take 200 s, which the
+    weekly run would scale to a timeout of 2001.
+
+    Returns:
+        The row's Planted.
+
+    """
+    as_task(GATE)
+    planted.monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    planted.adopt()
+    planted.write("a/more.go", B_GO.replace("package b", "package a"))
+    planted.listing.write_text(
+        f"{MODULE}/a\t{planted.root}/a\ta.go\tmore.go\n"
+        f"{MODULE}/b\t{planted.root}/b\tb.go\n"
+    )
+    planted.baseline.write_text(f"ok  \t{MODULE}/a\t200s\n")
+    planted.clean_reports()
+    planted.report("more", ("KILLED", 4, "arithmetic"))
+    planted.git("commit", "-q", "-m", "base")
+    planted.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    return planted
+
+
+def changing(gated: Planted, *files: str) -> None:
+    """Commit one change that adds a line to each file."""
+    for path in files:
+        target = gated.tree / path
+        text = target.read_text() if target.is_file() else ""
+        gated.write(path, f"{text}// touched\n")
+    gated.git("commit", "-q", "-m", "change")
+
+
+def test_the_gate_mutates_the_files_the_change_touches(gated: Planted) -> None:
+    """The one file, its package alone measured, under the fixed timeout."""
+    changing(gated, "a/a.go", "README.md")
+    got = gated.run_leg("gate")
+    assert got.returncode == 0, got.stderr
+    assert gated.calls("gomu ") == [
+        f"gomu run {gated.root}/a/a.go --workers 1 --timeout 300 {TAIL}"
+    ]
+    (measured,) = gated.calls("go test")
+    assert measured.endswith(f" {MODULE}/a")
+    first, *rest = got.stdout.splitlines()
+    assert first.startswith(f"{GATED}: judging what changed since ")
+    assert rest == [
+        f"{GATED}: measuring coverage of 1 package(s)",
+        (
+            f"{GATED}: 2 mutants, 2 killed, 0 survived, 0 not covered,"
+            " 0 not viable, 0 excluded"
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("shard", "file"), [("1/2", "a.go"), ("2/2", "more.go")])
+def test_a_gate_shard_takes_files_not_packages(
+    gated: Planted, shard: str, file: str
+) -> None:
+    """Two changed files of one package go to two runners."""
+    changing(gated, "a/a.go", "a/more.go")
+    gated.monkeypatch.setenv("MUTANTS_SHARD", shard)
+    got = gated.run_leg("gate")
+    assert got.returncode == 0, got.stderr
+    assert gated.calls("gomu ") == [
+        f"gomu run {gated.root}/a/{file} --workers 1 --timeout 300 {TAIL}"
+    ]
+
+
+def test_a_change_touching_no_go_file_mutates_nothing(gated: Planted) -> None:
+    """Green, and no package's tests are run."""
+    changing(gated, "README.md")
+    got = gated.run_leg("gate")
+    assert got.returncode == 0, got.stderr
+    assert gated.calls("go test") == []
+    assert gated.calls("gomu ") == []
+
+
+def test_a_record_in_an_untouched_file_is_not_called_stale(gated: Planted) -> None:
+    """A record is held to its site only where its file was mutated."""
+    kept = f"{ABOVE.replace(IF_LINE, '')}"
+    gated.write("b/b.go", f"{B_GO}{kept}\n")
+    gated.git("commit", "-q", "-m", "a record")
+    gated.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    changing(gated, "a/a.go")
+    got = gated.run_leg("gate")
+    assert got.returncode == 0, got.stderr
+    assert got.stdout.endswith(" 1 excluded\n")
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "why"),
+    [
+        (".gomuignore", "# touched\n", "the change touches .gomuignore"),
+        (
+            "mise.lock",
+            '[[tools."go:github.com/sivchari/gomu/cmd/gomu"]]\nversion = "1"\n',
+            "the change moves the leg's tool in mise.lock",
+        ),
+    ],
+    ids=["adoption", "tool"],
+)
+def test_a_change_to_the_leg_itself_judges_every_file(
+    gated: Planted, path: str, text: str, why: str
+) -> None:
+    """Every file of every package, under the gate's fixed timeout."""
+    gated.write(path, text)
+    gated.git("commit", "-q", "-m", "change")
+    got = gated.run_leg("gate")
+    assert got.returncode == 0, got.stderr
+    assert got.stdout.splitlines()[0] == f"{GATED}: judging every mutant: {why}"
+    assert gated.calls("gomu ") == [
+        f"gomu run {gated.root}/{file} --workers 1 --timeout 300 {TAIL}"
+        for file in ("a/a.go", "a/more.go", "b/b.go")
+    ]

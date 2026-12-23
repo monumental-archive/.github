@@ -15,8 +15,13 @@
 # scheduled check is one workflow per subject, named for what a red
 # means.
 #
-# A mutation run repeats the suite once per mutant, which is why it is a
-# cron and never the gate. The measure is no unexplained surviving
+# A mutation run repeats the suite once per mutant, which is why the
+# whole population is a cron. What a pull request touches in Rust, Go
+# and TypeScript is judged in the gate, by ci.yml's
+# `gate (<language> mutants)` jobs (#2977), under the same measure; a
+# repository's Actions variable GATE_MUTANTS, at `off`, skips those jobs
+# and never this workflow, which is what still
+# finds the survivor then. The measure is no unexplained surviving
 # mutant, never a score; adoption is each language's own config file in
 # the repository (`.cargo/mutants.toml` for Rust, a pattern-free root
 # `.gomuignore` for Go, a root `setup.cfg` `[mutmut]` for Python, a root
@@ -155,7 +160,8 @@ jobs:
 
       # The belt pins cargo-mutants `lazy`, so the bare install above —
       # and every gate and release job — skips it (measured, #1355).
-      # This job is the one place it is built: from source (no arm64 or
+      # This job and the gate's `rust-mutants` (#2977) are the two places it
+      # is built: from source (no arm64 or
       # checksummed asset upstream), from the lock, with the
       # repository's own rust pin installed above.
       - name: Install cargo-mutants, by name
@@ -260,7 +266,8 @@ jobs:
           cache: false
 
       # The belt pins gomu `lazy`, so the bare install above — and every
-      # gate and release job — skips it. This job is the one place it is
+      # gate and release job — skips it. This job and the gate's
+      # `go-mutants` (#2977) are the two places it is
       # installed: built from source by the repository's own go pin,
       # installed above, so gomu reads the export data that go writes
       # (#1356: the prebuilt v0.3.0 could not read Go 1.27's).

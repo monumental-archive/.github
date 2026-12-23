@@ -1,4 +1,4 @@
-r"""The TypeScript leg of `audit:mutants`: would the suite fail? (#1358).
+r"""The TypeScript mutation leg: would the suite fail? (#1358, #2977).
 
 StrykerJS changes the code one site at a time and runs the tests that
 reach it; a mutant the tests still pass is a SURVIVOR, and a survivor
@@ -80,6 +80,26 @@ StrykerJS's `--mutate` cannot carry (a comma, or a trailing range); and
 a list that matches no tracked file. A shard whose share is empty runs
 nothing and counts zero.
 
+TWO USES, ONE VERDICT. `audit:mutants` judges every mutant, weekly. The
+gate (`gate`, `test:typescript-mutants`, #2977) judges the lines a
+change adds or rewrites, by StrykerJS's own line ranges: the files of
+the `mutate` list the change touches are shared out, and each goes to
+`--mutate` as `file:a-b`, one range per run of lines
+(belt/mutation_diff.py's `added`). A survivor there is red whoever wrote
+the line. StrykerJS takes a mutant when the code it replaces lies wholly
+inside a range (10.2.0, `locationIncluded`), so a change of one line of
+an expression over several judges the mutants on that line, and the
+weekly run the expression's own. A change to `stryker.config.json`, or
+to a `@stryker-mutator` package in a pnpm-lock.yaml the repository
+tracks, judges every mutant.
+
+THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
+verdict does not depend on how fast the runner ran the unmutated tests:
+`--timeoutFactor 0` drops the share StrykerJS scales by a test's own
+time. It adds what it measured the runner's start-up to cost, and has no
+option that leaves that out, so a mutant can be given longer than the
+figure and never less.
+
 PROGRESS IN THE JOB LOG. StrykerJS's output, with its
 `progress-append-only` reporter, is copied to the log as it runs, so a
 shard stopped by its timeout shows how far it got; its last 40 lines
@@ -120,10 +140,12 @@ everything was judged:
 shard's own files'. Every red is a `findings.RefusedError`, raised
 together after the last check that can run (#2500, #2706); exit 1.
 
-    belt mutants-typescript          run the leg
+    belt mutants-typescript          judge every mutant of this shard
+    belt mutants-typescript gate     judge this shard of what a change adds
 """
 
 import argparse
+import functools
 import os
 import posixpath
 import re
@@ -133,15 +155,15 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, mutation_diff, tracked
 from belt import shard as shard_
+from belt.mutation_diff import TIMEOUT, label
 from belt.skipped import Skip, skipped
 
 KILLED = frozenset({"Killed", "Timeout"})
 NO_REASON = "Ignored using a comment"
 # The leg's language: the subject of its findings.
 LANGUAGE = "typescript"
-LABEL = "audit:mutants: typescript"
 # The variable the leg reads its shard from, and where it writes counts.
 SHARD = "MUTANTS_SHARD"
 SUMMARY = "MUTANTS_SUMMARY_DIR"
@@ -149,6 +171,8 @@ SUMMARY = "MUTANTS_SUMMARY_DIR"
 ADOPTION = "stryker.config.json"
 OTHER_CONFIGS = ("stryker.conf.*", "stryker.config.*", ".stryker.conf.*")
 STRYKER = "node_modules/.bin/stryker"
+# StrykerJS's packages, as the repository's own lockfile names them.
+SCOPE = "stryker-mutator"
 REPORT = "reports/mutation/mutation.json"
 # How much of StrykerJS's output a run that judged nothing shows again.
 TAIL = 40
@@ -473,11 +497,43 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
     return sorted(chosen)
 
 
-def argument(files: list[str]) -> str:
+# The lines of each file a change adds: what the gate judges of it.
+type Lines = dict[str, list[range]]
+
+
+@dataclass(frozen=True)
+class Judging:
+    """What a use of the leg judges, and StrykerJS's flags for it.
+
+    Neither is given in the weekly run: every mutant, under the tool's
+    own timeout.
+    """
+
+    # None for every mutant.
+    lines: Lines | None = None
+    limits: tuple[str, ...] = ()
+
+
+def touched() -> Judging:
+    """Find what the gate judges: the lines the change adds, or all.
+
+    Returns:
+        The lines, None where the whole population is judged; the gate's
+        timeout either way.
+
+    """
+    limits = ("--timeoutFactor", "0", "--timeoutMS", str(TIMEOUT * 1000))
+    locks = {"pnpm-lock.yaml": functools.partial(mutation_diff.pnpm_entry, SCOPE)}
+    base = mutation_diff.measured(LANGUAGE, ADOPTION, locks)
+    return Judging(None if base is None else mutation_diff.added(base), limits)
+
+
+def argument(files: list[str], lines: Lines | None = None) -> str:
     """Spell files as one `--mutate` argument, each read literally.
 
     Returns:
-        The files, escaped, joined by commas.
+        The files, escaped, joined by commas; given `lines`, each file
+        once per run of its lines, as StrykerJS spells a range.
 
     Raises:
         findings.RefusedError: a file's name cannot be carried.
@@ -490,14 +546,22 @@ def argument(files: list[str]) -> str:
                 " or a trailing range)",
                 subject=LANGUAGE,
             )
-    return ",".join(SYNTAX.sub(r"\\\g<0>", path) for path in files)
+    named = {path: SYNTAX.sub(r"\\\g<0>", path) for path in files}
+    if lines is None:
+        return ",".join(named.values())
+    return ",".join(
+        f"{name}:{run.start}-{run.stop - 1}"
+        for path, name in named.items()
+        for run in lines[path]
+    )
 
 
-def shares(path: str, shard: str) -> tuple[list[str], int]:
+def shares(path: str, shard: str, lines: Lines | None = None) -> tuple[list[str], int]:
     """Read the config and cut this shard's share of its files.
 
     Returns:
-        The shard's files and how many the whole list holds.
+        The shard's files and how many are shared out: the whole list,
+        or given `lines` the files of it they are in.
 
     Raises:
         findings.RefusedError: the list or a file cannot be shared out.
@@ -510,6 +574,8 @@ def shares(path: str, shard: str) -> tuple[list[str], int]:
     if not decoded.is_strings(mutate):
         raise findings.RefusedError(f"{path} names no `mutate` list", subject=LANGUAGE)
     every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
+    if lines is not None:
+        every = [file for file in every if file in lines]
     return every[k - 1 :: n], len(every)
 
 
@@ -521,7 +587,9 @@ def summary(summary_dir: str | None, row: str) -> None:
     Path(summary_dir, "typescript.tsv").write_text(f"{row}\n")
 
 
-def share(path: str, shard: str, summary_dir: str | None) -> str:
+def share(
+    path: str, shard: str, summary_dir: str | None, lines: Lines | None = None
+) -> str:
     """Cut this shard's share of the files to mutate.
 
     Returns:
@@ -533,11 +601,11 @@ def share(path: str, shard: str, summary_dir: str | None) -> str:
 
     """
     try:
-        mine, every = shares(path, shard)
+        mine, every = shares(path, shard, lines)
     except (OSError, findings.RefusedError) as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
-    text = argument(mine)
-    print(f"{LABEL}: shard {shard}: {len(mine)} of {every} files")
+    text = argument(mine, lines)
+    print(f"{label(LANGUAGE)}: shard {shard}: {len(mine)} of {every} files")
     if not mine:
         summary(summary_dir, f"{shard}\t0\t0\t0\t0\tshard")
     return text
@@ -740,8 +808,13 @@ def classify(report: Report | None, *, whole: bool) -> Verdict:
     return verdict
 
 
-def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> None:
+def judge(
+    path: str, summary_dir: str | None, shard: str = "1/1", *, whole: bool = True
+) -> None:
     """Read the report, print the verdict, write the counts.
+
+    `whole` is false where only a change's lines were mutated, which may
+    hold no mutant.
 
     Raises:
         findings.RefusedError: the report cannot be read.
@@ -756,13 +829,13 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> None:
         raise findings.RefusedError(
             f"no readable report at {path}: {err}", subject=LANGUAGE
         ) from err
-    verdict = classify(report, whole=shard.endswith("/1"))
+    verdict = classify(report, whole=whole and shard.endswith("/1"))
     for survivor in verdict.survived:
-        print(f"{LABEL}: survived: {survivor.where}")
+        print(f"{label(LANGUAGE)}: survived: {survivor.where}")
         for test in survivor.tests or ("none recorded",):
             print(f"    tests ran: {test}")
     for where in verdict.not_covered:
-        print(f"{LABEL}: not covered: {where}")
+        print(f"{label(LANGUAGE)}: not covered: {where}")
     refused = [
         *(
             findings.RefusedError(f"not judged: {line}", subject=LANGUAGE)
@@ -771,7 +844,7 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> None:
         *(findings.RefusedError(line, subject=LANGUAGE) for line in verdict.red),
     ]
     print(
-        f"{LABEL}: {verdict.total} mutants, {verdict.killed} killed,"
+        f"{label(LANGUAGE)}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {verdict.excluded} excluded"
     )
@@ -810,7 +883,7 @@ def changed() -> list[str]:
     ).stdout.splitlines()
 
 
-def stryker(mutate: str) -> tuple[int, list[str]]:
+def stryker(mutate: str, limits: tuple[str, ...]) -> tuple[int, list[str]]:
     """Run StrykerJS in place on the share, its output copied as it runs.
 
     Returns:
@@ -820,7 +893,7 @@ def stryker(mutate: str) -> tuple[int, list[str]]:
     tail: deque[str] = deque(maxlen=TAIL)
     command = [
         STRYKER,
-        *("run", ADOPTION, "--inPlace", "--mutate", mutate),
+        *("run", ADOPTION, "--inPlace", "--mutate", mutate, *limits),
         *("--reporters", "json,progress-append-only"),
     ]
     with subprocess.Popen(
@@ -897,7 +970,7 @@ def held() -> None:
         raise ExceptionGroup(ADOPTION, refused)
 
 
-def mutated(mutate: str, shard: str, summary_dir: str | None) -> None:
+def mutated(mutate: str, shard: str, summary_dir: str | None, judging: Judging) -> None:
     """Run StrykerJS on the share and judge its report.
 
     Raises:
@@ -908,7 +981,7 @@ def mutated(mutate: str, shard: str, summary_dir: str | None) -> None:
     """
     report = Path(REPORT)
     report.unlink(missing_ok=True)
-    status, tail = stryker(mutate)
+    status, tail = stryker(mutate, judging.limits)
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
         findings.RefusedError(
             f"left changed after the run: {item}",
@@ -936,13 +1009,13 @@ def mutated(mutate: str, shard: str, summary_dir: str | None) -> None:
         )
     else:
         try:
-            judge(REPORT, summary_dir, shard)
+            judge(REPORT, summary_dir, shard, whole=judging.lines is None)
         except* findings.RefusedError as group:
             refused.append(group)
         finally:
             report.unlink()
     if refused:
-        raise ExceptionGroup(LABEL, refused)
+        raise ExceptionGroup(label(LANGUAGE), refused)
 
 
 def strays() -> list[findings.RefusedError]:
@@ -979,12 +1052,12 @@ def adoption() -> str | Skip:
         return ADOPTION
     refused = strays()
     if refused:
-        raise ExceptionGroup(LABEL, refused)
+        raise ExceptionGroup(label(LANGUAGE), refused)
     return Skip(f"no {ADOPTION} tracked")
 
 
-def run() -> int:
-    """Run the leg on this shard.
+def run(*, gating: bool) -> int:
+    """Run the leg on this shard, whole or in the gate.
 
     Returns:
         0 when every mutant of the shard is explained or the leg skips.
@@ -999,7 +1072,7 @@ def run() -> int:
     adopted = adoption()
     if isinstance(adopted, Skip):
         summary(summary_dir, f"{shard}\tskipped")
-        return skipped(adopted.why, subject=findings.leg(LABEL))
+        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
         *strays()
     ]
@@ -1008,13 +1081,20 @@ def run() -> int:
     except* findings.RefusedError as group:
         refused.append(group)
     if refused:
-        raise ExceptionGroup(LABEL, refused)
-    mutate = share(ADOPTION, shard, summary_dir)
+        raise ExceptionGroup(label(LANGUAGE), refused)
+    judging = touched() if gating else Judging()
+    mutate = share(ADOPTION, shard, summary_dir, judging.lines)
     if not mutate:
-        print(f"{LABEL}: shard {shard}: no file to mutate, nothing run")
+        print(f"{label(LANGUAGE)}: shard {shard}: no file to mutate, nothing run")
         return 0
-    mutated(mutate, shard, summary_dir)
+    mutated(mutate, shard, summary_dir, judging)
     return 0
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    mode: str | None
 
 
 def main(argv: list[str]) -> int:
@@ -1027,5 +1107,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt mutants-typescript", description=__doc__.splitlines()[0]
     )
-    parser.parse_args(argv)
-    return run()
+    parser.add_subparsers(dest="mode").add_parser(
+        "gate", help="judge the lines the change adds"
+    )
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
+    return run(gating=args.mode == "gate")

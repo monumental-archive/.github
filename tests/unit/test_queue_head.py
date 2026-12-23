@@ -923,3 +923,228 @@ def test_help_names_the_command_and_what_it_does(
         "options:\n"
         "  -h, --help  show this help message and exit\n"
     )
+
+
+# The base of a change (#2977), per event and in a clone.
+def on_event(
+    monkeypatch: pytest.MonkeyPatch, where: Path, name: str, event: dict[str, object]
+) -> Path:
+    """Name an event as the runner does: its name, and its file.
+
+    Returns:
+        The event's file.
+
+    """
+    path = where / "event.json"
+    path.write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", name)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    return path
+
+
+def in_checkout(
+    monkeypatch: pytest.MonkeyPatch, repos: Repos, *, env: support.Env
+) -> None:
+    """Step into the checkout, git scrubbed of the caller's state."""
+    for name, value in scrubbed(env=env).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(repos.checkout)
+
+
+def pulled(repos: Repos, *, env: support.Env) -> tuple[str, str]:
+    """Check out a pull request's merge commit, made on a moved branch.
+
+    The pull request left `release` at the first commit; `release` then
+    gained one, and the merge commit GitHub makes is onto that.
+
+    Returns:
+        The commit it was merged onto, and the one it had left.
+
+    """
+    left = repos.base
+    repos.branch("feature", left)
+    repos.write("a.txt", "one\nTWO\nthree\n")
+    head = repos.commit("head")
+    repos.branch("release", left)
+    repos.write("b.txt", "beta\n")
+    onto = repos.commit("someone else's")
+    repos.clone()
+    tree = git(repos.checkout, "merge-tree", "--write-tree", onto, head, env=env)
+    merge = git(
+        repos.checkout,
+        *("commit-tree", tree, "-p", onto, "-p", head, "-m", "merge"),
+        env=env,
+    )
+    git(repos.checkout, "checkout", "-q", merge, env=env)
+    return onto, left
+
+
+def test_a_pull_requests_base_is_the_commit_it_was_merged_onto(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The branch it targets, not main, and not the event's lagging sha."""
+    repos = Repos(tmp_path, env=env)
+    onto, lagging = pulled(repos, env=env)
+    base = {"ref": "release", "sha": lagging}
+    on_event(monkeypatch, tmp_path, "pull_request", {"pull_request": {"base": base}})
+    in_checkout(monkeypatch, repos, env=env)
+    assert queue_head.base() == onto
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {},
+        {"pull_request": 7},
+        {"pull_request": {"base": 7}},
+        {"pull_request": {"base": {"ref": 7}}},
+    ],
+    ids=["absent", "no-object", "no-base", "not-a-string"],
+)
+def test_a_pull_request_with_no_base_is_refused(
+    event: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `pull_request.base.ref`: refused, by name."""
+    path = on_event(monkeypatch, tmp_path, "pull_request", event)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.base()
+    assert str(refused.value) == (
+        f"the event in {path} has no pull_request.base.ref, so the pull"
+        " request's base is unknown"
+    )
+    assert refused.value.annotate
+
+
+def test_a_pull_requests_unread_event_names_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The event file's own refusal names what was being read."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.base()
+    assert str(refused.value) == (
+        "GITHUB_EVENT_PATH must be set (without it the pull request's base is"
+        " unknown and unverified)"
+    )
+
+
+def test_a_merge_groups_base_is_its_base_sha(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The entry ahead of it, never where the group left origin/main."""
+    repos = Repos(tmp_path, env=env)
+    repos.branch("ahead", repos.base)
+    repos.write("b.txt", "beta\n")
+    ahead = repos.commit("the entry ahead")
+    repos.write("a.txt", "one\nTWO\nthree\n")
+    group = repos.commit("this entry")
+    repos.clone()
+    git(repos.checkout, "checkout", "-q", group, env=env)
+    event_file(tmp_path, queue_ref(NUMBER, ahead), ahead, group)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
+    in_checkout(monkeypatch, repos, env=env)
+    assert queue_head.base() == ahead
+
+
+def test_a_pushs_base_is_its_before(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit the branch was at, where HEAD has not left origin/main."""
+    repos = Repos(tmp_path, env=env)
+    repos.write("b.txt", "beta\n")
+    after = repos.commit("pushed")
+    repos.clone()
+    event: dict[str, object] = {"before": repos.base, "after": after}
+    on_event(monkeypatch, tmp_path, "push", event)
+    in_checkout(monkeypatch, repos, env=env)
+    assert queue_head.base() == repos.base
+
+
+@pytest.mark.parametrize(
+    "event",
+    [{"after": "b" * 40}, {"before": 7}],
+    ids=["absent", "not-a-string"],
+)
+def test_a_push_with_no_before_is_refused(
+    event: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `before`, or one that is not a commit's name: refused, by name."""
+    path = on_event(monkeypatch, tmp_path, "push", event)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.before()
+    assert str(refused.value) == (
+        f"the event in {path} has no before, so the push's base is unknown"
+    )
+    assert refused.value.annotate
+
+
+def test_a_pushs_unread_event_names_the_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The event file's own refusals name what was being read: the push's base."""
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.before()
+    assert str(refused.value) == (
+        "GITHUB_EVENT_PATH must be set (without it the push's base is unknown"
+        " and unverified)"
+    )
+
+
+def test_a_base_not_in_the_checkout_is_refused(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event naming a commit this history lacks: refused, never guessed."""
+    repos = Repos(tmp_path, env=env)
+    repos.clone()
+    on_event(monkeypatch, tmp_path, "push", {"before": "a" * 40})
+    in_checkout(monkeypatch, repos, env=env)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.base()
+    assert str(refused.value) == (
+        f"the change's base {'a' * 40} is not in the checkout, so what it"
+        " changed is unknown"
+    )
+
+
+@pytest.mark.parametrize("name", [None, "workflow_dispatch"])
+def test_a_clones_base_is_where_it_left_main(
+    name: str | None,
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No event, or one that names no base: the merge base with origin/main."""
+    repos = Repos(tmp_path, env=env)
+    repos.branch("feature", repos.base)
+    repos.write("a.txt", "one\nTWO\nthree\n")
+    head = repos.commit("mine")
+    git(repos.origin, "checkout", "-q", "main", env=env)
+    repos.write("b.txt", "beta\n")
+    repos.commit("main moved")
+    repos.clone()
+    git(repos.checkout, "checkout", "-q", head, env=env)
+    if name is None:
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_EVENT_NAME", name)
+    in_checkout(monkeypatch, repos, env=env)
+    assert queue_head.base() == repos.base
+
+
+def test_a_clone_with_no_main_is_refused(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No origin/main: refused in git's own words."""
+    repos = Repos(tmp_path, env=env)
+    repos.clone()
+    git(repos.checkout, "update-ref", "-d", "refs/remotes/origin/main", env=env)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    in_checkout(monkeypatch, repos, env=env)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.base()
+    assert str(refused.value) == (
+        "HEAD has no merge base with origin/main, so the change has no base to"
+        " be measured from"
+    )
+    assert refused.value.detail == ("fatal: Not a valid object name origin/main",)

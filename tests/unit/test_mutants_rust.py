@@ -79,11 +79,18 @@ for name in open(sys.argv[1]):
     if not any(p.search(name.rstrip("\\n")) for p in patterns):
         sys.stdout.write(name)' "${file}" ${patterns[@]+"${patterns[@]}"}
 }
+# The diff a call is handed, kept: the leg removes its scratch directory.
+prev=""
+for word in "$@"; do
+  [[ ${prev} != --in-diff ]] || cp "${word}" "${PLANT_DIFF}"
+  prev="${word}"
+done
 case "$*" in
   "metadata --no-deps --format-version 1 --locked")
     cat "${PLANT_METADATA}"
     exit "${PLANT_METADATA_STATUS:-0}"
     ;;
+  "mutants --list --no-config --in-diff "*) cat "${PLANT_TOUCHED}" ;;
   "mutants --list --no-config "*)
     cat "${PLANT_ALL}"
     exit "${PLANT_LIST_STATUS:-0}"
@@ -238,6 +245,8 @@ class Planted:
                 "outcomes.json",
                 "missed",
                 "shard",
+                "touched",
+                "diff",
             )
         }
         # What the row's environment adds to the suite's.
@@ -250,6 +259,8 @@ class Planted:
             "PLANT_OUTCOMES": str(self.files["outcomes.json"]),
             "PLANT_MISSED": str(self.files["missed"]),
             "PLANT_SHARD": str(self.files["shard"]),
+            "PLANT_TOUCHED": str(self.files["touched"]),
+            "PLANT_DIFF": str(self.files["diff"]),
         }
         # What the stand-ins answer: the default major `provision` names,
         # whether it provisions, and the majors with no ICU headers.
@@ -352,7 +363,7 @@ class Planted:
         self.files["missed"].write_text("".join(f"{m}\n" for m in missed or []))
         self.files["shard"].write_text("".join(f"{m}\n" for m in shard or []))
 
-    def run_leg(self, **env: str) -> Ran:
+    def run_leg(self, *argv: str, **env: str) -> Ran:
         """Run the leg in the planted tree, in this process.
 
         Returns:
@@ -366,7 +377,7 @@ class Planted:
         self.monkeypatch.setattr(pgrx_env, "check", self.check)
         self.monkeypatch.setattr(pgrx_env, "compile_env", self.compile_env)
         self.capfd.readouterr()
-        status = launcher.ended(lambda: helper.main([]))
+        status = launcher.ended(lambda: helper.main([*argv]))
         out, err = self.capfd.readouterr()
         return Ran(status, out, err, self.log.read_text().splitlines())
 
@@ -388,10 +399,11 @@ def planted(
 
 
 def calls(log: list[str]) -> list[str]:
-    """Spell each logged call with the scratch output directory blanked.
+    """Spell each logged call with the leg's scratch paths blanked.
 
     Returns:
-        The log, `--output <dir>` written as `--output OUT`.
+        The log, `--output <dir>` written as `--output OUT` and
+        `--in-diff <file>` as `--in-diff DIFF`.
 
     """
     spelled = []
@@ -399,6 +411,8 @@ def calls(log: list[str]) -> list[str]:
         words = line.split(" ")
         if words[1:3] == ["mutants", "--output"]:
             words[3] = "OUT"
+        if "--in-diff" in words:
+            words[words.index("--in-diff") + 1] = "DIFF"
         spelled.append(" ".join(words))
     return spelled
 
@@ -1199,6 +1213,193 @@ def test_malformed_shard_is_red(shards: Shards, bad: str) -> None:
     assert ran.log == []
 
 
+# What a change touches, judged in the gate (#2977): the leg under its
+# gate task, on a change committed to a clone, the diff git's own.
+GATE = "test:rust-mutants"
+GATED = f"{GATE}: rust"
+SOURCE = "pub fn answer() -> u32 {\n    42\n}\n"
+CHANGED = "pub fn answer() -> u32 {\n    43\n}\n"
+
+
+class Gated(Shards):
+    """A clone whose branch holds one change to an adopting repository."""
+
+    def commit(self) -> str:
+        """Commit everything planted.
+
+        Returns:
+            The commit.
+
+        """
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-gpg-sign", "-m", "planted")
+        done = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.tree,
+            env=self.make_env(),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    def change(self, path: str, text: str) -> str:
+        """Commit the base, origin/main's tip, then a change of one file.
+
+        The planted tool names the survivor's mutant in the change, and
+        misses it.
+
+        Returns:
+            The base.
+
+        """
+        self.plant(
+            package("alpha", str(self.tree)),
+            listed=[SURVIVOR],
+            shard=[SURVIVOR],
+            result=outcomes(1, 0, 1),
+            missed=[SURVIVOR],
+        )
+        self.track("src/lib.rs", SOURCE)
+        self.files["touched"].write_text(f"{SURVIVOR}\n{NAMES[2]}\n")
+        base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.track(path, text)
+        self.commit()
+        return base
+
+
+@pytest.fixture
+def gated(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> Gated:
+    """Give each row its own Gated, under the gate's task and no event.
+
+    Returns:
+        The row's Gated.
+
+    """
+    as_task(GATE)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    return Gated(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+
+
+def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
+    """The run, and every listing it counts by, take the real git diff.
+
+    The listing the records are held to is the whole population's, and
+    the excluded count is of what the change touches. The run's timeout
+    is the leg's own, never one scaled to the runner.
+    """
+    base = gated.change("src/lib.rs", CHANGED)
+    ran = gated.run_leg("gate", PLANT_STATUS="2")
+    assert ran.returncode == 1
+    assert ran.stdout.splitlines() == [
+        f"{GATED}: judging what changed since {base}",
+        f"{GATED}: mutating workspace (1 mutants, 1 excluded)",
+        f"{GATED}: survived: {SURVIVOR}",
+        f"{GATED}: 1 mutants, 0 killed, 1 survived, 1 excluded",
+    ]
+    assert ran.stderr.splitlines()[0] == RED[0].replace(LABEL, GATED)
+    assert calls(ran.log) == [
+        METADATA,
+        "cargo mutants --list --no-config --package alpha",
+        "cargo mutants --list --no-config --in-diff DIFF --package alpha",
+        "cargo mutants --list --in-diff DIFF --package alpha",
+        "cargo mutants --output OUT --timeout 300 --in-diff DIFF --package alpha",
+    ]
+    diff = gated.files["diff"].read_text().splitlines()
+    assert diff[2:] == [
+        "--- a/src/lib.rs",
+        "+++ b/src/lib.rs",
+        "@@ -1,3 +1,3 @@",
+        " pub fn answer() -> u32 {",
+        "-    42",
+        "+    43",
+        " }",
+    ]
+
+
+def test_a_gate_shard_takes_its_share_of_the_change(gated: Gated) -> None:
+    """The matrix's shard cuts the listing and the run of the change alike."""
+    gated.change("src/lib.rs", CHANGED)
+    ran = gated.run_leg("gate", PLANT_STATUS="2", MUTANTS_SHARD="2/4")
+    share = "--shard 1/4 --sharding round-robin --in-diff DIFF --package alpha"
+    assert calls(ran.log)[-2:] == [
+        f"cargo mutants --list {share}",
+        f"cargo mutants --output OUT --timeout 300 {share}",
+    ]
+
+
+def test_a_change_touching_no_mutant_runs_nothing(gated: Gated) -> None:
+    """The tool lists nothing in the diff: green, and nothing is built."""
+    gated.change("README.md", "words\n")
+    gated.files["listed"].write_text("")
+    gated.files["touched"].write_text("")
+    ran = gated.run_leg("gate")
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.splitlines()[1:] == [
+        f"{GATED}: mutating workspace (0 mutants, 0 excluded)",
+        f"{GATED}: workspace: no mutants in this shard, nothing to run",
+        f"{GATED}: 0 mutants, 0 killed, 0 survived, 0 excluded",
+    ]
+    assert not [c for c in ran.log if c.startswith("cargo mutants --output")]
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "why"),
+    [
+        (CONFIG, "# touched\n", f"the change touches {CONFIG}"),
+        (
+            "mise.lock",
+            '[[tools."cargo:cargo-mutants"]]\nversion = "27.2.0"\n',
+            "the change moves the leg's tool in mise.lock",
+        ),
+    ],
+    ids=["adoption", "tool"],
+)
+def test_a_change_to_the_leg_itself_judges_every_mutant(
+    gated: Gated, path: str, text: str, why: str
+) -> None:
+    """No diff is handed on; the gate's fixed timeout still is."""
+    gated.change(path, text)
+    ran = gated.run_leg("gate", PLANT_STATUS="2")
+    assert ran.returncode == 1
+    assert ran.stdout.splitlines()[0] == f"{GATED}: judging every mutant: {why}"
+    assert calls(ran.log) == [
+        METADATA,
+        "cargo mutants --list --no-config --package alpha",
+        "cargo mutants --list --package alpha",
+        "cargo mutants --output OUT --timeout 300 --package alpha",
+    ]
+
+
+def test_a_gate_with_no_base_judges_nothing(gated: Gated) -> None:
+    """No origin/main to measure from: refused before anything is listed."""
+    gated.change("src/lib.rs", CHANGED)
+    gated.git("update-ref", "-d", "refs/remotes/origin/main")
+    ran = gated.run_leg("gate")
+    assert ran.returncode == 1
+    assert ran.stderr.splitlines()[0] == (
+        f"{GATE}: HEAD has no merge base with origin/main, so the change has no"
+        " base to be measured from"
+    )
+    assert calls(ran.log) == [METADATA]
+
+
+def test_the_gate_skips_clean_where_rust_is_not_adopted(gated: Gated) -> None:
+    """No .cargo/mutants.toml: the task's own skip, nothing called."""
+    gated.track("Cargo.toml", "[workspace]\n")
+    ran = gated.run_leg("gate")
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout == f"{GATED}: no {CONFIG} tracked, skipped\n"
+    assert ran.log == []
+
+
 # Each record, and the verdict over runs, through mutants_rust.py's own
 # functions.
 def at_line(path: str, number: int, content: str) -> list[helper.Record]:
@@ -1608,15 +1809,18 @@ def test_a_config_that_is_not_utf8_is_still_judged(planted: Planted) -> None:
 def test_the_help_is_argparses(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`--help` names the command and what it does; it takes no argument."""
+    """`--help` names the command, what it does and its one mode."""
     monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit) as ended:
         helper.main(["--help"])
     assert ended.value.code == 0
     assert capfd.readouterr() == (
         (
-            "usage: belt mutants-rust [-h]\n\n"
+            "usage: belt mutants-rust [-h] {gate} ...\n\n"
             "Run this shard's Rust mutants\n\n"
+            "positional arguments:\n"
+            "  {gate}\n"
+            "    gate      judge the lines the change touches\n\n"
             "options:\n"
             "  -h, --help  show this help message and exit\n"
         ),
@@ -1625,13 +1829,14 @@ def test_the_help_is_argparses(
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """The leg's argv is read, and it takes none: argparse's exit 2."""
+    """An argument that is not the leg's one mode: argparse's exit 2."""
     with pytest.raises(SystemExit) as ended:
         helper.main(["extra"])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
     assert err.splitlines()[-1] == (
-        "belt mutants-rust: error: unrecognized arguments: extra"
+        "belt mutants-rust: error: argument mode: invalid choice: 'extra'"
+        " (choose from 'gate')"
     )
 
 

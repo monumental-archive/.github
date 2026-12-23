@@ -41,7 +41,8 @@ at its root, `shards.toml` (FILE):
     [properties]
     "test:python-properties" = 2      a properties task's shards
     [mutants]
-    python = 48                       repo-mutants.yml, per language
+    python = 48                       its mutation, per language: weekly, and in
+                                      the gate too but for Python (#2977)
     [deep-tests]
     python = 8                        repo-deep-tests.yml's properties
 

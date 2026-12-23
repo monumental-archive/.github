@@ -13,8 +13,9 @@
 # `platforms` are the test leg's (#2932), the whole leg on each; the lint
 # and properties legs run on the first, whatever a repository names. The
 # lint leg's shards; one shard per test or properties task, so no test
-# count lives here; and one count per language for repo-mutants.yml and
-# repo-deep-tests.yml's properties. `ceiling` is the most any count may
+# count lives here; and one count per language for its mutation, weekly
+# (repo-mutants.yml) and in the gate (ci.yml's mutation jobs, #2977),
+# and for repo-deep-tests.yml's properties. `ceiling` is the most any count may
 # be, here or in a repository's file, so every matrix stays under
 # GitHub's 256 jobs.
 [shards]
