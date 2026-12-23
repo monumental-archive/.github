@@ -77,7 +77,7 @@ from belt import (
     pgrx_env,
     selections,
 )
-from belt.rust_task import NO_CARGO, has, installed_components, register
+from belt.rust_task import NO_CARGO, PIN, has, installed_components, register
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -86,8 +86,8 @@ if TYPE_CHECKING:
 LABEL = "test:pgrx"
 FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
-    "the extension is measured here and llvm-tools is missing — declare it with the",
-    'rust pin in mise.toml: rust = { version = "1.xx.x", components = "llvm-tools" }',
+    "the extension is measured here and llvm-tools is missing — declare it with the"
+    " rust pin in mise.toml:"
 )
 PLAN_DETAIL = (
     "the legs are planned before the toolchain exists and checked here, where it",
@@ -224,7 +224,7 @@ def ready_to_measure(env: Mapping[str, str]) -> str:
 
     """
     if not has(installed_components(), "llvm-tools"):
-        raise findings.RefusedError(LLVM_TOOLS[0], [LLVM_TOOLS[1]])
+        raise findings.RefusedError(LLVM_TOOLS, [PIN])
     # The run each major's build directory is claimed for (#2062). The
     # belt's `[env]` always names it, so empty means outside the belt.
     return inputs.required(

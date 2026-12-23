@@ -1294,7 +1294,8 @@ def test_the_remedy_names_both_files(pinned: list[str], have: str) -> None:
     assert msrv_plan.remedy((1, 82, 0), ["a@1", "b@2"], pinned) == [
         "Cargo.toml promises rust-version 1.82.0: a@1, b@2",
         f"mise.toml pins rust: {have}",
-        '  add the MSRV toolchain beside the stable pin: { version = "1.82.0" }',
+        "  add the MSRV toolchain beside the stable pin:",
+        '    { version = "1.82.0", profile = "minimal" }',
         "  or change Cargo.toml's rust-version to the version this repo pins —",
         "  whichever is edited, the two must name the same toolchain",
     ]

@@ -1695,7 +1695,12 @@ def test_an_undeclared_nightly_is_red_with_its_remedy(search_case: SearchCase) -
         "  declare BOTH toolchains in this repo's mise.toml (mise holds and locks"
         " both):\n"
         "    [tools]\n"
-        '    rust = ["1.xx.x", "nightly-YYYY-MM-DD"]\n'
+        "    rust = [\n"
+        '      { version = "1.xx.x", profile = "minimal",'
+        ' components = "clippy,rustfmt,llvm-tools" },\n'
+        '      { version = "nightly-YYYY-MM-DD", profile = "minimal",'
+        ' components = "rust-src,llvm-tools" },\n'
+        "    ]\n"
         "    [env]\n"
         '    FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"\n'
         "  a dated nightly, never bare 'nightly' — a moving channel is not a"
@@ -1728,7 +1733,12 @@ def test_a_nightly_without_rust_src_is_red(search_case: SearchCase) -> None:
         " implies -Zbuild-std)\n"
         "  components ride the pin, so declare them there rather than adding"
         " them by hand:\n"
-        f'    rust = ["1.xx.x", {{ version = "{NIGHTLY}", components = "rust-src" }}]\n'
+        "    rust = [\n"
+        '      { version = "1.xx.x", profile = "minimal",'
+        ' components = "clippy,rustfmt,llvm-tools" },\n'
+        f'      {{ version = "{NIGHTLY}", profile = "minimal",'
+        ' components = "rust-src,llvm-tools" },\n'
+        "    ]\n"
     )
 
 

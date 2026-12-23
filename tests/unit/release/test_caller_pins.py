@@ -627,6 +627,20 @@ def test_a_key_names_its_tool(key: str, tool: str) -> None:
     assert caller_pins.tool_name(key) == tool
 
 
+def test_a_tools_entries_are_read_under_any_key(tmp_path: Path) -> None:
+    """Every entry of every key naming the tool, each with its profile."""
+    config = tmp_path / "mise.toml"
+    config.write_text(
+        '[tools]\nrust = [{ version = "1.99.1", profile = "minimal" }, "1.85.0"]\n'
+        'node = "26.13.0"\n"core:rust" = { version = "1.98.0", profile = 1 }\n'
+    )
+    assert caller_pins.entries_of(config, "rust") == [
+        caller_pins.Entry(version="1.99.1", profile="minimal"),
+        caller_pins.Entry(version="1.85.0", profile=""),
+        caller_pins.Entry(version="1.98.0", profile=""),
+    ]
+
+
 @pytest.mark.parametrize("value", ["1", "{ version = 1 }", "[1]"])
 def test_a_version_that_is_not_a_string_is_missing(
     value: str, capfd: pytest.CaptureFixture[str], repo: Repo

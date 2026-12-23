@@ -39,6 +39,7 @@ from belt import (
     fuzz_corpus,
     fuzz_measure,
     fuzz_search,
+    rust_task,
     tracked,
 )
 from belt.skipped import skipped
@@ -54,7 +55,7 @@ UNDECLARED = (
     ),
     "declare BOTH toolchains in this repo's mise.toml (mise holds and locks both):",
     "  [tools]",
-    '  rust = ["1.xx.x", "nightly-YYYY-MM-DD"]',
+    *(f"  {line}" for line in rust_task.both_pins("nightly-YYYY-MM-DD")),
     "  [env]",
     '  FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
     "a dated nightly, never bare 'nightly' — a moving channel is not a pinned input",
@@ -121,10 +122,7 @@ def toolchain() -> str:
                     "components ride the pin, so declare them there rather than"
                     " adding them by hand:"
                 ),
-                (
-                    f'  rust = ["1.xx.x", {{ version = "{nightly}",'
-                    ' components = "rust-src" }]'
-                ),
+                *(f"  {line}" for line in rust_task.both_pins(nightly)),
             ],
         )
     return nightly

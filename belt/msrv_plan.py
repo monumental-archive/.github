@@ -110,7 +110,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_surface, rust_api
+from belt import findings, gate_surface, rust_api, rust_task
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -633,7 +633,8 @@ def remedy(
     return [
         f"Cargo.toml promises rust-version {want}: {', '.join(specs)}",
         f"mise.toml pins rust: {have}",
-        f'  add the MSRV toolchain beside the stable pin: {{ version = "{want}" }}',
+        "  add the MSRV toolchain beside the stable pin:",
+        f"    {rust_task.toolchain_pin(want)}",
         "  or change Cargo.toml's rust-version to the version this repo pins —",
         "  whichever is edited, the two must name the same toolchain",
     ]

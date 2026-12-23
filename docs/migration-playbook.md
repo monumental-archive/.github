@@ -150,8 +150,8 @@ a fresh session **started in the target repo's checkout**.
       documented exception, not a preference.
 
 - [ ] **If the repo fuzzes** (a tracked `fuzz/`, as edtf and iiif-server
-      already have), declare the dated nightly beside the stable pin and
-      name it — `rust = ["1.xx.x", "nightly-YYYY-MM-DD"]` plus
+      already have), declare the dated nightly beside the stable pin, in
+      the two-entry form `scaffold/mise.toml` shows, and name it in
       `FUZZ_TOOLCHAIN` in `[env]` (#445). AddressSanitizer is
       cargo-fuzz's default and needs `-Zsanitizer`, so `audit:fuzz`
       refuses to run without it rather than quietly fuzzing unsanitized.
