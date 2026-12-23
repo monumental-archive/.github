@@ -22,9 +22,9 @@ bytes no longer read it; a member with `publish = false` (`"publish":
 WHAT RUNS. belt/release/publish_crates.py, the step's body since #1383,
 in-process through its `run`, with a stub `cargo` first on PATH and the
 helper's one HTTP function replaced by a stub that answers the index
-from a directory laid out like the index host. `jq` and `sha256sum` are
-the real ones, and so is belt/release/crates_io_members.py, the member
-set the publisher shares with the build (#1310). The index path is the
+from a directory laid out like the index host. `jq` is the real one, and
+so is belt/release/crates_io_members.py, the member set the publisher
+shares with the build (#1310). The index path is the
 belt's one rule (belt/crates_index.py), so a wrong layout reads as 404
 and fails the "some published" row rather than passing quietly. Until
 #1383 these rows cut the step's `run:` block out of the workflow; they
@@ -417,6 +417,28 @@ def test_a_checksum_mismatch_fails_naming_both(
     assert run.publishes() == []
 
 
+def test_each_crate_that_differs_is_refused(publish: Publish) -> None:
+    """Two crates with other bytes are two refusals, in one group."""
+    planted = b"not the bytes v1.3.3 uploaded\n"
+    publishing = publish(CORE, crate=planted)
+    (publishing.fetch.served / "ed/tf/edtf-wasm").write_text(
+        '{"vers": "1.3.3", "cksum": "ab"}\n'
+    )
+    (Path(os.environ["STUB_CRATES"]) / "edtf-wasm-1.3.3.crate").write_bytes(planted)
+    with pytest.RaisesGroup(
+        findings.RefusedError,
+        findings.RefusedError,
+        match=r"^the crates already published differ$",
+    ) as refused:
+        publish_crates.run(publishing.fetch)
+    local = hashlib.sha256(planted).hexdigest()
+    assert [str(each) for each in refused.value.exceptions] == [
+        f"{name} 1.3.3 is on crates.io with checksum {cksum}, but this tree"
+        f" packages {local}"
+        for name, cksum in (("edtf-core", CORE_CKSUM), ("edtf-wasm", "ab"))
+    ]
+
+
 def test_an_index_503_fails_naming_the_status(
     capfd: pytest.CaptureFixture[str], publish: Publish
 ) -> None:
@@ -634,34 +656,6 @@ def test_an_input_not_set_is_refused(
     assert all(url.startswith("https://index.") for url, _ in run.curl)
 
 
-def test_an_oidc_answer_with_no_token_is_refused() -> None:
-    """An OIDC answer that is not an object holding a string value (#1682)."""
-    rows = [
-        (b"not json", "the runner's OIDC token answer is not JSON: "),
-        (b"[]", "the runner's OIDC token answer is not an object"),
-        (b"{}", "the runner's OIDC token answer's value is not a string"),
-        (b'{"value": 1}', "the runner's OIDC token answer's value is not a string"),
-    ]
-    for body, said in rows:
-
-        def fetch(
-            url: str,
-            headers: Mapping[str, str],
-            data: bytes | None = None,
-            body: bytes = body,
-        ) -> publish_crates.Response:
-            del url, headers, data
-            return publish_crates.Response(200, body)
-
-        env = {
-            "ACTIONS_ID_TOKEN_REQUEST_URL": OIDC_URL,
-            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t",
-        }
-        with pytest.raises(findings.RefusedError) as refused:
-            publish_crates.exchange_token(env, USER_AGENT, fetch)
-        assert str(refused.value).startswith(said), refused.value
-
-
 EXCHANGE_ENV = {
     "ACTIONS_ID_TOKEN_REQUEST_URL": OIDC_URL,
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t",
@@ -685,6 +679,31 @@ def answering(
         return exchanged if url == publish_crates.EXCHANGE else oidc
 
     return fetch
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        (b"not json", " is not JSON: Expecting value: line 1 column 1 (char 0)"),
+        (b"[]", " is not an object"),
+        (b"{}", "'s value is not a string"),
+        (b'{"value": 1}', "'s value is not a string"),
+    ],
+)
+def test_an_oidc_answer_with_no_token_is_refused(body: bytes, said: str) -> None:
+    """An OIDC answer that is not an object holding a string value (#1682)."""
+    fetch = answering(
+        publish_crates.Response(200, body),
+        publish_crates.Response(200, b'{"token": "t"}'),
+    )
+    with pytest.raises(findings.RefusedError) as refused:
+        publish_crates.exchange_token(EXCHANGE_ENV, USER_AGENT, fetch)
+    assert str(refused.value) == f"the runner's OIDC token answer{said}"
+    assert (refused.value.subject, refused.value.status, refused.value.annotate) == (
+        "",
+        1,
+        True,
+    )
 
 
 def test_an_exchange_answer_with_no_token_is_refused() -> None:
@@ -749,6 +768,11 @@ def test_an_answer_that_is_not_a_response_is_refused(
     with pytest.raises(findings.RefusedError) as caught:
         publish_crates.http(url, {})
     assert f"{url} answered NoneType, not an HTTP response" == str(caught.value)
+    assert (caught.value.subject, caught.value.status, caught.value.annotate) == (
+        "",
+        1,
+        True,
+    )
 
 
 def test_an_index_that_never_answered_is_named(
@@ -837,13 +861,17 @@ def test_help_names_the_command_and_what_it_does(
 class Echo(http.server.BaseHTTPRequestHandler):
     """Answer with the request: its method, its headers and its body.
 
-    `/missing` answers 404 with a body; `/stall` never answers.
+    `/missing` answers 404 with a body; `/stall` never answers; `/hangup`
+    closes the connection unanswered; `/cut` and `/missing/cut` close it
+    one byte short of the body they announced.
     """
 
     def answer(self) -> None:
         """Write the request back as JSON, or the path's own answer."""
         if self.path == "/stall":
             time.sleep(2)
+            return
+        if self.path == "/hangup":
             return
         sent = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         echoed: dict[str, str | None] = {
@@ -853,8 +881,9 @@ class Echo(http.server.BaseHTTPRequestHandler):
             "body": sent.decode(),
         }
         said = json.dumps(echoed).encode()
-        self.send_response(404 if self.path == "/missing" else 200)
-        self.send_header("Content-Length", str(len(said)))
+        self.send_response(404 if self.path.startswith("/missing") else 200)
+        cut = self.path.endswith("/cut")
+        self.send_header("Content-Length", str(len(said) + cut))
         self.end_headers()
         self.wfile.write(said)
 
@@ -932,6 +961,14 @@ def test_a_host_that_refuses_the_connection_answered_nothing() -> None:
         port = closed.server_address[1]
     answer = publish_crates.http(f"http://127.0.0.1:{port}/", {})
     assert answer == publish_crates.Response(None, b"")
+
+
+@pytest.mark.parametrize("path", ["hangup", "cut", "missing/cut"])
+def test_a_connection_that_drops_answered_nothing(host: str, path: str) -> None:
+    """Closed unanswered, or partway through the body: a None status."""
+    assert publish_crates.http(f"{host}/{path}", {}) == publish_crates.Response(
+        None, b""
+    )
 
 
 def test_a_host_that_stalls_answered_nothing(
