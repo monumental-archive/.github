@@ -106,7 +106,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Prove nothing ships unattested
@@ -145,7 +145,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Reconcile the declared surface with the signer and its callers
@@ -204,7 +204,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Check every consumer grant against canon HEAD's requirements
@@ -243,7 +243,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Compare the live SLSA source matrix with the pinned snapshot
@@ -305,7 +305,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Check every draft release for its record
@@ -359,7 +359,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Walk every founded chain and verify each link
@@ -418,7 +418,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Check every org release tag against the signing epoch
@@ -485,7 +485,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.9
+          version: 2026.12.10
           cache: false
 
       - name: Walk every published SBOM and report the blast radius
