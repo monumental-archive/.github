@@ -10,12 +10,12 @@ are read.
   word) of a list or tuple, wherever it stands: an argv, the one way a
   helper starts a tool; a module constant splatted later
   (`[*SHFMT, "-"]`); a list a wrapper runs (`rust_task.run([cargo,
-  ...])`). It is also called when its command is a literal tool lookup
-  (`shutil.which("x")`, `support.tool("x")`). A module name bound to a
-  string constant reads as that string. A list headed `cargo` whose
-  second element is a literal word also calls
+  ...])`). It is also called when it is looked up (`shutil.which("x")`),
+  and when it is the first word of a string a subprocess call runs. A
+  list headed `cargo` whose second element is a literal word also calls
   `cargo-<word>`: `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov
-  plugin.
+  plugin. In each, a module name bound to a string constant reads as
+  that string.
 - A TASK or a SCRIPT runs when a string inside a subprocess call's
   arguments names it (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
@@ -39,12 +39,8 @@ SUBPROCESS = frozenset(
     f"subprocess.{name}" for name in ("run", "check_output", "check_call", "Popen")
 )
 
-# The calls that find a tool by its command name.
-LOOKUPS = frozenset({
-    "shutil.which",
-    "tests.support.tool",
-    "tests.support.optional_tool",
-})
+# The call that finds a tool by its command name.
+LOOKUP = "shutil.which"
 
 # The command whose literal second word names a plugin it runs, and
 # the shape of that word.
@@ -56,7 +52,6 @@ class Runs(NamedTuple):
     """What a helper runs: commands (tools and imports) and tasks."""
 
     commands: set[str]
-    imports: set[str]
     tasks: list[str]
 
 
@@ -98,7 +93,7 @@ def constants(tree: ast.Module) -> dict[str, str]:
     return out
 
 
-def literal(node: ast.expr | None, names: dict[str, str]) -> str | None:
+def literal(node: ast.expr, names: dict[str, str]) -> str | None:
     """Read a string literal, or a module name bound to one.
 
     Returns:
@@ -110,6 +105,17 @@ def literal(node: ast.expr | None, names: dict[str, str]) -> str | None:
     if isinstance(node, ast.Name):
         return names.get(node.id)
     return None
+
+
+def command(node: ast.expr, names: dict[str, str]) -> set[str]:
+    """Read a command, which is one word: a sentence is prose.
+
+    Returns:
+        The word alone, or nothing for anything else.
+
+    """
+    text = literal(node, names)
+    return {text} if text is not None and text.split() == [text] else set()
 
 
 def calls(tree: ast.Module) -> set[str]:
@@ -124,22 +130,16 @@ def calls(tree: ast.Module) -> set[str]:
     names = constants(tree)
     out: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
-            head = literal(node.elts[0], names)
-            sub = literal(node.elts[1], names) if len(node.elts) > 1 else None
-            if head == CARGO and sub and SUBCOMMAND.fullmatch(sub):
-                out.add(f"{CARGO}-{sub}")
-        elif isinstance(node, ast.Call) and node.args:
-            called = qualify(node.func)
-            head = literal(node.args[0], names) if called in LOOKUPS else None
-            if called in SUBPROCESS and head is None:
-                words = (literal(node.args[0], {}) or "").split()
-                head = words[0] if words else None
-        else:
-            continue
-        # A command is one word; a list headed by a sentence is prose.
-        if head and len(head.split()) == 1 and head == head.strip():
-            out.add(head)
+        match node:
+            case ast.List(elts=[head, *rest]) | ast.Tuple(elts=[head, *rest]):
+                out |= command(head, names)
+                sub = literal(rest[0], names) if rest else None
+                if literal(head, names) == CARGO and sub and SUBCOMMAND.fullmatch(sub):
+                    out.add(f"{CARGO}-{sub}")
+            case ast.Call(func=func, args=[first, *_]) if qualify(func) == LOOKUP:
+                out |= command(first, names)
+            case ast.Call(func=func, args=[first, *_]) if qualify(func) in SUBPROCESS:
+                out.update((literal(first, names) or "").split()[:1])
     return out
 
 
@@ -183,14 +183,13 @@ def tasks(tree: ast.Module) -> list[str]:
     ]
 
 
-def python_code(text: str, name: str = "a helper") -> Runs:
+def python_code(text: str, name: str) -> Runs:
     """Read what a Python helper runs from its syntax tree alone.
 
     Returns:
-        Its commands (`calls` and `imports`), its imports alone and the
-        strings its subprocess calls are handed.
+        Its commands (`calls` and `imports`) and the strings its
+        subprocess calls are handed.
 
     """
     tree = parsed(text, name)
-    imported = imports(tree)
-    return Runs(calls(tree) | imported, imported, tasks(tree))
+    return Runs(calls(tree) | imports(tree), tasks(tree))
