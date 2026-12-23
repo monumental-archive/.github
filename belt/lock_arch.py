@@ -57,8 +57,8 @@ ARCH_TOKENS: tuple[tuple[str, str], ...] = (
     ("x86", "x86"),
 )
 
-# Spellings that count as native for a family, used to build the regex
-# the caller matches against a release's asset names.
+# Spellings that count as native for a family, from which `native_regex`
+# builds what a release's asset names are matched against.
 ARCH_SPELLINGS: dict[str, tuple[str, ...]] = {
     "x64": ("x86_64", "x86-64", "amd64", "x64"),
     "arm64": ("aarch64", "arm64"),
@@ -121,7 +121,7 @@ def platform_families(platform_key: str) -> tuple[str, str] | None:
 
 
 def native_regex(os_family: str, arch_family: str) -> str:
-    """Build an ERE matching an asset native to this OS and architecture.
+    """Build an expression matching an asset native to this OS and architecture.
 
     Both orders are accepted because release naming does not agree on
     one: `wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz` puts the
@@ -129,7 +129,7 @@ def native_regex(os_family: str, arch_family: str) -> str:
     last.
 
     Returns:
-        An extended regular expression, unanchored.
+        A regular expression, unanchored.
 
     """
     arch = "|".join(ARCH_SPELLINGS[arch_family])
@@ -254,20 +254,15 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
     return done.stdout.splitlines()
 
 
-def judge(found: list[Candidate]) -> int:
+def judge(found: list[Candidate]) -> None:
     """Ask each candidate's release whether a native asset exists.
 
-    A listing that does not read leaves its candidate unjudged and the
-    rest still asked.
-
-    Returns:
-        0 when every candidate's release publishes no native asset, 1
-        when one does or a listing did not read.
-
+    One that does is a finding. So is a listing that does not read,
+    which leaves its candidate unjudged and the rest still asked.
     """
-    listed = [(c, release_assets(c.repo, c.tag)) for c in found]
     failed: list[str] = []
-    for c, assets in listed:
+    for c in found:
+        assets = release_assets(c.repo, c.tag)
         if assets is None:
             findings.finding(
                 "",
@@ -310,7 +305,6 @@ def judge(found: list[Candidate]) -> int:
                 "mise/aqua-registry.yaml is the delivered channel for an aqua package.",
             ],
         )
-    return 1 if failed or any(assets is None for _, assets in listed) else 0
 
 
 def locks() -> list[str] | Skip:
@@ -349,15 +343,15 @@ def main(argv: list[str]) -> int:
             "gh is missing — CANNOT_JUDGE. This check asks a",
             ["release which assets it published; without gh it cannot ask."],
         )
+    before = findings.written()
     found: list[Candidate] = []
-    unread = False
-    for lock in filter(pathlib.Path.is_file, map(pathlib.Path, tracked)):
+    for lock in map(pathlib.Path, tracked):
         try:
             found += candidates(lock)
         except findings.RefusedError as refused:
             refused.write()
-            unread = True
-    if judge(found) or unread:
+    judge(found)
+    if findings.written() > before:
         return 1
     print("audit:lock-arch: ok")
     return 0
