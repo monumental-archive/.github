@@ -1,28 +1,100 @@
-"""`belt scaffold-assembly` on trees a row makes (#777, #2191, #2706).
+"""`belt scaffold-assembly` on a canon a row makes (#777, #2191, #2706, #2803).
 
-The command's skip, and each step's refusal, on a tree the row makes
-and tracks: no tracked scaffold/ is a skip; a tracked stub gone from
-disk, a commit git refuses, no fixer and a fixer that spoke are each a
-`findings.RefusedError` with its words, and a task that spoke is
-written as it ends while the rest still run. The rows over the canon's
-own scaffold/, with a stub mise, are tests/repo/test_scaffold_assembly.py's.
+Each row makes a small canon: a scaffold/ of a few stubs and every
+declined one, a LICENSE and a gate template, tracked. A stub `mise` is
+first on PATH, and the caller's git signs every commit with a gpg that
+fails. The stub logs each call with where it ran and the environment it
+met, keeps a copy of the assembled repository when it is asked for the
+task list, and fails a task the row names red after saying twenty-five
+lines. Every row but the report's runs the command's `main` in this
+process. The task's own file, over the canon's own scaffold/, is
+tests/repo/test_scaffold_assembly.py's.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+import os
+import subprocess
+import sys
+import tempfile
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, scaffold_assembly
+from belt import decoded, launcher, scaffold_assembly
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support import shared as support
-
 TASK = "lint:scaffold-assembly"
+FIXERS = ["fix:one", "fix:two"]
+GATES = ["lint:one", "lint:three", "lint:two"]
+# Each stub by its path under scaffold/, and the path it takes in a new
+# repository.
+STUBS = {
+    ".github/CODEOWNERS": ".github/CODEOWNERS",
+    "deny.toml": "deny.toml",
+    "docs/guides/new-guide.md.stub": "docs/guides/new-guide.md",
+    "mise-tasks/test": "mise-tasks/test",
+}
+LICENCE = "the canon's licence\n"
+TEMPLATE = "name: the gate a new repository copies\n"
+# What the probe adds beside the stubs.
+PROBE = {
+    "LICENSE": LICENCE,
+    "package.json": scaffold_assembly.PACKAGE_JSON,
+    "stryker.config.json": "{}\n",
+    ".coverage-floor": "90\n",
+    ".github/workflows/ci.yml": TEMPLATE,
+    "src/ts/helper.ts": scaffold_assembly.HELPER,
+    "src/ts/index.ts": scaffold_assembly.INDEX,
+    "src/mts/helper.mts": scaffold_assembly.HELPER,
+    "src/mts/index.mts": scaffold_assembly.INDEX,
+}
+ASSEMBLED = f"{TASK}: 4 stub(s) assembled into a scratch repository"
+GREEN = f"{TASK}: 2 fixer(s) then 3 gate task(s), all green"
+# The git variables that point a git at another repository.
+OVERRIDES = {
+    "GIT_DIR": ".git",
+    "GIT_WORK_TREE": "",
+    "GIT_INDEX_FILE": ".git/index",
+    "GIT_OBJECT_DIRECTORY": ".git/objects",
+    "GIT_COMMON_DIR": ".git",
+}
+# The stub mise, its listing, status and red tasks beside it. A red task
+# says a mise warning among its last twenty lines, one line on stderr
+# and one that is not UTF-8.
+MISE = """\
+import json, os, shutil, sys
+from pathlib import Path
+here = Path(__file__).parent
+args = sys.argv[1:]
+met = ("MISE_GLOBAL_CONFIG_FILE", "MISE_TRUSTED_CONFIG_PATHS", *OVERRIDES)
+with (here / "calls").open("a") as calls:
+    env = {name: os.environ[name] for name in met if name in os.environ}
+    calls.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": env}) + "\\n")
+if args == ["tasks", "ls", "--hidden", "--json"]:
+    shutil.copytree(".", here / "assembled")
+    print("stub mise: listing", file=sys.stderr)
+    print((here / "listing").read_text())
+    sys.exit(int((here / "status").read_text()))
+command, task = args
+if command != "run":
+    sys.exit(f"stub mise: no command {command}")
+if task in (here / "red").read_text().split():
+    for i in range(25):
+        if i == 10:
+            print("mise WARN a warning nobody asked for", flush=True)
+        if i == 23:
+            print(f"{task} said {i}", file=sys.stderr, flush=True)
+        elif i == 24:
+            sys.stdout.buffer.write(f"{task} said {i} ".encode() + b"\\xff\\n")
+        else:
+            print(f"{task} said {i}", flush=True)
+    sys.exit(1)
+"""
 
 
 @pytest.fixture
@@ -34,28 +106,132 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-class Spoken(scaffold_assembly.Inner):
-    """An assembled repository whose named tasks speak, and which runs nothing."""
+def spoke(task: str) -> list[str]:
+    """Say what a red task's finding prints.
 
-    def __init__(self, tree: Path, red: set[str]) -> None:
-        """Hold the tasks that speak; log every run."""
-        super().__init__(tree, tree / "config.toml")
-        self.red = red
-        self.ran: list[str] = []
+    Returns:
+        The finding's lines: the last twenty its stub said, no warning,
+        the byte that is not UTF-8 replaced.
 
-    @override
-    def run(self, task: str) -> None:
-        """Log the task, and speak for a red one."""
-        self.ran.append(task)
-        if task in self.red:
-            raise findings.RefusedError(f"{task} spoke:", [f"  {task} said 1"])
+    """
+    return [
+        f"{TASK}: {task} spoke:",
+        *(f"    {task} said {i}" for i in range(5, 24)),
+        f"    {task} said 24 \ufffd",
+    ]
+
+
+class Canon:
+    """A small canon, the stub mise's answers, and what the stub saw."""
+
+    def __init__(self, root: Path) -> None:
+        """Name the canon and the stub's directory under `root`."""
+        self.tree = root / "canon"
+        self.bin = root / "bin"
+        self.gitconfig = root / "gitconfig"
+
+    def answer(self, *tasks: str, status: int = 0, red: tuple[str, ...] = ()) -> None:
+        """Have the stub list `tasks`, exit `status`, and fail each `red` one."""
+        (self.bin / "listing").write_text(support.listing(*tasks))
+        (self.bin / "status").write_text(str(status))
+        (self.bin / "red").write_text(" ".join(red))
+
+    def calls(self) -> list[dict[str, object]]:
+        """Read every call the stub met.
+
+        Returns:
+            One record per call, in order; none when it was never called.
+
+        """
+        log = self.bin / "calls"
+        lines = log.read_bytes().splitlines() if log.exists() else []
+        return [decoded.as_object(decoded.load_json(x), "a call") for x in lines]
+
+    def ran(self) -> list[object]:
+        """Name the tasks the stub ran.
+
+        Returns:
+            Each task's name, in order.
+
+        """
+        args = [decoded.as_array(call["args"], "args") for call in self.calls()]
+        return [task for command, task, *_ in args if command == "run"]
+
+    def git(self, *argv: str) -> str:
+        """Ask git of the copy of the assembled repository.
+
+        Returns:
+            What git printed.
+
+        """
+        return subprocess.run(
+            ["git", "-C", str(self.bin / "assembled"), *argv],
+            env=support.environment(),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+
+@pytest.fixture
+def canon(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> Canon:
+    """Make the canon, and stand in it as the task does, the stub mise on PATH.
+
+    Returns:
+        The canon, its stub listing two fixers, three gate tasks and
+        two tasks that are neither, out of order.
+
+    """
+    made = Canon(tmp_path)
+    files = {
+        "LICENSE": LICENCE,
+        "workflow-templates/ci.yml": TEMPLATE,
+        **{f"scaffold/{name}": f"{name}\n" for name in STUBS},
+        **{f"scaffold/{name}": f"{name}\n" for name in scaffold_assembly.DECLINED},
+    }
+    for name, text in files.items():
+        path = made.tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    (made.tree / "scaffold/mise-tasks/test").chmod(0o755)
+    track(made.tree)
+    made.bin.mkdir()
+    mise = made.bin / "mise"
+    mise.write_text(f"#!{sys.executable}\nOVERRIDES = {[*OVERRIDES]}\n{MISE}")
+    mise.chmod(0o755)
+    made.answer(*reversed(GATES), "ci", *reversed(FIXERS), "audit:one")
+    # The scratch commit is the probe's, never signed.
+    made.gitconfig.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(made.gitconfig))
+    monkeypatch.setenv("PATH", f"{made.bin}:{os.environ['PATH']}")
+    monkeypatch.chdir(made.tree)
+    return made
+
+
+@pytest.fixture
+def run(capfd: pytest.CaptureFixture[str]) -> Callable[[], tuple[int, str, str]]:
+    """Give a row the command, ended as the launcher ends it.
+
+    Returns:
+        A call to it: its status, then what it printed to stdout and to
+        stderr.
+
+    """
+
+    def ended() -> tuple[int, str, str]:
+        status = launcher.ended(lambda: scaffold_assembly.main([]))
+        return status, *capfd.readouterr()
+
+    return ended
 
 
 def test_a_tree_with_no_tracked_scaffold_is_skipped(
     tmp_path: Path,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    run: Callable[[], tuple[int, str, str]],
 ) -> None:
     """A scaffold/ on disk that git does not track is not the canon: a skip."""
     (tmp_path / "README.md").write_text("x\n")
@@ -63,67 +239,223 @@ def test_a_tree_with_no_tracked_scaffold_is_skipped(
     (tmp_path / "scaffold").mkdir()
     (tmp_path / "scaffold/untracked.md").write_text("x\n")
     monkeypatch.chdir(tmp_path)
-    status = launcher.ended(lambda: scaffold_assembly.main([]))
-    assert (status, *capfd.readouterr()) == (
+    assert run() == (
         0,
         f"{TASK}: no tracked scaffold/, not the canon, skipped\n",
         "",
     )
 
 
-def test_a_stub_that_cannot_be_read_is_a_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_green_run_reports_and_pins_the_belt(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
 ) -> None:
-    """A tracked stub gone from disk: refused by name, status 1."""
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(findings.RefusedError) as caught:
-        scaffold_assembly.assemble(["scaffold/deny.toml"], tmp_path / "tree")
-    refused = caught.value
-    assert (str(refused), refused.subject, refused.status, refused.detail) == (
-        "scaffold/deny.toml is tracked but unreadable here",
-        "",
-        1,
-        (),
-    )
+    """All green: the report, every task once, this commit's belt pinned."""
+    status, out, err = run()
+    declined = [
+        f"  not assembled: {stub} — {why}"
+        for stub, why in scaffold_assembly.DECLINED.items()
+    ]
+    # mise's own words on a listing are not the run's: stderr is empty.
+    assert (status, err) == (0, "")
+    assert out.splitlines() == [
+        ASSEMBLED,
+        *declined,
+        *scaffold_assembly.REPORT.splitlines(),
+        GREEN,
+    ]
+    assert canon.ran() == [*FIXERS, *GATES]
 
 
-def test_a_commit_git_refuses_is_a_refusal(tmp_path: Path) -> None:
-    """An empty scratch tree, which git has nothing to commit in: refused."""
-    with pytest.raises(findings.RefusedError) as caught:
-        scaffold_assembly.commit(tmp_path)
-    refused = caught.value
-    assert (str(refused), refused.subject, refused.status) == (
-        "the scratch repository could not be committed",
-        "",
-        1,
-    )
-
-
-def test_no_fixer_is_a_refusal(tmp_path: Path) -> None:
-    """A belt that names no fix:* task: refused, nothing run."""
-    inner = Spoken(tmp_path, set())
-    with pytest.raises(findings.RefusedError) as caught:
-        scaffold_assembly.gate(inner, ["lint:one"])
-    assert (str(caught.value), caught.value.status) == (
-        "the belt named no fix:* tasks inside the assembled repo",
-        1,
-    )
-    assert inner.ran == []
-
-
-def test_a_fixer_that_spoke_is_written_and_the_rest_still_run(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
+    canon: Canon,
+    run: Callable[[], tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    """The first fixer speaks: written as it ends, the second runs, then refused."""
-    inner = Spoken(tmp_path, {"fix:one"})
-    with pytest.raises(findings.RefusedError) as caught:
-        scaffold_assembly.gate(inner, ["fix:one", "fix:two", "lint:one"])
-    assert str(caught.value) == "a fixer failed on a repository built from scaffold/"
-    assert inner.ran == ["fix:one", "fix:two"]
-    assert capfd.readouterr() == (
-        "",
-        f"{TASK}: fix:one spoke:\n    fix:one said 1\n",
+    """The listing and each task: the scratch tree, trusted, this commit's belt."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    assert run()[0] == 0
+    calls = canon.calls()
+    cwd = calls[0]["cwd"]
+    assert isinstance(cwd, str)
+    assert cwd.startswith(f"{scratch}/")
+    env = {
+        "MISE_GLOBAL_CONFIG_FILE": str(canon.tree / "mise/config.toml"),
+        "MISE_TRUSTED_CONFIG_PATHS": cwd,
+    }
+    assert calls == [
+        {"args": args, "cwd": cwd, "env": env}
+        for args in (
+            ["tasks", "ls", "--hidden", "--json"],
+            *(["run", task] for task in [*FIXERS, *GATES]),
+        )
+    ]
+    assert not list(scratch.iterdir()), "the scratch tree outlives the run"
+
+
+def test_the_assembled_repository_is_the_stubs_and_the_probe(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """Each stub at its path, `.stub` stripped, the probe's files, no other."""
+    assert run()[0] == 0
+    assembled = canon.bin / "assembled"
+    expected = {path: f"{stub}\n" for stub, path in STUBS.items()} | PROBE
+    listed = canon.git("ls-files").splitlines()
+    assert {name: (assembled / name).read_text() for name in listed} == expected
+    assert os.access(assembled / "mise-tasks/test", os.X_OK)
+    assert list((assembled / "node_modules").iterdir()) == []
+
+
+def test_the_scratch_commit_is_the_probes(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """One commit on main, the probe's own, signed off and never signed."""
+    assert run()[0] == 0
+    probe = "scaffold probe <probe@invalid>"
+    assert canon.git("log", "--format=%D%n%an <%ae>%n%cn <%ce>%n%B") == (
+        f"HEAD -> main\n{probe}\n{probe}\n"
+        "chore: assemble a repository from the scaffold\n\n"
+        f"Signed-off-by: {probe}\n\n"
     )
+
+
+def test_an_inherited_git_override_is_scrubbed(
+    canon: Canon,
+    run: Callable[[], tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Overrides naming the calling repository reach no git and no task."""
+    for name, path in OVERRIDES.items():
+        monkeypatch.setenv(name, str(canon.tree / path))
+    index = (canon.tree / ".git/index").read_bytes()
+    assert run()[0] == 0
+    for call in canon.calls():
+        assert not OVERRIDES.keys() & decoded.as_object(call["env"], "env").keys()
+    assert "package.json" in canon.git("ls-files").splitlines()
+    assert (canon.tree / ".git/index").read_bytes() == index
+    # The caller's tree was tracked, never committed: still no commit.
+    assert not list((canon.tree / ".git/refs/heads").iterdir())
+
+
+def test_a_stub_that_cannot_be_read_is_red(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A tracked stub gone from disk: red by name, mise never asked."""
+    (canon.tree / "scaffold/deny.toml").unlink()
+    assert run() == (
+        1,
+        "",
+        f"{TASK}: scaffold/deny.toml is tracked but unreadable here\n",
+    )
+    assert canon.calls() == []
+
+
+def test_a_commit_git_refuses_is_red(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], tmp_path: Path
+) -> None:
+    """A hook of the caller's refuses the scratch commit: red, mise never asked."""
+    hook = tmp_path / "hooks/pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    canon.gitconfig.write_text(f"[core]\n\thooksPath = {hook.parent}\n")
+    assert run() == (
+        1,
+        "",
+        f"{TASK}: the scratch repository could not be committed\n",
+    )
+    assert canon.calls() == []
+
+
+def test_a_mise_that_cannot_list_is_red_by_its_words(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A mise that cannot list tasks is red in its words, not "no fixer"."""
+    canon.answer(*FIXERS, status=3)
+    status, out, err = run()
+    assert status == 1
+    assert err == (
+        f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3): stub mise: listing\n"
+    )
+    assert out.splitlines()[0] == ASSEMBLED
+    assert canon.ran() == []
+
+
+def test_no_fixer_is_red(canon: Canon, run: Callable[[], tuple[int, str, str]]) -> None:
+    """No fix:* task to run: a run that checked nothing is red."""
+    canon.answer(*GATES)
+    status, _, err = run()
+    assert (status, err) == (
+        1,
+        f"{TASK}: the belt named no fix:* tasks inside the assembled repo\n",
+    )
+    assert canon.ran() == []
+
+
+def test_no_gate_task_is_red(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """Fixers but no lint:* task: red after the fixers ran."""
+    canon.answer(*FIXERS)
+    status, _, err = run()
+    assert (status, err) == (
+        1,
+        f"{TASK}: the belt named no lint:* tasks inside the assembled repo\n",
+    )
+    assert canon.ran() == FIXERS
+
+
+def test_a_red_fixer_stops_before_the_gate(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A fixer speaks: every fixer still runs, its last lines, no gate task."""
+    canon.answer(*FIXERS, *GATES, red=("fix:one",))
+    status, out, err = run()
+    assert status == 1
+    assert GREEN not in out
+    assert err.splitlines() == [
+        *spoke("fix:one"),
+        f"{TASK}: a fixer failed on a repository built from scaffold/",
+    ]
+    assert canon.ran() == FIXERS
+
+
+def test_a_red_gate_names_every_task_that_spoke(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """Two gate tasks speak: the one between still runs, then the gate's red."""
+    canon.answer(*FIXERS, *GATES, red=("lint:one", "lint:two"))
+    status, out, err = run()
+    assert status == 1
+    assert GREEN not in out
+    assert err.splitlines() == [
+        *spoke("lint:one"),
+        *spoke("lint:two"),
+        f"{TASK}: a repository built from scaffold/ fails the org's gate",
+        (
+            "  the task above is what spoke — a red is a defect in scaffold/"
+            " only if the task"
+        ),
+        "  is judging a stub; read what it said before changing anything",
+    ]
+    assert canon.ran() == [*FIXERS, *GATES]
+
+
+def test_an_argument_is_a_usage_error(
+    canon: Canon, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The command takes no argument: argparse's exit 2, nothing run."""
+    with pytest.raises(SystemExit) as ended:
+        scaffold_assembly.main(["extra"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (support.USAGE, "")
+    assert (
+        err.splitlines()[-1]
+        == "belt scaffold-assembly: error: unrecognized arguments: extra"
+    )
+    assert canon.calls() == []
 
 
 def test_help_names_the_command_and_what_it_does(

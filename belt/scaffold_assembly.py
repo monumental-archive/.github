@@ -24,8 +24,8 @@ gate stayed green.
   point a git at the calling repository. Every task runs and the
   failures are collected, so one red cannot hide the rest; a task that
   spoke is a finding carrying the last twenty lines it said, written
-  as it ends. Every red is a `findings.RefusedError`, written by the
-  launcher (#2706).
+  as it ends. What the run cannot go on past is a
+  `findings.RefusedError`, written by the launcher (#2706).
 
 Usage:
   belt scaffold-assembly
@@ -193,21 +193,17 @@ def assemble(stubs: list[str], tree: Path) -> int:
         findings.RefusedError: a tracked stub cannot be read.
 
     """
-    count = 0
-    for each in stubs:
-        stub = each.removeprefix(SCAFFOLD)
-        if stub in DECLINED:
-            continue
-        dest = tree / stub.removesuffix(STUB)
+    taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in DECLINED]
+    for stub in taken:
+        dest = tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB)
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.copy(each, dest)
+            shutil.copy(stub, dest)
         except OSError as err:
             raise findings.RefusedError(
-                f"{each} is tracked but unreadable here"
+                f"{stub} is tracked but unreadable here"
             ) from err
-        count += 1
-    return count
+    return len(taken)
 
 
 def clean() -> dict[str, str]:
@@ -259,7 +255,10 @@ class Inner:
         return sorted(mise_tasks.tasks(cwd=self.tree, env=self.env))
 
     def run(self, task: str) -> None:
-        """Run one task in the assembled repository.
+        """Run one task in the assembled repository; one that fails is a finding.
+
+        The finding carries the last SPOKE_LINES lines it said, mise's
+        warnings left out.
 
         nested-mise: running the assembled repository's OWN gate is what
         this check IS (#764, #777); the names come from the scratch tree,
@@ -267,11 +266,6 @@ class Inner:
         fan-out, the condition #82 raced under, and is safe there
         structurally: GIT_* scrubbed and the belt pinned, so the inner
         mise resolves its own lockfile in the scratch tree. Keep both.
-
-        Raises:
-            findings.RefusedError: it failed; the finding carries the
-                last SPOKE_LINES lines it said, mise's warnings left out.
-
         """
         done = subprocess.run(
             ["mise", "run", task],
@@ -285,7 +279,7 @@ class Inner:
         lines = done.stdout.decode(errors="replace").splitlines()
         said = [x for x in lines if not x.startswith("mise WARN")]
         detail = [f"  {line}" for line in said[-SPOKE_LINES:]]
-        raise findings.RefusedError(f"{task} spoke:", detail)
+        findings.finding("", f"{task} spoke:", detail)
 
     def green(self, tasks: list[str]) -> bool:
         """Run every task, writing each that spoke as it ends.
@@ -297,14 +291,10 @@ class Inner:
             Whether every task passed.
 
         """
-        passed = True
+        before = findings.written()
         for task in tasks:
-            try:
-                self.run(task)
-            except findings.RefusedError as spoke:
-                spoke.write()
-                passed = False
-        return passed
+            self.run(task)
+        return findings.written() == before
 
 
 def report(count: int) -> None:
@@ -362,8 +352,8 @@ def gate(inner: Inner, names: list[str]) -> tuple[int, int]:
 def main(argv: list[str]) -> int:
     """Assemble scaffold/ into a scratch repository and run its gate.
 
-    A stub, the commit, mise's listing or an inner task that fails is
-    refused where it fails, and the launcher writes it.
+    A stub, the commit, mise's listing or the gate that fails is refused
+    where it fails, and the launcher writes it.
 
     Returns:
         0 on an all-green run or a skip; argparse's 2 on a usage error.
@@ -376,7 +366,6 @@ def main(argv: list[str]) -> int:
     stubs = tracked.tracked(SCAFFOLD)
     if not stubs:
         return skipped("no tracked scaffold/, not the canon")
-    task = findings.task_name()
     canon = Path.cwd()
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch)
@@ -385,7 +374,7 @@ def main(argv: list[str]) -> int:
         commit(tree)
         report(count)
         inner = Inner(tree, canon / BELT)
-        names = inner.tasks()
-        fixers, gates = gate(inner, names)
+        fixers, gates = gate(inner, inner.tasks())
+    task = findings.task_name()
     print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")
     return 0
