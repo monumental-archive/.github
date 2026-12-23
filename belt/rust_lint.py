@@ -94,12 +94,11 @@ def clippy_pass(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, list[
     with subprocess.Popen(
         argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
     ) as proc:
-        if proc.stdout is not None:
-            for raw in proc.stdout:
-                line = raw.decode(errors="backslashreplace")
-                sys.stdout.write(line)
-                sys.stdout.flush()
-                kept.append(line)
+        for raw in proc.stdout or ():
+            line = raw.decode(errors="backslashreplace")
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            kept.append(line)
     return proc.returncode, kept
 
 
@@ -216,7 +215,7 @@ def format_check(root: str) -> int:
     return 0
 
 
-def preflight(installed: list[str]) -> int:
+def preflight(installed: list[str]) -> None:
     """Check cargo and clippy are there, for lint:rust.
 
     A repo with a Cargo.toml has rust pinned as a build input; cargo
@@ -230,26 +229,18 @@ def preflight(installed: list[str]) -> int:
     v0.18.0 release PR, #117).
 
     Neither needs the other, so each one missing is said (#2500).
-
-    Returns:
-        0 when both are there, else 1 after the findings.
-
     """
-    status = 0
     if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
-        status = 1
     if not has(installed, "clippy"):
         findings.finding(
             "",
             "clippy component missing — declare it with the rust pin in mise.toml:",
             [PIN, "(installed with the toolchain, before tasks run — never mid-run)"],
         )
-        status = 1
-    return status
 
 
-def profiles() -> int:
+def profiles() -> None:
     """Hold every toolchain the repository pins to naming its rustup profile.
 
     mise installs rust through rustup, and an entry that names no
@@ -257,13 +248,7 @@ def profiles() -> int:
     the html docs: 923 MB and 66,025 files of one stable toolchain,
     which no task reads and every gate row unpacked from the tool cache
     (#2982). Every entry of a list is held: mise installs each.
-
-    Returns:
-        0 when every entry names one, else 1 after a finding for each
-        that does not.
-
     """
-    status = 0
     for config in tracked.tracked(*caller_pins.CANDIDATES):
         for pinned in caller_pins.entries_of(Path(config), "rust"):
             if pinned.profile:
@@ -283,21 +268,15 @@ def profiles() -> int:
                     ),
                 ],
             )
-            status = 1
-    return status
 
 
-def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
+def checks_before_clippy(installed: list[str], manifests: list[str]) -> None:
     """Run lint:rust's checks that read the tracked files, before any cargo.
 
     None reads another's result, and cargo reads none of theirs, so each
     runs and says what it found, and so does the clippy leg (#2500).
-
-    Returns:
-        0 when every one passes, else the task's status.
-
     """
-    status = profiles()
+    profiles()
     local = local_config()
     if local:
         findings.finding(
@@ -316,7 +295,6 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
                 ),
             ],
         )
-        status = 1
     # rustfmt is a rustup component of the repo's own pin exactly like
     # clippy, asserted with a remedy and never installed; without it the
     # format check is not run (`lint_root`).
@@ -326,7 +304,6 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
             "rustfmt component missing — declare it with the rust pin in mise.toml:",
             [PIN],
         )
-        status = 1
     sources = tracked.tracked(":!vendor/**", "*.rs")
     skips = rustfmt_skips(sources)
     if skips:
@@ -345,13 +322,12 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
                 ),
             ],
         )
-        status = 1
     # EVERY SUPPRESSION IS AN `expect`, and two checks make that true
     # together (#1857): restriction's allow_attributes refuses an outer
     # `#[allow]`, and rust_suppressions.py refuses the inner and manifest
     # forms it cannot see, over the same tracked files. Its docstring
     # carries the measurements.
-    return rust_suppressions.check([*manifests, *sources]) or status
+    rust_suppressions.check([*manifests, *sources])
 
 
 @dataclass
@@ -513,17 +489,20 @@ def verdict(seen: Population, root: str) -> int:
 def lint(manifests: list[str]) -> int:
     """Run lint:rust over the tracked manifests.
 
+    A check before the clippy leg says what it found and returns
+    nothing: the launcher reds a task that wrote a finding (#2280).
+
     Returns:
-        The task's status.
+        The clippy leg's status; 1 where there is no cargo to run it.
 
     """
     installed = installed_components()
-    status = preflight(installed)
-    status = checks_before_clippy(installed, manifests) or status
+    preflight(installed)
+    checks_before_clippy(installed, manifests)
     # Every cargo leg needs cargo; nothing else here does (#2500).
     if shutil.which("cargo") is None:
-        return status
-    return clippy_leg(installed) or status
+        return 1
+    return clippy_leg(installed)
 
 
 def clippy_leg(installed: list[str]) -> int:
@@ -631,9 +610,7 @@ def fix_extensions(
     status, prepared = register(majors)
     if status != 0:
         return status
-    fixed = ""
     for crate, major in pairs:
-        fixed += f" {crate.name}(pg{major})"
         # --allow-dirty for the reason the workspace pass carries it, and
         # doubly so here: the workspace pass ran first and wrote.
         status = at_major(
@@ -660,6 +637,7 @@ def fix_extensions(
         )
         if status != 0:
             return status
+    fixed = joined([f"{crate.name}(pg{major})" for crate, major in pairs])
     print(f"fix:rust: {root}: pgrx extension(s) fixed:{fixed}")
     return 0
 
@@ -842,11 +820,7 @@ def fix_workspace(
     if status != 0:
         return status
     print(f"fix:rust: {root}:{joined(fixing) or ' none'} rewritten where clippy could")
-    if pairs:
-        status = fix_extensions(root, pairs, majors, flags)
-        if status != 0:
-            return status
-    return 0
+    return fix_extensions(root, pairs, majors, flags) if pairs else 0
 
 
 class Args(argparse.Namespace):

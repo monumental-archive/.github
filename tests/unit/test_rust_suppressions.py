@@ -7,8 +7,6 @@ where an attribute's own literal holds `allow(`, and each manifest
 shape that is or is not a lint table.
 """
 
-import io
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -240,27 +238,24 @@ def test_a_group_suppression_is_found_on_its_own_line(tmp_path: Path) -> None:
     assert not rsup.group_suppressed(tmp_path / "gone.rs")
 
 
-# The command: paths on stdin, findings and remedy on stderr.
+# The check: the paths it is handed, findings and remedy on stderr.
 @pytest.fixture
-def listed(
+def plant(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> Callable[[dict[str, bytes], str], int]:
-    """Plant files in the row's tree and run the command on a listing.
+) -> Callable[[dict[str, bytes]], None]:
+    """Stand in the row's tree.
 
     Returns:
-        A function that plants `files`, names `names` on stdin, and
-        runs `main`, giving its status.
+        A function that plants `files` in it.
 
     """
+    monkeypatch.chdir(tmp_path)
 
-    def run(files: dict[str, bytes], names: str) -> int:
+    def write(files: dict[str, bytes]) -> None:
         for name, raw in files.items():
             (tmp_path / name).write_bytes(raw)
-        monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(sys, "stdin", io.StringIO(names))
-        return rsup.main([])
 
-    return run
+    return write
 
 
 REMEDY = (
@@ -283,16 +278,16 @@ GROUP_REMEDY = (
 
 def test_findings_name_each_file_and_the_remedy(
     capfd: pytest.CaptureFixture[str],
-    listed: Callable[[dict[str, bytes], str], int],
+    plant: Callable[[dict[str, bytes]], None],
 ) -> None:
-    """Both kinds reported together, a missing path passed over; exit 1."""
+    """Both kinds reported together, a missing path passed over."""
     files = {
         "Cargo.toml": b'[lints.rust]\nx = "allow"\n',
         "lib.rs": b"\n#![allow(y)]\n",
     }
-    status = listed(files, "Cargo.toml\0\0lib.rs\0gone.rs\0")
-    assert (status, *capfd.readouterr()) == (
-        1,
+    plant(files)
+    rsup.check([*files, "gone.rs"])
+    assert capfd.readouterr() == (
         "",
         "lint:rust: suppression clippy's allow_attributes cannot see:\n"
         '  Cargo.toml: [lints.rust] x = "allow"\n'
@@ -302,7 +297,7 @@ def test_findings_name_each_file_and_the_remedy(
 
 def test_a_group_suppression_does_not_hide_the_per_item_ones(
     capfd: pytest.CaptureFixture[str],
-    listed: Callable[[dict[str, bytes], str], int],
+    plant: Callable[[dict[str, bytes]], None],
 ) -> None:
     """Every group suppression named on one line, then the rest (#2500)."""
     files = {
@@ -310,9 +305,9 @@ def test_a_group_suppression_does_not_hide_the_per_item_ones(
         "main.rs": b"#![allow(clippy::all)]\n",
         "item.rs": b"#![allow(y)]\n",
     }
-    status = listed(files, "lib.rs\0main.rs\0item.rs\0")
-    assert (status, *capfd.readouterr()) == (
-        1,
+    plant(files)
+    rsup.check([*files])
+    assert capfd.readouterr() == (
         "",
         "lint:rust: crate-level suppression of a whole clippy group:"
         " lib.rs main.rs\n"
@@ -325,14 +320,13 @@ def test_a_group_suppression_does_not_hide_the_per_item_ones(
 
 def test_an_undecodable_file_does_not_hide_the_next(
     capfd: pytest.CaptureFixture[str],
-    listed: Callable[[dict[str, bytes], str], int],
+    plant: Callable[[dict[str, bytes]], None],
 ) -> None:
     """A source that is not UTF-8 is refused by name; the next is judged."""
-    status = listed(
-        {"bad.rs": b"\xff\n", "lib.rs": b"#![allow(y)]\n"}, "bad.rs\0lib.rs\0"
-    )
-    assert (status, *capfd.readouterr()) == (
-        1,
+    files = {"bad.rs": b"\xff\n", "lib.rs": b"#![allow(y)]\n"}
+    plant(files)
+    rsup.check([*files])
+    assert capfd.readouterr() == (
         "",
         "lint:rust: bad.rs: not UTF-8: byte 0 cannot be decoded\n"
         "lint:rust: suppression clippy's allow_attributes cannot see:\n"
@@ -342,38 +336,22 @@ def test_an_undecodable_file_does_not_hide_the_next(
 
 def test_a_manifest_that_is_not_toml_is_refused_in_the_readers_words(
     capfd: pytest.CaptureFixture[str],
-    listed: Callable[[dict[str, bytes], str], int],
+    plant: Callable[[dict[str, bytes]], None],
 ) -> None:
     """The loader's own reason, after the manifest's name."""
-    status = listed({"Cargo.toml": b"[lints\n"}, "Cargo.toml\0")
+    plant({"Cargo.toml": b"[lints\n"})
+    rsup.check(["Cargo.toml"])
     out, err = capfd.readouterr()
     with pytest.raises(decoded.UndecodableError) as refused:
         decoded.load_toml(b"[lints\n")
-    assert (status, out, err) == (1, "", f"lint:rust: Cargo.toml: {refused.value}\n")
+    assert (out, err) == ("", f"lint:rust: Cargo.toml: {refused.value}\n")
 
 
 def test_clean_input_prints_nothing(
     capfd: pytest.CaptureFixture[str],
-    listed: Callable[[dict[str, bytes], str], int],
+    plant: Callable[[dict[str, bytes]], None],
 ) -> None:
-    """No finding: exit 0, silent."""
-    status = listed({"lib.rs": b'#![expect(y, reason = "z")]\n'}, "lib.rs\0")
-    assert (status, *capfd.readouterr()) == (0, "", "")
-
-
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help, from the argv it is handed: the usage, then the one line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        rsup.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt rust-suppressions [-h]",
-        "",
-        "Check every path on stdin and report what clippy cannot see",
-    ]
+    """No finding: silent."""
+    plant({"lib.rs": b'#![expect(y, reason = "z")]\n'})
+    rsup.check(["lib.rs"])
+    assert capfd.readouterr() == ("", "")
