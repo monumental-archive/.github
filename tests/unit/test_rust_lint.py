@@ -46,6 +46,12 @@ from tests.support import shared as support
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
+# The form every remedy shows a Rust pin in (#2982).
+PIN = (
+    'rust = { version = "1.xx.x", profile = "minimal",'
+    ' components = "clippy,rustfmt,llvm-tools" }'
+)
+
 METADATA = (
     Path(__file__).parents[1] / "testdata" / "release" / "edtf-cargo-metadata.json"
 )
@@ -773,7 +779,7 @@ def test_clippy_missing_is_red(
     assert (
         planted_state.finding(
             "clippy component missing — declare it with the rust pin in mise.toml:",
-            'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }',
+            PIN,
             "(installed with the toolchain, before tasks run — never mid-run)",
         )
         in err
@@ -808,6 +814,117 @@ def test_a_failing_rustup_reads_as_no_clippy(
     err = capfd.readouterr().err
     assert status == 1
     assert "lint:rust: clippy component missing" in err
+
+
+def unnamed(planted: Planted, config: str, version: str) -> str:
+    """Say the finding for an entry of the pin that names no profile.
+
+    Returns:
+        The finding, as the task writes it to stderr.
+
+    """
+    return planted.finding(
+        f"{config}: rust '{version}' names no profile — write its entry as:",
+        f'{{ version = "{version}", profile = "minimal" }}',
+        (
+            "with every component a task runs named in it: minimal brings no"
+            " clippy and no rustfmt"
+        ),
+        (
+            "without a profile the machine decides, and rustup's default adds the"
+            " html docs, which no task reads"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("pin", "versions"),
+    [
+        ('rust = { version = "1.99.1", components = "clippy" }', ["1.99.1"]),
+        ('rust = { version = "1.99.1", profile = "" }', ["1.99.1"]),
+        ('rust = { version = "1.85.0" }', ["1.85.0"]),
+        ('rust = "1.85.0"', ["1.85.0"]),
+        (
+            'rust = [{ version = "1.99.1", profile = "minimal" }, "1.85.0"]',
+            ["1.85.0"],
+        ),
+        (
+            (
+                'rust = ["1.99.1", { version = "1.98.0", profile = "minimal" },'
+                ' { version = "nightly-2026-07-20", components = "rust-src" }]'
+            ),
+            ["1.99.1", "nightly-2026-07-20"],
+        ),
+    ],
+    ids=[
+        "table",
+        "empty-profile",
+        "version-alone",
+        "bare-string",
+        "one-bad-entry",
+        "two-bad-entries",
+    ],
+)
+def test_a_pin_with_no_profile_is_red(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    pin: str,
+    versions: list[str],
+) -> None:
+    """Each entry that names none is said, and only those; clippy still runs."""
+    planted_state.plant({"mise.toml": f"[tools]\n{pin}\n"})
+    planted_state.enter(monkeypatch)
+    status = launcher.ended(lambda: rust_lint.main(["lint"]))
+    err = capfd.readouterr().err
+    want = "".join(unnamed(planted_state, "mise.toml", each) for each in versions)
+    assert (status, err) == (1, want)
+    assert len(planted_state.asked("clippy")) == len(LINTED)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        '[tools]\nrust = { version = "1.99.1", profile = "minimal" }\n',
+        '[tools]\nnode = "26.13.0"\n',
+        "[tools]\nrust = []\n",
+        '[env]\nRUST_LOG = "info"\n',
+        "tools = 1\n",
+    ],
+    ids=["profile", "no-rust-pin", "empty-list", "no-tools", "tools-not-a-table"],
+)
+def test_a_config_with_no_unnamed_profile_is_clean(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+) -> None:
+    """A pin that names its profile, or no Rust pin at all: nothing is said."""
+    planted_state.plant({"mise.toml": config})
+    planted_state.enter(monkeypatch)
+    status = launcher.ended(lambda: rust_lint.main(["lint"]))
+    err = capfd.readouterr().err
+    assert (status, err) == (0, "")
+
+
+def test_every_tracked_config_is_held_and_no_other(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every config mise loads is read; an untracked one is not the repository's."""
+    planted_state.plant({
+        ".mise.toml": '[tools]\nrust = "1.85.0"\n',
+        "mise/config.toml": '[tools]\nrust = "1.99.1"\n',
+    })
+    (planted_state.tree / "mise.toml").write_text('[tools]\nrust = "1.98.0"\n')
+    planted_state.enter(monkeypatch)
+    status = launcher.ended(lambda: rust_lint.main(["lint"]))
+    err = capfd.readouterr().err
+    want = unnamed(planted_state, ".mise.toml", "1.85.0") + unnamed(
+        planted_state, "mise/config.toml", "1.99.1"
+    )
+    assert (status, err) == (1, want)
 
 
 def test_a_local_clippy_toml_is_red(
@@ -882,7 +999,7 @@ def test_rustfmt_missing_is_red(
     assert (
         planted_state.finding(
             "rustfmt component missing — declare it with the rust pin in mise.toml:",
-            'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }',
+            PIN,
         )
         in err
     )
@@ -1027,12 +1144,12 @@ def test_a_failing_fetch_keeps_its_status(
 # runs, the first ending it, and asserts every message.
 NO_CLIPPY = (
     "clippy component missing — declare it with the rust pin in mise.toml:",
-    'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }',
+    PIN,
     "(installed with the toolchain, before tasks run — never mid-run)",
 )
 NO_RUSTFMT = (
     "rustfmt component missing — declare it with the rust pin in mise.toml:",
-    'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }',
+    PIN,
 )
 UNFORMATTED = "Cargo.toml: formatting differs from the org's — run 'mise run fix:rust'"
 
@@ -1470,7 +1587,7 @@ def test_each_missing_component_is_red(
     with pytest.raises(findings.RefusedError) as raised:
         rust_lint.main(["fix"])
     assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        f"{missing} component missing — declare it with the rust pin in mise.toml",
+        f"{missing} component missing — declare it with the rust pin in mise.toml:",
         "",
         1,
     )
@@ -1479,7 +1596,8 @@ def test_each_missing_component_is_red(
     assert status == 1, out + err
     assert (
         fix_branches.finding(
-            f"{missing} component missing — declare it with the rust pin in mise.toml"
+            f"{missing} component missing — declare it with the rust pin in mise.toml:",
+            PIN,
         )
         in err
     )

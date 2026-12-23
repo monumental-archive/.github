@@ -35,7 +35,8 @@ THE VERSION. A list of versions is a repository declaring a second
 toolchain beside the first (a dated nightly for audit:fuzz, an MSRV pin):
 mise puts the first on PATH, and the first is the one a build uses
 (.github#445), so a list yields its first entry. An inline table yields
-its `version`.
+its `version`, and the rustup `profile` it names, which lint:rust holds
+every `rust` entry to (#2982).
 
 A MAJOR, WHERE THE JOB RUNS ONE (#1408). A list can also be one tool at
 several majors — a pgrx crate pins one Postgres per major it declares —
@@ -89,31 +90,6 @@ def tool_name(key: str) -> str:
 
     """
     return key.partition("[")[0].replace(":", "/").rpartition("/")[2]
-
-
-def first_version(value: object) -> str:
-    """Read the version a `[tools]` value puts on PATH.
-
-    Returns:
-        The version string, or "" where the value pins none.
-
-    """
-    if decoded.is_array(value):
-        value = value[0] if value else ""
-    if decoded.is_object(value):
-        value = value.get("version")
-    return value if isinstance(value, str) else ""
-
-
-def entries(value: object) -> list[str]:
-    """Read every version a `[tools]` value pins.
-
-    Returns:
-        One version per entry, in the config's order; "" for an entry
-        that pins none.
-
-    """
-    return [first_version(v) for v in (value if decoded.is_array(value) else [value])]
 
 
 def parse_majors(spec: str) -> list[int] | None:
@@ -190,13 +166,40 @@ def find_config(root: Path) -> Path | None:
 
 
 @dataclass(frozen=True)
+class Entry:
+    """One entry of a `[tools]` value; "" for each field it does not name."""
+
+    version: str
+    # rustup's profile, which only a `rust` entry names (#2982).
+    profile: str
+
+
+@dataclass(frozen=True)
 class Pin:
     """What one `[tools]` value pins, read once where the config is read."""
 
-    # The version it puts on PATH; "" where it pins none.
-    first: str
-    # Every version it pins, one per entry; "" for an entry pinning none.
-    entries: list[str]
+    # In the config's order; none for an empty list.
+    entries: list[Entry]
+
+    @property
+    def first(self) -> str:
+        """The version it puts on PATH; "" where it pins none."""
+        return self.entries[0].version if self.entries else ""
+
+
+def entry(value: object) -> Entry:
+    """Read one entry: a bare version, or a table of a version and options.
+
+    Returns:
+        The entry, "" for a field that is absent or no string.
+
+    """
+    table = value if decoded.is_object(value) else {"version": value}
+    version, profile = table.get("version"), table.get("profile")
+    return Entry(
+        version=version if isinstance(version, str) else "",
+        profile=profile if isinstance(profile, str) else "",
+    )
 
 
 def tools_of(path: Path) -> dict[str, Pin] | None:
@@ -215,9 +218,25 @@ def tools_of(path: Path) -> dict[str, Pin] | None:
     if not decoded.is_object(tools):
         return None
     return {
-        key: Pin(first=first_version(value), entries=entries(value))
+        key: Pin([entry(v) for v in (value if decoded.is_array(value) else [value])])
         for key, value in tools.items()
     }
+
+
+def entries_of(path: Path, name: str) -> list[Entry]:
+    """Read every entry a config pins one tool at, under any backend key.
+
+    Returns:
+        The entries, in the config's order; none where the config does
+        not pin the tool.
+
+    """
+    return [
+        each
+        for key, pin in (tools_of(path) or {}).items()
+        if tool_name(key) == name
+        for each in pin.entries
+    ]
 
 
 def caller_tools(
@@ -328,8 +347,9 @@ def read_pins(
             )
             continue
         if found and name in majors:
+            versions = [each.version for each in tools[found[0]].entries]
             chosen, refused = select_majors(
-                name, config, tools[found[0]].entries, majors[name], input_of
+                name, config, versions, majors[name], input_of
             )
             errors += refused
             pins[name] = (found[0], chosen)

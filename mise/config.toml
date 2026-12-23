@@ -2056,7 +2056,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/deny"
 
 [tasks."lint:rust"]
-description = "Rust lint + format check (clippy at every stable group, restriction minus named contradictions, and each named nursery lint; rustfmt at its stable maximum)"
+description = "Rust lint + format check (clippy at every stable group, restriction minus named contradictions, and each named nursery lint; rustfmt at its stable maximum; every rust pin names its rustup profile)"
 dir = "{{cwd}}"
 # The Rust half of the language layer (#445). clippy compiles PACKAGES
 # through cargo, not a file list, so `org_tracked` cannot feed it — the
@@ -2141,6 +2141,10 @@ dir = "{{cwd}}"
 # pinned toolchain. `cargo fetch --locked` first, the lint:deny
 # precedent — fetching pinned inputs is the same category as fetching the
 # toolchain.
+#
+# The `rust` pin itself is held first: an entry that names no rustup
+# profile is red (#2982), because the machine's then decides, and
+# rustup's default adds html docs no task reads.
 #
 # The body is belt/rust_lint.py's `lint`, its skip included, which
 # says why each step is there (#1911, #2706).

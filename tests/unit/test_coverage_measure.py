@@ -325,9 +325,10 @@ def test_llvm_tools_missing_on_the_stable_pin_names_the_pin(row: Row) -> None:
     assert status == 1
     assert not out
     assert err == (
-        f"{LABEL}: llvm-tools component missing — declare it with the\n"
-        '  rust pin in mise.toml: rust = { version = "1.xx.x", components ='
-        ' "llvm-tools" }\n'
+        f"{LABEL}: llvm-tools component missing — declare it with the rust pin in"
+        " mise.toml:\n"
+        '  rust = { version = "1.xx.x", profile = "minimal",'
+        ' components = "clippy,rustfmt,llvm-tools" }\n'
         "  (installed with the toolchain, before tasks run — never mid-run)\n"
     )
 
@@ -351,7 +352,8 @@ def test_llvm_tools_missing_on_the_nightly_names_the_nightly(row: Row) -> None:
     assert err == (
         f"{LABEL}: llvm-tools component missing on {NIGHTLY} — declare it with\n"
         "  the nightly's pin in mise.toml:\n"
-        f'    {{ version = "{NIGHTLY}", components = "rust-src,llvm-tools" }}\n'
+        f'    {{ version = "{NIGHTLY}", profile = "minimal",'
+        ' components = "rust-src,llvm-tools" }\n'
         "  (installed with the toolchain, before tasks run — never mid-run)\n"
     )
 
@@ -1236,8 +1238,12 @@ def test_no_declared_nightly_is_red_with_its_pin(row: Row) -> None:
         "  (cargo llvm-cov --branch passes -Z flags stable refuses). Declare the"
         " dated\n"
         "  nightly in this repo's mise.toml, both toolchains under one rust pin:\n"
-        '    rust = ["1.xx.x", { version = "nightly-YYYY-MM-DD", components ='
-        ' "rust-src,llvm-tools" }]\n'
+        "    rust = [\n"
+        '      { version = "1.xx.x", profile = "minimal",'
+        ' components = "clippy,rustfmt,llvm-tools" },\n'
+        '      { version = "nightly-YYYY-MM-DD", profile = "minimal",'
+        ' components = "rust-src,llvm-tools" },\n'
+        "    ]\n"
         '    [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"\n'
     )
 

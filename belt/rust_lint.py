@@ -45,6 +45,7 @@ from belt import (
     selections,
     tracked,
 )
+from belt.release import caller_pins
 from belt.rust_task import (
     NO_CARGO,
     PIN,
@@ -56,6 +57,7 @@ from belt.rust_task import (
     register,
     run,
     surface,
+    toolchain_pin,
 )
 from belt.skipped import skipped
 from belt.tree import MISE
@@ -220,9 +222,9 @@ def preflight(installed: list[str]) -> int:
     A repo with a Cargo.toml has rust pinned as a build input; cargo
     absent is a broken toolchain, and skipping would be the
     vacuous-success failure. clippy is a rustup COMPONENT of the repo's
-    own pin, not a belt binary: mise installs rust through rustup and
-    inherits whatever profile the machine already has, so on a minimal
-    profile clippy is simply absent and this task would lint nothing.
+    own pin, not a belt binary: the pin's `minimal` profile brings none
+    (`profiles`), so a pin that does not name clippy has none and this
+    task would lint nothing.
     Asserted with a remedy, never installed: a task-time rustup races
     every other task driving the toolchain (measured twice on the lab's
     v0.18.0 release PR, #117).
@@ -247,6 +249,44 @@ def preflight(installed: list[str]) -> int:
     return status
 
 
+def profiles() -> int:
+    """Hold every toolchain the repository pins to naming its rustup profile.
+
+    mise installs rust through rustup, and an entry that names no
+    profile takes the one the machine is set to. rustup's default adds
+    the html docs: 923 MB and 66,025 files of one stable toolchain,
+    which no task reads and every gate row unpacked from the tool cache
+    (#2982). Every entry of a list is held: mise installs each.
+
+    Returns:
+        0 when every entry names one, else 1 after a finding for each
+        that does not.
+
+    """
+    status = 0
+    for config in tracked.tracked(*caller_pins.CANDIDATES):
+        for pinned in caller_pins.entries_of(Path(config), "rust"):
+            if pinned.profile:
+                continue
+            findings.finding(
+                config,
+                f"rust '{pinned.version}' names no profile — write its entry as:",
+                [
+                    toolchain_pin(pinned.version),
+                    (
+                        "with every component a task runs named in it: minimal"
+                        " brings no clippy and no rustfmt"
+                    ),
+                    (
+                        "without a profile the machine decides, and rustup's default"
+                        " adds the html docs, which no task reads"
+                    ),
+                ],
+            )
+            status = 1
+    return status
+
+
 def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
     """Run lint:rust's checks that read the tracked files, before any cargo.
 
@@ -257,7 +297,7 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
         0 when every one passes, else the task's status.
 
     """
-    status = 0
+    status = profiles()
     local = local_config()
     if local:
         findings.finding(
@@ -668,7 +708,8 @@ def fix() -> int:
         if not has(installed, component):
             raise findings.RefusedError(
                 f"{component} component missing"
-                " — declare it with the rust pin in mise.toml"
+                " — declare it with the rust pin in mise.toml:",
+                [PIN],
             )
     return fix_leg()
 

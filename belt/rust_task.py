@@ -5,7 +5,8 @@ lint:msrv's body (belt/msrv_lint.py) and lint:rust's and fix:rust's
 with this process's streams or read, the gate's features and compile
 surface, the installed components, and the pgrx derivation and
 provisioning. Written once here, so the helpers cannot drift apart on
-any of them. The tree's workspaces are belt/rust_workspaces.py's
+any of them. So is the form a Rust pin is written in, for every remedy
+that shows one (#2982). The tree's workspaces are belt/rust_workspaces.py's
 `resolved()` (#2004, #2011), and the clippy ladder is
 belt/clippy_ladder.py's.
 
@@ -28,8 +29,46 @@ if TYPE_CHECKING:
     from belt.gate_surface import Crate
 
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
-PIN = 'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }'
 NO_CARGO = "Cargo.toml present but cargo missing — pin rust in mise.toml"
+
+
+def toolchain_pin(version: str, components: str = "") -> str:
+    """Write one toolchain's entry in the `rust` pin, as lint:rust holds it.
+
+    The profile is named so that the pin, not the machine, decides what
+    is installed: rustup's default adds the html docs, which no task
+    reads and every gate row would unpack (#2982).
+
+    Returns:
+        The inline table.
+
+    """
+    named = f', components = "{components}"' if components else ""
+    return f'{{ version = "{version}", profile = "minimal"{named} }}'
+
+
+def nightly_pin(version: str) -> str:
+    """Write the dated nightly's entry: what fuzzing and branch coverage need.
+
+    Returns:
+        The inline table.
+
+    """
+    return toolchain_pin(version, "rust-src,llvm-tools")
+
+
+STABLE = toolchain_pin("1.xx.x", "clippy,rustfmt,llvm-tools")
+PIN = f"rust = {STABLE}"
+
+
+def both_pins(nightly: str) -> list[str]:
+    """Write the pin of a repository that declares the nightly beside stable.
+
+    Returns:
+        The pin's lines.
+
+    """
+    return ["rust = [", f"  {STABLE},", f"  {nightly_pin(nightly)},", "]"]
 
 
 def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:

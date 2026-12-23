@@ -451,20 +451,14 @@ def llvm_tools(toolchain: str | None) -> None:
         return
     if toolchain is None:
         raise findings.RefusedError(
-            "llvm-tools component missing — declare it with the",
-            [
-                (
-                    'rust pin in mise.toml: rust = { version = "1.xx.x", components ='
-                    ' "llvm-tools" }'
-                ),
-                LLVM_WHEN,
-            ],
+            "llvm-tools component missing — declare it with the rust pin in mise.toml:",
+            [rust_task.PIN, LLVM_WHEN],
         )
     raise findings.RefusedError(
         f"llvm-tools component missing on {toolchain} — declare it with",
         [
             "the nightly's pin in mise.toml:",
-            f'  {{ version = "{toolchain}", components = "rust-src,llvm-tools" }}',
+            f"  {rust_task.nightly_pin(toolchain)}",
             LLVM_WHEN,
         ],
     )
@@ -840,10 +834,7 @@ def rust_branches_leg() -> list[str]:
                     " the dated"
                 ),
                 "nightly in this repo's mise.toml, both toolchains under one rust pin:",
-                (
-                    '  rust = ["1.xx.x", { version = "nightly-YYYY-MM-DD", components ='
-                    ' "rust-src,llvm-tools" }]'
-                ),
+                *(f"  {line}" for line in rust_task.both_pins("nightly-YYYY-MM-DD")),
                 '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
             ],
         )

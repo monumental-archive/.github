@@ -606,8 +606,9 @@ def test_no_llvm_tools_is_red_by_name(planted: Planted) -> None:
     assert done.returncode == 1
     assert done.stderr == (
         f"{LABEL}: the extension is measured here and llvm-tools is missing —"
-        " declare it with the\n  rust pin in mise.toml: rust = { version ="
-        ' "1.xx.x", components = "llvm-tools" }\n'
+        " declare it with the rust pin in mise.toml:\n"
+        '  rust = { version = "1.xx.x", profile = "minimal",'
+        ' components = "clippy,rustfmt,llvm-tools" }\n'
     )
 
 

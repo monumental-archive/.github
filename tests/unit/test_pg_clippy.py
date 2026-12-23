@@ -346,7 +346,10 @@ def test_clippy_missing_is_red(
     assert (
         finding(
             "clippy component missing — declare it with the rust pin in mise.toml:",
-            'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }',
+            (
+                'rust = { version = "1.xx.x", profile = "minimal",'
+                ' components = "clippy,rustfmt,llvm-tools" }'
+            ),
         )
         in err
     )
