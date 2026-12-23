@@ -116,13 +116,29 @@ SIGNOFF = f"Signed-off-by: {NAME} <{EMAIL}>"
 # An inherited GIT_DIR, GIT_INDEX_FILE or GIT_WORK_TREE overrides the
 # working directory, so the scratch tree's git would write into the
 # CALLING repository, and GIT_CONFIG_PARAMETERS carries a caller's
-# `git -c`: none is let through. The machine's git configuration is not
-# read, so an excludes file, a hook or a signing key of the caller's
-# changes nothing in what is assembled. Who commits, the probe and any
-# inner task alike, is the identity the sign-off names.
+# `git -c`: none is let through. Then every input git takes from the
+# machine and not from the repository, each shut, so that what is
+# assembled is the same everywhere:
+#   the global and system configuration (git-config, FILES);
+#   the per-user ignore file, core.excludesFile's default, which a null
+#     global configuration leaves in play (gitignore);
+#   the per-user attributes file, core.attributesFile's default, and the
+#     system one (gitattributes);
+#   the directory a new repository is copied from, hooks and
+#     info/exclude with it: empty copies nothing (git-init, TEMPLATE
+#     DIRECTORY).
+# Last, who commits, the probe and any inner task alike: the identity
+# the sign-off names.
 GIT = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": os.devnull,
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": os.devnull,
+    "GIT_ATTR_NOSYSTEM": "1",
+    "GIT_TEMPLATE_DIR": "",
     "GIT_AUTHOR_NAME": NAME,
     "GIT_AUTHOR_EMAIL": EMAIL,
     "GIT_COMMITTER_NAME": NAME,

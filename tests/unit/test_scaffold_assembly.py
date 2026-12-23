@@ -55,11 +55,18 @@ PROBE = {
 }
 ASSEMBLED = f"{TASK}: 4 stub(s) assembled into a scratch repository"
 GREEN = f"{TASK}: 2 fixer(s) then 3 gate task(s), all green"
-# The only git variables a call meets: no configuration of the machine's,
-# and who commits in the scratch tree.
+# The only git variables a call meets: every input git takes from the
+# machine shut, and who commits in the scratch tree.
 GIT = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": "/dev/null",
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": "/dev/null",
+    "GIT_ATTR_NOSYSTEM": "1",
+    "GIT_TEMPLATE_DIR": "",
     "GIT_AUTHOR_NAME": "scaffold probe",
     "GIT_AUTHOR_EMAIL": "probe@invalid",
     "GIT_COMMITTER_NAME": "scaffold probe",
@@ -327,15 +334,41 @@ def test_the_scratch_commit_is_the_probes(
     )
 
 
-def test_the_callers_git_configuration_is_not_read(
-    canon: Canon, run: Callable[[], tuple[int, str, str]], tmp_path: Path
+@pytest.mark.parametrize("name", [".gitconfig", ".config/git/ignore"])
+def test_the_callers_ignore_file_leaves_no_stub_out(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], name: str
 ) -> None:
-    """A global excludes file naming a stub and src/ leaves neither out."""
-    ignore = tmp_path / "ignore"
+    """An ignore file, configured or the per-user default: nothing is missing."""
+    ignore = canon.home / ".config/git/ignore"
+    ignore.parent.mkdir(parents=True)
     ignore.write_text("deny.toml\nsrc/\n")
-    (canon.home / ".gitconfig").write_text(f"[core]\n\texcludesFile = {ignore}\n")
+    if name == ".gitconfig":
+        named = ignore.rename(canon.home / "ignore")
+        (canon.home / name).write_text(f"[core]\n\texcludesFile = {named}\n")
     assert run()[0] == 0
     assert set(canon.git("ls-files").splitlines()) == {*STUBS.values(), *PROBE}
+
+
+def test_the_callers_attributes_change_no_stub(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A per-user attributes file normalising line ends: a stub's are kept."""
+    attributes = canon.home / ".config/git/attributes"
+    attributes.parent.mkdir(parents=True)
+    attributes.write_text("deny.toml text\n")
+    (canon.tree / "scaffold/deny.toml").write_bytes(b"[graph]\r\n")
+    assert run()[0] == 0
+    assert canon.git("ls-files", "--eol", "deny.toml").startswith("i/crlf ")
+
+
+def test_the_scratch_repository_is_copied_from_no_template(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """The template git ships brings no hook and no exclude file."""
+    assert run()[0] == 0
+    git_dir = canon.bin / "assembled/.git"
+    assert not (git_dir / "hooks").exists()
+    assert not (git_dir / "info/exclude").exists()
 
 
 def test_an_inherited_git_variable_is_scrubbed(
