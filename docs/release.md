@@ -306,8 +306,9 @@ remote: - refusing to allow a GitHub App to create or update
 ```
 
 The release commit is on the default branch, the version is not
-tagged, nothing publishes, and no re-run can succeed until the default
-branch's workflow files equal the release commit's again. Every
+tagged, nothing publishes, and no run can tag it until the default
+branch's workflow files equal the release commit's again; the first run
+of the release workflow after that does (#3008). Every
 repository auto-merges canon bumps, and a canon bump changes every
 workflow pin, so this is the ordinary way to meet it: edtf v1.3.5 was
 stranded by its canon bump (edtf#260) merging from the same queue

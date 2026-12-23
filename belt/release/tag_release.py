@@ -1,7 +1,8 @@
 """Tag the merged Release PR and cut its draft release (release phase 1).
 
-`belt tag-release` is release phase 1, step 2: the Release PR has been
-merged, so it tags it and cuts the draft release. It publishes nothing:
+`belt tag-release` is release phase 1, step 2: where the default branch
+holds a release commit without a tag, it tags that commit and cuts the
+draft release. It publishes nothing:
 pushing the tag is what starts phase 2 (the repository's publish
 workflow), which builds, proves, signs and fills the draft. Org canon;
 docs/release.md says where it sits.
@@ -19,15 +20,21 @@ org's v* creation ruleset: this job is the only place in the org a
 release tag can come from. The step sets the remote and `GH_TOKEN`;
 this command reads `GITHUB_REPOSITORY`.
 
-A RESUME IS ASKED OF HEAD, before the plan (#864). A re-dispatch onto a
-commit that already carries its release tag has nothing left to do: the
-tag is minted and the version spent. That is not a failure, and a
-release path that reds when it should no-op is what trains people to
-re-run past red. The plan cannot answer it: once the tag is on HEAD the
-commit range is empty, so `stele derive release-plan` correctly reports
-`release=false` and names no tag at all. The highest tag wins if a
-commit somehow carries several, so the anomaly is reported
-deterministically.
+THE BRANCH IS ASKED, NOT THE EVENT (#3008). Whether a release commit has
+its tag is a fact about the branch, and one run's event is no reliable
+witness of it: the merge queue pushes several entries as one update, a
+pending run is replaced by a newer one, and a workflow_dispatch runs at
+the branch's tip. So every run looks, and whichever finds the release
+commit awaiting a tag tags it: the last first-parent commit that wrote
+CHANGELOG.md, when no release tag contains it and it is a release commit
+(below). Only the last writer, never every untagged one: a release
+commit that a later revert took back must not be tagged. The commit is
+checked out before its plan is derived, because a plan covers the
+history up to HEAD.
+
+NOTHING AWAITING IS A SUCCESS, said in one line. Most runs find nothing
+to tag, and a release path that reds when it should no-op is what trains
+people to re-run past red (#864).
 
 A REFUSED PLAN is reported as one (#864): the job went red carrying
 stele's message and nothing of this step's, so a refused plan could not
@@ -35,11 +42,11 @@ be told from a crashed binary. stele's exit status is the one signal:
 it refuses with a non-zero exit, and a refused plan is never read
 (#2310).
 
-ONLY A RELEASE COMMIT IS TAGGED. A workflow_dispatch on an ordinary
-commit would otherwise mint a tag for a version whose manifests and
-changelog were never prepared. The subject compared against is the
-plan's own rendering, so the guard and the commit that satisfies it come
-from one template.
+ONLY A RELEASE COMMIT IS TAGGED. Any other commit that writes the
+changelog would otherwise mint a tag for a version whose manifests were
+never prepared. The subject compared against is the plan's own
+rendering, so the test and the commit that passes it come from one
+template.
 
 THE PGRX UPGRADE PATH (seam 5 of #358). The path is derived on the
 Release PR against the release published at derivation time, and the PR
@@ -49,7 +56,10 @@ be superseded, and the publish guard (build-pgrx-extension.yml) would
 find it only after this tag exists, burning an immutable version number
 (release-lab v0.24.3). This is the same check at the last reversible
 moment: a stale derivation refuses the MINT, and nothing burns. The
-predecessor is belt/release/pgrx/previous_release.py's (#1592). It is
+missing path is a file of the release commit, which no later commit
+changes, so the recovery is to revert that commit: the Release PR is
+then regenerated with a path derived against what is published now
+(#3033). The predecessor is belt/release/pgrx/previous_release.py's (#1592). It is
 here rather than in the plan because it compares a derived file against
 what a DIFFERENT release published, which the plan has no reach into.
 No control files, or no installable predecessor, pass.
@@ -73,9 +83,9 @@ by comparing that ref's workflow files with the default branch's tip,
 and the tag-mint App holds no `workflows` permission, by decision
 (#165). A workflow-changing commit merged after the release commit
 makes the push refusable until the default branch's workflow files
-equal the release commit's again (edtf v1.3.5: refused twice). A
-refused push mints nothing and spends nothing, so the local tag is
-dropped with it. Any other push failure keeps git's own output and
+equal the release commit's again (edtf v1.3.5: refused twice); the next
+run after that tags it. A refused push mints nothing and spends nothing,
+so the local tag is dropped with it. Any other push failure keeps git's own output and
 status.
 
 THE DRAFT. The notes are the plan's changelog section, the text
@@ -98,6 +108,7 @@ from belt import decoded, findings, inputs
 from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
 
+CHANGELOG = "CHANGELOG.md"
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
 
 
@@ -114,26 +125,27 @@ def git(*args: str) -> str:
     ).stdout
 
 
-def version_key(tag: str) -> tuple[int, ...]:
-    """Order release tags as `sort -V` does for `v<major>.<minor>.<patch>`.
+def untagged_writer() -> tuple[str, str] | None:
+    """Find the last commit to write the changelog, unless it has its tag.
 
     Returns:
-        The tag's numbers, in order.
+        The commit and its subject; None, said in one line, when no
+        commit wrote the changelog or a release tag contains the last.
 
     """
-    digits = "".join(c if c.isdecimal() else " " for c in tag)
-    return tuple(int(n) for n in digits.split())
-
-
-def resumed() -> str:
-    """Name the release tag HEAD already carries, the highest if several.
-
-    Returns:
-        The tag, or empty when HEAD carries none.
-
-    """
-    tags = git("tag", "--points-at", "HEAD", "v[0-9]*").split()
-    return max(tags, key=version_key) if tags else ""
+    written = git("log", "-1", "--first-parent", "--format=%H %s", "--", CHANGELOG)
+    if not written:
+        print(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
+        return None
+    commit, _, subject = written.rstrip("\n").partition(" ")
+    tags = git("tag", "--list", "v[0-9]*", "--contains", commit).split()
+    if tags:
+        print(
+            f"nothing awaits a tag: {commit}, the last commit to write"
+            f" {CHANGELOG}, is in {', '.join(tags)}"
+        )
+        return None
+    return commit, subject
 
 
 def derive(plan: Path, repo: str) -> dict[str, object]:
@@ -198,6 +210,25 @@ def field(document: dict[str, object], *path: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def is_release_commit(plan: dict[str, object], subject: str) -> bool:
+    """Judge by its subject whether a commit is the one its plan describes.
+
+    Returns:
+        Whether the plan is a release whose commit subject opens `subject`.
+
+    Raises:
+        findings.RefusedError: the plan is a release and names no commit
+            subject, so any commit would pass.
+
+    """
+    if plan.get("release") is not True:
+        return False
+    expected = field(plan, "commit", "subject")
+    if not expected:
+        raise findings.RefusedError("the plan names no release commit")
+    return subject.startswith(expected)
+
+
 def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
     """Refuse the mint where a pgrx extension has no path from its predecessor.
 
@@ -228,18 +259,11 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
                 f"refusing to mint {tag} — no upgrade path {upgrade}"
                 f" from published {prev.version} ({prev.tag})",
                 [
-                    (
-                        f"The Release PR derived its path before {prev.tag}"
-                        " finished publishing"
-                    ),
+                    f"The Release PR derived its path before {prev.tag} was published",
                     f"(#358 seam 5). No tag was minted, so {version} is NOT burned:",
-                    (
-                        "once the in-flight publish is complete, refresh the"
-                        " derivation via"
-                    ),
-                    "the Release-PR leg (a push to the default branch, or the",
-                    "release-published trigger) and re-run this job on the refreshed",
-                    "release commit.",
+                    "revert the release commit in one pull request. The Release PR is",
+                    "then regenerated from the default branch, with a path derived",
+                    "against what is published now (docs/runbook.md).",
                 ],
             )
 
@@ -282,8 +306,8 @@ def mint(tag: str, version: str) -> None:
             f" tag-mint App create a ref that would change them. {tag} has not"
             f" been minted and {version} is not spent. Land one change on the"
             " default branch that makes its workflow files equal to the release"
-            " commit's again (the commit that moved them, reverted), then re-run"
-            " this job (docs/runbook.md).",
+            " commit's again (the commit that moved them, reverted); the next run"
+            " of the release workflow then tags it (docs/runbook.md).",
             annotate=True,
         )
     sys.stderr.write(push.stderr)
@@ -296,30 +320,28 @@ def mint(tag: str, version: str) -> None:
 
 
 def tag_release(repo: str, plan_path: Path) -> None:
-    """Resume, or derive the plan, check it, mint the tag and cut the draft.
+    """Tag the release commit awaiting one and cut its draft, if there is one.
 
     Raises:
         findings.RefusedError: a refusal or a failed step, with the
             step's status.
 
     """
-    already = resumed()
-    if already:
-        print(f"already minted, nothing to do: {already}")
+    writer = untagged_writer()
+    if writer is None:
         return
+    commit, subject = writer
+    git("checkout", "--quiet", "--detach", commit)
     plan = derive(plan_path, repo)
+    if not is_release_commit(plan, subject):
+        print(
+            f"nothing awaits a tag: {commit}, the last commit to write"
+            f" {CHANGELOG}, is not a release commit: {subject}"
+        )
+        return
     version, tag = field(plan, "version"), field(plan, "tag")
     if not tag or not version:
         raise findings.RefusedError("the plan names no tag to mint")
-    subject = field(plan, "commit", "subject")
-    if not subject:
-        raise findings.RefusedError(f"the plan names no release commit for {tag}")
-    (head_subject,) = git("log", "-1", "--pretty=%s").splitlines()
-    if not head_subject.startswith(subject):
-        raise findings.RefusedError(
-            f"HEAD is not the release commit for {tag}",
-            [f"expected: {subject}", f"subject:  {head_subject}"],
-        )
     check_upgrade_paths(repo, tag, version)
     mint(tag, version)
     sys.stdout.flush()
@@ -343,7 +365,7 @@ def tag_release(repo: str, plan_path: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    """Tag the release commit and cut its draft release.
+    """Tag the release commit awaiting a tag and cut its draft release.
 
     An input not set is the reader's refusal, before any other act.
 
