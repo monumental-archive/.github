@@ -152,7 +152,10 @@ def refusal() -> findings.RefusedError:
         The group's one refusal, written once.
 
     """
-    with pytest.RaisesGroup(findings.RefusedError) as raised:
+    with pytest.RaisesGroup(
+        findings.RefusedError,
+        match=r"^a manifest's workspace is not in the tree$",
+    ) as raised:
         rust_workspaces.resolved()
     [refused] = raised.value.exceptions
     assert isinstance(refused, findings.RefusedError)

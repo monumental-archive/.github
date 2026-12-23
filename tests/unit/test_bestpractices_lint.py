@@ -118,6 +118,24 @@ def test_a_file_elsewhere_is_not_the_apps(
     )
 
 
+def test_the_tree_judged_is_the_working_one(
+    tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A GIT_DIR naming another repository does not hide the tree's file."""
+    other = tmp_path / "other"
+    other.mkdir()
+    track(other)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert tree({".bestpractices.json": CLEAN}) == (
+        0,
+        ["lint:bestpractices: 1 file(s) clean"],
+        [],
+    )
+
+
 def test_an_untracked_file_is_not_judged(
     tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
     tmp_path: Path,
@@ -225,17 +243,15 @@ def test_a_file_over_the_size_cap_is_red(
         ),
     ],
 )
+@pytest.mark.parametrize("name", [".bestpractices.json", STUB])
 def test_an_unreadable_file_is_refused_by_name(
     tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
+    name: str,
     text: str,
     error: str,
 ) -> None:
-    """A file the app cannot read either is red, the problem named."""
-    assert tree({".bestpractices.json": text}) == (
-        1,
-        [],
-        [f"lint:bestpractices: .bestpractices.json{error}"],
-    )
+    """A file the app cannot read either is red, the stub too, and only once."""
+    assert tree({name: text}) == (1, [], [f"lint:bestpractices: {name}{error}"])
 
 
 def test_one_red_file_reds_the_run(
@@ -305,6 +321,16 @@ def test_the_same_answer_outside_the_stub_is_clean(
 
 
 # The judgement of one file, as refusals (#2706).
+def test_the_red_files_are_raised_as_one_group(
+    tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
+) -> None:
+    """The group is named for the lint, and holds each refusal."""
+    tree({".bestpractices.json": "[]"})
+    with pytest.RaisesGroup(findings.RefusedError) as refused:
+        bestpractices_lint.main([])
+    assert refused.value.message == "lint:bestpractices is red"
+
+
 def test_a_red_file_is_judged_one_refusal_per_rule(
     tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
 ) -> None:
@@ -331,6 +357,21 @@ def test_a_clean_file_is_judged_no_refusal(
     """Nothing to say is an empty list."""
     tree({".bestpractices.json": CLEAN})
     assert bestpractices_lint.judged(".bestpractices.json", CANON_URL) == []
+
+
+def test_every_pre_set_answer_is_judged_to_the_files_end() -> None:
+    """`?`, null and a citing answer owe nothing, and none ends the walk."""
+    answers: dict[str, str | None] = {
+        "asked_status": "?",
+        "empty_status": None,
+        "cited_status": "Met",
+        "cited_justification": f"Org-wide: {CANON_URL}blob/main/SECURITY.md",
+        "bare_status": "Met",
+        "bare_justification": None,
+        "elsewhere_status": "Unmet",
+        "elsewhere_justification": "https://example.com/",
+    }
+    assert bestpractices_lint.unsourced(answers, CANON_URL) == ["bare", "elsewhere"]
 
 
 @pytest.mark.parametrize("canon_url", [CANON_URL, "X"])

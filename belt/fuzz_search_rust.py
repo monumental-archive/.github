@@ -186,7 +186,7 @@ class Search:
         self.work = work
         self.secs = fuzz_search.budget()
         self.failed: list[str] = []
-        self.crashed = 0
+        self.crashed = False
         self.env = os.environ | {"RUSTUP_TOOLCHAIN": nightly}
 
     def scratch(self, target: str, name: str) -> Path:
@@ -265,7 +265,7 @@ class Search:
                 " repo-deep-tests.yml to propose; replay it with:"
                 f" cargo fuzz run {target} {artifacts}/{name}",
             )
-        self.crashed += staged
+        self.crashed |= staged > 0
         return staged
 
     def keep(self, target: str, crashes: int) -> None:

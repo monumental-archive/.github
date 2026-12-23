@@ -386,13 +386,13 @@ def account(manifest: str) -> object:
 def main(argv: list[str]) -> int:
     """Run the check once per workspace root, past a red one.
 
-    A red root's refusal is written here and the next root still runs.
-    Roots that cannot be derived end the command at the launcher, with
+    A red root's refusal is written here and the next root still runs;
+    the launcher reds a task that wrote a finding (#2280). Roots that
+    cannot be derived end the command there too, with
     belt/rust_workspaces.py's refusals.
 
     Returns:
-        0 when every root is green or nothing is tracked, 1 when any
-        root is red.
+        0: a red root is its finding.
 
     Raises:
         findings.RefusedError: cargo is missing.
@@ -406,11 +406,9 @@ def main(argv: list[str]) -> int:
         return skipped("no Cargo.toml tracked")
     if shutil.which("cargo") is None:
         raise findings.RefusedError(NO_CARGO)
-    status = 0
     for manifest in rust_workspaces.resolved():
         try:
             check(account(manifest), manifest)
         except findings.RefusedError as refused:
             refused.write()
-            status = 1
-    return status
+    return 0

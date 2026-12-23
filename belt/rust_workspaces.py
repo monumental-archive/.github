@@ -44,10 +44,6 @@ from belt import findings, selections, tracked
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-# The tracked manifests a workspace can be rooted at: every Cargo.toml
-# outside a vendored tree, which is upstream's code (config.toml's
-# enumerating-walk rule).
-
 TOP_MANIFEST = "Cargo.toml"
 
 REMEDY = "give it its own [workspace] table, or make it a member of a tracked workspace"

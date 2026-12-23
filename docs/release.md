@@ -306,8 +306,9 @@ remote: - refusing to allow a GitHub App to create or update
 ```
 
 The release commit is on the default branch, the version is not
-tagged, nothing publishes, and no re-run can succeed until the default
-branch's workflow files equal the release commit's again. Every
+tagged, nothing publishes, and no run can tag it until the default
+branch's workflow files equal the release commit's again; the first run
+of the release workflow after that does (#3008). Every
 repository auto-merges canon bumps, and a canon bump changes every
 workflow pin, so this is the ordinary way to meet it: edtf v1.3.5 was
 stranded by its canon bump (edtf#260) merging from the same queue
@@ -394,8 +395,10 @@ consumer runs.
 
 ### A draft explains itself
 
-`belt tag-release` cuts the release as a **draft** and phase 2 publishes it.
-Anything that stops in between leaves the draft behind: the tag is already
+`belt tag-release` cuts the release as a **draft**, then pushes the tag,
+and phase 2 publishes the draft. A run that stops before the push has spent
+nothing: the next run brings the same draft up to date and tags it (#3043).
+Anything that stops after it leaves the draft behind: the tag is already
 minted and immutable, so the version number is spent and the release is
 correctly *burned* — but the draft is outside that taxonomy, and until
 [#597](https://github.com/monumental-archive/.github/issues/597) nothing

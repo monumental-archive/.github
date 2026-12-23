@@ -69,10 +69,9 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
     in a subshell holding that major's ICU headers and Postgres (#1774,
     #1940); the rest compile with the gate's own features, a cargo-fuzz
     harness with `--cfg fuzzing` too, as cargo-fuzz builds it (#2093). A
-    red
-    compile is at the DERIVED number, which the plan has already held
-    each promise to, so msrv_plan.py says what that means (#1850) and
-    the remedy never reads as "raise the promise"; the status stays
+    red compile is at the DERIVED number, which the plan has already
+    held each promise to, so msrv_plan.py says what that means (#1850)
+    and the remedy never reads as "raise the promise"; the status stays
     cargo's own.
 
     Returns:
@@ -224,9 +223,9 @@ def every_root(roots: Sequence[str], listing: bytes) -> Compiled:
 
 
 def verified() -> Compiled:
-    """Read the tree's workspaces and the pins once, then run every root.
+    """Read the pins and the tree's workspaces once, then run every root.
 
-    The roots and the pins are read whatever the other gave: neither
+    The pins and the roots are read whatever the other gave: neither
     reads the other, so a run missing both says both, the roots' first.
 
     Returns:
@@ -238,22 +237,23 @@ def verified() -> Compiled:
             (with mise's status), or both, in that order.
 
     """
-    refused: list[Exception] = []
-    roots: list[str] = []
-    try:
-        roots = rust_workspaces.resolved()
-    except ExceptionGroup as unplaced:
-        refused.append(unplaced)
     # Read once, before any workspace: the pins are the machine's, not a
     # workspace's.
     pins = ["mise", "ls", "rust", "--json"]
     status, listed = output(pins)
+    unread: list[Exception] = []
     if status != 0:
-        refused.append(
+        unread.append(
             findings.RefusedError(f"{' '.join(pins)} exited {status}", status=status)
         )
-    if refused:
-        raise ExceptionGroup("the roots or the pins could not be read", refused)
+    try:
+        roots = rust_workspaces.resolved()
+    except ExceptionGroup as unplaced:
+        raise ExceptionGroup(
+            "the roots could not be named", [unplaced, *unread]
+        ) from None
+    if unread:
+        raise ExceptionGroup("the pins could not be read", unread)
     return every_root(roots, listed)
 
 

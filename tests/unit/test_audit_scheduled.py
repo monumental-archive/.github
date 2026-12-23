@@ -162,7 +162,7 @@ def test_a_belt_config_naming_no_audit_task_is_refused(
     helper_state.enter(monkeypatch)
     status = checked()
     out, err = capfd.readouterr()
-    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == [
         (
             "lint:audit-scheduled: no audit:* tasks found in mise/config.toml"
@@ -184,7 +184,7 @@ def test_a_prefix_name_is_not_its_longer_sibling(
     helper_state.enter(monkeypatch)
     status = checked()
     _out, err = capfd.readouterr()
-    assert status == audit_scheduled.EXIT_RED
+    assert status == 1
     assert err.splitlines() == unscheduled(" audit:fuzz")
 
 
@@ -231,7 +231,7 @@ def test_own_tasks_and_no_workflow_are_red(
     helper_state.enter(monkeypatch, "audit:custom", "audit:other")
     status = checked()
     out, err = capfd.readouterr()
-    assert status == audit_scheduled.EXIT_RED
+    assert status == 1
     assert err.splitlines() == NO_FLOWS
     assert out == ""
 
@@ -248,7 +248,7 @@ def test_a_red_belt_half_stays_red(
     helper_state.enter(monkeypatch, "audit:custom")
     status = checked()
     out, err = capfd.readouterr()
-    assert status == audit_scheduled.EXIT_RED
+    assert status == 1
     assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
     collected = (
         "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
@@ -307,7 +307,7 @@ def test_a_file_outside_the_workflows_schedules_nothing(
     helper_state.enter(monkeypatch)
     status = checked()
     _out, err = capfd.readouterr()
-    assert status == audit_scheduled.EXIT_RED
+    assert status == 1
     assert err.splitlines() == unscheduled(" audit:fuzz")
 
 
@@ -322,7 +322,7 @@ def test_own_tasks_need_the_identity(
     monkeypatch.setattr(identity, "ROOT", helper_state.tmp)
     status = checked()
     out, err = capfd.readouterr()
-    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert (status, out) == (1, "")
     declaration = helper_state.tmp / "security" / "identity.toml"
     assert err.splitlines() == [
         (
@@ -357,7 +357,7 @@ def test_a_belt_config_not_utf8_is_an_error(
     helper_state.enter(monkeypatch)
     status = checked()
     out, err = capfd.readouterr()
-    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err == (
         "lint:audit-scheduled: mise/config.toml is not TOML:"
         " not UTF-8: byte 7 cannot be decoded\n"
@@ -374,7 +374,7 @@ def test_unenumerable_own_tasks_are_red(
     helper_state.enter(monkeypatch, status=1)
     status = checked()
     out, err = capfd.readouterr()
-    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == [
         (
             "lint:audit-scheduled: 'mise tasks ls --hidden --json' failed"
@@ -394,7 +394,7 @@ def test_own_tasks_some_unrun_are_red_each_named(
     helper_state.enter(monkeypatch, "audit:custom", "audit:other", "audit:third")
     status = checked()
     out, err = capfd.readouterr()
-    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert (status, out) == (1, "")
     assert err.splitlines() == [
         (
             "lint:audit-scheduled: repo-defined audit task(s) no workflow"
@@ -422,22 +422,28 @@ def test_no_own_task_never_asks_for_the_canon(
     assert out.splitlines() == [NONE_OWN]
 
 
-def test_the_config_is_asked_of_the_working_tree(
+def test_the_tree_asked_about_is_the_working_one(
     helper_state: Helper,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A GIT_DIR naming another repository does not hide the tree's config."""
+    """A GIT_DIR naming another repository hides neither config nor workflow."""
     helper_state.config(CONFIG)
+    helper_state.plant(
+        "x.yml", "run: mise run audit:fuzz\nrun: mise run audit:fuzz-long\n"
+    )
     other = helper_state.tmp / "other"
     other.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=other, env=helper_state.env, check=True)
     helper_state.enter(monkeypatch)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     status = checked()
-    _out, err = capfd.readouterr()
-    assert status == audit_scheduled.EXIT_RED
-    assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out.splitlines() == [
+        "lint:audit-scheduled: 2 belt audit task(s), every one scheduled",
+        NONE_OWN,
+    ]
 
 
 def test_a_bad_call_names_the_command(
@@ -513,18 +519,3 @@ def test_an_unreadable_file_is_the_one_refusal(tmp_path: Path) -> None:
         str(bad),
         audit_scheduled.EXIT_ERROR,
     )
-
-
-def test_a_canon_with_no_identity_is_the_one_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No declaration to name the canon by: the refusal carries its words."""
-    monkeypatch.setattr(identity, "ROOT", tmp_path)
-    with pytest.raises(findings.RefusedError) as refused:
-        audit_scheduled.canon_of()
-    declaration = tmp_path / "security" / "identity.toml"
-    assert str(refused.value) == (
-        f"{declaration} missing — a tree carrying the belt owes the identity"
-        " declaration (#579)"
-    )
-    assert (refused.value.subject, refused.value.status) == ("", 1)

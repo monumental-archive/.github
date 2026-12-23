@@ -39,23 +39,23 @@ permissions: {}
 jobs:
   tag:
     name: Tag on Release PR merge
-    # The two jobs are mutually exclusive by commit subject, so there is no
-    # ordering race between them to serialise. workflow_dispatch is the
-    # recovery path: re-run the tag step against a release commit whose
-    # first attempt failed — the script refuses anything else.
+    # Every event the workflow receives runs this job, and it asks the
+    # branch, never the event, whether a release commit awaits its tag
+    # (#3008): the merge queue pushes several entries as one update, and
+    # a pending run is replaced by a newer one, so a release commit need
+    # not be the head of any run. Whichever run finds it tags it, and a
+    # run that finds none says so and succeeds.
     #
-    # capability-boundary: this job holds `id-token: write` for exactly
-    # one step — gitsign minting the keyless signature on the release
-    # tag object (#349 S4). It runs no caller-supplied code: its steps
-    # are the canon's `belt tag-release` and the `stele derive release-plan`
-    # it invokes with the canonical configuration; the caller
-    # contributes a tree to read, never a step to execute. The same case
-    # that admitted the scheduled workflows and verify-release: refusing
-    # to sign the tag in order to protect the identity would leave the
-    # release chain's one unsigned pointer unsigned forever.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.event.head_commit.message, 'chore: release v')
+    # capability-boundary: this job runs on every event and holds
+    # `id-token: write` for exactly one step — gitsign minting the
+    # keyless signature on the release tag object (#349 S4). It runs no
+    # caller-supplied code: its steps are the canon's `belt tag-release`
+    # and the `stele derive release-plan` it invokes with the canonical
+    # configuration; the caller contributes a tree to read, never a step
+    # to execute. The same case that admitted the scheduled workflows and
+    # verify-release: refusing to sign the tag in order to protect the
+    # identity would leave the release chain's one unsigned pointer
+    # unsigned forever.
     runs-on: ubuntu-26.04
     permissions:
       # The checkout below clones the CALLER's repository with this job's
@@ -91,6 +91,9 @@ jobs:
           # The tag is pushed with the App token, so the checkout credential
           # is neither needed nor wanted.
           persist-credentials: false
+          # A release-published run's own ref is the tag just published;
+          # the release commit is looked for on the default branch.
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
 
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
@@ -124,7 +127,7 @@ jobs:
           private-key: ${{ secrets.app-private-key }}
           permission-contents: write
 
-      - name: Tag and cut the draft release
+      - name: Cut the draft release and push the tag
         env:
           # The App token, and the only one this step carries: gh reads
           # GH_TOKEN in preference to GITHUB_TOKEN, so the `gh release`
@@ -140,6 +143,10 @@ jobs:
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" tag-release
   release-pr:
     name: Maintain the Release PR
+    # After the tag: while the branch holds a release commit without its
+    # tag, the plan is that same release again, which its own changelog
+    # section refuses. A refused mint is then the run's one red.
+    needs: tag
     # The release-published leg closes seam 5 of #358: this job runs on
     # the push of ordinary commits, which lands BEFORE the previous
     # release's publish has finished — so a derivation that reads "the
@@ -152,10 +159,6 @@ jobs:
     # Release PR refreshes itself with the then-true previous version.
     # The backstop for a merge inside the remaining window is
     # `belt tag-release`, which refuses to mint on a stale path.
-    if: >-
-      (github.event_name == 'push' &&
-      !startsWith(github.event.head_commit.message, 'chore: release v')) ||
-      (github.event_name == 'release' && github.event.action == 'published')
     runs-on: ubuntu-26.04
     permissions:
       # Two readers, both of them ambient-token reads of this
