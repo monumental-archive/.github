@@ -4840,8 +4840,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   branch: `stmtid`, `branch_num`, `branch_kind` and `exec_count`; the
   org's database image installs 2.12.1. Each report now records every
   function's branch rows, and `totals` merges them as it merges
-  statements: by signature, it sums `exec_count` by `stmtid` and
-  `branch_num`, and a branch is covered when its sum is above zero.
+  statements: by signature, it takes the union by `stmtid` and
+  `branch_num`, and a branch is covered when any database took it.
   `plpgsql-branches` is taken branches over all branches, exact over
   any number of databases, so the leg is held to its floor in every
   run and `not-held` is gone, from the reader and from
