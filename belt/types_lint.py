@@ -20,7 +20,8 @@ Every check that can run, runs, and the run is red once:
   and nothing catches it: biome ran clean over a file containing one.
   No compiler flag defeats either, so the belt reads the text, exactly
   as it does for clippy's crate-level allows.
-- `@ts-expect-error` with no written reason after it.
+- `@ts-expect-error` with no written reason after it: the line ends
+  there, or the comment does (`/* @ts-expect-error */`).
 - A package.json tracked and no node_modules: a check against absent
   types is not a weaker check, it is a green one that resolved nothing.
 - tsc's own red on a project, with its status: tsc printed why. tsc
@@ -34,9 +35,11 @@ Neither a tsconfig tsc cannot parse nor `references` is asked of the
 config before the run (#2191, measured on tsc 7.0.2). The first is
 tsc's own red under `-p`, by its diagnostic (TS1005, TS5023, TS6046,
 TS5024, TS5083). References are never followed: a project declaring
-them beside a program of its own is tsc's red under the org's
-`--noEmit` (TS6306, TS6310), and a solution config (`files: []`)
-checks nothing while each project it names is checked on its own.
+them beside a program of its own is tsc's red, because the config it
+names must be composite (TS6306) and may not state `noEmit` (TS6310),
+which `lint:tsconfig-dials` makes every config state; and a solution
+config (`files: []`) checks nothing while each project it names is
+checked on its own.
 
 Usage: belt types-lint
 """
@@ -58,8 +61,8 @@ TASK = "lint:types"
 SOURCES = (":!vendor/**", "*.ts", "*.tsx", "*.mts", "*.cts")
 MANIFESTS = ("package.json", "*/package.json")
 NOCHECK = re.compile(rb"@ts-nocheck")
-# A directive with nothing after it but whitespace: no reason written.
-BARE = re.compile(rb"@ts-expect-error\s*$")
+# A directive whose line or comment ends after it: no reason written.
+BARE = re.compile(rb"@ts-expect-error\s*(?:\*/|$)")
 
 
 def flag_words(text: str) -> list[str]:
@@ -96,15 +99,9 @@ def marked(paths: list[str], pattern: re.Pattern[bytes]) -> list[str]:
     return found
 
 
-def suppressions(sources: list[str]) -> bool:
-    """Refuse the suppressions the compiler cannot retire.
-
-    Returns:
-        True after a finding.
-
-    """
+def suppressions(sources: list[str]) -> None:
+    """Refuse the suppressions the compiler cannot retire."""
     banned = marked(sources, NOCHECK)
-    bare = marked(sources, BARE)
     if banned:
         findings.finding(
             "",
@@ -117,6 +114,7 @@ def suppressions(sources: list[str]) -> bool:
                 ),
             ],
         )
+    bare = marked(sources, BARE)
     if bare:
         findings.finding(
             "",
@@ -129,11 +127,10 @@ def suppressions(sources: list[str]) -> bool:
                 ),
             ],
         )
-    return bool(banned or bare)
 
 
 def listed(text: str, here: str) -> set[str]:
-    """Read the files a `--listFiles` run names.
+    """Read the files a `--listFilesOnly` run names.
 
     Returns:
         Each, relative to `here` where it lies under it.
@@ -161,36 +158,20 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
     with tempfile.TemporaryDirectory() as work:
         for count, cfg in enumerate(configs):
             info = str(Path(work) / f"{count}.tsbuildinfo")
-            done = subprocess.run(
-                [
-                    "tsc",
-                    "-p",  # pragma: no mutate -- tsc reads its options in any case
-                    cfg,
-                    "--tsBuildInfoFile",  # pragma: no mutate -- tsc reads its options in any case
-                    info,
-                    *flags,
-                ],
-            )
+            done = subprocess.run(["tsc", "-p", cfg, "--tsBuildInfoFile", info, *flags])
             if done.returncode != 0:
                 status = status or done.returncode
                 continue
+            # Listed, not checked again. `--noEmit` because a config may
+            # hold an option that is legal only with it.
             files = subprocess.run(
-                [
-                    "tsc",
-                    "-p",  # pragma: no mutate -- tsc reads its options in any case
-                    cfg,
-                    "--noEmit",  # pragma: no mutate -- tsc reads its options in any case
-                    "--noCheck",  # pragma: no mutate -- tsc reads its options in any case
-                    "--listFiles",
-                    "--tsBuildInfoFile",  # pragma: no mutate -- tsc reads its options in any case
-                    str(Path(work) / f"{count}.info"),
-                ],
+                ["tsc", "-p", cfg, "--noEmit", "--listFilesOnly"],
                 capture_output=True,
                 text=True,
                 env=env,
             )
             if files.returncode != 0:
-                print(files.stdout, end="")
+                print(files.stdout, end="", flush=True)
                 status = status or files.returncode
                 continue
             seen |= listed(files.stdout, here)
@@ -209,6 +190,7 @@ def main(argv: list[str]) -> int:
     )
     parser.parse_args(argv)
 
+    before = findings.written()
     sources = tracked.tracked(*SOURCES)
     if not sources:
         return skipped("no TypeScript tracked")
@@ -227,17 +209,11 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
-    try:
-        tsconfig.require()
-    except findings.RefusedError as missing_tsc:
-        missing_tsc.write()
-        compiler = False
-    else:
-        compiler = True
-    red = suppressions(sources)
-    missing = uninstalled()
+    no_compiler = missing_compiler()
+    suppressions(sources)
+    no_types = uninstalled()
     # tsc reads a project, and resolves each dependency's types.
-    if not configs or not compiler or missing:
+    if not configs or no_compiler or no_types:
         return 1
     flags = flag_words(decoded.load_text((MISE / "tsc-flags.txt").read_bytes()))
     status, seen = check(configs, flags)
@@ -257,12 +233,26 @@ def main(argv: list[str]) -> int:
                 "unchecked, and the gate cannot tell that apart from checked-and-clean",
             ],
         )
-        red = True
-    if red:
+    if findings.written() > before:
         return 1
     covered = len(set(sources))
     print(f"{TASK}: {len(configs)} project(s) checked, {covered} files covered")
     return 0
+
+
+def missing_compiler() -> bool:
+    """Refuse a check with no tsc to run it.
+
+    Returns:
+        True after a finding: the belt's tsc is not on PATH.
+
+    """
+    try:
+        tsconfig.require()
+    except findings.RefusedError as refused:
+        refused.write()
+        return True
+    return False
 
 
 def uninstalled() -> bool:
