@@ -1,0 +1,79 @@
+# SCRATCH, never merged: the probe for #2970. Does a second mise-action
+# step in one job add a tool, leave the first step's tools resolving, and
+# do nothing when the tool is already there; and what does an empty
+# install_args install.
+---
+name: probe-2970
+
+"on":
+  pull_request:
+    paths:
+      - .github/workflows/probe-2970.yml
+      - .github/actions/probe-2970/**
+permissions:
+  contents: read
+
+jobs:
+  second:
+    name: second install (${{ matrix.first }}, locked ${{ matrix.locked }}, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-24.04-arm]
+        first: [jq, jq rust@1.99.0]
+        locked: ["1", "0"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: ${{ matrix.locked }}
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/canon/mise/config.toml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: canon
+      - name: Stand in for a caller that pins a Rust the image does not carry
+        run: printf '[tools]\nrust = "1.99.0"\n' > mise.toml
+      - name: Show the runner's own cargo
+        run: |
+          echo "cargo: $(command -v cargo || echo none)"; cargo --version || true
+      - name: First install (the job's own list)
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.9
+          cache: false
+          install_args: ${{ matrix.first }}
+      - name: Show what resolves after the first install
+        run: |
+          echo "cargo: $(command -v cargo || echo none)"; cargo --version || true
+          echo "jq: $(command -v jq || echo none)"; jq --version || true
+          echo "${PATH}" | tr ':' '\n' | head -12
+      - name: The shared step
+        uses: ./canon/.github/actions/probe-2970
+        with:
+          install: rust@1.99.0
+      - name: Hold the result
+        run: |
+          set -euo pipefail
+          cargo --version | grep -F '1.99.0'
+          command -v jq | grep -F mise
+
+  empty:
+    name: an empty install_args
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+    steps:
+      - name: A config of two small tools
+        run: printf '[tools]\njq = "latest"\nyq = "latest"\n' > mise.toml
+      - name: Install with no list
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.9
+          cache: false
+          install_args: ""
+      - name: Show what was installed
+        run: mise ls
