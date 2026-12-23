@@ -176,13 +176,13 @@ it and never will; see the entry below.
   fuzz is the repo's call: the surfaces worth targeting are the ones
   that parse bytes someone else produced.
 
-  The loop matters more than the run. When the cron finds a crasher the
-  engine writes the failing input into `testdata/fuzz/<Target>/`, and
-  from that moment plain `go test` fails on it — so **commit that
-  file**: it is the regression test, and the gate replays it forever
-  after. `repo-deep-tests.yml` keeps it as an artifact when the cron goes
-  red, because the runner is ephemeral and a crash nobody can retrieve
-  is a crash nobody can act on. The cron never pushes it for you.
+  The loop matters more than the run. The `propose` job of
+  `repo-deep-tests.yml` opens a pull request with every crashing input
+  and every input that raised its target's coverage, each at its path
+  under `testdata/fuzz/<Target>/` (#1897). A crash keeps that pull
+  request's gate red until its fix is pushed there too, and no machine
+  merges it: **reviewing and merging it** is what makes the crash a
+  regression test, which the gate replays forever after.
   Seed corpora belong in `f.Add(...)` or `testdata/fuzz/<Target>/`, and
   should come from real artifacts the system has actually produced
   rather than hand-written examples — an input that was never emitted
