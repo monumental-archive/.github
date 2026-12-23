@@ -28,21 +28,32 @@ with no cast, so no helper writes its own reader.
   as `Any`; this is the one place the canon calls it, through urllib's
   default opener or the one a caller hands in (one that never
   redirects). Redirects, proxies and `HTTPError` stay urllib's.
+- `answered(request, timeout=, opener=)`: the one reader of a whole
+  HTTP answer (#2803), an `Answer` of its status, body and
+  Content-Type, whatever the status. urllib wraps only a failure to
+  connect or send in its `URLError`: a connection that drops later is
+  `http.client`'s own exception, and an error answer's body is still to
+  be read when `HTTPError` is raised. Each is one `NoAnswerError` here,
+  so no caller names urllib's exceptions.
 
 Stdlib and the refusal (`belt/findings.py`) only; a module of the belt
 package, imported as `from belt import typed_std` (#2177).
 """
 
+import http.client
 import io
 import sys
+import urllib.error
 import urllib.request
-from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
+from http import HTTPStatus
+from typing import TYPE_CHECKING, NamedTuple, Protocol, Self, runtime_checkable
 
 from belt import findings
 
 if TYPE_CHECKING:
     import re
     from collections.abc import Mapping
+    from email.message import Message
 
 
 NO_STDIN = "no standard input: the process was started without one"
@@ -68,18 +79,42 @@ class NotHttpError(NotAResponseError):
     """A URL that is not http or https: nothing could answer it as HTTP."""
 
 
+class NoAnswerError(findings.RefusedError):
+    """No whole answer came: no connection, none in time, or one that dropped.
+
+    A refusal, naming the URL and `reason`, the failure's own words. A
+    caller that names the request its own way reads `reason` alone.
+    """
+
+    def __init__(self, url: str, reason: str) -> None:
+        """Name the URL and why nothing whole came back."""
+        super().__init__(f"{url}: {reason}")
+        self.reason = reason
+
+
+class Answer(NamedTuple):
+    """One whole HTTP answer, whatever its status."""
+
+    status: int
+    body: bytes
+    # "" when the answer names none.
+    content_type: str
+
+    @property
+    def ok(self) -> bool:
+        """Whether the status is a 2xx."""
+        return HTTPStatus.OK <= self.status < HTTPStatus.MULTIPLE_CHOICES
+
+
 @runtime_checkable
 class Response(Protocol):
     """What the canon reads of an HTTP answer: no more."""
 
     status: int
+    headers: Message
 
     def read(self) -> bytes:
         """Read the body."""
-        ...
-
-    def getheader(self, name: str, default: str | None = None) -> str | None:
-        """Read one header."""
         ...
 
     def __enter__(self) -> Self:
@@ -142,6 +177,52 @@ def urlopen(
             f"{request.full_url} answered {type(answer).__name__}, not an HTTP response"
         )
     return answer
+
+
+def _content_type(headers: Message) -> str:
+    """Read the Content-Type an answer names.
+
+    Returns:
+        It, or "" when the answer names none.
+
+    """
+    return headers.get(
+        "Content-Type",  # pragma: no mutate -- a message finds a header by its name in any case
+        "",
+    )
+
+
+def answered(
+    request: urllib.request.Request,
+    *,
+    timeout: float,
+    opener: urllib.request.OpenerDirector | None = None,
+) -> Answer:
+    """Make one request and read its whole answer, then close it.
+
+    An error status is an answer: urllib raises it with its body unread.
+    What is not an HTTP response at all is `urlopen`'s refusal.
+
+    Returns:
+        The status, body and Content-Type, whatever the status.
+
+    Raises:
+        NoAnswerError: no whole answer came, with the reason.
+
+    """
+    try:
+        try:
+            with urlopen(request, timeout=timeout, opener=opener) as answer:
+                return Answer(
+                    answer.status, answer.read(), _content_type(answer.headers)
+                )
+        except urllib.error.HTTPError as error:
+            with error:
+                return Answer(error.code, error.read(), _content_type(error.headers))
+    except urllib.error.URLError as error:
+        raise NoAnswerError(request.full_url, str(error.reason)) from error
+    except (OSError, http.client.HTTPException) as error:
+        raise NoAnswerError(request.full_url, str(error)) from error
 
 
 def group(match: re.Match[str], group: int | str = 0) -> str | None:
