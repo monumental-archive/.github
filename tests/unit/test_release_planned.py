@@ -365,6 +365,22 @@ def test_a_checkout_with_no_head_is_skipped(repo: History) -> None:
     assert repo.judged() == (0, f"{NAME}: no HEAD commit, skipped\n", "")
 
 
+@pytest.mark.parametrize("mode", [[], ["planned"]], ids=["lint", "planned"])
+def test_a_repository_git_cannot_read_is_never_no_release(
+    mode: list[str], repo: History, planned: str
+) -> None:
+    """An unreadable config: red in git's words, never a skip or release=false."""
+    repo.release(planned)
+    with (repo.root / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    status, out, err = repo.judged(*mode)
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{NAME}: git could not say whether HEAD is on a branch (exit 128):"
+        " fatal: bad config line "
+    ), err
+
+
 # The plan job's question (#2727): is the merge group's head a release
 # commit? Any Planned-At line makes it one; whether that line is right
 # is the lint's to judge, in the same gate.

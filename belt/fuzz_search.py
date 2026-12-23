@@ -327,11 +327,7 @@ def proposed(directory: str, dest: Path) -> list[str]:
             of it cannot be read or written.
 
     """
-    there = subprocess.run(
-        ["git", "rev-parse", "--verify", f"{PROPOSAL}^{{commit}}"],
-        capture_output=True,
-    )
-    if there.returncode != 0:
+    if not tracked.ref(PROPOSAL):
         return []
     listing = subprocess.run(
         ["git", "ls-tree", "-z", "--full-tree", PROPOSAL, "--", f"{directory}/"],

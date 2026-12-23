@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation, decoded
+from belt import citation, decoded, tracked
 from tests.support import shared as support
 from tests.support.citation import DATE, Repo, run
 
@@ -433,6 +433,19 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     assert said.startswith(
         "usage: belt citation [-h] Render CITATION.cff from REUSE.toml "
     ), said
+
+
+def test_a_repository_git_cannot_read_has_no_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No repository is not a branch with no commit: refused, never today."""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not say whether HEAD is on a branch \(exit 128\): fatal: ",
+    ):
+        citation.last_commit_date()
 
 
 @pytest.mark.usefixtures("repo")

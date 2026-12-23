@@ -10,8 +10,9 @@ HEAD's `Planned-At:` lines must be exactly one, naming a full commit
 sha, and that sha must be HEAD^. Otherwise red, counting the commits
 between the plan and HEAD^ when the planned commit is in the checkout.
 A trailer that is not one sha and a HEAD with no parent are both said
-in one run, a group of two refusals (#2706). A checkout with no HEAD,
-and a HEAD with no trailer, skip clean by name.
+in one run, a group of two refusals (#2706). A branch with no commit
+yet, and a HEAD with no trailer, skip clean by name; a git that cannot
+read either ends the command in its own words.
 
 Usage:
   belt release-planned               (in the repository)
@@ -22,10 +23,10 @@ Exit 0 with one line, 1 with the finding, raised as
 """
 
 import argparse
+import os
 import re
-import subprocess
 
-from belt import findings
+from belt import findings, tracked
 from belt.skipped import skipped
 
 NAME = "lint:release-planned"
@@ -33,28 +34,18 @@ TRAILER = "Planned-At:"
 PLANNED = re.compile(r"Planned-At: (?P<sha>[0-9a-f]{40})")
 
 
-def git(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run git in the working directory and capture it.
-
-    Returns:
-        The run, unchecked: a refusal is an answer here.
-
-    """
-    return subprocess.run(["git", *args], capture_output=True, text=True)
-
-
 def trailers() -> list[str] | None:
     """Read HEAD's `Planned-At:` lines, from every line of its message.
 
     Returns:
         The lines, none for a commit that is not a release commit; None
-        in a checkout with no HEAD.
+        on a branch with no commit yet.
 
     """
-    read = git("log", "-1", "--format=%B")
-    if read.returncode:
+    if tracked.unborn():
         return None
-    return [line for line in read.stdout.split("\n") if line.startswith(TRAILER)]
+    said = tracked.answer("read HEAD's message", ["log", "-1", "--format=%B"])
+    return [line for line in os.fsdecode(said).split("\n") if line.startswith(TRAILER)]
 
 
 def between(planned: str, parent: str) -> str:
@@ -65,9 +56,10 @@ def between(planned: str, parent: str) -> str:
         checkout.
 
     """
-    if git("cat-file", "-e", f"{planned}^{{commit}}").returncode:
+    if tracked.commit(planned) is None:
         return f"commits ({planned} is not in this checkout)"
-    count = int(git("rev-list", "--count", f"{planned}..{parent}").stdout)
+    command = ["rev-list", "--count", f"{planned}..{parent}"]
+    count = int(tracked.answer("count the commits past the plan", command))
     return "1 commit" if count == 1 else f"{count} commits"
 
 
@@ -84,7 +76,7 @@ def judged(lines: list[str]) -> int:
 
     """
     matched = PLANNED.fullmatch(lines[0]) if len(lines) == 1 else None
-    parent = git("rev-parse", "--verify", "HEAD^").stdout.strip()
+    parent = tracked.commit("HEAD^")
     unjudged: list[findings.RefusedError] = []
     if matched is None:
         unjudged.append(
@@ -92,12 +84,12 @@ def judged(lines: list[str]) -> int:
                 "HEAD's Planned-At trailer is not one full commit sha:", lines
             )
         )
-    if not parent:
+    if parent is None:
         plan = f"; it was planned at {matched['sha']}" if matched else ""
         unjudged.append(
             findings.RefusedError(f"HEAD has no parent in this checkout{plan}")
         )
-    if matched is None or not parent:
+    if matched is None or parent is None:
         raise ExceptionGroup("the release commit cannot be judged", unjudged)
     planned = matched["sha"]
     if parent != planned:

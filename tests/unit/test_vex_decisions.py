@@ -247,6 +247,22 @@ def test_a_pure_rename_is_signed(
     assert tree.args() == [f"--decision={C}"]
 
 
+def test_a_repository_git_cannot_read_is_not_a_state(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An unreadable config: refused, never "this before-sha is no commit"."""
+    monkeypatch.setattr(sys, "argv", [TASK])
+    before = tree.git("rev-parse", "HEAD").strip()
+    with (tree.dir / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    assert tree.decisions(monkeypatch, before) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.startswith(
+        f"{TASK}: git could not say whether '{before}' is a commit (exit 128): fatal: "
+    ), err
+
+
 def test_the_before_sha_and_the_store_are_required(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, go_lint, launcher
+from belt import findings, go_lint, launcher, tracked
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -310,9 +310,11 @@ def test_a_git_that_cannot_name_its_dir_ends_the_run(
     (tree.bin / "git").unlink()
     refuses = f'[ "$1" != rev-parse ] || exit {support.GIT_FATAL}'
     tree.tool("git", f'#!{SH}\n{refuses}\nexec {real} "$@"\n')
-    with pytest.raises(subprocess.CalledProcessError) as failed:
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not name its directory \(exit {support.GIT_FATAL}\): $",
+    ):
         go_lint.main([])
-    assert failed.value.returncode == support.GIT_FATAL
     assert tree.runs() == []
     capfd.readouterr()
 

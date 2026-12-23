@@ -20,7 +20,6 @@ mode.
 """
 
 import argparse
-import subprocess
 
 from belt import findings, tracked
 from belt.skipped import skipped
@@ -37,11 +36,8 @@ def modes(names: list[str]) -> dict[str, str]:
         Each path's mode, as `git ls-files -s` prints it.
 
     """
-    out = subprocess.run(
-        ["git", "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names],
-        capture_output=True,
-        check=True,
-    ).stdout
+    command = ["--literal-pathspecs", "ls-files", "-s", "-z", "--", *names]
+    out = tracked.answer("read the scripts' modes", command)
     found: dict[str, str] = {}
     for record in tracked.split(out):
         meta, _, path = record.partition("\t")

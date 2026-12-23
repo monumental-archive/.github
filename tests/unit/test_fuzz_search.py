@@ -2523,6 +2523,22 @@ def test_a_proposal_feeds_only_plain_one_segment_files(proposal: Proposal) -> No
     assert (dest / "held").read_text() == "old"
 
 
+def test_a_repository_git_cannot_read_is_not_no_proposal(proposal: Proposal) -> None:
+    """An unreadable config: git's refusal, never a search with no seeds."""
+    proposal.propose({"fuzz/corpus/t/a": "a"})
+    with (proposal.tree / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    proposal.enter("audit:fuzz")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether refs/remotes/origin/fuzz-corpus exists"
+            r" \(exit 128\): fatal: bad config line "
+        ),
+    ):
+        fuzz_search.proposed("fuzz/corpus/t", proposal.tmp / "dest")
+
+
 def test_a_proposal_git_cannot_list_is_named(proposal: Proposal) -> None:
     """A proposal ref that names a commit ls-tree cannot read: red."""
     proposal.propose({"fuzz/corpus/t/a": "a"})

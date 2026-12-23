@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import break_check, decoded, findings, launcher
+from belt import break_check, decoded, findings, launcher, tracked
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -732,8 +732,11 @@ def test_a_git_that_fails_ends_the_run(
 ) -> None:
     """A refusal from git is raised, never read as empty output."""
     monkeypatch.chdir(planted.tree)
-    with pytest.raises(subprocess.CalledProcessError):
-        break_check.git("rev-parse", "--verify", "no-such-ref")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not read no-such-ref:x \(exit 128\): ",
+    ):
+        break_check.shown("no-such-ref:x")
 
 
 def test_a_line_is_flushed_as_it_is_said(

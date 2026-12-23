@@ -36,7 +36,6 @@ Exits 0 at most one changed, 1 more than one.
 
 import argparse
 import os
-import subprocess
 
 from belt import findings, tracked
 from belt.skipped import skipped
@@ -53,32 +52,6 @@ SENTENCE = (
 MERGE_WORDS = 3
 
 
-def git(*args: str) -> str:
-    """Run git in the working directory.
-
-    Returns:
-        git's standard output.
-
-    """
-    return subprocess.run(
-        ["git", *args], capture_output=True, text=True, check=True
-    ).stdout
-
-
-def is_commit(revision: str) -> bool:
-    """Say whether the revision names a commit in this repository.
-
-    Returns:
-        True for a commit git holds; False for any other name, the
-        empty one included.
-
-    """
-    found = subprocess.run(
-        ["git", "cat-file", "-e", f"{revision}^{{commit}}"], capture_output=True
-    )
-    return found.returncode == 0
-
-
 def changed(revisions: str) -> list[str]:
     """Name the decisions a revision range adds or modifies.
 
@@ -89,7 +62,7 @@ def changed(revisions: str) -> list[str]:
         The decision paths, in git's order.
 
     """
-    return git(
+    command = [
         "diff",
         "--name-only",
         "--no-renames",
@@ -97,7 +70,8 @@ def changed(revisions: str) -> list[str]:
         revisions,
         "--",  # pragma: no mutate -- git reads an argument holding a glob as a pathspec, so DECISIONS is one with or without the separator
         DECISIONS,
-    ).split()
+    ]
+    return tracked.answer("list the decisions changed", command).decode().split()
 
 
 def tip() -> str:
@@ -107,7 +81,8 @@ def tip() -> str:
         A revision naming the branch's own commits.
 
     """
-    parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()
+    command = ["rev-list", "--parents", "-n", "1", "HEAD"]
+    parents = tracked.answer("read HEAD's parents", command).split()
     return "HEAD^2" if len(parents) >= MERGE_WORDS else "HEAD"
 
 
@@ -125,10 +100,11 @@ def count() -> int:
             "judged on the pull request: a merge group's range also"
             " holds the entries queued ahead of it"
         )
-    if not is_commit(BASE):
+    if not tracked.ref(tracked.ORIGIN_MAIN):
         return skipped(f"no {BASE}")
     head = tip()
-    if not git("rev-list", f"{BASE}..{head}").strip():
+    ahead = ["rev-list", f"{BASE}..{head}"]
+    if not tracked.answer(f"list the commits ahead of {BASE}", ahead):
         return skipped(f"nothing ahead of {BASE} (the default branch itself)")
     names = changed(f"{BASE}...{head}")
     if len(names) > 1:

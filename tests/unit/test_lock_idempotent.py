@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, lock_idempotent
+from belt import decoded, findings, lock_idempotent, tracked
 from belt.skipped import Skip
 from tests.support import shared as support
 
@@ -539,10 +539,12 @@ def test_a_git_that_cannot_say_the_trees_state_ends_the_task(
         f'exec "{real}" "$@"\n'
     )
     wrapper.chmod(0o755)
-    with pytest.raises(subprocess.CalledProcessError) as failed:
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not read the tree's state \(exit {support.GIT_FATAL}\): $",
+    ):
         lock_idempotent.main([])
     capfd.readouterr()
-    assert failed.value.returncode == support.GIT_FATAL
 
 
 def test_arguments_are_refused(

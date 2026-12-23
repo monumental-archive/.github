@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import dco, launcher
+from belt import dco, launcher, tracked
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -212,7 +212,10 @@ def test_a_file_at_origin_main_is_not_the_ref(
 def test_a_failing_git_ends_the_run(tree: Tree) -> None:
     """A branch with no commit yet: git's refusal is raised, never a pass."""
     tree.git("checkout", "-q", "--orphan", "unborn")
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not read HEAD's parents \(exit 128\): ",
+    ):
         dco.main([])
 
 
