@@ -97,10 +97,12 @@ def run(*argv: str, quiet: bool = False) -> int:
 def walked(roots: list[str], check: Callable[[str], bool]) -> int:
     """Check every root, past a red one: lint:deny's walk and audit:deny's.
 
-    A root's refusal is written where it is met, and the walk goes on.
+    A root's refusal is written where it is met, and the walk goes on:
+    the launcher reds a task that wrote a finding (#2280).
 
     Returns:
-        0 when every root is green, 1 when any is red.
+        1 when a check said a root is red, whose words are a tool's and
+        no finding of the belt's; else 0.
 
     """
     status = 0
@@ -110,7 +112,6 @@ def walked(roots: list[str], check: Callable[[str], bool]) -> int:
                 status = 1
         except findings.RefusedError as refused:
             refused.write()
-            status = 1
     return status
 
 
@@ -179,8 +180,7 @@ def main(argv: list[str]) -> int:
     """Check every workspace of the tree, past a red one.
 
     Returns:
-        0 when every root is green or no Cargo.lock is tracked, 1 when
-        any root is red.
+        `walked`'s status, 0 when no Cargo.lock is tracked.
 
     Raises:
         findings.RefusedError: cargo is missing, or no manifest is.

@@ -276,7 +276,7 @@ def replayed(targets: list[str], scratch: Path) -> bool:
         True when every target passes; False after a finding per failure.
 
     """
-    clean = True
+    before = findings.written()
     for target in targets:
         run = subprocess.run(
             ["cargo", *RUN, target, str(scratch / target), *replay(scratch)],
@@ -292,8 +292,7 @@ def replayed(targets: list[str], scratch: Path) -> bool:
                 FIX,
             )
             said(run.stdout)
-            clean = False  # pragma: no mutate -- None is as false to `not`
-    return clean
+    return findings.written() == before
 
 
 def main(argv: list[str]) -> int:
