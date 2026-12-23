@@ -129,6 +129,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import mint_doi
+from tests.support import dropping_host
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -2431,10 +2432,15 @@ def test_refused() -> None:
 
 # Each answer Zenodo gives is read once, or refused by name (#1682).
 def refused(call: Callable[[], object], message: str) -> None:
-    """Assert calling `call` refuses with exactly `message`."""
+    """Assert calling `call` refuses, annotated, with exactly `message`."""
     with pytest.raises(findings.RefusedError) as caught:
         call()
-    assert message == str(caught.value)
+    assert (
+        str(caught.value),
+        caught.value.subject,
+        caught.value.status,
+        caught.value.annotate,
+    ) == (message, "", 1, True)
 
 
 def test_an_answer_that_is_not_a_response_is_refused(
@@ -2444,9 +2450,7 @@ def test_an_answer_that_is_not_a_response_is_refused(
     url = "https://zenodo.invalid/api/records/1"
     z = mint_doi.Zenodo("https://zenodo.invalid", "t", "a")
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", support.answers_none)
-    with pytest.raises(findings.RefusedError) as caught:
-        z.public(url)
-    assert f"{url} answered NoneType, not an HTTP response" == str(caught.value)
+    refused(lambda: z.public(url), f"{url} answered NoneType, not an HTTP response")
 
 
 def test_an_answer_that_is_not_json_is_refused() -> None:
@@ -2893,6 +2897,23 @@ def test_no_answer_at_all_is_retried_then_raised(
     assert str(caught.value) == f"GET {url}: {refused}"
     assert capsys.readouterr() == ("", f"retrying after GET {url}: {refused}\n" * 5)
     assert clock.pauses == BACKOFF
+
+
+@pytest.mark.parametrize(
+    ("path", "why"),
+    [
+        ("hangup", "Remote end closed connection without response"),
+        ("cut", "IncompleteRead(2 bytes read, 1 more expected)"),
+        ("refused/cut", "IncompleteRead(2 bytes read, 1 more expected)"),
+    ],
+)
+def test_a_connection_that_drops_is_no_answer(path: str, why: str) -> None:
+    """Dropped unanswered, or partway through any body: the request named (#2803)."""
+    with dropping_host.serving() as origin:
+        url = f"{origin}/{path}"
+        with pytest.raises(mint_doi.HttpError) as caught:
+            mint_doi.Zenodo("", "t", AGENT).post(url)
+    assert str(caught.value) == f"POST {url}: {why}"
 
 
 def test_an_answer_that_never_comes_times_out(

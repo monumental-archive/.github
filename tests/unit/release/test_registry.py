@@ -54,6 +54,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import registry
+from tests.support import dropping_host
 from tests.support import shared as support
 
 # The docker calls one push makes: the login, then the build.
@@ -478,7 +479,12 @@ def test_facts_that_are_not_an_object_refuse(facts: str, why: str) -> None:
     """Jq died on these; the helper names what it was given, and why."""
     with pytest.raises(findings.RefusedError) as cm:
         registry.facts_pairs(facts)
-    assert str(cm.value) == f"FACTS could not be read: {why}"
+    assert (
+        str(cm.value),
+        cm.value.subject,
+        cm.value.status,
+        cm.value.annotate,
+    ) == (f"FACTS could not be read: {why}", "", 1, True)
 
 
 def oci_push(tmp: Path) -> list[str]:
@@ -840,13 +846,15 @@ def test_a_missing_per_architecture_digest(
     rows = [
         ("arm64", None),
         ("amd64", None),
-        ("arm64", ""),
-        ("arm64", "sha256:" + "b" * 63),
-        ("arm64", "sha256:" + "B" * 64),
-        ("arm64", ARM + "\nextra"),
+        ("arm64", b""),
+        ("arm64", b"sha256:" + b"b" * 63),
+        ("arm64", b"sha256:" + b"B" * 64),
+        ("arm64", ARM.encode() + b"\nextra"),
         # Only newlines are dropped, as `$(cat f)` dropped them.
-        ("arm64", ARM + " "),
-        ("arm64", ARM + "X"),
+        ("arm64", ARM.encode() + b" "),
+        ("arm64", ARM.encode() + b"X"),
+        # Not UTF-8, so no digest either.
+        ("arm64", ARM.encode() + b"\xff"),
     ]
     for arch, content in rows:
         (assemble_state.digests / "amd64").write_text(AMD)
@@ -854,7 +862,7 @@ def test_a_missing_per_architecture_digest(
         if content is None:
             (assemble_state.digests / arch).unlink()
         else:
-            (assemble_state.digests / arch).write_text(content)
+            (assemble_state.digests / arch).write_bytes(content)
         Path(assemble_state.env["STUB_LOG"]).unlink(missing_ok=True)
         code = launcher.ended(
             lambda: registry.main(
@@ -1371,7 +1379,33 @@ def test_an_answer_that_is_not_a_response_is_refused(
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", support.answers_none)
     with pytest.raises(findings.RefusedError) as caught:
         registry.Registry.request("GET", url, {})
-    assert f"{url} answered NoneType, not an HTTP response" == str(caught.value)
+    assert (
+        str(caught.value),
+        caught.value.subject,
+        caught.value.status,
+        caught.value.annotate,
+    ) == (f"{url} answered NoneType, not an HTTP response", "", 1, True)
+
+
+@pytest.mark.parametrize(
+    ("path", "why"),
+    [
+        ("hangup", "Remote end closed connection without response"),
+        ("cut", "IncompleteRead(2 bytes read, 1 more expected)"),
+    ],
+)
+def test_a_connection_that_drops_names_the_request(path: str, why: str) -> None:
+    """Closed unanswered, or partway through the body: refused by name (#2803)."""
+    with dropping_host.serving() as origin:
+        url = f"{origin}/{path}"
+        with pytest.raises(findings.RefusedError) as caught:
+            registry.Registry.request("GET", url, {})
+    assert (
+        str(caught.value),
+        caught.value.subject,
+        caught.value.status,
+        caught.value.annotate,
+    ) == (f"GET {url}: {why}", "", 1, True)
 
 
 def test_an_unset_input_is_named(

@@ -932,7 +932,11 @@ def test_a_tool_pinned_at_no_version_names_none(
 def test_each_missing_key_is_its_own_refusal(repo: Repo) -> None:
     """The reader raises one annotated refusal per key, in the order named."""
     repo('[tools]\nrust = "1.97.1"\n')
-    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as group:
+    with pytest.RaisesGroup(
+        findings.RefusedError,
+        findings.RefusedError,
+        match=r"^keys the caller does not pin$",
+    ) as group:
         caller_pins.read_keys(Path.cwd(), ["go", "rust", "node"], INPUT_OF)
     said = [
         (str(each), each.subject, each.status, each.annotate)
@@ -951,6 +955,22 @@ def test_each_missing_key_is_its_own_refusal(repo: Repo) -> None:
         )
         for key in ("go", "node")
     ]
+
+
+def test_each_missing_tool_is_its_own_refusal(repo: Repo) -> None:
+    """The reader raises one annotated refusal per tool, in the order named."""
+    repo('[tools]\nrust = "1.97.1"\n')
+    with pytest.RaisesGroup(
+        findings.RefusedError,
+        findings.RefusedError,
+        match=r"^tools the caller does not pin as needed$",
+    ) as group:
+        caller_pins.read_pins(Path.cwd(), ["go", "rust", "node"], ["deno"], INPUT_OF)
+    assert [
+        (str(each), each.subject, each.status, each.annotate)
+        for each in group.value.exceptions
+        if isinstance(each, findings.RefusedError)
+    ] == [(caller_pins.missing(tool, INPUT_OF), "", 1, True) for tool in ("go", "node")]
 
 
 def test_no_config_is_one_refusal(repo: Repo) -> None:
