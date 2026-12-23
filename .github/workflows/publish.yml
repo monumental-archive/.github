@@ -314,7 +314,7 @@ jobs:
         uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.9
           cache: false
@@ -400,7 +400,7 @@ jobs:
         # taplo comes from the belt: the licence and repository fields are
         # read with a TOML parser, never grep. No tool cache in a job
         # whose output every image build consumes.
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.9
           cache: false
@@ -500,7 +500,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         # stele, its scanner and the triage tasks. No tool cache in a job whose output
         # ships with the release.
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.9
           cache: false
@@ -1395,7 +1395,7 @@ jobs:
         uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.9
           cache: false
@@ -1554,7 +1554,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         # stele, which judges the proofs and writes the decision. No tool
         # cache in a job that holds the decision's signing identity.
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.9
           cache: false
