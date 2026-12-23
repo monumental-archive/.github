@@ -348,8 +348,7 @@ def leg_record(key: str) -> tuple[str, str] | None:
     match key.split(" "):
         case [leg, field] if field in LEG_KEYS and LEG_NAME.fullmatch(leg):
             return leg, field
-        case _:
-            return None
+    return None
 
 
 def fields(text: str) -> Fields:
@@ -869,7 +868,8 @@ def ratcheted(
     """
     red = fallen(record, measured, path) + unmeasured(record, measured, path)
     if red:
-        raise findings.RefusedError(red[0], red[1:])
+        first, *rest = red
+        raise findings.RefusedError(first, rest)
     floors, derived, said = carried(record, measured, provenance)
     path.write_text(render(floors, derived))
     for line in said:
@@ -890,7 +890,8 @@ def measurement(source: str) -> dict[str, Decimal]:
     """
     measured, problems = legs(source)
     if problems:
-        raise findings.RefusedError(problems[0], problems[1:])
+        first, *rest = problems
+        raise findings.RefusedError(first, rest)
     if all(apart(leg) for leg, _ in measured):
         raise findings.RefusedError(
             "no leg was measured — a derivation that reads nothing must not"
@@ -1007,20 +1008,20 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
             leg did not hold, each named.
 
     """
-    # The floor and the measurement are read apart, so one refusal says
-    # both: the floor's reasons first.
-    unread: findings.RefusedError | None = None
+    # The measurement is read whether or not the floor is refused, so one
+    # refusal says both: the floor's reasons first.
+    measured, problems = legs(source)
     try:
         record = load(path)
     except findings.RefusedError as refused:
-        unread, record = refused, None
-    measured, problems = legs(source)
-    if unread is not None:
-        raise findings.RefusedError(str(unread), [*unread.detail, *problems])
+        raise findings.RefusedError(
+            str(refused), [*refused.detail, *problems]
+        ) from None
     if record is None:
         return
     if problems:
-        raise findings.RefusedError(problems[0], problems[1:])
+        first, *rest = problems
+        raise findings.RefusedError(first, rest)
     names = [leg for leg, _ in measured]
     red: list[str] = []
     for leg, pct in measured:
@@ -1070,7 +1071,7 @@ def planned_majors(text: str) -> list[str]:
     return majors
 
 
-def planned(path: Path, majors_json: str) -> int:
+def planned(majors_json: str) -> int:
     """Hold the floor's record to this run's plan (#1875).
 
     Every recorded leg must have its owning job planned: the gate job
@@ -1078,38 +1079,33 @@ def planned(path: Path, majors_json: str) -> int:
     made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880).
     Run by the `plan` job, before any leg starts, so a recorded leg no
     job will measure is red once, by name, rather than judged by no one.
-    Majors that do not decode and a floor file refused are each said,
-    in that order, as one group (#2706).
+    Majors that do not decode refuse, and so does a floor file, through
+    `load`; where both do, one group says each, in that order (#2706).
 
     Returns:
         0 when every recorded leg has a planned owner, and when there is
         no floor.
 
     Raises:
-        ExceptionGroup: of findings.RefusedError, one per refusal: the
-            majors that do not decode, the floor refused, or each
-            recorded leg no planned job owns.
+        ExceptionGroup: of findings.RefusedError: the majors and the
+            floor both refused, or each recorded leg no planned job
+            owns.
 
     """
-    # Both are read, whichever refuses, so the one group says each.
-    refused: list[findings.RefusedError] = []
-    majors: list[str] = []
-    record: Record | None = None
     try:
         majors = planned_majors(majors_json)
     except decoded.UndecodableError as exc:
-        refused.append(
-            findings.RefusedError(
-                f"the planned majors '{majors_json}' are not a JSON array "
-                f"of canonical major strings: {exc}"
-            )
+        undecoded = findings.RefusedError(
+            f"the planned majors '{majors_json}' are not a JSON array "
+            f"of canonical major strings: {exc}"
         )
-    try:
-        record = load(path)
-    except findings.RefusedError as unread:
-        refused.append(unread)
-    if refused:
-        raise ExceptionGroup("the plan refused", refused)
+        # The floor is read all the same, so one run says both.
+        try:
+            load(DEFAULT_PATH)
+        except findings.RefusedError as unread:
+            raise ExceptionGroup("the plan refused", [undecoded, unread]) from None
+        raise undecoded from None
+    record = load(DEFAULT_PATH)
     if record is None:
         return 0
     jobs = {GATE_JOB} | {f"pgrx:{major}" for major in majors}
@@ -1131,7 +1127,6 @@ def planned(path: Path, majors_json: str) -> int:
 class Args(argparse.Namespace):
     """The subcommand's arguments, each typed as parsed."""
 
-    path: Path
     command: str
     majors_json: str
 
@@ -1150,7 +1145,6 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt coverage-floor", description="the derived coverage floor"
     )
-    parser.add_argument("--path", type=Path, default=DEFAULT_PATH)
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser(
         "planned",
@@ -1165,4 +1159,4 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    return planned(args.path, args.majors_json)
+    return planned(args.majors_json)
