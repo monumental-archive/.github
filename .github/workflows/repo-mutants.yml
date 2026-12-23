@@ -504,6 +504,12 @@ jobs:
           MUTANTS_SUMMARY_DIR: ${{ runner.temp }}/mutants-summary
         run: mise run audit:mutants
 
+      # However the shard ended: one that ran out of disk says here what
+      # filled it (#2994). It never fails the job.
+      - name: Say what is on the disk
+        if: always()
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript disk'
+
       # Survivors or not: the totals job needs every shard's counts. A
       # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals

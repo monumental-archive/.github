@@ -402,6 +402,7 @@
       },
       "style": {
         "noTernary": "off",
+        "useDefaultSwitchClause": "off",
         "useNamingConvention": {
           "level": "on",
           "options": {

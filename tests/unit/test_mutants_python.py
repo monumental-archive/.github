@@ -5,17 +5,18 @@ with no reason or a region form red before anything runs, every
 refusal said at once with the missing pytest after them, a malformed
 shard, a configuration that does not parse or names nothing to
 mutate, the first step's files or its skip, a shard that holds no
-module, and a run whose list names no mutant. How the leg starts
+module or no mutant, a run that failed, a run whose list names no
+mutant, and the findings and counts of a red shard. How the leg starts
 mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
 its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
-belt's `-c` after a caller's value; a stale copy removed and nothing
-written into the copy. The verdict and the readers of mutmut's names.
+belt's `-c` after a caller's value; only the list's output read; a
+stale copy removed and nothing written into the copy. The verdict and
+the readers of mutmut's names.
 The rows that run the real mutmut are tests/repo/test_mutants_python.py's.
 """
 
 import os
 import shlex
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,12 +24,15 @@ import pytest
 
 from belt import findings, launcher, mutants_python, pytest_run, shard
 from belt.skipped import Skip
+from belt.tree import MISE
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 NO_SECTION = Skip("no mutmut configuration tracked (setup.cfg [mutmut])")
+# The pytest environment's interpreter, which every mutmut run is given.
+VENV = str(MISE / "pytest" / ".venv" / "bin" / "python")
 
 
 @pytest.fixture
@@ -42,6 +46,30 @@ def leg(
 
     """
     return support.mutants_leg(as_task, monkeypatch)
+
+
+def stand_in(
+    monkeypatch: pytest.MonkeyPatch, status: int, text: str
+) -> list[tuple[str, list[str]]]:
+    """Stand a finished mutmut in: its run's status and its list.
+
+    Returns:
+        Each run's interpreter and modules, as the leg makes them.
+
+    """
+    ran: list[tuple[str, list[str]]] = []
+
+    def mutate(venv: str, modules: list[str]) -> int:
+        ran.append((venv, modules))
+        return status
+
+    def listing(venv: str) -> str:
+        assert venv == VENV
+        return text
+
+    monkeypatch.setattr(mutants_python, "mutate", mutate)
+    monkeypatch.setattr(mutants_python, "listing", listing)
+    return ran
 
 
 @pytest.mark.parametrize(
@@ -181,14 +209,9 @@ def test_a_clean_run_that_lists_no_mutant_is_red(
 ) -> None:
     """Mutmut exits 0 and lists nothing: red by its own finding.
 
-    Real mutmut refuses a run with no mutant, so the run is a finished
-    process with status 0 and empty output.
+    Real mutmut refuses a run with no mutant, so the run is stood in.
     """
-
-    def finished(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(["mutmut", *args], 0, "", "")
-
-    monkeypatch.setattr(mutants_python, "mutmut", finished)
+    stand_in(monkeypatch, 0, "")
     leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
@@ -416,25 +439,15 @@ def test_a_shard_that_holds_no_module_is_green_by_name(
     assert not (tmp_path / "repo" / "mutants").exists()
 
 
-def test_mutmut_runs_the_shards_modules_and_lists_every_mutant(
+def test_mutmut_runs_the_shards_modules_alone(
     tmp_path: Path,
     leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """2/2 of pkg, pkg.add and pkg.sub runs pkg.add's mutants alone.
-
-    The list is every mutant mutmut generated, killed ones included.
-    """
-    called: list[tuple[str, ...]] = []
-
-    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
-        called.append(args)
-        out = "    pkg.add.x_add__mutmut_1: killed\n"
-        return subprocess.CompletedProcess(["mutmut", *args], 0, out, "")
-
-    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    """2/2 of pkg, pkg.add and pkg.sub runs pkg.add's mutants alone."""
+    ran = stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: killed\n")
     root = support.package_tree(
         tmp_path / "repo", "add", support.ADD, support.SHARED_TESTS, track=track
     )
@@ -444,8 +457,99 @@ def test_mutmut_runs_the_shards_modules_and_lists_every_mutant(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert called == [("run", "pkg.add.x*"), ("results", "--all", "true")]
+    assert ran == [(VENV, ["pkg.add"])]
     assert out == "audit:mutants: python: 1 mutant(s), 1 killed, shard 2/2\n"
+
+
+def test_with_no_shard_named_every_module_runs_as_1_of_1(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """MUTANTS_SHARD unset: one shard, holding pkg, pkg.__main__ and pkg.chain."""
+    ran = stand_in(monkeypatch, 0, "    pkg.chain.x_total__mutmut_1: killed\n")
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
+    status = launcher.ended(lambda: mutants_python.main([]))
+    assert (status, capfd.readouterr()) == (
+        0,
+        ("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n", ""),
+    )
+    assert ran == [(VENV, ["pkg", "pkg.__main__", "pkg.chain"])]
+
+
+def test_a_shard_whose_modules_hold_no_mutant_is_green_whatever_the_exit(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """1/3 holds `pkg`; the list names pkg.chain's one mutant alone (#2405).
+
+    mutmut exits 1 when no mutant matches its patterns.
+    """
+    stand_in(monkeypatch, 1, "    pkg.chain.x_total__mutmut_1: not checked\n")
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "1/3")
+    status = launcher.ended(lambda: mutants_python.main([]))
+    assert (status, capfd.readouterr()) == (
+        0,
+        ("audit:mutants: python: shard 1/3 holds none of the 1 mutant(s)\n", ""),
+    )
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == "1/3\t0\t0\t0\t0\tshard\n"
+
+
+def test_a_failed_run_that_lists_the_shards_mutants_is_red_by_its_exit(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The run's status is said, and no count is written for the totals."""
+    stand_in(monkeypatch, 3, "    pkg.chain.x_total__mutmut_1: not checked\n")
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    status = launcher.ended(lambda: mutants_python.main([]))
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", "audit:mutants: python: mutmut run exited 3; see above\n"),
+    )
+    assert not (tmp_path / "summary" / "python.tsv").exists()
+
+
+def test_a_red_shard_names_its_mutants_and_writes_its_counts(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every refused outcome a finding with its mutants; a timeout is killed."""
+    stand_in(
+        monkeypatch,
+        0,
+        "    pkg.chain.x_total__mutmut_1: killed\n"
+        "    pkg.chain.x_total__mutmut_2: timeout\n"
+        "    pkg.chain.x_total__mutmut_3: survived\n"
+        "    pkg.chain.x_untested__mutmut_1: no tests\n"
+        "    pkg.chain.x_untested__mutmut_2: no tests\n",
+    )
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert err == (
+        "audit:mutants: pkg.chain.total: 1 mutant(s) survived\n"
+        "  pkg.chain.x_total__mutmut_3\n"
+        "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
+        "  pkg.chain.x_untested__mutmut_1\n"
+        "  pkg.chain.x_untested__mutmut_2\n"
+    )
+    assert out == "audit:mutants: python: 5 mutant(s), 2 killed, shard 3/3\n"
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == "3/3\t5\t2\t3\t0\tshard\n"
 
 
 def test_the_help_is_argparses(
@@ -530,45 +634,55 @@ def test_the_summary_directory_is_made_and_kept(
     assert (folder / "python.tsv").read_text() == "1/2\t0\t0\t0\t0\tshard\n"
 
 
-def test_the_leg_starts_mutmut_as_a_module_with_no_config_of_its_own(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`-m mutmut` and its arguments; no `-c`, no bootstrap, nothing on the path."""
-    started: list[tuple[list[str], dict[str, str]]] = []
-
-    def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
-        env = options["env"]
-        assert isinstance(env, dict)
-        started.append((argv, env))
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    monkeypatch.setattr(subprocess, "run", run)
-    mutants_python.mutmut("/venv/bin/python", "run", "pkg.add.x*")
-    [(argv, env)] = started
-    assert argv == ["/venv/bin/python", "-m", "mutmut", "run", "pkg.add.x*"]
-    assert "PYTHONPATH" not in env
-    assert env["PYTEST_ADDOPTS"] == shlex.join(["-c", str(pytest_run.CONFIG)])
+def test_mutmuts_pytest_runs_are_given_the_belts_config_and_no_path() -> None:
+    """`-c` and the belt's file, where the caller has no arguments."""
+    given = mutants_python.environment()
+    assert "PYTHONPATH" not in given
+    assert given["PYTEST_ADDOPTS"] == shlex.join(["-c", str(pytest_run.CONFIG)])
 
 
 def test_pytest_addopts_ends_with_the_belt_s_config_after_the_caller_s(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The caller's value first, each word kept, then `-c` and the belt's file."""
-    started: list[dict[str, str]] = []
-
-    def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
-        env = options["env"]
-        assert isinstance(env, dict)
-        started.append(env)
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setenv("PYTEST_ADDOPTS", "-x --tb='line one'")
-    mutants_python.mutmut("/venv/bin/python", "results", "--all", "true")
+    given = mutants_python.environment()
     config = shlex.quote(str(pytest_run.CONFIG))
-    assert started[0]["PYTEST_ADDOPTS"] == f"-x '--tb=line one' -c {config}"
-    assert started[0]["PYTEST_ADDOPTS"].endswith(f" -c {config}")
-    assert started[0]["PATH"] == os.environ["PATH"]
+    assert given["PYTEST_ADDOPTS"] == f"-x '--tb=line one' -c {config}"
+    assert given["PATH"] == os.environ["PATH"]
+
+
+@pytest.fixture
+def interpreter(tmp_path: Path) -> str:
+    """Plant an interpreter that says how it was started, and exits 3.
+
+    Returns:
+        Its path.
+
+    """
+    python = tmp_path / "python"
+    python.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" "$PYTEST_ADDOPTS"\nexit 3\n')
+    python.chmod(0o755)
+    return str(python)
+
+
+def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
+    interpreter: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`-m mutmut run` and a pattern a module, under the belt's configuration."""
+    assert mutants_python.mutate(interpreter, ["pkg", "pkg.add"]) == 3
+    options = shlex.join(["-c", str(pytest_run.CONFIG)])
+    assert capfd.readouterr() == (f"-m mutmut run pkg.x* pkg.add.x*\n{options}\n", "")
+
+
+def test_the_list_is_every_mutants_read_whatever_the_exit(
+    interpreter: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`-m mutmut results --all true`, returned and never printed."""
+    options = shlex.join(["-c", str(pytest_run.CONFIG)])
+    said = mutants_python.listing(interpreter)
+    assert said == f"-m mutmut results --all true\n{options}\n"
+    assert capfd.readouterr() == ("", "")
 
 
 def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
@@ -581,13 +695,12 @@ def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     """When mutmut starts there is no `mutants/`: no `.git`, no stale copy."""
     seen: list[bool] = []
 
-    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
-        if args[0] == "run":
-            seen.append(Path("mutants").exists())
-        out = "    pkg.add.x_add__mutmut_1: killed\n"
-        return subprocess.CompletedProcess(["mutmut", *args], 0, out, "")
+    def mutate(_venv: str, _modules: list[str]) -> int:
+        seen.append(Path("mutants").exists())
+        return 0
 
-    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: killed\n")
+    monkeypatch.setattr(mutants_python, "mutate", mutate)
     root = support.package_tree(
         tmp_path / "repo", "add", support.ADD, support.SHARED_TESTS, track=track
     )

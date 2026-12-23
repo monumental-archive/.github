@@ -55,7 +55,7 @@ def grouped(lines: list[str]) -> bool:
         every cancel line is the wanted one.
 
     """
-    for key in gate_stub_fix.KEYS:
+    for key in gate_stub_fix.WANTED:
         keyed = [line for line in lines if re.match(rf"{SPACE}*{key}:", line)]
         if not keyed or not all(gate_stub_fix.right(key, line) for line in keyed):
             return False
