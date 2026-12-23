@@ -466,6 +466,18 @@ def test_every_missing_input_is_named_in_one_run(
     )
 
 
+@pytest.mark.usefixtures("walk")
+def test_the_missing_inputs_are_one_group_named_for_the_walk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An input set to nothing is as missing as one not set."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "")
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as refused:
+        audit_drafts.main([])
+    assert refused.value.message == "the walk's inputs"
+
+
 def test_no_gh_is_a_refusal(walk: Walk) -> None:
     """Without the forge's client there is nothing to walk with."""
     walk.no_gh()
@@ -658,6 +670,7 @@ def test_a_probe_that_cannot_be_made_is_two_refusals_in_order(walk: Walk) -> Non
     walk.switch("probe-refused")
     with pytest.RaisesGroup(forge.RefusedError, findings.RefusedError) as refused:
         audit_drafts.probe(PROBE_REPO, "s")
+    assert refused.value.message == "the visibility probe"
     said = [
         (type(each), str(each), each.status)
         for each in refused.value.exceptions

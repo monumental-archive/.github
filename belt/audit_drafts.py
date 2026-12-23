@@ -117,9 +117,7 @@ def listed(endpoint: str) -> list[dict[str, object]]:
     argv = ("api", endpoint, "--paginate", "--slurp")
     done = forge.gh(*argv)
     if done.returncode != 0:
-        raise findings.RefusedError(
-            f"gh {' '.join(argv)} exited {done.returncode}", status=done.returncode
-        )
+        raise findings.RefusedError(f"gh {' '.join(argv)} exited {done.returncode}")
     pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
     return [
         decoded.as_object(item, endpoint)
@@ -346,14 +344,13 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
     probe(probe_repo, now.strftime("%Y%m%d%H%M%S"))
     names = population(owner)
     epoch = int(now.timestamp())
+    before = findings.written()
     listings: dict[str, list[Release]] = {}
-    unreadable = False
     for name in names:
         try:
             listings[name] = listing(owner, name)
         except findings.RefusedError as refused:
             refused.write()
-            unreadable = True
     unexplained: list[str] = []
     drafts = recorded = young = 0
     for name, found in listings.items():
@@ -371,11 +368,10 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
                 unexplained.append(
                     f"{name}@{release.tag} — draft for {age}d, no draft-record"
                 )
-    walked = len(names)
     if unexplained:
         findings.finding(
             "",
-            f"{walked} repo(s) walked,"
+            f"{len(names)} repo(s) walked,"
             f" {len(unexplained)} draft(s) that explain nothing:",
             [
                 *unexplained,
@@ -390,10 +386,10 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
                 '    "${ORG_PYTHON}" -I "${ORG_CANON_DIR}" record-draft',
             ],
         )
-    if unreadable or unexplained:
+    if findings.written() > before:
         return 1
     print(
-        f"{TASK}: visibility proven in {probe_repo}, {walked} repo(s) walked,"
+        f"{TASK}: visibility proven in {probe_repo}, {len(names)} repo(s) walked,"
         f" {drafts} draft(s): {recorded} recorded, {young} in flight",
         flush=True,
     )
@@ -417,10 +413,14 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not identity.is_canon():
         return skipped(f"no tracked {identity.DECLARATION}, not the canon")
+    gh = shutil.which("gh")
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    probe_repo = os.environ.get("GITHUB_REPOSITORY")
+    if gh and owner and probe_repo:
+        return walk(owner, probe_repo, dt.datetime.now(dt.UTC))
     missing: list[findings.RefusedError] = []
-    if shutil.which("gh") is None:
+    if not gh:
         missing.append(findings.RefusedError("gh missing"))
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
         missing.append(
             findings.RefusedError(
@@ -428,7 +428,6 @@ def main(argv: list[str]) -> int:
                 " names (#579) — Actions sets it; a local run exports it"
             )
         )
-    probe_repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not probe_repo:
         missing.append(
             findings.RefusedError(
@@ -437,6 +436,4 @@ def main(argv: list[str]) -> int:
                 ["GITHUB_REPOSITORY: Actions sets it; a local run exports it"],
             )
         )
-    if missing:
-        raise ExceptionGroup("the walk's inputs", missing)
-    return walk(owner, probe_repo, dt.datetime.now(dt.UTC))
+    raise ExceptionGroup("the walk's inputs", missing)
