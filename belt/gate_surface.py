@@ -40,11 +40,11 @@ shape left to take.
 
 THE INVARIANT (`invariant`). A crate the publish path builds as a pgrx
 extension is built at the majors the stub states, and the canon serves
-each of them (#1845). The publish path's crates are read from the
-stub's own `with:` block — `rust-crate`/`rust-binary` take every member
-the runner builds (`Crate.runner_built`), `pgrx-extension` takes
-`extension-crate-dir`, `wasm-npm` takes `crate-dir`, an absent key read
-as publish.yml's default for it.
+each of them (#1845). Those crates are read from the stub's own `with:`
+block: `pgrx-extension` takes `extension-crate-dir` and `wasm-npm` takes
+`crate-dir`, an absent key read as publish.yml's default for it.
+`rust-crate` and `rust-binary` name no crate and never build a pgrx
+extension (belt/release/exclude_flags.py), so nothing is asked of them.
 
 A REMOVED INPUT IS A FINDING. publish.yml took an `exclude` until #2966,
 and GitHub refuses a caller that passes an input the workflow does not
@@ -71,18 +71,16 @@ from belt.tree import ROOT
 # feature. Anchored both ends so neither can pass.
 MAJOR = re.compile(r"^pg([0-9]+)$")
 
-# The classes whose jobs build crates, the key that names the crate's
+# The classes that build one named crate, the key that names its
 # directory, and publish.yml's default for that key: `crate-dir` is the
 # workspace root, and an empty `extension-crate-dir` builds nothing (the
 # extension's build refuses to guess). A class absent from here builds
-# no crate of this workspace's (source archives, images, Go binaries),
-# so it constrains nothing.
+# no pgrx extension (the Rust classes leave each one out), so it
+# constrains nothing.
 CRATE_CLASSES = {
     "pgrx-extension": ("extension-crate-dir", ""),
     "wasm-npm": ("crate-dir", "."),
 }
-# The classes that build the workspace itself, on the runner.
-WORKSPACE_CLASSES = {"rust-crate", "rust-binary"}
 
 # The canon's support matrix, in the canon tree this file travels in: the
 # belt is that tree's mise/, so its parent holds the mapping the release
@@ -211,15 +209,6 @@ class Crate:
         """Name the crate's kind: `pgrx` when it declares majors."""
         return "pgrx" if self.majors else "plain"
 
-    @property
-    def runner_built(self) -> bool:
-        """Say whether a Rust release builds the crate on its runner (#2966).
-
-        A pgrx extension builds only inside its Postgres container, and
-        no release class ships a fuzz harness.
-        """
-        return not (self.majors or self.harness)
-
 
 def members(meta: Metadata) -> list[Package]:
     """Take cargo's own account of which packages are workspace members.
@@ -335,23 +324,20 @@ def items(inputs: dict[str, str], key: str) -> set[str]:
 
 
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
-    """Work out which crates of this workspace the publish path builds.
+    """Work out which crates the stub's classes name by directory.
 
     Returns:
-        Their names. Empty when the stub declares no crate-building
-        class, which is a repository that publishes something other than
-        this workspace.
+        Their names. Empty when the stub requests no class that builds
+        one named crate.
 
     """
     classes = items(inputs, "classes")
-    built: set[str] = set()
-    if classes & WORKSPACE_CLASSES:
-        built = {crate.name for crate in surface if crate.runner_built}
-    for klass, (key, default) in CRATE_CLASSES.items():
-        want = inputs.get(key, default).strip("/")
-        if klass in classes and want:
-            built |= {crate.name for crate in surface if crate.dir == want}
-    return built
+    named = {
+        inputs.get(key, default).strip("/")
+        for klass, (key, default) in CRATE_CLASSES.items()
+        if klass in classes
+    }
+    return {crate.name for crate in surface if crate.dir and crate.dir in named}
 
 
 def surface(document: dict[str, object]) -> list[Crate]:

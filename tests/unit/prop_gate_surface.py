@@ -7,9 +7,8 @@ generated cargo packages and publish stubs:
   exactly when it depends on pgrx, whatever order its features and
   dependencies come in.
 - Invariance (V): a stub's inputs read the same whatever comments,
-  blank lines and quoting surround them; the crates the publish path
-  builds do not depend on the order or spacing of `classes`, and a
-  workspace class builds neither a pgrx extension nor a fuzz harness.
+  blank lines and quoting surround them; the crates the stub names do
+  not depend on the order or spacing of `classes`.
 - Refusal (R): whatever object cargo metadata hands over, `surface`
   gives the crates, never an exception (#1555: a package or field of
   the wrong type raised). A document that is no object is refused by
@@ -18,8 +17,6 @@ generated cargo packages and publish stubs:
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
-
-import operator
 
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -111,10 +108,8 @@ def test_inputs_read_back(drawn: tuple[str, dict[str, str]]) -> None:
         st.fixed_dictionaries({
             "name": NAME,
             "dir": st.sampled_from(["", "a", "b/c"]),
-            "kind": st.sampled_from(["plain", "pgrx", "harness"]),
         }),
         max_size=5,
-        unique_by=operator.itemgetter("name"),
     ),
 )
 def test_published_does_not_depend_on_spelling(
@@ -122,17 +117,8 @@ def test_published_does_not_depend_on_spelling(
     classes: list[str],
     records: list[dict[str, str]],
 ) -> None:
-    """Order and spaces of the list change nothing; the kinds hold."""
-    surface = [
-        gs.Crate(
-            r["name"],
-            r["name"],
-            (18,) if r["kind"] == "pgrx" else (),
-            r["dir"],
-            harness=r["kind"] == "harness",
-        )
-        for r in records
-    ]
+    """Order and spaces of the list change nothing."""
+    surface = [gs.Crate(r["name"], r["name"], (), r["dir"]) for r in records]
 
     def spell(items: list[str]) -> str:
         return ",".join(f" {i} " for i in data.draw(st.permutations(items)))
@@ -146,8 +132,6 @@ def test_published_does_not_depend_on_spelling(
         surface,
     )
     assert one == two
-    if not set(classes) & {"pgrx-extension", "wasm-npm"}:
-        assert not one & {r["name"] for r in records if r["kind"] != "plain"}
 
 
 SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=8)

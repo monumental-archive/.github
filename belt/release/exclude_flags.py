@@ -37,7 +37,9 @@ def left_out(document: dict[str, object]) -> list[str]:
 
     """
     return [
-        crate.name for crate in gate_surface.surface(document) if not crate.runner_built
+        crate.name
+        for crate in gate_surface.surface(document)
+        if crate.majors or crate.harness
     ]
 
 

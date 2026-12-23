@@ -306,25 +306,15 @@ def surface() -> list[gate_surface.Crate]:
     return [crate("core"), crate("wasm"), crate("ext", (17,))]
 
 
-@pytest.mark.parametrize("klass", ["rust-crate", "rust-binary"])
-def test_the_workspace_classes_take_what_the_runner_builds(klass: str) -> None:
-    """Every member but the pgrx extension and the fuzz harness (#2966)."""
-    harness = gate_surface.Crate("fuzz", "fuzz@1.3.1", (), "fuzz", harness=True)
-    assert gate_surface.published({"classes": klass}, [*surface(), harness]) == {
-        "core",
-        "wasm",
-    }
-
-
-def test_the_extension_class_puts_it_back() -> None:
-    """Left out of the crate jobs, built by the extension jobs."""
+def test_the_extension_class_names_its_crate_by_directory() -> None:
+    """The extension alone: `rust-crate` beside it names no crate."""
     assert gate_surface.published(
         {
             "classes": "rust-crate,pgrx-extension",
             "extension-crate-dir": "crates/ext",
         },
         surface(),
-    ) == {"core", "wasm", "ext"}
+    ) == {"ext"}
 
 
 def test_the_wasm_class_names_its_crate_by_directory() -> None:
