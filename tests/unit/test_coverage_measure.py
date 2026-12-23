@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -32,6 +31,7 @@ from belt import (
     tracked,
 )
 from tests.support import shared as support
+from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -1596,14 +1596,8 @@ def test_the_reports_and_figures_are_named(row: Row) -> None:
 def test_a_reports_run_sweeps_the_runs_gone(row: Row) -> None:
     """The run named, a sibling whose process is gone: removed first."""
     row.tracks()
-    gone = subprocess.run(
-        ["sh", "-c", "echo $$"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     run = row.tmp / f"org-coverage-{os.getpid()}"
-    stale = row.tmp / f"org-coverage-{gone}"
+    stale = row.tmp / f"org-coverage-{dead_pid()}"
     stale.mkdir()
     row.monkeypatch.setenv("ORG_COVERAGE_RUN", str(run))
     row.monkeypatch.setattr(

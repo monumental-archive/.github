@@ -39,7 +39,7 @@ PLANTED_OUTPUT = {"probe": "STUB_PROBE", "all": "STUB_LEGS", "pgrx": "STUB_PGRX"
 MEASURE_FAILED = 3
 
 
-def measure(label: str, selector: str = "all") -> list[str]:
+def measure(label: str, selector: str) -> list[str]:
     """Stand in for `coverage_measure.lines`.
 
     Logs its arguments, ORG_COVERAGE_DISCOVER and the task it reports

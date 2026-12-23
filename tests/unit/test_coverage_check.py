@@ -131,6 +131,18 @@ def test_below_the_floor_is_red_and_uploads_nothing(row: Row, go_floor: str) -> 
     )
 
 
+def test_outside_mise_a_finding_is_the_checks_own(row: Row, go_floor: str) -> None:
+    """No task named by mise: the finding is still coverage:check's (#1934)."""
+    (row.tree / ".coverage-floor").write_text(go_floor)
+    row.monkeypatch.setattr(coverage_measure, "upload", Uploads("go 89.9", UPLOAD))
+    row.monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    status = launcher.ended(lambda: coverage_check.main([]))
+    assert (status, row.capfd.readouterr()) == (
+        1,
+        ("", f"{TASK}: go: 89.9% is below its derived floor 90%\n"),
+    )
+
+
 def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     """Its prog and its description, the docstring's first line."""
     with pytest.raises(SystemExit) as ended:

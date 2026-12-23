@@ -1,6 +1,6 @@
 """The run's measurement directory, its sweep, and the Rust environment.
 
-`sweep <run directory>` (#1667): the belt's `[env]` names one directory
+`sweep(run)` (#1667): the belt's `[env]` names one directory
 per `mise run`, as ORG_COVERAGE_RUN: `org-coverage-<pid>` under the
 temporary directory, the pid being that run's mise. Every task of the
 run and every child of those tasks sees the same one, with no exec at
@@ -21,11 +21,10 @@ a block, and put back after, the one way a coverage command runs under
 another task's name or a leg's setting (`refused`, and
 coverage_measure.py's, coverage_adopt.py's and gate_shard.py's calls).
 
-`rust-env <label>` (#1653): the Rust measurement's environment, which
+`rust_env()` (#1653): the Rust measurement's environment, which
 `measured` and coverage_measure.py's rust leg share, so the directory
 the suite is instrumented into and the one the leg reports from are
-the same derivation, worked out once. It prints the exports for a
-shell caller to evaluate; `measured` takes them in process.
+the same derivation, worked out once.
 
 CARGO_TARGET_DIR is `<target_directory>/llvm-cov-target-<digest>`
 (`target_directory` from `cargo metadata --no-deps`), and THEN what
@@ -52,11 +51,12 @@ own directory, away from the stable leg's executables when both run
 side by side, and keeps each compiler's dependencies warm. Nothing
 prunes an old one: the nightly leg may be measuring into its own beside
 this.
+
+Imported, never run; stdlib only.
 """
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import os
 import re
@@ -177,40 +177,3 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
             f"{' '.join(SHOW_ENV)} exited {shown.returncode}", status=shown.returncode
         )
     return derived | exports(shown.stdout)
-
-
-class Args(argparse.Namespace):
-    """The arguments, each typed as parsed."""
-
-    command: str
-    run: str
-    label: str
-
-
-def main(argv: list[str]) -> int:
-    """Sweep a run's stale siblings, or print the Rust environment's exports.
-
-    Returns:
-        0. An environment that could not be derived refuses through
-        `rust_env`.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt coverage-run", description=__doc__.splitlines()[0]
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-    sweeping = sub.add_parser("sweep", help="remove the run directories of runs gone")
-    sweeping.add_argument("run", help="this run's directory (ORG_COVERAGE_RUN)")
-    rusting = sub.add_parser("rust-env", help="print the Rust measurement's exports")
-    rusting.add_argument("label", help="the caller's name, for a finding")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
-    if args.command == "sweep":
-        sweep(args.run)
-        return 0
-    derived = rust_env(subject=findings.leg(args.label))
-    for name, value in derived.items():
-        print(f"export {name}={shlex.quote(value)}")
-    return 0
