@@ -105,6 +105,12 @@ PROGRESS IN THE JOB LOG. StrykerJS's output, with its
 shard stopped by its timeout shows how far it got; its last 40 lines
 are shown again on a non-zero exit. A lost runner keeps no log at all
 (#2153), so short shards are the protection there, not this.
+A shard can also run out of disk, so the log says what the disk holds
+(#2994). Each progress line carries the free space of the filesystem
+the tree is on, `disk free: <n> MiB`. And when a shard ends, however it
+ended, repo-mutants.yml runs `disk`: the free space, and, where a
+`docker` is on the path, `docker system df -v` and `docker ps --size`,
+each under a heading. What it cannot read it says, and it exits 0.
 
 THE VERDICT. STRYKERJS EXITS 0 WHATEVER SURVIVES (no `thresholds.break`,
 which the config may not set), so the verdict is read from its JSON
@@ -142,23 +148,30 @@ together after the last check that can run (#2500, #2706); exit 1.
 
     belt mutants-typescript          judge every mutant of this shard
     belt mutants-typescript gate     judge this shard of what a change adds
+    belt mutants-typescript disk     say what is on the disk
 """
 
 import argparse
+import contextlib
 import functools
 import os
 import posixpath
 import re
+import shlex
+import shutil
 import subprocess
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, mutation_diff, tracked
+from belt import decoded, findings, mutation_diff, tracked, workflow_command
 from belt import shard as shard_
 from belt.mutation_diff import TIMEOUT, label
 from belt.skipped import Skip, skipped
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 KILLED = frozenset({"Killed", "Timeout"})
 NO_REASON = "Ignored using a comment"
@@ -174,6 +187,8 @@ STRYKER = "node_modules/.bin/stryker"
 # StrykerJS's packages, as the repository's own lockfile names them.
 SCOPE = "stryker-mutator"
 REPORT = "reports/mutation/mutation.json"
+# How a line of its `progress-append-only` reporter starts (10.2.0).
+PROGRESS = "Mutation testing "
 # How much of StrykerJS's output a run that judged nothing shows again.
 TAIL = 40
 MARK = "// Stryker disable next-line <Mutator>: <reason>"
@@ -883,11 +898,50 @@ def changed() -> list[str]:
     ).stdout.splitlines()
 
 
+def disk_free() -> str:
+    """Measure the free space of the filesystem the tree is on.
+
+    Returns:
+        `disk free: <n> MiB`.
+
+    """
+    return f"disk free: {shutil.disk_usage('.').free // 2**20} MiB"
+
+
+@contextlib.contextmanager
+def reading(heading: str) -> Generator[None]:
+    """Print one reading of the disk under its heading, or why there is none.
+
+    Yields:
+        Nothing: the body prints the reading.
+
+    """
+    workflow_command.group(heading)
+    try:
+        yield
+    except (OSError, subprocess.CalledProcessError) as err:
+        print(f"not read: {err}")
+    workflow_command.endgroup()
+
+
+def disk() -> None:
+    """Say what is on the disk: its free space, and what Docker holds (#2994)."""
+    with reading("disk"):
+        print(disk_free())
+    if shutil.which("docker") is None:
+        return
+    for asked in (["docker", "system", "df", "-v"], ["docker", "ps", "--size"]):
+        with reading(shlex.join(asked)):
+            subprocess.run(asked, check=True)
+
+
 def stryker(mutate: str, limits: tuple[str, ...]) -> tuple[int, list[str]]:
     """Run StrykerJS in place on the share, its output copied as it runs.
 
+    Each progress line is copied with the free disk beside it (#2994).
+
     Returns:
-        Its exit status and the last lines of its output.
+        Its exit status and the last lines copied.
 
     """
     tail: deque[str] = deque(maxlen=TAIL)
@@ -903,8 +957,11 @@ def stryker(mutate: str, limits: tuple[str, ...]) -> tuple[int, list[str]]:
         errors="replace",
     ) as running:
         for line in running.stdout or ():
-            print(line, end="", flush=True)
-            tail.append(line.removesuffix("\n"))
+            copied = line
+            if line.startswith(PROGRESS):
+                copied = f"{line.removesuffix('\n')}, {disk_free()}\n"
+            print(copied, end="", flush=True)
+            tail.append(copied.removesuffix("\n"))
     return running.returncode, list(tail)
 
 
@@ -1098,20 +1155,23 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg.
+    """Run the leg, or say what is on the disk.
 
     Returns:
-        The leg's status; 2 for a usage error.
+        The leg's status, 0 for the disk; 2 for a usage error.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt mutants-typescript", description=__doc__.splitlines()[0]
     )
-    parser.add_subparsers(dest="mode").add_parser(
-        "gate", help="judge the lines the change adds"
-    )
+    modes = parser.add_subparsers(dest="mode")
+    modes.add_parser("gate", help="judge the lines the change adds")
+    modes.add_parser("disk", help="say what is on the disk")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
+    if args.mode == "disk":
+        disk()
+        return 0
     return run(gating=args.mode == "gate")

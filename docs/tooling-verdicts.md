@@ -43,7 +43,7 @@ honestly blocked on.
 | yq (`aqua:mikefarah/yq`) | The one YAML parser the canon's laws read a workflow or an action through, by `belt/workflow_yaml.py` (#1840) |
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
-| biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"` and every nursery rule the org names (a nursery rule is on only when named, #2813), domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Four stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Seven nursery rules are off (2026-12-06, biome 2.6.9, four #2562, one #2564, one #2570): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
+| biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"` and every nursery rule the org names (a nursery rule is on only when named, #2813), domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Five stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), `style/useDefaultSwitchClause`, whose remedy on an exhaustive switch is dead code the type-aware exhaustiveness check refuses (#2995), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Seven nursery rules are off (2026-12-06, biome 2.6.9, four #2562, one #2564, one #2570): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
 | ruff (`aqua:astral-sh/ruff`) | Python and ruff config lint + format in the gate (`lint:python`) at `select = ["ALL"]` + named preview rules |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
@@ -2184,6 +2184,28 @@ by prose, because `lint:biome` reads one file and `lint:types` the
 other, and each was green in isolation the whole time the pair was
 unsatisfiable — which is precisely how it survived.
 
+**A default no input reaches** (#2995). `style/useDefaultSwitchClause`
+demands a `default:` in every `switch`. In TypeScript a switch over a
+closed union that names every case is proven complete by the compiler,
+so the `default:` demanded there cannot run, and a mutant inside it
+survives because no test can reach it. The rule reads no types and
+stands in for a check that does. Probed 2026-12-23 in the consumer
+where this was met, with `@typescript-eslint/switch-exhaustiveness-check`
+at `requireDefaultForNonUnion: true` and
+`allowDefaultCaseForExhaustiveSwitch: false`:
+
+| switch | that check says |
+|---|---|
+| over a union, every case and a `default:` | the default case is unnecessary |
+| over a string, no `default:` | not exhaustive, `default` not matched |
+
+The remedy of the one is the finding of the other, so the rule is off,
+and the type-aware check, which a TypeScript repository runs, demands a
+default exactly where one can run. Measured with the org's config on
+biome 2.6.11, the rule on and then off: the exhaustive switch goes from
+one finding to none, and a union switch with a case missing is still
+reported, by `nursery/useExhaustiveSwitchCases`.
+
 **A zero can mean "did not look".** The lane that found #759 first
 measured `TS4111: 0` after converting the tree, and believed it long
 enough to write it down. One line of the conversion had produced a
@@ -3358,7 +3380,7 @@ and `source=` and `shell=` stay legal. The law SC2310 stood in for, and
 that no linter reads: **a function whose status is read checks each
 of its own steps and returns a status for each failure**, because
 bash suspends `set -e` inside it. Tests are what reach that property —
-`settings/test_repo_baseline.py` serves a publish.yml that does not
+`tests/unit/test_repo_baseline.py` serves a publish.yml that does not
 decode — not a directive at the call.
 
 **editorconfig-checker, and the `.editorconfig` it lands with** (#403).
@@ -3745,7 +3767,7 @@ and mutation, and that command's code is tested in process too
   `pytest_add_cli_args_test_selection = tests/unit/`, whose rows import
   the package and call it, and `also_copy`, the tracked top-level paths
   those rows read beside it (`.github/`, `docker/`, `mise/`,
-  `release/`, `security/`); the repository rows
+  `release/`, `security/`, `settings/`); the repository rows
   under `tests/repo/` are copied and never run. Second,
   `PYTEST_ADDOPTS`, pytest's own variable, carries the belt's `-c
   mise/pytest.toml` after a caller's value, since the belt's place
@@ -3945,7 +3967,9 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   `progress-append-only` reporter and copies StrykerJS's output to the
   log as it runs, so a shard stopped by its timeout shows how far it
   got. A lost runner keeps no log at all, so short shards are the
-  protection there.
+  protection there. Each progress line carries the free disk, and a
+  weekly shard ends by saying what is on the disk, Docker's objects
+  included (#2994).
 - **Under pnpm the config must name its runner in `plugins`.** Core
   sits in `.pnpm/` and cannot find its sibling ("no TestRunner
   plugins were loaded").
