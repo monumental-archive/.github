@@ -130,6 +130,9 @@ jobs:
       test-split: ${{ steps.shards.outputs.test-split }}
       shard-times: ${{ steps.shard-times.outputs.cache-matched-key }}
       release: ${{ steps.release.outputs.release }}
+      rust-mutants: ${{ steps.mutants.outputs.rust }}
+      rust-mutants-shards: ${{ steps.mutants-shards.outputs.rust-shards }}
+      rust-mutants-of: ${{ steps.mutants-shards.outputs.rust-of }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,6 +178,19 @@ jobs:
       - name: Plan the gate's shards
         id: shards
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"'
+
+      # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
+      # (#2977): the two answers repo-mutants.yml's adoption job reads,
+      # from the same two commands. `false` is a language whose leg would
+      # skip; the counts are the repository's `[mutants]`. A language
+      # added to the gate is three output lines above.
+      - name: Ask each language's mutation leg whether the tree adopts it
+        id: mutants
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"'
+
+      - name: Plan each language's mutation shards
+        id: mutants-shards
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push
@@ -1172,6 +1188,105 @@ jobs:
       - name: Triage the release commit's Go module graph against the advisory feed
         run: mise run audit:go-vulns
 
+  # MUTATION OF THE RUST A CHANGE TOUCHES (#2977). A mutant that
+  # survives on a line the change touched is red here, whoever wrote the
+  # line, and not a week later in someone else's hands: you touch it, you
+  # kill it. cargo-mutants selects by line, in its own diff mode, from
+  # the change's base to its head; belt/mutants_rust.py has the rest. A
+  # job of its own, in no leg of `ci`, and the weekly run
+  # (repo-mutants.yml) still judges every mutant.
+  #
+  # THE SWITCH IS THE CALLER'S VARIABLE, GATE_MUTANTS: `off` skips this
+  # job from the next run that starts, and any other value, or none, runs
+  # it. A repository's value overrides the organisation's, and a called
+  # workflow reads its caller's. It needs no commit, because it is there
+  # to be flipped while gate time hurts. GitHub compares strings without
+  # case, so `OFF` is off. A pull request from a fork that is handed no
+  # variables reads none, and runs. The `ci` job says when it is off.
+  rust-mutants:
+    name: gate (rust mutants ${{ matrix.shard }}/${{ needs.plan.outputs.rust-mutants-of }})
+    needs: plan
+    if: ${{ needs.plan.outputs.rust-mutants != 'false' && vars.GATE_MUTANTS != 'off' }}
+    runs-on: ubuntu-26.04
+    # The weekly job's: a change to the adoption file judges the whole
+    # population on the same number of runners.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.rust-mutants-shards) }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch: the change's base is a commit of
+          # the branch it lands on (belt/queue_head.py's `base`).
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # A cache of its own beside the gate's (#1406): the same tools and
+      # cargo-mutants, which is compiled from source and which no other
+      # job of the gate installs. The key carries the belt's lock, so a
+      # bump of the tool names a new cache (#1414).
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-rust-mutants-v1 .org-canon'
+
+      # unattested-path: this gate signs and publishes nothing, so the
+      # cold-build rule (#117, docs/release.md) permits the tool cache
+      # exactly here, on the same reasoning and with the same accepted
+      # property as the `gate` job's own tool cache above, and is
+      # restored and saved as it is there (#1406).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.9
+          cache: false
+
+      # Pinned `lazy`, so the bare install above skips it.
+      - name: Install cargo-mutants, by name
+        run: mise install cargo:cargo-mutants
+
+      # unattested-path: the write half of the tool cache restored
+      # above, on the same standing. It runs on a push to the default
+      # branch only, and only when the restore missed: an exact hit is
+      # already saved, and every other ref writes nothing (#1406). Every
+      # shard installs the same tools, so the first saves them.
+      - name: Save the tool cache (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.shard == 1
+          && steps.tool-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
+
+      - name: Mutate this shard of what the change touched, and name every unexplained survivor
+        env:
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.rust-mutants-of }}
+        run: mise run test:rust-mutants
+
   # THE REQUIRED CHECK. `ci / ci` is the one context the org ruleset
   # names, so it must be red unless every part of the gate was green.
   # `always()` is load-bearing: without it a failed `gate` SKIPS this
@@ -1185,16 +1300,38 @@ jobs:
       - pgrx
       - coverage
       - release-triage
+      - rust-mutants
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
+      # AN OFF GATE IS NEVER READ AS A CLEAN ONE (#2977): each language
+      # whose mutation GATE_MUTANTS switched off is named in the run's
+      # summary and in this job's log. One line per language, its plan's
+      # answer beside it; `false` is one the tree does not adopt, which
+      # the switch did not skip.
+      # Every branch is a row in tests/repo/test_gate_verdict.py.
+      - name: Name the mutation jobs the switch skipped
+        if: ${{ vars.GATE_MUTANTS == 'off' }}
+        env:
+          LANGUAGES: |-
+            Rust=${{ needs.plan.outputs.rust-mutants }}
+        run: |
+          set -euo pipefail
+          while IFS='=' read -r language adopted; do
+            [[ ${adopted} != false ]] || continue
+            printf '%s mutation was skipped: the variable GATE_MUTANTS is off. A survivor this change leaves is found by the weekly run.\n' \
+              "${language}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          done <<< "${LANGUAGES}"
+
       - name: Every part of the gate passed
         env:
           # One job per line, `name=result`, with `=false` appended where
           # a skip is not a failure: the coverage job where no leg was
-          # split, the release triage where it is not due (#2727). A job
-          # added later is one line here and no shell.
+          # split, the release triage where it is not due (#2727), a
+          # language's mutation where the tree does not adopt it or
+          # GATE_MUTANTS is off (#2977). A job added later is one line
+          # here and no shell.
           RESULTS: |-
             plan=${{ needs.plan.result }}
             gate=${{ needs.gate.result }}
@@ -1202,6 +1339,8 @@ jobs:
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
               && needs.plan.outputs.release == 'true' }}
+            rust mutants=${{ needs.rust-mutants.result }}=${{ needs.plan.outputs.rust-mutants != 'false'
+              && vars.GATE_MUTANTS != 'off' }}
           MAJORS: ${{ needs.plan.outputs.majors }}
         # Reads what the jobs above computed, one job at a time: a job
         # passes when it succeeded, or was skipped where its third field

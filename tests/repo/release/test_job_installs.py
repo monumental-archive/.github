@@ -169,6 +169,10 @@ GATE_WHOLE = {
         "it runs every lint, so it needs the whole belt and every tool the"
         " caller's config pins"
     ),
+    ("ci.yml", "rust-mutants"): (
+        "cargo-mutants runs the caller's own test suite, so no list could be"
+        " held to its calls (#2977)"
+    ),
 }
 
 # The gate's jobs that install no tool and run none (#1528), with why.

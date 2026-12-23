@@ -26,9 +26,21 @@ or decoded, an event with no `merge_group` or without its `base_sha`,
 or group commit missing from the checkout, a fetch that fails, a merge
 that conflicts.
 
-INPUTS. The merge group is read from the event file the runner names in
-`GITHUB_EVENT_PATH`, by `group()`, the one reader of it: `lint:commits`
-takes the queue entry's base from it too (#2454). Its `merge_group`:
+THE BASE OF A CHANGE (`base()`, #2977) is read here too, for whatever
+judges only what a change touches:
+
+- a pull request: where HEAD left the branch the event says it targets.
+  The gate checks out the merge commit, so that is the commit it was
+  merged onto; the event's own `base.sha` can lag it, and would charge
+  the change with lines other pull requests merged;
+- a merge group: its `base_sha`;
+- a push: its `before`, the commit the branch was at;
+- anything else, a clone above all: where HEAD left origin/main.
+
+INPUTS. The event is read from the file the runner names in
+`GITHUB_EVENT_PATH`, by `event()`, the one reader of it: `lint:commits`
+takes the queue entry's base from `group()` too (#2454). Its
+`merge_group`:
 
 - `base_sha`: the commit the entry merges onto;
 - `head_sha`: the group commit;
@@ -75,41 +87,55 @@ class Group(NamedTuple):
     ref: str
 
 
-def group() -> Group:
-    """Read the merge group from the event file the runner names.
+def event(subject: str) -> tuple[str, dict[str, object]]:
+    """Read the event file the runner names.
 
     No event file named is the reader's refusal.
 
     Returns:
-        The group's base, head (the group commit) and queue ref.
+        The file's path and the event it holds.
 
     Raises:
-        findings.RefusedError: The event file cannot be read or decoded, or it
-            names no merge group with all three.
+        findings.RefusedError: The event file cannot be read or decoded;
+            it says that `subject` is unknown.
 
     """
     path = inputs.required(
         "GITHUB_EVENT_PATH",
-        "without it the merge group is unknown and unverified",
+        f"without it {subject} is unknown and unverified",
         annotate=True,
     )
     try:
-        event = decoded.as_object(
+        found = decoded.as_object(
             decoded.load_json(Path(path).read_bytes()), "the event"
         )
     except OSError as err:
         raise findings.RefusedError(
-            f"the event file {path} cannot be read, so the merge group is"
+            f"the event file {path} cannot be read, so {subject} is"
             f" unknown and unverified: {err.strerror}",
             annotate=True,
         ) from None
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"the event file {path} cannot be decoded, so the merge group is"
+            f"the event file {path} cannot be decoded, so {subject} is"
             f" unknown and unverified: {err}",
             annotate=True,
         ) from None
-    found = event.get("merge_group")
+    return path, found
+
+
+def group() -> Group:
+    """Read the merge group from the event file the runner names.
+
+    Returns:
+        The group's base, head (the group commit) and queue ref.
+
+    Raises:
+        findings.RefusedError: The event names no merge group with all three.
+
+    """
+    path, queued = event("the merge group")
+    found = queued.get("merge_group")
     if not decoded.is_object(found):
         raise findings.RefusedError(
             f"the event in {path} has no merge_group, so the merge group is"
@@ -128,6 +154,99 @@ def group() -> Group:
         fields.append(value)
     base, head, ref = fields
     return Group(base=base, head=head, ref=ref)
+
+
+def before() -> str:
+    """Read a push's base, its `before`, from the event file the runner names.
+
+    Returns:
+        The commit the branch was at before the push.
+
+    Raises:
+        findings.RefusedError: The event names no `before`.
+
+    """
+    path, pushed = event("the push's base")
+    found = pushed.get("before")
+    if not isinstance(found, str):
+        raise findings.RefusedError(
+            f"the event in {path} has no before, so the push's base is unknown",
+            annotate=True,
+        )
+    return found
+
+
+def target() -> str:
+    """Read the branch a pull request targets from the event file.
+
+    Returns:
+        The branch's name.
+
+    Raises:
+        findings.RefusedError: The event names no `pull_request.base.ref`.
+
+    """
+    path, opened = event("the pull request's base")
+    found: object = opened
+    for key in ("pull_request", "base", "ref"):
+        found = found.get(key) if decoded.is_object(found) else None
+    if not isinstance(found, str):
+        raise findings.RefusedError(
+            f"the event in {path} has no pull_request.base.ref, so the pull"
+            " request's base is unknown",
+            annotate=True,
+        )
+    return found
+
+
+def left(branch: str) -> str:
+    """Find where HEAD left a branch of `origin`.
+
+    Returns:
+        Their merge base.
+
+    Raises:
+        findings.RefusedError: The checkout has no such branch, or HEAD
+            shares no commit with it.
+
+    """
+    done = git("merge-base", f"origin/{branch}", "HEAD")
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"HEAD has no merge base with origin/{branch}, so the change has no"
+            " base to be measured from",
+            done.stderr.splitlines(),
+        )
+    return done.stdout.strip()
+
+
+def base() -> str:
+    """Name the commit a change is measured from.
+
+    Returns:
+        The base's commit id, held by the checkout.
+
+    Raises:
+        findings.RefusedError: The base the event names is not in the
+            checkout.
+
+    """
+    match os.environ.get("GITHUB_EVENT_NAME"):
+        case "pull_request":
+            return left(target())
+        case "merge_group":
+            named = group().base
+        case "push":
+            named = before()
+        case _:
+            return left("main")
+    done = git("rev-parse", f"{named}^{{commit}}")
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"the change's base {named} is not in the checkout, so what it"
+            " changed is unknown"
+        )
+    return done.stdout.strip()
 
 
 def git(

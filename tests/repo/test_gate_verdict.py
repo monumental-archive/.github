@@ -7,6 +7,10 @@ other jobs computed), so these rows lift its `run:` block out of the
 YAML by step name and run it under bash. Reading it out of the YAML is
 what keeps the test on the code that ships.
 
+The step before it names the mutation jobs GATE_MUTANTS skipped
+(#2977), and its rows lift it the same way; the switch itself is two
+expressions, held as ci.yml writes them.
+
 The step reads its jobs from one `RESULTS` value, one job per line as
 `name=result`, with `=false` appended where a skip is not a failure
 (#2727): each row hands it the lines the workflow writes, results
@@ -18,17 +22,23 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
+import pytest
+
+from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.support import shared as support
 
 WORKFLOW = repo_support.CANON / ".github/workflows/ci.yml"
 STEP = "- name: Every part of the gate passed"
+SWITCHED = "- name: Name the mutation jobs the switch skipped"
 
 
-def step_script() -> str:
-    """Lift the verdict step's `run: |` block out of the workflow.
+def step_script(step: str = STEP) -> str:
+    """Lift a step's `run: |` block out of the workflow.
 
     Returns:
         The block as bash, dedented to column zero.
@@ -40,14 +50,14 @@ def step_script() -> str:
 
     """
     lines = WORKFLOW.read_text().splitlines()
-    starts = [i for i, line in enumerate(lines) if line.strip() == STEP]
+    starts = [i for i, line in enumerate(lines) if line.strip() == step]
     if len(starts) != 1:
         raise AssertionError(
-            f"expected one {STEP!r} in {WORKFLOW}, found {len(starts)}"
+            f"expected one {step!r} in {WORKFLOW}, found {len(starts)}"
         )
     runs = [i for i in range(starts[0] + 1, len(lines)) if lines[i].strip() == "run: |"]
     if not runs:
-        raise AssertionError(f"no 'run: |' under {STEP!r}")
+        raise AssertionError(f"no 'run: |' under {step!r}")
     key = lines[runs[0]]
     key_indent = len(key) - len(key.lstrip())
     block: list[str] = []
@@ -58,7 +68,7 @@ def step_script() -> str:
     while block and not block[-1].strip():
         block.pop()
     if not block:
-        raise AssertionError(f"empty run block under {STEP!r}")
+        raise AssertionError(f"empty run block under {step!r}")
     indent = len(block[0]) - len(block[0].lstrip())
     return "\n".join(line[indent:] for line in block) + "\n"
 
@@ -72,6 +82,8 @@ class Verdict(TypedDict, total=False):
     split: str
     triage: str
     due: str
+    mutants: str
+    judged: str
 
 
 def verdict(
@@ -93,12 +105,17 @@ def verdict(
     split = options.get("split", "false")
     triage = options.get("triage", "skipped")
     due = options.get("due", "false")
+    # The Rust mutation gate (#2977): due where the tree adopts it and
+    # the switch is not off.
+    mutants = options.get("mutants", "skipped")
+    judged = options.get("judged", "false")
     results = "\n".join([
         f"plan={plan}",
         f"gate={gate}",
         f"pgrx legs={pgrx}",
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
+        f"rust mutants={mutants}={judged}",
     ])
     return subprocess.run(
         ["bash", "-c", step_script()],
@@ -232,3 +249,105 @@ def test_a_release_triage_skipped_when_not_due(env: support.Env) -> None:
     """Every other commit, and every pull-request run, skips it: green."""
     done = verdict("success", "success", "success", triage="skipped", env=env)
     assert done.returncode == 0, done.stderr
+
+
+# The Rust mutation gate (#2977): due where the tree adopts Rust mutation
+# and GATE_MUTANTS is not off; every row above plants it skipped, not due.
+def test_rust_mutants_judged(env: support.Env) -> None:
+    """A due mutation gate that passed is green."""
+    done = verdict(
+        "success", "success", "success", mutants="success", judged="true", env=env
+    )
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
+def test_rust_mutants_not_passed(result: str, env: support.Env) -> None:
+    """Due and not green, a skip too: red, by name."""
+    done = verdict(
+        "success", "success", "success", mutants=result, judged="true", env=env
+    )
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job rust\\ mutants: {result}\n"
+    )
+
+
+def test_rust_mutants_skipped_when_not_due(env: support.Env) -> None:
+    """Not adopted, or switched off: the skip is green."""
+    done = verdict("success", "success", "success", mutants="skipped", env=env)
+    assert done.returncode == 0, done.stderr
+
+
+def ci_step(marker: str) -> dict[str, object]:
+    """Read one step of the `ci` job, by the line that names it.
+
+    Returns:
+        The step, as ci.yml writes it.
+
+    """
+    ci = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))["ci"]
+    (step,) = [
+        s for s in workflow_yaml.steps(ci) if f"- name: {s.get('name')}" == marker
+    ]
+    return step
+
+
+def test_the_switch_and_the_verdict_ask_the_same() -> None:
+    """The job runs where Rust adopts it and the variable is not `off`.
+
+    The verdict's third field is the job's own condition, so a skip
+    passes exactly where the job was not due: `off` skips, any other
+    value, and none, runs.
+    """
+    job = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))["rust-mutants"]
+    due = "needs.plan.outputs.rust-mutants != 'false' && vars.GATE_MUTANTS != 'off'"
+    assert job["if"] == f"${{{{ {due} }}}}"
+    env = decoded.as_object(ci_step(STEP)["env"], "env")
+    results = " ".join(decoded.as_str(env["RESULTS"], "RESULTS").split())
+    line = f"rust mutants=${{{{ needs.rust-mutants.result }}}}=${{{{ {due} }}}}"
+    assert line in results
+
+
+def skipped_by_the_switch(languages: str, summary: Path, *, env: support.Env) -> str:
+    """Run the step that names what the switch skipped.
+
+    Returns:
+        What it wrote to the run's summary, which is what it printed.
+
+    """
+    summary.touch()
+    done = subprocess.run(
+        ["bash", "-c", step_script(SWITCHED)],
+        env=env(LANGUAGES=languages, GITHUB_STEP_SUMMARY=str(summary)),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == summary.read_text()
+    return done.stdout
+
+
+def test_the_summary_names_each_language_switched_off(
+    tmp_path: Path, env: support.Env
+) -> None:
+    """An adopted language is named; one the tree does not adopt is not."""
+    said = skipped_by_the_switch("Rust=true\nOther=false", tmp_path / "s", env=env)
+    assert said == (
+        "Rust mutation was skipped: the variable GATE_MUTANTS is off."
+        " A survivor this change leaves is found by the weekly run.\n"
+    )
+
+
+def test_the_summary_is_silent_where_nothing_is_adopted(
+    tmp_path: Path, env: support.Env
+) -> None:
+    """The switch skipped nothing in a tree that adopts nothing."""
+    assert not skipped_by_the_switch("Rust=false", tmp_path / "s", env=env)
+
+
+def test_the_summary_step_runs_only_when_the_switch_is_off() -> None:
+    """The step's own condition is the switch's."""
+    assert ci_step(SWITCHED)["if"] == "${{ vars.GATE_MUTANTS == 'off' }}"
