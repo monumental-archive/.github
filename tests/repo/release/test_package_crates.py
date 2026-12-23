@@ -1,13 +1,12 @@
 """Run the shipped crate build's Package, hash and plan steps on stubs.
 
-#1273: `exclude` meant two things. edtf passes `exclude: edtf-postgres`
-because the crate job cannot compile the extension, and the class also
-read that one list as "never publish it" - so edtf-postgres sat at
-1.2.3 on crates.io, pointing readers at a repository the crate had
-left. `exclude` now means only "this job cannot compile it": the
-member is left out of `cargo test` and the verified `cargo package`,
-then packaged by a second `cargo package --workspace --no-verify` run,
-which must rewrite every verified crate byte for byte.
+#1273: the crate job cannot compile a pgrx extension, and the class
+once read that as "never publish it" - so edtf-postgres sat at 1.2.3 on
+crates.io, pointing readers at a repository the crate had left. The
+extension, which the step reads from cargo metadata and no caller names
+(#2966), is left out of the verified `cargo package`, then packaged by
+a second `cargo package --workspace --no-verify` run, which must
+rewrite every verified crate byte for byte.
 
 #1310: `cargo package` does not read the `publish` key, so a
 `publish = false` member's crate was a release subject - hashed,
@@ -45,11 +44,11 @@ and the issue's own measurement on edtf 32a8e84: the verified run of
 writes six crates. Measured 2026-12-22, cargo 1.97.1 (#2960): the
 `--no-verify` run that reaches a cargo-fuzz harness depending on its
 crate by a bare path exits 101, "all dependencies must have a version
-requirement specified when packaging". So the stub refuses a verified run that reaches
-the uncompilable member, refuses any run that reaches a harness, and
-writes every member not `--exclude`d - on `--no-verify` from
-STUB_SECOND when a row plants different bytes there, which is the one
-way the equality check can be reached at all.
+requirement specified when packaging". So the stub refuses a verified
+run that reaches a member it cannot compile, refuses any run that
+reaches a harness, and writes every member not `--exclude`d - on
+`--no-verify` from STUB_SECOND when a row plants different bytes there,
+which is the one way the equality check can be reached at all.
 """
 
 import hashlib
@@ -73,7 +72,9 @@ CANON = repo_support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "build-rust-crate.yml"
 VERSION = "1.3.4"
 MEMBERS = ("edtf-core", "edtf-cli", "edtf-postgres")
-UNCOMPILABLE = "edtf-postgres"
+EXTENSION = "edtf-postgres"
+# A member that does not compile, and is no pgrx extension.
+BROKEN = "edtf-broken"
 HARNESS = "edtf-core-fuzz"
 COMMAND = "package-crates"
 STEPS = (
@@ -83,7 +84,7 @@ STEPS = (
 
 CARGO_STUB = """#!/usr/bin/env bash
 # Stub `cargo`, in cargo's measured shape. `metadata` answers
-# STUB_METADATA. `package`: a verified run that reaches
+# STUB_METADATA. `package`: a verified run that reaches a member of
 # STUB_UNCOMPILABLE fails the way the pgrx crate does; any run that
 # reaches STUB_HARNESS fails on its bare path; every member not
 # --exclude'd is written whatever its `publish` key says (cargo package
@@ -110,8 +111,8 @@ for m in ${STUB_MEMBERS}; do
     exit 101
   fi
   if [[ " ${STUB_UNWRITTEN} " == *" ${m} "* ]]; then continue; fi
-  if [[ ${verify} -eq 1 && ${m} == "${STUB_UNCOMPILABLE}" ]]; then
-    echo "error: failed to compile pgrx-pg-sys" >&2
+  if [[ ${verify} -eq 1 && " ${STUB_UNCOMPILABLE} " == *" ${m} "* ]]; then
+    echo "error: failed to compile ${m}" >&2
     exit 101
   fi
   src="${STUB_FIRST}/${m}-${STUB_VERSION}.crate"
@@ -205,7 +206,8 @@ def metadata(publish: dict[str, list[str] | None]) -> dict[str, object]:
 
     Returns:
         The fields the helper reads: members, ids, versions, `publish`,
-        and cargo-fuzz's marker on HARNESS.
+        cargo-fuzz's marker on HARNESS, and on EXTENSION the dependency
+        and the majors that make a pgrx extension.
 
     """
     ids = {m: f"path+file:///work/{m}#{VERSION}" for m in publish}
@@ -217,6 +219,8 @@ def metadata(publish: dict[str, list[str] | None]) -> dict[str, object]:
                 "id": ids[m],
                 "publish": key,
                 "metadata": {"cargo-fuzz": True} if m == HARNESS else None,
+                "dependencies": [{"name": "pgrx"}] if m == EXTENSION else [],
+                "features": {"pg17": [], "pg18": []} if m == EXTENSION else {},
             }
             for m, key in publish.items()
         ],
@@ -227,10 +231,9 @@ def metadata(publish: dict[str, list[str] | None]) -> dict[str, object]:
 
 @dataclass(frozen=True)
 class Job:
-    """One row's workspace and the resolve step's flags.
+    """One row's workspace, and what cargo writes for it.
 
     Attributes:
-        excludes: EXCLUDE_FLAGS, as `belt exclude-flags` prints them.
         second: bytes the --no-verify run writes instead, per member.
         members: the workspace members cargo packages.
         publish: each member's `publish` key as cargo metadata reports
@@ -239,7 +242,6 @@ class Job:
 
     """
 
-    excludes: str
     second: dict[str, bytes] | None = None
     members: tuple[str, ...] = MEMBERS
     publish: dict[str, list[str]] | None = None
@@ -294,7 +296,6 @@ class Package(Protocol):
 
     def __call__(
         self,
-        excludes: str,
         second: dict[str, bytes] | None = ...,
         members: tuple[str, ...] = ...,
         publish: dict[str, list[str]] | None = ...,
@@ -320,13 +321,12 @@ def package(
     made = itertools.count()
 
     def lay_out(
-        excludes: str,
         second: dict[str, bytes] | None = None,
         members: tuple[str, ...] = MEMBERS,
         publish: dict[str, list[str]] | None = None,
         unwritten: tuple[str, ...] = (),
     ) -> Packaging:
-        job = Job(excludes, second, members, publish, unwritten)
+        job = Job(second, members, publish, unwritten)
         tmp = tmp_path / f"job{next(made)}"
         stubs, first, planted, work = (
             tmp / n for n in ("bin", "first", "second", "work")
@@ -347,12 +347,11 @@ def package(
         outputs.touch()
         environ = env(
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
-            EXCLUDE_FLAGS=job.excludes,
             UNTRUSTED_VERSION=VERSION,
             GITHUB_OUTPUT=str(outputs),
             STUB_LOG=str(log),
             STUB_MEMBERS=" ".join(job.members),
-            STUB_UNCOMPILABLE=UNCOMPILABLE,
+            STUB_UNCOMPILABLE=f"{EXTENSION} {BROKEN}",
             STUB_HARNESS=HARNESS,
             STUB_VERSION=VERSION,
             STUB_FIRST=str(first),
@@ -385,8 +384,7 @@ def read_plan(plan: Path) -> list[dict[str, object]]:
 
 
 ALL = sorted(f"{m}-{VERSION}.crate" for m in MEMBERS)
-EXCLUDE = f"--exclude {UNCOMPILABLE}"
-# The one verified run of a workspace packaged with no exclusion.
+# The one verified run of a workspace that leaves no member out.
 ONE_RUN: list[str] = ["package --workspace --locked"]
 
 
@@ -410,16 +408,16 @@ def test_the_shipped_step_calls_the_helper() -> None:
 
 
 # One row per branch of the Package step (#1273).
-def test_an_excluded_member_is_packaged_hashed_and_planned(
+def test_an_extension_is_packaged_hashed_and_planned(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
-    """Ship the extension edtf excludes, uncompiled."""
-    packaging = package(EXCLUDE)
+    """Ship edtf's extension, uncompiled, though no caller names it."""
+    packaging = package()
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert [
-        f"package --workspace --locked --exclude {UNCOMPILABLE}",
+        f"package --workspace --locked --exclude {EXTENSION}",
         "package --workspace --locked --no-verify",
     ] == run.cargo
     assert run.packaged == ALL
@@ -429,9 +427,9 @@ def test_an_excluded_member_is_packaged_hashed_and_planned(
     )
     assert {
         "class": "rust-crate",
-        "doc": f"sbom-cargo-{UNCOMPILABLE}-crate",
-        "artifact": f"{UNCOMPILABLE}-crate",
-        "params": {"cargoPackage": UNCOMPILABLE},
+        "doc": f"sbom-cargo-{EXTENSION}-crate",
+        "artifact": f"{EXTENSION}-crate",
+        "params": {"cargoPackage": EXTENSION},
     } in run.plan
     assert len(MEMBERS) == len(run.plan)
 
@@ -439,9 +437,8 @@ def test_an_excluded_member_is_packaged_hashed_and_planned(
 def test_the_second_run_leaves_a_harness_out(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
-    """It packages what the caller excluded, and no fuzz harness (#2960)."""
+    """It packages the extension, and no fuzz harness (#2960)."""
     packaging = package(
-        f"{EXCLUDE} --exclude {HARNESS}",
         members=(*MEMBERS, HARNESS),
         publish={HARNESS: []},
     )
@@ -449,7 +446,7 @@ def test_the_second_run_leaves_a_harness_out(
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.cargo == [
-        f"package --workspace --locked --exclude {UNCOMPILABLE} --exclude {HARNESS}",
+        f"package --workspace --locked --exclude {EXTENSION} --exclude {HARNESS}",
         f"package --workspace --locked --no-verify --exclude {HARNESS}",
     ]
     assert run.packaged == ALL
@@ -458,9 +455,8 @@ def test_the_second_run_leaves_a_harness_out(
 def test_a_harness_alone_starts_no_second_run(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
-    """With nothing the caller excluded, there is nothing left to package."""
+    """With no extension, there is nothing left to package."""
     packaging = package(
-        f"--exclude {HARNESS}",
         members=("edtf-core", "edtf-cli", HARNESS),
         publish={HARNESS: []},
     )
@@ -476,7 +472,7 @@ def test_a_crate_rewritten_differently_fails_naming_both(
 ) -> None:
     """The verified bytes must be the bytes hashed and published."""
     planted = b"not the bytes that were verified\n"
-    packaging = package(EXCLUDE, second={"edtf-core": planted})
+    packaging = package(second={"edtf-core": planted})
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode != 0
@@ -489,11 +485,11 @@ def test_a_crate_rewritten_differently_fails_naming_both(
     assert not run.outputs
 
 
-def test_a_changed_excluded_crate_alone_is_not_a_mismatch(
+def test_a_changed_extension_crate_alone_is_not_a_mismatch(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
     """Only crates the verified run wrote are compared."""
-    packaging = package(EXCLUDE, second={UNCOMPILABLE: b"first written here\n"})
+    packaging = package(second={EXTENSION: b"first written here\n"})
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
@@ -503,9 +499,8 @@ def test_a_changed_excluded_crate_alone_is_not_a_mismatch(
 def test_a_verified_run_that_wrote_nothing_is_refused(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
-    """Every member excluded leaves nothing to compare (#1384)."""
-    flags = " ".join(f"--exclude {m}" for m in MEMBERS)
-    packaging = package(flags)
+    """A workspace of extensions alone leaves nothing to compare (#1384)."""
+    packaging = package(members=(EXTENSION,))
     status = launcher.ended(lambda: package_crates.main([]))
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 1
@@ -513,20 +508,20 @@ def test_a_verified_run_that_wrote_nothing_is_refused(
         run.stderr
         == "::error::package-crates: cargo package wrote no crate to verify\n"
     )
-    assert [f"package --workspace --locked {flags}"] == run.cargo
+    assert [f"package --workspace --locked --exclude {EXTENSION}"] == run.cargo
     assert not run.outputs
 
 
 def test_a_failing_cargo_fails_the_step_with_its_status(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
-    """The uncompilable member, not excluded: cargo's 101 is the step's."""
-    packaging = package("")
+    """A member that does not compile: cargo's 101 is the step's."""
+    packaging = package(members=("edtf-core", BROKEN))
     status = launcher.ended(lambda: package_crates.main([]))
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == support.CARGO_FAILED
     assert run.stderr == (
-        "error: failed to compile pgrx-pg-sys\n"
+        f"error: failed to compile {BROKEN}\n"
         "package-crates: cargo package --workspace --locked exited 101\n"
     )
     assert run.cargo == ONE_RUN
@@ -537,9 +532,9 @@ def test_a_failing_cargo_fails_the_step_with_its_status(
 def test_one_verified_run_and_every_crate_hashed(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
-    """No --no-verify run when nothing is excluded."""
+    """No --no-verify run when nothing is left out."""
     compiles = ("edtf-core", "edtf-cli")
-    packaging = package("", members=compiles)
+    packaging = package(members=compiles)
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
@@ -551,24 +546,12 @@ def test_one_verified_run_and_every_crate_hashed(
     )
 
 
-def test_a_blank_exclusion_is_no_exclusion(
-    capfd: pytest.CaptureFixture[str], package: Package
-) -> None:
-    """Whitespace-only flags take the one-run branch too."""
-    packaging = package("  ", members=("edtf-core",))
-    status = package_crates.main([])
-    run = packaging.ran(status, capfd.readouterr())
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert run.cargo == ONE_RUN
-
-
 # The Package step keeps exactly the helper's set (#1310).
 def test_a_publish_false_member_leaves_every_subject_list(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
     """Packaged and verified, then removed before anything hashes it."""
     packaging = package(
-        "",
         members=("edtf-core", "edtf-cli", "edtf-internal"),
         publish={"edtf-cli": ["crates-io"], "edtf-internal": []},
     )
@@ -597,7 +580,7 @@ def test_another_registry_only_is_not_a_subject(
 ) -> None:
     """A member publishing elsewhere is not crates.io's to serve."""
     packaging = package(
-        "", members=("edtf-core", "edtf-mirror"), publish={"edtf-mirror": ["x"]}
+        members=("edtf-core", "edtf-mirror"), publish={"edtf-mirror": ["x"]}
     )
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
@@ -611,11 +594,11 @@ def test_another_registry_only_is_not_a_subject(
     ] == subject_lines(run.stdout)
 
 
-def test_an_excluded_publish_false_member_is_removed_too(
+def test_a_publish_false_extension_is_removed_too(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
     """Packaged by the --no-verify run, then cut like any other."""
-    packaging = package(EXCLUDE, publish={UNCOMPILABLE: []})
+    packaging = package(publish={EXTENSION: []})
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
@@ -623,14 +606,14 @@ def test_an_excluded_publish_false_member_is_removed_too(
         f"edtf-cli-{VERSION}.crate",
         f"edtf-core-{VERSION}.crate",
     ] == run.packaged
-    assert UNCOMPILABLE not in run.manifest()
+    assert EXTENSION not in run.manifest()
 
 
 def test_a_named_crate_cargo_did_not_write_fails_by_name(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
     """Nothing the publisher will upload goes unhashed."""
-    packaging = package("", members=("edtf-core", "edtf-cli"), unwritten=("edtf-cli",))
+    packaging = package(members=("edtf-core", "edtf-cli"), unwritten=("edtf-cli",))
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode != 0
@@ -646,7 +629,7 @@ def test_metadata_not_cargo_s_shape_fails_by_field(
     capfd: pytest.CaptureFixture[str], package: Package
 ) -> None:
     """An unread member set is never an empty one."""
-    packaging = package("", members=("edtf-core", "edtf-cli"))
+    packaging = package(members=("edtf-core", "edtf-cli"))
     Path(packaging.environ["STUB_METADATA"]).write_text('{"packages": []}')
     status = launcher.ended(lambda: package_crates.main([]))
     run = packaging.ran(status, capfd.readouterr())

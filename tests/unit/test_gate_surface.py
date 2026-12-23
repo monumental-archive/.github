@@ -32,6 +32,10 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 ROOT = "/w"
+EXCLUDE_LEFT = (
+    "`exclude` left the release (#2966): the release derives what it leaves"
+    " out; delete the line"
+)
 
 
 def member(
@@ -217,7 +221,6 @@ def test_the_keys_this_check_reads() -> None:
         "      classes: rust-crate,pgrx-extension\n"
         "\n"
         "      # the extension is built by its own class\n"
-        "      exclude: edtf-postgres\n"
         "\textension-crate-dir: crates/edtf-postgres\n"
         "      pg-majors: 15,16\n"
         "    secrets: inherit\n",
@@ -225,7 +228,6 @@ def test_the_keys_this_check_reads() -> None:
     assert unreadable == []
     assert found == {
         "classes": "rust-crate,pgrx-extension",
-        "exclude": "edtf-postgres",
         "extension-crate-dir": "crates/edtf-postgres",
         "pg-majors": "15,16",
     }
@@ -234,7 +236,7 @@ def test_the_keys_this_check_reads() -> None:
 def test_a_key_before_any_with_is_not_an_input() -> None:
     """Only what follows a `with:` line is read."""
     found, _unreadable = gate_surface.stub_inputs(
-        "  exclude: x\n    with:\n      classes: rust-crate\n",
+        "  pg-majors: 17\n    with:\n      classes: rust-crate\n",
     )
     assert found == {"classes": "rust-crate"}
 
@@ -252,15 +254,15 @@ def test_a_comment_is_not_a_value() -> None:
 def test_keys_after_the_block_are_not_inputs() -> None:
     """`permissions:` sits at the same level and says nothing here."""
     found, _unreadable = gate_surface.stub_inputs(
-        "    with:\n      classes: rust-crate\npermissions:\n  exclude: not-an-input\n",
+        "    with:\n      classes: rust-crate\npermissions:\n  pg-majors: 17\n",
     )
-    assert found.get("exclude") is None
+    assert found == {"classes": "rust-crate"}
 
 
 def test_an_empty_value_is_refused() -> None:
     """A block value is a publish surface this cannot read; the rest is read."""
     found, unreadable = gate_surface.stub_inputs(
-        "    with:\n      classes:\n        - rust-crate\n      exclude: b\n",
+        "    with:\n      classes:\n        - rust-crate\n      crate-dir: b\n",
     )
     assert unreadable == [
         (
@@ -268,7 +270,17 @@ def test_an_empty_value_is_refused() -> None:
             " inputs as written, and cannot read a block value"
         )
     ]
-    assert found == {"exclude": "b"}
+    assert found == {"crate-dir": "b"}
+
+
+@pytest.mark.parametrize("value", ["ext", "", " # why"])
+def test_the_removed_exclude_is_refused_and_not_read(value: str) -> None:
+    """Named whatever it states; the inputs beside it are read (#2966)."""
+    found, refused = gate_surface.stub_inputs(
+        f"    with:\n      exclude: {value}\n      classes: rust-crate\n",
+    )
+    assert refused == [EXCLUDE_LEFT]
+    assert found == {"classes": "rust-crate"}
 
 
 @pytest.mark.parametrize(
@@ -283,7 +295,7 @@ def test_quotes_are_not_part_of_the_value(written: str, value: str) -> None:
     assert found["crate-dir"] == value
 
 
-# Which crates get built. Mutation: ignore the stub's `exclude`.
+# Which crates get built. Mutation: take every member.
 def surface() -> list[gate_surface.Crate]:
     """Build the three-crate workspace these rows share.
 
@@ -294,33 +306,15 @@ def surface() -> list[gate_surface.Crate]:
     return [crate("core"), crate("wasm"), crate("ext", (17,))]
 
 
-def test_the_workspace_classes_take_every_member() -> None:
-    """rust-crate publishes the workspace, not a named list."""
-    assert gate_surface.published({"classes": "rust-crate"}, surface()) == {
-        "core",
-        "wasm",
-        "ext",
-    }
-
-
-def test_the_stub_exclusion_removes_a_crate() -> None:
-    """Edtf's own: the extension is not a crate-class artifact."""
-    assert gate_surface.published(
-        {"classes": "rust-crate", "exclude": "ext"},
-        surface(),
-    ) == {"core", "wasm"}
-
-
-def test_the_extension_class_puts_it_back() -> None:
-    """Excluded from the crate jobs, built by the extension jobs."""
+def test_the_extension_class_names_its_crate_by_directory() -> None:
+    """The extension alone: `rust-crate` beside it names no crate."""
     assert gate_surface.published(
         {
             "classes": "rust-crate,pgrx-extension",
-            "exclude": "ext",
             "extension-crate-dir": "crates/ext",
         },
         surface(),
-    ) == {"core", "wasm", "ext"}
+    ) == {"ext"}
 
 
 def test_the_wasm_class_names_its_crate_by_directory() -> None:
@@ -389,7 +383,6 @@ class InvariantTest:
         self.stub = stub(
             "    with:",
             "      classes: rust-crate,pgrx-extension",
-            "      exclude: ext",
             "      extension-crate-dir: crates/ext",
             "      pg-majors: 17",
         )
@@ -448,8 +441,21 @@ def test_spaces_in_the_stub_major_list_are_not_a_disagreement() -> None:
 @pytest.mark.usefixtures("invariant_test")
 def test_a_stub_with_no_classes_builds_nothing() -> None:
     """No class requested: no crate is built, so none is checked."""
-    bare = stub("    with:", "      exclude: ext")
+    bare = stub("    with:", "      extension-crate-dir: crates/ext")
     assert gate_surface.invariant(bare, surface()) == []
+
+
+@pytest.mark.usefixtures("invariant_test")
+def test_a_stub_that_still_states_exclude_is_one_finding() -> None:
+    """GitHub would refuse the line only at the next release tag (#2966)."""
+    kept = stub(
+        "    with:",
+        "      classes: rust-crate,pgrx-extension",
+        "      exclude: ext",
+        "      extension-crate-dir: crates/ext",
+        "      pg-majors: 17",
+    )
+    assert gate_surface.invariant(kept, surface()) == [f"{kept}: {EXCLUDE_LEFT}"]
 
 
 @pytest.mark.usefixtures("invariant_test")
@@ -487,7 +493,6 @@ def test_the_extension_among_other_classes_states_its_majors() -> None:
     listed = stub(
         "    with:",
         "      classes: rust-crate, pgrx-extension",
-        "      exclude: ext",
         "      extension-crate-dir: crates/ext",
     )
     findings = gate_surface.invariant(listed, surface())

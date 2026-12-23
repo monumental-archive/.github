@@ -40,11 +40,17 @@ shape left to take.
 
 THE INVARIANT (`invariant`). A crate the publish path builds as a pgrx
 extension is built at the majors the stub states, and the canon serves
-each of them (#1845). The publish path's crates are read from the
-stub's own `with:` block — `rust-crate`/`rust-binary` take every member
-except the declared `exclude`, `pgrx-extension` takes
-`extension-crate-dir`, `wasm-npm` takes `crate-dir`, an absent key read
-as publish.yml's default for it.
+each of them (#1845). Those crates are read from the stub's own `with:`
+block: `pgrx-extension` takes `extension-crate-dir` and `wasm-npm` takes
+`crate-dir`, an absent key read as publish.yml's default for it.
+`rust-crate` and `rust-binary` name no crate and never build a pgrx
+extension (belt/release/exclude_flags.py), so nothing is asked of them.
+
+A REMOVED INPUT IS A FINDING. publish.yml took an `exclude` until #2966,
+and GitHub refuses a caller that passes an input the workflow does not
+declare only when the workflow starts, which for a publish stub is the
+next release tag. So a stub that still states it is red here. This is a
+guard, for a repository that takes the pin and keeps the line.
 
 The stub is parsed line by line rather than with a YAML library, the way
 every other belt check that reads a workflow does. The parser is strict:
@@ -65,19 +71,16 @@ from belt.tree import ROOT
 # feature. Anchored both ends so neither can pass.
 MAJOR = re.compile(r"^pg([0-9]+)$")
 
-# The classes whose jobs build crates, the key that names the crate's
+# The classes that build one named crate, the key that names its
 # directory, and publish.yml's default for that key: `crate-dir` is the
 # workspace root, and an empty `extension-crate-dir` builds nothing (the
 # extension's build refuses to guess). A class absent from here builds
-# no crate of this workspace's (source archives, images, Go binaries),
-# so it constrains nothing.
+# no pgrx extension (the Rust classes leave each one out), so it
+# constrains nothing.
 CRATE_CLASSES = {
     "pgrx-extension": ("extension-crate-dir", ""),
     "wasm-npm": ("crate-dir", "."),
 }
-# The classes that build the workspace itself, minus whatever the stub
-# excludes from them.
-WORKSPACE_CLASSES = {"rust-crate", "rust-binary"}
 
 # The canon's support matrix, in the canon tree this file travels in: the
 # belt is that tree's mise/, so its parent holds the mapping the release
@@ -260,20 +263,19 @@ def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
     """Read the `with:` block of a publish stub.
 
     Returns:
-        Its scalar keys, and one line per shape this cannot read. Only
-        the keys this check knows about are returned; an unknown key is
-        not a finding, because the stub carries plenty that says nothing
-        about which crates are built.
+        Its scalar keys, and one line per shape this cannot read and per
+        removed input. Only the keys this check knows about are
+        returned; an unknown key is not a finding, because the stub
+        carries plenty that says nothing about which crates are built.
 
     """
     wanted = {
         "classes",
-        "exclude",
         "pg-majors",
         *(k for k, _ in CRATE_CLASSES.values()),
     }
     found: dict[str, str] = {}
-    unreadable: list[str] = []
+    refused: list[str] = []
     inside = False  # pragma: no mutate -- None is as false: only truth is read
     for raw in text.splitlines():
         line = raw.partition("#")[0].rstrip()
@@ -291,16 +293,22 @@ def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
             continue
         key = typed_std.required(hit, 1)
         value = typed_std.required(hit, 2).strip().strip("'\"")
+        if key == "exclude":
+            refused.append(
+                "`exclude` left the release (#2966): the release derives "
+                "what it leaves out; delete the line",
+            )
+            continue
         if key not in wanted:
             continue
         if not value:
-            unreadable.append(
+            refused.append(
                 f"{key}: is empty or not a scalar — this check reads the "
                 "stub's inputs as written, and cannot read a block value",
             )
             continue
         found[key] = value
-    return found, unreadable
+    return found, refused
 
 
 def items(inputs: dict[str, str], key: str) -> set[str]:
@@ -316,23 +324,20 @@ def items(inputs: dict[str, str], key: str) -> set[str]:
 
 
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
-    """Work out which crates of this workspace the publish path builds.
+    """Work out which crates the stub's classes name by directory.
 
     Returns:
-        Their names. Empty when the stub declares no crate-building
-        class, which is a repository that publishes something other than
-        this workspace.
+        Their names. Empty when the stub requests no class that builds
+        one named crate.
 
     """
     classes = items(inputs, "classes")
-    built: set[str] = set()
-    if classes & WORKSPACE_CLASSES:
-        built = {crate.name for crate in surface} - items(inputs, "exclude")
-    for klass, (key, default) in CRATE_CLASSES.items():
-        want = inputs.get(key, default).strip("/")
-        if klass in classes and want:
-            built |= {crate.name for crate in surface if crate.dir == want}
-    return built
+    named = {
+        inputs.get(key, default).strip("/")
+        for klass, (key, default) in CRATE_CLASSES.items()
+        if klass in classes
+    }
+    return {crate.name for crate in surface if crate.dir and crate.dir in named}
 
 
 def surface(document: dict[str, object]) -> list[Crate]:
@@ -381,9 +386,9 @@ def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list
             "surface cannot be checked against a stub that is not there"
         )
         return [missing]
-    inputs, unreadable = stub_inputs(decoded.load_text(stub.read_bytes()))
-    if unreadable:
-        return [f"{stub}: {line}" for line in unreadable]
+    inputs, refused = stub_inputs(decoded.load_text(stub.read_bytes()))
+    if refused:
+        return [f"{stub}: {line}" for line in refused]
     built = published(inputs, surface)
     findings: list[str] = []
     stated = inputs.get("pg-majors")

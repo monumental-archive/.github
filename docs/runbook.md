@@ -47,8 +47,8 @@ written for two moments: wiring a repository in, and a release going wrong.
 
    | Class | Extra inputs | Caller build inputs (mise.toml) |
    | --- | --- | --- |
-   | `rust-crate` | `exclude` for container-built members | `rust` |
-   | `rust-binary` | `binary-targets`, `binary-smoke-test`, `exclude` | `rust`, `cargo-auditable` |
+   | `rust-crate` | none | `rust` |
+   | `rust-binary` | `binary-targets`, `binary-smoke-test` | `rust`, `cargo-auditable` |
    | `go-binary` | `go-targets`, `go-smoke-test` | `go` |
    | `oci-image` | `dockerfile`, `context`, `smoke-test`, and `binary-crate` **or** `prepare` | `rust`, `cargo-auditable` when either is declared |
    | `wasm-npm` | `crate-dir`, `npm-scope` | `rust`, `aqua:rustwasm/wasm-pack`, `node` |
@@ -101,8 +101,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    with a 404 (#757). Verify only if the baseline audit reports drift.
 
 7. Workspace shape: version via `[workspace.package]` inheritance; a pgrx
-   crate is a member but **not** a default-member, and goes in the
-   `exclude:` input.
+   crate is a member but **not** a default-member. Nothing names it to
+   the release: the Rust classes derive it from its `pgrx` dependency and
+   `pgNN` features (`docs/release.md`).
 
 8. `lint:release-stub` (belt) enforces 2–3 from then on: `release.yml`
    present means the stubs must be, pinned, and a root `CHANGELOG.md`

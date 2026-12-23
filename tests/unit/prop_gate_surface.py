@@ -7,9 +7,8 @@ generated cargo packages and publish stubs:
   exactly when it depends on pgrx, whatever order its features and
   dependencies come in.
 - Invariance (V): a stub's inputs read the same whatever comments,
-  blank lines and quoting surround them; the crates the publish path
-  builds do not depend on the order or spacing of `classes` and
-  `exclude`, and an excluded crate is never built by a workspace class.
+  blank lines and quoting surround them; the crates the stub names do
+  not depend on the order or spacing of `classes`.
 - Refusal (R): whatever object cargo metadata hands over, `surface`
   gives the crates, never an exception (#1555: a package or field of
   the wrong type raised). A document that is no object is refused by
@@ -73,7 +72,7 @@ def draw_stub(draw: st.DrawFn) -> tuple[str, dict[str, str]]:
     """
     keys = draw(
         st.dictionaries(
-            st.sampled_from(["classes", "exclude", "pg-majors", "crate-dir"]),
+            st.sampled_from(["classes", "pg-majors", "crate-dir"]),
             NAME,
             min_size=1,
         )
@@ -112,35 +111,27 @@ def test_inputs_read_back(drawn: tuple[str, dict[str, str]]) -> None:
         }),
         max_size=5,
     ),
-    st.lists(NAME, max_size=3),
 )
 def test_published_does_not_depend_on_spelling(
     data: st.DataObject,
     classes: list[str],
     records: list[dict[str, str]],
-    excluded: list[str],
 ) -> None:
-    """Order and spaces of the lists change nothing; exclusions hold."""
+    """Order and spaces of the list change nothing."""
     surface = [gs.Crate(r["name"], r["name"], (), r["dir"]) for r in records]
 
     def spell(items: list[str]) -> str:
         return ",".join(f" {i} " for i in data.draw(st.permutations(items)))
 
     one = gs.published(
-        {
-            "classes": ",".join(classes),
-            "exclude": ",".join(excluded),
-            "crate-dir": "a",
-        },
+        {"classes": ",".join(classes), "crate-dir": "a"},
         surface,
     )
     two = gs.published(
-        {"classes": spell(classes), "exclude": spell(excluded), "crate-dir": "a/"},
+        {"classes": spell(classes), "crate-dir": "a/"},
         surface,
     )
     assert one == two
-    if not set(classes) & {"pgrx-extension", "wasm-npm"}:
-        assert not one & set(excluded)
 
 
 SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=8)

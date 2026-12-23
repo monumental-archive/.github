@@ -4,13 +4,14 @@ The property of `test_package_crates.py`'s fixed rows (#1556), over
 generated workspaces. `cargo` is replaced in-process: the verified run
 writes the verified members' crates, the `--no-verify` run writes every
 member's — the verified ones again, each maybe changed — and cargo's
-account of the workspace has every member publish to crates.io.
+account of the workspace has every member publish to crates.io, and
+each one the verified run leaves out a pgrx extension.
 
 - V: any byte difference in a verified crate between the two runs — a
   flipped bit, a byte added, a byte lost — is a refusal naming that
   crate and both digests, and every crate whose bytes did not move goes
-  unnamed; with no difference the step packages, and an excluded
-  member's crate, never verified, is never compared.
+  unnamed; with no difference the step packages, and an
+  extension's crate, never verified, is never compared.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -53,7 +54,7 @@ def changed(draws: st.DataObject, data: bytes) -> bytes:
 
 
 def workspaces(draws: st.DataObject) -> Workspace:
-    """Draw members, which are excluded, and each run's bytes.
+    """Draw members, which are extensions, and each run's bytes.
 
     Returns:
         Each member's version, the verified run's crates, the
@@ -63,7 +64,7 @@ def workspaces(draws: st.DataObject) -> Workspace:
     """
     members = draws.draw(st.lists(MEMBER, min_size=2, max_size=5, unique=True))
     versions = {m: f"0.{i}.0" for i, m in enumerate(members)}
-    excluded = set(
+    extensions = set(
         draws.draw(
             st.lists(st.sampled_from(members), min_size=1, max_size=len(members) - 1)
         )
@@ -75,7 +76,7 @@ def workspaces(draws: st.DataObject) -> Workspace:
         crate = f"{m}-{versions[m]}.crate"
         data = draws.draw(st.binary(max_size=24))
         again = data
-        if m not in excluded:
+        if m not in extensions:
             first[crate] = data
             if draws.draw(st.booleans()):
                 again = changed(draws, data)
@@ -109,16 +110,23 @@ def fake_cargo(drawn: Workspace) -> FakeCargo:
     return cargo
 
 
-def described(versions: dict[str, str]) -> dict[str, object]:
+def described(versions: dict[str, str], first: dict[str, bytes]) -> dict[str, object]:
     """Describe the drawn members as cargo metadata does.
 
     Returns:
-        The document, each member's `publish` key unset.
+        The document, each member's `publish` key unset, and each member
+        the verified run writes no crate for a pgrx extension.
 
     """
     return {
         "packages": [
-            {"id": name, "name": name, "version": version}
+            {
+                "id": name,
+                "name": name,
+                "version": version,
+                "dependencies": [{"name": "pgrx"}],
+                "features": {} if f"{name}-{version}.crate" in first else {"pg18": []},
+            }
             for name, version in versions.items()
         ],
         "workspace_members": list(versions),
@@ -135,7 +143,7 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-# One verified crate whose one bit moved, beside an excluded one.
+# One verified crate whose one bit moved, beside an extension.
 ONE_BIT: Workspace = (
     {"a": "0.0.0", "b": "0.1.0"},
     {"a-0.0.0.crate": b"\x00"},
@@ -156,10 +164,12 @@ def test_refused_exactly_on_moved_bytes(data: st.DataObject | None) -> None:
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(crates, "cargo", fake_cargo(drawn))
-        patched.setattr(cargo_workspace, "workspace", lambda: described(versions))
+        patched.setattr(
+            cargo_workspace, "workspace", lambda: described(versions, first)
+        )
         patched.chdir(tmp)
         crates.PACKAGE.mkdir(parents=True)
-        refused = crates.package("--exclude x")
+        refused = crates.package()
     want = [
         f"{name} changed when packaged again without verifying:"
         f" {digest(first[name])} verified, {digest(second[name])} now"

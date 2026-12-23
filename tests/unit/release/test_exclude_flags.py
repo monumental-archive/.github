@@ -1,18 +1,16 @@
-"""Run belt/release/exclude_flags.py: what a Rust release leaves out (#2960).
+"""Run belt/release/exclude_flags.py: what a Rust release leaves out (#2966).
 
 The rows of `left_out` hand it a document in the shape `cargo metadata`
-prints. The command's rows run `main` in process with a stub `cargo`
-first on PATH, which prints the row's document.
+prints. The command's row runs `main` in process with a stub `cargo`
+first on PATH, which prints its document.
 """
 
 import json
 import os
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher
 from belt.release import exclude_flags
 
 if TYPE_CHECKING:
@@ -23,51 +21,76 @@ cat "${STUB_METADATA}"
 """
 
 
-def workspace(*harnesses: str) -> dict[str, object]:
-    """Describe a workspace of four members, `harnesses` marked as such.
+def member(
+    name: str,
+    *,
+    pgrx: bool = False,
+    features: tuple[str, ...] = (),
+    harness: bool = False,
+) -> dict[str, object]:
+    """Describe one workspace member as cargo metadata lists it.
+
+    Returns:
+        The package object. The two halves of a pgrx extension, the
+        dependency and the features, are set apart, so a row can give
+        one without the other.
+
+    """
+    return {
+        "id": f"path+file:///w/{name}#1.0.0",
+        "name": name,
+        "version": "1.0.0",
+        "dependencies": [{"name": "pgrx"}] if pgrx else [],
+        "features": {feature: [] for feature in features},
+        "metadata": {"cargo-fuzz": True} if harness else None,
+    }
+
+
+def workspace(*members: dict[str, object]) -> dict[str, object]:
+    """Describe a workspace of these members.
 
     Returns:
         The document, its packages in the order cargo lists them.
 
     """
-    names = ("tool-fuzz", "tool", "pg_ext", "core-fuzz")
     return {
-        "packages": [
-            {
-                "id": f"path+file:///w/{name}#1.0.0",
-                "name": name,
-                "version": "1.0.0",
-                "metadata": {"cargo-fuzz": True} if name in harnesses else None,
-            }
-            for name in names
-        ],
-        "workspace_members": [f"path+file:///w/{name}#1.0.0" for name in names],
+        "packages": list(members),
+        "workspace_members": [m["id"] for m in members],
     }
 
 
+TOOL = member("tool")
+EXTENSION = member("pg_ext", pgrx=True, features=("pg18", "pg_test"))
+HARNESS = member("tool-fuzz", harness=True)
+
+
 @pytest.mark.parametrize(
-    ("harnesses", "exclude", "expected"),
+    ("members", "left_out", "harnesses"),
     [
-        pytest.param((), "", [], id="neither"),
-        pytest.param((), " pg_ext, tool,", ["tool", "pg_ext"], id="an exclude"),
-        pytest.param(("tool-fuzz",), "", ["tool-fuzz"], id="a harness"),
+        pytest.param([TOOL], [], [], id="neither"),
+        pytest.param([TOOL, EXTENSION], ["pg_ext"], [], id="a pgrx member"),
+        pytest.param([HARNESS, TOOL], ["tool-fuzz"], ["tool-fuzz"], id="a harness"),
         pytest.param(
-            ("tool-fuzz", "core-fuzz"),
-            "pg_ext",
+            [HARNESS, TOOL, EXTENSION, member("core-fuzz", harness=True)],
             ["tool-fuzz", "pg_ext", "core-fuzz"],
+            ["tool-fuzz", "core-fuzz"],
             id="both",
         ),
         pytest.param(
-            ("tool-fuzz",), "tool-fuzz", ["tool-fuzz"], id="a harness also named"
+            [TOOL, member("pg_macros", pgrx=True, features=("pg_test",))],
+            [],
+            [],
+            id="pgrx with no major",
         ),
-        pytest.param((), "gone", [], id="a name that is no member"),
     ],
 )
-def test_a_release_leaves_out_the_named_and_the_harnesses(
-    harnesses: tuple[str, ...], exclude: str, expected: list[str]
+def test_a_release_leaves_out_the_extensions_and_the_harnesses(
+    members: list[dict[str, object]], left_out: list[str], harnesses: list[str]
 ) -> None:
-    """Each once, in cargo's order, whatever order the caller wrote."""
-    assert exclude_flags.left_out(workspace(*harnesses), exclude) == expected
+    """Each once, in cargo's order, derived from the workspace alone (#2966)."""
+    document = workspace(*members)
+    assert exclude_flags.left_out(document) == left_out
+    assert exclude_flags.harnesses(document) == harnesses
 
 
 @pytest.fixture
@@ -78,41 +101,21 @@ def _cargo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     stub.write_text(CARGO_STUB)
     stub.chmod(0o755)
     metadata = tmp_path / "metadata.json"
-    metadata.write_text(json.dumps(workspace("tool-fuzz")))
+    metadata.write_text(json.dumps(workspace(HARNESS, TOOL, EXTENSION)))
     monkeypatch.setenv("STUB_METADATA", str(metadata))
     monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
 
 
 @pytest.mark.usefixtures("_cargo")
-@pytest.mark.parametrize(
-    ("exclude", "line"),
-    [
-        ("", "EXCLUDE_FLAGS=--exclude tool-fuzz\n"),
-        ("pg_ext", "EXCLUDE_FLAGS=--exclude tool-fuzz --exclude pg_ext\n"),
-    ],
-)
 def test_the_command_prints_the_line_github_env_takes(
-    monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    exclude: str,
-    line: str,
 ) -> None:
-    """The harness is there with a blank `exclude`, and beside a named one."""
-    monkeypatch.setenv("EXCLUDE", exclude)
+    """Both kinds, as the flags `cargo test` takes."""
     assert exclude_flags.main([]) == 0
-    assert capfd.readouterr() == (line, "")
-
-
-def test_an_exclude_not_stated_is_refused(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A step that forgot the input prints no line for GITHUB_ENV."""
-    monkeypatch.setattr(sys, "argv", ["exclude-flags"])
-    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
-    monkeypatch.setenv("ORG_FINDINGS", "")
-    monkeypatch.delenv("EXCLUDE", raising=False)
-    assert launcher.ended(lambda: exclude_flags.main([])) == 1
-    assert capfd.readouterr() == ("", "exclude-flags: EXCLUDE must be set\n")
+    assert capfd.readouterr() == (
+        "EXCLUDE_FLAGS=--exclude tool-fuzz --exclude pg_ext\n",
+        "",
+    )
 
 
 def test_the_help_is_argparses(
