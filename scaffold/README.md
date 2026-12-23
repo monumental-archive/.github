@@ -170,7 +170,7 @@ it and never will; see the entry below.
   `func FuzzXxx(*testing.F)` in any `_test.go` and the belt finds it by
   asking the toolchain, with no list to register it in. From then on
   `lint:go-fuzz-seeds` replays its seed corpus in the gate under the
-  race detector, and the Monday `audit:go-fuzz` fuzzes it twice —
+  race detector, and `audit:go-fuzz` fuzzes it twice in the deep tests —
   plain for throughput, then `-race`, because the two instruments find
   different things and the plain pass is 31× faster (measured). What to
   fuzz is the repo's call: the surfaces worth targeting are the ones

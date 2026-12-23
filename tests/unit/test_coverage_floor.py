@@ -738,9 +738,25 @@ def test_render_writes_the_whole_record() -> None:
     assert text.endswith(
         "\n#\n# legs: python\n"
         "#\n# python measured: 85.4\npython 83.4\n"
-        "#\n# rust-branches: measured off the gate and held by the Monday audit\n"
-        "# (#1359), under the same band and the same law.\n"
+        "#\n# rust-branches: measured off the gate and held by\n"
+        "# audit:coverage-branches (#1359), under the same band and the same law.\n"
         "# rust-branches measured: 72.4\nrust-branches 70.4\n"
+    )
+
+
+def test_render_names_the_audit_that_holds_go_branches() -> None:
+    """The note of a leg read off the gate cites that leg's own task and issue."""
+    text = cf.render(
+        {
+            "go": cf.fresh(Decimal("85.44")),
+            "go-branches": cf.fresh(Decimal("72.49")),
+        },
+        None,
+    )
+    assert text.endswith(
+        "#\n# go-branches: measured off the gate and held by\n"
+        "# audit:coverage-go-branches (#1546), under the same band and the same law.\n"
+        "# go-branches measured: 72.4\ngo-branches 70.4\n"
     )
 
 

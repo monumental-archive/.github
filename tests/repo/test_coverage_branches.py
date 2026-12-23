@@ -1,7 +1,7 @@
 """Rust branch-coverage tasks run as mise runs them (#1359).
 
 `audit:coverage-branches` holds the `rust-branches` line of
-`.coverage-floor` on the Monday cron, measured by
+`.coverage-floor` in the deep tests, measured by
 `belt coverage-measure`'s `rust-branches` leg on the repository's
 dated nightly; `coverage:adopt` writes that line. The bodies under test
 are the tasks' own files (#2189), run by bash in a planted git tree,

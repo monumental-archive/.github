@@ -29,13 +29,13 @@ honestly blocked on.
 | rekor-monitor (org-owned workflow) | Fulcio certificate-log watch for forged signer identities (#1237), run by `stele assert signer-certificates` (#1339) — the reason the id-token rule was narrowed |
 | Renovate (org preset, zero-age canon fan-out) | Pin freshness; the release-age quarantine |
 | OSV via `audit:blast-radius` | Malicious-package and advisory sweep over every published SBOM |
-| cargo-llvm-cov + `.coverage-floor` ratchet | Derived coverage floor in the gate (`coverage:check`), measured on the repository's own `test` run through `measured` and rendered by `cargo llvm-cov report` (#1653), re-derived by the release path, codecov badge feed off-gate; Rust branches as a floor of their own (`rust-branches`, #1359), measured with `--branch` on the repo's dated nightly and held by the Monday audit (`audit:coverage-branches`), never the gate |
+| cargo-llvm-cov + `.coverage-floor` ratchet | Derived coverage floor in the gate (`coverage:check`), measured on the repository's own `test` run through `measured` and rendered by `cargo llvm-cov report` (#1653), re-derived by the release path, codecov badge feed off-gate; Rust branches as a floor of their own (`rust-branches`, #1359), measured with `--branch` on the repo's dated nightly and held in the deep tests (`audit:coverage-branches`), never the gate |
 | coverage.py (`pipx:` backend via aqua-backed uv) | The `python` and `python-branches` legs of the same ratchet (#1331): the repository's own `test` task run under coverage, child processes included, statements and branches |
 | vitest's own coverage provider (the repository's, not the belt's) | The `typescript` and `typescript-branches` legs of the same ratchet (#1357): the repository's vitest under the provider its lockfile pins, lines and branches; the belt pins neither |
 | plpgsql_check (present in the org's database image, loaded only where a consumer's tests start the image with it preloaded; the belt pins nothing) | The `plpgsql` and `plpgsql-branches` legs of the same ratchet (#1547): `belt/plpgsql_coverage.py` reads the profiler's statement and branch coverage in each test database's teardown, through the repository's own `psql` or the client the call names, and merges every database's report (#2163) |
-| Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds on the Monday cron (`audit:python-properties`) |
-| fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs on the Monday cron (`audit:typescript-properties`), no per-test time limit in either (#2144); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
-| proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed on the nightly run (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
+| Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
+| fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
+| proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds |
 | reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
@@ -49,7 +49,7 @@ honestly blocked on.
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — Monday cron, never `ci`): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
-| gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held by the Monday audit (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
+| gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
 | yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict` |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given the tracked list from `org_tracked` with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
 | editorconfig-checker (`aqua:`, binary `editorconfig-checker`) | Whole-file hygiene in the gate (`lint:editorconfig`) against `.editorconfig`, the org's one written indentation rule |
@@ -2655,7 +2655,7 @@ Rust cron runs, and it costs **31× throughput** — measured on a probe at
 different things: the plain pass explores for panics and logic failures,
 the race pass observes concurrency in targets whose code is concurrent
 at all. Picking one drops a class of finding, and the org's answer to
-instrumentation cost on a free weekly cron is already on record from the
+instrumentation cost in the deep tests is already on record from the
 `--careful` ruling — more seconds, not fewer checks. Both passes were
 shown to catch a real bug. The gate's seed run carries `-race` too,
 where it costs 0.33s → 1.35s, which is nothing.
@@ -3177,8 +3177,8 @@ tasks call.
 
 *Where it runs.* Item 2's rule, from the measured cost: 6.15 times
 `go test` is far over the fifth of `coverage:check` the gate allows, so
-the figure is held by `audit:coverage-go-branches` on the Monday cron in
-`repo-deep-tests.yml`, beside the Rust branch floor, and never in the
+the figure is held by `audit:coverage-go-branches` in the deep tests
+(`repo-deep-tests.yml`), beside the Rust branch floor, and never in the
 gate.
 Its floor is a second line of `.coverage-floor`, `go-branches
 <percent>`, derived by `coverage:adopt` under the same law and band as
@@ -4414,8 +4414,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     it is not safe: at `PROPTEST_CASES=20000`, edtf's
     `masked_date_values_equal_brute_force` aborts with "Too many global
     rejects" (5,665 successes, 1,024 rejects), the reject limit being a
-    fixed 1,024 whatever the case count. So the scheduled run sets no
-    case count; its depth is a fresh seed every night.
+    fixed 1,024 whatever the case count. So the deep tests set no
+    case count; their depth is a fresh seed every run.
   - A planted rare failure at 256 cases: seed 2 fails with
     `x = 91777`, twice the same; seeds 1 and 3 to 12 pass. With the
     regression file seed 2 wrote kept, seed 1 fails on `x = 91777`:
@@ -4471,7 +4471,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   rather than by tool: `lint:fuzz-build` stays in the gate, on stable,
   `-s none`, proving that targets still COMPILE — a compile check
   needs no sanitizer — while the sanitized run moves entirely to
-  `audit:fuzz` on the Monday cron, where fuzzing already belonged.
+  `audit:fuzz` in the deep tests, where fuzzing already belonged.
   (Since #1889 the gate also holds the corpus the cron starts from:
   every target needs a tracked file under `fuzz/corpus/<target>/`, and
   `lint:fuzz-build` replays each once, `-runs=0`, from a scratch copy.
@@ -4694,7 +4694,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   adopting again, which records nothing. The gate now measures no fuzz
   target and the floor holds no fuzz line; one left in a floor file is
   refused by name. `lint:fuzz-build` still builds every target and
-  replays its corpus. Depth is the nightly search's (#1897): it compares
+  replays its corpus. Depth is the fuzz search's (#1897): it compares
   two measurements of one commit, so the denominator cancels, proposes
   every input that reaches new code, and prints each target's figure as
   information. Rejected, so it is not re-proposed: a `reset:` form for
@@ -4967,8 +4967,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   a branch count of 0 and a percent of 0. A second instrumented test
   run on a nightly would double a Rust repository's test time on every
   pull request and put a nightly in the deterministic gate, so the
-  gate keeps its line leg and the branch figure is measured on the
-  Monday cron: `audit:coverage-branches` in `repo-deep-tests.yml`, on the
+  gate keeps its line leg and the branch figure is measured in the
+  deep tests: `audit:coverage-branches` in `repo-deep-tests.yml`, on the
   nightly the repository already declares as `FUZZ_TOOLCHAIN` (no new
   toolchain), with its own build over the workspace, the pgrx
   extensions held out as the `rust` leg holds them (one function in

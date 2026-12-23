@@ -1,7 +1,7 @@
 """`belt coverage-go-branches` in this process: the Go condition floor (#1546).
 
 `audit:coverage-go-branches` holds the `go-branches` line of
-`.coverage-floor` on the Monday cron, measured with gobco by
+`.coverage-floor` in the deep tests, measured with gobco by
 `belt coverage-go-branches` (belt/coverage_go_branches.py), whose task's
 file is this one command (#2706); `coverage:adopt` writes that line.
 These rows call its `main` in this process from a planted git tree, the

@@ -205,8 +205,8 @@ same defect as #1659. What merges green now releases green.
 **The cap is 90** (#1786, ruled 2026-11-20), for every leg, the
 PL/pgSQL legs included (#2143): no floor is derived above it, so a leg
 measured at 100 is held at 90. Above 90 coverage moves freely, and the
-floor stops chasing the ceiling towards 100. The two legs the Monday
-audit reads rather than the gate (`rust-branches`, `go-branches`) live
+floor stops chasing the ceiling towards 100. The two legs the deep
+tests read rather than the gate (`rust-branches`, `go-branches`) live
 under the same cap and the same law; the release path, which measures
 neither, carries their lines through unchanged.
 

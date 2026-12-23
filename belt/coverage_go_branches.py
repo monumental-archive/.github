@@ -8,8 +8,8 @@ condition, every operand of `&&` and `||` included, taken both ways.
 `measure` takes the `go-branches <percent>` line; every tool's own
 output goes to stderr. The figure is held as a floor of its own, the
 `go-branches` line of .coverage-floor, under the same law as `rust-branches`:
-audit:coverage-go-branches, which is this command (#2706), holds it on
-the Monday cron through coverage_floor.py's `audited`, and
+audit:coverage-go-branches, which is this command (#2706), holds it in
+the deep tests through coverage_floor.py's `audited`, and
 coverage:adopt derives it (belt/coverage_adopt.py calls `measure` in
 process). Never the gate: it re-runs the suite instrumented, one package
 at a time, at 6.15 times `go test` (measured on stele).

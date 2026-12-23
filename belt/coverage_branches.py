@@ -1,4 +1,4 @@
-"""Hold the Rust branch-coverage floor on the Monday cron (#1359).
+"""Hold the Rust branch-coverage floor in the deep tests (#1359).
 
 `audit:coverage-branches` holds the `rust-branches` line of
 `.coverage-floor`, measured by `belt coverage-measure`'s `rust-branches`

@@ -579,7 +579,7 @@ python = "3.15.3"
   "gomu",
 ] }
 # Go condition coverage (#1546): belt/coverage_go_branches.py, the
-# `go-branches` leg, held by audit:coverage-go-branches on the Monday cron, never the
+# `go-branches` leg, held by audit:coverage-go-branches in the deep tests, never the
 # gate (6.15 times `go test` on stele, measured per package). Chosen
 # over gocoverageplus on a measured comparison (docs/tooling-verdicts.md):
 # the only one that reported a half-taken `a && b`. Built from source by
@@ -3710,7 +3710,7 @@ depends = [{ task = "test", optional = true }]
 # judge, and the plan job holds the record to the jobs it planned.
 #
 # No fuzz target is measured here (#2090): a target's figure divides by
-# every line it links, so it fell whenever the crate grew. The nightly
+# every line it links, so it fell whenever the crate grew. The fuzz
 # search (audit:fuzz, audit:go-fuzz) compares a corpus with itself on
 # one commit and proposes what it lacks; lint:fuzz-build still builds
 # every target and replays its corpus. A `fuzz-*` line left in the
@@ -3739,7 +3739,7 @@ dir = "{{cwd}}"
 # A Rust repository that declares its dated nightly (FUZZ_TOOLCHAIN) also
 # gets its `rust-branches` line (#1359): measured here with `--branch` on
 # that nightly and written beside the gate's legs under the same law, for
-# audit:coverage-branches to hold on the Monday cron. Without the nightly
+# audit:coverage-branches to hold in the deep tests. Without the nightly
 # the line is not written and the audit skips clean; a line already
 # committed is carried through, never dropped.
 #
@@ -3756,7 +3756,7 @@ dir = "{{cwd}}"
 # selector prints nothing where there is no extension.
 #
 # It writes no fuzz line (#2090): a fuzz target is no leg of the floor,
-# and its corpus's depth is the nightly search's to grow.
+# and its corpus's depth is the fuzz search's to grow.
 #
 # A sequence, not one script (#1667): adoption measures the repository's
 # own `test` run, through `measured`, which measures only a tree whose
@@ -3792,7 +3792,7 @@ description = "Fuzz targets compile (cargo-fuzz, sanitizer none, stable), each h
 dir = "{{cwd}}"
 # The deterministic half of the fuzz machinery (#316): a fuzz target
 # that no longer compiles is dead code wearing a Scorecard point, and
-# nothing else would notice until the Monday run. Building with
+# nothing else would notice until the deep tests. Building with
 # `--sanitizer none` is the load-bearing choice: it works on the repo's
 # own PINNED STABLE toolchain, so the gate needs no nightly — no
 # mid-run rustup, no network resolution, no second toolchain pin.
@@ -3816,14 +3816,14 @@ dir = "{{cwd}}"
 # no mutation (`-runs=0`), so the corpus is the regression suite — the
 # Rust half of lint:go-fuzz-seeds. Before this the contract lived in
 # audit:fuzz's comment and nothing held it: six of the org's seven Rust
-# targets fuzzed from an empty corpus every Monday, green. The tracked
+# targets fuzzed from an empty corpus in the deep tests, green. The tracked
 # files (links followed) are copied to a scratch directory and only that
 # directory is handed to cargo fuzz run, so the lint never writes into
 # the tree's corpus and never replays an untracked local find. The
 # replay reuses the `-s none` build above, so nothing is rebuilt. The
 # targets are `cargo fuzz list`'s, the same list counted and replayed.
 # The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
-# copy the nightly search starts from too.
+# copy the fuzz search starts from too.
 # cargo-fuzz is asserted with a remedy, never installed mid-run — the
 # coverage:check/llvm-tools pattern.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/fuzz-build"
@@ -4107,7 +4107,7 @@ dir = "{{cwd}}"
 #
 # WHAT THIS IS AND IS NOT. A bounded run from a committed corpus is a
 # smoke test, not a proof — fuzzing is sampling, and no arrangement of
-# it is correct by construction. Since #1899 it runs nightly, one runner
+# it is correct by construction. The deep tests run it on one runner
 # per target (repo-deep-tests.yml's matrix sets FUZZ_TARGET), thirty
 # minutes each: FUZZ_SECONDS defaults to 1800 and is the belt's, not a
 # repository's, and with what #1897 keeps the search time accumulates. What it finds is never merged
@@ -4134,7 +4134,7 @@ dir = "{{cwd}}"
 # --branch` passes -Z flags that stable refuses, so the figure needs a
 # nightly, and a second instrumented test run would double a Rust
 # repository's test time on every pull request: the gate keeps its line
-# leg, and the branch floor is held here, on the Monday cron, on the
+# leg, and the branch floor is held here, in the deep tests, on the
 # nightly the repository already declares for audit:fuzz. The
 # measurement is `belt coverage-measure`'s `rust-branches` leg, over the
 # workspace and exclusions the gate's `rust` leg uses (one function), and
@@ -4152,7 +4152,7 @@ dir = "{{cwd}}"
 # The Go half of #1336's property 2 (#1546), beside the Rust half above.
 # Go's own coverage counts statements, so the figure is gobco's condition
 # coverage: `belt coverage-go-branches`, one package per
-# call. Held here, on the Monday cron, because it costs 6.15 times
+# call. Held here, in the deep tests, because it costs 6.15 times
 # `go test` (measured on stele) where the gate's budget is a fifth. The
 # floor is the `go-branches` line coverage:adopt derived, read through
 # coverage_floor.py, so a hand-typed line is refused as drift. The
@@ -4188,12 +4188,12 @@ dir = "{{cwd}}"
 # find different things — the plain pass explores for panics and logic
 # failures, the race pass observes concurrency in targets whose code is
 # concurrent at all. Choosing one would drop a class of finding; the
-# org's answer to instrumentation cost on a free nightly cron is more
+# org's answer to instrumentation cost in the deep tests is more
 # seconds, not fewer checks (#445, the --careful ruling). FUZZ_SECONDS
 # is the target's whole budget (#1899), half to each pass, so a Go
 # target fits the same 30-minute runner as a Rust one.
 #
-# WHAT THIS IS AND IS NOT, as with the Rust half: a bounded nightly run,
+# WHAT THIS IS AND IS NOT, as with the Rust half: a bounded run,
 # one runner per target (FUZZ_TARGET and FUZZ_PACKAGE, #1899), is a
 # smoke test, not a proof. What makes it worth running is where a
 # finding LANDS — the engine writes the failing input into
@@ -4205,13 +4205,13 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/go-fuzz"
 
 [tasks."audit:python-properties"]
-description = "Every tracked prop_*.py at a random seed and wider bounds (weekly cron, never the gate)"
+description = "Every tracked prop_*.py at a random seed and wider bounds (the deep tests, never the gate)"
 dir = "{{cwd}}"
 # The cron half of #1332, the Go split's `audit:go-fuzz` in shape: the
 # same files as `test:python-properties`, a fresh random seed and a far
 # larger `max_examples`. Not the gate, because a random seed is not
-# deterministic: what it finds on a Monday it might not find on the
-# next pull request.
+# deterministic: what it finds in one run it might not find in
+# the next.
 #
 # WHERE A FINDING LANDS: the output prints the seed first and, on a
 # failure, Hypothesis's shrunk falsifying example. That example is
@@ -4222,7 +4222,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/python-properties"
 
 [tasks."audit:typescript-properties"]
-description = "Every tracked *.prop.test.* at a random fast-check seed and a far larger run count (weekly cron, never the gate)"
+description = "Every tracked *.prop.test.* at a random fast-check seed and a far larger run count (the deep tests, never the gate)"
 dir = "{{cwd}}"
 # The cron half of #1549, `audit:python-properties` in shape: the same
 # files as `test:typescript-properties`, a fresh seed and 10,000 runs
@@ -4238,7 +4238,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/typescript-properties"
 
 [tasks."audit:rust-properties"]
-description = "The repository's own test task at a random proptest seed, printed first (nightly cron, never the gate)"
+description = "The repository's own test task at a random proptest seed, printed first (the deep tests, never the gate)"
 dir = "{{cwd}}"
 # The cron half of #1930, `audit:typescript-properties` in shape: the
 # gate draws proptest's inputs from seed 1 (the belt's `[env]`), this
