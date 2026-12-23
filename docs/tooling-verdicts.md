@@ -48,7 +48,7 @@ honestly blocked on.
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
-| gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — Monday cron, never `ci`): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
+| gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own job, on the files a change touches, #2977): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held by the Monday audit (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
 | yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict` |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given the tracked list from `org_tracked` with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
@@ -60,7 +60,7 @@ honestly blocked on.
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
 | pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
-| StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
+| StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the audit; and `test:typescript-mutants`, the gate's own job, on the lines a change adds, #2977): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires adoption — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) adopts that language's mutation leg and tracks a `.coverage-floor`, red by name otherwise; file names say what is shipped, and each leg's own first step says whether it is adopted (#2895) |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
@@ -2841,10 +2841,13 @@ Coverage counts a line as covered when a test runs it, whether or not
 any test would notice a change to it, and Go's own coverage has no
 branch figure either (gobco's condition figure, below, answers that
 half since #1546). The leg
-(`belt mutants-go`, `belt/mutants_go.py`) runs on the
-Monday cron, never in `ci` and never on a pull request, because the run
-repeats the suite once per mutant; `tests/repo/test_task_contract.py` holds
-`ci` to reaching no audit task.
+(`belt mutants-go`, `belt/mutants_go.py`) judges every mutant on the
+Monday cron, never in `ci`, because the run repeats the suite once per
+mutant; `tests/repo/test_task_contract.py` holds `ci` to reaching no
+audit task. On a pull request the gate's `go-mutants` job judges the
+files the change touches (#2977): gomu takes files and no lines. Its
+timeout is fixed at 300 s, where stele's slowest package takes 32 s
+(gate run 51272437464), and its shards share out files, not packages.
 
 *Three candidates, measured on stele* (`9a4923d`, Go 1.27.4, the real
 toolchain first on PATH; wall-clock taken at load averages of 186–226 on
@@ -2929,7 +2932,8 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
 
 *Pin: built from source, never the release binary.*
 `go:github.com/sivchari/gomu/cmd/gomu` at v0.3.0, released 2026-10-17,
-pinned lazy so only the `mutants-go` job installs it, after the
+pinned lazy so only the `mutants-go` job and, since #2977, the gate's
+`go-mutants` install it, after the
 repository's own go pin. It was first pinned on the `github:` backend,
 the prebuilt binary with checksums equal to upstream's
 `gomu_0.3.0_checksums.txt`, and that binary could not do the job: gomu
@@ -3861,6 +3865,16 @@ there was one job and no sharding (StrykerJS has none of its own).
 The belt pins no copy. StrykerJS is the repository's, in its
 devDependencies beside its runner plugin, the way its test runner is;
 the leg runs `node_modules/.bin/stryker`.
+
+**On what a change adds, in the gate** (#2977): ci.yml's
+`typescript-mutants` job hands StrykerJS its own line ranges,
+`--mutate file:a-b`. Read in 10.2.0's source, 2026-12-23: a range takes
+a mutant whose code lies wholly inside it (`locationIncluded`), and a
+mutant's timeout is `netTime * timeoutFactor + timeoutMS + overhead`
+(`mutant-test-planner.ts`), so `--timeoutFactor 0 --timeoutMS 300000`
+drops the part scaled by a test's time and no option drops the
+measured overhead. On monumental-archive's run 51105484758 the whole
+suite took 138 to 187 s net and the overhead 50 to 76 s.
 
 What the leg does, each measured on 10.1.1 and held by a stub row
 (`tests/unit/test_mutants_typescript.py`; no row runs StrykerJS):

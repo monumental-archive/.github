@@ -87,12 +87,12 @@ record is never called stale for sitting outside the diff. A change to
 `.cargo/mutants.toml`, or to cargo-mutants in a mise.lock the repository
 tracks, judges every mutant.
 
-THE GATE'S TIMEOUT IS FIXED (TIMEOUT), so a verdict does not depend on
-how fast the runner ran the unmutated tests, which is what cargo-mutants
-scales its own by. It is the tool's own figure for a run with nothing to
-scale from. The unmutated run is kept: 27.1.0 can skip it under a fixed
-timeout (`--baseline=skip`), and then a suite that fails in the copy the
-tool tests, as one that needs `.git` does, reads as every mutant caught.
+THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
+verdict does not depend on how fast the runner ran the unmutated tests,
+which is what cargo-mutants scales its own by. The unmutated run is
+kept: 27.1.0 can skip it under a fixed timeout (`--baseline=skip`), and
+then a suite that fails in the copy the tool tests, as one that needs
+`.git` does, reads as every mutant caught.
 The test leg proves the suite in the checkout, not in that copy.
 
 THE VERDICT: which exit statuses of `cargo mutants` mean "judged" (0, 2
@@ -127,10 +127,10 @@ from belt import (
     gate_surface,
     mutation_diff,
     pgrx_env,
-    queue_head,
     shard,
     typed_std,
 )
+from belt.mutation_diff import TIMEOUT, label
 from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
 
@@ -143,8 +143,6 @@ SHARD = "MUTANTS_SHARD"
 ADOPTION = ".cargo/mutants.toml"
 # The leg's tool, as a mise.lock names it.
 TOOL = "cargo:cargo-mutants"
-# The seconds one mutant's tests get in the gate.
-TIMEOUT = 300
 # The statuses that mean cargo-mutants judged every mutant it was given:
 # 0 (all caught), 2 (survivors), 3 (timeouts). Anything else judged
 # nothing; a red baseline is 4.
@@ -181,16 +179,6 @@ NO_SINGLE_MAJOR = (
     "a pgrx extension whose default features name no single pgNN"
     " — it is mutated under its default major"
 )
-
-
-def label() -> str:
-    """Name the leg under the task that runs it.
-
-    Returns:
-        `<task>: rust`, so a finding's subject is the leg.
-
-    """
-    return f"{findings.task_name()}: {LANGUAGE}"
 
 
 def entry_text(line: str) -> str:
@@ -684,11 +672,11 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
 
     """
     for survivor in verdict.survivors:
-        print(f"{label()}: survived: {survivor}")
+        print(f"{label(LANGUAGE)}: survived: {survivor}")
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
     print(
-        f"{label()}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
+        f"{label(LANGUAGE)}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
         f" {verdict.survived} survived, {verdict.excluded} excluded"
     )
     if not verdict.runs:
@@ -759,13 +747,10 @@ def touched(scratch: Path) -> Judging:
 
     """
     limits = ["--timeout", str(TIMEOUT)]
-    base = queue_head.base()
     locks = {"mise.lock": functools.partial(mutation_diff.mise_entry, TOOL)}
-    why = mutation_diff.whole(base, ADOPTION, locks)
-    if why is not None:
-        print(f"{label()}: judging every mutant: {why}")
+    base = mutation_diff.measured(LANGUAGE, ADOPTION, locks)
+    if base is None:
         return Judging(limits=limits)
-    print(f"{label()}: judging the lines changed since {base}")
     diff = scratch / "change.diff"
     diff.write_bytes(mutation_diff.patch(base))
     return Judging(["--in-diff", str(diff)], limits)
@@ -814,12 +799,12 @@ class Leg:
             here = len(listing([*self.sharding, *cut], env))
         plan = Plan(every, listed, here)
         print(
-            f"{label()}: mutating {name}{self.where}"
+            f"{label(LANGUAGE)}: mutating {name}{self.where}"
             f" ({plan.here} mutants, {plan.excluded} excluded)"
         )
         if plan.here == 0:
             print(
-                f"{label()}: {name}{self.where}: no mutants in this shard,"
+                f"{label(LANGUAGE)}: {name}{self.where}: no mutants in this shard,"
                 " nothing to run"
             )
             self.log.append(EmptyShard(plan, names))
@@ -899,7 +884,7 @@ def extensions(
             )
         else:
             print(
-                f"{label()}: {name} is a pgrx extension,"
+                f"{label(LANGUAGE)}: {name} is a pgrx extension,"
                 f" mutated under its default major, {major}"
             )
             leg.mutate(
@@ -1020,7 +1005,7 @@ def run(named: tuple[int, int], *, gating: bool) -> int:
     adopted = adoption()
     if isinstance(adopted, Skip):
         summary(f"{k}/{n}\tskipped")
-        return skipped(adopted.why, subject=findings.leg(label()))
+        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
     reasons()
     marked = skips()
     if marked:

@@ -118,6 +118,10 @@ IN_SCOPE = [
     ("build-rust-binary.yml", "collect"),
     ("build-rust-crate.yml", "build"),
     ("build-wasm-npm.yml", "build"),
+    # The mutation of what a change touches (#2977) runs the caller's own
+    # test suite, so it installs the whole config (WHOLE_CONFIG).
+    ("ci.yml", "go-mutants"),
+    ("ci.yml", "typescript-mutants"),
     # The gate's release triage (#2727): the `sbom` job's two triage
     # tasks, on a release commit in the merge queue, installed as that
     # job installs them.
@@ -154,6 +158,8 @@ IN_SCOPE = [
 # Release PR instead of this gate.
 WHOLE_CONFIG = {
     ("release.yml", "release-pr"): "it runs the caller's own test suite",
+    ("ci.yml", "go-mutants"): "gomu runs the caller's own test suite",
+    ("ci.yml", "typescript-mutants"): "StrykerJS runs the caller's own test suite",
 }
 
 # The gate's jobs (ci.yml) that install a named list (#1408), and the one
@@ -168,6 +174,12 @@ GATE_WHOLE = {
     ("ci.yml", "gate"): (
         "it runs every lint, so it needs the whole belt and every tool the"
         " caller's config pins"
+    ),
+    ("ci.yml", "go-mutants"): (
+        "gomu runs the caller's own test suite, under no tool cache (#2977)"
+    ),
+    ("ci.yml", "typescript-mutants"): (
+        "StrykerJS runs the caller's own test suite, under no tool cache (#2977)"
     ),
     ("ci.yml", "rust-mutants"): (
         "cargo-mutants runs the caller's own test suite, so no list could be"

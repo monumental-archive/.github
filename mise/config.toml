@@ -575,7 +575,8 @@ python = "3.15.3"
 #
 # LAZY, so a bare `mise install` — the gate, and every job without a
 # named install list — skips it: only repo-mutants.yml's `mutants-go` job
-# installs it, by name, after the repository's own go pin.
+# and ci.yml's `go-mutants` (#2977) install it, by name, after the
+# repository's own go pin.
 "go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.0", lazy = true, lazy_bins = [
   "gomu",
 ] }
@@ -2412,6 +2413,27 @@ dir = "{{cwd}}"
 # origin/main. Guarded and skip-clean: no `.cargo/mutants.toml`, nothing
 # runs.
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/rust-mutants"
+
+[tasks."test:go-mutants"]
+description = "Mutate the Go files a change touches: no unexplained surviving mutant in one"
+dir = "{{cwd}}"
+# `test:rust-mutants`' pair for Go (#2977): `audit:mutants`' Go leg on
+# the files the change touches, since gomu selects by file and not by
+# line (belt/mutants_go.py). Run by ci.yml's `gate (go mutants)`, under
+# the one switch, and not in the `ci` sum. Guarded and skip-clean: no
+# root `.gomuignore`, nothing runs.
+file = "{{ env.ORG_BELT_DIR }}/tasks/test/go-mutants"
+
+[tasks."test:typescript-mutants"]
+description = "Mutate the TypeScript a change adds: no unexplained surviving mutant on a line it holds"
+dir = "{{cwd}}"
+# `test:rust-mutants`' pair for TypeScript (#2977): `audit:mutants`'
+# TypeScript leg on the lines the change adds, by StrykerJS's own line
+# ranges (belt/mutants_typescript.py). Run by ci.yml's
+# `gate (typescript mutants)`, under the one switch, and not in the `ci`
+# sum. A runner only, as that leg is: it mutates the tree in place.
+# Guarded and skip-clean: no `stryker.config.json`, nothing runs.
+file = "{{ env.ORG_BELT_DIR }}/tasks/test/typescript-mutants"
 
 [tasks."test:typescript-properties"]
 description = "Every tracked *.prop.test.* under the repository's vitest at the belt's fixed fast-check seed"
@@ -4288,10 +4310,11 @@ dir = "{{cwd}}"
 # `belt mutants`, the task's command (#2191).
 #
 # NEVER IN `ci`: a mutation run repeats the suite once per mutant. What
-# a pull request touches in Rust is judged in the gate, by
-# `test:rust-mutants` (#2977). repo-mutants.yml runs this weekly: per language a
-# shard matrix (`mutants-<language>`, MUTANTS_SHARD=k/n) and a totals job
-# stating the one answer across shards (`belt mutation-totals`).
+# a pull request touches in Rust, Go and TypeScript is judged in the gate,
+# by `test:<language>-mutants` (#2977). repo-mutants.yml runs this
+# weekly: per language a shard matrix (`mutants-<language>`,
+# MUTANTS_SHARD=k/n) and a totals job stating the one answer across
+# shards (`belt mutation-totals`).
 # tests/repo/test_task_contract.py holds `ci` to reaching no audit task at all.
 #
 # The measure is "no unexplained survivor", never a score; adoption is

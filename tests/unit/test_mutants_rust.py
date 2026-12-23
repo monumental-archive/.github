@@ -1299,7 +1299,7 @@ def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
     ran = gated.run_leg("gate", PLANT_STATUS="2")
     assert ran.returncode == 1
     assert ran.stdout.splitlines() == [
-        f"{GATED}: judging the lines changed since {base}",
+        f"{GATED}: judging what changed since {base}",
         f"{GATED}: mutating workspace (1 mutants, 1 excluded)",
         f"{GATED}: survived: {SURVIVOR}",
         f"{GATED}: 1 mutants, 0 killed, 1 survived, 1 excluded",

@@ -34,6 +34,9 @@ if TYPE_CHECKING:
 
 WORKFLOW = repo_support.CANON / ".github/workflows/ci.yml"
 STEP = "- name: Every part of the gate passed"
+# The languages whose mutation the gate judges (#2977), as the job names
+# spell them.
+LANGUAGES = ("rust", "go", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
 
 
@@ -82,8 +85,7 @@ class Verdict(TypedDict, total=False):
     split: str
     triage: str
     due: str
-    mutants: str
-    judged: str
+    mutants: dict[str, tuple[str, str]]
 
 
 def verdict(
@@ -105,17 +107,18 @@ def verdict(
     split = options.get("split", "false")
     triage = options.get("triage", "skipped")
     due = options.get("due", "false")
-    # The Rust mutation gate (#2977): due where the tree adopts it and
-    # the switch is not off.
-    mutants = options.get("mutants", "skipped")
-    judged = options.get("judged", "false")
+    # Each language's mutation gate (#2977), its result and whether it is
+    # due: the tree adopts the language and the switch is not off.
+    mutants = dict.fromkeys(LANGUAGES, ("skipped", "false")) | options.get(
+        "mutants", {}
+    )
     results = "\n".join([
         f"plan={plan}",
         f"gate={gate}",
         f"pgrx legs={pgrx}",
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
-        f"rust mutants={mutants}={judged}",
+        *(f"{name} mutants={got}={due_}" for name, (got, due_) in mutants.items()),
     ])
     return subprocess.run(
         ["bash", "-c", step_script()],
@@ -251,32 +254,33 @@ def test_a_release_triage_skipped_when_not_due(env: support.Env) -> None:
     assert done.returncode == 0, done.stderr
 
 
-# The Rust mutation gate (#2977): due where the tree adopts Rust mutation
-# and GATE_MUTANTS is not off; every row above plants it skipped, not due.
-def test_rust_mutants_judged(env: support.Env) -> None:
+# Each language's mutation gate (#2977): due where the tree adopts the
+# language and GATE_MUTANTS is not off; every row above plants all three
+# skipped, not due.
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_mutants_judged(language: str, env: support.Env) -> None:
     """A due mutation gate that passed is green."""
-    done = verdict(
-        "success", "success", "success", mutants="success", judged="true", env=env
-    )
+    planted = {language: ("success", "true")}
+    done = verdict("success", "success", "success", mutants=planted, env=env)
     assert done.returncode == 0, done.stderr
 
 
+@pytest.mark.parametrize("language", LANGUAGES)
 @pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
-def test_rust_mutants_not_passed(result: str, env: support.Env) -> None:
+def test_mutants_not_passed(language: str, result: str, env: support.Env) -> None:
     """Due and not green, a skip too: red, by name."""
-    done = verdict(
-        "success", "success", "success", mutants=result, judged="true", env=env
-    )
+    planted = {language: (result, "true")}
+    done = verdict("success", "success", "success", mutants=planted, env=env)
     assert done.returncode == 1, done.stderr
     assert done.stdout == (
         "::error::a job the gate needs did not succeed\n"
-        f"  job rust\\ mutants: {result}\n"
+        f"  job {language}\\ mutants: {result}\n"
     )
 
 
-def test_rust_mutants_skipped_when_not_due(env: support.Env) -> None:
-    """Not adopted, or switched off: the skip is green."""
-    done = verdict("success", "success", "success", mutants="skipped", env=env)
+def test_mutants_skipped_when_not_due(env: support.Env) -> None:
+    """Not adopted, or switched off: every skip is green."""
+    done = verdict("success", "success", "success", env=env)
     assert done.returncode == 0, done.stderr
 
 
@@ -294,21 +298,26 @@ def ci_step(marker: str) -> dict[str, object]:
     return step
 
 
-def test_the_switch_and_the_verdict_ask_the_same() -> None:
-    """The job runs where Rust adopts it and the variable is not `off`.
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_switch_and_the_verdict_ask_the_same(language: str) -> None:
+    """The job runs where the tree adopts it and the variable is not `off`.
 
     The verdict's third field is the job's own condition, so a skip
     passes exactly where the job was not due: `off` skips, any other
     value, and none, runs. GitHub compares strings without case, so
     `OFF` is `off`.
     """
-    job = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))["rust-mutants"]
-    due = "needs.plan.outputs.rust-mutants != 'false' && vars.GATE_MUTANTS != 'off'"
-    assert job["if"] == f"${{{{ {due} }}}}"
+    name = f"{language}-mutants"
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    due = f"needs.plan.outputs.{name} != 'false' && vars.GATE_MUTANTS != 'off'"
+    assert jobs[name]["if"] == f"${{{{ {due} }}}}"
     env = decoded.as_object(ci_step(STEP)["env"], "env")
     results = " ".join(decoded.as_str(env["RESULTS"], "RESULTS").split())
-    line = f"rust mutants=${{{{ needs.rust-mutants.result }}}}=${{{{ {due} }}}}"
+    line = f"{language} mutants=${{{{ needs.{name}.result }}}}=${{{{ {due} }}}}"
     assert line in results
+    switched = decoded.as_object(ci_step(SWITCHED)["env"], "env")
+    named = decoded.as_str(switched["LANGUAGES"], "LANGUAGES").lower()
+    assert f"{language}=${{{{ needs.plan.outputs.{name} }}}}" in named
 
 
 def skipped_by_the_switch(languages: str, summary: Path, *, env: support.Env) -> str:
@@ -335,11 +344,14 @@ def test_the_summary_names_each_language_switched_off(
     tmp_path: Path, env: support.Env
 ) -> None:
     """An adopted language is named; one the tree does not adopt is not."""
-    said = skipped_by_the_switch("Rust=true\nOther=false", tmp_path / "s", env=env)
-    assert said == (
-        "Rust mutation was skipped: GATE_MUTANTS is off."
+    said = skipped_by_the_switch(
+        "Rust=true\nGo=false\nTypeScript=true", tmp_path / "s", env=env
+    )
+    tail = (
+        "mutation was skipped: GATE_MUTANTS is off."
         " The weekly run judges what this change touches.\n"
     )
+    assert said == f"Rust {tail}TypeScript {tail}"
 
 
 def test_the_summary_is_silent_where_nothing_is_adopted(

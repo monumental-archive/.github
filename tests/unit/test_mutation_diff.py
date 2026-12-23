@@ -135,6 +135,64 @@ def test_a_users_diff_settings_change_nothing(change: Change) -> None:
     assert mutation_diff.patch(base) == plain
 
 
+def test_the_added_lines_are_each_files_own(change: Change) -> None:
+    """Runs of added lines; a pure deletion, a mode and a deleted file add none."""
+    change.write("edited.ts", LINES)
+    change.write("shrunk.ts", LINES)
+    change.write("gone.ts", LINES)
+    change.write("mode.ts", LINES)
+    base = change.commit()
+    lines = LINES.replace("line 2\n", "line two\nand more\n").replace("line 6", "six")
+    change.write("edited.ts", lines)
+    change.write("shrunk.ts", LINES.replace("line 4\n", ""))
+    change.git("rm", "-q", "gone.ts")
+    change.git("update-index", "--chmod=+x", "mode.ts")
+    (change.root / "mode.ts").chmod(0o755)
+    change.write("new.ts", "one\ntwo\n")
+    change.commit()
+    assert mutation_diff.added(base) == {
+        "edited.ts": [range(2, 4), range(7, 8)],
+        "new.ts": [range(1, 3)],
+    }
+
+
+def test_added_lines_that_look_like_a_diff_are_text(change: Change) -> None:
+    """A file holding a diff, and a name git quotes, are read for what they are."""
+    change.write("a.ts", "x\n")
+    base = change.commit()
+    text = "diff --git a/x b/x\n@@ -1 +9,9 @@\n++ b/x\n"
+    change.write("a.ts", text)
+    change.write('b "é".ts', "x\n")
+    change.commit()
+    assert mutation_diff.added(base) == {
+        "a.ts": [range(1, 4)],
+        'b "é".ts': [range(1, 2)],
+    }
+
+
+def test_a_renamed_file_adds_the_lines_it_was_renamed_with(change: Change) -> None:
+    """Its new name, and a user's settings that would add context lines."""
+    change.write("old.ts", LINES)
+    base = change.commit()
+    change.git("mv", "old.ts", "new.ts")
+    change.write("new.ts", LINES.replace("line 3", "3").replace("line 6", "6"))
+    change.commit()
+    for key, value in {
+        "diff.renames": "false",
+        "diff.interHunkContext": "9",
+        "diff.noprefix": "true",
+        "color.diff": "always",
+    }.items():
+        change.git("config", "--global", key, value)
+    assert mutation_diff.added(base) == {"new.ts": [range(3, 4), range(6, 7)]}
+
+
+def test_a_change_of_nothing_adds_nothing(change: Change) -> None:
+    """The base itself: no part, no file."""
+    change.write("a.ts", "x\n")
+    assert mutation_diff.added(change.commit()) == {}
+
+
 def test_every_path_is_named_once_as_it_is_on_disk(change: Change) -> None:
     """A deletion, both names of a rename, and a name git would quote."""
     change.write("gone.rs", "gone\n")
@@ -217,6 +275,57 @@ def test_an_entry_is_read_by_the_tools_own_name() -> None:
     assert mutation_diff.mise_entry(TOOL, lock) == [{"version": "27.1.0"}]
     assert mutation_diff.mise_entry("go", lock) is None
     assert mutation_diff.mise_entry(TOOL, b"") is None
+
+
+def test_a_scopes_packages_are_read_without_their_peers() -> None:
+    """Each package and version once, from pnpm 11's own keys.
+
+    A peer that moves (`@types/node`) moves no entry; another scope's
+    package, and a dependency's bare name, are none.
+    """
+    lock = (
+        "packages:\n"
+        "  '@stryker-mutator/core@10.2.0':\n"
+        "  '@types/node@26.6.12':\n"
+        "snapshots:\n"
+        "  '@stryker-mutator/core@10.2.0(@types/node@26.6.12)':\n"
+        "    dependencies:\n"
+        "      '@stryker-mutator/api': 10.2.0\n"
+        "  '@stryker-mutator/vitest-runner@10.2.0(@stryker-mutator/core@10.2.0"
+        "(@types/node@26.6.12))(vitest@5.1.2)':\n"
+    )
+    want = ["@stryker-mutator/core@10.2.0", "@stryker-mutator/vitest-runner@10.2.0"]
+    read = functools.partial(mutation_diff.pnpm_entry, "stryker-mutator")
+    assert read(lock.encode()) == want
+    assert read(lock.replace("26.6.12", "27.0.0").encode()) == want
+    assert read(b"") == []
+
+
+@pytest.mark.parametrize("touched", [ADOPTION, "src/a.rs"])
+def test_the_log_says_what_is_judged(
+    change: Change,
+    touched: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """From the clone's base: the base handed on, or None for every mutant."""
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.setenv("MISE_TASK_NAME", "test:rust-mutants")
+    base = change.commit()
+    change.git("update-ref", "refs/remotes/origin/main", base)
+    change.write(touched, "x\n")
+    change.commit()
+    got = mutation_diff.measured("rust", ADOPTION, {})
+    said = capsys.readouterr().out
+    if touched == ADOPTION:
+        assert got is None
+        assert said == (
+            "test:rust-mutants: rust: judging every mutant:"
+            f" the change touches {ADOPTION}\n"
+        )
+    else:
+        assert got == base
+        assert said == f"test:rust-mutants: rust: judging what changed since {base}\n"
 
 
 def test_a_lock_whose_tools_are_no_table_is_refused() -> None:

@@ -215,7 +215,7 @@ class Planted:
         self.git("commit", "-q", "-m", "plant")
         self.planted.write_text(json.dumps(report(*mutants)))
 
-    def run_leg(self, **env: str) -> tuple[Done, list[str]]:
+    def run_leg(self, *argv: str, **env: str) -> tuple[Done, list[str]]:
         """Run the leg in the planted tree, in this process.
 
         Returns:
@@ -224,7 +224,7 @@ class Planted:
         """
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
-        status = launcher.ended(lambda: mutants_typescript.main([]))
+        status = launcher.ended(lambda: mutants_typescript.main([*argv]))
         out, err = self.capfd.readouterr()
         return Done(status, out, err), self.log.read_text().splitlines()
 
@@ -451,6 +451,130 @@ def test_a_shard_of_several_may_hold_no_mutant(planted_state: Planted) -> None:
     done, _ = planted_state.run_leg(MUTANTS_SHARD="1/2")
     assert done.returncode == 0, done.stderr
     assert planted_state.counts() == "1/2\t0\t0\t0\t0\tshard\n"
+
+
+# What a change adds, judged in the gate (#2977): the leg under its gate
+# task, on a change committed on origin/main's tip, the lines git's own.
+GATE = "test:typescript-mutants"
+GATED = f"{GATE}: typescript"
+LIMITS = "--timeoutFactor 0 --timeoutMS 300000"
+FIVE = "".join(f"export const n{n} = {n} + 1;\n" for n in range(1, 6))
+
+
+@pytest.fixture
+def gated(planted_state: Planted, as_task: Callable[[str], None]) -> Planted:
+    """Plant an adopting tree of two files as origin/main, no event named.
+
+    Returns:
+        The row's Planted.
+
+    """
+    as_task(GATE)
+    planted_state.monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    planted_state.track("src/five.ts", FIVE)
+    planted_state.plant(*KILLED)
+    planted_state.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    return planted_state
+
+
+def changing(gated: Planted, files: dict[str, str]) -> None:
+    """Commit one change of some files."""
+    for path, text in files.items():
+        gated.track(path, text)
+    gated.git("commit", "-q", "-m", "change")
+
+
+def mutating(selection: str, limits: str = LIMITS) -> str:
+    """Spell the stub's log of a gate run.
+
+    Returns:
+        The call.
+
+    """
+    return (
+        f"stryker run stryker.config.json --inPlace --mutate {selection} {limits}"
+        " --reporters json,progress-append-only"
+    )
+
+
+def test_the_gate_hands_stryker_the_lines_the_change_adds(gated: Planted) -> None:
+    """One range per run of added lines, from a real diff, under the fixed timeout.
+
+    A changed file `mutate` does not name, and an untouched one, are not
+    shared out.
+    """
+    five = FIVE.replace("n2 = 2", "n2 = 20").replace("n4 = 4", "n4 = 40")
+    five = five.replace("n5 = 5", "n5 = 50")
+    changing(gated, {"src/five.ts": five, "test/five.ts": "x\n"})
+    done, log = gated.run_leg("gate")
+    assert done.returncode == 0, done.stderr
+    assert log == [mutating("src/five.ts:2-2,src/five.ts:4-5")]
+    first, shared, _ = done.stdout.splitlines()
+    assert first.startswith(f"{GATED}: judging what changed since ")
+    assert shared == f"{GATED}: shard 1/1: 1 of 1 files"
+
+
+def test_a_gate_shard_takes_its_share_of_the_changed_files(gated: Planted) -> None:
+    """The second of two changed files is the second shard's, its name escaped."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n", "src/[id].ts": SOURCE})
+    done, log = gated.run_leg("gate", MUTANTS_SHARD="1/2")
+    assert done.returncode == 0, done.stderr
+    assert log == [mutating("src/\\[id\\].ts:1-1")]
+
+
+def test_a_change_adding_no_line_to_mutate_runs_nothing(gated: Planted) -> None:
+    """Only a file outside `mutate`: green, StrykerJS never started."""
+    changing(gated, {"README.md": "words\n"})
+    done, log = gated.run_leg("gate")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[1:] == [
+        f"{GATED}: shard 1/1: 0 of 0 files",
+        f"{GATED}: shard 1/1: no file to mutate, nothing run",
+    ]
+    assert log == []
+
+
+def test_a_changed_line_may_hold_no_mutant(gated: Planted) -> None:
+    """A whole run of a comment's line: an empty report is no red."""
+    gated.planted.write_text(json.dumps(report()))
+    changing(gated, {"src/add.ts": f"// why\n{SOURCE}"})
+    done, log = gated.run_leg("gate")
+    assert done.returncode == 0, done.stderr
+    assert log == [mutating("src/add.ts:1-1")]
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "why"),
+    [
+        (
+            "stryker.config.json",
+            json.dumps(CONFIG, indent=1),
+            "the change touches stryker.config.json",
+        ),
+        (
+            "pnpm-lock.yaml",
+            "packages:\n  '@stryker-mutator/core@10.2.0':\n",
+            "the change moves the leg's tool in pnpm-lock.yaml",
+        ),
+    ],
+    ids=["adoption", "tool"],
+)
+def test_a_change_to_the_leg_itself_judges_every_file(
+    gated: Planted, path: str, text: str, why: str
+) -> None:
+    """Every file, no range, the gate's timeout; an empty report is red again."""
+    gated.planted.write_text(json.dumps(report()))
+    changing(gated, {path: text})
+    done, log = gated.run_leg("gate")
+    assert done.returncode == 1
+    assert done.stdout.splitlines()[:2] == [
+        f"{GATED}: judging every mutant: {why}",
+        f"{GATED}: shard 1/1: 2 of 2 files",
+    ]
+    assert log == [mutating("src/add.ts,src/five.ts")]
+    assert done.stderr.splitlines()[0] == (
+        f"{GATED}: not judged: the report holds no mutant — nothing was mutated"
+    )
 
 
 def test_progress_reaches_the_job_log_as_it_runs(planted_state: Planted) -> None:
@@ -1160,12 +1284,14 @@ def test_an_empty_report_file_is_no_report(planted_state: Planted) -> None:
 
 @pytest.mark.usefixtures("planted_state")
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """The leg takes none: argparse's usage error, and nothing runs."""
+    """Not the leg's one mode: argparse's usage error, and nothing runs."""
     with pytest.raises(SystemExit) as stopped:
         mutants_typescript.main(["verdict"])
     assert stopped.value.code == support.USAGE
     err = capfd.readouterr().err
-    assert err.endswith("error: unrecognized arguments: verdict\n"), err
+    assert err.endswith(
+        "error: argument mode: invalid choice: 'verdict' (choose from 'gate')\n"
+    ), err
 
 
 def test_no_report_is_red(planted_state: Planted) -> None:
@@ -1557,8 +1683,11 @@ def test_the_help_names_the_command_and_its_purpose(
     out, _err = capfd.readouterr()
     assert ended.value.code == 0
     assert out == (
-        "usage: belt mutants-typescript [-h]\n\n"
-        "The TypeScript leg of `audit:mutants`: would the suite fail? (#1358).\n\n"
+        "usage: belt mutants-typescript [-h] {gate} ...\n\n"
+        "The TypeScript mutation leg: would the suite fail? (#1358, #2977).\n\n"
+        "positional arguments:\n"
+        "  {gate}\n"
+        "    gate      judge the lines the change adds\n\n"
         "options:\n  -h, --help  show this help message and exit\n"
     )
 

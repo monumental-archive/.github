@@ -41,12 +41,14 @@ executable form:
    the lefthook the tree's belt pins, and where no belt is linked
    yet, the newest one the machine holds.
 
-2. `mise run ci` locally is **exactly** the check CI runs. If it passes on
-   your machine, it passes in CI. Two exceptions are jobs of the
-   workflow's that `ci` the task never reaches. The Rust a change
-   touches is mutated (#2977), which `mise run test:rust-mutants` runs
-   in a clone. On a release commit in the merge queue the gate also
-   triages the lock against the advisory feed (#2727).
+2. `mise run ci` locally is **exactly** the check CI runs. If it passes
+   on your machine, it passes in CI. Two exceptions are jobs of the
+   workflow's that `ci` the task never reaches. The Rust, Go and
+   TypeScript a change touches is mutated (#2977): in a clone, `mise
+   run test:rust-mutants` and `mise run test:go-mutants` run the first
+   two, and TypeScript's runs on a runner only. On a release commit in
+   the merge queue the gate also triages the lock against the advisory
+   feed (#2727).
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
@@ -235,7 +237,7 @@ own work and adds the task that runs it to its row.
 
 | # | Property | What breaks without it | Mechanism | Issue |
 |---|---|---|---|---|
-| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; on the lines a change touches, in the gate too, for Rust | Python: `audit:mutants` (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706], Rust: `audit:mutants` weekly and `test:rust-mutants` in the gate (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355] [#2977], Go: `audit:mutants` (gomu; adopt with an empty root `.gomuignore`) [#1356], TypeScript [#1358] |
+| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; on what a change touches, in the gate too, for Rust, Go and TypeScript | Python: `audit:mutants` (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706], Rust: `audit:mutants` weekly and `test:rust-mutants` in the gate (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355] [#2977], Go: `audit:mutants` weekly and `test:go-mutants` in the gate (gomu; adopt with an empty root `.gomuignore`) [#1356] [#2977], TypeScript: `audit:mutants` weekly and `test:typescript-mutants` in the gate (StrykerJS; adopt with a root `stryker.config.json`) [#1358] [#2977] |
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
 | 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]) |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
@@ -442,15 +444,20 @@ the split.
 Mutation testing repeats the suite once per mutant, so the whole
 population runs weekly, on its own mutation workflow, apart from the
 audit. What a pull request pays is the code it touches ([#2977]): you
-touch it, you kill it. In a repository that adopts Rust mutation, a job
-of the gate's own mutates the lines the change touches, on the runners
-its `[mutants]` count names, and a survivor on one of them is red
-whether the change made it or it was already there. A change to
-`.cargo/mutants.toml`, or to cargo-mutants' entry in a lockfile the
-repository tracks, judges every mutant; the belt's own cargo-mutants
-moves with a repository's canon pin, and the next weekly run judges
-that move. The verdict and the explanations at the site are the weekly
-run's. Go, Python and TypeScript are judged weekly only.
+touch it, you kill it. In a repository that adopts a language's
+mutation, a job of the gate's own mutates what the change touches, on
+the runners its `[mutants]` count names, and a survivor there is red
+whether the change made it or it was already there. Each tool selects
+in its own way: cargo-mutants and StrykerJS by line, gomu by file, so
+every mutant of a Go file the change touches is judged. The verdict and
+the explanations at the site are the weekly run's; each mutant's
+timeout is fixed, so the verdict does not depend on how fast the runner
+is. Python is judged weekly only.
+
+A change to the file that adopts the language's mutation, or to the
+tool's entry in a lockfile the repository tracks, judges every mutant.
+The belt's own tools, cargo-mutants and gomu, move with a repository's
+canon pin, and the next weekly run judges that move.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the

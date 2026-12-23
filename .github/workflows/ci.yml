@@ -133,6 +133,12 @@ jobs:
       rust-mutants: ${{ steps.mutants.outputs.rust }}
       rust-mutants-shards: ${{ steps.mutants-shards.outputs.rust-shards }}
       rust-mutants-of: ${{ steps.mutants-shards.outputs.rust-of }}
+      go-mutants: ${{ steps.mutants.outputs.go }}
+      go-mutants-shards: ${{ steps.mutants-shards.outputs.go-shards }}
+      go-mutants-of: ${{ steps.mutants-shards.outputs.go-of }}
+      typescript-mutants: ${{ steps.mutants.outputs.typescript }}
+      typescript-mutants-shards: ${{ steps.mutants-shards.outputs.typescript-shards }}
+      typescript-mutants-of: ${{ steps.mutants-shards.outputs.typescript-of }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1196,9 +1202,9 @@ jobs:
   # job of its own, in no leg of `ci`, and the weekly run
   # (repo-mutants.yml) still judges every mutant.
   #
-  # THE SWITCH IS THE CALLER'S VARIABLE, GATE_MUTANTS: `off` skips this
-  # job from the next run that starts, and any other value, or none, runs
-  # it. A repository's value overrides the organisation's, and a called
+  # THE SWITCH IS THE CALLER'S VARIABLE, GATE_MUTANTS, one for every
+  # language: `off` skips these jobs from the next run that starts, and
+  # any other value, or none, runs them. A repository's value overrides the organisation's, and a called
   # workflow reads its caller's. It needs no commit, because it is there
   # to be flipped while gate time hurts. GitHub compares strings without
   # case, so `OFF` is off. A pull request from a fork that is handed no
@@ -1287,6 +1293,103 @@ jobs:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.rust-mutants-of }}
         run: mise run test:rust-mutants
 
+  # MUTATION OF THE GO A CHANGE TOUCHES (#2977), as the Rust job above:
+  # the same switch, base, measure and shard counts. gomu selects by file
+  # and not by line, so every mutant of a touched file is judged
+  # (belt/mutants_go.py).
+  go-mutants:
+    name: gate (go mutants ${{ matrix.shard }}/${{ needs.plan.outputs.go-mutants-of }})
+    needs: plan
+    if: ${{ needs.plan.outputs.go-mutants != 'false' && vars.GATE_MUTANTS != 'off' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.go-mutants-shards) }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.9
+          cache: false
+
+      # Pinned `lazy`, so the bare install above skips it; built from
+      # source by the repository's own go, as repo-mutants.yml builds it.
+      - name: Install gomu, by name
+        run: mise install go:github.com/sivchari/gomu/cmd/gomu
+
+      - name: Mutate this shard of what the change touched, and name every unexplained survivor
+        env:
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.go-mutants-of }}
+        run: mise run test:go-mutants
+
+  # MUTATION OF THE TYPESCRIPT A CHANGE TOUCHES (#2977), as the Rust job
+  # above: the same switch, base, measure and shard counts. StrykerJS
+  # takes the lines the change adds as ranges, and is the repository's
+  # own, from its lockfile (belt/mutants_typescript.py).
+  typescript-mutants:
+    name: gate (typescript mutants ${{ matrix.shard }}/${{ needs.plan.outputs.typescript-mutants-of }})
+    needs: plan
+    if: ${{ needs.plan.outputs.typescript-mutants != 'false' && vars.GATE_MUTANTS != 'off' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.typescript-mutants-shards) }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.9
+          cache: false
+
+      # The caller's own dependencies, StrykerJS among them, from its own
+      # tracked lockfile, as repo-mutants.yml installs them.
+      - name: Install the caller's JavaScript dependencies
+        if: ${{ hashFiles('pnpm-lock.yaml', 'package-lock.json') != '' }}
+        run: |
+          set -euo pipefail
+          if [[ -f pnpm-lock.yaml ]]; then
+            pnpm install --frozen-lockfile
+          else
+            npm ci
+          fi
+
+      - name: Mutate this shard of what the change touched, and name every unexplained survivor
+        env:
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.typescript-mutants-of }}
+        run: mise run test:typescript-mutants
+
   # THE REQUIRED CHECK. `ci / ci` is the one context the org ruleset
   # names, so it must be red unless every part of the gate was green.
   # `always()` is load-bearing: without it a failed `gate` SKIPS this
@@ -1301,6 +1404,8 @@ jobs:
       - coverage
       - release-triage
       - rust-mutants
+      - go-mutants
+      - typescript-mutants
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -1316,6 +1421,8 @@ jobs:
         env:
           LANGUAGES: |-
             Rust=${{ needs.plan.outputs.rust-mutants }}
+            Go=${{ needs.plan.outputs.go-mutants }}
+            TypeScript=${{ needs.plan.outputs.typescript-mutants }}
         run: |
           set -euo pipefail
           while IFS='=' read -r language adopted; do
@@ -1340,6 +1447,10 @@ jobs:
             release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
               && needs.plan.outputs.release == 'true' }}
             rust mutants=${{ needs.rust-mutants.result }}=${{ needs.plan.outputs.rust-mutants != 'false'
+              && vars.GATE_MUTANTS != 'off' }}
+            go mutants=${{ needs.go-mutants.result }}=${{ needs.plan.outputs.go-mutants != 'false'
+              && vars.GATE_MUTANTS != 'off' }}
+            typescript mutants=${{ needs.typescript-mutants.result }}=${{ needs.plan.outputs.typescript-mutants != 'false'
               && vars.GATE_MUTANTS != 'off' }}
           MAJORS: ${{ needs.plan.outputs.majors }}
         # Reads what the jobs above computed, one job at a time: a job

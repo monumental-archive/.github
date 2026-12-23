@@ -16,10 +16,11 @@
 # means.
 #
 # A mutation run repeats the suite once per mutant, which is why the
-# whole population is a cron. What a pull request touches in Rust is
-# judged in the gate, by ci.yml's `gate (rust mutants)` job (#2977),
-# under the same measure; a repository's Actions variable GATE_MUTANTS,
-# at `off`, skips that job and never this workflow, which is what still
+# whole population is a cron. What a pull request touches in Rust, Go
+# and TypeScript is judged in the gate, by ci.yml's
+# `gate (<language> mutants)` jobs (#2977), under the same measure; a
+# repository's Actions variable GATE_MUTANTS, at `off`, skips those jobs
+# and never this workflow, which is what still
 # finds the survivor then. The measure is no unexplained surviving
 # mutant, never a score; adoption is each language's own config file in
 # the repository (`.cargo/mutants.toml` for Rust, a pattern-free root
@@ -265,7 +266,8 @@ jobs:
           cache: false
 
       # The belt pins gomu `lazy`, so the bare install above — and every
-      # gate and release job — skips it. This job is the one place it is
+      # gate and release job — skips it. This job and the gate's
+      # `go-mutants` (#2977) are the two places it is
       # installed: built from source by the repository's own go pin,
       # installed above, so gomu reads the export data that go writes
       # (#1356: the prebuilt v0.3.0 could not read Go 1.27's).

@@ -106,13 +106,15 @@ shared lives here and nowhere else. Five layers:
    (#1549). `test` belongs to the repo, so
    the belt cannot define it without colliding; and naming a test
    `lint:` to reach the wildcard is the accident that put `pg:lint`
-   outside the gate for forty releases. A fourth, `test:rust-mutants`
-   (#2977), is the one a job runs and no leg collects: ci.yml's
-   `gate (rust mutants)` mutates the lines a change touches, and the
-   repository's Actions variable `GATE_MUTANTS`, at `off`, skips that
-   job. `audit:mutants` stays the weekly whole run. Guarded and
-   skip-clean like every belt task, so a repo with no pgrx crate, no
-   `prop_*.py` or no `.cargo/mutants.toml` pays nothing.
+   outside the gate for forty releases. Three more,
+   `test:rust-mutants`, `test:go-mutants` and
+   `test:typescript-mutants` (#2977), are the ones a job runs and no
+   leg collects: ci.yml's `gate (<language> mutants)` jobs mutate what
+   a change touches, and the repository's Actions variable
+   `GATE_MUTANTS`, at `off`, skips them all. `audit:mutants` stays the
+   weekly whole run. Guarded and skip-clean like every belt task, so a
+   repo with no pgrx crate, no `prop_*.py` or no mutation adopted pays
+   nothing.
 4. **Shared workflows**: `ci.yml` (the reusable gate — callers pin one
    SHA, and `$/.github/actions/canon` delivers the toolbelt at that same
    resolution, #165),
@@ -234,9 +236,10 @@ extension's suite on one machine per Postgres major (#1148); locally
 script runs those majors side by side. Two exceptions are the
 workflow's, jobs `ci` the task never reaches: the gate's release
 triage (#2727), which runs `audit:deny` and `audit:go-vulns` on a
-release commit in the merge queue, and the mutation of the Rust a
-change touches, `test:rust-mutants` (#2977), on every run where the
-repository adopts it and its `GATE_MUTANTS` variable is not `off`.
+release commit in the merge queue, and the mutation of the Rust, Go
+and TypeScript a change touches, `test:<language>-mutants` (#2977), on
+every run where the repository adopts the language and its
+`GATE_MUTANTS` variable is not `off`.
 Shared-workflow changes are
 exercised by this repo's own `gate.yml` on every PR, and the release
 half by the canon releasing itself. That is the proof for most

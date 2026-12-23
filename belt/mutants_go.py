@@ -1,4 +1,4 @@
-"""The Go leg of `audit:mutants` (#1356): would the suite fail? (#2191).
+"""The Go mutation leg: would the suite fail? (#1356, #2191, #2977).
 
 gomu changes the code one site at a time and runs the package's tests
 against each change; a mutant the tests still pass is a SURVIVOR, and a
@@ -100,27 +100,44 @@ disagree). Given MUTANTS_SUMMARY_DIR, the leg writes its counts to
 `go.tsv` there (creating it) for the job that states the totals, when
 it judged everything it was given.
 
-    belt mutants-go      run the leg on this shard
+TWO USES, ONE VERDICT. `audit:mutants` judges every mutant, weekly. The
+gate (`gate`, `test:go-mutants`, #2977) judges what a change touches, BY
+FILE AND NOT BY LINE: gomu mutates the files it is named and has no way
+to be named lines, so every mutant of a file the change touches is
+judged, and a survivor anywhere in it is red whoever wrote it. The
+files are belt/mutation_diff.py's `changed`; only their packages are
+measured. A shard takes every n-th of those files, not of the packages,
+so files of one slow package go to several runners. A change to the root
+`.gomuignore`, or to gomu in a mise.lock the repository tracks, judges
+every mutant.
+
+THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
+verdict does not depend on how fast the runner ran the unmutated tests;
+the weekly run scales each package's by its own.
+
+    belt mutants-go      judge every mutant of this shard
+    belt mutants-go gate judge this shard of the files a change touches
 """
 
 import argparse
+import functools
 import os
 import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from belt import decoded, findings, go_toolchain, shard
+from belt import decoded, findings, go_toolchain, mutation_diff, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
+from belt.mutation_diff import TIMEOUT, label
 from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
 from belt.typed_std import required
 
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "go"
-LABEL = "audit:mutants: go"
 SHARD = "MUTANTS_SHARD"
 ADOPTION = ".gomuignore"
 GOMU = "go:github.com/sivchari/gomu/cmd/gomu"
@@ -529,7 +546,8 @@ def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -
             # first run: exit 2 on all 26 files of a shard).
             runs.shown = True
             print(
-                f"{LABEL}: gomu ({gomu}) exited {status} on {name}; its output:",
+                f"{label(LANGUAGE)}: gomu ({gomu}) exited {status} on {name};"
+                " its output:",
                 file=sys.stderr,
             )
             for line in output.splitlines()[-SHOWN:]:
@@ -653,9 +671,9 @@ def summary(row: str) -> None:
 def report(named: tuple[int, int], verdict: Verdict, excluded: int) -> None:
     """Print the survivors, the reds and the summary line; write go.tsv."""
     for site in verdict.survived:
-        print(f"{LABEL}: survived: {site}")
+        print(f"{label(LANGUAGE)}: survived: {site}")
     for site in verdict.not_covered:
-        print(f"{LABEL}: not covered: {site}")
+        print(f"{label(LANGUAGE)}: not covered: {site}")
     for line in verdict.unjudged:
         findings.finding(LANGUAGE, f"not judged: {line}")
     for line in verdict.red:
@@ -663,7 +681,7 @@ def report(named: tuple[int, int], verdict: Verdict, excluded: int) -> None:
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
     print(
-        f"{LABEL}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
+        f"{label(LANGUAGE)}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {excluded} excluded"
     )
@@ -704,37 +722,109 @@ def judge(shard_: Shard, runs: Runs, named: tuple[int, int]) -> int:
     return 0 if verdict.green else EXIT_RED
 
 
-def mutate_shard(
-    tools: Toolchain,
-    root: Path,
-    scratch: Path,
-    mine: list[Package],
-    files: list[tuple[str, str]],
-) -> Runs:
-    """Measure the shard's packages, then run gomu on each of their files.
+@dataclass(frozen=True)
+class Work:
+    """What one shard mutates, and the population it is a share of."""
 
-    `files` holds every unmarked file as (import path, absolute file);
-    each is named from `root`, the repository's.
+    # The packages the shard's files are in.
+    mine: list[Package]
+    # Every file gomu could mutate, from the root.
+    population: set[str]
+    # The shard's files: each one's import path, and the absolute file.
+    files: list[tuple[str, str]]
+    # Each mutant's timeout, where it is not scaled from its package's tests.
+    fixed: int | None
+
+
+def touched() -> frozenset[str] | None:
+    """Find what the gate judges: the files the change touches, or all.
+
+    Returns:
+        The files, or None where the whole population is judged.
+
+    """
+    locks = {"mise.lock": functools.partial(mutation_diff.mise_entry, GOMU)}
+    base = mutation_diff.measured(LANGUAGE, ADOPTION, locks)
+    return None if base is None else frozenset(mutation_diff.changed(base))
+
+
+def share(root: Path, every: list[Package], named: tuple[int, int]) -> Work:
+    """Cut this shard's share of every package, as the weekly run judges.
+
+    Returns:
+        The shard's packages and all their files.
+
+    """
+    k, n = named
+    mine = every[k - 1 :: n]
+    return Work(mine, population(root, every), sources(mine), None)
+
+
+def share_touched(root: Path, every: list[Package], named: tuple[int, int]) -> Work:
+    """Cut this shard's share of what the gate judges.
+
+    Returns:
+        The shard's files the change touches and the packages they are
+        in, or the weekly share where every mutant is judged; the gate's
+        timeout either way.
+
+    """
+    judged = touched()
+    if judged is None:
+        return replace(share(root, every, named), fixed=TIMEOUT)
+    k, n = named
+    held = [(o, f) for o, f in sources(every) if relative(f, str(root)) in judged]
+    files = held[k - 1 :: n]
+    owners = {owner for owner, _ in files}
+    mine = [p for p in every if p.path in owners]
+    return Work(mine, population(root, every), files, TIMEOUT)
+
+
+def sources(packages: list[Package]) -> list[tuple[str, str]]:
+    """List the files gomu could mutate in some packages.
+
+    Returns:
+        Each file no generator wrote: its import path, and the file.
+
+    """
+    return [
+        (p.path, f"{p.directory}/{f}")
+        for p in packages
+        for f in p.files
+        if not generated(Path(p.directory, f))
+    ]
+
+
+def population(root: Path, every: list[Package]) -> set[str]:
+    """Name every file gomu could mutate from the root.
+
+    Returns:
+        The files.
+
+    """
+    return {relative(file, str(root)) for _, file in sources(every)}
+
+
+def mutate_shard(tools: Toolchain, root: Path, scratch: Path, work: Work) -> Runs:
+    """Measure the shard's packages, then run gomu on each of its files.
 
     Returns:
         What the runs left.
 
     """
     runs = Runs()
-    if not mine:
+    if not work.mine:
         return runs
-    seen = baseline(tools, root, scratch, [p.path for p in mine])
-    for package in mine:
-        seconds = timeout(seen, package.path)
-        for owner, file in files:
-            if owner == package.path:
-                run = Path(tempfile.mkdtemp(dir=scratch))
-                done = mutate(tools, run, file, seconds)
-                gather(runs, tools.binary, run, relative(file, str(root)), done)
+    seen = baseline(tools, root, scratch, [p.path for p in work.mine])
+    for owner, file in work.files:
+        seconds = work.fixed or timeout(seen, owner)
+        run = Path(tempfile.mkdtemp(dir=scratch))
+        done = mutate(tools, run, file, seconds)
+        gather(runs, tools.binary, run, relative(file, str(root)), done)
     return runs
 
 
-def mutated(root: Path, named: tuple[int, int], scratch: Path) -> int:
+def mutated(root: Path, named: tuple[int, int], scratch: Path, *, gating: bool) -> int:
     """Measure, mutate and judge this shard of an adopting tree.
 
     Returns:
@@ -744,25 +834,21 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path) -> int:
     tools = toolchain()
     k, n = named
     every = listing(root, tools)
-    mine = every[k - 1 :: n]
-    top = str(root)
-    files = [
-        (p.path, f"{p.directory}/{f}")
-        for p in every
-        for f in p.files
-        if not generated(Path(p.directory, f))
-    ]
-    if mine:
+    work = (share_touched if gating else share)(root, every, named)
+    if work.mine:
         where = f", shard {k}/{n}" if n > 1 else ""
-        print(f"{LABEL}: measuring coverage of {len(mine)} package(s){where}")
-    runs = mutate_shard(tools, root, scratch, mine, files)
+        print(
+            f"{label(LANGUAGE)}: measuring coverage of {len(work.mine)}"
+            f" package(s){where}"
+        )
+    runs = mutate_shard(tools, root, scratch, work)
     cover = scratch / "cover.out"
+    top = str(root)
     packages = {p.path: relative(p.directory, top) for p in every}
-    picked = {p.path for p in mine}
     shard_ = Shard(
         root=top,
-        population={relative(f, top) for _, f in files},
-        mine={relative(f, top) for o, f in files if o in picked},
+        population=work.population,
+        mine={relative(file, top) for _, file in work.files},
         covered=(
             read_coverage(decoded.load_text(cover.read_bytes()), packages)
             if cover.is_file()
@@ -783,8 +869,8 @@ def adoption(root: Path | None = None) -> str | Skip:
     return ADOPTION if has(ADOPTION, root=root) else Skip(f"no {ADOPTION} tracked")
 
 
-def run(root: Path, named: tuple[int, int]) -> int:
-    """Run the leg on this shard.
+def run(root: Path, named: tuple[int, int], *, gating: bool) -> int:
+    """Run the leg on this shard, whole or in the gate.
 
     Returns:
         0 when nothing is unexplained or the leg skips, 1 otherwise.
@@ -798,7 +884,7 @@ def run(root: Path, named: tuple[int, int]) -> int:
     adopted = adoption(root)
     if isinstance(adopted, Skip):
         summary(f"{k}/{n}\tskipped")
-        return skipped(adopted.why, subject=findings.leg(LABEL))
+        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
     found = patterns(root)
     for hit in found:
         findings.finding(
@@ -816,9 +902,15 @@ def run(root: Path, named: tuple[int, int]) -> int:
         return EXIT_RED
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            return mutated(root, named, Path(scratch))
+            return mutated(root, named, Path(scratch), gating=gating)
     except GoRefusedError as bad:
         raise findings.RefusedError(str(bad), bad.detail, subject=LANGUAGE) from bad
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    mode: str | None
 
 
 def main(argv: list[str]) -> int:
@@ -831,6 +923,12 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt mutants-go", description="Run this shard's Go mutants"
     )
-    parser.parse_args(argv)
+    parser.add_subparsers(dest="mode").add_parser(
+        "gate", help="judge the files the change touches"
+    )
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    return run(Path.cwd().resolve(), named or (1, 1))
+    return run(Path.cwd().resolve(), named or (1, 1), gating=args.mode == "gate")
