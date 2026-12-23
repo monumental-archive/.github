@@ -107,6 +107,9 @@ must be a tracked file (the script, test or workflow that makes the
 claim true) and the shield links it. fix:badges refuses an untracked
 path; the audit asks again from outside.
 
+A line of .badge-states is a key and its value. A blank line and a
+comment (`#`) state nothing; a key with no value is refused by name.
+
 A shield from any other host is unrecognised and red: add its check to
 audit:badges first, then its render to belt/badges.py.
 

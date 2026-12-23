@@ -17,15 +17,16 @@ gate stayed green.
   the probe's own files (`probe`) are added, then the tree is committed
   once: every belt linter reads the tracked files, and a fixer's
   rewrite is meant to stay out of the index;
-  each task runs as `mise run <task>` in the scratch tree, with the
-  belt pinned to THIS COMMIT'S `mise/config.toml`
-  (MISE_GLOBAL_CONFIG_FILE) and every GIT_* override scrubbed, so the
-  inner mise resolves its own lockfile and an inherited GIT_DIR cannot
-  point a git at the calling repository. Every task runs and the
+  each task runs as `mise run <task>` in the scratch tree, with the belt
+  pinned to THIS COMMIT'S `mise/config.toml` (MISE_GLOBAL_CONFIG_FILE),
+  every inherited GIT_* scrubbed and the machine's git configuration
+  unread, so the inner mise resolves its own lockfile, an inherited
+  GIT_DIR cannot point a git at the calling repository, and a caller's
+  excludes file cannot leave a stub out. Every task runs and the
   failures are collected, so one red cannot hide the rest; a task that
-  spoke is a finding carrying the last twenty lines it said, written
-  as it ends. What the run cannot go on past is a
-  `findings.RefusedError`, written by the launcher (#2706).
+  spoke is a finding carrying the last twenty lines it said, written as
+  it ends. What the run cannot go on past is a `findings.RefusedError`,
+  written by the launcher (#2706).
 
 Usage:
   belt scaffold-assembly
@@ -67,17 +68,6 @@ DECLINED = {
         "fix:citation renders it from REUSE.toml; a copy would be hand-filled"
     ),
 }
-# GIT_DIR, GIT_INDEX_FILE and GIT_WORK_TREE override the working
-# directory, so an inherited one would make the scratch tree's git write
-# into the CALLING repository. Scrubbed for every git and every inner
-# task, not assumed absent.
-SCRUBBED = frozenset({
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_COMMON_DIR",
-})
 # The lines of a red task's output a finding carries.
 SPOKE_LINES = 20
 REPORT = """\
@@ -122,9 +112,33 @@ COMMIT = "chore: assemble a repository from the scaffold"
 NAME = "scaffold probe"
 EMAIL = "probe@invalid"
 SIGNOFF = f"Signed-off-by: {NAME} <{EMAIL}>"
-# Who commits in the scratch tree, the probe and any inner task alike:
-# the identity its sign-off names, whatever git identity the caller has.
-IDENTITY = {
+# The only GIT_* the scratch tree's git and every inner task are given.
+# An inherited GIT_DIR, GIT_INDEX_FILE or GIT_WORK_TREE overrides the
+# working directory, so the scratch tree's git would write into the
+# CALLING repository, and GIT_CONFIG_PARAMETERS carries a caller's
+# `git -c`: none is let through. Then every input git takes from the
+# machine and not from the repository, each shut, so that what is
+# assembled is the same everywhere:
+#   the global and system configuration (git-config, FILES);
+#   the per-user ignore file, core.excludesFile's default, which a null
+#     global configuration leaves in play (gitignore);
+#   the per-user attributes file, core.attributesFile's default, and the
+#     system one (gitattributes);
+#   the directory a new repository is copied from, hooks and
+#     info/exclude with it: empty copies nothing (git-init, TEMPLATE
+#     DIRECTORY).
+# Last, who commits, the probe and any inner task alike: the identity
+# the sign-off names.
+GIT = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": os.devnull,
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": os.devnull,
+    "GIT_ATTR_NOSYSTEM": "1",
+    "GIT_TEMPLATE_DIR": "",
     "GIT_AUTHOR_NAME": NAME,
     "GIT_AUTHOR_EMAIL": EMAIL,
     "GIT_COMMITTER_NAME": NAME,
@@ -132,7 +146,21 @@ IDENTITY = {
 }
 
 
-def probe(tree: Path, canon: Path) -> None:
+def take(source: str, dest: Path) -> None:
+    """Copy a tracked file of the canon, its mode kept, to `dest`.
+
+    Raises:
+        findings.RefusedError: it cannot be read.
+
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copy(source, dest)
+    except OSError as err:
+        raise findings.RefusedError(f"{source} is tracked but unreadable here") from err
+
+
+def probe(tree: Path) -> None:
     """Add the probe's own files, which are NOT the scaffold, to `tree`.
 
     The smallest repository the stubs describe. Kept minimal and listed
@@ -164,10 +192,8 @@ def probe(tree: Path, canon: Path) -> None:
         gets.
     """
     (tree / "node_modules").mkdir()
-    copied = {
-        "LICENSE": canon / "LICENSE",
-        ".github/workflows/ci.yml": canon / "workflow-templates/ci.yml",
-    }
+    take("LICENSE", tree / "LICENSE")
+    take("workflow-templates/ci.yml", tree / ".github/workflows/ci.yml")
     written = {
         "package.json": PACKAGE_JSON,
         "stryker.config.json": "{}\n",
@@ -175,12 +201,10 @@ def probe(tree: Path, canon: Path) -> None:
         **{f"src/{ext}/helper.{ext}": HELPER for ext in EXTENSIONS},
         **{f"src/{ext}/index.{ext}": INDEX for ext in EXTENSIONS},
     }
-    files = {name: source.read_bytes() for name, source in copied.items()}
-    files |= {name: text.encode() for name, text in written.items()}
-    for name, data in files.items():
+    for name, text in written.items():
         dest = tree / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+        dest.write_text(text)
 
 
 def assemble(stubs: list[str], tree: Path) -> int:
@@ -189,20 +213,10 @@ def assemble(stubs: list[str], tree: Path) -> int:
     Returns:
         How many were assembled.
 
-    Raises:
-        findings.RefusedError: a tracked stub cannot be read.
-
     """
     taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in DECLINED]
     for stub in taken:
-        dest = tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copy(stub, dest)
-        except OSError as err:
-            raise findings.RefusedError(
-                f"{stub} is tracked but unreadable here"
-            ) from err
+        take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
     return len(taken)
 
 
@@ -210,11 +224,12 @@ def clean() -> dict[str, str]:
     """Name the environment every git and inner task gets.
 
     Returns:
-        This process's environment, every GIT_* override in SCRUBBED out
-        and the probe's IDENTITY in.
+        This process's environment, every GIT_* of its own out and
+        the scratch tree's GIT in.
 
     """
-    return {k: v for k, v in os.environ.items() if k not in SCRUBBED} | IDENTITY
+    kept = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return kept | GIT
 
 
 def commit(tree: Path) -> None:
@@ -228,7 +243,7 @@ def commit(tree: Path) -> None:
     for argv in (
         ["git", "init", "-q", "-b", "main"],
         ["git", "add", "-A"],
-        ["git", "commit", "-q", "--no-gpg-sign", "-m", COMMIT, "-m", SIGNOFF],
+        ["git", "commit", "-q", "-m", COMMIT, "-m", SIGNOFF],
     ):
         if subprocess.run(argv, cwd=tree, env=env).returncode:
             raise findings.RefusedError("the scratch repository could not be committed")
@@ -352,8 +367,8 @@ def gate(inner: Inner, names: list[str]) -> tuple[int, int]:
 def main(argv: list[str]) -> int:
     """Assemble scaffold/ into a scratch repository and run its gate.
 
-    A stub, the commit, mise's listing or the gate that fails is refused
-    where it fails, and the launcher writes it.
+    A file of the canon, the commit, mise's listing or the gate that
+    fails is refused where it fails, and the launcher writes it.
 
     Returns:
         0 on an all-green run or a skip; argparse's 2 on a usage error.
@@ -366,14 +381,13 @@ def main(argv: list[str]) -> int:
     stubs = tracked.tracked(SCAFFOLD)
     if not stubs:
         return skipped("no tracked scaffold/, not the canon")
-    canon = Path.cwd()
     with tempfile.TemporaryDirectory() as scratch:
         tree = Path(scratch)
         count = assemble(stubs, tree)
-        probe(tree, canon)
+        probe(tree)
         commit(tree)
         report(count)
-        inner = Inner(tree, canon / BELT)
+        inner = Inner(tree, Path(BELT).absolute())
         fixers, gates = gate(inner, inner.tasks())
     task = findings.task_name()
     print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")
