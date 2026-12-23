@@ -273,7 +273,7 @@ def pytest_command(command: list[str]) -> list[str]:
     skip = pytest_skip(command)
     if not skip:
         return command
-    python = pytest_env.python("measured")
+    python = pytest_env.python()
     return [python, "-m", "pytest", *command[skip:]]
 
 

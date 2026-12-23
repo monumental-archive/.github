@@ -353,7 +353,7 @@ def prepare() -> list[str] | Skip:
         if not refused:
             return files
     try:
-        pytest_env.python(LABEL)
+        pytest_env.python(subject=findings.leg(LABEL))
     except findings.RefusedError as missing:
         refused.append(missing)
     raise ExceptionGroup(LABEL, refused)
@@ -414,7 +414,7 @@ def run(k: int, n: int) -> int:
     if isinstance(files, Skip):
         summary(where, "skipped")
         return skipped(files.why, subject=findings.leg(LABEL))
-    venv = pytest_env.python(LABEL)
+    venv = pytest_env.python(subject=findings.leg(LABEL))
     every = sorted({module_of(f) for f in files})
     mine = every[k - 1 :: n]
     if not mine:

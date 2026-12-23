@@ -352,7 +352,7 @@ def test_a_pytest_run_runs_under_coverage(row: Measured, argv: list[str]) -> Non
     row.venv()
     seen = reached(argv)
     assert seen.argv == rewritten(row.run_dir, "-q", "tests")
-    assert row.checked == ["measured"]
+    assert row.checked == [""]
 
 
 @pytest.mark.parametrize(
@@ -372,7 +372,7 @@ def test_a_pytest_run_with_no_floor_runs_on_the_environment(
     row.venv()
     seen = reached(argv)
     assert seen.argv == [VENV, "-m", "pytest", "-q", "tests", *belt_arguments()]
-    assert row.checked == ["measured"]
+    assert row.checked == [""]
 
 
 def test_a_command_naming_its_own_config_is_given_the_belts_last(
@@ -479,6 +479,23 @@ def test_a_refused_environment_with_no_floor_runs_nothing(
     row.venv(refused)
     assert launcher.ended(lambda: measured.main(["pytest"])) == 1
     assert capsys.readouterr() == ("", f"test: {refused}\n")
+
+
+def test_an_environment_no_python3_builds_is_refused_in_its_words(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal itself, under the task's name and no subject."""
+    row.plant()
+    row.in_run()
+    row.monkeypatch.setenv("PATH", support.git_only(row.tmp / "bin"))
+    assert launcher.ended(lambda: measured.main(["pytest"])) == 1
+    assert capsys.readouterr() == (
+        "",
+        (
+            "test: python3 missing — the pytest environment is built on the"
+            " belt's python pin; run: mise install\n"
+        ),
+    )
 
 
 # plpgsql: the reports land in the run's directory (#2163).

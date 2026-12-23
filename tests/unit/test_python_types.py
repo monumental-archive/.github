@@ -129,8 +129,7 @@ def stand_in(
     monkeypatch.setenv("PATH", str(bin_dir), prepend=os.pathsep)
     monkeypatch.setenv("STUB_VERSION", f"mypy {pin} (compiled: yes)")
 
-    def python(label: str) -> str:
-        assert label == TASK
+    def python() -> str:
         return VENV
 
     monkeypatch.setattr(pytest_env, "python", python)
@@ -241,7 +240,7 @@ def _refused(stand_in: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the pytest environment one that cannot be built."""
     assert stand_in.is_dir()
 
-    def refused(_label: str) -> str:
+    def refused() -> str:
         raise findings.RefusedError("it cannot be built")
 
     monkeypatch.setattr(pytest_env, "python", refused)
@@ -253,6 +252,29 @@ def test_a_refused_pytest_environment_is_red(typed: Typed) -> None:
     done = typed({**CLEAN, "test_a.py": "X: int = 1\n"})
     assert done == Run(1, "", f"{TASK}: it cannot be built\n")
     assert typed.asked() == []
+
+
+def test_an_environment_no_python3_builds_is_refused_in_its_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
+) -> None:
+    """The refusal itself, under the task's name and no subject."""
+    as_task(TASK)
+    (tmp_path / "test_a.py").write_text("X: int = 1\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    with pytest.raises(findings.RefusedError) as refused:
+        python_types.interpreters(["test_a.py"])
+    got = refused.value
+    assert (str(got), got.detail, got.subject, got.status, got.task) == (
+        (
+            "python3 missing — the pytest environment is built on the belt's"
+            " python pin; run: mise install"
+        ),
+        (),
+        "",
+        1,
+        TASK,
+    )
 
 
 @pytest.mark.usefixtures("_refused")

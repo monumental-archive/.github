@@ -454,7 +454,10 @@ def test_every_refusal_is_raised_together(tmp_path: Path) -> None:
     (tmp_path / "a.ts").write_bytes(b"\xff\n")
     (tmp_path / "b.ts").write_text("// biome-ignore-all x\n")
     with pytest.RaisesGroup(
-        findings.RefusedError, findings.RefusedError, findings.RefusedError
+        findings.RefusedError,
+        findings.RefusedError,
+        findings.RefusedError,
+        match=r"^biome suppressions$",
     ) as raised:
         bsup.check([str(tmp_path / "a.ts"), str(tmp_path / "b.ts")])
     said = [

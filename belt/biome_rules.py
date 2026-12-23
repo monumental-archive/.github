@@ -129,9 +129,9 @@ def stable_rules(defs: dict[str, object]) -> list[str]:
             for name in referenced(defs.get(wrapper), wrapper):
                 body = decoded.as_object(defs.get(name), name)
                 if "properties" in body:
-                    found |= set(
-                        decoded.as_object(body["properties"], f"{name}.properties")
-                    )
+                    found |= decoded.as_object(
+                        body["properties"], f"{name}.properties"
+                    ).keys()
     return sorted(found - SWITCHES)
 
 

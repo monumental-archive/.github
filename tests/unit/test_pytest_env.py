@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "test:python-properties"
-LABEL = TASK
 PYTHON3 = support.tool("python3")
 UV = support.tool("uv")
 
@@ -54,7 +53,7 @@ def test_the_tracked_project_builds_every_package(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The canon's project: its interpreter, which imports all five packages."""
-    python = pytest_env.python(LABEL)
+    python = pytest_env.python()
     assert capfd.readouterr() == ("", "")
     assert python == str(MISE / "pytest" / ".venv" / "bin" / "python")
     done = subprocess.run(
@@ -86,7 +85,7 @@ def test_a_project_with_no_lock_is_refused_in_uvs_words(
 ) -> None:
     """A pyproject.toml and no uv.lock: uv's refusal carried whole."""
     with pytest.raises(findings.RefusedError) as refused:
-        pytest_env.python(LABEL)
+        pytest_env.python()
     refused.value.write()
     assert capfd.readouterr() == (
         "",
@@ -112,7 +111,7 @@ def test_the_variable_is_not_read(
     monkeypatch.setenv("ORG_BELT_DIR", str(empty))
     monkeypatch.setenv("ORG_CANON_DIR", str(empty))
     with pytest.raises(findings.RefusedError) as refused:
-        pytest_env.python(LABEL)
+        pytest_env.python()
     refused.value.write()
     assert capfd.readouterr().err.startswith(
         f"{TASK}: the pytest environment ({unlocked}) cannot be built from"
@@ -127,7 +126,7 @@ def test_no_python3_is_refused(
     """No `python3` on PATH: refused with the remedy."""
     monkeypatch.setenv("PATH", path_of(tmp_path, UV))
     with pytest.raises(findings.RefusedError) as refused:
-        pytest_env.python(LABEL)
+        pytest_env.python()
     refused.value.write()
     assert capfd.readouterr() == (
         "",
@@ -160,7 +159,7 @@ def test_no_uv_is_refused(
 
             """
             assert not argv
-            pytest_env.python(LABEL)
+            pytest_env.python()
             return 0
 
     def found(command: str) -> Command:
@@ -192,14 +191,28 @@ def test_the_label_adds_what_follows_the_task_s_name(
     assert findings.leg(label) == subject
 
 
-def test_the_leg_heads_the_finding(
+@pytest.mark.parametrize(
+    ("tools", "says"),
+    [
+        pytest.param([UV], "python3 missing — ", id="no python3"),
+        pytest.param([PYTHON3], "uv missing — ", id="no uv"),
+        pytest.param([PYTHON3, UV], "the pytest environment (", id="not built"),
+    ],
+)
+def test_the_subject_heads_every_refusal(
+    tools: list[str],
+    says: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A caller's leg is the finding's subject, after the task's name."""
-    monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3))
+    """The caller's subject heads the finding, after the task's name.
+
+    The planted belt has no project, so uv cannot build one.
+    """
+    monkeypatch.setattr(pytest_env, "MISE", tmp_path)
+    monkeypatch.setenv("PATH", path_of(tmp_path, *tools))
     with pytest.raises(findings.RefusedError) as refused:
-        pytest_env.python(f"{TASK}: python")
+        pytest_env.python(subject="python")
     refused.value.write()
-    assert capfd.readouterr().err.startswith(f"{TASK}: python: uv missing — ")
+    assert capfd.readouterr().err.startswith(f"{TASK}: python: {says}")

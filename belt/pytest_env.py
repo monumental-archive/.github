@@ -8,7 +8,7 @@ are one uv project in the belt, `mise/pytest/`: pinned exact in its
 every belt config. Renovate's pep621 manager reads the pins and
 re-locks.
 
-`python(label)` builds the environment, uv's default `.venv` beside
+`python()` builds the environment, uv's default `.venv` beside
 the project, and names its interpreter. `--locked` refuses a lock
 that does not match the pins, and `--python` names `python3` on PATH,
 the belt's pin, so uv rebuilds a venv that sits on another
@@ -30,16 +30,18 @@ PROJECT = "pytest"
 INTERPRETER = (".venv", "bin", "python")
 
 
-def python(label: str) -> str:
+def python(*, subject: str = "") -> str:
     """Build the pytest environment from its lock and name its interpreter.
+
+    `subject` is what a refusal of its own concerns, where the caller
+    names one.
 
     Returns:
         The environment's interpreter.
 
     Raises:
         findings.RefusedError: python3 or uv is missing, or uv cannot
-            build the environment, labelled for the caller and carrying
-            uv's own words (#2675).
+            build the environment, carrying uv's own words (#2675).
 
     """
     suite = shutil.which("python3")
@@ -48,10 +50,10 @@ def python(label: str) -> str:
             "python3 missing — the pytest environment is built on the belt's"
             " python pin; run: mise install"
         )
-        raise findings.RefusedError(msg, subject=findings.leg(label))
+        raise findings.RefusedError(msg, subject=subject)
     if shutil.which("uv") is None:
         msg = "uv missing — the belt pins aqua:astral-sh/uv; run: mise install"
-        raise findings.RefusedError(msg, subject=findings.leg(label))
+        raise findings.RefusedError(msg, subject=subject)
     project = MISE / PROJECT
     done = subprocess.run(
         [
@@ -69,7 +71,5 @@ def python(label: str) -> str:
     )
     if done.returncode:
         msg = f"the pytest environment ({project}) cannot be built from its lock:"
-        raise findings.RefusedError(
-            msg, done.stderr.splitlines(), subject=findings.leg(label)
-        )
+        raise findings.RefusedError(msg, done.stderr.splitlines(), subject=subject)
     return str(project.joinpath(*INTERPRETER))

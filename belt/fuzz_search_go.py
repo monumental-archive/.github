@@ -121,7 +121,7 @@ class Search:
         self.work = work
         self.half = fuzz_search.budget() // 2
         self.failed = unplaced
-        self.crashed = 0
+        self.crashed = False
         self.ran = 0
 
     def prepared(self, target: Target) -> tuple[list[str], list[str]] | None:
@@ -267,7 +267,7 @@ class Search:
                 f" proposed, with: go test -run={target.name}/crash-{name}"
                 f" {target.package}{where}",
             )
-        self.crashed += staged
+        self.crashed |= staged > 0
         return staged
 
     def verdict(self) -> int:

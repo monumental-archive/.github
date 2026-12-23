@@ -221,7 +221,11 @@ def test_the_missing_linter_and_config_raise_one_refusal_each(
         check=True,
     )
     tree.track("go.mod")
-    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as group:
+    with pytest.RaisesGroup(
+        findings.RefusedError,
+        findings.RefusedError,
+        match=r"^lint:go cannot run$",
+    ) as group:
         go_lint.main([])
     assert [
         (str(each), each.detail, each.subject, each.status)

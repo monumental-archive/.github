@@ -43,22 +43,23 @@ LEGS: dict[str, Command] = {
 }
 
 
-def leg(command: Command) -> int:
+def passed(command: Command) -> bool:
     """Run one leg, writing each refusal it raises.
 
     A git that cannot answer is not a refusal and ends the walk
     (#2013).
 
     Returns:
-        The leg's status; 1 when it refused, its refusals written.
+        Whether the leg ended 0; False when it refused, its refusals
+        written.
 
     """
     try:
-        return command.main([])
+        return command.main([]) == 0
     except* findings.RefusedError as group:
         for refusal in launcher.leaves(group):
             refusal.write()
-    return 1
+    return False
 
 
 def main(argv: list[str]) -> int:
@@ -81,7 +82,7 @@ def main(argv: list[str]) -> int:
         raise findings.RefusedError(
             f"{SELECT}='{selected}' names no leg (belt mutants-<language>)"
         )
-    red = [lang for lang in run if leg(LEGS[lang]) != 0]
+    red = [lang for lang in run if not passed(LEGS[lang])]
     if red:
         findings.finding("", f"red leg(s): {' '.join(red)}")
         return 1

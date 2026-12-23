@@ -151,8 +151,8 @@ def front(
         log = tmp_path / "started.log"
         checks: list[str] = []
 
-        def python(label: str) -> str:
-            checks.append(label)
+        def python(*, subject: str = "") -> str:
+            checks.append(subject)
             if refuse:
                 raise findings.RefusedError(PLANTED)
             return str(venv)
@@ -209,7 +209,7 @@ def test_the_runner_starts_on_the_environment_with_every_property_file(
         },
     )
     assert (done.status, done.err) == (0, "")
-    assert done.checks == [GATE]
+    assert done.checks == [""]
     assert done.started == [
         "-I",
         str(ROOT),
@@ -232,7 +232,31 @@ def test_the_runners_status_is_the_commands(status: int, front: FrontCall) -> No
 def test_an_environment_refused_starts_no_runner(front: FrontCall) -> None:
     """The environment's refusal is red, and nothing runs."""
     done = front("gate", {"prop_a.py": HOLDS}, refuse=True)
-    assert (done.status, done.started, done.checks) == (1, [], [GATE])
+    assert (done.status, done.started, done.checks) == (1, [], [""])
+
+
+def test_an_environment_no_python3_builds_is_refused_in_its_words(
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The refusal itself, under the task's name and no subject."""
+    tree = tmp_path / "repo"
+    tree.mkdir()
+    (tree / "prop_a.py").write_text(HOLDS)
+    track(tree)
+    monkeypatch.chdir(tree)
+    monkeypatch.setenv("MISE_TASK_NAME", GATE)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    assert launcher.ended(lambda: python_properties.main(["gate"])) == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{GATE}: python3 missing — the pytest environment is built on the"
+            " belt's python pin; run: mise install\n"
+        ),
+    )
 
 
 def test_an_ordinary_importer_is_red_by_name(front: FrontCall) -> None:

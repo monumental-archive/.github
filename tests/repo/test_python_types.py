@@ -72,7 +72,7 @@ def typed(
     """
     as_task(TASK)
 
-    def python(_label: str) -> str:
+    def python() -> str:
         return sys.executable
 
     monkeypatch.setattr(pytest_env, "python", python)
@@ -406,7 +406,7 @@ def documented_tree(root: Path) -> Path:
 def test_mypy_holds_the_package_and_frees_the_test_file(tmp_path: Path) -> None:
     """The documented test file clean; the loose read refused, `Any` by name."""
     root = documented_tree(tmp_path / "tree")
-    venv = pytest_env.python(TASK)
+    venv = pytest_env.python()
     done = subprocess.run(
         [
             "mypy",

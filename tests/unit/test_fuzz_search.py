@@ -1600,6 +1600,7 @@ def test_another_go_target_name_is_not_searched(search_case: SearchCase) -> None
     [
         ("clean -fuzzcache", "cache"),
         ("test -race", "race"),
+        ("list -deps", "measure"),
     ],
 )
 def test_a_go_step_that_fails_is_named(
