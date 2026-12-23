@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 from belt import decoded, findings, identity, selections
 from belt.skipped import skipped
@@ -124,7 +125,7 @@ def lint(owner: str, files: list[str]) -> int:
     """
     allowed = patterns(owner)
     refused: list[findings.RefusedError] = []
-    bad = ""
+    bad: list[str] = []
     checked = 0
     for name in files:
         try:
@@ -139,11 +140,11 @@ def lint(owner: str, files: list[str]) -> int:
                 continue
             checked += 1
             if not permitted(ref, allowed):
-                bad += f" {name}({ref})"
+                bad.append(f"{name}({ref})")
     if bad:
         refused.append(
             findings.RefusedError(
-                f"uses: an action the org allowlist forbids:{bad}",
+                f"uses: an action the org allowlist forbids: {' '.join(bad)}",
                 [
                     f"allowed: GitHub-owned plus {' '.join(allowed)}",
                     (
@@ -160,7 +161,15 @@ def lint(owner: str, files: list[str]) -> int:
     return 0
 
 
-def live_setting(owner: str) -> dict[str, object]:
+class Live(NamedTuple):
+    """The live org setting, its switches as answered: absent is None."""
+
+    patterns: list[str]
+    github_owned: object
+    verified: object
+
+
+def live_setting(owner: str) -> Live:
     """Read the live org setting.
 
     The read comes first, and a read that fails is its own red, never
@@ -172,7 +181,7 @@ def live_setting(owner: str) -> dict[str, object]:
     it.
 
     Returns:
-        The answer.
+        The setting.
 
     Raises:
         findings.RefusedError: gh is missing, the read failed, or the
@@ -198,16 +207,16 @@ def live_setting(owner: str) -> dict[str, object]:
             f"the answer from {endpoint} could not be read: {err}"
         ) from err
     if not decoded.is_object(live) or not decoded.is_strings(
-        live.get("patterns_allowed")
+        allowed := live.get("patterns_allowed")
     ):
         raise findings.RefusedError(
             "the endpoint answered without patterns_allowed"
             " — refusing to compare against null"
         )
-    return live
+    return Live(allowed, live.get("github_owned_allowed"), live.get("verified_allowed"))
 
 
-def drift(live: dict[str, object], owner: str) -> str:
+def drift(live: Live, owner: str) -> str:
     """Compare the live setting with the belt's list.
 
     The two GitHub owners are the github_owned_allowed switch, not
@@ -217,24 +226,24 @@ def drift(live: dict[str, object], owner: str) -> str:
         Every difference, `; `-joined; empty when there is none.
 
     """
-    answered = live.get("patterns_allowed")
-    named = answered if decoded.is_strings(answered) else []
-    live_patterns = " ".join(sorted(named))
+    live_patterns = " ".join(sorted(live.patterns))
     own = [p for p in patterns(owner) if p not in GITHUB_OWNED]
     belt_patterns = " ".join(sorted(own))
-    fail = ""
+    differs: list[str] = []
     if live_patterns != belt_patterns:
-        fail = f"patterns differ — live: [{live_patterns}] belt: [{belt_patterns}]"
-    if live.get("github_owned_allowed") is not True:
-        fail += (
-            "; github_owned_allowed is false but the belt allows actions/* and github/*"
+        differs.append(
+            f"patterns differ — live: [{live_patterns}] belt: [{belt_patterns}]"
         )
-    if live.get("verified_allowed") is not False:
-        fail += (
-            "; verified_allowed is true — the Marketplace badge is not a"
+    if live.github_owned is not True:
+        differs.append(
+            "github_owned_allowed is false but the belt allows actions/* and github/*"
+        )
+    if live.verified is not False:
+        differs.append(
+            "verified_allowed is true — the Marketplace badge is not a"
             " supply-chain control"
         )
-    return fail
+    return "; ".join(differs)
 
 
 def audit(owner: str) -> int:

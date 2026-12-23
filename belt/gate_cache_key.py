@@ -320,8 +320,9 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
         What `rustc -vV` printed.
 
     Raises:
-        findings.RefusedError: no `rustc` on PATH, or one that fails — a rustup
-            proxy whose toolchain is not installed, say.
+        findings.RefusedError: no `rustc` on PATH, one that cannot be
+            started, or one that fails — a rustup proxy whose toolchain is
+            not installed, say.
 
     """
     if shutil.which(RUSTC) is None:
@@ -329,7 +330,10 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
             "no rustc on PATH: a cargo cache or a measurement directory"
             " must name the compiler that fills it",
         )
-    done = subprocess.run([RUSTC, "-vV"], capture_output=True, text=True, env=env)
+    try:
+        done = subprocess.run([RUSTC, "-vV"], capture_output=True, text=True, env=env)
+    except OSError as err:
+        raise findings.RefusedError(str(err)) from err
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{RUSTC} -vV exited {done.returncode}: {done.stderr.strip()}",
@@ -538,12 +542,12 @@ def cargo(env: dict[str, str], canon_ref: str | None) -> int:
         0.
 
     Raises:
-        findings.RefusedError: the compiler or an input cannot be named.
+        findings.RefusedError: an input cannot be read.
 
     """
+    verbose = rustc_verbose()
+    digest = rustc_digest(verbose)
     try:
-        verbose = rustc_verbose()
-        digest = rustc_digest(verbose)
         contents = cargo_inputs(Path.cwd(), env, canon_ref)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
@@ -555,19 +559,14 @@ def cargo(env: dict[str, str], canon_ref: str | None) -> int:
 def digest() -> int:
     """Print the compiler's short digest, for a coverage directory (#1877).
 
+    A compiler that cannot be named is refused, and nothing is printed
+    on stdout.
+
     Returns:
         0.
 
-    Raises:
-        findings.RefusedError: the compiler cannot be named; nothing is
-            printed on stdout.
-
     """
-    try:
-        short = directory_digest(rustc_verbose())
-    except OSError as err:
-        raise findings.RefusedError(str(err)) from err
-    print(short)
+    print(directory_digest(rustc_verbose()))
     return 0
 
 

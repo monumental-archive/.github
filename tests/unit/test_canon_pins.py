@@ -177,9 +177,12 @@ def test_every_surface_is_its_tracked_files(
     flow = planted.plant(".github/workflows/ci.yml", steps(PIN, checkout()))
     bare = steps(PIN.replace(" # v1.2.3", ""))
     stub = planted.plant("workflow-templates/a.yaml", bare)
+    untagged = f'{{"extends": ["github>{CANON}"]}}\n'
     planted.plant("vendor/x.yml", bare)
+    planted.plant("vendor/lefthook.yml", hook("main"))
+    planted.plant("vendor/renovate.json", untagged)
     hooks = planted.plant("lefthook.yml", hook("main"))
-    preset = planted.plant("renovate.json", f'{{"extends": ["github>{CANON}"]}}\n')
+    preset = planted.plant("renovate.json", untagged)
     assert canon_pins.main([]) == 1
     expected = red(
         f"{stub}{UNPINNED}",
@@ -188,6 +191,16 @@ def test_every_surface_is_its_tracked_files(
         f"{flow}(1 canon checkout(s) — use $/.github/actions/canon)",
     )
     assert capfd.readouterr().err.splitlines() == expected
+
+
+def test_a_file_of_no_surface_is_not_read(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Prose that quotes an offender of each surface holds no reference."""
+    quoted = steps(f"  - uses: {CANON}/x@main\n") + hook("main") + f"github>{CANON}\n"
+    planted.plant("notes.md", quoted)
+    assert canon_pins.main([]) == 0
+    assert capfd.readouterr() == ("\n".join(SKIPPED) + "\n", "")
 
 
 def test_untracked_files_are_never_read(
