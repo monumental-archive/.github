@@ -509,6 +509,44 @@ def test_a_directory_that_is_no_repository_is_skipped(
     assert (status, *said) == (0, f"{TASK}: not a git repository, skipped\n", "")
 
 
+def test_a_repository_git_refuses_to_read_is_ended_at_2(
+    report: Report, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A repository is there: git's words and 2, never "not a git repository"."""
+    (report.repo.root / ".git" / "config").write_text("[core\n")
+    status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    assert err.startswith(
+        f"{TASK}: git rev-parse --is-shallow-repository: fatal: bad config line 1"
+    )
+
+
+def test_a_broken_branch_is_ended_at_2(
+    report: Report, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A branch git cannot follow is not one with no commits."""
+    (report.repo.root / ".git" / "refs" / "heads" / "main").write_text("x\n")
+    status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    assert err.startswith(f"{TASK}: git log -z ")
+    assert err.endswith("fatal: your current branch appears to be broken\n")
+
+
+def test_git_speaks_untranslated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two answers read in git's words are read in one language."""
+    stub = tmp_path / "git"
+    stub.write_text('#!/bin/sh\nprintf \'%s %s\' "$LC_ALL" "$KEPT"\n')
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setenv("KEPT", "kept")
+    assert rc.git(tmp_path, "log") == "C kept"
+
+
 @pytest.mark.usefixtures("report")
 def test_a_git_that_cannot_answer_is_a_refusal_at_2() -> None:
     """The words git said, no subject, the status that measured nothing."""
@@ -529,17 +567,18 @@ def test_a_git_that_cannot_answer_is_a_refusal_at_2() -> None:
     )
 
 
+@pytest.mark.parametrize("rev", ["nowhere", ""])
 def test_a_branch_git_cannot_walk_is_ended_at_2(
-    report: Report, capfd: pytest.CaptureFixture[str]
+    rev: str, report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A tip that names no commit: git's words as the one finding, status 2."""
     status = launcher.ended(
-        lambda: rc.main(["--repo", str(report.repo.root), "--rev", "nowhere"])
+        lambda: rc.main(["--repo", str(report.repo.root), "--rev", rev])
     )
     out, err = capfd.readouterr()
     assert (status, out) == (2, "")
     assert err.startswith(f"{TASK}: git log -z ")
-    assert "fatal: bad revision 'nowhere'" in err
+    assert f"fatal: bad revision '{rev}'" in err
 
 
 def test_the_summary_is_the_runner_s_when_none_is_named(
@@ -865,7 +904,7 @@ def test_help_names_the_command_and_its_options(
         "options:\n"
         "  -h, --help         show this help message and exit\n"
         "  --repo REPO\n"
-        "  --rev REV          the branch tip to walk\n"
+        "  --rev REV          the branch tip to walk (default: the current branch's)\n"
         "  --since SINCE      window start, any git date\n"
         "  --until UNTIL      window end, any git date\n"
         "  --recent RECENT    the summary lists fixes since this\n"

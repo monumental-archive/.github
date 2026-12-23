@@ -173,6 +173,10 @@ PIN_TOKENS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 # The status when git could not read the repository: nothing measured.
 UNREAD = 2
+# The two answers git gives as an error, in its own untranslated words:
+# there is no repository here, and the branch has no commit yet.
+NO_REPOSITORY = "fatal: not a git repository"
+NO_COMMITS = "does not have any commits yet"
 
 TEST_ADDED = "test added"
 NO_TEST = "no test"
@@ -203,13 +207,13 @@ class Change:
 class GitError(findings.RefusedError):
     """git could not answer, so nothing here is a measurement.
 
-    A kind of refusal of its own (#2706): `has_commits` and
-    `is_repository` read it as an answer.
+    A kind of refusal of its own (#2706): `main` reads NO_REPOSITORY in
+    it as an answer, and `fix_commits` NO_COMMITS.
     """
 
 
 def git(repo: pathlib.Path, *args: str) -> str:
-    """Run git in `repo`.
+    """Run git in `repo`, its messages untranslated.
 
     Returns:
         git's standard output.
@@ -223,38 +227,11 @@ def git(repo: pathlib.Path, *args: str) -> str:
         ["git", "-C", str(repo), *args],
         capture_output=True,
         errors="replace",
+        env={**os.environ, "LC_ALL": "C"},
     )
     if proc.returncode != 0:
         raise GitError(f"git {' '.join(args)}: {proc.stderr.strip()}", status=UNREAD)
     return proc.stdout
-
-
-def is_repository(repo: pathlib.Path) -> bool:
-    """Ask whether git finds a repository at `repo`.
-
-    Returns:
-        False for a directory that is no repository, nor in one.
-
-    """
-    try:
-        git(repo, "rev-parse", "--git-dir")
-    except GitError:
-        return False
-    return True
-
-
-def has_commits(repo: pathlib.Path) -> bool:
-    """Ask whether HEAD names a commit yet.
-
-    Returns:
-        False for a repository whose branch has no commits.
-
-    """
-    try:
-        git(repo, "rev-parse", "HEAD")
-    except GitError:
-        return False
-    return True
 
 
 def is_test_path(path: str) -> bool:
@@ -417,23 +394,35 @@ def classify(
 
 
 def fix_commits(
-    repo: pathlib.Path, rev: str, since: str | None, until: str | None
+    repo: pathlib.Path, rev: str | None, since: str | None, until: str | None
 ) -> Iterator[tuple[str, str, str, str, str | None]]:
     """Walk the window for fix-typed commits, newest first.
+
+    No `rev` is the current branch, as git reads it: one with no
+    commits yet has no fixes to count.
 
     Yields:
         (sha, first parent or the empty tree, date, subject, scope).
 
+    Raises:
+        GitError: git could not walk the branch.
+
     """
-    if rev == "HEAD" and not has_commits(repo):
-        return  # a branch with no commits yet has no fixes to count
     args = ["log", "-z", "--format=%H%x1f%P%x1f%cs%x1f%s"]
     if since:
         args.append(f"--since={since}")
     if until:
         args.append(f"--until={until}")
-    records = git(repo, *args, rev, "--").split("\0")
-    for sha, parents, date, subject in (r.split("\x1f", 3) for r in records if r):
+    if rev is not None:
+        args.append(rev)
+    try:
+        log = git(repo, *args, "--")
+    except GitError as refused:
+        if NO_COMMITS not in str(refused):
+            raise
+        return
+    records = (r.split("\x1f", 3) for r in log.split("\0") if r)
+    for sha, parents, date, subject in records:
         match = FIX_SUBJECT.match(subject)
         if match is None:
             continue
@@ -443,7 +432,7 @@ def fix_commits(
 
 def measure(
     repo: pathlib.Path,
-    rev: str = "HEAD",
+    rev: str | None = None,
     since: str | None = None,
     until: str | None = None,
 ) -> list[Commit]:
@@ -530,7 +519,7 @@ class Args(argparse.Namespace):
     """The command line, each option typed as parsed."""
 
     repo: pathlib.Path
-    rev: str
+    rev: str | None
     since: str | None
     until: str | None
     recent: str | None
@@ -545,8 +534,8 @@ def main(argv: list[str]) -> int:
         that is no repository.
 
     Raises:
-        findings.RefusedError: the clone is shallow, or git could not
-            read the repository; status UNREAD.
+        GitError: git could not read the repository; status UNREAD.
+        findings.RefusedError: the clone is shallow; status UNREAD.
 
     """
     parser = argparse.ArgumentParser(
@@ -557,7 +546,9 @@ def main(argv: list[str]) -> int:
         type=pathlib.Path,  # pragma: no mutate -- git is handed str(repo), the same text from a Path as from the string argparse would leave
         default=pathlib.Path(),
     )
-    parser.add_argument("--rev", default="HEAD", help="the branch tip to walk")
+    parser.add_argument(
+        "--rev", help="the branch tip to walk (default: the current branch's)"
+    )
     parser.add_argument("--since", help="window start, any git date")
     parser.add_argument("--until", help="window end, any git date")
     parser.add_argument("--recent", help="the summary lists fixes since this")
@@ -571,15 +562,19 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    if not is_repository(args.repo):
+    try:
+        shallow = git(args.repo, "rev-parse", "--is-shallow-repository").strip()
+    except GitError as refused:
+        if NO_REPOSITORY not in str(refused):
+            raise
         return skipped("not a git repository")
-    window = f"since {args.since}" if args.since else "all history"
-    if git(args.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+    if shallow == "true":
         raise findings.RefusedError(
             "the clone is shallow, so the window is cut"
             " short and the ratio would be a guess; fetch full history",
             status=UNREAD,
         )
+    window = f"since {args.since}" if args.since else "all history"
     commits = measure(args.repo, args.rev, args.since, args.until)
     recent = (
         measure(args.repo, args.rev, args.recent, args.until)
