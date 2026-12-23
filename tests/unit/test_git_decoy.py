@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from belt import git_decoy as gd
+from belt import launcher
 from tests.support import shared as support
 from tests.support.git_decoy import snapshot, throwaway
 
@@ -258,6 +259,30 @@ def test_no_git_passes_the_status_through(
     err = capfd.readouterr().err
     assert status == CHILD_STATUS
     assert gd.MESSAGE not in err
+
+
+def test_a_command_a_signal_ends_is_128_and_its_number(
+    helper: Helper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the shell reads it, and as every tool the belt starts is read."""
+    helper.enter(monkeypatch)
+    killed = ["bash", "-c", "kill -TERM $$"]
+    assert gd.main(["run", str(helper.decoy), "--", *killed]) == 128 + 15
+
+
+def test_a_command_that_cannot_be_started_is_refused(
+    helper: Helper, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One line naming it, and the shell's 127; no traceback."""
+    helper.enter(monkeypatch)
+    absent = str(helper.work / "no-such-command")
+    status = launcher.ended(
+        lambda: gd.main(["run", str(helper.decoy), "--", absent, "x"])
+    )
+    assert (status, capfd.readouterr().err) == (
+        127,
+        f"{TASK}: {absent}: No such file or directory\n",
+    )
 
 
 def test_the_child_sees_the_decoy_and_no_other_git(

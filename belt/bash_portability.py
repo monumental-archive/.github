@@ -31,7 +31,9 @@ files, as `shfmt --find` names them among every tracked file outside
 vendor/ (a list is handed to it, as `xargs` hands one: given none it
 walks the directory). shfmt's own words are not shown, and a status it
 ends with that is not 0 is the command's, as the task's shell ended
-with it. With neither a workflow nor a shell file it says it skipped.
+with it; a shfmt that cannot be started is refused by name
+(belt/tool_run.py). With neither a workflow nor a shell file it says it
+skipped.
 
 Each file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
 a finding, 2 on a usage or read error. Stdlib only.
@@ -234,7 +236,10 @@ def shell_files(files: list[str]) -> tuple[list[str], int]:
     names: list[str] = []
     worst = 0
     for batch in tool_run.batches(FIND, files, tool_run.capacity()):
-        done = subprocess.run([*FIND, *batch], capture_output=True)
+        try:
+            done = subprocess.run([*FIND, *batch], capture_output=True)
+        except OSError as err:
+            tool_run.unstarted(err, FIND[0])
         names += [os.fsdecode(line) for line in done.stdout.split(b"\n") if line]
         worst = max(worst, tool_run.status(done.returncode))
     return names, worst

@@ -19,25 +19,26 @@ lowercase scope fails the task: spliced in, a stray quote or bracket
 would corrupt the TOML, and committed would report a parse error rather
 than the scope the repo meant to enforce.
 
-THE RANGE. With no origin/main there is nothing to diverge from, and
-the lint skips. On a pull_request event CI sits on GitHub's synthetic
-merge commit, so the range ends at its second parent, the pull
-request's own head. In the merge queue (#1117) the range is the
-entry's own, `<base>..HEAD`, where the base is the merge group's
-`base_sha`, read by queue-head's `group()` and held to the checkout
-(#2454): the base is the entry ahead, so the entries queued ahead are
-judged in their own runs, never again in this one. The range holds the
-squash commit GitHub mints, whose subject is the PR title and whose
-body is the PR description verbatim: each SUBJECT is held to the canon
-alone, since that is the commit that lands, and the body was never this
-lint's to judge. A person's title is first judged by ci.yml's
-squash-message step, on the pull request; a bot's is judged nowhere
-(#576, #2235). The squash-message step tells a bot by the event's user
-type; here there is only the commit, so a commit whose author email
-ends in BOT_EMAIL, GitHub's own suffix for an App's commits, is not
-judged, and the closing line counts it. That removes nothing a person's
-pull request is held to: `lint:commits` on the pull request walks every
-branch commit whatever its author.
+THE RANGE. With no origin/main there is nothing to diverge from, and the
+lint skips; a git that cannot answer is no such answer, and ends the
+lint in its own words (`tracked.GitUnanswerableError`). On a
+pull_request event CI sits on GitHub's synthetic merge commit, so the
+range ends at its second parent, the pull request's own head. In the
+merge queue (#1117) the range is the entry's own, `<base>..HEAD`, where
+the base is the merge group's `base_sha`, read by queue-head's `group()`
+and held to the checkout (#2454): the base is the entry ahead, so the
+entries queued ahead are judged in their own runs, never again in this
+one. The range holds the squash commit GitHub mints, whose subject is
+the PR title and whose body is the PR description verbatim: each SUBJECT
+is held to the canon alone, since that is the commit that lands, and the
+body was never this lint's to judge. A person's title is first judged by
+ci.yml's squash-message step, on the pull request; a bot's is judged
+nowhere (#576, #2235). The squash-message step tells a bot by the
+event's user type; here there is only the commit, so a commit whose
+author email ends in BOT_EMAIL, GitHub's own suffix for an App's
+commits, is not judged, and the closing line counts it. That removes
+nothing a person's pull request is held to: `lint:commits` on the pull
+request walks every branch commit whatever its author.
 """
 
 from __future__ import annotations
@@ -49,11 +50,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, queue_head
+from belt import decoded, findings, queue_head, tool_run, tracked
 from belt.skipped import skipped
 from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
+MAIN = "refs/remotes/origin/main"
 SCOPE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # A merge commit's `rev-list --parents` line: itself and two parents.
 MERGE = 3
@@ -105,26 +107,34 @@ def composed(rules: str, scopes: str | None) -> str:
     return rules + "\n".join(lines) + "\n"
 
 
-def git(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run one git command in the working directory and capture it.
+def git(*args: str, answers: tuple[int, ...] = (0,)) -> tuple[int, str]:
+    """Ask git one question in the working directory.
 
     Returns:
-        The completed process.
+        Its status, one of `answers`, and what it printed, a byte that is
+        not UTF-8 kept as `os.fsdecode` keeps it.
+
+    Raises:
+        tracked.GitUnanswerableError: git exited with any other status.
 
     """
-    return subprocess.run(["git", *args], capture_output=True, text=True)
+    done = subprocess.run(["git", *args], capture_output=True)
+    if done.returncode not in answers:
+        raise tracked.GitUnanswerableError(
+            f"git could not read the commits to judge (exit {done.returncode}):"
+            f" {os.fsdecode(done.stderr).strip()}"
+        )
+    return done.returncode, os.fsdecode(done.stdout)
 
 
-def run(config: Path, *args: str, message: str | None = None) -> int:
+def run(config: Path, *args: str, stdin: bytes | None = None) -> int:
     """Run committed on the composed config.
 
     Returns:
-        committed's status.
+        committed's status, as belt/tool_run.py reads it.
 
     """
-    return subprocess.run(
-        ["committed", "--config", str(config), *args], input=message, text=True
-    ).returncode
+    return tool_run.run(["committed", "--config", str(config), *args], stdin=stdin)
 
 
 def queued(config: Path) -> int:
@@ -142,14 +152,14 @@ def queued(config: Path) -> int:
         base = queue_head.commit(queue_head.group().base, "base")
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err)) from err
-    log = git("log", "--format=%ae%x00%s", f"{base}..HEAD").stdout
+    _, log = git("log", "--format=%ae%x00%s", f"{base}..HEAD")
     # One line per commit; a subject holds no newline and no NUL.
     authored = [line.split("\0") for line in log.split("\n") if line]
     subjects = [subject for email, subject in authored if not email.endswith(BOT_EMAIL)]
     refused = [
         subject
         for subject in subjects
-        if run(config, "--commit-file", "-", message=subject) != 0
+        if run(config, "--commit-file", "-", stdin=os.fsencode(subject)) != 0
     ]
     if refused:
         return 1
@@ -168,13 +178,31 @@ def branch(config: Path) -> int:
         committed's own status over a branch range.
 
     """
-    if git("rev-parse", "--verify", "origin/main").returncode != 0:
+    # show-ref's 1 is a ref that is not there; every other red is git's own.
+    absent, _ = git("show-ref", "--verify", "--quiet", MAIN, answers=(0, 1))
+    if absent:
         return skipped("no origin/main")
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         return queued(config)
-    parents = git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()
-    tip = "HEAD^2" if len(parents) >= MERGE else "HEAD"
+    _, parents = git("rev-list", "--parents", "-n", "1", "HEAD")
+    tip = "HEAD^2" if len(parents.split()) >= MERGE else "HEAD"
     return run(config, f"origin/main..{tip}")
+
+
+def message_file() -> str:
+    """Name the message file ORG_COMMIT_MSG_FILE gives commits:check.
+
+    Returns:
+        Its path.
+
+    Raises:
+        findings.RefusedError: the variable is unset, or names no file.
+
+    """
+    named = os.environ.get("ORG_COMMIT_MSG_FILE")
+    if named is None or not Path(named).is_file():
+        raise findings.RefusedError("set ORG_COMMIT_MSG_FILE to a commit-message file")
+    return named
 
 
 def main(argv: list[str]) -> int:
@@ -182,10 +210,6 @@ def main(argv: list[str]) -> int:
 
     Returns:
         The task's exit status.
-
-    Raises:
-        findings.RefusedError: `message` with ORG_COMMIT_MSG_FILE naming
-            no file.
 
     """
     parser = argparse.ArgumentParser(
@@ -198,15 +222,13 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    message = os.environ.get("ORG_COMMIT_MSG_FILE", "")
-    if args.mode == "message" and not Path(message).is_file():
-        raise findings.RefusedError("set ORG_COMMIT_MSG_FILE to a commit-message file")
+    message = message_file() if args.mode == "message" else None
     config = composed(
         decoded.load_text(RULES.read_bytes()), os.environ.get("ORG_COMMIT_SCOPES")
     )
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
         path.write_text(config)
-        if args.mode == "message":
-            return run(path, "--commit-file", message)
-        return branch(path)
+        if message is None:
+            return branch(path)
+        return run(path, "--commit-file", message)

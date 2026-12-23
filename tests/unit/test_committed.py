@@ -17,8 +17,9 @@ branch rows (lint:commits) in
 a scratch repository with an origin/main: no origin/main, a pull
 request's synthetic merge commit, a plain branch, and the merge queue's
 squash subjects, the entry's own from the base its event file names,
-a bot's not judged (#2454). The scope rows compose ORG_COMMIT_SCOPES, and one that
-is not a scope is refused by name.
+a bot's not judged (#2454), a git that cannot answer, and no committed.
+The scope rows compose ORG_COMMIT_SCOPES, and one that is not a scope is
+refused by name.
 """
 
 from __future__ import annotations
@@ -26,18 +27,17 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import commits, launcher
 from belt.release import notes
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
-
-    from tests.support import shared as support
 
 TASK = "lint:commits"
 
@@ -476,6 +476,51 @@ def test_a_path_named_origin_main_is_no_origin_main(
     monkeypatch.chdir(tree)
     assert launcher.ended(lambda: commits.main([])) == 0
     assert capfd.readouterr() == ("lint:commits: no origin/main, skipped\n", "")
+
+
+def test_a_git_that_cannot_answer_is_never_the_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No repository is not `no origin/main`: red, in git's own words."""
+    monkeypatch.chdir(tmp_path)
+    assert launcher.ended(lambda: commits.main([])) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.startswith(
+        f"{TASK}: git could not read the commits to judge (exit 128):"
+        " fatal: not a git repository"
+    ), err
+
+
+def test_a_head_git_cannot_read_is_red_in_its_words(
+    repo: Path, env: support.Env, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An origin/main and a HEAD with no commit: git's finding, one line."""
+    git(repo, "checkout", "-q", "--orphan", "new", env=env)
+    assert launcher.ended(lambda: commits.main([])) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.startswith(
+        f"{TASK}: git could not read the commits to judge (exit 128): fatal: "
+    ), err
+    assert err.count("\n") == 1
+
+
+def test_no_committed_is_refused_by_name(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One line naming the tool, and the shell's 127; no traceback."""
+    assert repo == Path.cwd()
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    assert launcher.ended(lambda: commits.main([])) == 127
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: committed: No such file or directory\n",
+    )
 
 
 def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:

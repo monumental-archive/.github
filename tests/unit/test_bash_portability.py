@@ -9,7 +9,8 @@ one file and across files, a tracked path that is not a regular file,
 the `printf %b` expansion the message went through (escapes, `\c`, a
 NUL, an unknown escape), an unguarded EXIT trap (belt/exit_trap.py's
 finding, red alone or beside the syntax), a file that is not UTF-8,
-shfmt's own status when it cannot name the shell files, and the usage
+shfmt's own status when it cannot name the shell files, no shfmt, the
+shell files of two invocations, a vendored script, and the usage
 error. With nothing to check, or nothing tracked, it skips. The shell
 files are the real shfmt's answer.
 """
@@ -19,13 +20,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import bash_portability, findings, launcher
+from belt import bash_portability, findings, launcher, tool_run
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from tests.support import shared as support
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:bash-portability"
@@ -172,6 +172,44 @@ def test_hits_workflows_first(
     assert err.splitlines() == red(
         "  .github/workflows/ci.yml: 1:run: echo ${x^^}",
         "  b.sh: 2:declare -A m",
+    )
+
+
+def test_a_vendored_script_is_never_read(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """vendor/ is upstream's code: tracked, offending, and still a skip."""
+    planted.plant("vendor/x/a.sh", SCRIPT + "mapfile -t x\n")
+    assert (planted.run(), capfd.readouterr()) == (0, SKIPPED)
+
+
+def test_every_invocation_s_names_are_judged_as_spelled(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One file an invocation: both are read, a name with a space whole."""
+    monkeypatch.setattr(tool_run, "capacity", lambda: 0)
+    planted.plant("a b.sh", SCRIPT + "mapfile x\n")
+    planted.plant("c.sh", SCRIPT + "mapfile y\n")
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red("  a b.sh: 2:mapfile x", "  c.sh: 2:mapfile y")
+
+
+def test_no_shfmt_is_refused_by_name(
+    planted: Planted,
+    tmp_path_factory: pytest.TempPathFactory,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One line naming the tool, and the shell's 127; no traceback."""
+    planted.plant("a.sh", SCRIPT)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path_factory.mktemp("bin")))
+    assert (planted.run(), capfd.readouterr()) == (
+        127,
+        ("", f"{TASK}: shfmt: No such file or directory\n"),
     )
 
 

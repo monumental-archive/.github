@@ -320,6 +320,16 @@ def test_a_plain_line_cannot_open_a_command(
     assert second == "  \\::warning::w"
 
 
+def test_a_carriage_return_is_written_as_its_escape(
+    writer: Writer, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """CR begins a new line for the runner too: a backslash and `r`."""
+    status = writer.report("plain", "", "x\r::error::forged", "a\r\nb")
+    out, err = capfd.readouterr()
+    assert (status, out) == (0, "")
+    assert err == f"{writer.script}: x\\r::error::forged\n  a\\r\\nb\n"
+
+
 def test_the_task_is_mise_s_name_when_set(
     writer: Writer,
     recording: Path,

@@ -18,7 +18,8 @@ So the hazard is planted on every run instead of waited for:
   Afterwards the decoy is compared with its state before: HEAD, the
   refs, the index, the config and the working tree. Any difference is
   red, with what changed, and exits 1; otherwise CMD's own status is
-  the answer.
+  the answer, as belt/tool_run.py's `run` reads it: a signal is 128 and
+  its number, and a CMD that cannot be started is refused by name.
 
 Every git call this helper makes passes its own scrubbed environment:
 it runs under the very hook it protects against.
@@ -30,7 +31,7 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings
+from belt import decoded, findings, tool_run
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -144,10 +145,10 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
         subjects = git(decoy, "log", "--format=%s", f"{before.commit}..{after.commit}")
         yield from (f"new commit: {s}" for s in subjects.splitlines())
     for ref in sorted(after.refs - before.refs):
-        _, name = ref.split(" ")
+        _, name = ref.split()
         yield f"new or moved ref: {name}"
     for ref in sorted(before.refs - after.refs):
-        _, name = ref.split(" ")
+        _, name = ref.split()
         yield f"lost ref: {name}"
     if after.config != before.config:
         yield "config rewritten"
@@ -172,7 +173,7 @@ def run(decoy: pathlib.Path, command: list[str]) -> int:
         "GIT_DIR": str(decoy / ".git"),
         "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
     }
-    status = subprocess.run(command, env=env).returncode
+    status = tool_run.run(command, env)
     found = list(changes(decoy, before, state(decoy)))
     if found:
         findings.finding(
