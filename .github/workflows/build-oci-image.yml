@@ -85,8 +85,10 @@ name: build-oci-image
           booted, extensions loaded, server answering. Receives the image
           reference as $1. Run twice: once on the loaded image before
           anything is published, and again on the bytes pulled back from
-          the registry. Empty means no smoke test, which is permitted and
-          unwise.
+          the registry. Both runs have the caller's pinned Rust where the
+          caller's mise config pins one (the first entry of a list), and
+          are promised no other tool. Empty means no smoke test, which is
+          permitted and unwise.
         required: false
         type: string
         default: ""
@@ -526,18 +528,10 @@ jobs:
             "${UNTRUSTED_CONTEXT}"
       - name: Smoke the loaded image
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
-        env:
-          ARCH: ${{ matrix.arch }}
-          UNTRUSTED_SMOKE: ${{ inputs.smoke-test }}
-        run: |
-          set -euo pipefail
-          # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
-          if [[ ! -x ${UNTRUSTED_SMOKE} ]]; then
-            org_finding_annotated "" "smoke-test ${UNTRUSTED_SMOKE} is not executable"
-            exit 1
-          fi
-          "${UNTRUSTED_SMOKE}" "oci-under-test:${ARCH}"
+        uses: $/.github/actions/image-smoke
+        with:
+          smoke-test: ${{ inputs.smoke-test }}
+          image: oci-under-test:${{ matrix.arch }}
       - name: Push by digest
         id: push
         if: ${{ !inputs.dry-run }}

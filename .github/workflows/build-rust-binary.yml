@@ -65,15 +65,6 @@ name: build-rust-binary
         required: false
         type: string
         default: ""
-      exclude:
-        # forwarding: universal
-        description: >
-          Comma-separated workspace members this class must not touch —
-          the pgrx-extension crate above all, which builds only inside
-          its Postgres container.
-        required: false
-        type: string
-        default: ""
       repro:
         # forwarding: discretionary — the repro leg sets it; omission means a first build
         description: >
@@ -200,10 +191,8 @@ jobs:
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Resolve the exclusion flags for the test invocation
-        # The caller's `exclude` and every cargo-fuzz harness, from one
-        # definition: belt/release/exclude_flags.py (#2960).
-        env:
-          EXCLUDE: ${{ inputs.exclude }}
+        # Every pgrx extension and every cargo-fuzz harness, derived from
+        # the workspace: belt/release/exclude_flags.py (#2966).
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" exclude-flags >> "${GITHUB_ENV}"'
       - name: Refuse a tag whose version disagrees with the manifest
         env:
@@ -228,11 +217,10 @@ jobs:
       # determinism inputs, the target and musl toolchain, the
       # cargo-auditable assertion, the staging rule, and the inventory
       # plan (#537). A caller states only its scope — here, the whole
-      # workspace minus the members a release leaves out (#2960).
+      # workspace minus the members a release leaves out (#2966).
       - name: Build, stage and plan
         env:
           TARGET: ${{ matrix.target }}
-          EXCLUDE: ${{ inputs.exclude }}
           STAGE_DIR: staged
           # No plan on the repro leg: the comparator proves bytes, not
           # inventories. The prefix is the rust-binary class's own

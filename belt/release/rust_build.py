@@ -115,13 +115,8 @@ commands:
 
   TARGET                 rust target triple (required)
   PACKAGE                one cargo package to build; empty builds the
-                         whole workspace
-  EXCLUDE                comma-separated workspace members to leave
-                         alone (workspace scope only: the
-                         pgrx-extension crate above all, which builds
-                         only inside its Postgres container). A
-                         cargo-fuzz harness is left out without being
-                         named (belt/release/exclude_flags.py, #2960)
+                         whole workspace minus what a release leaves
+                         out (belt/release/exclude_flags.py, #2966)
   STAGE_DIR              directory the staged binaries land in
                          (required)
   PLAN_CLASS             evidence class to emit an inventory plan for;
@@ -213,7 +208,7 @@ def packages(document: dict[str, object]) -> list[Package]:
 
 
 def scope(
-    document: dict[str, object], package: str | None, exclude: str
+    document: dict[str, object], package: str | None
 ) -> tuple[list[str], list[Package]]:
     """Name the build's scope as cargo flags and as the packages it covers.
 
@@ -226,7 +221,7 @@ def scope(
     every = packages(document)
     if package:
         return ["--package", package], [p for p in every if p.name == package]
-    left = exclude_flags.left_out(document, exclude)
+    left = exclude_flags.left_out(document)
     flags = ["--workspace", *exclude_flags.flags(left)]
     return flags, [p for p in every if p.name not in left]
 
@@ -312,11 +307,7 @@ def compile_and_stage(environ: dict[str, str]) -> None:
     target = inputs.required("TARGET", env=environ, annotate=True)
     stage_dir = inputs.required("STAGE_DIR", env=environ, annotate=True)
     asked = inventory(environ)
-    flags, covered = scope(
-        cargo_workspace.workspace(),
-        environ.get("PACKAGE"),
-        environ.get("EXCLUDE", ""),
-    )
+    flags, covered = scope(cargo_workspace.workspace(), environ.get("PACKAGE"))
     subprocess.run(["rustup", "target", "add", target], check=True)
     if target.endswith("-linux-musl"):
         subprocess.run(["sudo", "apt-get", "update", "-qq"], check=True)

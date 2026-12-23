@@ -207,18 +207,6 @@ name: publish
         required: false
         type: string
         default: .
-      exclude:
-        description: >
-          Comma-separated workspace members the rust-crate and rust-binary
-          build jobs cannot compile — the pgrx-extension crate above all.
-          rust-binary does not build them; rust-crate neither tests nor
-          verifies them, but still packages them. It does not affect
-          publishing: whether a member reaches crates.io is its own
-          Cargo `publish` key, so a member that must not publish says
-          `publish = false` (#1273).
-        required: false
-        type: string
-        default: ""
       npm-scope:
         description: npm scope (without the @), for the wasm-npm class.
         required: false
@@ -669,7 +657,6 @@ jobs:
       contents: read # checkout of the caller
     with:
       version: ${{ needs.guard.outputs.version }}
-      exclude: ${{ inputs.exclude }}
 
   # The rebuild legs (#118): same workflow, repro: true — no release-*
   # upload, no smoke, repro- prefixed intermediates. They run in
@@ -685,7 +672,6 @@ jobs:
       contents: read # checkout of the caller
     with:
       version: ${{ needs.guard.outputs.version }}
-      exclude: ${{ inputs.exclude }}
       repro: true
 
   # phase: publish
@@ -923,7 +909,6 @@ jobs:
       version: ${{ needs.guard.outputs.version }}
       targets: ${{ inputs.binary-targets }}
       smoke-test: ${{ inputs.binary-smoke-test }}
-      exclude: ${{ inputs.exclude }}
 
   # Binaries have no registry to pull back from: they become release
   # assets, and GitHub's own release attestation binds tag, commit and
@@ -942,7 +927,6 @@ jobs:
       version: ${{ needs.guard.outputs.version }}
       targets: ${{ inputs.binary-targets }}
       smoke-test: ${{ inputs.binary-smoke-test }}
-      exclude: ${{ inputs.exclude }}
       repro: true
 
   # phase: attest

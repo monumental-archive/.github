@@ -2,7 +2,7 @@
 
 `belt typescript-properties gate|audit|lint` is the body of
 `test:typescript-properties` (the gate), `audit:typescript-properties`
-(the Monday audit) and `lint:typescript-properties`: one command, so
+(the deep tests) and `lint:typescript-properties`: one command, so
 the three tasks find the same files the same way (the TypeScript half
 of #1332's shape). The runner (vitest) and fast-check are the
 repository's own, read from its lockfile, and the belt pins neither;
@@ -13,7 +13,7 @@ THE SUBJECT is every tracked `*.prop.test.{ts,tsx,mts,cts}` outside
 `vendor/`, run by the repository's own `node_modules/.bin/vitest` with
 fast-check's seed and run count set by the belt: a fixed seed in the
 gate (1336, the testing standard's issue, and 200 runs), so two runs
-execute the same examples; on the cron a fresh one (or
+execute the same examples; in the audit a fresh one (or
 ORG_PROPERTY_SEED, to replay) and 10,000 runs, the seed printed first
 so a failure replays. No fast-check in a tracked lockfile skips clean,
 by name (the lockfile decides, as for the coverage leg, #1357); so does

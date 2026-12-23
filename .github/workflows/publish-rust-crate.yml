@@ -14,9 +14,9 @@ name: publish-rust-crate
 
 "on":
   # No inputs (#1273). The set to publish is Cargo's own: every
-  # workspace member whose `publish` key names crates.io. publish.yml's
-  # `exclude` says only what the build job cannot compile, and a member
-  # that must not publish says `publish = false` in its own manifest.
+  # workspace member whose `publish` key names crates.io, a pgrx
+  # extension the build job cannot compile included. A member that must
+  # not publish says `publish = false` in its own manifest.
   workflow_call: {}
 
 permissions: {}

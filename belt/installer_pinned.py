@@ -12,10 +12,12 @@ red, named with both counts; a file with no step is not judged.
 Usage:
   belt installer-pinned
 
-The workflows are the tracked ones (belt/selections.py's `workflows`);
-with none, the command says it skipped. Each is read as UTF-8,
-strictly. Exit 0 with one line, 1 with every short file named, 2 on a
-usage or read error, the refusal naming the file. Stdlib only.
+The files are the tracked workflows and action definitions
+(belt/selections.py's `actions`): a composite action's install runs in
+the calling job, so its mise is the job's (#2970). With none, the
+command says it skipped. Each is read as UTF-8, strictly. Exit 0 with
+one line, 1 with every short file named, 2 on a usage or read error,
+the refusal naming the file. Stdlib only.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ PIN = re.compile(rf"^[^#]*version:{SPACE}*[0-9]{{4}}\.[0-9]+\.[0-9]+")
 
 
 def shortfall(text: str) -> tuple[int, int] | None:
-    """Count one workflow's mise-action steps and its version pins.
+    """Count one file's mise-action steps and its version pins.
 
     Returns:
         (steps, pins) when it has a step and fewer pins than steps;
@@ -52,27 +54,28 @@ def shortfall(text: str) -> tuple[int, int] | None:
 
 
 def main(argv: list[str]) -> int:
-    """Judge every tracked workflow.
+    """Judge every tracked workflow and action.
 
     Returns:
-        0 when every step is pinned, or there is no workflow to judge;
+        0 when every step is pinned, or there is no file to judge;
         argparse's 2 on a usage error.
 
     Raises:
-        findings.RefusedError: a workflow that cannot be read (status
-            EXIT_ERROR, naming it), or workflows short of pins, each
-            named with its counts.
+        findings.RefusedError: a file that cannot be read (status
+            EXIT_ERROR, naming it), or files short of pins, each named
+            with its counts.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt installer-pinned", description="Judge every tracked workflow"
+        prog="belt installer-pinned",
+        description="Judge every tracked workflow and action",
     )
     parser.parse_args(argv)
-    workflows = selections.selected("workflows")
-    if not workflows:
-        return skipped("no workflows")
+    files = selections.selected("actions")
+    if not files:
+        return skipped("no workflows or actions")
     bad = ""
-    for name in workflows:
+    for name in files:
         try:
             text = decoded.load_text(Path(name).read_bytes())
         except (OSError, decoded.UndecodableError) as err:

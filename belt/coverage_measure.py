@@ -66,7 +66,7 @@ nightly the repository declares as FUZZ_TOOLCHAIN, with a build and a
 command of its own: an instrumented nightly build cannot share the
 gate's stable run (#1653). It reads the same surface as the `rust` leg,
 the llvm-tools assertion and the pgrx extensions held out, and prints
-`rust-branches <percent>` for the Monday audit and `coverage:adopt`.
+`rust-branches <percent>` for the deep tests and `coverage:adopt`.
 
 `pgrx` (#1656) is not part of `all` either. A pgrx extension's code
 runs inside the Postgres backend, so only its own suite can cover it,

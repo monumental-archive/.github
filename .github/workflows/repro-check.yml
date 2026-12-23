@@ -61,15 +61,6 @@ name: reproducible-builds
         required: false
         type: string
         default: "18"
-      exclude:
-        description: >-
-          Workspace members to exclude from the runner-side cargo build
-          (rust-binary class) — same value the caller's publish passes.
-          Without it a workspace with a pgrx crate rebuilds that crate on
-          the bare runner and dies on the missing PGRX_HOME.
-        required: false
-        type: string
-        default: ""
 
 permissions: {}
 
@@ -114,7 +105,6 @@ jobs:
       version: ${{ needs.resolve.outputs.version }}
       targets: ${{ inputs.target }}
       ref: ${{ needs.resolve.outputs.tag }}
-      exclude: ${{ inputs.exclude }}
       # Stated, not omitted: this is a comparator rebuild — the subjects
       # are compared, never shipped, so there is nothing to smoke.
       smoke-test: ""

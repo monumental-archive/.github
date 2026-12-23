@@ -165,7 +165,7 @@ a fresh session **started in the target repo's checkout**.
       flag and no extra pin: `go.mod` is the whole setup. Any
       `func FuzzXxx(*testing.F)` is found by the belt on its own —
       `lint:go-fuzz-seeds` replays its seed corpus in the gate under the
-      race detector, and `audit:go-fuzz` fuzzes it on the Monday cron,
+      race detector, and `audit:go-fuzz` fuzzes it in the deep tests,
       twice per target (plain, then race). `lint:go-tidy` needs nothing
       declared either. Same division as above: the belt enforces how
       fuzzing runs, the repo decides what deserves a target.

@@ -27,7 +27,7 @@ read as "every leg at that floor".
 
 Two directions, one definition, each called in its caller's process:
 
-  load   `coverage:check` (`load`, `hold`), the Monday audits (`enforced`)
+  load   `coverage:check` (`load`, `hold`), the deep tests (`enforced`)
          and `test:pgrx` read the floors to enforce. The file's own record
          is checked first: a floor that disagrees with the derivation it
          claims is refused as DRIFT, never repaired, on the reasoning
@@ -49,14 +49,14 @@ Rust branch coverage, measured on a nightly, and `go-branches` (#1546),
 gobco's Go condition coverage. Their lines are the same shape as every
 other leg's, under the same band and the same law. They are not in the
 `legs:` record the gate demands, because `coverage:check` never
-measures them: the Monday audit holds them (`audited`);
+measures them: the deep tests hold them (`audited`);
 `coverage:adopt` writes them; the release path, which measures neither,
 carries them through unchanged.
 
 No fuzz target is a leg (#2090, reversing #1896). A target's figure
 divides by every line it links, most of which it can never call, so it
 fell whenever the crate grew and blocked merges with nothing wrong. The
-nightly search (#1897) compares two measurements of one commit and
+fuzz search (#1897) compares two measurements of one commit and
 proposes what a corpus lacks; the floor holds no fuzz figure. A
 `fuzz-*` line, record or `dropped:`/`legs:` entry still in a file is
 refused by name, with the lines to delete.
@@ -122,9 +122,21 @@ MEASURED_KEY = "measured"
 RESET_KEY = "reset"
 LEG_KEYS = frozenset({MEASURED_KEY, RESET_KEY})
 LEG_NAME = re.compile(r"[a-z][a-z0-9-]*")
-# The legs read off the gate, by the Monday audit, and so not in the
+
+
+class Audit(NamedTuple):
+    """What holds a leg read off the gate: its task, and the leg's issue."""
+
+    task: str
+    issue: str
+
+
+# The legs read off the gate, each by its own audit, and so not in the
 # `legs:` record the gate demands.
-SEPARATE = ("rust-branches", "go-branches")
+SEPARATE = {
+    "rust-branches": Audit("audit:coverage-branches", "#1359"),
+    "go-branches": Audit("audit:coverage-go-branches", "#1546"),
+}
 # A name the fuzz legs used before they left the floor (#2090): any
 # word opening `fuzz-`, the bare `fuzz-` among them (#1899).
 LEFT_FUZZ = re.compile(r"fuzz-\S*")
@@ -144,7 +156,7 @@ LEG_FIELDS = 2
 
 
 def apart(leg: str) -> bool:
-    """Say whether a leg is read off the gate, by the Monday audit.
+    """Say whether a leg is read off the gate, by an audit of its own.
 
     Returns:
         True for a SEPARATE leg.
@@ -193,8 +205,8 @@ LEG_TEMPLATE = """\
 
 # What a leg read off the gate says of itself, above its record.
 APART_NOTE = (
-    "# {leg}: measured off the gate and held by the Monday audit\n"
-    "# (#1359), under the same band and the same law.\n"
+    "# {leg}: measured off the gate and held by\n"
+    "# {audit.task} ({audit.issue}), under the same band and the same law.\n"
 )
 
 # A leg the record names is demanded at every `coverage:check` (#1666):
@@ -665,7 +677,7 @@ def render(floors: dict[str, Held], provenance: str | None) -> str:
             else (RESET_KEY, held.reset)
         )
         text += LEG_TEMPLATE.format(
-            note=APART_NOTE.format(leg=leg) if apart(leg) else "",
+            note=APART_NOTE.format(leg=leg, audit=SEPARATE[leg]) if apart(leg) else "",
             leg=leg,
             key=key,
             value=value,
@@ -712,7 +724,7 @@ def floor_of(path: Path, leg: str) -> Decimal | None:
 
 
 def enforced(leg: str) -> Decimal | Skip:
-    """Take the floor a Monday audit holds its leg to, or its skip.
+    """Take the floor a coverage audit holds its leg to, or its skip.
 
     The end of each coverage audit's first step, after the command's own
     question of its language's manifest. A floor that does not hold to
@@ -727,7 +739,7 @@ def enforced(leg: str) -> Decimal | Skip:
 
 
 def audited(leg: str, floor: Decimal, measure: Callable[[], list[str]]) -> int:
-    """Hold a leg read off the gate to its floor: the Monday audit's one form.
+    """Hold a leg read off the gate to its floor: the coverage audits' one form.
 
     `audit:coverage-branches` (#1359) and `audit:coverage-go-branches`
     (#1546) are this, each with its leg, the floor its first step found
@@ -1127,7 +1139,7 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Run the subcommand over the repository's floor file.
 
-    The floor's other readers (`coverage:check`, the Monday audits,
+    The floor's other readers (`coverage:check`, the coverage audits,
     `test:pgrx`, the release) call this module in their own process;
     only the gate's `plan` step starts it (#2706).
 

@@ -205,8 +205,8 @@ same defect as #1659. What merges green now releases green.
 **The cap is 90** (#1786, ruled 2026-11-20), for every leg, the
 PL/pgSQL legs included (#2143): no floor is derived above it, so a leg
 measured at 100 is held at 90. Above 90 coverage moves freely, and the
-floor stops chasing the ceiling towards 100. The two legs the Monday
-audit reads rather than the gate (`rust-branches`, `go-branches`) live
+floor stops chasing the ceiling towards 100. The two legs the deep
+tests read rather than the gate (`rust-branches`, `go-branches`) live
 under the same cap and the same law; the release path, which measures
 neither, carries their lines through unchanged.
 
@@ -894,6 +894,15 @@ stranger will pull, never of a local twin.
 Both rules were arrived at independently in three repositories before
 being promoted here.
 
+**The smoke test runs with the caller's pinned Rust, where one is
+pinned** (#2970). One `smoke-test` executable runs in both jobs, on the
+loaded image and on the published bytes, and both run it through one
+composite action, `.github/actions/image-smoke`. The action reads the
+`rust` pin from the caller's mise config (the first entry of a list),
+installs it, refuses a file that is not executable, and runs it with the
+image reference as `$1`. No other tool is promised, and a repository
+that pins no Rust gets none installed.
+
 **The compile lives outside the Dockerfile** (#295). The repro gate
 measured the containerised cargo build nondeterministic — while the
 rust-binary class built the identical crates bit-for-bit under the
@@ -998,28 +1007,30 @@ inconsistency before edtf v1.3.1 met it.
 
 `build-rust-crate.yml` now emits the plan, over the very tarballs
 `cargo package` wrote and `cargo publish` will upload: the set is
-exactly the members crates.io will receive, the caller's excludes
+exactly the members crates.io will receive, a pgrx extension
 included (below), and the subject manifest is hashed from the same
 listing, so the planned set and the signed set cannot differ.
 
-**`exclude` means only "this job cannot compile it"; publishing is
-Cargo's `publish` key** (#1273). The input used to mean both, and a
-caller could not say one without the other: edtf excludes
-`edtf-postgres` because the crate job has no pgrx environment, and the
-class read that as "never publish" — so the crate's page stayed at
-1.2.3, pointing at the repository it had left. Now an excluded member
-is left out of `cargo test` and of the verified `cargo package`, and a
-second `cargo package --workspace --no-verify`, run only when the
-caller excluded a member, writes its `.crate`
-without compiling it; that run rewrites every verified crate too, and
-the step fails unless each comes out byte-identical. Its compile check
-is the class that owns it. `publish-rust-crate.yml` takes no input: it
-publishes every workspace member whose `publish` key names crates.io,
-which is what `cargo publish --workspace` does by itself. A member that
-must not publish says `publish = false` in its own manifest, as any
-Rust project would; the class never guesses which members are
-extensions, and there is no second input for a question Cargo already
-answers.
+**What a Rust release leaves out is derived, and publishing is Cargo's
+`publish` key** (#1273, #2966). A pgrx extension builds only inside its
+Postgres container, so no runner-side job can compile it. Which member
+that is, cargo's own account of the workspace says: one that depends on
+`pgrx` and declares `pgNN` features, by the definition the gate uses
+(`belt/gate_surface.py`). No caller names it, so a renamed crate leaves
+no stale name behind. In the `rust-crate` class it is left out of
+`cargo test` and of the verified `cargo package`, and a second `cargo
+package --workspace --no-verify`, run only when the workspace has such a
+member, writes its `.crate` without compiling it; that run rewrites
+every verified crate too, and the step fails unless each comes out
+byte-identical. Its compile check is the class that owns it.
+`publish-rust-crate.yml` takes no input: it publishes every workspace
+member whose `publish` key names crates.io, which is what `cargo publish
+--workspace` does by itself. A member that must not publish says
+`publish = false` in its own manifest, as any Rust project would: that
+a job cannot compile a member says nothing about whether it ships. A
+publish stub that still states the removed `exclude` input is red in
+`lint:gate-surface`, because GitHub would refuse it only at the next
+release tag.
 
 **The subjects are what crates.io receives, from one definition**
 (#1310). `cargo package` does not read the `publish` key: it writes a
@@ -1044,18 +1055,18 @@ Rust classes build the whole workspace, so a release would have built,
 tested and shipped it: release-lab's fuzz target as a signed binary
 with an SBOM of its own, while edtf's release would have failed, its
 harness compiling only under the `fuzzing` cfg cargo-fuzz sets. It is
-test tooling for whoever clones the repository, so no class ships it and
-no caller names it in `exclude`. `belt/release/exclude_flags.py` is the
-one answer to "which members does a release leave out": each one
-`exclude` names, and each one carrying cargo-fuzz's own marker. `belt
-rust-build` takes its scope from it, so a harness is not built, staged
-or planned, and `belt exclude-flags` prints the same members as the
-`EXCLUDE_FLAGS` that `cargo test` and the verified `cargo package` read.
-The second, unverified `cargo package` run, which packages what the
-caller excluded, leaves each harness out by the same function, and a
-harness alone does not start it: a harness may depend on its crate by a
-bare path (`docs/dependency-track.md`), which `cargo package` refuses. A
-`publish = false` member that is no harness stays in scope: a binary
+test tooling for whoever clones the repository, so no class ships it.
+`belt/release/exclude_flags.py` is the one answer to "which members does
+a release leave out": each pgrx extension, and each member carrying
+cargo-fuzz's own marker. `belt rust-build` takes its scope from it, so a
+harness is not built, staged or planned; `belt package-crates` takes the
+verified `cargo package`'s from it; and `belt exclude-flags` prints the
+same members as the `EXCLUDE_FLAGS` that `cargo test` reads.
+The second, unverified `cargo package` run, which packages the pgrx
+extensions, leaves each harness out too, and a harness alone does not
+start it: a harness may depend on its crate by a bare path
+(`docs/dependency-track.md`), which `cargo package` refuses. A
+`publish = false` member that is neither stays in scope: a binary
 that ships as a release asset need not publish to a registry.
 
 The document is `sbom-cargo-<package>-crate` and the artifact

@@ -47,7 +47,7 @@ go = 4
 python = 1
 typescript = 8
 
-# The Monday properties at a random seed: Python dealt over eight legs
+# The deep tests' properties at a random seed: Python dealt over eight legs
 # (#1631), by count, since a random seed's times are not stored;
 # TypeScript and Rust one job each.
 [shards.deep-tests]

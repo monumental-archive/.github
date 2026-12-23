@@ -52,7 +52,7 @@ LEGS = st.dictionaries(
     min_size=1,
     max_size=3,
 )
-APART = st.dictionaries(st.sampled_from(cf.SEPARATE), PERCENT, max_size=1)
+APART = st.dictionaries(st.sampled_from(tuple(cf.SEPARATE)), PERCENT, max_size=1)
 NO_LEG: dict[str, Decimal] = {}
 SMALL_LEG: dict[str, Decimal] = {"rust-branches": Decimal("0.05")}
 FLOAT_LEG: dict[str, Decimal] = {"python": Decimal("61.53846153846154")}

@@ -1,7 +1,7 @@
 """Run a repository's Hypothesis properties under the belt's profile.
 
 The runner of `test:python-properties` (the gate) and
-`audit:python-properties` (the Monday audit), started by
+`audit:python-properties` (the deep tests), started by
 `belt python-properties` on the pytest environment's interpreter (#1332,
 #2177, #2191). The two profiles live here and nowhere else, so no repository
 sets its own bounds:
@@ -54,7 +54,7 @@ gate holds the union of every shard's to the whole list. Where the row
 records (ORG_SHARD_REPORTS), the run also writes pytest's xunit1 JUnit
 report beside it (`shard.recording`), each file's time for the next
 deal (belt/shard_times.py). The audit runs n legs with one seed and no
-stored times: its seed is random, so last week's time says nothing.
+stored times: its seed is random, so an earlier time says nothing.
 
 Unsharded, the files are spread over pytest-xdist's workers (#1741):
 ORG_TEST_WORKERS sets their count, at most eight by default, and 1 runs

@@ -119,7 +119,7 @@ shared lives here and nowhere else. Five layers:
    SHA, and `$/.github/actions/canon` delivers the toolbelt at that same
    resolution, #165),
    `gate.yml`
-   (this repo self-applies it), the Monday crons, one workflow per
+   (this repo self-applies it), the crons, one workflow per
    subject (`slsa.yml`, `org-settings.yml`, `pins-and-belt.yml`,
    `badges.yml`, and the `repo-*.yml` subjects the canon calls on
    itself through `self-*.yml`; #1858, #1884), `self-release.yml`
