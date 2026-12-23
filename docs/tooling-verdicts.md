@@ -2667,22 +2667,24 @@ local run stays green over a red CI. It is a test instrument; repos that
 ship `CGO_ENABLED=0` binaries keep doing so.
 
 The gate half, `lint:go-fuzz-seeds`, is the part worth explaining. A seed
-corpus IS the regression suite: when the cron finds a crasher the engine
-writes it into `testdata/fuzz/<Target>/`, and from that moment plain `go
-test` fails on it. Proven on a probe — a 15-second run found an
-invalid-UTF-8 reverse, wrote the input, and the next ordinary run went
-red on it. That is why the seeds run under the belt rather than under
-whatever a repo happens to define as `test`, which `ci` runs only if it
-exists. Without `-fuzz` the engine never generates and never writes, so
-the gate half is deterministic by construction.
+corpus IS the regression suite: a crasher the deep tests find is proposed
+into `testdata/fuzz/<Target>/` by pull request (#1897), and wherever that
+file is, plain `go test` fails on it. Proven on a probe — a 15-second
+run found an invalid-UTF-8 reverse, wrote the input, and the next
+ordinary run went red on it. That is why the seeds run under the belt
+rather than under whatever a repo happens to define as `test`, which
+`ci` runs only if it exists. Without `-fuzz` the engine never generates
+and never writes, so the gate half is deterministic by construction.
 
-Neither could be measured against a corpus that exercises them: stele is
-the org's only Go repo and has no fuzz targets, so `lint:go-tidy` was
-proven there (clean, and both failure directions on a probe) while the
-fuzzing pair was proven end to end on a throwaway module — clean seeds,
-a crash found and written, the gate then red on the committed input.
-*Reopen:* the first Go repo with fuzz targets, to measure `FUZZ_SECONDS`
-against something real rather than the 60s default.
+At the standup neither could be measured against a corpus that exercises
+them: stele, the org's only Go repo, had no fuzz targets, so
+`lint:go-tidy` was proven there (clean, and both failure directions on a
+probe) while the fuzzing pair was proven end to end on a throwaway
+module — clean seeds, a crash found and written, the gate then red on
+the committed input. stele has had fuzz targets since 2026-08-18, and
+both halves run on them. Each target's budget is the belt's and no
+repository's: 1800 s, half to the plain pass and half to the race pass
+(#1899).
 
 **mypy at its strictest, chosen against ty and pyright** (#1604,
 2026-11-19). Nothing type-checked the belt's Python, and the property
