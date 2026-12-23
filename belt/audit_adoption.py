@@ -217,7 +217,7 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
         0 when nothing is red, else 1.
 
     """
-    red = 0
+    before = findings.written()
     if walk.blind:
         findings.finding(
             "",
@@ -230,7 +230,6 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
                 "Contents: read on every member of the population (#692).",
             ],
         )
-        red = 1
     if pop.undeclared:
         findings.finding(
             "",
@@ -247,7 +246,6 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
                 "transfer it out (#266, #693).",
             ],
         )
-        red = 1
     if pop.unlisted:
         findings.finding(
             "",
@@ -258,7 +256,6 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
                 "token cannot see it — both are red, and neither is clean.",
             ],
         )
-        red = 1
     if walk.gaps:
         findings.finding(
             "",
@@ -271,13 +268,13 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
                 "applicable never reaches this list and needs no row (#693).",
             ],
         )
-        red = 1
-    if not red:
-        print(
-            f"{TASK}: {len(pop.members)} roster repo(s), {walk.checked} derived"
-            " obligations, no silent gaps"
-        )
-    return red
+    if findings.written() > before:
+        return 1
+    print(
+        f"{TASK}: {len(pop.members)} roster repo(s), {walk.checked} derived"
+        " obligations, no silent gaps"
+    )
+    return 0
 
 
 def main(argv: list[str]) -> int:

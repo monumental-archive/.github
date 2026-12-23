@@ -396,6 +396,7 @@ def test_a_refused_document_is_two_refusals_in_order(org: Planted) -> None:
     org.enter()
     with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as refused:
         audit_adoption.derive(OWNER)
+    assert refused.value.message == "the population document was refused"
     said = [
         (str(each), each.subject, each.detail, each.status)
         for each in refused.value.exceptions
