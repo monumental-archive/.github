@@ -2517,11 +2517,12 @@ Two mechanics worth recording, both measured rather than assumed:
   selected nothing). And `lint:types` found `references` by a grep of
   each config's text, which refused a project whose config says the
   word in a comment; it read the resolved document after that, and
-  #2191 deleted the refusal, which guarded nothing: under the org's
-  `--noEmit` tsc refuses a project that declares `references` beside a
-  program of its own (TS6306, TS6310), and a solution config checks
-  nothing while each project it names is checked on its own. No belt
-  task reads a tsconfig's text.
+  #2191 deleted the refusal, which guarded nothing: tsc refuses a
+  project that declares `references` beside a program of its own,
+  because the config it names must be composite (TS6306) and may not
+  state `noEmit` (TS6310), a dial every config states; and a solution
+  config checks nothing while each project it names is checked on its
+  own. No belt task reads a tsconfig's text.
 - `declaration` is a required key, not an emit-only one. Setting
   `isolatedDeclarations` without it is `TS5069`, a hard config error, so
   a config carrying one and not the other does not load for any reader.
