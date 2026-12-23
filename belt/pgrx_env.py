@@ -322,32 +322,29 @@ def icu_pin(majors: Iterable[str], env: Mapping[str, str]) -> list[str]:
 
 
 def unpinned(
-    icus: list[str],
-    found: list[Missing | findings.RefusedError],
-    env: Mapping[str, str],
+    lacking: Mapping[str, Missing | findings.RefusedError], env: Mapping[str, str]
 ) -> tuple[str, list[str]]:
     """Word the one refusal for the ICU majors with no headers (#1934, #2675).
 
-    Its detail is each major's own words, in the order found: a missing
-    pin's message and remedy, or an unusable pin's refusal. The pin to
-    add comes last, for the majors that have none.
+    `lacking` is what each such major lacks, by its number. The detail
+    is each major's own words, in the order found: a missing pin's
+    message and remedy, or an unusable pin's refusal. The pin to add
+    comes last, for the majors that have none.
 
     Returns:
         The refusal's message and detail.
 
     """
     detail: list[str] = []
-    for one in found:
+    for one in lacking.values():
         if isinstance(one, Missing):
             detail += [one.message, one.detail]
         else:
             detail += [str(one), *one.detail]
-    absent = [
-        icu for icu, one in zip(icus, found, strict=True) if isinstance(one, Missing)
-    ]
+    absent = [icu for icu, one in lacking.items() if isinstance(one, Missing)]
     if absent:
         detail += icu_pin(absent, env)
-    return f"no ICU headers for ICU {', '.join(icus)}", detail
+    return f"no ICU headers for ICU {', '.join(lacking)}", detail
 
 
 def icu_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
@@ -395,7 +392,7 @@ def icu_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
         return {}
     where = icu_headers(icu, major, env)
     if isinstance(where, Missing):
-        raise findings.RefusedError(*unpinned([icu], [where], env))
+        raise findings.RefusedError(*unpinned({icu: where}, env))
     include = f"-I{where}/source/common -I{where}/source/i18n"
     return {name: f"{include} {env.get(name, '')}" for name in (BINDGEN, CFLAGS)}
 
@@ -415,25 +412,22 @@ def icu_check(majors: str, env: Mapping[str, str]) -> None:
     """
     if kernel() != "Darwin":
         return
-    seen: list[str] = []
-    icus: list[str] = []
-    found: list[Missing | findings.RefusedError] = []
+    seen: set[str] = set()
+    lacking: dict[str, Missing | findings.RefusedError] = {}
     for major in majors.replace(",", " ").split():
         icu = icu_of(major, env)
         if not icu or icu in seen:
             continue
-        seen.append(icu)
+        seen.add(icu)
         try:
             where = icu_headers(icu, major, env)
         except findings.RefusedError as refused:
-            icus.append(icu)
-            found.append(refused)
+            lacking[icu] = refused
             continue
         if isinstance(where, Missing):
-            icus.append(icu)
-            found.append(where)
-    if found:
-        raise findings.RefusedError(*unpinned(icus, found, env))
+            lacking[icu] = where
+    if lacking:
+        raise findings.RefusedError(*unpinned(lacking, env))
 
 
 def check(majors: str, env: Mapping[str, str]) -> dict[str, str]:
@@ -722,9 +716,6 @@ def major_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
 def compile_env(major: str | None, env: Mapping[str, str]) -> dict[str, str]:
     """Take what one compile at `major` runs with, the SDK correction first.
 
-    What `env <major>` exports, for a caller that runs the compile
-    itself.
-
     Returns:
         Each variable that differs from `env`; nothing for no major.
 
@@ -812,7 +803,7 @@ def provision(env: Mapping[str, str]) -> str | None:
     Such a run builds each extension at its DEFAULT major, the one `pgNN`
     its `default` feature names, derived as `default_major` does. So this
     checks the SDK and every declared major's pin, and names that major for
-    the caller to run its workspace command at (`env`). Two extensions
+    the caller to run its workspace command at (`compile_env`). Two extensions
     defaulting to different majors are red: cargo unifies their features in
     one build, and pgrx compiles one major. The extension is DERIVED here as
     everywhere else, so a repository declares nothing.
