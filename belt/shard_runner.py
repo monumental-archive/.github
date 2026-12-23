@@ -141,6 +141,9 @@ GO_VALUED = frozenset({
     "-installsuffix",
 })
 
+# What ends go test's own flags, in go's two spellings: every word after
+# it is the test binary's (cmd/go's testFlags).
+GO_ARGS = frozenset({"-args", "--args"})
 
 # pytest's options that take a value as the next argument (`pytest
 # --help`, 9.2.0, with the belt's pytest-xdist and Hypothesis): the word
@@ -448,7 +451,7 @@ def go_test(command: Sequence[str], k: int, n: int) -> Handed | None:
     if at is None:
         return None
     rest = words[at + 2 :]
-    end = next((i for i, w in enumerate(rest) if w in {"-args", "--args"}), len(rest))
+    end = next((i for i, w in enumerate(rest) if w in GO_ARGS), len(rest))
     flags, patterns = parted(rest[:end], go_valued)
     tags = [
         w for flag in flags if flag[0].startswith(("-tags", "--tags")) for w in flag

@@ -170,7 +170,7 @@ GO_MEASURING = frozenset({
 GO_COVER = "-cover -coverpkg=./... -covermode=atomic"
 # What separates one command from the next in a shell line, and what
 # ends `go test`'s own flags.
-GO_SPAN_ENDS = frozenset({";", "&&", "||", "|", "-args"})
+GO_SPAN_ENDS = frozenset({";", "&&", "||", "|"}) | shard_runner.GO_ARGS
 # What the Rust measurement rests on, in the environment.
 RUST_OWN = ("CARGO_TARGET_DIR", "RUSTC_WRAPPER", "LLVM_PROFILE_FILE")
 # The tree's JavaScript files, the manifest first, then the lockfiles.
