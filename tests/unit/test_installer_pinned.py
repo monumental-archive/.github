@@ -6,9 +6,10 @@ status and every line: each way a workflow holds (no mise-action step,
 as many pins as steps, more pins than steps, a step only in a comment),
 each way it falls short (no pin, fewer pins than steps, a pin only in
 a comment), a file that is not UTF-8 and one tracked but gone, each a
-refusal naming it. The command reads the tracked workflows itself
-(#2706): a tree with none says it skipped, and a workflow git does
-not track is not judged. And the usage error and the help.
+refusal naming it. The command reads the tracked workflows and action
+definitions itself (#2706, #2970): a tree with none says it skipped,
+and a file git does not track is not judged. And the usage error and
+the help.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -141,6 +142,20 @@ def test_shortfalls_are_red_with_counts(
     assert (status, out, err.splitlines()) == (1, "", want)
 
 
+def test_a_composite_actions_step_is_judged(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An action definition is held as a workflow is (#2970)."""
+    pinned.plant("clean.yml", STEP + PIN)
+    rel = ".github/actions/x/action.yml"
+    action = pinned.tree / rel
+    action.parent.mkdir(parents=True)
+    action.write_text(STEP)
+    status, out, err = pinned.run(capfd)
+    want = red(f"{rel}(1 steps, 0 version pins)")
+    assert (status, out, err.splitlines()) == (1, "", want)
+
+
 def test_no_tracked_workflow_is_skipped_by_name(
     pinned: Pinned, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -148,7 +163,10 @@ def test_no_tracked_workflow_is_skipped_by_name(
     pinned.track(pinned.tree)
     pinned.plant("loose.yml", STEP)
     assert installer_pinned.main([]) == 0
-    assert capfd.readouterr() == ("lint:installer-pinned: no workflows, skipped\n", "")
+    assert capfd.readouterr() == (
+        "lint:installer-pinned: no workflows or actions, skipped\n",
+        "",
+    )
 
 
 def test_only_the_tracked_workflows_are_judged(
@@ -221,7 +239,7 @@ def test_the_help_is_argparses(
     assert capfd.readouterr() == (
         (
             "usage: belt installer-pinned [-h]\n\n"
-            "Judge every tracked workflow\n\n"
+            "Judge every tracked workflow and action\n\n"
             "options:\n"
             "  -h, --help  show this help message and exit\n"
         ),

@@ -29,6 +29,11 @@ above never reached them; GATE_LISTS names them, and GATE_WHOLE the job
 that keeps everything. The coverage upload installs nothing at all
 (#1528): it uploads the reports the gate's coverage:check wrote, and
 GATE_NONE holds it to measuring nothing.
+
+The image smoke hook is the caller's code, so no list can be held to its
+calls. Its one promise, the caller's pinned Rust, is the install step of
+`.github/actions/image-smoke` (#2970): both jobs that run the hook run it
+through that action, and the action's step is held as a job's is.
 """
 
 import copy
@@ -1867,6 +1872,203 @@ def test_a_tool_headed_list_is_a_call_wherever_it_stands(
     assert (
         planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
+    )
+
+
+# The image smoke hook runs one way, with one promise (#2970): the
+# caller's pinned Rust where the caller pins one. The class gives one
+# hook to two jobs, and each job's own list left the hook a different
+# toolchain, so both jobs hand it to one action, which installs the pin.
+SMOKE_ACTION = "$/.github/actions/image-smoke"
+SMOKE_JOBS = [
+    ("build-oci-image.yml", "build"),
+    ("assemble-oci-index.yml", "manifest"),
+]
+# The hook by its input, or by the variable a step's shell reads it from.
+SMOKE_HOOK = re.compile(r"inputs\.smoke-test\b|\bUNTRUSTED_SMOKE\b")
+# A list that is one step's `install` output and nothing else.
+READ_LIST = re.compile(r"\$\{\{ (steps\.[\w-]+\.outputs\.install) \}\}")
+
+
+def smoke_action() -> Job:
+    """Read the image-smoke action's `runs`, whose steps read as a job's.
+
+    Returns:
+        The mapping `workflow_yaml.steps` takes.
+
+    """
+    path = CANON / ".github" / "actions" / "image-smoke" / "action.yml"
+    return decoded.as_object(whole(path)["runs"], "runs")
+
+
+def own_smokes(workflow: str, job_id: str, job: Job) -> list[str]:
+    """Name each way a job runs the image smoke hook outside the action.
+
+    A step's `if:` may ask whether there is a hook; any other field that
+    names it hands it to that step.
+
+    Returns:
+        One line per step given the hook that is not the action's call,
+        and one when no step calls the action.
+
+    """
+    steps = workflow_yaml.steps(job)
+    found = [
+        (
+            f"{workflow} {job_id}: step '{field(s, 'name') or '?'}' is given the"
+            f" image smoke hook; run it through {SMOKE_ACTION} (#2970)"
+        )
+        for s in steps
+        if field(s, "uses") != SMOKE_ACTION
+        and any(
+            SMOKE_HOOK.search(value)
+            for key, held in s.items()
+            if key != "if"
+            for value in scalars(held)
+        )
+    ]
+    if SMOKE_ACTION not in [field(s, "uses") for s in steps]:
+        found.append(f"{workflow} {job_id}: never calls {SMOKE_ACTION} (#2970)")
+    return found
+
+
+def smoke_install(runs: Job) -> list[str]:
+    """Hold the action's install step to the laws of a release job's.
+
+    Returns:
+        One line when its list is not its reader's output, one when it
+        restores a tool cache, and one when an empty list would run it,
+        which installs the caller's whole config.
+
+    """
+    (install,) = mise_steps(runs)
+    found = []
+    if inputs(install).get("cache") != "false":
+        found.append("image-smoke: its install does not set cache: false")
+    listed = READ_LIST.fullmatch(inputs(install).get("install_args", ""))
+    if listed is None:
+        found.append("image-smoke: its install_args is not its reader's output")
+    elif field(install, "if") != f"{listed.group(1)} != ''":
+        found.append(
+            "image-smoke: its install runs on an empty list, which installs"
+            " the caller's whole config"
+        )
+    return found
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), SMOKE_JOBS)
+def test_the_image_smoke_hook_runs_only_through_the_action(
+    workflow: str, job_id: str
+) -> None:
+    """Both jobs that run the hook hand it to the one action."""
+    assert own_smokes(workflow, job_id, load(workflow)[job_id]) == []
+
+
+def test_a_hook_run_in_a_step_of_its_own_is_named() -> None:
+    """Planted: the second job as it was, beside the action's call."""
+    job = appended(
+        load("assemble-oci-index.yml")["manifest"],
+        {
+            "name": "Planted",
+            "env": {"UNTRUSTED_SMOKE": "${{ inputs.smoke-test }}"},
+            "run": '"${UNTRUSTED_SMOKE}" "${IMAGE}@${INDEX}"',
+        },
+    )
+    assert own_smokes("assemble-oci-index.yml", "manifest", job) == [
+        (
+            "assemble-oci-index.yml manifest: step 'Planted' is given the image"
+            f" smoke hook; run it through {SMOKE_ACTION} (#2970)"
+        )
+    ]
+
+
+def test_a_job_that_drops_the_action_is_named() -> None:
+    """Planted: the hook's `if:` is left, and nothing runs it."""
+    job = planted_job(
+        "build-oci-image.yml", "build", f"uses: {SMOKE_ACTION}", "uses: ./x"
+    )
+    for step in workflow_yaml.steps(job):
+        if field(step, "uses") == "./x":
+            del step["with"]
+    assert own_smokes("build-oci-image.yml", "build", job) == [
+        f"build-oci-image.yml build: never calls {SMOKE_ACTION} (#2970)"
+    ]
+
+
+def test_the_action_installs_the_callers_rust_where_pinned() -> None:
+    """The promise: Rust, optional, and no tool of the belt's."""
+    assert installs(smoke_action()) == ([], [], ["rust"])
+    assert smoke_install(smoke_action()) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            {"if": None},
+            (
+                "image-smoke: its install runs on an empty list, which installs"
+                " the caller's whole config"
+            ),
+        ),
+        (
+            {"with": {"cache": False, "install_args": "rust"}},
+            "image-smoke: its install_args is not its reader's output",
+        ),
+        (
+            {"with": {"install_args": "${{ steps.pins.outputs.install }}"}},
+            "image-smoke: its install does not set cache: false",
+        ),
+    ],
+)
+def test_a_planted_action_install_is_named(
+    change: dict[str, object], message: str
+) -> None:
+    """Planted: the action's install step with each law broken once."""
+    runs = smoke_action()
+    (install,) = mise_steps(runs)
+    install.update(change)
+    assert smoke_install(runs) == [message]
+
+
+def smoked(tmp_path: Path, mode: int, *, env: support.Env) -> tuple[int, str, str]:
+    """Run the action's last step on a hook that prints its arguments.
+
+    Returns:
+        The status, stdout and stderr.
+
+    """
+    hook = tmp_path / "smoke.sh"
+    hook.write_text("#!/usr/bin/env bash\nprintf '<%s>' \"$@\"\n")
+    hook.chmod(mode)
+    last = workflow_yaml.steps(smoke_action())[-1]
+    done = subprocess.run(
+        ["bash", "-c", field(last, "run"), "image-smoke"],
+        cwd=tmp_path,
+        env=env(
+            GITHUB_ACTION_PATH=str(CANON / ".github" / "actions" / "image-smoke"),
+            IMAGE="ghcr.io/o/r@sha256:1",
+            UNTRUSTED_SMOKE="./smoke.sh",
+        ),
+        capture_output=True,
+        text=True,
+    )
+    return done.returncode, done.stdout, done.stderr
+
+
+def test_the_action_hands_the_hook_the_image(tmp_path: Path, env: support.Env) -> None:
+    """The hook receives the image reference as its one argument."""
+    assert smoked(tmp_path, 0o755, env=env) == (0, "<ghcr.io/o/r@sha256:1>", "")
+
+
+def test_the_action_refuses_a_hook_that_is_not_executable(
+    tmp_path: Path, env: support.Env
+) -> None:
+    """Refused by name, and never run."""
+    assert smoked(tmp_path, 0o644, env=env) == (
+        1,
+        "",
+        "::error::image-smoke: smoke-test ./smoke.sh is not executable\n",
     )
 
 
