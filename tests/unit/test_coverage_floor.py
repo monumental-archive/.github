@@ -316,6 +316,50 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
         )
 
 
+def test_the_plan_groups_its_two_refusals() -> None:
+    """Majors that do not decode, then the floor: one group, named."""
+    with (
+        Tree("83.4\n") as tree,
+        pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised,
+    ):
+        cf.planned(tree.path, '"15"')
+    assert raised.value.message == "the plan refused"
+
+
+def test_every_reason_a_floor_is_refused_is_said(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The first reason is the message, the rest its detail, for every reader.
+
+    `hold` adds each measurement line that does not read after them.
+    """
+    text = record(planted("python", "85", "x"), planted("go", "1", "y"))
+    with Tree(text) as tree:
+        refused = (
+            f"{TASK}: {tree.path} python measured 'x' is not a percentage\n"
+            f"  {tree.path} go measured 'y' is not a percentage\n"
+        )
+        assert said(lambda: cf.load(tree.path), capfd) == refused
+        assert said(lambda: cf.hold(tree.path, TASK, "go high\n", GATE), capfd) == (
+            refused + "  measurement 'go high' is not `<leg> <percent>`\n"
+        )
+
+
+def test_every_measurement_line_that_does_not_read_is_said(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Under a floor that holds, `hold` names each bad line and judges no leg."""
+    with Tree(record(PY)) as tree:
+        refused = said(
+            lambda: cf.hold(tree.path, TASK, "rust ???\npython 86.0\ngo\n", GATE),
+            capfd,
+        )
+    assert refused == (
+        f"{TASK}: measurement 'rust ???' is not `<leg> <percent>`\n"
+        "  measurement 'go' is not `<leg> <percent>`\n"
+    )
+
+
 def test_no_floor_file_exits_0(capfd: pytest.CaptureFixture[str]) -> None:
     """No `.coverage-floor`: every reader owes nothing."""
     with Tree(None) as tree:
@@ -1157,6 +1201,7 @@ def test_adopt_adds_a_new_leg(capfd: pytest.CaptureFixture[str]) -> None:
         "",
     )
     assert parsed.legs == ("python", "plpgsql")
+    assert parsed.derived == "coverage:adopt"
 
 
 # The stdin half: what a derivation will read.
@@ -1588,10 +1633,25 @@ def test_the_plan_refuses_a_floor_off_its_record(
 ) -> None:
     """Drift is the same refusal in the plan as everywhere else."""
     with Tree(record(planted("rust", "88.0", "85.4"))) as tree:
-        status = launcher.ended(lambda: cf.planned(tree.path, '["15"]'))
-        err = capfd.readouterr().err
-    assert status == 1
-    assert f"{TASK}:" in err
+        refused = said(lambda: cf.load(tree.path), capfd)
+        assert said(lambda: cf.planned(tree.path, '["15"]'), capfd) == refused
+
+
+def test_the_plan_names_every_leg_it_owns_no_job_for() -> None:
+    """Two majors the plan dropped: one group, a refusal for each."""
+    with (
+        Tree(owned_record("rust pgrx-pg13 pgrx-pg14")) as tree,
+        pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised,
+    ):
+        cf.planned(tree.path, '["15"]')
+    assert raised.value.message == "the plan owns no job for a recorded leg"
+    assert [str(refused) for refused in raised.value.exceptions] == [
+        (
+            f"the floor records pgrx-pg{major}, measured by the pgrx:{major} job,"
+            " and this run plans none (planned majors: 15)"
+        )
+        for major in (13, 14)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1661,10 +1721,6 @@ def test_the_plan_decodes_its_majors_as_json(
     Every refusal names the value as given: a value the helper
     cannot read plans nothing.
     """
-    (
-        TASK + ": the planned majors '{value}' are not a JSON array of"
-        " canonical major strings: {why}\n"
-    )
     with Tree(owned_record(legs)) as tree:
         status = launcher.ended(lambda: cf.planned(tree.path, majors))
         assert (status, *capfd.readouterr()) == want
@@ -1714,6 +1770,23 @@ def test_the_command_line_reaches_both_checks(
         plan = (status, *capfd.readouterr())
     assert got == (0, "lbl: pgrx-pg15 leg holds its floor 90 (95%)\n", "")
     assert plan[0] == 1
+
+
+def test_the_command_line_reads_the_trees_own_floor(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no `--path`, as ci.yml starts it: the working tree's floor file."""
+    with Tree(owned_record("rust pgrx-pg15")) as tree, monkeypatch.context() as inside:
+        inside.chdir(tree.path.parent)
+        status = launcher.ended(lambda: cf.main(["planned", "--majors-json", '["16"]']))
+        got = (status, *capfd.readouterr())
+    assert got == (
+        1,
+        "",
+        f"{TASK}: the floor records pgrx-pg15, measured by the pgrx:15 job, and"
+        " this run plans none (planned majors: 16)\n"
+        + NO_OWNER.format(leg="pgrx-pg15"),
+    )
 
 
 MARKER = "fuzz-parse-marker"
