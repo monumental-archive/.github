@@ -25,9 +25,9 @@ the same tool however its key is quoted.
 Exit 0 with one summary line on stdout when every pinned tool has a
 lock entry, or on a skip. Exit 1 with a finding when one has none, or
 when the config pins no tool at all: a check that checked nothing does
-not pass. Exit 2 when the config or the lock is not TOML, or its
-`tools` is not a table: a refusal naming the file, and when both are,
-the two refusals together, each named (#2706).
+not pass. Exit 2 when the config or the lock cannot be read, is not
+TOML, or its `tools` is not a table: a refusal naming the file, and
+when both are, the two refusals together, each named (#2706).
 """
 
 import argparse

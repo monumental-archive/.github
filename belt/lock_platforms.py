@@ -417,13 +417,13 @@ def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
         What `read` reads of it.
 
     Raises:
-        findings.RefusedError: `decoded` refused the file, ending
-            EXIT_UNREADABLE.
+        findings.RefusedError: the system could not read the file, or
+            `decoded` refused it, ending EXIT_UNREADABLE.
 
     """
     try:
         return read(path)
-    except UndecodableError as err:
+    except (OSError, UndecodableError) as err:
         raise findings.RefusedError(
             f"cannot read {path} — {err}",
             ["a file this cannot read is not one it may pass"],

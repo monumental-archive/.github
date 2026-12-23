@@ -1119,6 +1119,23 @@ def test_a_config_it_cannot_read_ends_2_in_process(
     )
 
 
+@pytest.mark.parametrize(
+    "read", [lock_platforms.configured, lock_platforms.lock_entries]
+)
+def test_a_file_the_system_cannot_read_is_refused_by_name(
+    read: Callable[[Path], object], tmp_path: Path
+) -> None:
+    """A config or lock missing from the disk: the system's reason, status 2."""
+    gone = tmp_path / "gone"
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_platforms.readable(gone, read)
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        f"cannot read {gone} — [Errno 2] No such file or directory: '{gone}'",
+        ("a file this cannot read is not one it may pass",),
+        2,
+    )
+
+
 def test_two_stubs_with_no_binary_class_are_both_named(
     capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:

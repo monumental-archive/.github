@@ -238,6 +238,17 @@ def test_a_config_and_a_lock_it_cannot_read_are_both_named(
     )
 
 
+@pytest.mark.parametrize("gone", ["mise.toml", "mise.lock"])
+def test_a_tracked_file_gone_from_the_disk_is_refused_by_name(
+    tree: Tree, capfd: pytest.CaptureFixture[str], gone: str
+) -> None:
+    """A config or lock git tracks and the tree lacks: refused, exit 2."""
+    tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
+    (tree.root / gone).unlink()
+    said = f"cannot read {gone} — [Errno 2] No such file or directory: '{gone}'"
+    assert lint(capfd) == (2, [], [f"{TASK}: {said}", UNREADABLE])
+
+
 def test_a_lock_that_is_not_utf8_is_refused_by_name(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
