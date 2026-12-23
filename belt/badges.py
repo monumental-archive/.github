@@ -81,8 +81,6 @@ MINTING = re.compile(r"^[^#\n]*mint-doi:[ \t]*true", re.MULTILINE)
 CLASSES = re.compile(r"^[^#\n]*classes:[ \t]*(.*)$", re.MULTILINE)
 CRATE_DIR = re.compile(r"^[^#\n]*extension-crate-dir:[ \t]*(.*)$", re.MULTILINE)
 USES = re.compile(r"^[^#\n]*uses:.*$", re.MULTILINE)
-# What fix:badges' count calls a shield line.
-COUNTED = ("img.shields.io", "scorecard.dev", "codecov.io", "zenodo.org", "badge.svg")
 # A shield by its host or path: what lint:badges finds outside the block.
 STRAY = re.compile(
     r"!\[[^\]]*\]\(https?://[^)]*(img\.shields\.io|badge\.svg|/badge[)/?]|/badge$"
@@ -152,30 +150,56 @@ def shield_esc(text: str) -> str:
 
 @dataclasses.dataclass(frozen=True)
 class States:
-    """The tracked `.badge-states` lines, as written."""
+    """What the tracked `.badge-states` states: each line's key and the rest."""
 
-    lines: tuple[str, ...]
+    lines: tuple[tuple[str, str], ...]
 
     @classmethod
-    def load(cls) -> States:
+    def load(cls, refused: list[UnderivedError]) -> States:
         """Read the file, when git tracks it.
+
+        A blank line or a comment states nothing. A key with nothing
+        after it is refused into `refused`, and the next line is read.
 
         Returns:
             Its lines; none when it is untracked.
 
         """
         text = read(STATES) if has(STATES) else ""
-        return cls(tuple(text.splitlines()))
+        lines: list[tuple[str, str]] = []
+        for line in text.splitlines():
+            words = line.split(None, 1)
+            if not words or words[0].startswith("#"):
+                continue
+            key, *rest = words
+            if rest:
+                lines.append((key, rest[0]))
+            else:
+                refused.append(
+                    UnderivedError(
+                        f"{STATES}: the '{key}' line names nothing — give it its"
+                        " value or remove it"
+                    )
+                )
+        return cls(tuple(lines))
+
+    def rest(self, key: str) -> list[str]:
+        """Read what follows a key on each of its lines.
+
+        Returns:
+            The rest of each line, never empty.
+
+        """
+        return [rest for stated, rest in self.lines if stated == key]
 
     def all(self, key: str) -> list[str]:
         """Read every value a key is given.
 
         Returns:
-            The second word of each line whose first is `key`.
+            The word after the key on each of its lines.
 
         """
-        split = [line.split() for line in self.lines]
-        return [f[1] if len(f) > 1 else "" for f in split if f and f[0] == key]
+        return [rest.split()[0] for rest in self.rest(key)]
 
     def get(self, key: str) -> str:
         """Read the first value a key is given.
@@ -680,10 +704,9 @@ def images(
     """
     names = [tree.repo] if tree.publishes("oci-image") else []
     if tree.publishes("pgrx-extension"):
-        names += crate_images(tree)
-        # Before the continuous image is added, so it cannot stand in
-        # for the extension-crate-dir this asks for.
-        if not names:
+        extensions = crate_images(tree)
+        names += extensions
+        if not extensions:
             refused.append(
                 UnderivedError(
                     "classes include pgrx-extension but the publish stub names no"
@@ -714,24 +737,22 @@ def statics(tree: Tree, refused: list[UnderivedError]) -> list[str]:
 
     """
     shields: list[str] = []
-    for line in tree.states.lines:
-        key, path, rest = [*line.split(None, 2), "", ""][:3]
-        if key != "static":
-            continue
-        rest = rest.strip()
-        label, _, message = rest.partition("=")
+    for line in tree.states.rest("static"):
+        path, claim = [*line.split(None, 1), ""][:2]
+        claim = claim.strip()
+        label, _, message = claim.partition("=")
         if not label or not message:
             refused.append(
                 UnderivedError(
                     "malformed static line — want 'static <path> <label>=<message>':"
-                    f" static {path} {rest}"
+                    f" static {path} {claim}"
                 )
             )
             continue
         if not has(path):
             refused.append(
                 UnderivedError(
-                    f"static shield '{rest}' names {path}, which is not a tracked"
+                    f"static shield '{claim}' names {path}, which is not a tracked"
                     " file — a claim needs its enforcer"
                 )
             )
@@ -780,10 +801,12 @@ def derive() -> list[str]:
     """
     config = project_licence.reuse()
     workflows = selections.selected("workflows", root=Path.cwd())
-    tree = Tree(
-        org_path(config), States.load(), {path: read(path) for path in workflows}
-    )
     refused: list[UnderivedError] = []
+    tree = Tree(
+        org_path(config),
+        States.load(refused),
+        {path: read(path) for path in workflows},
+    )
     lines = gate(tree) + scorecard(tree) + levels(tree)
     lines += bestpractices(tree) + reuse_shield(tree) + licence(config, refused)
     lines += coverage(tree, refused)
@@ -882,8 +905,7 @@ def fix() -> int:
         print(refusal.said(), flush=True)
         return 0
     Path(README).write_text(spliced(text, lines))
-    count = sum(any(host in line for host in COUNTED) for line in lines)
-    print(f"{FIX}: rendered {count} line(s) into README.md", flush=True)
+    print(f"{FIX}: rendered {len(lines)} line(s) into README.md", flush=True)
     return 0
 
 
