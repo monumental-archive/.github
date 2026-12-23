@@ -147,19 +147,6 @@ def read_policy(value: object) -> Policy:
     return Policy(frozenset(classes), frozenset(planned))
 
 
-def obligations(policy: Policy) -> set[tuple[str, str]]:
-    """Read the planned obligations out of the policy.
-
-    Args:
-        policy: the decoded policy.
-
-    Returns:
-        Every (class, prefix) pair the policy declares as planned.
-
-    """
-    return set(policy.planned)
-
-
 def markers(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     """Read the plan-producer markers out of one file.
 
@@ -187,14 +174,13 @@ def markers(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     return pairs, malformed
 
 
-def emitted(text: str, policy: Policy | None = None) -> set[str]:
+def emitted(text: str, policy: Policy) -> set[str]:
     """Read the document prefixes one file's legs actually emit under.
 
     Args:
         text: the file's contents.
         policy: the decoded policy, which names the prefix a
-            stele-written plan is emitted under; without it a stele call
-            emits nothing this reader can name.
+            stele-written plan is emitted under.
 
     Returns:
         Every prefix named by the three emission idioms.
@@ -211,8 +197,7 @@ def emitted(text: str, policy: Policy | None = None) -> set[str]:
         called.update(
             typed_std.required(hit, "klass") for hit in STELE_PLAN.finditer(line)
         )
-    planned = obligations(policy) if policy is not None else set()
-    stele = {prefix for klass, prefix in planned if klass in called}
+    stele = {prefix for klass, prefix in policy.planned if klass in called}
     return env | jq | stele
 
 
@@ -280,8 +265,6 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
 
     """
     found: list[str] = []
-    declared = obligations(policy)
-    classes = policy.classes
     claimed = Claims()
 
     for path in sorted(files):
@@ -293,12 +276,12 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
         )
         body = strip_markers(text)
         for klass, prefix in pairs:
-            if klass not in classes:
+            if klass not in policy.classes:
                 found.append(
                     f"{path}: marker names class {klass!r}, which "
                     f"{stele_findings.POLICY} does not declare",
                 )
-            elif (klass, prefix) not in declared:
+            elif (klass, prefix) not in policy.planned:
                 found.append(
                     f"{path}: marker claims prefix {prefix!r} for class "
                     f"{klass!r}, which declares no such planned obligation",
@@ -367,7 +350,7 @@ def judge(policy: Policy, files: dict[str, str]) -> list[str]:
         f"class {klass!r} declares the planned obligation {prefix!r} and no "
         f"workflow declares itself its producer — a release declaring the "
         f"class refuses pre-publish in `stele assert plans`"
-        for klass, prefix in sorted(obligations(policy) - claimed.pairs)
+        for klass, prefix in sorted(policy.planned - claimed.pairs)
     )
     found.extend(upload_findings)
     found.extend(
@@ -458,8 +441,7 @@ def main(argv: list[str]) -> int:
         return skipped("no committed policy")
     policy, files = read(stele_findings.POLICY, tracked.tracked(*WORKFLOWS))
 
-    declared = obligations(policy)
-    if not declared:
+    if not policy.planned:
         print(f"{NAME}: the policy declares no planned obligations, nothing to join")
         return 0
 
@@ -481,7 +463,7 @@ def main(argv: list[str]) -> int:
         )
 
     print(
-        f"{NAME}: {len(declared)} planned obligation(s) joined to their "
+        f"{NAME}: {len(policy.planned)} planned obligation(s) joined to their "
         f"producers across {len(files)} workflow(s)",
     )
     return 0

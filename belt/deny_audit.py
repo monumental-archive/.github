@@ -124,8 +124,7 @@ def main(argv: list[str]) -> int:
     """Scan every workspace of the tree, past a red one.
 
     Returns:
-        0 when every root is judged clean or no Cargo.lock is tracked, 1
-        when any root is red.
+        `walked`'s status, 0 when no Cargo.lock is tracked.
 
     Raises:
         ExceptionGroup: cargo, stele or a manifest is missing, one

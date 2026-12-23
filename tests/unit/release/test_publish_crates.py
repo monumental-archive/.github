@@ -67,6 +67,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import publish_crates
+from tests.support import dropping_host
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -861,17 +862,13 @@ def test_help_names_the_command_and_what_it_does(
 class Echo(http.server.BaseHTTPRequestHandler):
     """Answer with the request: its method, its headers and its body.
 
-    `/missing` answers 404 with a body; `/stall` never answers; `/hangup`
-    closes the connection unanswered; `/cut` and `/missing/cut` close it
-    one byte short of the body they announced.
+    `/missing` answers 404 with a body; `/stall` never answers.
     """
 
     def answer(self) -> None:
         """Write the request back as JSON, or the path's own answer."""
         if self.path == "/stall":
             time.sleep(2)
-            return
-        if self.path == "/hangup":
             return
         sent = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         echoed: dict[str, str | None] = {
@@ -881,9 +878,8 @@ class Echo(http.server.BaseHTTPRequestHandler):
             "body": sent.decode(),
         }
         said = json.dumps(echoed).encode()
-        self.send_response(404 if self.path.startswith("/missing") else 200)
-        cut = self.path.endswith("/cut")
-        self.send_header("Content-Length", str(len(said) + cut))
+        self.send_response(404 if self.path == "/missing" else 200)
+        self.send_header("Content-Length", str(len(said)))
         self.end_headers()
         self.wfile.write(said)
 
@@ -963,12 +959,12 @@ def test_a_host_that_refuses_the_connection_answered_nothing() -> None:
     assert answer == publish_crates.Response(None, b"")
 
 
-@pytest.mark.parametrize("path", ["hangup", "cut", "missing/cut"])
-def test_a_connection_that_drops_answered_nothing(host: str, path: str) -> None:
+@pytest.mark.parametrize("path", ["hangup", "cut", "refused/cut"])
+def test_a_connection_that_drops_answered_nothing(path: str) -> None:
     """Closed unanswered, or partway through the body: a None status."""
-    assert publish_crates.http(f"{host}/{path}", {}) == publish_crates.Response(
-        None, b""
-    )
+    with dropping_host.serving() as origin:
+        answer = publish_crates.http(f"{origin}/{path}", {})
+    assert answer == publish_crates.Response(None, b"")
 
 
 def test_a_host_that_stalls_answered_nothing(

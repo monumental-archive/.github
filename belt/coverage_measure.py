@@ -850,12 +850,7 @@ def rust_branches_leg() -> list[str]:
         )
     surface = rust_surface(toolchain)
     nightly = os.environ | {"RUSTUP_TOOLCHAIN": toolchain}
-    try:
-        compiler = gate_cache_key.directory_digest(
-            gate_cache_key.rustc_verbose(nightly)
-        )
-    except OSError as err:
-        raise findings.RefusedError(str(err)) from err
+    compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose(nightly))
     if not surface.target_directory:
         raise findings.RefusedError(
             "cargo metadata named no target_directory — nowhere to measure Rust into"

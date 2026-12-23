@@ -132,25 +132,6 @@ def crate(leg: str) -> dict[str, str]:
 WHOLE = crate(CRATE_LEG)
 
 
-# Which rows of the policy are this check's population.
-def test_planned_entries_are_read() -> None:
-    """The judged set is the planned obligations, both classes."""
-    want = {("rust-crate", "sbom-cargo-"), ("pgrx-extension", "sbom-pgrx-")}
-    assert pp.obligations(POLICY_UNDER_TEST) == want
-
-
-def test_an_unplanned_prefix_is_not_an_obligation() -> None:
-    """`attestations-extimg-pg` is attached by a leg, not planned."""
-    prefixes = {p for _, p in pp.obligations(POLICY_UNDER_TEST)}
-    assert "attestations-extimg-pg" not in prefixes
-
-
-def test_a_class_owing_only_bundles_is_absent() -> None:
-    """A class with no planned prefix demands no producer."""
-    classes = {c for c, _ in pp.obligations(POLICY_UNDER_TEST)}
-    assert "source-archive" not in classes
-
-
 # The three directions the defect reads, planted both ways.
 def test_the_whole_tree_passes() -> None:
     """The green direction, so every red row below means something."""
@@ -200,7 +181,21 @@ def test_a_marker_for_an_undeclared_class_is_refused() -> None:
         "# plan-producer: rust-crate-next sbom-cargo-",
     )
     findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert any("does not declare" in f for f in findings)
+    assert findings == [
+        (
+            ".github/workflows/build-rust-crate.yml: marker names class"
+            " 'rust-crate-next', which slsa/policy.json does not declare"
+        ),
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: emits plans under"
+            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
+        ),
+    ]
 
 
 def test_a_prefix_the_class_never_declared_is_refused() -> None:
@@ -210,7 +205,22 @@ def test_a_prefix_the_class_never_declared_is_refused() -> None:
         "# plan-producer: rust-crate sbom-crates-",
     )
     findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert any("no such planned obligation" in f for f in findings)
+    assert findings == [
+        (
+            ".github/workflows/build-rust-crate.yml: marker claims prefix"
+            " 'sbom-crates-' for class 'rust-crate', which declares no such planned"
+            " obligation"
+        ),
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: emits plans under"
+            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
+        ),
+    ]
 
 
 def test_a_rename_on_the_policy_side_only_is_refused() -> None:
@@ -266,7 +276,18 @@ def test_a_marker_away_from_its_class_is_refused() -> None:
     """The marker belongs where the class name is written."""
     leg = PGRX_LEG + "# plan-producer: rust-crate sbom-cargo-\n"
     findings = pp.judge(POLICY_UNDER_TEST, tree(**{"build-pgrx-extension": leg}))
-    assert any("never states" in f for f in findings)
+    assert findings == [
+        (
+            ".github/workflows/build-pgrx-extension.yml: marker names class"
+            " 'rust-crate', which this file never states — the marker belongs where"
+            " the class name is written"
+        ),
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+    ]
 
 
 def test_a_malformed_marker_is_refused() -> None:
@@ -293,24 +314,27 @@ def test_the_env_idiom_is_read() -> None:
     """`belt rust-build`'s caller states the prefix as env."""
     env = "          PLAN_DOC_PREFIX: sbom-image-\n"
     want = {"sbom-image-"}
-    assert pp.emitted(env) == want
+    assert pp.emitted(env, POLICY_UNDER_TEST) == want
 
 
 def test_a_quoted_env_value_is_read() -> None:
     """YAML quoting is not a second prefix."""
     want = {"sbom-npm-"}
-    assert pp.emitted('  PLAN_DOC_PREFIX: "sbom-npm-"\n') == want
+    env = '  PLAN_DOC_PREFIX: "sbom-npm-"\n'
+    assert pp.emitted(env, POLICY_UNDER_TEST) == want
 
 
 def test_a_quoted_env_value_keeps_its_own_letters() -> None:
     """Only the quotes are taken off the value, never a letter at its edge."""
-    assert pp.emitted("  PLAN_DOC_PREFIX: 'XML-'\n") == {"XML-"}
+    env = "  PLAN_DOC_PREFIX: 'XML-'\n"
+    assert pp.emitted(env, POLICY_UNDER_TEST) == {"XML-"}
 
 
 def test_the_jq_idiom_is_read() -> None:
     """The inline emitters build the document name in jq."""
     want = {"sbom-npm-"}
-    assert pp.emitted('  | map({class: "wasm-npm", doc: ("sbom-npm-" + .),\n') == want
+    jq = '  | map({class: "wasm-npm", doc: ("sbom-npm-" + .),\n'
+    assert pp.emitted(jq, POLICY_UNDER_TEST) == want
 
 
 def test_the_stele_idiom_is_read_from_the_policy() -> None:
@@ -320,10 +344,15 @@ def test_the_stele_idiom_is_read_from_the_policy() -> None:
     assert pp.emitted(call, POLICY_UNDER_TEST) == want
 
 
-def test_the_stele_idiom_names_nothing_without_the_policy() -> None:
-    """The prefix lives in the policy, never in the leg."""
-    call = "  stele derive inventory-plan --class rust-crate --policy p.json\n"
-    assert pp.emitted(call) == set()
+def test_a_leg_whose_plan_stele_writes_joins_clean() -> None:
+    """The join reads the prefix from the policy: the leg never states it."""
+    leg = (
+        "name: build-rust-crate\n"
+        "# plan-producer: rust-crate sbom-cargo-\n"
+        "      - run: stele derive inventory-plan --class rust-crate\n"
+        "          name: sbom-plan-crate\n"
+    )
+    assert pp.judge(POLICY_UNDER_TEST, crate(leg)) == []
 
 
 def test_a_stele_plan_for_a_class_planning_nothing_is_refused() -> None:
@@ -342,7 +371,7 @@ def test_a_stele_plan_for_a_class_planning_nothing_is_refused() -> None:
 def test_prose_about_a_prefix_is_not_an_emission() -> None:
     """A comment naming a document must not count as producing one."""
     prose = "          # `sbom-image-*` document, the second nothing\n"
-    assert pp.emitted(prose) == set()
+    assert pp.emitted(prose, POLICY_UNDER_TEST) == set()
 
 
 def test_a_download_pattern_is_not_an_upload() -> None:
@@ -366,7 +395,8 @@ def test_a_marker_is_not_its_own_evidence() -> None:
 def test_a_policy_with_no_planned_obligations_is_nothing_to_join() -> None:
     """An adopter's policy that plans nothing is not a defect."""
     empty = {"evidence": {"classes": {"source-archive": {"bundles": ["a"]}}}}
-    assert pp.obligations(pp.read_policy(empty)) == set()
+    want = pp.Policy(frozenset({"source-archive"}), frozenset())
+    assert pp.read_policy(empty) == want
 
 
 class Tree:
@@ -525,6 +555,7 @@ def test_a_wrongly_shaped_policy_raises_the_refusal_by_file(planted: Tree) -> No
     planted.policy({"evidence": {"classes": []}})
     with pytest.RaisesGroup(findings.RefusedError) as raised:
         pp.main([])
+    assert raised.value.message == "the join's inputs"
     [refused] = raised.value.exceptions
     assert isinstance(refused, findings.RefusedError)
     assert (str(refused), refused.subject, refused.status) == (
@@ -612,6 +643,19 @@ def test_main_with_a_readable_policy_is_red_on_an_unreadable_workflow(
             f"  [Errno 2] No such file or directory: '{missing}'\n"
         ),
     )
+
+
+def test_an_unreadable_workflow_raises_its_refusal(planted: Tree) -> None:
+    """The policy reads: the group holds the workflow's refusal alone."""
+    missing = ".github/workflows/build-missing.yml"
+    planted.policy(POLICY_DOC)
+    planted.plant({missing: ""})
+    planted.unread(missing)
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        pp.main([])
+    assert raised.value.message == "the join's inputs"
+    [refused] = raised.value.exceptions
+    assert str(refused) == f"{missing} does not read"
 
 
 def test_main_says_every_broken_join_once(planted: Tree) -> None:

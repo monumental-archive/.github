@@ -786,6 +786,32 @@ def test_a_failing_rustc_is_red(
     assert "-vV exited 1: toolchain 1.100.0 is not installed" in err
 
 
+def test_a_rustc_that_cannot_start_is_refused(cargo: Cargo) -> None:
+    """A rustc on PATH that is no program: the system's reason, for any caller."""
+    (Path(cargo.path) / "rustc").write_text("no program\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_cache_key.rustc_verbose()
+    assert str(refused.value) == "[Errno 8] Exec format error: 'rustc'"
+
+
+def test_a_tracked_input_gone_from_the_disk_is_refused(
+    cargo: Cargo,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """An input the key cannot digest is named, and no key is written."""
+    as_task("gate")
+    tree = cargo.tree()
+    (tree / "Cargo.lock").unlink()
+    monkeypatch.chdir(tree)
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
+    out, err = capfd.readouterr()
+    assert (status, out, cargo.out.read_text()) == (1, "", "")
+    gone = Path.cwd() / "Cargo.lock"
+    assert err == f"gate: [Errno 2] No such file or directory: '{gone}'\n"
+
+
 def test_rustc_runs_under_the_environment_it_is_given(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

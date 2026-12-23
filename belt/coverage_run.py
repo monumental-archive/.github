@@ -164,10 +164,7 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
             "cargo metadata named no target_directory — nowhere to measure Rust into",
             subject=subject,
         )
-    try:
-        compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
-    except OSError as err:
-        raise findings.RefusedError(str(err)) from err
+    compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
     derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}"}
     shown = subprocess.run(
         SHOW_ENV,

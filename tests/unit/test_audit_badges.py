@@ -1379,7 +1379,10 @@ def test_a_block_that_is_not_the_render_is_red(
 
 
 def test_defects_and_zero_shields_are_both_said(gh_read: GhRead) -> None:
-    """No block rendered anywhere: each repository named, then the walk (#2500)."""
+    """No block rendered anywhere: each repository named, then the walk (#2500).
+
+    A red walk never says the shields agree.
+    """
     gh_read.readme("no block\n")
     done = gh_read.judged(
         1,
@@ -1393,6 +1396,7 @@ def test_defects_and_zero_shields_are_both_said(gh_read: GhRead) -> None:
         "audit:badges: walked the org and checked zero shields — the walk is"
         " broken, not the org"
     ) in done.stderr.splitlines()
+    assert done.stdout == ""
 
 
 def test_a_shield_after_a_closed_comment_is_live(gh_read: GhRead) -> None:
@@ -1422,9 +1426,19 @@ def test_a_repository_with_no_readme_asserts_nothing(gh_read: GhRead) -> None:
 
 
 def test_an_org_listing_gh_cannot_give_ends_the_walk(gh_read: GhRead) -> None:
-    """Gh's own status, and nothing judged."""
+    """No population is a refusal with gh's status, and nothing judged."""
     gh_read.answer(("orgs/*/repos", 4, ""))
-    assert not gh_read.judged(4, []).stdout
+    done = gh_read.judged(1, [])
+    assert (done.stdout, done.stderr.splitlines()) == (
+        "",
+        [
+            (
+                "audit:badges: could not enumerate the org's repositories — no"
+                " population, no audit"
+            ),
+            f"  gh api orgs/{OWNER}/repos exited 4",
+        ],
+    )
 
 
 @pytest.mark.parametrize(
@@ -1688,6 +1702,7 @@ def test_a_missing_input_is_the_one_refusal(
         for each in refused.value.exceptions
         if isinstance(each, findings.RefusedError)
     ]
+    assert refused.value.message == "the walk's inputs"
     assert said == [("gh missing", "", (), 1)]
 
 

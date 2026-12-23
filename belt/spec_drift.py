@@ -27,7 +27,6 @@ gate.
 
 import argparse
 import difflib
-import urllib.error
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -64,14 +63,12 @@ def fetch(url: str) -> str:
 
     """
     try:
-        with typed_std.urlopen(typed_std.request(url), timeout=FETCH_SECONDS) as answer:
-            return answer.read().decode(errors="replace")
-    except urllib.error.HTTPError as err:
-        # An HTTP refusal carries the answer's body; close it.
-        err.close()
+        answer = typed_std.answered(typed_std.request(url), timeout=FETCH_SECONDS)
+    except typed_std.NoAnswerError as err:
         raise findings.RefusedError(UNFETCHED) from err
-    except OSError as err:
-        raise findings.RefusedError(UNFETCHED) from err
+    if not answer.ok:
+        raise findings.RefusedError(UNFETCHED)
+    return answer.body.decode(errors="replace")
 
 
 def extract(page: str) -> list[str]:

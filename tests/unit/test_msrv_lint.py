@@ -494,6 +494,7 @@ def test_no_cargo_and_no_mise_are_both_said(
         pytest.RaisesExc(
             findings.RefusedError, match=f"^{re.escape(msrv_lint.NO_MISE)}$"
         ),
+        match=r"^a tool this reads is missing$",
     ):
         msrv_lint.main([])
     status = launcher.ended(lambda: msrv_lint.main([]))
@@ -600,7 +601,7 @@ def test_a_failed_registration_stops_before_any_compile(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A refused check is 1, the Postgres check's its own; nothing compiled."""
+    """A refused check is 1, the Postgres check's its own; no group compiled."""
     step, code, last = row
     planted.plant(PLAIN + EXTENSION, planned_as(PG_CHECK))
     planted.log.write_text("")
@@ -610,6 +611,7 @@ def test_a_failed_registration_stops_before_any_compile(
     said = capfd.readouterr().out.splitlines()
     assert (code, NONE) == (status, said)
     assert last == planted.logged()[-1]
+    assert msrv_lint.workspace("Cargo.toml", b"[]") == msrv_lint.Compiled(code, 0)
 
 
 def test_a_workspace_manifest_reaches_every_cargo_call(
@@ -679,6 +681,47 @@ def test_a_tree_whose_roots_cannot_be_named_is_red(
         f"{TASK}: {PLANTED}\n{TASK}: {PINS} exited {MISE_FAILED}\n"
     )
     assert planted.logged() == [PINS]
+
+
+def test_unread_roots_and_pins_are_one_group(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The roots' group then the pins' refusal; the pins' alone where roots are."""
+    pins = pytest.RaisesExc(
+        findings.RefusedError,
+        match=rf"^{PINS} exited {MISE_FAILED}$",
+        check=lambda refused: refused.status == MISE_FAILED,
+    )
+    planted.env["PLANT_FAIL"] = "mise-rust"
+    planted.enter(monkeypatch, roots=None)
+    with pytest.RaisesGroup(
+        pytest.RaisesGroup(findings.RefusedError),
+        pins,
+        match=r"^the roots could not be named$",
+    ):
+        msrv_lint.verified()
+    planted.enter(monkeypatch)
+    with pytest.RaisesGroup(pins, match=r"^the pins could not be read$"):
+        msrv_lint.verified()
+
+
+def test_a_refused_root_compiles_no_group_and_the_next_is_counted(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """The refusal's status is the walk's, and the count is the other root's."""
+    as_task(TASK)
+
+    def workspace(root: str, _listing: bytes) -> msrv_lint.Compiled:
+        if root == "Cargo.toml":
+            raise findings.RefusedError(PLANTED, status=support.CARGO_FAILED)
+        return msrv_lint.Compiled(0, 2)
+
+    monkeypatch.setattr(msrv_lint, "workspace", workspace)
+    walked = msrv_lint.every_root(["Cargo.toml", "fuzz/Cargo.toml"], b"[]")
+    assert walked == msrv_lint.Compiled(support.CARGO_FAILED, 2)
+    assert capfd.readouterr() == ("", f"{TASK}: {PLANTED}\n")
 
 
 def crate(name: str, promise: str, **more: object) -> dict[str, object]:

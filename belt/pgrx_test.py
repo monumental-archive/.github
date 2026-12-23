@@ -272,10 +272,7 @@ def measured_env(
         findings.RefusedError: a step refused, named.
 
     """
-    try:
-        compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
-    except OSError as err:
-        raise findings.RefusedError(str(err)) from err
+    compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
     target = f"{root}/llvm-cov-{run.leg}-{compiler}"
     out = {**env, "CARGO_TARGET_DIR": target}
     out |= pgrx_env.major_env(str(run.major), out)

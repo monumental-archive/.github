@@ -275,7 +275,7 @@ def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     })
     status = launcher.ended(lambda: from_digests.main([]))
     out, err = capfd.readouterr()
-    assert status == from_digests.EXIT_RED
+    assert status == 1
     assert (out, err.splitlines()) == (
         "",
         [
@@ -290,7 +290,7 @@ def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) 
 
 
 def test_an_unpinned_base_raises_the_refusal(tree: Tree) -> None:
-    """The lint raises the one refusal: its words, its hint, EXIT_RED."""
+    """The lint raises the one refusal: its words, its hint, status 1."""
     tree.plant({"Dockerfile": "FROM rust:1\n"})
     with pytest.raises(findings.RefusedError) as raised:
         from_digests.main([])
@@ -314,7 +314,7 @@ def test_a_nested_dockerfile_variant_is_read(
     tree.plant({"sub/Dockerfile.x": "FROM debian:trixie\n"})
     status = launcher.ended(lambda: from_digests.main([]))
     out, err = capfd.readouterr()
-    assert status == from_digests.EXIT_RED
+    assert status == 1
     assert (out, err.splitlines()) == (
         "",
         [

@@ -62,7 +62,6 @@ from belt import decoded, findings, tracked, workflow_command
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-EXIT_REFUSED = 1
 TASK = "lint:pg-upgrade-path"
 # The derived record, at the repository root beside `.coverage-floor`
 # and for the same reason (#652, #825). The name is also written by
@@ -77,13 +76,10 @@ def refusals(*lines: str) -> list[findings.RefusedError]:
     """Make a refusal of a graph or a record: one finding per line, in order.
 
     Returns:
-        Each line as an annotated refusal ending EXIT_REFUSED.
+        Each line as an annotated refusal.
 
     """
-    return [
-        findings.RefusedError(line, annotate=True, status=EXIT_REFUSED)
-        for line in lines
-    ]
+    return [findings.RefusedError(line, annotate=True) for line in lines]
 
 
 @dataclass(frozen=True)
@@ -137,14 +133,12 @@ class Graph:
         seen: set[str] = set()
         queue = collections.deque([start])
         while queue:
-            node = queue.popleft()  # pragma: no mutate -- with no pop the queue never empties: the mutant only loops
+            node = queue.popleft()
             if node == version:
                 return True
             if node in seen:
                 continue
-            seen.add(
-                node
-            )  # pragma: no mutate -- unmarked, a cycle only loops; a walk with no cycle ends the same
+            seen.add(node)
             queue.extend(self.edges.get(node, ()))
         return False
 
@@ -379,7 +373,7 @@ def main(argv: list[str]) -> int:
     """Run the lint over the working directory's tree.
 
     A refused graph or record ends the command at the launcher, each
-    line a finding, with EXIT_REFUSED.
+    line a finding, with 1.
 
     Returns:
         0 when every version reaches the current one; argparse's 2 on a

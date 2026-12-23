@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 
 from belt import findings, launcher, spec_drift, typed_std
+from tests.support import dropping_host
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -435,14 +436,25 @@ def test_the_fetch_gives_up_after_its_seconds(
     """The fetch is bounded: a page that never answers ends it at FETCH_SECONDS."""
     asked: list[float] = []
 
-    def timed(request: urllib.request.Request, *, timeout: float) -> typed_std.Response:
+    def timed(request: urllib.request.Request, *, timeout: float) -> typed_std.Answer:
         asked.append(timeout)
-        return opened(request, timeout=timeout)
+        return answered(request, timeout=timeout)
 
-    opened = typed_std.urlopen
-    monkeypatch.setattr(typed_std, "urlopen", timed)
+    answered = typed_std.answered
+    monkeypatch.setattr(typed_std, "answered", timed)
     assert planted.run(capfd)[0] == 0
     assert asked == [spec_drift.FETCH_SECONDS]
+
+
+@pytest.mark.parametrize("path", ["hangup", "cut", "refused/cut"])
+def test_a_connection_that_drops_is_an_unfetched_page(path: str) -> None:
+    """Closed unanswered, or partway through the page: red by name (#2803)."""
+    with (
+        dropping_host.serving() as origin,
+        pytest.raises(findings.RefusedError) as refused,
+    ):
+        spec_drift.fetch(f"{origin}/{path}")
+    assert str(refused.value) == spec_drift.UNFETCHED
 
 
 def test_usage_names_the_command(
@@ -508,6 +520,15 @@ def test_a_page_with_no_rows_is_a_refusal(planted: Planted) -> None:
         1,
         ("that is itself drift: re-derive the extraction and re-map (#349 S2)",),
     )
+
+
+def test_the_reds_of_one_run_are_one_group(planted: Planted) -> None:
+    """The refusals are raised together, the group saying what they are."""
+    planted.write(spec_drift.REQUIREMENTS, "")
+    planted.track(planted.tree)
+    with pytest.RaisesGroup(findings.RefusedError) as red:
+        spec_drift.judge()
+    assert red.value.message == "the matrix or its mappings disagree"
 
 
 def test_each_coverage_defect_is_a_refusal_of_its_own() -> None:
