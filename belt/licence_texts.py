@@ -42,7 +42,7 @@ from belt.typed_std import required
 PLACEHOLDER = "<SPDX expression>"
 # Vendored code carries its own licence, never the tree's.
 VENDOR = ":!vendor/**"
-# Where a tree carries its licence.
+# Where a tree carries its licence, from its top: never under vendor/.
 LICENCES = ("LICENSE", "LICENSE.*", "LICENSES/*")
 
 # Operators, matched in either case as SPDX 2.3 allows; parentheses and
@@ -143,7 +143,7 @@ def main(argv: list[str]) -> int:
     here = pathlib.Path.cwd()
     if not tracked.tracked(root=here):
         return skipped("no tracked files")
-    if not tracked.tracked(VENDOR, *LICENCES, root=here):
+    if not tracked.tracked(*LICENCES, root=here):
         raise findings.RefusedError(
             "no tracked LICENSE or LICENSES/ — every repo carries its own licence"
             " (#214)",

@@ -42,6 +42,7 @@ REUSE = (
 NO_SOURCE = (
     "lint:citation: CITATION.cff exists but REUSE.toml (its source of truth) does not\n"
 )
+AGREES = "lint:citation: CITATION.cff agrees with REUSE.toml\n"
 DRIFT = (
     "lint:citation: CITATION.cff drifted from its sources — edit"
     " REUSE.toml (or the human fields) and run fix:citation\n"
@@ -121,6 +122,18 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
     return status, out, err
 
 
+@pytest.fixture
+def _elsewhere(
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Name another repository in GIT_DIR, as a hook of that one does."""
+    other = tmp_path_factory.mktemp("other")
+    track(other)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+
+
 # With no CITATION.cff: the tracked workflows are read (#2706).
 def test_an_untracked_minting_workflow_is_skipped_by_name(
     tree: Tree, capfd: pytest.CaptureFixture[str]
@@ -170,6 +183,17 @@ def test_minting_without_a_citation_is_red(
             "  run fix:citation (REUSE.toml is the source), commit the render\n"
         ),
     )
+
+
+@pytest.mark.usefixtures("_elsewhere")
+def test_a_git_dir_naming_another_repository_hides_no_workflow(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The workflows read are the working tree's, whatever GIT_DIR says."""
+    tree.plant({".github/workflows/a.yml": MINT})
+    status, out, err = run(capfd)
+    assert (status, out) == (1, "")
+    assert err.splitlines()[1] == "  .github/workflows/a.yml"
 
 
 def test_a_request_after_a_comment_line_is_named(
@@ -243,7 +267,16 @@ def test_no_reuse_is_red(
 def test_agreeing_citation_is_ok(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """A citation that is its sources' render: ok."""
     tree.rendered()
-    assert run(capfd) == (0, "lint:citation: CITATION.cff agrees with REUSE.toml\n", "")
+    assert run(capfd) == (0, AGREES, "")
+
+
+@pytest.mark.usefixtures("_elsewhere")
+def test_a_git_dir_naming_another_repository_hides_no_source(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The citation and its source are the working tree's (#2013)."""
+    tree.rendered()
+    assert run(capfd) == (0, AGREES, "")
 
 
 def test_drift_is_red_with_its_diff(

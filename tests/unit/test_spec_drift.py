@@ -522,6 +522,15 @@ def test_a_page_with_no_rows_is_a_refusal(planted: Planted) -> None:
     )
 
 
+def test_the_reds_of_one_run_are_one_group(planted: Planted) -> None:
+    """The refusals are raised together, the group saying what they are."""
+    planted.write(spec_drift.REQUIREMENTS, "")
+    planted.track(planted.tree)
+    with pytest.RaisesGroup(findings.RefusedError) as red:
+        spec_drift.judge()
+    assert red.value.message == "the matrix or its mappings disagree"
+
+
 def test_each_coverage_defect_is_a_refusal_of_its_own() -> None:
     """An unmapped id and a stale one: two refusals, in that order."""
     refused = list(spec_drift.coverage(["a 1", "b 2"], ["b", "c"]))
