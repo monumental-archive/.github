@@ -28,6 +28,7 @@ on its output.
 """
 
 import argparse
+import io
 import re
 from pathlib import Path
 
@@ -94,6 +95,30 @@ def right(key: str, line: str) -> bool:
     return bare(line) == WANT_CANCEL
 
 
+def block(lines: list[str]) -> range | None:
+    """Find the lines of the workflow's top-level concurrency block.
+
+    The block runs to its last indented line: a blank line or a comment
+    at column 0 does not end it, and one after its last line is not its.
+
+    Returns:
+        The indexes of the lines under `concurrency:`, or None when the
+        workflow has no top-level block.
+
+    """
+    start = next((i for i, line in enumerate(lines) if BLOCK.match(line)), None)
+    if start is None:
+        return None
+    end = start + 1
+    for i, line in enumerate(lines[end:], end):
+        if not line.strip() or line.startswith("#"):
+            continue
+        if not line.startswith((" ", "\t")):
+            break
+        end = i + 1
+    return range(start + 1, end)
+
+
 def fix(text: str) -> str | None:
     """Rewrite the top-level concurrency block of one caller.
 
@@ -101,24 +126,14 @@ def fix(text: str) -> str | None:
         The new text, or None when the file has no top-level block.
 
     """
-    lines = text.splitlines(keepends=True)
-    start = next((i for i, line in enumerate(lines) if BLOCK.match(line)), None)
-    if start is None:
+    # A line ends at a newline alone, as the lint's do; splitlines() has more.
+    lines = io.StringIO(text).readlines()
+    held = block(lines)
+    if held is None:
         return None
-    end = next(
-        (
-            i
-            for i in range(start + 1, len(lines))
-            if lines[i][:1] not in {" ", "\t"} and lines[i].strip()
-        ),
-        len(lines),
-    )
-    # The block's own line is not blank, so this stops there at the latest.
-    while not lines[end - 1].strip():
-        end -= 1
     seen = set()
     indent = "  "
-    for i in range(start + 1, end):
+    for i in held:
         match = LINE.match(lines[i])
         if match is None:
             continue
@@ -131,9 +146,9 @@ def fix(text: str) -> str | None:
     missing = [
         f"{indent}{key}: {value}\n" for key, value in WANTED.items() if key not in seen
     ]
-    if missing and not lines[end - 1].endswith("\n"):
-        lines[end - 1] += "\n"
-    lines[end:end] = missing
+    if missing and not lines[held.stop - 1].endswith("\n"):
+        lines[held.stop - 1] += "\n"
+    lines[held.stop : held.stop] = missing
     return "".join(lines)
 
 

@@ -142,6 +142,22 @@ TAB_CANCEL = CANCEL.replace("  ", "\t", 1)
             "env:\n  group: x\nconcurrency:\n" + GROUP + CANCEL,
             id="a group line above the block is not the block's",
         ),
+        pytest.param(
+            "concurrency:\n# why\n  group: x\n# and\n"
+            "  cancel-in-progress: true\njobs: {}\n",
+            "concurrency:\n# why\n" + GROUP + "# and\n" + CANCEL + "jobs: {}\n",
+            id="a comment at column 0 does not end the block",
+        ),
+        pytest.param(
+            "concurrency:\n" + GROUP + "\n# the jobs\njobs: {}\n",
+            "concurrency:\n" + GROUP + CANCEL + "\n# the jobs\njobs: {}\n",
+            id="a missing line goes before the next key's comment",
+        ),
+        pytest.param(
+            "concurrency:\n  group: x # a\u2028b\fc\n" + CANCEL,
+            "concurrency:\n" + GROUP.replace("\n", " # a\u2028b\fc\n") + CANCEL,
+            id="a line ends at a newline alone",
+        ),
     ],
 )
 def test_the_block_is_rewritten_and_nothing_else(text: str, want: str) -> None:
