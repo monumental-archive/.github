@@ -17,8 +17,8 @@ runner names one) writes the report the weekly audit leg puts in the
 job summary: the ratio over the window and the "no test" fixes since
 `--recent`. A report, not a gate (#1335): every outcome exits 0. Only
 a usage or git error exits non-zero, because a ratio read from a
-repository this could not read is not a measurement: git's is a
-refusal in its own words, status 2, written by the launcher (#2706),
+repository this could not read is not a measurement: git's is the
+belt's one refusal of a git that cannot answer (belt/tracked.py, #2453),
 whatever its reason, a directory that is no repository included. What
 git says is read from its status, never from its words (#2803).
 
@@ -36,11 +36,10 @@ import itertools
 import os
 import pathlib
 import re
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from belt import findings, typed_std
+from belt import findings, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -171,11 +170,6 @@ PIN_TOKENS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bv?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?\b"), "<ver>"),
 )
 
-# The status when git could not read the repository: nothing measured.
-UNREAD = 2
-# The status git answers a question "no" with.
-NO = 1
-
 TEST_ADDED = "test added"
 NO_TEST = "no test"
 NOT_CODE = "not a code fix"
@@ -200,70 +194,6 @@ class Change:
 
     status: str  # git's A/M/D/T
     path: str
-
-
-class GitError(findings.RefusedError):
-    """git exited non-zero: a refusal in its words, holding its status."""
-
-    def __init__(
-        self, args: tuple[str, ...], done: subprocess.CompletedProcess[str]
-    ) -> None:
-        """Say what git was asked and what it said; nothing was measured."""
-        super().__init__(f"git {' '.join(args)}: {done.stderr.strip()}", status=UNREAD)
-        self.returncode = done.returncode
-
-
-def git(repo: pathlib.Path, *args: str) -> str:
-    """Run git in `repo`.
-
-    Returns:
-        git's standard output.
-
-    Raises:
-        GitError: git exited non-zero.
-
-    """
-    done = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        errors="replace",
-    )
-    if done.returncode != 0:
-        raise GitError(args, done)
-    return done.stdout
-
-
-def asked(repo: pathlib.Path, *args: str) -> str | None:
-    """Ask git a question it answers "no" to with status 1.
-
-    Returns:
-        git's standard output; None when the answer is no.
-
-    Raises:
-        GitError: git exited with any other status than 0.
-
-    """
-    try:
-        return git(repo, *args)
-    except GitError as refused:
-        if refused.returncode != NO:
-            raise
-        return None
-
-
-def unborn(repo: pathlib.Path) -> bool:
-    """Ask whether the current branch has no commits yet.
-
-    A detached HEAD is on no branch: it names a commit itself.
-
-    Returns:
-        True when HEAD names a branch and no ref by that name exists.
-
-    """
-    branch = asked(repo, "symbolic-ref", "-q", "HEAD")
-    if branch is None:
-        return False
-    return asked(repo, "show-ref", "--verify", "--quiet", branch.strip()) is None
 
 
 def is_test_path(path: str) -> bool:
@@ -346,7 +276,8 @@ def empty_tree(repo: pathlib.Path) -> str:
         Its id in this repository's object format.
 
     """
-    return git(repo, "hash-object", "-t", "tree", os.devnull).strip()
+    command = ["hash-object", "-t", "tree", os.devnull]
+    return tracked.answer("name the empty tree", command, repo).decode().strip()
 
 
 def changes(repo: pathlib.Path, base: str, sha: str) -> list[Change]:
@@ -356,8 +287,9 @@ def changes(repo: pathlib.Path, base: str, sha: str) -> list[Change]:
         One Change per path; a rename is a delete and an add.
 
     """
-    out = git(repo, "diff-tree", "-r", "-z", "--name-status", base, sha)
-    fields = [f for f in out.split("\0") if f]
+    command = ["diff-tree", "-r", "-z", "--name-status", base, sha]
+    out = tracked.answer(f"list what {sha} changed", command, repo)
+    fields = [f for f in out.decode(errors="replace").split("\0") if f]
     return [Change(fields[i][0], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
 
 
@@ -368,7 +300,9 @@ def patch_of(repo: pathlib.Path, base: str, sha: str, path: str) -> str:
         The patch.
 
     """
-    return git(repo, "diff-tree", "-p", base, sha, f":(literal){path}")
+    command = ["diff-tree", "-p", base, sha, f":(literal){path}"]
+    patch = tracked.answer(f"diff {path} in {sha}", command, repo)
+    return patch.decode(errors="replace")
 
 
 def judge_paths(
@@ -434,14 +368,15 @@ def fix_commits(
         (sha, first parent or the empty tree, date, subject, scope).
 
     """
-    if rev == "HEAD" and unborn(repo):
+    if rev == "HEAD" and tracked.unborn(repo):
         return  # a branch with no commits yet has no fixes to count
-    args = ["log", "-z", "--format=%H%x1f%P%x1f%cs%x1f%s"]
+    command = ["log", "-z", "--format=%H%x1f%P%x1f%cs%x1f%s"]
     if since:
-        args.append(f"--since={since}")
+        command.append(f"--since={since}")
     if until:
-        args.append(f"--until={until}")
-    records = git(repo, *args, rev, "--").split("\0")
+        command.append(f"--until={until}")
+    log = tracked.answer(f"walk {rev!r}", [*command, rev, "--"], repo)
+    records = log.decode(errors="replace").split("\0")
     for sha, parents, date, subject in (r.split("\x1f", 3) for r in records if r):
         match = FIX_SUBJECT.match(subject)
         if match is None:
@@ -553,8 +488,7 @@ def main(argv: list[str]) -> int:
         0 for every measurement, whatever the ratio.
 
     Raises:
-        findings.RefusedError: the clone is shallow, or git could not
-            read the repository; status UNREAD.
+        findings.RefusedError: the clone is shallow.
 
     """
     parser = argparse.ArgumentParser(
@@ -579,11 +513,12 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    if git(args.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+    question = ["rev-parse", "--is-shallow-repository"]
+    shallow = tracked.answer("say whether the clone is shallow", question, args.repo)
+    if shallow.strip() == b"true":
         raise findings.RefusedError(
             "the clone is shallow, so the window is cut"
-            " short and the ratio would be a guess; fetch full history",
-            status=UNREAD,
+            " short and the ratio would be a guess; fetch full history"
         )
     window = f"since {args.since}" if args.since else "all history"
     commits = measure(args.repo, args.rev, args.since, args.until)

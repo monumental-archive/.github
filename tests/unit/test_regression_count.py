@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher
+from belt import launcher, tracked
 from belt import regression_count as rc
 
 if TYPE_CHECKING:
@@ -491,7 +491,7 @@ def test_shallow_clone_is_refused(
         run_git(tmp, "clone", "--quiet", "--depth=1", f"file://{report.repo.root}", ".")
         status = launcher.ended(lambda: rc.main(["--repo", tmp]))
         err = capfd.readouterr().err
-    assert status == 2
+    assert status == 1
     assert err == (
         f"{TASK}: the clone is shallow, so the window is cut short and the"
         " ratio would be a guess; fetch full history\n"
@@ -499,56 +499,59 @@ def test_shallow_clone_is_refused(
 
 
 @pytest.mark.usefixtures("report")
-def test_a_directory_that_is_no_repository_is_ended_at_2(
+def test_a_directory_that_is_no_repository_is_ended_at_1(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """No git repository: git's words and 2, never a skip or "no fixes"."""
+    """No git repository: git's words and 1, never a skip or "no fixes"."""
     with tempfile.TemporaryDirectory() as tmp:
         status = launcher.ended(lambda: rc.main(["--repo", tmp]))
         said = capfd.readouterr()
     assert (status, *said) == (
-        2,
+        1,
         "",
         (
-            f"{TASK}: git rev-parse --is-shallow-repository: fatal: not a git"
-            " repository (or any of the parent directories): .git\n"
+            f"{TASK}: git could not say whether the clone is shallow (exit 128):"
+            " fatal: not a git repository (or any of the parent directories): .git\n"
         ),
     )
 
 
-def test_a_repository_git_refuses_to_read_is_ended_at_2(
+def test_a_repository_git_refuses_to_read_is_ended_at_1(
     report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A repository is there and git will not read it: git's words and 2."""
+    """A repository is there and git will not read it: git's words and 1."""
     (report.repo.root / ".git" / "config").write_text("[core\n")
     status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
     out, err = capfd.readouterr()
-    assert (status, out) == (2, "")
+    assert (status, out) == (1, "")
     assert err.startswith(
-        f"{TASK}: git rev-parse --is-shallow-repository: fatal: bad config line 1"
+        f"{TASK}: git could not say whether the clone is shallow (exit 128):"
+        " fatal: bad config line 1"
     )
 
 
 @pytest.mark.parametrize(
     ("ref", "said"),
     [
-        pytest.param("x\n", "git symbolic-ref -q HEAD: fatal: ", id="no id"),
+        pytest.param("x\n", "HEAD is on a branch", id="no id"),
         pytest.param(
             f"{'01' * 20}\n",
-            "git show-ref --verify --quiet refs/heads/main: fatal: ",
+            "refs/heads/main has a commit",
             id="no such object",
         ),
     ],
 )
-def test_a_broken_branch_is_ended_at_2(
+def test_a_broken_branch_is_ended_at_1(
     ref: str, said: str, report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A branch git cannot follow is not one with no commits."""
     (report.repo.root / ".git" / "refs" / "heads" / "main").write_text(ref)
     status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
     out, err = capfd.readouterr()
-    assert (status, out) == (2, "")
-    assert err.startswith(f"{TASK}: {said}")
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{TASK}: git could not say whether {said} (exit 128): fatal: "
+    )
 
 
 def test_a_detached_head_is_walked(repo_case: RepoCase) -> None:
@@ -558,36 +561,46 @@ def test_a_detached_head_is_walked(repo_case: RepoCase) -> None:
     assert repo_case.repo.verdicts() == {"fix: a": (rc.NO_TEST, "a.py")}
 
 
-@pytest.mark.usefixtures("report")
-def test_a_git_that_cannot_answer_is_a_refusal_at_2() -> None:
-    """The words git said, no subject, the status that measured nothing."""
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        pytest.raises(findings.RefusedError) as caught,
+def test_each_question_of_a_commit_is_refused_by_name(report: Report) -> None:
+    """A git that will not read the repository: which question it left unanswered."""
+    root = report.repo.root
+    (root / ".git" / "config").write_text("[core\n")
+    for ask, what in (
+        (lambda: rc.empty_tree(root), "name the empty tree"),
+        (lambda: rc.changes(root, "a", "b"), "list what b changed"),
+        (lambda: rc.patch_of(root, "a", "b", "c.py"), "diff c.py in b"),
     ):
-        rc.git(pathlib.Path(tmp), "rev-parse", "HEAD")
-    refused = caught.value
-    assert (str(refused), refused.subject, refused.status) == (
-        (
-            "git rev-parse HEAD: fatal: not a git repository (or any of the"
-            " parent directories): .git"
-        ),
-        "",
-        2,
-    )
+        with pytest.raises(
+            tracked.GitUnanswerableError,
+            match=rf"^git could not {what} \(exit 128\): fatal: bad config line 1 ",
+        ):
+            ask()
+
+
+def test_an_inherited_git_dir_does_not_outrank_the_repository_named(
+    report: Report,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """GIT_DIR at another repository, as a hook exports it: `--repo` is read (#857)."""
+    report.repo.commit("fix: here", {"a.py": "1\n"})
+    other = Repo(tmp_path_factory.mktemp("other"))
+    other.commit("fix: elsewhere", {"b.py": "1\n"})
+    monkeypatch.setenv("GIT_DIR", str(other.root / ".git"))
+    assert report.repo.verdicts() == {"fix: here": (rc.NO_TEST, "a.py")}
 
 
 @pytest.mark.parametrize("rev", ["nowhere", ""])
-def test_a_branch_git_cannot_walk_is_ended_at_2(
+def test_a_branch_git_cannot_walk_is_ended_at_1(
     rev: str, report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tip that names no commit: git's words as the one finding, status 2."""
+    """A tip that names no commit: git's words as the one finding, status 1."""
     status = launcher.ended(
         lambda: rc.main(["--repo", str(report.repo.root), "--rev", rev])
     )
     out, err = capfd.readouterr()
-    assert (status, out) == (2, "")
-    assert err.startswith(f"{TASK}: git log -z ")
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{TASK}: git could not walk '{rev}' (exit 128): ")
     assert f"fatal: bad revision '{rev}'" in err
 
 
@@ -750,6 +763,38 @@ def test_a_path_that_is_not_utf8_is_named_with_a_replacement(
     )
     repo_case.repo.git("commit", "--quiet", "-m", "fix: bytes")
     assert repo_case.repo.verdicts()["fix: bytes"] == (rc.NO_TEST, "name\ufffd.py")
+
+
+def test_a_patch_that_is_not_utf8_is_read(repo_case: RepoCase) -> None:
+    """A file in another encoding: its pin is still seen to move alone."""
+    script = repo_case.repo.root / "a.py"
+    script.write_bytes(b"# \xe9 1.2.3\n")
+    repo_case.repo.git("add", "a.py")
+    repo_case.repo.commit("feat: a")
+    script.write_bytes(b"# \xe9 1.2.4\n")
+    repo_case.repo.git("add", "a.py")
+    repo_case.repo.commit("fix: move the pin")
+    assert repo_case.repo.verdicts()["fix: move the pin"][0] == rc.NOT_CODE
+
+
+def test_a_subject_that_is_not_utf8_is_read_with_a_replacement(
+    repo_case: RepoCase,
+) -> None:
+    """A byte that is no text in a commit's message: named, never a traceback.
+
+    `git commit` writes such a message as UTF-8, so the object is made.
+    """
+    sha = repo_case.repo.commit("fix: @", {"a.py": "1\n"})
+    written = repo_case.repo.git("cat-file", "commit", sha).encode()
+    made = subprocess.run(
+        ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+        cwd=repo_case.repo.root,
+        input=written.replace(b"fix: @", b"fix: \xff"),
+        capture_output=True,
+        check=True,
+    )
+    repo_case.repo.git("reset", "--quiet", "--hard", made.stdout.decode().strip())
+    assert list(repo_case.repo.verdicts()) == ["fix: \ufffd"]
 
 
 def test_a_subject_is_read_whole(repo_case: RepoCase) -> None:

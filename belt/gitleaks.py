@@ -23,8 +23,6 @@ words; 1 for a history git cannot walk; 127 for no gitleaks, in one line
 """
 
 import argparse
-import os
-import subprocess
 
 from belt import tool_run, tracked
 from belt.skipped import skipped
@@ -33,12 +31,11 @@ from belt.skipped import skipped
 def main(argv: list[str]) -> int:
     """Scan the repository's history for secrets.
 
+    A git that cannot walk that history is tracked's refusal.
+
     Returns:
         0 on a skip, else gitleaks' status; argparse's 2 on a usage
         error.
-
-    Raises:
-        tracked.GitUnanswerableError: git could not walk HEAD's history.
 
     """
     argparse.ArgumentParser(
@@ -46,12 +43,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if tracked.unborn():
         return skipped("no commits")
-    walked = subprocess.run(["git", "rev-list", "--count", "HEAD"], capture_output=True)
-    if walked.returncode != 0:
-        raise tracked.GitUnanswerableError(
-            f"git could not walk HEAD's history (exit {walked.returncode}):"
-            f" {os.fsdecode(walked.stderr).strip()}"
-        )
+    tracked.answer("walk HEAD's history", ["rev-list", "--count", "HEAD"])
     return tool_run.run([
         "gitleaks",
         "git",

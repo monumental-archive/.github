@@ -144,6 +144,22 @@ def test_an_untracked_listing_git_cannot_make_raises_the_one_error(
         tracked.untracked(root=tmp_path)
 
 
+def test_an_answer_is_gits_standard_output(names: Path) -> None:
+    """Any other command: the bytes git printed, in the root given."""
+    asked = ["ls-files", "-z", "plain.md"]
+    assert tracked.answer("list a file", asked, names) == b"plain.md\0"
+
+
+def test_an_answer_git_does_not_give_raises_the_one_error(names: Path) -> None:
+    """Status 1 is no answer here: what git could not do, and its status."""
+    asked = ["ls-files", "--error-unmatch", "loose"]
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list a file \(exit 1\): error: pathspec 'loose' did",
+    ):
+        tracked.answer("list a file", asked, names)
+
+
 def test_stdin_paths_reads_a_nul_separated_list(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
