@@ -1,7 +1,7 @@
 """Find a repository's Python properties and run them (#1332, #2191).
 
 The body of `test:python-properties` (the gate, `gate`) and
-`audit:python-properties` (the Monday audit, `audit`), one command so
+`audit:python-properties` (the deep tests, `audit`), one command so
 the two tasks find the same files the same way.
 
 The subject is every tracked `prop_*.py` outside vendor/. Those files

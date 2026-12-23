@@ -440,11 +440,11 @@ repeats the suite once per mutant, runs on its own weekly mutation
 workflow, apart from the audit, never on a pull request. Anything
 that is random (the random half of property testing), needs a
 second toolchain (Rust branch coverage) or re-runs the suite at
-several times its cost (Go condition coverage) runs on the Monday
-audit, never on a pull request. One exception reads the network, by
-name (#2727): a release commit in the merge queue is triaged against
-the advisory feed, because that merge is the release's commitment
-point. Every other commit, and every pull-request run, stays
+several times its cost (Go condition coverage) runs in the deep
+tests (`deep-tests`), never on a pull request. One exception reads the
+network, by name (#2727): a release commit in the merge queue is
+triaged against the advisory feed, because that merge is the release's
+commitment point. Every other commit, and every pull-request run, stays
 deterministic.
 
 ### Every defect issue carries the regression line

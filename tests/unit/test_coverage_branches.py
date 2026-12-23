@@ -192,7 +192,7 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     said = " ".join(capfd.readouterr().out.split())
     assert said.startswith(
         "usage: belt coverage-branches [-h]"
-        " Hold the Rust branch-coverage floor on the Monday cron (#1359). "
+        " Hold the Rust branch-coverage floor in the deep tests (#1359). "
     ), said
 
 
