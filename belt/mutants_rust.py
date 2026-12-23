@@ -58,6 +58,15 @@ own child's environment, so no run sees another's (#1774, #1940). A
 crate that cannot be provisioned, or whose headers are not pinned, is
 red by name and the leg still reports the rest.
 
+EVERY RUN BUILDS INCREMENTALLY, wherever it runs (#2990). cargo-mutants
+builds every mutant in one directory so that each rebuilds only what the
+mutation reached. cargo 1.99 turned incremental compilation off by
+default where `CI` is set, which suits a job that builds once; here it
+rebuilds the crate whole for every mutant. Measured on iiif-server's
+weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
+is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
+says. The listings compile nothing and take the caller's.
+
 ONE SHARD, NAMED ONCE. repo-mutants.yml's matrix runs the leg as one
 shard, MUTANTS_SHARD=k/n (belt/shard.py, the one reader, #2199);
 unset, the whole population, named 1/1. A shard takes every n-th
@@ -785,7 +794,8 @@ class Leg:
 
         The records' exclusions cut every listing but the `--no-config`
         ones: the whole population, which they are held against, and
-        what is judged of it, which they are counted against.
+        what is judged of it, which they are counted against. The run
+        alone compiles, and is given incremental builds.
         """
         names = listing(["--no-config", *flags], env)
         selecting = self.judging.selecting
@@ -822,7 +832,7 @@ class Leg:
                 *self.sharding,
                 *cut,
             ],
-            env=env,
+            env={**env, "CARGO_INCREMENTAL": "1"},
         ).returncode
         self.log.append(Run(name, plan, names, out, status))
 
