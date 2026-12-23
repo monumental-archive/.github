@@ -15,12 +15,11 @@ command:
   allow loses to the belt's later `-D` flags today and would win the
   day the flag order changed. One rule for every tool's table.
 
-Reads tracked paths, NUL-separated on stdin (`org_tracked`, #1986), or
-as a list from `check`, which belt/rust_lint.py calls (#1911): each
+`check` reads the tracked paths belt/rust_lint.py names (#1911): each
 `Cargo.toml` is decoded with `tomllib` (through `decoded`, never
-grepped), every other path is read as Rust source. Prints one finding
-per line to stderr, then the remedy, and exits 1; prints nothing and
-exits 0 when clean.
+grepped), every other path is read as Rust source. It writes what it
+finds, then the remedy, as findings, which the launcher reds (#2280),
+and nothing when clean.
 A tracked path missing from the working tree is not a build input and
 is passed over, as the task's other per-file checks pass it over.
 
@@ -28,7 +27,7 @@ A crate-level allow or expect of a whole clippy GROUP is refused
 alongside all of that, line by line, with its own message: the grep
 `lint:rust` ran in its body until the body's line debt asked for it
 here (#1857). Every path meets both checks and every finding is said
-before the one red (#2500).
+(#2500).
 
 The source scan is a small lexer, not a line grep: rustfmt breaks a
 long `#![cfg_attr(…)]` across lines, and a doc comment, a string or a
@@ -36,14 +35,12 @@ block comment can hold the text `#![allow(` without being an
 attribute. An inner `#![expect(…)]` stays legal everywhere.
 """
 
-import argparse
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import findings
 from belt.decoded import UndecodableError, is_object, load_text, load_toml
-from belt.tracked import stdin_paths
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -244,30 +241,12 @@ def group_suppressed(path: Path) -> bool:
     return GROUP.search(text) is not None
 
 
-def main(argv: list[str]) -> int:
-    """Check every path on stdin and report what clippy cannot see.
-
-    Returns:
-        A process exit status: 0 clean, 1 on any finding or refusal.
-
-    """
-    argparse.ArgumentParser(
-        prog="belt rust-suppressions",
-        description="Check every path on stdin and report what clippy cannot see",
-    ).parse_args(argv)
-    return check(stdin_paths())
-
-
-def check(names: list[str]) -> int:
+def check(names: list[str]) -> None:
     """Check the named paths and report what clippy cannot see.
 
     Every path is judged by both checks, and every finding is said
-    before the one red (#2500): a group suppression, or a file that
-    cannot be decoded, hides nothing found in the others.
-
-    Returns:
-        A process exit status: 0 clean, 1 on any finding or refusal.
-
+    (#2500): a group suppression, or a file that cannot be decoded,
+    hides nothing found in the others.
     """
     blanket = [name for name in names if group_suppressed(Path(name))]
     if blanket:
@@ -276,16 +255,12 @@ def check(names: list[str]) -> int:
             " ".join(["crate-level suppression of a whole clippy group:", *blanket]),
             GROUP_MESSAGE,
         )
-    refused: list[tuple[str, str]] = []
     found: list[str] = []
     for name in names:
         try:
             found.extend(unseen(Path(name)))
         except UndecodableError as error:
-            refused.append((name, str(error)))
-    for name, why in refused:
-        findings.finding(name, why)
+            findings.finding(name, str(error))
     if found:
         findings.finding("", "suppression clippy's allow_attributes cannot see:", found)
         findings.finding("", REMEDY, REMEDY_DETAIL)
-    return 1 if blanket or refused or found else 0
