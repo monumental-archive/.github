@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher
+from belt import findings, launcher
 from belt import licence_texts as lt
 
 if TYPE_CHECKING:
@@ -100,7 +100,13 @@ def test_no_licence_is_red(
     capfd: pytest.CaptureFixture[str], listed: Callable[[dict[str, str]], None]
 ) -> None:
     """No LICENSE and no LICENSES/ outside vendor/: red (fails before)."""
-    listed({"README.md": "x\n", "COPYING": "x\n", "vendor/LICENSE": "MIT\n"})
+    listed({
+        "README.md": "x\n",
+        "COPYING": "x\n",
+        "vendor/LICENSE": "MIT\n",
+        "vendor/LICENSE.md": "MIT\n",
+        "vendor/LICENSES/MIT.txt": "MIT\n",
+    })
     assert run(capfd) == (
         1,
         "",
@@ -147,6 +153,28 @@ def test_an_untracked_text_does_not_count(
     })
     (tmp_path / "LICENSES").mkdir()
     (tmp_path / "LICENSES" / "MIT.txt").write_text("MIT\n")
+    assert run(capfd) == (
+        1,
+        "",
+        "lint:licence: REUSE.toml names MIT, and LICENSES/MIT.txt is not tracked\n",
+    )
+
+
+def test_a_git_dir_naming_another_repository_moves_nothing(
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """A hook's GIT_DIR names another repository; the tree's own is judged."""
+    listed({
+        "LICENSE": "0BSD\n",
+        "REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "MIT"\n',
+    })
+    other = tmp_path_factory.mktemp("other")
+    track(other)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     assert run(capfd) == (
         1,
         "",
@@ -355,6 +383,16 @@ def test_every_reuse_toml_is_judged_past_a_red_one(
     assert lines[-1] == (
         "lint:licence: d/REUSE.toml names MIT, and LICENSES/MIT.txt is not tracked"
     )
+
+
+def test_the_defects_are_one_group_of_refusals(
+    listed: Callable[[dict[str, str]], None],
+) -> None:
+    """A refusal per defect, raised together under the lint's name."""
+    listed({"REUSE.toml": FIXTURE_ENTRY, "LICENSES/0BSD.txt": "0BSD\n"})
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as red:
+        lt.main([])
+    assert red.value.message == "lint:licence is red"
 
 
 def test_no_annotations_is_green(

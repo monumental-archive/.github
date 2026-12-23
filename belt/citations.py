@@ -171,33 +171,22 @@ def cited_runs(texts: list[str], owner: str) -> list[str]:
     return sorted({m.group(0) for text in texts for m in run.finditer(text)})
 
 
-def documents(top: Path) -> list[str]:
-    """Read docs/ from git.
+def undocumented(top: Path) -> findings.RefusedError:
+    """Say why docs/ holds no tracked markdown.
 
     Returns:
-        The tracked markdown under docs/.
-
-    Raises:
-        findings.RefusedError: docs/ is missing, or holds no markdown.
+        The refusal: docs/ is missing, or none of its files is markdown.
 
     """
     if not tracked.tracked("docs", root=top):
-        raise findings.RefusedError(
+        return findings.RefusedError(
             "on the canon, and the input this leg walks is missing: docs/",
             ["a canon-only audit reds on a missing input, never skips (#738)."],
         )
-    docs = tracked.tracked("docs/*.md", root=top)
-    if not docs:
-        raise findings.RefusedError(
-            "on the canon, and docs/ holds no tracked markdown —",
-            [
-                (
-                    "there is nothing to resolve, so there is nothing to report"
-                    " clean (#738)."
-                ),
-            ],
-        )
-    return docs
+    return findings.RefusedError(
+        "on the canon, and docs/ holds no tracked markdown —",
+        ["there is nothing to resolve, so there is nothing to report clean (#738)."],
+    )
 
 
 def unresolved(
@@ -238,22 +227,19 @@ def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
         ExceptionGroup: of a findings.RefusedError per missing input.
 
     """
-    refused: list[findings.RefusedError] = []
-    docs: list[str] = []
-    try:
-        docs = documents(top)
-    except findings.RefusedError as missing:
-        refused.append(missing)
-    if net is None:
-        if shutil.which("gh") is None:
-            refused.append(findings.RefusedError("gh missing"))
-        net = Network()
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
+    docs = tracked.tracked("docs/*.md", root=top)
+    reachable = net is not None or shutil.which("gh") is not None
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    if docs and reachable and owner:
+        return docs, net or Network(), owner
+    missing: list[findings.RefusedError] = []
+    if not docs:
+        missing.append(undocumented(top))
+    if not reachable:
+        missing.append(findings.RefusedError("gh missing"))
     if not owner:
-        refused.append(findings.RefusedError(OWNER_UNSET))
-    if refused:
-        raise ExceptionGroup("audit:citations cannot start", refused)
-    return docs, net, owner
+        missing.append(findings.RefusedError(OWNER_UNSET))
+    raise ExceptionGroup("audit:citations cannot start", missing)
 
 
 def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) -> int:
