@@ -54,7 +54,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -181,12 +181,8 @@ def planned_head(repo: str, sha: str) -> str:
     """
     planned = sha
     if os.environ.get("GITHUB_EVENT_NAME") == "release":
-        planned = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
+        command = ["rev-parse", "HEAD"]
+        planned = tracked.answer("name the planned commit", command).decode().strip()
     owner, name = repo.split("/")
     query = (
         f'{{ repository(owner: "{owner}", name: "{name}")'

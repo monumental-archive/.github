@@ -24,6 +24,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import tracked
 from belt.release import source_archive as source
 
 # GitHub's own alphabets: an owner is letters, digits and hyphens; a
@@ -73,7 +74,7 @@ class FakeGit:
         """Start with no `git archive` call seen."""
         self.calls: list[list[str]] = []
 
-    def __call__(self, *args: str) -> bytes:
+    def __call__(self, _what: str, args: list[str], _root: Path | None = None) -> bytes:
         """Answer one run, keeping an `archive` call's arguments.
 
         Returns:
@@ -81,8 +82,8 @@ class FakeGit:
 
         """
         if args[0] == "ls-files":
-            return b"a\nb\n"
-        self.calls.append(list(args))
+            return b"a\0b\0"
+        self.calls.append(args)
         Path(args[args.index("-o") + 1]).write_bytes(ARCHIVE)
         return b""
 
@@ -101,7 +102,7 @@ def test_one_leading_dot_stripped(owner: str, name: str, version: str) -> None:
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
     ):
-        patched.setattr(source, "git", git)
+        patched.setattr(tracked, "answer", git)
         patched.chdir(tmp)
         env = {"VERSION": version, "GITHUB_REPOSITORY": f"{owner}/{name}"}
         notice = source.build(env)

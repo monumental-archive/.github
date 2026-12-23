@@ -14,14 +14,13 @@ the body `--jq` filtered, as `gh api --include` prints them.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, tracked
 from belt.release import forge
 
 if TYPE_CHECKING:
@@ -227,7 +226,10 @@ def test_a_checkout_that_names_no_head_ends_the_read(
     """A `git rev-parse` that fails raises; the head is never asked."""
     monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
     stub.answer(status=128)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not name the planned commit \(exit 128\): ",
+    ):
         forge.planned_head(REPO, OID)
     assert [c.argv for c in stub.calls()] == [["git", "rev-parse", "HEAD"]]
 
