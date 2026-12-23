@@ -659,7 +659,7 @@ python = "3.15.3"
 # docs/tooling-verdicts.md. A pipx: exception: PyPI-only, no aqua
 # package; its five dependencies are unhashed in mise.lock. The config is delivered (mise/mypy.ini) and
 # lint:python-types runs it, in `ci`.
-"pipx:mypy" = "2.4.1"
+"pipx:mypy" = "2.5.0"
 
 # Canonical tasks: available in every repo via the global layer. Repos may
 # override a name; the shared workflow is the enforcement backstop.
