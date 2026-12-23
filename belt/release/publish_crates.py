@@ -65,6 +65,7 @@ import os
 import subprocess
 import urllib.error
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -90,7 +91,7 @@ TIMEOUT = 60
 
 @dataclass
 class Response:
-    """One HTTP answer: the status (None when nothing answered) and body."""
+    """One HTTP answer: the status (None when no whole one came) and body."""
 
     status: int | None
     body: bytes
@@ -113,7 +114,8 @@ def http(url: str, headers: Mapping[str, str], data: bytes | None = None) -> Res
     choice and the only two this step makes.
 
     Returns:
-        The status and body, or a None status when the host never answered.
+        The status and body, or a None status when the host never answered
+        whole: no connection, no answer in time, or one that dropped.
 
     Raises:
         findings.RefusedError: what answered is not an HTTP response.
@@ -121,20 +123,21 @@ def http(url: str, headers: Mapping[str, str], data: bytes | None = None) -> Res
     """
     try:
         req = typed_std.request(url, data=data, headers=headers)
-        with (
-            typed_std.urlopen(
-                req,
-                timeout=TIMEOUT,  # pragma: no mutate -- None waits forever where TIMEOUT stops at a minute; no row can wait either out
-            ) as resp
-        ):
-            return Response(resp.status, resp.read())
+        try:
+            with (
+                typed_std.urlopen(
+                    req,
+                    timeout=TIMEOUT,  # pragma: no mutate -- None waits forever where TIMEOUT stops at a minute; no row can wait either out
+                ) as resp
+            ):
+                return Response(resp.status, resp.read())
+        except urllib.error.HTTPError as e:
+            # The error is the response: read it, then close it.
+            with e:
+                return Response(e.code, e.read())
     except typed_std.NotAResponseError as e:
         raise findings.RefusedError(str(e), annotate=True) from None
-    except urllib.error.HTTPError as e:
-        # The error is the response: read it, then close it.
-        with e:
-            return Response(e.code, e.read())
-    except urllib.error.URLError, TimeoutError:
+    except OSError, HTTPException:
         return Response(None, b"")
 
 
@@ -328,7 +331,6 @@ def run(fetch: Fetch) -> int:
         if cksum is not None:
             held.append((name, version, cksum))
 
-    skipped: list[str] = []
     if held:
         named = [flag for name, _, _ in held for flag in ("-p", name)]
         package = ["cargo", "package", "--locked", "--no-verify", *named]
@@ -343,7 +345,6 @@ def run(fetch: Fetch) -> int:
             local = hashlib.sha256(crate.read_bytes()).hexdigest()
             if local == cksum:
                 say(f"{name}: already on crates.io at {version}, skipped")
-                skipped.append(name)
             else:
                 differs.append(
                     findings.RefusedError(
@@ -364,7 +365,7 @@ def run(fetch: Fetch) -> int:
 
     token = exchange_token(os.environ, user_agent, fetch)
     workflow_command.mask(token)
-    excludes = [flag for name in skipped for flag in ("--exclude", name)]
+    excludes = [flag for name, _, _ in held for flag in ("--exclude", name)]
     publish = ["cargo", "publish", "--workspace", "--locked", "--no-verify", *excludes]
     return subprocess.run(
         publish, env={**os.environ, "CARGO_REGISTRY_TOKEN": token}
