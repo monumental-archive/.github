@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import argparse
 import subprocess
-import sys
 from pathlib import Path
 
 from belt import decoded, findings, inputs, tracked
@@ -75,7 +74,6 @@ def run(*argv: str, quiet: bool = False) -> int:
         Its exit status.
 
     """
-    sys.stdout.flush()
     return subprocess.run(argv, stderr=subprocess.DEVNULL if quiet else None).returncode
 
 
@@ -159,10 +157,9 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         emit(outputs, "release=false")
         return 0
     version = decoded.as_str(plan.get("version"), "the plan's version")
-    base = plan.get("base")
-    current = decoded.as_str(base, "the plan's base") if base is not None else ""
+    current = decoded.as_str(plan.get("base", ""), "the plan's base")
     print(f"current: {current or '<no tag yet>'}")
-    # Flushed: a refusal below goes to stderr with no command between.
+    # Flushed: cargo's own output, or a refusal on stderr, comes next.
     print(f"next:    {version}", flush=True)
     status = refresh_lockfile() if locked else 0
     if status != 0:
@@ -183,8 +180,8 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         f"current={current}",
         f"plan={plan_path}",
     )
-    commit = decoded.as_object(plan.get("commit") or {}, "the plan's commit")
-    additions = decoded.as_array(commit.get("additions") or [], "commit.additions")
+    commit = decoded.as_object(plan.get("commit", {}), "the plan's commit")
+    additions = decoded.as_array(commit.get("additions", []), "commit.additions")
     carries = " ".join(decoded.as_str(a, "an addition") for a in additions)
     print(f"prepared {version} ({carries})")
     return 0
