@@ -82,13 +82,8 @@ def running() -> str | None:
     return None
 
 
-def seams(files: list[str]) -> bool:
-    """Name every seam in the files, as one finding.
-
-    Returns:
-        True when there is one.
-
-    """
+def seams(files: list[str]) -> None:
+    """Name every seam in the files, as one finding."""
     lines = [
         f"{name}:{line}: {reason}"
         for name in files
@@ -96,16 +91,10 @@ def seams(files: list[str]) -> bool:
     ]
     if lines:
         findings.finding("", "these lower the org's level for their own file:", lines)
-    return bool(lines)
 
 
-def check(cfg: Path, exe: str, files: list[str], roots: str) -> bool:
-    """Run mypy once, on one interpreter, its findings printed.
-
-    Returns:
-        True when the run is red.
-
-    """
+def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
+    """Run mypy once, on one interpreter, its output printed, a red run a finding."""
     done = subprocess.run(
         ["mypy", "--config-file", str(cfg), "--python-executable", exe, *files],
         env={**os.environ, "MYPYPATH": roots},
@@ -116,8 +105,7 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> bool:
     out = done.stdout.rstrip("\n")
     if out:
         print(out, flush=True)
-    unloaded = f"{cfg}:" in out
-    if unloaded:
+    if f"{cfg}:" in out:
         findings.finding(
             "",
             f"mypy did not load {cfg} cleanly (above) — its defaults would be in force",
@@ -128,7 +116,6 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> bool:
             f"mypy exited {done.returncode}; findings above, fixed in the"
             " code, never by lowering a level",
         )
-    return unloaded or done.returncode != 0
 
 
 def pinned_mypy(belt: Path) -> str:
@@ -216,12 +203,13 @@ def main(argv: list[str]) -> int:
         return skipped("no Python tracked")
     version = pinned_mypy(MISE)
     runs = interpreters(task, files)
-    red = seams(files)
+    before = findings.written()
+    seams(files)
     roots = import_roots(files)
     for exe, population in runs:
         if population:
-            red = check(MISE / "mypy.ini", exe, population, roots) or red
-    if red:
+            check(MISE / "mypy.ini", exe, population, roots)
+    if findings.written() > before:
         return 1
     print(f"{task}: {len(files)} file(s) clean under mypy {version}")
     return 0
