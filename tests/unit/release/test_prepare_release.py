@@ -436,6 +436,34 @@ def test_a_silent_range_releases_nothing_and_says_so(derived: Tree) -> None:
     assert not derived.cargo_log.exists()
 
 
+@pytest.mark.parametrize(
+    "plan",
+    [
+        pytest.param('{"release": true, "version": "1.0.0"}', id="no-commit"),
+        pytest.param(
+            '{"release": true, "version": "1.0.0", "commit": {}}', id="no-additions"
+        ),
+    ],
+)
+def test_a_plan_that_adds_no_file_is_stated_as_carrying_none(
+    tree: Tree, plan: str
+) -> None:
+    """Stele omits an empty list and an absent commit: neither is a refusal."""
+    tree.stele_writes(plan)
+    assert tree.prepare() == (
+        0,
+        "current: <no tag yet>\nnext:    1.0.0\nprepared 1.0.0 ()\n",
+        "",
+    )
+    assert tree.outputs.read_text() == (
+        "branch=release/next\n"
+        "release=true\n"
+        "version=1.0.0\n"
+        "current=\n"
+        f"plan={tree.plan}\n"
+    )
+
+
 # The lockfile, by cargo: offline first, quietly; online when it fails.
 OFFLINE = "update --workspace --offline\n"
 ONLINE = "update --workspace\n"
@@ -524,11 +552,11 @@ def test_an_untracked_next_sql_stub_is_not_a_refusal(derived: Tree) -> None:
             "the plan's base is not a string",
         ),
         (
-            '{"release": true, "version": "1.0.0"}',
+            '{"release": true, "version": "1.0.0", "commit": "x"}',
             "the plan's commit is not an object",
         ),
         (
-            '{"release": true, "version": "1.0.0", "commit": {}}',
+            '{"release": true, "version": "1.0.0", "commit": {"additions": "x"}}',
             "commit.additions is not a list",
         ),
         (

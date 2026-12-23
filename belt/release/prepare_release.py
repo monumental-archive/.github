@@ -180,8 +180,8 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         f"current={current}",
         f"plan={plan_path}",
     )
-    commit = decoded.as_object(plan.get("commit"), "the plan's commit")
-    additions = decoded.as_array(commit.get("additions"), "commit.additions")
+    commit = decoded.as_object(plan.get("commit", {}), "the plan's commit")
+    additions = decoded.as_array(commit.get("additions", []), "commit.additions")
     carries = " ".join(decoded.as_str(a, "an addition") for a in additions)
     print(f"prepared {version} ({carries})")
     return 0
