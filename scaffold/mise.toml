@@ -35,9 +35,11 @@ lockfile = true
 # backend builds it with the toolchain above (the govulncheck pattern).
 # rust-src on the nightly is not optional: audit:fuzz runs `--careful`,
 # which implies -Zbuild-std and rebuilds the standard library from source.
+# Nor is llvm-tools: audit:coverage-branches measures on that nightly, and
+# belt/coverage_measure.py refuses it without them.
 # rust = [
 #   { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" },
-#   { version = "nightly-YYYY-MM-DD", components = "rust-src" },
+#   { version = "nightly-YYYY-MM-DD", components = "rust-src,llvm-tools" },
 # ]
 # "cargo:cargo-fuzz" = "0.13.2"
 # Go repos: the toolchain, plus govulncheck as a build input (no
