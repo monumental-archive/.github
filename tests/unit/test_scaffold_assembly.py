@@ -55,13 +55,22 @@ PROBE = {
 }
 ASSEMBLED = f"{TASK}: 4 stub(s) assembled into a scratch repository"
 GREEN = f"{TASK}: 2 fixer(s) then 3 gate task(s), all green"
-# The git variables that point a git at another repository.
-OVERRIDES = {
-    "GIT_DIR": ".git",
-    "GIT_WORK_TREE": "",
-    "GIT_INDEX_FILE": ".git/index",
-    "GIT_OBJECT_DIRECTORY": ".git/objects",
-    "GIT_COMMON_DIR": ".git",
+# The only git variables a call meets: every input git takes from the
+# machine shut, and who commits in the scratch tree.
+GIT = {
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": "/dev/null",
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": "/dev/null",
+    "GIT_ATTR_NOSYSTEM": "1",
+    "GIT_TEMPLATE_DIR": "",
+    "GIT_AUTHOR_NAME": "scaffold probe",
+    "GIT_AUTHOR_EMAIL": "probe@invalid",
+    "GIT_COMMITTER_NAME": "scaffold probe",
+    "GIT_COMMITTER_EMAIL": "probe@invalid",
 }
 # The stub mise, its listing, status and red tasks beside it. A red task
 # says a mise warning among its last twenty lines, one line on stderr
@@ -71,9 +80,9 @@ import json, os, shutil, sys
 from pathlib import Path
 here = Path(__file__).parent
 args = sys.argv[1:]
-met = ("MISE_GLOBAL_CONFIG_FILE", "MISE_TRUSTED_CONFIG_PATHS", *OVERRIDES)
+met = ("MISE_GLOBAL_CONFIG_FILE", "MISE_TRUSTED_CONFIG_PATHS", "GIT_")
 with (here / "calls").open("a") as calls:
-    env = {name: os.environ[name] for name in met if name in os.environ}
+    env = {k: v for k, v in os.environ.items() if k.startswith(met)}
     calls.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": env}) + "\\n")
 if args == ["tasks", "ls", "--hidden", "--json"]:
     shutil.copytree(".", here / "assembled")
@@ -128,7 +137,7 @@ class Canon:
         """Name the canon and the stub's directory under `root`."""
         self.tree = root / "canon"
         self.bin = root / "bin"
-        self.gitconfig = root / "gitconfig"
+        self.home = root / "home"
 
     def answer(self, *tasks: str, status: int = 0, red: tuple[str, ...] = ()) -> None:
         """Have the stub list `tasks`, exit `status`, and fail each `red` one."""
@@ -199,12 +208,15 @@ def canon(
     track(made.tree)
     made.bin.mkdir()
     mise = made.bin / "mise"
-    mise.write_text(f"#!{sys.executable}\nOVERRIDES = {[*OVERRIDES]}\n{MISE}")
+    mise.write_text(f"#!{sys.executable}\n{MISE}")
     mise.chmod(0o755)
     made.answer(*reversed(GATES), "ci", *reversed(FIXERS), "audit:one")
-    # The scratch commit is the probe's, never signed.
-    made.gitconfig.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(made.gitconfig))
+    # A caller whose git signs with a gpg that fails: never the probe's.
+    made.home.mkdir()
+    (made.home / ".gitconfig").write_text(
+        "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
+    )
+    monkeypatch.setenv("HOME", str(made.home))
     monkeypatch.setenv("PATH", f"{made.bin}:{os.environ['PATH']}")
     monkeypatch.chdir(made.tree)
     return made
@@ -284,6 +296,7 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     env = {
         "MISE_GLOBAL_CONFIG_FILE": str(canon.tree / "mise/config.toml"),
         "MISE_TRUSTED_CONFIG_PATHS": cwd,
+        **GIT,
     }
     assert calls == [
         {"args": args, "cwd": cwd, "env": env}
@@ -321,52 +334,90 @@ def test_the_scratch_commit_is_the_probes(
     )
 
 
-def test_an_inherited_git_override_is_scrubbed(
+@pytest.mark.parametrize("name", [".gitconfig", ".config/git/ignore"])
+def test_the_callers_ignore_file_leaves_no_stub_out(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], name: str
+) -> None:
+    """An ignore file, configured or the per-user default: nothing is missing."""
+    ignore = canon.home / ".config/git/ignore"
+    ignore.parent.mkdir(parents=True)
+    ignore.write_text("deny.toml\nsrc/\n")
+    if name == ".gitconfig":
+        named = ignore.rename(canon.home / "ignore")
+        (canon.home / name).write_text(f"[core]\n\texcludesFile = {named}\n")
+    assert run()[0] == 0
+    assert set(canon.git("ls-files").splitlines()) == {*STUBS.values(), *PROBE}
+
+
+def test_the_callers_attributes_change_no_stub(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A per-user attributes file normalising line ends: a stub's are kept."""
+    attributes = canon.home / ".config/git/attributes"
+    attributes.parent.mkdir(parents=True)
+    attributes.write_text("deny.toml text\n")
+    (canon.tree / "scaffold/deny.toml").write_bytes(b"[graph]\r\n")
+    assert run()[0] == 0
+    assert canon.git("ls-files", "--eol", "deny.toml").startswith("i/crlf ")
+
+
+def test_the_scratch_repository_is_copied_from_no_template(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """The template git ships brings no hook and no exclude file."""
+    assert run()[0] == 0
+    git_dir = canon.bin / "assembled/.git"
+    assert not (git_dir / "hooks").exists()
+    assert not (git_dir / "info/exclude").exists()
+
+
+def test_an_inherited_git_variable_is_scrubbed(
     canon: Canon,
     run: Callable[[], tuple[int, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Overrides naming the calling repository reach no git and no task."""
-    for name, path in OVERRIDES.items():
-        monkeypatch.setenv(name, str(canon.tree / path))
-    index = (canon.tree / ".git/index").read_bytes()
-    assert run()[0] == 0
+    """The calling repository's variables reach no git and no task.
+
+    A hook of the caller's exports where its repository is, and
+    `git -c` its settings: here one that has git refuse every commit.
+    """
+    git_dir = canon.tree / ".git"
+    monkeypatch.setenv("GIT_DIR", str(git_dir))
+    monkeypatch.setenv("GIT_WORK_TREE", str(canon.tree))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(git_dir / "index"))
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'commit.cleanup'='none such'")
+    index = (git_dir / "index").read_bytes()
+    status, _, err = run()
+    assert (status, err) == (0, "")
     for call in canon.calls():
-        assert not OVERRIDES.keys() & decoded.as_object(call["env"], "env").keys()
+        met = decoded.as_object(call["env"], "env")
+        assert {name for name in met if name.startswith("GIT_")} == GIT.keys()
     assert "package.json" in canon.git("ls-files").splitlines()
-    assert (canon.tree / ".git/index").read_bytes() == index
+    assert (git_dir / "index").read_bytes() == index
     # The caller's tree was tracked, never committed: still no commit.
-    assert not list((canon.tree / ".git/refs/heads").iterdir())
+    assert not list((git_dir / "refs/heads").iterdir())
 
 
-def test_a_stub_that_cannot_be_read_is_red(
-    canon: Canon, run: Callable[[], tuple[int, str, str]]
+@pytest.mark.parametrize(
+    "name", ["scaffold/deny.toml", "LICENSE", "workflow-templates/ci.yml"]
+)
+def test_a_file_that_cannot_be_read_is_red(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], name: str
 ) -> None:
-    """A tracked stub gone from disk: red by name, mise never asked."""
-    (canon.tree / "scaffold/deny.toml").unlink()
-    assert run() == (
-        1,
-        "",
-        f"{TASK}: scaffold/deny.toml is tracked but unreadable here\n",
-    )
+    """A tracked file gone from disk: red by name, mise never asked."""
+    (canon.tree / name).unlink()
+    assert run() == (1, "", f"{TASK}: {name} is tracked but unreadable here\n")
     assert canon.calls() == []
 
 
 def test_a_commit_git_refuses_is_red(
-    canon: Canon, run: Callable[[], tuple[int, str, str]], tmp_path: Path
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A hook of the caller's refuses the scratch commit: red, mise never asked."""
-    hook = tmp_path / "hooks/pre-commit"
-    hook.parent.mkdir()
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
-    canon.gitconfig.write_text(f"[core]\n\thooksPath = {hook.parent}\n")
-    assert run() == (
-        1,
-        "",
-        f"{TASK}: the scratch repository could not be committed\n",
+    """An empty scratch tree, which git has nothing to commit in: red."""
+    assert launcher.ended(lambda: scaffold_assembly.commit(tmp_path)) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: the scratch repository could not be committed\n"
     )
-    assert canon.calls() == []
 
 
 def test_a_mise_that_cannot_list_is_red_by_its_words(
