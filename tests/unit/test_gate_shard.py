@@ -396,14 +396,14 @@ def test_no_test_task_runs_ci_test_on_each_platform(plan_state: Plan) -> None:
 
 
 def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
-    """The belt's lock holds one tool for x64 alone: arm is red, by name (#2932).
+    """The belt's lock holds two tools for x64 alone: arm is red, by name (#2932).
 
     A tool the lock covers there, and one the config no longer names,
     are not in the finding.
     """
     belt = planted_state.tree / "belt" / "config.toml"
     belt.parent.mkdir()
-    belt.write_text('[tools]\njq = "1.8.1"\nnode = "26.5.1"\n')
+    belt.write_text('[tools]\njq = "1.8.1"\nnode = "26.5.1"\nuv = "0.9.1"\n')
     platform = '[tools.{0}."platforms.{1}"]\nurl = "u"\n'
     belt.with_name("mise.lock").write_text(
         '[[tools.jq]]\nversion = "1.8.1"\n'
@@ -411,13 +411,15 @@ def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
         + '[[tools.node]]\nversion = "26.5.1"\n'
         + platform.format("node", "linux-x64")
         + platform.format("node", "linux-arm64")
+        + '[[tools.uv]]\nversion = "0.9.1"\n'
+        + platform.format("uv", "linux-x64")
         + '[[tools.gone]]\nversion = "1.0.0"\n'
         + platform.format("gone", "linux-x64")
     )
     assert planted_state.red(THREE, BOTH, belt) == [
         (
             f"shards.toml: platforms: {ARM}: the belt's mise.lock has no"
-            " entry there for jq@1.8.1"
+            " entry there for jq@1.8.1, uv@0.9.1"
         )
     ]
 
@@ -621,6 +623,25 @@ def test_a_dependency_nothing_defines(planted_state: Planted) -> None:
             "test depends on test:gone, which no tracked root mise config"
             " or the belt defines"
         )
+    ]
+
+
+def test_the_plans_defects_are_refused_together(plan_state: Plan) -> None:
+    """A defect of each leg: one group, named, a refusal for each."""
+    config = '[tasks.test]\ndepends = ["test:gone"]\n'
+    files = plan_state.plant(config, '[properties]\n"prop:gone" = 2\n')
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as caught:
+        gate_shard.plan(COSTS, files, plan_state.tree)
+    assert caught.value.message == "the plan holds defects"
+    assert [str(refusal) for refusal in caught.value.exceptions] == [
+        (
+            "test depends on test:gone, which no tracked root mise config"
+            " or the belt defines"
+        ),
+        (
+            "shards.toml: [properties] prop:gone: not a task of the properties leg"
+            " (none)"
+        ),
     ]
 
 
@@ -999,8 +1020,18 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
 def test_a_file_that_does_not_decode_is_refused(planted_state: Planted) -> None:
     """A shards.toml TOML cannot read is red, its reason named."""
     got = planted_state.red(THREE, "lint = [")
-    assert len(got) == 1
-    assert got[0].startswith(f"{gate_shard.FILE}: ")
+    assert got == ["shards.toml: Invalid value (at end of document)"]
+
+
+def test_a_tracked_file_that_is_gone_is_refused(plan_state: Plan) -> None:
+    """A shards.toml git tracks and the tree lost is red, never the defaults."""
+    gone = plan_state.tree / gate_shard.FILE
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
+        gate_shard.plan(COSTS, [gate_shard.FILE], plan_state.tree)
+    assert (caught.value.subject, str(caught.value)) == (
+        "shards.toml",
+        f"[Errno 2] No such file or directory: '{gone}'",
+    )
 
 
 def test_a_leg_that_is_no_table_is_refused(planted_state: Planted) -> None:
@@ -1577,6 +1608,54 @@ def test_a_shard_that_owes_no_times_passes_without_them(
     )
 
 
+@pytest.mark.parametrize(
+    ("runner", "units"),
+    [
+        pytest.param("pytest", [], id="dealt-nothing"),
+        pytest.param("make", ["a"], id="no-time-report-format"),
+    ],
+)
+def test_a_shard_that_owes_no_times_hides_no_later_one(
+    runner: str, units: list[str], tmp_path: Path
+) -> None:
+    """Shard 1 owes no time report; shard 2, read after it, does."""
+    ran(tmp_path, 1, runner, units, timed=False)
+    ran(tmp_path, 2, "pytest", ["b"], timed=False)
+    assert gate_shard.untimed(tmp_path) == [
+        (
+            "test:py: shard 2 of 2 ran pytest and left no time report (.pytest.xml)"
+            " beside its report"
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("[]", " is not an object"),
+        ('{"runner": 1}', ": runner is not a string"),
+        ('{"runner": "pytest", "ran": "a"}', ": ran is not a list"),
+        ('{"runner": "pytest", "ran": ["a"]}', ": task is not a string"),
+        (
+            '{"runner": "pytest", "ran": ["a"], "task": "t"}',
+            ": shard is not an integer",
+        ),
+        (
+            '{"runner": "pytest", "ran": ["a"], "task": "t", "shard": 1}',
+            ": of is not an integer",
+        ),
+    ],
+    ids=["the report", "runner", "ran", "task", "shard", "of"],
+)
+def test_a_report_off_its_shape_is_named(text: str, error: str, tmp_path: Path) -> None:
+    """A shard's report with a wrong field is refused by its file and field."""
+    path = tmp_path / f"x{shard.RAN}"
+    path.write_text(text)
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
+        gate_shard.untimed(tmp_path)
+    assert str(caught.value) == f"{path}{error}"
+
+
 TWO = {"mise.toml": THREE, gate_shard.FILE: f'{BOTH}[test]\n"test:py" = 2\n'}
 
 
@@ -1612,6 +1691,28 @@ def test_a_shard_missing_on_one_platform_is_red_there(
         f"union: {ARM}: test:py: pytest: shard(s) 2 of 2 reported nothing\n"
         f"union: {ARM}: test:py: pytest: ran on no shard: b\n"
     )
+
+
+def test_every_platforms_defects_are_refused_together(
+    gate: Gate, track: support.Track
+) -> None:
+    """No times on one platform, no shard 2 on the other: one group, each named."""
+    gate.plant(TWO, track)
+    reports = gate.tree.parent / "reports"
+    ran(reports / X64, 1, "pytest", ["a"], timed=False)
+    ran(reports / X64, 2, "pytest", ["b"], timed=True)
+    ran(reports / ARM, 1, "pytest", ["a"], timed=True)
+    with pytest.RaisesGroup(*(findings.RefusedError,) * 3) as caught:
+        gate_shard.union(str(reports))
+    assert caught.value.message == "the shards' reports"
+    assert [str(refusal) for refusal in caught.value.exceptions] == [
+        (
+            f"{X64}: test:py: shard 1 of 2 ran pytest and left no time report"
+            " (.pytest.xml) beside its report"
+        ),
+        f"{ARM}: test:py: pytest: shard(s) 2 of 2 reported nothing",
+        f"{ARM}: test:py: pytest: ran on no shard: b",
+    ]
 
 
 def test_no_mise_on_path_is_named(
@@ -1834,6 +1935,9 @@ def test_a_first_row_mise_disagrees_with_is_red(
         " and mise reads them as test:py, test:rs: a task defined where the"
         " plan cannot read it (a file task, an untracked config) cannot be split\n"
     )
+    with pytest.RaisesGroup(findings.RefusedError) as caught:
+        gate_shard.run_row("test", "test:py", 1, 1)
+    assert caught.value.message == "the plan and mise disagree"
     assert gate.calls() == []
 
 
@@ -1967,6 +2071,21 @@ def test_a_measured_rust_row_exports_its_profiles(
     assert gate.calls() == ["1/1|run test:ts", "|env --json"]
     assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set")]
     assert "PLANT_MISE_ENV" not in os.environ
+
+
+def test_side_by_side_runs_that_pass_export_after(
+    gate: Gate, track: support.Track
+) -> None:
+    """`test`'s own first row is two runs: both pass, and its report is rendered."""
+    seen = plant_export(gate, track)
+    gate.plant({"mise.toml": OWN_RUN}, track)
+    assert gate_shard.run_row("test", "test", 1, 1) == 0
+    assert gate.calls() == [
+        "1/1|run --skip-deps test",
+        "1/1|run build ::: test:pgrx",
+        "|env --json",
+    ]
+    assert seen == [(["test", "rust-export"], str(gate.bin / "run"), "set")]
 
 
 def test_a_refused_export_is_written_under_the_rows_task(
