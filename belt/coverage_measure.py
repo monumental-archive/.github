@@ -706,7 +706,7 @@ def rust_run(label: str, run: Path | None) -> RustRun:
 
     """
     surface = rust_surface()
-    derived = coverage_run.rust_env(label)
+    derived = coverage_run.rust_env(subject=findings.leg(label))
     env = os.environ | derived
     export = run / MERGED if run is not None and profiled(run, env) else None
     return RustRun(surface, env, export)
