@@ -6,10 +6,6 @@ cover its calls. They read a helper here, and nothing here guesses: a
 helper names what it runs in shapes that say so, and only those shapes
 are read.
 
-- A SCRIPT runs when it is the literal name handed to
-  `belt_scripts.script(home, "x.sh")`, the one way a helper reaches a
-  script beside it. A file name in a message, a table or a usage line
-  runs nothing.
 - A TOOL is called when its command is the literal first element (one
   word) of a list or tuple, wherever it stands: an argv, the one way a
   helper starts a tool; a module constant splatted later
@@ -20,8 +16,8 @@ are read.
   second element is a literal word also calls
   `cargo-<word>`: `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov
   plugin.
-- A TASK runs when it is a string inside a subprocess call's
-  arguments (`mise run audit:deny`, #1903).
+- A TASK or a SCRIPT runs when a string inside a subprocess call's
+  arguments names it (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
 
 A tool named only in a message string, a docstring, a comment, a
@@ -55,19 +51,12 @@ LOOKUPS = frozenset({
 CARGO = "cargo"
 SUBCOMMAND = re.compile(r"[a-z][a-z0-9-]*")
 
-# The one way a helper names a script it runs (belt/belt_scripts.py).
-LOCATOR = "belt.belt_scripts.script"
-
-# Its arguments: the directory, then the script's file name.
-LOCATOR_ARGS = 2
-
 
 class Runs(NamedTuple):
-    """What a helper runs: commands (tools and imports), scripts, tasks."""
+    """What a helper runs: commands (tools and imports) and tasks."""
 
     commands: set[str]
     imports: set[str]
-    scripts: list[str]
     tasks: list[str]
 
 
@@ -173,25 +162,6 @@ def imports(tree: ast.Module) -> set[str]:
     return out
 
 
-def scripts(tree: ast.Module) -> list[str]:
-    """Name the scripts a helper runs: the literals `script()` is handed.
-
-    Returns:
-        Each file name, in tree order.
-
-    """
-    qualify = call_names.qualifier(tree)
-    names = constants(tree)
-    return [
-        name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and qualify(node.func) == LOCATOR
-        and len(node.args) == LOCATOR_ARGS
-        and (name := literal(node.args[1], names))
-    ]
-
-
 def tasks(tree: ast.Module) -> list[str]:
     """Name every string inside a subprocess call's arguments (#1903).
 
@@ -217,10 +187,10 @@ def python_code(text: str, name: str = "a helper") -> Runs:
     """Read what a Python helper runs from its syntax tree alone.
 
     Returns:
-        Its commands (`calls` and `imports`), its imports alone, its
-        scripts and the strings its subprocess calls are handed.
+        Its commands (`calls` and `imports`), its imports alone and the
+        strings its subprocess calls are handed.
 
     """
     tree = parsed(text, name)
     imported = imports(tree)
-    return Runs(calls(tree) | imported, imported, scripts(tree), tasks(tree))
+    return Runs(calls(tree) | imported, imported, tasks(tree))

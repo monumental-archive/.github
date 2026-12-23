@@ -461,7 +461,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
             raise RustRefusedError(what)
         if not word.startswith("+"):
             after_cargo = base == "cargo"
-    env.update(coverage_run.rust_env("measured"))
+    env.update(coverage_run.rust_env())
     target = inputs.required("CARGO_TARGET_DIR", env=env)
     coverage_owner.main(["claim", target, str(run)])
     once.once(run / "rust", lambda: coverage_owner.clean(Path(target), env))
