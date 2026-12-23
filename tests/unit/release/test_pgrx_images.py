@@ -535,17 +535,37 @@ def test_a_record_without_a_digest_builds_nothing(proof: Proof, record: str) -> 
     )
 
 
-def test_an_array_record_builds_nothing(proof: Proof) -> None:
+@pytest.mark.parametrize(
+    ("record", "why"),
+    [
+        ("[]", "the document is not an object"),
+        ("not json", "Expecting value: line 1 column 1 (char 0)"),
+    ],
+)
+def test_a_record_that_is_not_an_object_builds_nothing(
+    proof: Proof, record: str, why: str
+) -> None:
     """The push step's record must be a JSON object: the refusal names it."""
-    assert proof.prove("18", "[]") == refused_before_docker(
-        f"the digest record {proof.record} is not an object"
+    assert proof.prove("18", record) == refused_before_docker(f"{proof.record}: {why}")
+
+
+def test_a_table_that_is_not_toml_builds_nothing(proof: Proof) -> None:
+    """The base-image table must decode: the refusal names it."""
+    table = proof.canon / "docker" / "pgrx-base-images.toml"
+    table.write_text("[build")
+    assert proof.prove("18") == refused_before_docker(
+        ".org-canon/docker/pgrx-base-images.toml: Expected ']' at the end of a table"
+        " declaration (at end of document)"
     )
 
 
-def test_a_record_that_is_not_json_builds_nothing(proof: Proof) -> None:
-    """The decoder's own words are the refusal."""
-    assert proof.prove("18", "not json") == refused_before_docker(
-        "Expecting value: line 1 column 1 (char 0)"
+def test_a_table_that_is_not_there_builds_nothing(proof: Proof) -> None:
+    """A canon with no base-image table is refused by name, not a traceback."""
+    table = proof.canon / "docker" / "pgrx-base-images.toml"
+    table.unlink()
+    named = ".org-canon/docker/pgrx-base-images.toml"
+    assert proof.prove("18") == refused_before_docker(
+        f"{named}: [Errno 2] No such file or directory: '{named}'"
     )
 
 

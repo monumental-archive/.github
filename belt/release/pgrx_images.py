@@ -89,9 +89,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import archives, decoded, findings
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 ARCHES = ("amd64", "arm64")
 
@@ -207,6 +210,23 @@ def extension_name(tree: Path) -> str:
     return controls[0]
 
 
+def read_object(path: Path, load: Callable[[bytes], object]) -> dict[str, object]:
+    """Read a file the proof is given, decoded by `load`.
+
+    Returns:
+        Its one object or table.
+
+    Raises:
+        findings.RefusedError: it cannot be read or decoded, or holds
+            something else; the file is the finding's subject.
+
+    """
+    try:
+        return decoded.as_object(load(path.read_bytes()), "the document")
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(str(err), subject=str(path), annotate=True) from err
+
+
 def base_image(table: Path, pg: str) -> str:
     """Name the image the extension was built against, for one major.
 
@@ -214,11 +234,11 @@ def base_image(table: Path, pg: str) -> str:
         The `[build]` row's digest-pinned reference.
 
     Raises:
-        findings.RefusedError: `[build]` is not a table, it has no row for the
-            major, or the row is not a reference.
+        findings.RefusedError: the file does not decode, `[build]` is not a
+            table, it has no row for the major, or the row is not a reference.
 
     """
-    rows = decoded.load_toml(table.read_bytes()).get("build", {})
+    rows = read_object(table, decoded.load_toml).get("build", {})
     # `build` must be a table and its row a reference: `build = false`
     # and a row of `[]` died here as a TypeError, and `build = "x16"`
     # matched pg 16 as a substring (#1556).
@@ -263,17 +283,8 @@ def record_digest(record: Path) -> str:
         The record's `digest`, empty when it carries none, so the
         reference built from it is refused as unpinned.
 
-    Raises:
-        findings.RefusedError: the record is not a JSON object.
-
     """
-    try:
-        fields = decoded.as_object(
-            decoded.load_json(record.read_bytes()), f"the digest record {record}"
-        )
-    except decoded.UndecodableError as undecodable:
-        raise findings.RefusedError(str(undecodable), annotate=True) from undecodable
-    digest = fields.get("digest")
+    digest = read_object(record, decoded.load_json).get("digest")
     return digest if isinstance(digest, str) else ""
 
 
