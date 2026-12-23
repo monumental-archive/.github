@@ -159,7 +159,7 @@ def pnpm_entry(scope: str, lock: bytes) -> object:
     """
     spelled = re.compile(rf"(?<=')@{re.escape(scope)}/[^@'(]+@[^'(]+")
     found = spelled.finditer(decoded.load_text(lock))
-    return sorted({typed_std.required(match, 0) for match in found})
+    return sorted({typed_std.required(match) for match in found})
 
 
 def whole(base: str, adoption: str, locks: Locks) -> str | None:
@@ -179,7 +179,7 @@ def whole(base: str, adoption: str, locks: Locks) -> str | None:
         entry = locks.get(PurePosixPath(path).name)
         if entry is None:
             continue
-        held = tracked.split(touched("ls-tree", "--name-only", "-z", base, "--", path))
+        held = touched("ls-tree", base, "--", path)
         before = touched("show", f"{base}:{path}") if held else b""
         after = Path(path).read_bytes() if Path(path).is_file() else b""
         if entry(before) != entry(after):

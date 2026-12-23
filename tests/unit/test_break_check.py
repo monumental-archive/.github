@@ -739,6 +739,22 @@ def test_a_git_that_fails_ends_the_run(
         break_check.shown("no-such-ref:x")
 
 
+def test_a_base_git_cannot_read_is_named_by_what_was_asked(planted: Planted) -> None:
+    """A root commit has no HEAD^1: neither read of the base is taken as empty."""
+    planted.commit({"a": "x\n"}, "chore: root")
+    planted.enter()
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the base's files \(exit 128\): fatal: ",
+    ):
+        break_check.snapshots(break_check.Verdict([]))
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not archive the base \(exit 128\): fatal: ",
+    ):
+        break_check.workspaces(planted.tmp)
+
+
 def test_a_line_is_flushed_as_it_is_said(
     flushed: Callable[[], support.Flushed],
 ) -> None:

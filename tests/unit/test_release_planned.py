@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, release_planned
+from belt import findings, launcher, release_planned, tracked
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -379,6 +379,28 @@ def test_a_repository_git_cannot_read_is_never_no_release(
         f"{NAME}: git could not say whether HEAD is on a branch (exit 128):"
         " fatal: bad config line "
     ), err
+
+
+def test_a_branch_whose_commit_is_gone_is_never_no_release(
+    repo: History, planned: str
+) -> None:
+    """The branch is there and leads nowhere: red, no skip for "no HEAD"."""
+    repo.release(planned)
+    (repo.root / ".git" / "refs" / "heads" / "main").write_text(f"{'01' * 20}\n")
+    status, out, err = repo.judged()
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{NAME}: git could not read HEAD's message (exit 128): fatal: "
+    ), err
+
+
+def test_commits_git_cannot_count_are_refused(planned: str) -> None:
+    """A parent the checkout does not hold: git's words, never a number."""
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not count the commits past the plan \(exit 128\): fatal: ",
+    ):
+        release_planned.between(planned, "f" * 40)
 
 
 # The plan job's question (#2727): is the merge group's head a release

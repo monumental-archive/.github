@@ -571,6 +571,35 @@ def test_each_question_of_a_commit_is_refused_by_name(report: Report) -> None:
             ask()
 
 
+def test_the_working_directory_is_read_whatever_git_inherits(
+    report: Report,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No `--repo`: the directory's own repository, not GIT_DIR's (#857)."""
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "no-repository"))
+    monkeypatch.chdir(report.repo.root)
+    assert launcher.ended(lambda: rc.main([])) == 0
+    assert not capfd.readouterr().err
+
+
+@pytest.mark.usefixtures("repo_case")
+def test_a_root_commit_is_judged_in_its_own_repository_format(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SHA-256: the empty tree is that repository's, wherever git is run from."""
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "sha256"
+    root.mkdir()
+    run_git(root, "init", "--quiet", "--object-format=sha256")
+    (root / "a.py").write_text("1\n")
+    run_git(root, "add", "--", "a.py")
+    run_git(root, "commit", "--quiet", "-m", "fix: a")
+    (found,) = rc.measure(root)
+    assert (found.verdict, found.reason) == (rc.NO_TEST, "a.py")
+
+
 def test_an_inherited_git_dir_does_not_outrank_the_repository_named(
     report: Report,
     monkeypatch: pytest.MonkeyPatch,

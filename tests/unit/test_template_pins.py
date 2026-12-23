@@ -265,6 +265,23 @@ def test_foreign_history_is_red(pins: Pins, capfd: pytest.CaptureFixture[str]) -
     assert err.splitlines() == red(violation)
 
 
+def test_a_sha_the_clone_does_not_hold_is_red_in_the_lints_words(
+    pins: Pins, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No ancestor and no release, and git's own complaint is not shown."""
+    absent = "f" * 40
+    pins.plant(STUB, template(REUSABLE, absent))
+    status = template_pins.main([])
+    assert (status, capfd.readouterr().err.splitlines()) == (
+        1,
+        red(
+            f"{STUB}(ffffffff not an ancestor of HEAD)",
+            "(ffffffff names no released tag — pins must name a release,"
+            " not any ancestor)",
+        ),
+    )
+
+
 def test_two_templates_on_one_sha_count_every_pin(
     pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:

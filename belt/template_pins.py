@@ -52,16 +52,6 @@ ACTIONS = ("/.github/actions/canon@", "/.github/actions/standing-issue@")
 SHA = re.compile(r"@([0-9a-f]{40})")
 
 
-def git(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run git in the working directory.
-
-    Returns:
-        The finished process; its status is the caller's to judge.
-
-    """
-    return subprocess.run(["git", *args], capture_output=True, text=True)
-
-
 def canon_lines(text: str, canon: str) -> list[str]:
     """Name the lines of a template that pin the canon.
 
@@ -96,7 +86,10 @@ def template_pins(path: Path, text: str, canon: str) -> tuple[list[str], list[st
             continue
         sha = typed_std.required(match, 1)
         shas.append(sha)
-        if git("merge-base", "--is-ancestor", sha, "HEAD").returncode != 0:
+        # A SHA this clone does not hold is no ancestor either, so git's
+        # words for it are not shown.
+        asked = ["git", "merge-base", "--is-ancestor", sha, "HEAD"]
+        if subprocess.run(asked, capture_output=True).returncode != 0:
             bad.append(f"{path}({sha[:8]} not an ancestor of HEAD)")
     return shas, bad
 
