@@ -2610,13 +2610,13 @@ dir = "{{cwd}}"
 # reference-following are mutually exclusive, and enforcement wins.
 # References are never followed, and need no refusal of their own
 # (#2191, measured on tsc 7.0.2): a project that declares them and has a
-# program of its own is tsc's red under the org's `--noEmit` (a
-# referenced project may not disable emit, TS6310, and must be
-# composite, TS6306); a solution config (`files: []`) checks nothing,
-# and each project it names is a tracked tsconfig checked here on its
-# own, at the org's level. TS 7 checks ~360 files a second, so the
-# build-orchestration case references exist to solve is not one the org
-# has.
+# program of its own is tsc's red, because the config it names must be
+# composite (TS6306) and may not state `noEmit` (TS6310), which
+# `lint:tsconfig-dials` makes every config state; a solution config
+# (`files: []`) checks nothing, and each project it names is a tracked
+# tsconfig checked here on its own, at the org's level. TS 7 checks
+# ~360 files a second, so the build-orchestration case references exist
+# to solve is not one the org has.
 #
 # `--noEmit` is not optional: without it tsc writes .js beside the
 # sources, and writes it even when checking FAILED (noEmitOnError
