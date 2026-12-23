@@ -269,6 +269,17 @@ def test_every_missing_input_is_said(
     )
 
 
+def test_an_unread_input_is_a_refusal_in_a_group(planted: Planted) -> None:
+    """The group says what its refusals are of; this one holds the one."""
+    planted.write("security/signing-surface.toml", "surface = 1\n")
+    planted.track(planted.tree)
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r"^surface is not a list$"),
+        match=r"^an input cannot be read$",
+    ):
+        signer_surface.judge()
+
+
 def test_a_malformed_declaration_does_not_hide_the_signer(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

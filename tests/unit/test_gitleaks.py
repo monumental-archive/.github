@@ -1,9 +1,12 @@
 """Table tests for belt/gitleaks.py, lint:gitleaks' command (#2706).
 
-gitleaks reads the history through git, so a tree that is not a
-repository is the task's skip. A row per branch, calling the command's
-`main` in this process as the launcher ends it: no repository skips
-with gitleaks never started; gitleaks is started once over the
+gitleaks reads the history through git and exits 0 when git fails, so
+a history git cannot walk is the command's refusal. A row per branch,
+calling the command's `main` in this process as the launcher ends it:
+each history a real git cannot walk (no repository, a configuration it
+refuses, a branch or a parent commit whose object is gone, no commit
+yet) is refused in git's words with gitleaks never started; gitleaks is
+started once over the
 checked-out history with the task's arguments, and its red is the
 command's own status; the belt's real gitleaks finds a key committed
 in HEAD's history, and not one committed only on another ref (another
@@ -57,19 +60,86 @@ def committed(tree: Path, text: str, track: support.Track) -> None:
     git(tree, "commit", "-qm", "planted")
 
 
-def test_no_repository_is_the_task_s_skip(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """No history to scan: the task's own line, 0, gitleaks unstarted."""
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
-    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
-    monkeypatch.chdir(tmp_path)
-    assert (launcher.ended(lambda: gitleaks.main([])), capfd.readouterr()) == (
-        0,
-        ("lint:gitleaks: not a git repository, skipped\n", ""),
+@pytest.fixture
+def refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> Callable[[], str]:
+    """Run the command in the row's tree, where gitleaks must not be started.
+
+    Returns:
+        The runner: asserts the refusal, and returns git's words in it.
+
+    """
+    started: list[list[str]] = []
+
+    def start(command: list[str]) -> int:
+        started.append(command)
+        return 0
+
+    def run() -> str:
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+        monkeypatch.setattr(tool_run, "run", start)
+        monkeypatch.chdir(tmp_path)
+        status = launcher.ended(lambda: gitleaks.main([]))
+        out, err = capfd.readouterr()
+        assert (status, out, started) == (1, "", [])
+        said = "lint:gitleaks: git could not walk HEAD's history (exit 128): "
+        assert err.startswith(said)
+        assert err.endswith("\n")
+        return err.removeprefix(said).removesuffix("\n")
+
+    return run
+
+
+def test_no_repository_is_refused(refused: Callable[[], str]) -> None:
+    """No history to scan is not a clean one (#2803)."""
+    assert refused() == (
+        "fatal: not a git repository (or any of the parent directories): .git"
     )
+
+
+def test_a_repository_git_refuses_to_read_is_refused(
+    tmp_path: Path, refused: Callable[[], str], track: support.Track
+) -> None:
+    """A broken configuration: git's words, never "not a repository" (#2803)."""
+    committed(tmp_path, KEY, track)
+    (tmp_path / ".git" / "config").write_text("[broken\n")
+    assert refused() == "fatal: bad config line 1 in file .git/config"
+
+
+def test_a_branch_whose_commit_is_gone_is_refused(
+    tmp_path: Path, refused: Callable[[], str], track: support.Track
+) -> None:
+    """HEAD's ref names no object: gitleaks scanned nothing, green (#2803)."""
+    committed(tmp_path, KEY, track)
+    git(tmp_path, "checkout", "-qb", "side")
+    (tmp_path / ".git" / "refs" / "heads" / "side").write_text("1" * 40 + "\n")
+    assert refused() == "fatal: bad object HEAD"
+
+
+def test_a_history_with_a_commit_gone_is_refused(
+    tmp_path: Path, refused: Callable[[], str], track: support.Track
+) -> None:
+    """HEAD is there and its parent is not: nothing was scanned, green (#2803)."""
+    committed(tmp_path, KEY, track)
+    parent = subprocess.run(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"],
+        env=support.environment(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    committed(tmp_path, "hello\n", track)
+    (tmp_path / ".git" / "objects" / parent[:2] / parent[2:]).unlink()
+    assert "fatal: Failed to traverse parents of commit " in refused()
+
+
+def test_a_branch_with_no_commit_is_refused(
+    tmp_path: Path, refused: Callable[[], str]
+) -> None:
+    """The lint judges a commit, and there is none (#2803)."""
+    git(tmp_path, "init", "-q")
+    assert refused().startswith("fatal: ambiguous argument 'HEAD': unknown revision")
 
 
 def test_gitleaks_red_is_the_command_s_status(
@@ -131,6 +201,26 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         gitleaks.main(["x"])
     assert ended.value.code == 2
     assert capfd.readouterr().err.startswith("usage: belt gitleaks")
+
+
+def test_help_names_the_command_and_what_it_does(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--help`: the command, the first line of its docstring, exit 0."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        gitleaks.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt gitleaks [-h]\n\n"
+            "lint:gitleaks: a secret scan of the checked-out history, at commit"
+            " depth.\n\n"
+            "options:\n  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
 
 
 def test_no_gitleaks_is_one_line_and_127(

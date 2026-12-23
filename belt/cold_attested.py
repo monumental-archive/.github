@@ -8,9 +8,8 @@ mise/config.toml has the rule's history and its four marker rules
 
 The workflows are read line by line, by indentation, as the canon's
 two-space style writes every workflow; actionlint, earlier in the same
-gate, holds the YAML well-formed. State runs across the files in the
-order named: a file's first line closes the step the last one left
-open, and an empty file has no first line.
+gate, holds the YAML well-formed. A step and a comment block end with
+their file.
 
 - A comment block is a run of comment lines with no blank line in it.
   It is a marker when its FIRST line's first token is
@@ -127,7 +126,7 @@ class Block:
 
 @dataclass
 class Reader:
-    """The awk program's state, carried across every file it reads."""
+    """What is open in the file being read, and every finding so far."""
 
     out: list[tuple[str, str]] = field(default_factory=list)
     step: Step | None = None
@@ -144,14 +143,14 @@ class Reader:
                 self.say(self.step.where, message)
         self.step = None
 
-    def start(self) -> None:
-        """Begin a file: close the last file's step, forget its block."""
+    def endfile(self) -> None:
+        """End a file: judge its open step, forget its open block."""
         self.endstep()
         self.block = None
 
-    def endblock(self, name: str, *, introduces: bool) -> None:
-        """Close the open comment block; a marker that introduces no step is red."""
-        if self.block is not None and self.block.mark and not introduces:
+    def endblock(self, name: str) -> None:
+        """Close the open comment block, which introduced no step: red if a marker."""
+        if self.block is not None and self.block.mark:
             self.say(f"{name}:{self.block.start}", NO_STEP)
         self.block = None
 
@@ -159,7 +158,7 @@ class Reader:
         """Read one line of the file `name`."""
         ind = indent(text)
         if BLANK.fullmatch(text):
-            self.endblock(name, introduces=False)
+            self.endblock(name)
             return
         if COMMENT.match(text):
             if self.block is None:
@@ -170,7 +169,10 @@ class Reader:
         )
         block = self.block
         auth = block is not None and block.mark and isstep and ind == block.indent
-        self.endblock(name, introduces=auth)
+        if auth:
+            self.block = None
+        else:
+            self.endblock(name)
         if isstep:
             self.endstep()
             self.step = Step(f"{name}:{number}", ind, auth)
@@ -228,10 +230,8 @@ def main(argv: list[str]) -> int:
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
         for number, text in enumerate(records, start=1):
-            if number == 1:
-                reader.start()
             reader.line(name, number, text)
-    reader.endstep()
+        reader.endfile()
     if reader.out:
         raise ExceptionGroup(
             "lint:cold-attested",

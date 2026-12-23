@@ -58,7 +58,8 @@ same way, and only zizmor knows.
 
 The exit status is zizmor's own: 0 when nothing remains (a run whose
 findings were all the signer's is clean), its 10-14 by severity when
-findings remain (1 when it said 0 and findings remain), and any other
+findings remain (1 when it said 0 and findings remain, the launcher's
+rule for a task that wrote a finding, #2280), and any other
 status, zizmor failing, with no report read. The refusals exit 1, each
 by name and a finding of its own, none of the report's (#1934): no
 zizmor on PATH, a signer declaration naming no repository, and output
@@ -82,7 +83,6 @@ from belt.decoded import UndecodableError
 from belt.skipped import Skip, skipped
 from belt.typed_std import required
 
-EXIT_REFUSED = 1
 # zizmor's statuses for a run with findings, one per severity.
 FINDINGS = range(10, 15)
 # What zizmor prints on stderr when it has dropped to offline.
@@ -315,8 +315,8 @@ def judge(task: str, ran: Ran, signer: str) -> int:
     """Drop the signer's findings, record the rest.
 
     Returns:
-        0 when nothing remains, zizmor's status when findings do, and
-        EXIT_REFUSED when findings remain under a status that names none.
+        0 when nothing remains, zizmor's status when findings do: the
+        launcher reds a 0 after a finding (#2280).
 
     Raises:
         findings.RefusedError: the report is not one read here, with
@@ -327,8 +327,7 @@ def judge(task: str, ran: Ran, signer: str) -> int:
         found = read(ran.stdout)
     except UndecodableError as err:
         raise findings.RefusedError(
-            f"zizmor exited {ran.status}: the output is not zizmor's report: {err}",
-            status=EXIT_REFUSED,
+            f"zizmor exited {ran.status}: the output is not zizmor's report: {err}"
         ) from err
     dropped: Counter[str] = Counter()
     remain: list[Finding] = []
@@ -352,15 +351,14 @@ def judge(task: str, ran: Ran, signer: str) -> int:
     # The count, beside the records that say each one: not a finding of
     # its own, so on stdout with the dropped counts (#1934 rule 4).
     print(f"{task}: {len(remain)} finding(s) remain: {', '.join(idents)}")
-    return ran.status if ran.status in FINDINGS else EXIT_REFUSED
+    return ran.status
 
 
 def audited(signer: str, args: list[str]) -> int:
     """Run zizmor online, drop the signer's findings, record the rest.
 
     Returns:
-        zizmor's status; 0 when nothing remains; EXIT_REFUSED when
-        findings remain under a status that names none.
+        zizmor's status; 0 when nothing remains.
 
     Raises:
         findings.RefusedError: a blind run (no GH_TOKEN, or zizmor
