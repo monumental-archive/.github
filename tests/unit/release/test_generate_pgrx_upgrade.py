@@ -58,7 +58,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, launcher, pg_upgrade_path
+from belt import decoded, findings, launcher, pg_upgrade_path
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
@@ -553,6 +553,23 @@ def test_an_unpinned_cargo_pgrx_is_refused_with_its_remedy(rig: Rig) -> None:
         " in this"
         " repository's mise config\n"
     )
+
+
+def test_an_unpinned_input_raises_the_readers_refusal_and_the_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One group: what the reader refused, then what this build needs."""
+    (tmp_path / "mise.toml").write_text('[tools]\nrust = "1.97.1"\n')
+    monkeypatch.chdir(tmp_path)
+    with pytest.RaisesGroup(
+        pytest.RaisesGroup(findings.RefusedError),
+        pytest.RaisesExc(
+            findings.RefusedError,
+            match=r"^rust and cargo:cargo-pgrx must be pinned in this repository's",
+        ),
+    ) as raised:
+        generate.pins()
+    assert raised.value.message == "the build's pins"
 
 
 # Stub `git` that fails `ls-files` as git does outside a repository and

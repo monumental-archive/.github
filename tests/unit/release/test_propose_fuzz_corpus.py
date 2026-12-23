@@ -672,6 +672,20 @@ def test_a_runner_that_staged_says_so_and_pages_its_summary(
     assert (runners.tmp / "output").read_text() == "staged=true\n"
 
 
+def test_a_runner_that_staged_nothing_says_so(runners: Runners) -> None:
+    """handover: nothing staged and no summary written, so no page either."""
+    page = runners.tmp / "page"
+    runners.env |= {
+        "SUMMARY": str(runners.tmp / "never-written.md"),
+        "GITHUB_STEP_SUMMARY": str(page),
+    }
+    status, out, err = runners.run("handover")
+    assert status == 0, err
+    assert out == "the search staged nothing; nothing to propose\n"
+    assert not page.exists()
+    assert (runners.tmp / "output").read_text() == "staged=false\n"
+
+
 def test_a_pr_call_without_the_repository_is_refused_by_the_stub(
     forge: Forge,
 ) -> None:

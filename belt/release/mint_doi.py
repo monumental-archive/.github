@@ -201,28 +201,37 @@ class Deposition:
     files: list[str]
 
 
+def an_id(holder: dict[str, object], where: str) -> str:
+    """Read the id of an object Zenodo answered, or refuse it by name.
+
+    Returns:
+        The id's text.
+
+    Raises:
+        findings.RefusedError: the object has none, naming `where`.
+
+    """
+    if "id" not in holder:
+        raise findings.RefusedError(f"{where} has no id", annotate=True)
+    return rendered(holder["id"])
+
+
 def deposition(raw: bytes, what: str) -> Deposition:
-    """Read a deposition Zenodo answered.
+    """Read a deposition Zenodo answered, or refuse it by name.
 
     Returns:
         Its id, links and file ids.
 
-    Raises:
-        findings.RefusedError: not that shape, naming `what` and the field.
-
     """
     dep = loaded_object(raw, what)
     links = an_object(dep.get("links"), f"{what}'s links")
-    files: list[str] = []
-    for item in a_list(dep.get("files") or [], f"{what}'s files"):
-        entry = an_object(item, f"a file of {what}")
-        if "id" not in entry:
-            raise findings.RefusedError(f"a file of {what} has no id", annotate=True)
-        files.append(f"{entry['id']}")
-    if "id" not in dep:
-        raise findings.RefusedError(f"{what} has no id", annotate=True)
+    a_file = f"a file of {what}"
+    files = [
+        an_id(an_object(item, a_file), a_file)
+        for item in a_list(dep.get("files") or [], f"{what}'s files")
+    ]
     return Deposition(
-        id=rendered(dep["id"]),
+        id=an_id(dep, what),
         self_url=a_string(links.get("self"), f"{what}'s links.self"),
         bucket=a_string(links.get("bucket"), f"{what}'s links.bucket"),
         publish=a_string(links.get("publish"), f"{what}'s links.publish"),
@@ -431,7 +440,7 @@ class Zenodo:
             The status and body, whatever the status.
 
         Raises:
-            HttpError: no answer at all.
+            HttpError: no answer at all, or one that dropped before its end.
             findings.RefusedError: what answered is not an HTTP response.
 
         """
@@ -447,17 +456,18 @@ class Zenodo:
             req = typed_std.request(
                 ask.url, data=ask.body, headers=headers, method=ask.method
             )
-            with typed_std.urlopen(
-                req, timeout=TIMEOUT, opener=self._authed if ask.auth else None
-            ) as resp:
-                return resp.status, resp.read()
+            try:
+                with typed_std.urlopen(
+                    req, timeout=TIMEOUT, opener=self._authed if ask.auth else None
+                ) as resp:
+                    return resp.status, resp.read()
+            except urllib.error.HTTPError as e:
+                # The error is the response: read it, then close it, or its
+                # socket is left for the collector.
+                with e:
+                    return e.code, e.read()
         except typed_std.NotAResponseError as e:
             raise findings.RefusedError(str(e), annotate=True) from None
-        except urllib.error.HTTPError as e:
-            # The error is the response: read it, then close it, or its
-            # socket is left for the collector.
-            with e:
-                return e.code, e.read()
         except urllib.error.URLError as e:
             raise HttpError(ask.method, ask.url, str(e.reason)) from e
         except (OSError, http.client.HTTPException) as e:

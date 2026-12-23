@@ -343,6 +343,7 @@ def test_an_underivable_change_raises_one_refusal_each() -> None:
     diff = upgrade_script.Diff(failures=["first", "second"])
     with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
         upgrade_script.accept(diff, release, declared=False)
+    assert raised.value.message == "changes the generator cannot derive"
     underived = ("no upgrade script derived for lab_pg 0.27.0 -> 0.28.1",)
     assert [
         (str(e), e.detail, e.subject, e.status, e.annotate)

@@ -672,6 +672,7 @@ def test_a_measuring_flag_of_the_tasks_own_is_refused(
     [
         "find . -name go.mod -exec true \\; ; printf ok",
         "printf ok; exit 0; go test ./... -args -cover",
+        "go test ./... --args -cover",
         "go test ./...; printf -cover",
         "go test ./... | tee -cover",
         "test -cover",

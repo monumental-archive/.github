@@ -79,7 +79,7 @@ def lock_path_refusal(path: str) -> str:
     why = proposal.segment_refusal(path)
     if why:
         return why
-    if path.rsplit("/", 1)[-1] == LOCK:
+    if Path(path).name == LOCK:
         return ""
     return _OUTSIDE
 

@@ -419,6 +419,16 @@ RED = [
         ],
         id="a publish job the level job does not follow",
     ),
+    pytest.param(
+        GOOD + "  # phase: attest\n  doi:\n    needs: attach\n",
+        [
+            (
+                "level cannot reach attest job doi through needs"
+                " — the levels would be re-judged before it finishes (#2397)"
+            )
+        ],
+        id="an attest job the level job does not follow",
+    ),
 ]
 
 
@@ -466,6 +476,7 @@ def test_a_broken_barrier_raises_the_refusal(tree: Tree) -> None:
     tree.track(tree.root)
     with pytest.RaisesGroup(findings.RefusedError) as raised:
         release_phases.main([])
+    assert raised.value.message == "lint:release-phases is red"
     [refused] = raised.value.exceptions
     assert isinstance(refused, findings.RefusedError)
     assert (str(refused), refused.subject, refused.status) == (

@@ -2,8 +2,8 @@
 
 Each row plants caller stubs of its own in a git tree, stands in it
 with the canon's identity planted as the package's tree, and calls the
-command, or `broken`, in this process: the order the faults are named
-in, a stub judged after one that is missing or one yq cannot read, the
+command, or `broken`, in this process: the green line, the order the
+faults are named in, a stub judged after one that is missing or one yq cannot read, the
 skip (no release.yml tracked), the refusals (no identity, an argument)
 and the help. The rows on the
 canon's own stubs and the task's own file are
@@ -26,6 +26,7 @@ TASK = "lint:release-stub"
 RELEASE = ".github/workflows/release.yml"
 PUBLISH = ".github/workflows/publish.yml"
 CANON = "monumental-archive/.github"
+SHA = "8dbf48380cd738d173b6f2aa99565b2bcb5a08ee"
 STUBS_REMEDY = (
     f"  copy scaffold/ from {CANON}; the publish.yml filename is load-bearing"
 )
@@ -114,6 +115,28 @@ def test_an_untracked_release_yml_is_no_versioned_repo(
     )
 
 
+def test_pinned_stubs_and_a_changelog_are_green(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both stubs pinned to the canon, a tracked changelog: one line, 0."""
+    tree.plant(RELEASE, caller(f"{CANON}/.github/workflows/release.yml@{SHA}"))
+    tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@{SHA}"))
+    tree.plant("CHANGELOG.md", "# Changelog\n")
+    assert release_stub.main([]) == 0
+    assert capfd.readouterr() == ("lint:release-stub: ok\n", "")
+
+
+def test_a_missing_changelog_alone_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both stubs pinned, no changelog: its one finding, 1."""
+    tree.plant(RELEASE, caller(f"{CANON}/.github/workflows/release.yml@{SHA}"))
+    tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@{SHA}"))
+    assert release_stub.main([]) == 1
+    out, err = capfd.readouterr()
+    assert (out, err.splitlines()) == ("", NO_CHANGELOG)
+
+
 def test_both_broken_stubs_are_named_in_order(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -137,6 +160,13 @@ def test_a_missing_release_stub_does_not_end_the_judging(tree: Tree) -> None:
         [f"{RELEASE}(missing)", f"{PUBLISH}(no pinned org uses)"],
         [],
     )
+
+
+def test_an_orchestrator_does_not_end_the_judging(tree: Tree) -> None:
+    """A release.yml declaring workflow_call is no stub; publish.yml is judged."""
+    tree.plant(RELEASE, "on: workflow_call\njobs:\n  release:\n    runs-on: x\n")
+    tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@main"))
+    assert release_stub.broken(CANON) == ([f"{PUBLISH}(no pinned org uses)"], [])
 
 
 def test_an_unreadable_stub_hides_neither_stub_nor_changelog(

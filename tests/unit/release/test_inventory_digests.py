@@ -230,9 +230,14 @@ def test_a_partial_image_is_refused_by_name(
     assert not space.output.read_text()
 
 
-def test_no_digest_raises_its_refusal(lay: Lay) -> None:
-    """The digest's reader raises the refusal, annotated, status 1."""
+@pytest.mark.parametrize(
+    "held", [None, SHA.encode() + b"\xff"], ids=["missing", "not-utf-8"]
+)
+def test_no_digest_raises_its_refusal(held: bytes | None, lay: Lay) -> None:
+    """No file, or bytes that are not UTF-8: refused, annotated, status 1."""
     lay({"amd64": SHA})
+    if held is not None:
+        (Path("digests") / "arm64").write_bytes(held)
     with pytest.raises(findings.RefusedError) as refused:
         inventory_digests.digest("arm64")
     error = refused.value

@@ -12,6 +12,7 @@ just its status.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -224,9 +225,13 @@ def test_a_failed_go_tool_is_its_status(row: Row) -> None:
     (row.run / "go" / "covcounters.x").touch()
     failed = 7
     row.stub("go", f"exit {failed}\n")
-    status, out, _ = row.main()
-    assert status == failed
-    assert not out
+    status, out, err = row.main()
+    profile = row.tmp / "reports" / "coverage.txt"
+    assert (status, out) == (failed, "")
+    assert err == (
+        f"{LABEL}: go tool covdata textfmt -i={row.run / 'go'} -o={profile}"
+        f" exited {failed}\n"
+    )
 
 
 # Rust: the report, the export, the merged report, the surface's guards.
@@ -459,6 +464,13 @@ def test_a_count_int_refuses_is_ignored(tmp_path: Path) -> None:
     """`²` is a digit `int()` refuses: its line is skipped (#2422)."""
     report = tmp_path / "lcov.info"
     report.write_text("SF:a\nLF:²\nLF:4\nLH:1\n")
+    assert coverage_measure.lcov_percent(report) == "25"
+
+
+def test_a_count_is_read_with_space_around_it(tmp_path: Path) -> None:
+    """Space around a count is no part of it."""
+    report = tmp_path / "lcov.info"
+    report.write_text("LF: 4 \nLH: 1 \n")
     assert coverage_measure.lcov_percent(report) == "25"
 
 
@@ -878,6 +890,17 @@ def test_a_floor_that_records_a_lost_leg_names_it(row: Row) -> None:
     )
 
 
+def test_a_run_that_measured_no_leg_is_refused(row: Row) -> None:
+    """No leg and no floor to name one: refused, never a pass."""
+    row.tracks()
+    row.facts()
+    assert row.main("reports") == (
+        1,
+        "",
+        f"{LABEL}: no leg was measured — a check that reads nothing must not pass\n",
+    )
+
+
 def test_the_task_name_is_put_back(row: Row) -> None:
     """The label names the task while it runs, and leaves no trace after."""
     row.tracks()
@@ -1013,8 +1036,13 @@ def test_a_failed_cover_is_its_status(row: Row) -> None:
     failed = 5
     row.stub("go", f"[[ $2 == cover ]] && exit {failed}\nexit 0\n")
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
-    status, out, _ = row.main()
+    status, out, err = row.main()
+    profile = row.tmp / "reports" / "coverage.txt"
     assert (status, out) == (failed, "")
+    assert err == (
+        f"{LABEL}: go: no test task: measuring `go test ./...`\n"
+        f"{LABEL}: go tool cover -func={profile} exited {failed}\n"
+    )
 
 
 # Rust: the report's command and environment, the run it reads.
@@ -1350,16 +1378,38 @@ def test_a_nightly_rustc_that_fails_is_red_in_its_words(row: Row) -> None:
     assert err == f"{LABEL}: rustc -vV failed\n"
 
 
+def test_a_nightly_rustc_that_cannot_start_is_red_in_the_systems_words(
+    row: Row,
+) -> None:
+    """A rustc on PATH that is no program: the system's reason, then red."""
+    branches_row(row, "{}")
+    bash = shutil.which("bash")
+    assert bash is not None
+    (row.stubs / "bash").symlink_to(bash)
+    (row.stubs / "rustc").write_text("no program\n")
+    (row.stubs / "rustc").chmod(0o755)
+    row.monkeypatch.setenv("PATH", str(row.stubs))
+    status, out, err = row.main("rust-branches")
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: [Errno 8] Exec format error: 'rustc'\n"
+
+
 # Python: a measured run reported, and the reports' own failures.
 
 
-def coverage_stub(row: Row, json_report: str) -> None:
+def coverage_stub(row: Row, json_report: str) -> Path:
     """Put a coverage on PATH: a note always, its banner unless --quiet.
 
     `json_report` is the shell that writes the json report.
+
+    Returns:
+        The log, one argv per line.
+
     """
+    log = row.tmp / "coverage.log"
     row.stub(
         "python",
+        f'echo "$*" >> {log}\n'
         'quiet=; [[ " $* " == *" --quiet "* ]] && quiet=1\n'
         "case $3 in\n"
         f'  json) [[ $quiet ]] || echo "Wrote JSON report"\n    {json_report} ;;\n'
@@ -1367,13 +1417,17 @@ def coverage_stub(row: Row, json_report: str) -> None:
         '    echo "<coverage/>" > "${@: -1}" ;;\n'
         "esac\nexit 0\n",
     )
+    return log
 
 
 def test_the_python_leg_reads_its_totals_and_keeps_the_xml(row: Row) -> None:
-    """Both totals printed, coverage's notes on stderr, the json gone."""
+    """The run's data kept and read under its rc file, both totals printed.
+
+    Coverage's notes go to stderr, and the json is gone.
+    """
     py_row(row)
     python_run(row)
-    coverage_stub(
+    log = coverage_stub(
         row,
         'echo "coverage: a note"\n    echo \'{"totals": {'
         '"percent_statements_covered": 90.0, "percent_branches_covered": 75.5}}\''
@@ -1386,6 +1440,12 @@ def test_the_python_leg_reads_its_totals_and_keeps_the_xml(row: Row) -> None:
     assert err == "coverage: a note\n"
     assert not (reports / "coverage.json").exists()
     assert (reports / "coverage.xml").read_text() == "<coverage/>\n"
+    rc = f"--rcfile={row.run / 'coverage.rc'}"
+    assert log.read_text() == (
+        f"-m coverage combine --keep {rc} --quiet\n"
+        f"-m coverage json {rc} --quiet -o {reports / 'coverage.json'}\n"
+        f"-m coverage xml {rc} --quiet -o {reports / 'coverage.xml'}\n"
+    )
 
 
 def test_a_python_report_that_is_not_json_is_refused_by_the_loader(
