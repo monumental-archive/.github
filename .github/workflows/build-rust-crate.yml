@@ -18,19 +18,6 @@ name: build-rust-crate
         description: Version being released, without the leading v.
         required: true
         type: string
-      exclude:
-        # forwarding: universal
-        description: >
-          Comma-separated workspace members this job cannot compile —
-          the pgrx-extension crate above all, which builds only inside
-          its Postgres container. They are left out of `cargo test` and
-          of the verified `cargo package`, then packaged without
-          compiling, so their .crate is still built, hashed, planned and
-          published. It does not affect publishing: a member that must
-          not publish says `publish = false` in its manifest (#1273).
-        required: false
-        type: string
-        default: ""
       repro:
         # forwarding: discretionary — the repro leg sets it; omission means a first build
         description: >
@@ -115,10 +102,8 @@ jobs:
           install_args: jq github:monumental-archive/stele ${{ steps.pins.outputs.install }}
 
       - name: Resolve the exclusion flags
-        # The caller's `exclude` and every cargo-fuzz harness, from one
-        # definition: belt/release/exclude_flags.py (#2960).
-        env:
-          EXCLUDE: ${{ inputs.exclude }}
+        # Every pgrx extension and every cargo-fuzz harness, derived from
+        # the workspace: belt/release/exclude_flags.py (#2966).
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" exclude-flags >> "${GITHUB_ENV}"'
       - name: Refuse a tag whose version disagrees with the manifest
         env:
@@ -147,10 +132,11 @@ jobs:
         # Verification is ON here, deliberately: this is the job that is
         # allowed to build. `cargo package` extracts the tarball and
         # compiles it, which catches the crate that builds in-workspace and
-        # fails from its packaged form. An excluded member is packaged by
-        # a second, unverified run that must rewrite every verified crate
-        # byte for byte (#1273), and the set is then cut to what crates.io
-        # receives (#1310). belt/release/package_crates.py, which says why.
+        # fails from its packaged form. A pgrx extension, which this job
+        # cannot compile, is packaged by a second, unverified run that
+        # must rewrite every verified crate byte for byte (#1273), and
+        # the set is then cut to what crates.io receives (#1310).
+        # belt/release/package_crates.py, which says why.
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" package-crates'
       - name: Compute the subject manifest
         id: hash
@@ -175,10 +161,10 @@ jobs:
         # The artifact-to-package mapping exists with certainty exactly
         # once — here, over the very tarballs `cargo package` just wrote
         # and the publisher will upload (#537): what the Package step
-        # leaves is exactly the members crates.io will receive — the
-        # caller's excludes included (#1273), `publish = false` members
-        # removed (#1310). Not on the repro leg: the comparator proves
-        # bytes, not inventories.
+        # leaves is exactly the members crates.io will receive — a pgrx
+        # extension included (#1273), `publish = false` members removed
+        # (#1310). Not on the repro leg: the comparator proves bytes,
+        # not inventories.
         #
         # One call (stele#396, #1371). The class's `inventory`
         # declaration in slsa/policy.json (kind `crates`, suffix

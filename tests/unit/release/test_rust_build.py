@@ -75,13 +75,14 @@ fi
 
 
 def package(
-    name: str, *kinds: tuple[str, str], harness: bool = False
+    name: str, *kinds: tuple[str, str], harness: bool = False, pgrx: bool = False
 ) -> dict[str, object]:
     """Describe one package as cargo metadata lists it.
 
     Returns:
         The package object, one target per (name, kind), with
-        cargo-fuzz's marker when it is a harness.
+        cargo-fuzz's marker when it is a harness, and the dependency and
+        the major that make a pgrx extension when it is one.
 
     """
     return {
@@ -89,16 +90,18 @@ def package(
         "name": name,
         "version": "1.0.0",
         "metadata": {"cargo-fuzz": True} if harness else None,
+        "dependencies": [{"name": "pgrx"}] if pgrx else [],
+        "features": {"pg18": []} if pgrx else {},
         "targets": [{"name": t, "kind": [k]} for t, k in kinds],
     }
 
 
 # A workspace of three: a tool with two bins, a library, and the pgrx
-# crate a caller excludes.
+# extension, which only its Postgres container builds.
 WORKSPACE = [
     package("tool", ("tool", "bin"), ("tool-admin", "bin"), ("tool", "lib")),
     package("core", ("core", "lib")),
-    package("pg_ext", ("pg_ext", "cdylib"), ("pgrx_embed", "bin")),
+    package("pg_ext", ("pg_ext", "cdylib"), ("pgrx_embed", "bin"), pgrx=True),
 ]
 # Each package's id, which is its name here: all are members.
 MEMBERS = ["tool", "core", "pg_ext", "aux", "tool-fuzz"]
@@ -296,10 +299,10 @@ def test_a_scope_with_no_bins_raises_its_refusal(tmp_path: Path) -> None:
     )
 
 
-# The workspace scope, minus what the caller excluded.
+# The workspace scope, minus what a release leaves out.
 def test_the_workspace_builds_and_stages_its_bins(build: Build) -> None:
-    """Every bin of every member not excluded, staged 0755."""
-    run = build({"EXCLUDE": "pg_ext, "})
+    """Every bin of every member but the extension's, staged 0755 (#2966)."""
+    run = build({})
     assert run.status == 0, run.stderr
     assert run.log == [
         f"rustup target add {GNU}",
@@ -314,8 +317,8 @@ def test_the_workspace_builds_and_stages_its_bins(build: Build) -> None:
     )
 
 
-def test_no_exclusion_builds_the_whole_workspace(build: Build) -> None:
-    """With EXCLUDE unset, `--workspace` alone."""
+def test_nothing_left_out_builds_the_whole_workspace(build: Build) -> None:
+    """With no extension and no harness, `--workspace` alone."""
     run = build({}, packages=WORKSPACE[:2])
     assert run.status == 0, run.stderr
     assert (
@@ -324,7 +327,7 @@ def test_no_exclusion_builds_the_whole_workspace(build: Build) -> None:
 
 
 def test_a_member_fuzz_harness_is_not_released(build: Build) -> None:
-    """Not built, staged or planned, though the caller names nothing (#2960)."""
+    """Not built, staged or planned (#2960)."""
     run = build(
         {"PLAN_CLASS": "rust-binary", "PLAN_DOC_PREFIX": "sbom-cargo-"},
         packages=[
@@ -462,7 +465,7 @@ def test_a_scope_with_no_bins_is_refused(build: Build) -> None:
 
 def test_a_bin_the_build_did_not_produce_is_refused(build: Build) -> None:
     """Cargo's metadata names a bin that target/ does not hold."""
-    run = build({"EXCLUDE": "pg_ext"}, bins="tool")
+    run = build({}, bins="tool")
     assert run.status == 1
     assert (
         f"::error::rust-build: expected binary target/{GNU}/release/tool-admin"
@@ -510,7 +513,7 @@ def test_the_plan_maps_each_shipping_package_to_its_document(build: Build) -> No
             "PLAN_DIR": "out/plan",
         },
         packages=[*WORKSPACE, package("aux", ("aux", "bin"))],
-        bins="tool tool-admin aux pgrx_embed",
+        bins="tool tool-admin aux",
     )
     assert run.status == 0, run.stderr
     want = [
@@ -519,14 +522,14 @@ def test_the_plan_maps_each_shipping_package_to_its_document(build: Build) -> No
             "doc": f"sbom-cargo-{n}",
             "params": {"cargoPackage": n},
         }
-        for n in ("aux", "pg_ext", "tool")
+        for n in ("aux", "tool")
     ]
     plan = (run.work / "out" / "plan" / "plan.json").read_text()
     assert json.dumps(want, indent=2) + "\n" == plan
     notices = [line for line in run.stdout.splitlines() if "plans inventory" in line]
     assert [
         f"::notice::plans inventory sbom-cargo-{n} for package {n}"
-        for n in ("aux", "pg_ext", "tool")
+        for n in ("aux", "tool")
     ] == notices
 
 
@@ -560,7 +563,6 @@ def test_the_stage_and_plan_may_exist_or_nest(build: Build, tmp_path: Path) -> N
     """Made as `mkdir -p` makes them: parents and all, or already there."""
     stage, plan = tmp_path / "out" / "stage", tmp_path / "out" / "plan"
     inputs = {
-        "EXCLUDE": "pg_ext",
         "STAGE_DIR": str(stage),
         "PLAN_CLASS": "rust-binary",
         "PLAN_DOC_PREFIX": "sbom-cargo-",
@@ -575,7 +577,7 @@ def test_the_stage_and_plan_may_exist_or_nest(build: Build, tmp_path: Path) -> N
 
 def test_no_class_writes_no_plan(build: Build) -> None:
     """The repro legs prove bytes, not inventories."""
-    run = build({"EXCLUDE": "pg_ext"})
+    run = build({})
     assert run.status == 0, run.stderr
     assert not (run.work / "plan").exists()
     assert "plans inventory" not in run.stdout

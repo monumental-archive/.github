@@ -8,8 +8,8 @@ generated cargo packages and publish stubs:
   dependencies come in.
 - Invariance (V): a stub's inputs read the same whatever comments,
   blank lines and quoting surround them; the crates the publish path
-  builds do not depend on the order or spacing of `classes` and
-  `exclude`, and an excluded crate is never built by a workspace class.
+  builds do not depend on the order or spacing of `classes`, and a
+  workspace class builds neither a pgrx extension nor a fuzz harness.
 - Refusal (R): whatever object cargo metadata hands over, `surface`
   gives the crates, never an exception (#1555: a package or field of
   the wrong type raised). A document that is no object is refused by
@@ -18,6 +18,8 @@ generated cargo packages and publish stubs:
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
+
+import operator
 
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -73,7 +75,7 @@ def draw_stub(draw: st.DrawFn) -> tuple[str, dict[str, str]]:
     """
     keys = draw(
         st.dictionaries(
-            st.sampled_from(["classes", "exclude", "pg-majors", "crate-dir"]),
+            st.sampled_from(["classes", "pg-majors", "crate-dir"]),
             NAME,
             min_size=1,
         )
@@ -109,38 +111,43 @@ def test_inputs_read_back(drawn: tuple[str, dict[str, str]]) -> None:
         st.fixed_dictionaries({
             "name": NAME,
             "dir": st.sampled_from(["", "a", "b/c"]),
+            "kind": st.sampled_from(["plain", "pgrx", "harness"]),
         }),
         max_size=5,
+        unique_by=operator.itemgetter("name"),
     ),
-    st.lists(NAME, max_size=3),
 )
 def test_published_does_not_depend_on_spelling(
     data: st.DataObject,
     classes: list[str],
     records: list[dict[str, str]],
-    excluded: list[str],
 ) -> None:
-    """Order and spaces of the lists change nothing; exclusions hold."""
-    surface = [gs.Crate(r["name"], r["name"], (), r["dir"]) for r in records]
+    """Order and spaces of the list change nothing; the kinds hold."""
+    surface = [
+        gs.Crate(
+            r["name"],
+            r["name"],
+            (18,) if r["kind"] == "pgrx" else (),
+            r["dir"],
+            harness=r["kind"] == "harness",
+        )
+        for r in records
+    ]
 
     def spell(items: list[str]) -> str:
         return ",".join(f" {i} " for i in data.draw(st.permutations(items)))
 
     one = gs.published(
-        {
-            "classes": ",".join(classes),
-            "exclude": ",".join(excluded),
-            "crate-dir": "a",
-        },
+        {"classes": ",".join(classes), "crate-dir": "a"},
         surface,
     )
     two = gs.published(
-        {"classes": spell(classes), "exclude": spell(excluded), "crate-dir": "a/"},
+        {"classes": spell(classes), "crate-dir": "a/"},
         surface,
     )
     assert one == two
     if not set(classes) & {"pgrx-extension", "wasm-npm"}:
-        assert not one & set(excluded)
+        assert not one & {r["name"] for r in records if r["kind"] != "plain"}
 
 
 SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=8)

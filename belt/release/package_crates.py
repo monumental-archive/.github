@@ -2,27 +2,25 @@
 
 The rust-crate class's Package step (#1384 moved it here from the
 workflow's shell, refusals unchanged). Run from the caller's workspace
-root, with EXCLUDE_FLAGS as belt/release/exclude_flags.py prints it
-(`--exclude a --exclude b`, or empty).
+root; what each run leaves out is read from the workspace by
+belt/release/exclude_flags.py and is no input (#2966).
 
-VERIFIED, THEN WITHOUT VERIFYING (#1273). `exclude` means only "this job
-cannot compile it", so an excluded member is still packaged: the
-verified `cargo package` leaves it out, and a second run, `--no-verify`,
-writes its .crate without compiling it (its compile check is the class
-that owns it, pgrx-extension). That run rewrites the
-verified crates too, so each must come out byte-identical, or the bytes
-hashed and published would not be the bytes that were verified.
-Measured on a fixture workspace, cargo 1.97.1: the second run
+VERIFIED, THEN WITHOUT VERIFYING (#1273). This job cannot compile a pgrx
+extension, which builds only inside its Postgres container, but its
+.crate still ships: the verified `cargo package` leaves it out, and a
+second run, `--no-verify`, writes its .crate without compiling it (its
+compile check is the class that owns it, pgrx-extension). That run
+rewrites the verified crates too, so each must come out byte-identical,
+or the bytes hashed and published would not be the bytes that were
+verified. Measured on a fixture workspace, cargo 1.97.1: the second run
 reproduces the first byte for byte. No --allow-dirty anywhere: omitting
 the flag is what refuses a dirty tree.
 
-A FUZZ HARNESS IS IN NEITHER RUN (#2960). No class ships one, so
-EXCLUDE_FLAGS names it for the verified run, and the second run leaves
-it out by the same function, belt/release/exclude_flags.py's `left_out`.
-Packaging it would also fail: a harness may depend on its crate by a
+A FUZZ HARNESS IS IN NEITHER RUN (#2960). No class ships one, and
+packaging it would also fail: a harness may depend on its crate by a
 bare path, which `cargo package` refuses, verifying or not (measured,
-cargo 1.97.1). The second run exists for the caller's own exclusions, so
-a harness alone does not start it.
+cargo 1.97.1). The second run exists for the pgrx extensions, so a
+harness alone does not start it.
 
 THE SUBJECT SET IS CRATES.IO'S (#1310). `cargo package` does not read
 the `publish` key, so it writes a crate for a `publish = false` member
@@ -43,7 +41,7 @@ import hashlib
 import subprocess
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, inputs
+from belt import cargo_workspace, decoded, findings
 from belt.release import crates_io_members, exclude_flags
 
 PACKAGE = Path("target") / "package"
@@ -95,7 +93,7 @@ def changed_unverified(verified: dict[Path, str]) -> list[str]:
     return lines
 
 
-def package(flags: str) -> list[str]:
+def package() -> list[str]:
     """Package, compare, and cut the set to what crates.io receives.
 
     A workspace cargo cannot describe ends the step at the launcher
@@ -110,17 +108,23 @@ def package(flags: str) -> list[str]:
             metadata does not decode; a cargo that failed is `cargo`'s.
 
     """
-    left = flags.split()
-    cargo("package", "--workspace", "--locked", *left)
     document = cargo_workspace.workspace()
-    harnesses = exclude_flags.flags(exclude_flags.left_out(document, ""))
+    left = exclude_flags.left_out(document)
+    harnesses = exclude_flags.harnesses(document)
+    cargo("package", "--workspace", "--locked", *exclude_flags.flags(left))
     if left != harnesses:
         verified = digests()
         if not verified:
             raise findings.RefusedError(
                 "cargo package wrote no crate to verify", annotate=True
             )
-        cargo("package", "--workspace", "--locked", "--no-verify", *harnesses)
+        cargo(
+            "package",
+            "--workspace",
+            "--locked",
+            "--no-verify",
+            *exclude_flags.flags(harnesses),
+        )
         changed = changed_unverified(verified)
         if changed:
             return changed
@@ -153,8 +157,8 @@ def package(flags: str) -> list[str]:
 def main(argv: list[str]) -> int:
     """Run the Package step.
 
-    EXCLUDE_FLAGS not set, and a set that cannot be packaged, end it at
-    the launcher (`inputs.stated`'s refusal, `package`'s).
+    A set that cannot be packaged ends it at the launcher (`package`'s
+    refusal).
 
     Returns:
         0 packaged, 1 when a crate changed or was not written.
@@ -163,7 +167,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt package-crates", description="Run the Package step"
     ).parse_args(argv)
-    red = package(inputs.stated("EXCLUDE_FLAGS"))
+    red = package()
     for line in red:
         findings.finding("", line, annotate=True)
     return 1 if red else 0

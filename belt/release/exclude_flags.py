@@ -1,56 +1,54 @@
 """Say which workspace members a release leaves out, stated once (#2960).
 
-Org canon: docs/release.md, "A fuzz harness is outside every release
-class".
+Org canon: docs/release.md, "What a Rust release leaves out is derived"
+and "A fuzz harness is outside every release class".
 
-The Rust classes build the whole workspace minus two kinds of member:
+The Rust classes build the whole workspace on the runner minus two kinds
+of member, each read from cargo's own account of the workspace, as
+belt/gate_surface.py decodes it, and never named by a caller (#2966):
 
-- each one the caller's `exclude` names, which the runner cannot
-  compile: the pgrx-extension crate above all, which builds only inside
-  its Postgres container;
-- each cargo-fuzz harness, by cargo-fuzz's own marker as
-  belt/gate_surface.py decodes it. A harness is test tooling for whoever
-  clones the repository: no class ships it, and it need not compile
-  without the `fuzzing` cfg that only cargo-fuzz sets. No caller names
-  it.
+- each pgrx extension, a member that depends on `pgrx` and declares
+  Postgres majors: it builds only inside its Postgres container, by the
+  pgrx-extension class;
+- each cargo-fuzz harness, by cargo-fuzz's own marker. A harness is test
+  tooling for whoever clones the repository: no class ships it, and it
+  need not compile without the `fuzzing` cfg that only cargo-fuzz sets.
 
-`left_out` is the one answer. `belt rust-build` takes its scope from it
-in process; this command prints it as `EXCLUDE_FLAGS=--exclude a
---exclude b`, or `EXCLUDE_FLAGS=` when nothing is left out, for the step
-to append to GITHUB_ENV, where the `cargo test` steps and
-belt/release/package_crates.py read it.
-
-Inputs are environment variables:
-
-  EXCLUDE   the caller's `exclude`: comma-separated workspace members,
-            stated and possibly blank
+`left_out` is the one answer. `belt rust-build` and `belt
+package-crates` take it in process; this command prints it as
+`EXCLUDE_FLAGS=--exclude a --exclude b`, or `EXCLUDE_FLAGS=` when
+nothing is left out, for the step to append to GITHUB_ENV, where the
+`cargo test` steps read it.
 
 Exit status: 0 printed, else the refusal's.
 """
 
 import argparse
 
-from belt import cargo_workspace, gate_surface, inputs
+from belt import cargo_workspace, gate_surface
 
 
-def left_out(document: dict[str, object], exclude: str) -> list[str]:
+def left_out(document: dict[str, object]) -> list[str]:
     """Name the workspace members a release leaves out.
 
-    Args:
-        document: cargo's account of the workspace.
-        exclude: the caller's comma-separated `exclude`.
-
     Returns:
-        Each member the caller names and each cargo-fuzz harness, once,
-        in cargo's order.
+        Each pgrx extension and each cargo-fuzz harness, in cargo's
+        order.
 
     """
-    named = {name.strip() for name in exclude.split(",")}
     return [
-        member.name
-        for member in gate_surface.members(gate_surface.metadata(document))
-        if member.harness or member.name in named
+        crate.name for crate in gate_surface.surface(document) if not crate.runner_built
     ]
+
+
+def harnesses(document: dict[str, object]) -> list[str]:
+    """Name the workspace's cargo-fuzz harnesses, which no class packages.
+
+    Returns:
+        Each harness, in cargo's order.
+
+    """
+    return [crate.name for crate in gate_surface.surface(document) if crate.harness]
 
 
 def flags(names: list[str]) -> list[str]:
@@ -66,8 +64,8 @@ def flags(names: list[str]) -> list[str]:
 def main(argv: list[str]) -> int:
     """Print the release's exclusion flags as one GITHUB_ENV line.
 
-    EXCLUDE not set, and a workspace cargo cannot describe, end it at
-    the launcher (`inputs.stated`'s refusal, `workspace`'s).
+    A workspace cargo cannot describe ends it at the launcher
+    (`workspace`'s refusal).
 
     Returns:
         0, the line printed.
@@ -77,7 +75,6 @@ def main(argv: list[str]) -> int:
         prog="belt exclude-flags",
         description="Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     ).parse_args(argv)
-    exclude = inputs.stated("EXCLUDE")
-    names = left_out(cargo_workspace.workspace(), exclude)
+    names = left_out(cargo_workspace.workspace())
     print(f"EXCLUDE_FLAGS={' '.join(flags(names))}")
     return 0

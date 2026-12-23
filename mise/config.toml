@@ -2464,12 +2464,14 @@ dir = "{{cwd}}"
 # the gate compiles.
 #
 # The publish path's crates are read from the stub's own `with:` block —
-# `rust-crate`/`rust-binary` take every member except its declared
-# `exclude`, `pgrx-extension` takes `extension-crate-dir`, `wasm-npm`
-# takes `crate-dir` — and an extension among them has its `pg-majors`
-# cross-checked against the crate's features, because the stub carries a
-# copy of a fact the manifest owns. The features win: they are what
-# cargo compiles. The canon must serve each of those majors (#1845).
+# `rust-crate`/`rust-binary` take every member that is neither a pgrx
+# extension nor a fuzz harness, `pgrx-extension` takes
+# `extension-crate-dir`, `wasm-npm` takes `crate-dir`; a stub that still
+# states the removed `exclude` is red (#2966) — and an extension among
+# them has its `pg-majors` cross-checked against the crate's features,
+# because the stub carries a copy of a fact the manifest owns. The
+# features win: they are what cargo compiles. The canon must serve each
+# of those majors (#1845).
 #
 # Deterministic and offline — it reads two tracked files.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/gate-surface"
