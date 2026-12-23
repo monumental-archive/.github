@@ -110,9 +110,9 @@ Several databases merge exactly (#2163, #2169). Each report records,
 per function, the ids of the statements that ran (`exec_stmts > 0`),
 each branch's execution count by statement id and branch number, and a
 digest of the function's source; `totals` merges the reports by the
-function's signature (its oid differs per database), takes the union of
-the statement ids, and sums each branch's count: a statement is
-covered if any database ran it, and a branch if its sum is above zero.
+function's signature (its oid differs per database) and takes the union
+of what ran: a statement is covered if any database ran it, and a
+branch if any database took it.
 One signature with two bodies cannot be merged by id and is refused by
 name. After the merge, a function none of whose statements ran in any
 database is red by name, whatever the total (the owner's ruling of
@@ -132,14 +132,20 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import findings, inputs
-from belt.decoded import UndecodableError, as_array, as_object, load_json
+from belt.decoded import (
+    UndecodableError,
+    as_array,
+    as_object,
+    as_str,
+    is_array,
+    load_json,
+)
 from belt.typed_std import required
 
 if TYPE_CHECKING:
@@ -568,14 +574,8 @@ def text_field(document: dict[str, object], key: str, where: str) -> str:
     Returns:
         The field.
 
-    Raises:
-        NotAReportError: the field is absent or not a string.
-
     """
-    value = document.get(key)
-    if not isinstance(value, str):
-        raise NotAReportError(f"{where}: '{key}' is not a string")
-    return value
+    return as_str(document.get(key), f"{where}: '{key}'")
 
 
 def count_field(document: dict[str, object], key: str, where: str) -> int:
@@ -697,15 +697,11 @@ def ran_field(document: dict[str, object], where: str) -> tuple[int, ...]:
 
     """
     value = document.get("ran")
-    ids = value if isinstance(value, list) else None
-    if ids is None or any(
-        isinstance(i, bool) or not isinstance(i, int) or i < 1 for i in ids
-    ):
+    listed = value if is_array(value) else []
+    ids = [i for i in listed if isinstance(i, int) and not isinstance(i, bool)]
+    if value != ids or ids != sorted({i for i in ids if i > 0}):
         raise NotAReportError(f"{where}: 'ran' is not a list of statement ids")
-    found = tuple(i for i in ids if isinstance(i, int))
-    if list(found) != sorted(set(found)):
-        raise NotAReportError(f"{where}: 'ran' is not a list of statement ids")
-    return found
+    return tuple(ids)
 
 
 def decode_branch(value: object, where: str) -> Branch:
@@ -774,13 +770,13 @@ def decode(source: bytes) -> Report | Failed:
             decode_function(item, f"function {index}")
             for index, item in enumerate(listed)
         )
+        return Report(
+            profiler=text_field(document, "profiler", "the document"),
+            preload=text_field(document, "preload", "the document"),
+            functions=functions,
+        )
     except UndecodableError as exc:
         raise NotAReportError(str(exc)) from exc
-    return Report(
-        profiler=text_field(document, "profiler", "the document"),
-        preload=text_field(document, "preload", "the document"),
-        functions=functions,
-    )
 
 
 def percent(part: int, whole: int) -> str:
@@ -898,21 +894,12 @@ class Merged:
 
     function: str
     statement_count: int
-    # The union of the statement ids any database ran.
+    # The ids of the statements any database ran.
     ran: frozenset[int]
-    # Each branch's executions, summed over every database, by statement
-    # id and branch number (#2169).
-    branches: Counter[tuple[int, int]]
-
-    @property
-    def executed(self) -> int:
-        """Count the statements any database ran."""
-        return len(self.ran)
-
-    @property
-    def taken(self) -> int:
-        """Count the branches any database took."""
-        return sum(1 for runs in self.branches.values() if runs)
+    # Every branch, and those any database took, by statement id and
+    # branch number (#2169).
+    branches: frozenset[tuple[int, int]]
+    taken: frozenset[tuple[int, int]]
 
 
 def merge(reports: list[Report]) -> tuple[list[Merged], list[str]]:
@@ -944,11 +931,10 @@ def merge(reports: list[Report]) -> tuple[list[Merged], list[str]]:
             )
             continue
         ran = frozenset(i for r in readings for i in r.ran)
-        branches: Counter[tuple[int, int]] = Counter()
-        for r in readings:
-            for b in r.branches:
-                branches[b.stmtid, b.branch_num] += b.exec_count
-        merged.append(Merged(function, first.statement_count, ran, branches))
+        every = [b for r in readings for b in r.branches]
+        branches = frozenset((b.stmtid, b.branch_num) for b in every)
+        taken = frozenset((b.stmtid, b.branch_num) for b in every if b.exec_count)
+        merged.append(Merged(function, first.statement_count, ran, branches, taken))
     return merged, lines
 
 
@@ -1055,19 +1041,19 @@ def totalled(label: str, databases: int, merged: list[Merged]) -> list[str]:
 
     """
     for m in merged:
-        said = counted(m.taken, len(m.branches)) if m.branches else "none"
+        said = counted(len(m.taken), len(m.branches)) if m.branches else "none"
         print(
             f"{label}: plpgsql: {m.function}:"
-            f" statements {counted(m.executed, m.statement_count)},"
+            f" statements {counted(len(m.ran), m.statement_count)},"
             f" branches {said}",
             file=sys.stderr,
         )
-    executed = sum(m.executed for m in merged)
+    executed = sum(len(m.ran) for m in merged)
     # Never 0: leg_lines returns before this when no function was
     # merged, and every merged function ran a statement, or unrun
     # refused it.
     statements = sum(m.statement_count for m in merged)
-    taken = sum(m.taken for m in merged)
+    taken = sum(len(m.taken) for m in merged)
     branches = sum(len(m.branches) for m in merged)
     across = "" if databases == 1 else f" across {databases} databases"
     branched = (
