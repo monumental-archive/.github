@@ -32,6 +32,7 @@ from belt import deny_audit, deny_lint, findings, launcher, stele_findings
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 BASH = support.tool("bash")
@@ -449,6 +450,26 @@ def test_a_root_with_no_policy_raises_the_refusal_on_its_directory(
         "fuzz",
         1,
     )
+
+
+def test_a_walk_passes_a_red_root_and_a_refused_one(
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """1 is a check's red; a refusal is its finding, and 0 for the launcher."""
+    as_task("lint:deny")
+    asked: list[str] = []
+
+    def check(root: str) -> bool:
+        asked.append(root)
+        if root == "refused":
+            raise findings.RefusedError("planted", subject=root)
+        return root != "red"
+
+    assert deny_lint.walked(["refused", "green"], check) == 0
+    assert capfd.readouterr() == ("", "lint:deny: refused: planted\n")
+    assert deny_lint.walked(["red", "green"], check) == 1
+    assert capfd.readouterr() == ("", "")
+    assert asked == ["refused", "green", "red", "green"]
 
 
 def test_no_stele_is_red_by_name(planted: Planted) -> None:
