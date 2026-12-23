@@ -274,6 +274,7 @@ def test_a_recording_shard_s_run_writes_its_junit_report(
     labelled: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    handed: list[str],
 ) -> None:
     """ORG_SHARD_REPORTS named: the run, not the collection, writes xunit1."""
     stub = Pytest((0, []), (0, []))
@@ -287,11 +288,13 @@ def test_a_recording_shard_s_run_writes_its_junit_report(
     monkeypatch.setenv(shard.REPORTS, str(tmp_path))
     monkeypatch.setenv(shard.TASK, GATE_LABEL)
     assert property_runner.main(["gate", "prop_a.py", "prop_b.py"]) == 0
-    collect, run_ = stub.calls
-    assert "--junitxml" not in collect
     junit = shard.recording(property_runner.REPORTED, ".pytest.xml")
-    at = run_.index("--junitxml")
-    assert run_[at : at + 4] == ["--junitxml", str(junit), "-o", "junit_family=xunit1"]
+    gate = [*handed, "--hypothesis-profile=gate", "-q"]
+    recorded = ["--junitxml", str(junit), "-o", "junit_family=xunit1"]
+    assert stub.calls == [
+        [*gate, "prop_a.py", "--collect-only", "-q"],
+        [*gate, "-n", "1", *recorded, "prop_a.py"],
+    ]
 
 
 def test_a_run_never_names_no_worker() -> None:

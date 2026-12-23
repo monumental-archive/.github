@@ -156,17 +156,16 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
     )
     sys.stderr.write(done.stderr)
     if done.returncode != 0:
-        msg = f"{' '.join(CLEAN)} exited {done.returncode}"
-        raise findings.RefusedError(msg, status=done.returncode)
-    refused = [ln for ln in done.stderr.splitlines() if ln.startswith(FAILED)]
-    if refused:
-        msg = (
+        raise findings.RefusedError(
+            f"{' '.join(CLEAN)} exited {done.returncode}", status=done.returncode
+        )
+    if any(line.startswith(FAILED) for line in done.stderr.splitlines()):
+        raise findings.RefusedError(
             f"the workspace clean of {target} did not"
             " happen — its old executables would join the figure with zero"
             " hits (#2061): cargo-llvm-cov reported the failure above as a"
             " warning"
         )
-        raise findings.RefusedError(msg)
 
 
 class Args(argparse.Namespace):
@@ -217,12 +216,10 @@ def main(argv: list[str]) -> int:
     try:
         held = claim(args.target, args.run)
     except OSError as err:
-        msg = f"could not claim {args.target}: {err}"
-        raise findings.RefusedError(msg) from err
+        raise findings.RefusedError(f"could not claim {args.target}: {err}") from err
     if held is not None:
-        msg = (
+        raise findings.RefusedError(
             f"{args.target} is being measured by another run ({held});"
             " wait for it to finish"
         )
-        raise findings.RefusedError(msg)
     return 0

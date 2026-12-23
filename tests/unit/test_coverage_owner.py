@@ -10,7 +10,6 @@ clean` as a warning is red, one that cleaned is not.
 
 import os
 import signal
-import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,8 +20,10 @@ import pytest
 
 from belt import coverage_owner, findings, launcher
 from tests.support import shared as support
+from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Callable
 
 # The status the stub cargo-llvm-cov's `failed` mode exits with.
@@ -55,19 +56,6 @@ case "${STUB_CLEAN}" in
   *) ;;
 esac
 """
-
-
-def dead_pid() -> int:
-    """Start a process and wait for it to end.
-
-    Returns:
-        A pid no process holds any more.
-
-    """
-    done = subprocess.run(
-        ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
-    )
-    return int(done.stdout)
 
 
 @pytest.fixture
@@ -476,11 +464,13 @@ def test_a_refused_clean_is_red_by_name(
 def test_a_failed_cargo_llvm_cov_is_its_status(
     cargo: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """cargo-llvm-cov's own failure is passed through unchanged."""
+    """cargo-llvm-cov's own failure: the command named, its status kept."""
     cargo("failed")
     status = launcher.ended(lambda: coverage_owner.main(["clean", TARGET]))
-    _out, _err = capfd.readouterr()
-    assert status == LLVM_COV_FAILED
+    assert (status, capfd.readouterr()) == (
+        LLVM_COV_FAILED,
+        ("", f"test: cargo llvm-cov clean --workspace exited {LLVM_COV_FAILED}\n"),
+    )
 
 
 # The sweep's liveness rule, read directly.

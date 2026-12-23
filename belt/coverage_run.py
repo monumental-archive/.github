@@ -21,11 +21,10 @@ a block, and put back after, the one way a coverage command runs under
 another task's name or a leg's setting (`refused`, and
 coverage_measure.py's, coverage_adopt.py's and gate_shard.py's calls).
 
-`rust-env <label>` (#1653): the Rust measurement's environment, which
+`rust_env()` (#1653): the Rust measurement's environment, which
 `measured` and coverage_measure.py's rust leg share, so the directory
 the suite is instrumented into and the one the leg reports from are
-the same derivation, worked out once. It prints the exports for a
-shell caller to evaluate; `measured` takes them in process.
+the same derivation, worked out once.
 
 CARGO_TARGET_DIR is `<target_directory>/llvm-cov-target-<digest>`
 (`target_directory` from `cargo metadata --no-deps`), and THEN what
@@ -187,15 +186,13 @@ class Args(argparse.Namespace):
 
     command: str
     run: str
-    label: str
 
 
 def main(argv: list[str]) -> int:
-    """Sweep a run's stale siblings, or print the Rust environment's exports.
+    """Sweep a run's stale siblings.
 
     Returns:
-        0. An environment that could not be derived refuses through
-        `rust_env`.
+        0.
 
     """
     parser = argparse.ArgumentParser(
@@ -204,16 +201,9 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sweeping = sub.add_parser("sweep", help="remove the run directories of runs gone")
     sweeping.add_argument("run", help="this run's directory (ORG_COVERAGE_RUN)")
-    rusting = sub.add_parser("rust-env", help="print the Rust measurement's exports")
-    rusting.add_argument("label", help="the caller's name, for a finding")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
-    if args.command == "sweep":
-        sweep(args.run)
-        return 0
-    derived = rust_env(subject=findings.leg(args.label))
-    for name, value in derived.items():
-        print(f"export {name}={shlex.quote(value)}")
+    sweep(args.run)
     return 0
