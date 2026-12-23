@@ -256,21 +256,40 @@ def summary(where: str, row: str) -> None:
     (Path(folder) / "python.tsv").write_text(f"{where}\t{row}\n")
 
 
-def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run mutmut in the pytest environment, every pytest run under the belt's config.
+def environment() -> dict[str, str]:
+    """Put every pytest run mutmut makes under the belt's configuration.
 
     Returns:
-        The finished process; `results` is read from its output.
+        The environment mutmut is started in.
 
     """
     given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
     added = shlex.join([*given, "-c", str(pytest_run.CONFIG)])
+    return os.environ | {"PYTEST_ADDOPTS": added}
+
+
+def mutate(venv: str, modules: list[str]) -> int:
+    """Run mutmut on these modules' mutants, its output the job's log.
+
+    Returns:
+        The run's exit status.
+
+    """
+    argv = [venv, "-m", "mutmut", "run", *patterns(modules)]
+    return subprocess.run(argv, env=environment()).returncode
+
+
+def listing(venv: str) -> str:
+    """Ask mutmut for its list, every mutant it generated.
+
+    Returns:
+        What `mutmut results --all true` prints.
+
+    """
+    argv = [venv, "-m", "mutmut", "results", "--all", "true"]
     return subprocess.run(
-        [venv, "-m", "mutmut", *args],
-        env=os.environ | {"PYTEST_ADDOPTS": added},
-        capture_output=args[0] == "results",
-        text=True,
-    )
+        argv, env=environment(), capture_output=True, text=True
+    ).stdout
 
 
 def adoption() -> list[str] | Skip:
@@ -360,23 +379,16 @@ def judge(venv: str, mine: list[str], where: str) -> int:
 
     """
     shutil.rmtree(COPY, ignore_errors=True)
-    done = mutmut(venv, "run", *patterns(mine))
-    every = listed(
-        mutmut(
-            venv,
-            "results",
-            "--all",
-            "true",  # pragma: no mutate -- click reads a bool's word in any case
-        ).stdout
-    )
+    status = mutate(venv, mine)
+    every = listed(listing(venv))
     judged = results(every, mine)
     if every and not judged:
         print(f"{LABEL}: shard {where} holds none of the {len(every)} mutant(s)")
         summary(where, "0\t0\t0\t0\tshard")
         return 0
-    if done.returncode != 0:
+    if status != 0:
         raise findings.RefusedError(
-            f"mutmut run exited {done.returncode}; see above", subject=LEG
+            f"mutmut run exited {status}; see above", subject=LEG
         )
     if not every:
         raise findings.RefusedError("mutmut generated no mutant", subject=LEG)
@@ -389,21 +401,21 @@ def judge(venv: str, mine: list[str], where: str) -> int:
     return EXIT_RED if red else 0
 
 
-def run(where: str) -> int:
-    """Run the leg on this shard.
+def run(k: int, n: int) -> int:
+    """Run the leg on shard k of n.
 
     Returns:
         0 when every mutant of the shard was killed or the leg skips, 1
         otherwise.
 
     """
+    where = f"{k}/{n}"
     files = prepare()
     if isinstance(files, Skip):
         summary(where, "skipped")
         return skipped(files.why, subject=findings.leg(LABEL))
     venv = pytest_env.python(LABEL)
     every = sorted({module_of(f) for f in files})
-    k, n = (int(x) for x in where.split("/"))
     mine = every[k - 1 :: n]
     if not mine:
         print(f"{LABEL}: shard {where} holds none of the {len(every)} module(s)")
@@ -433,4 +445,4 @@ def main(argv: list[str]) -> int:
             str(bad), bad.detail, subject=LEG, status=EXIT_USAGE
         ) from bad
     k, n = named or (1, 1)
-    return run(f"{k}/{n}")
+    return run(k, n)

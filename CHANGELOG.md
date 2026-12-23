@@ -10,6 +10,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [2.1.1](https://github.com/monumental-archive/.github/compare/v2.1.0...v2.1.1) - 2026-12-23
+
+### Fixed
+
+- turn off useDefaultSwitchClause ([#2997](https://github.com/monumental-archive/.github/pull/2997))
+- update monumental-archive/signer to 05befe8 ([#2999](https://github.com/monumental-archive/.github/pull/2999))
+- say what filled a typescript mutation shard's disk ([#3000](https://github.com/monumental-archive/.github/pull/3000))
+- pin repo-baseline's behaviour in the unit suite ([#3002](https://github.com/monumental-archive/.github/pull/3002))
+- pin the python leg's runs, counts and refusals ([#3003](https://github.com/monumental-archive/.github/pull/3003))
+
+### Dependencies
+
+- update monumental-archive-db to 8e28136 ([#2992](https://github.com/monumental-archive/.github/pull/2992))
+- update monumental-archive-db to 6b8c417 ([#2998](https://github.com/monumental-archive/.github/pull/2998))
+
 ## [2.1.0](https://github.com/monumental-archive/.github/compare/v2.0.0...v2.1.0) - 2026-12-23
 
 ### Added
