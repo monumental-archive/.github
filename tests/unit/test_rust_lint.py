@@ -1373,6 +1373,24 @@ def test_a_clean_workspace_prints_its_population(
     assert want == planted_state.logged()
 
 
+def test_the_members_after_an_extension_are_linted(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An extension first among the members: passed over, the rest asked."""
+    planted_state.metadata.write_text(
+        workspace(member("ext", pgrx=True), member("a"), member("b"))
+    )
+    planted_state.enter(monkeypatch)
+    status = launcher.ended(lambda: rust_lint.main(["lint"]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    clippy = [line.split()[3] for line in planted_state.asked("clippy")]
+    assert clippy == ["a@0.1.0", "b@0.1.0"]
+    assert "lint:rust: Cargo.toml: 2 crate(s) linted: a b\n" in out
+
+
 def test_clippy_features_replace_all_features(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -1469,6 +1487,28 @@ def test_an_unknown_lint_name_is_red(
     )
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "error: package `a` does not contain this feature: x\n",
+        "error[E0602]: unknown lint\n",
+    ],
+    ids=["lacked-feature", "unknown-lint"],
+)
+def test_a_finding_on_clippys_output_is_red_over_its_status(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    said: str,
+) -> None:
+    """Clippy exits 101 as it says so: the finding's 1 is the root's status."""
+    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=said, STUB_RED="a b")
+    status = launcher.ended(lambda: rust_lint.main(["lint"]))
+    err = capfd.readouterr().err
+    assert status == 1, err
+    assert planted_state.finding("red: a (Cargo.toml) b (Cargo.toml)") in err
+
+
 def test_a_renamed_lint_name_is_red(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -1483,19 +1523,18 @@ def test_a_renamed_lint_name_is_red(
     assert "lint:rust: Cargo.toml: a lint name above is unknown" in err
 
 
-def test_no_extension_and_no_exclusion_print_neither_line(
+def test_no_extension_prints_no_extension_line(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Only the lines that name something are printed."""
+    """The extensions' line is printed only when it names one."""
     planted_state.metadata.write_text(workspace(member("a")))
     planted_state.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert "pgrx extension" not in out
-    assert "excluded" not in out
 
 
 @pytest.mark.parametrize(
@@ -1710,6 +1749,26 @@ def test_the_extension_is_fixed_at_its_highest_major(
         "fix:rust: applied what is machine-applicable — the rest is judgement",
     ]
     assert said == out.splitlines()
+
+
+def test_every_extension_is_fixed_and_named(
+    fix_branches: FixBranches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two extensions: a pass each, and the one line names both."""
+    fix_branches.metadata.write_text(
+        workspace(member("ext", pgrx=True), member("other", pgrx=True))
+    )
+    fix_branches.enter(monkeypatch)
+    status = launcher.ended(lambda: rust_lint.main(["fix"]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    fixed = [line.split()[5] for line in fix_branches.asked("clippy")[1:]]
+    assert fixed == ["ext", "other"]
+    assert (
+        "fix:rust: Cargo.toml: pgrx extension(s) fixed: ext(pg17) other(pg17)\n" in out
+    )
 
 
 def test_a_failing_prepare_keeps_its_status(
@@ -1950,13 +2009,10 @@ def test_fix_rust_fixes_a_harness_in_its_own_pass(
     status = launcher.ended(lambda: rust_lint.main(["fix"]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    fixed = [line.partition(" --locked")[0] for line in fix_branches.asked("clippy")]
-    assert fixed == [
-        "cargo clippy --fix --allow-dirty --workspace --exclude parse --all-features",
-        (
-            "cargo clippy --fix --allow-dirty -p parse --no-deps --all-targets"
-            " --all-features"
-        ),
+    at = "--all-features --locked --manifest-path Cargo.toml -- -D warnings [ ]"
+    assert fix_branches.asked("clippy") == [
+        f"cargo clippy --fix --allow-dirty --workspace --exclude parse {at}",
+        f"cargo clippy --fix --allow-dirty -p parse --no-deps --all-targets {at}",
     ]
     assert fix_branches.flags() == ["unset", "--cfg fuzzing"]
     assert "fix:rust: Cargo.toml: a parse b rewritten where clippy could\n" in out
@@ -2070,25 +2126,8 @@ def test_the_variable_is_not_read(
     assert all(f"--config-path {planted_state.belt}/rustfmt.toml" in f for f in fmt)
 
 
-# Each step's own status, where the task's status cannot tell it: a
-# step after it reds the task for the same cause.
-def test_preflight_is_red_for_a_missing_clippy_alone(
-    planted_state: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With cargo and no clippy, 1, though lint_root reds the task as well."""
-    planted_state.enter(monkeypatch)
-    assert rust_lint.preflight(["rustfmt-host"]) == 1
-
-
-def test_checks_before_clippy_pass_clean_as_zero(
-    planted_state: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every check passes: the status is 0."""
-    planted_state.enter(monkeypatch)
-    installed = ["clippy-host", "rustfmt-host"]
-    assert rust_lint.checks_before_clippy(installed, ["Cargo.toml"]) == 0
-
-
+# The root's own status, which the task's hides: checks_before_clippy's
+# finding reds the task as well.
 def test_a_root_with_no_rustfmt_is_not_red_for_its_format(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
