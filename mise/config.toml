@@ -1523,6 +1523,13 @@ dir = "{{cwd}}"
 # a guessed number, and each wrong guess is a `biome-ignore` in a
 # consumer.
 #
+# `style/useDefaultSwitchClause` IS OFF because its remedy is the
+# finding of the type-aware exhaustiveness check (#2995). It demands a
+# `default:` in every switch; over a closed union with every case named
+# that branch cannot run, and `@typescript-eslint/switch-exhaustiveness-check`,
+# which a TypeScript repository runs, calls it unnecessary and requires
+# a default only on a switch that is not over a union.
+#
 # THE DOMAINS REACH NURSERY TOO, and did not at first (#720). biome's
 # `preset: "all"` excludes nursery, so a nursery rule is on only when the
 # org names it, and a NAMED rule beats its own domain being "none" — measured,

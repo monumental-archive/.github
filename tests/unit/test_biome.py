@@ -35,6 +35,17 @@ SOURCE = "export const a: number = 1;\n"
 NOT_FORMATTED = "export const a: number   =   1\n"
 # A lint finding biome cannot fix: a `debugger` statement.
 DEBUGGER = "export function f(): void {\n  debugger;\n}\n"
+# A switch over a closed union with every case, which needs no `default:`.
+EXHAUSTIVE = """\
+export function opposite(side: "left" | "right"): "left" | "right" {
+  switch (side) {
+    case "left":
+      return "right";
+    case "right":
+      return "left";
+  }
+}
+"""
 GENERATED = biome.GENERATED
 # A stand-in biome: writes the row's report, its bytes as the environment
 # holds them, and exits with the row's status.
@@ -309,6 +320,17 @@ def test_lint_clean_says_how_many_files(
 def test_prose_is_not_a_secret(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """A Getty AAT label is clean: gitleaks is the secret scanner (#2456)."""
     tree.plant({"a.ts": 'export const a = "chasing (metalworking)";\n'})
+    status = tree.run("lint")
+    out, _err = capfd.readouterr()
+    assert status == 0, out
+    assert out.splitlines()[-1] == "lint:biome: clean across 1 files"
+
+
+def test_an_exhaustive_switch_needs_no_default(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every case of a union is named, so a `default:` is dead code (#2995)."""
+    tree.plant({"a.ts": EXHAUSTIVE})
     status = tree.run("lint")
     out, _err = capfd.readouterr()
     assert status == 0, out
