@@ -260,13 +260,13 @@ class Cell:
 
     @property
     def name(self) -> str:
-        """The extension's name: its control file's, `.control` off."""
-        return Path(self.control).name.removesuffix(".control")
+        """The extension's name, read from its control file's path."""
+        return previous_release.control_parts(self.control)[1]
 
     @property
     def sql(self) -> Path:
         """The crate's `sql/` directory, beside its control file."""
-        return Path(self.control).parent / "sql"
+        return previous_release.control_parts(self.control)[0]
 
 
 def work_dir() -> Path:
@@ -290,10 +290,9 @@ def mounts() -> list[str]:
         The `docker run` arguments both containers take.
 
     """
-    writers = MISE
     args = ["--volume", f"{PGRX}:/pgrx:ro"]
     for writer in WRITERS:
-        args += ["--volume", f"{writers / writer}:/opt/org/{writer}:ro"]
+        args += ["--volume", f"{MISE / writer}:/opt/org/{writer}:ro"]
     return [
         *args,
         *("--env", "ORG_FINDINGS_WRITER=/opt/org/findings.sh"),
@@ -442,7 +441,7 @@ def start(
             mapping carries.
 
     """
-    name = Path(control).name.removesuffix(".control")
+    _, name = previous_release.control_parts(control)
     picked = cell_of(rows, prev, name)
     if picked is None:
         msg = (
@@ -501,7 +500,8 @@ def generate(args: Args) -> int:
     # (edtf published eleven versions as `edtf-postgres-v1.2.3` and
     # friends, #669); an EMPTY graph is the only thing that means first
     # publish.
-    if not previous_release.graph_targets(controls):
+    published = previous_release.graph_targets(controls)
+    if not published:
         say("no upgrade graph; first publish of this extension needs no upgrade path")
         emit([])
         return 0
@@ -517,7 +517,7 @@ def generate(args: Args) -> int:
     for line in decoded.load_text(Path(RECORD).read_bytes()).splitlines():
         say(f"  {line}")
     files = [RECORD]
-    if args.version in previous_release.graph_targets(controls):
+    if args.version in published:
         say(f"upgrade graph already reaches {args.version}; nothing to derive")
         emit(files)
         return 0
@@ -537,7 +537,7 @@ def generate(args: Args) -> int:
         answers,
         strict=True,  # pragma: no mutate -- write_record answers once per control, so the lengths are equal
     ):
-        name = Path(control).name.removesuffix(".control")
+        _, name = previous_release.control_parts(control)
         # Each extension's predecessor is searched in its own graph, so
         # what the search passed over is read there too.
         own = previous_release.graph_targets([control], below=args.version)
