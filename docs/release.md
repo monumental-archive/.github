@@ -894,6 +894,15 @@ stranger will pull, never of a local twin.
 Both rules were arrived at independently in three repositories before
 being promoted here.
 
+**The smoke test runs with the caller's pinned Rust, where one is
+pinned** (#2970). One `smoke-test` executable runs in both jobs, on the
+loaded image and on the published bytes, and both run it through one
+composite action, `.github/actions/image-smoke`. The action reads the
+`rust` pin from the caller's mise config (the first entry of a list),
+installs it, refuses a file that is not executable, and runs it with the
+image reference as `$1`. No other tool is promised, and a repository
+that pins no Rust gets none installed.
+
 **The compile lives outside the Dockerfile** (#295). The repro gate
 measured the containerised cargo build nondeterministic — while the
 rust-binary class built the identical crates bit-for-bit under the

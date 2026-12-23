@@ -1,0 +1,65 @@
+# The oci-image class's smoke hook, run one way in the two jobs that run
+# it (#2970): build-oci-image.yml on the loaded image, and
+# assemble-oci-index.yml on the published bytes.
+#
+# What the hook is promised is stated here and nowhere else: the
+# caller's pinned Rust where the caller pins one (the first entry of a
+# list), and nothing more. Each job's own `install_args` stays the whole
+# install for that job's own steps (#1333, #1412); this one is the
+# hook's.
+#
+# Run it after `$/.github/actions/canon`, which exports ORG_PYTHON and
+# ORG_CANON_DIR and puts mise on PATH: inside a composite action `$/`
+# resolves against the caller, so the caller keeps the canon step.
+---
+name: image-smoke
+description: >-
+  Run a caller's image smoke test with the caller's pinned Rust, where
+  the caller pins one
+inputs:
+  smoke-test:
+    description: >-
+      Path of the caller's executable, which receives the image
+      reference as $1
+    required: true
+  image:
+    description: >-
+      The image reference handed to the smoke test
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Read the caller's pinned Rust
+      id: pins
+      shell: bash
+      run: |
+        "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          --input-of "the image smoke test" \
+          --if-pinned rust >> "${GITHUB_OUTPUT}"
+    # The action, never a bare `mise install`: mise puts no cargo of its
+    # own on PATH, and the pin takes effect because the action exports
+    # RUSTUP_TOOLCHAIN to the steps after it. Skipped where no Rust is
+    # pinned: an empty `install_args` installs the caller's whole config.
+    - name: Install the caller's pinned Rust
+      if: steps.pins.outputs.install != ''
+      uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      with:
+        version: 2026.12.9
+        cache: false
+        install_args: ${{ steps.pins.outputs.install }}
+    - name: Run the smoke test on the image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        UNTRUSTED_SMOKE: ${{ inputs.smoke-test }}
+      run: |
+        set -euo pipefail
+        # The canon's finding writer (#1934), and its workflow commands
+        # (#1660), in this tree.
+        . "${GITHUB_ACTION_PATH}/../../../mise/findings.sh"
+        if [[ ! -x ${UNTRUSTED_SMOKE} ]]; then
+          org_finding_annotated "" "smoke-test ${UNTRUSTED_SMOKE} is not executable"
+          exit 1
+        fi
+        "${UNTRUSTED_SMOKE}" "${IMAGE}"
+...

@@ -27,7 +27,9 @@ name: assemble-oci-index
         # forwarding: universal
         description: >
           Script proving the image does its one job, run on the bytes
-          pulled back from the registry by digest. Empty skips it.
+          pulled back from the registry by digest. Runs with the caller's
+          pinned Rust where the caller's mise config pins one (the first
+          entry of a list), and is promised no other tool. Empty skips it.
         required: false
         type: string
         default: ""
@@ -135,18 +137,20 @@ jobs:
         run: >-
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry assemble --digests digests
           --tag "${UNTRUSTED_VERSION}"
-      - name: Pull the published bytes back and smoke them
+      - name: Pull the published bytes back
         if: inputs.smoke-test != ''
         env:
           IMAGE: ${{ steps.assemble.outputs.image }}
           INDEX: ${{ steps.assemble.outputs.digest }}
-          UNTRUSTED_SMOKE: ${{ inputs.smoke-test }}
-        run: |
-          set -euo pipefail
-          # By digest, never by tag: a tag is a moving pointer, and the
-          # point is to prove the exact bytes that were published.
-          docker pull "${IMAGE}@${INDEX}"
-          "${UNTRUSTED_SMOKE}" "${IMAGE}@${INDEX}"
+        # By digest, never by tag: a tag is a moving pointer, and the
+        # point is to prove the exact bytes that were published.
+        run: docker pull "${IMAGE}@${INDEX}"
+      - name: Smoke the published bytes
+        if: inputs.smoke-test != ''
+        uses: $/.github/actions/image-smoke
+        with:
+          smoke-test: ${{ inputs.smoke-test }}
+          image: ${{ steps.assemble.outputs.image }}@${{ steps.assemble.outputs.digest }}
       - name: Assert the published metadata equals the facts
         env:
           IMAGE: ${{ steps.assemble.outputs.image }}
