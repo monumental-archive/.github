@@ -5,8 +5,8 @@ fixer in process, the canon read from the tree's identity: the canon's
 stub with a line swapped, and a block in each form the lint reads. A
 rewritten stub is then linted through the task's own file (`lint`,
 from tests/repo/test_gate_stub_task.py), so what the fixer writes is what
-the lint passes (#2496). The fixer's rows on text alone are
-tests/unit/test_gate_stub_fix.py's.
+the lint passes (#2496). The rows on what the fixer writes and says,
+whatever the stub, are tests/unit/test_gate_stub_fix.py's.
 """
 
 from typing import TYPE_CHECKING
@@ -152,18 +152,6 @@ def test_a_missing_cancel_line_is_written(
     assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
 
 
-def test_a_trailing_comment_is_kept(
-    capfd: pytest.CaptureFixture[str], caller: Callable[[str], Path]
-) -> None:
-    """The rewrite keeps a comment on the line it rewrites."""
-    gate = caller(planted(GROUP, PRE_1617_GROUP.rstrip("\n") + " # x\n"))
-    status = gate_stub_fix.main([])
-    _out, err = capfd.readouterr()
-    after = gate.read_text()
-    assert status == 0, err
-    assert after == STUB.read_text().replace(GROUP, GROUP.rstrip("\n") + " # x\n")
-
-
 def test_a_conforming_stub_is_left_byte_for_byte(
     capfd: pytest.CaptureFixture[str], caller: Callable[[str], Path]
 ) -> None:
@@ -196,59 +184,6 @@ def test_a_stub_with_no_concurrency_block_is_named_and_left(
     assert not err
     assert out == refused(".github/workflows/gate.yml")
     assert lint(after, env=env, track=track, task_run=task_run).returncode == 1
-
-
-def test_every_stub_with_no_block_is_named_once(
-    capfd: pytest.CaptureFixture[str],
-    caller: Callable[[str], Path],
-    track: support.Track,
-) -> None:
-    """Two callers with no block: one message naming both, in order."""
-    workflow = planted("concurrency:\n" + GROUP + CANCEL, "")
-    gate = caller(workflow)
-    gate.with_name("other.yml").write_text(workflow)
-    track(gate.parents[2])
-    status = gate_stub_fix.main([])
-    out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-    assert out == refused(".github/workflows/gate.yml .github/workflows/other.yml")
-
-
-def test_a_caller_after_one_that_is_not_is_fixed(
-    capfd: pytest.CaptureFixture[str],
-    caller: Callable[[str], Path],
-    track: support.Track,
-) -> None:
-    """A workflow that is no gate caller does not end the walk."""
-    gate = caller(planted(GROUP, PRE_1617_GROUP))
-    other = gate.with_name("check.yml")
-    other.write_text("on: push\n")
-    track(gate.parents[2])
-    status = gate_stub_fix.main([])
-    out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-    assert out == (
-        "fix:gate-stub: rewrote the concurrency lines in"
-        " .github/workflows/gate.yml\nfix:gate-stub: ok\n"
-    )
-    assert gate.read_text() == STUB.read_text()
-    assert other.read_text() == "on: push\n"
-
-
-def test_a_workflow_that_is_not_a_gate_caller_is_not_touched(
-    capfd: pytest.CaptureFixture[str], caller: Callable[[str], Path]
-) -> None:
-    """Only a caller of ci.yml is the fixer's."""
-    other = planted(
-        "uses: monumental-archive/.github/.github/workflows/ci.yml@",
-        "uses: monumental-archive/.github/.github/workflows/slsa.yml@",
-    ).replace(GROUP, OLD_GROUP)
-    gate = caller(other)
-    status = gate_stub_fix.main([])
-    _out, err = capfd.readouterr()
-    after = gate.read_text()
-    assert status == 0, err
-    assert after == other
 
 
 def test_a_caller_is_read_as_the_lint_reads_it(

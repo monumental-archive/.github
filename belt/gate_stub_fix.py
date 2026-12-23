@@ -23,7 +23,7 @@ The wanted text, and the reading of a line (which workflow is a caller,
 which concurrency line is already right), are this module's, and
 lint:gate-stub imports them: the fixer sees each line exactly as its
 lint does, so what it leaves is what the lint reports (#2496). The rows
-in tests/unit/test_gate_stub_fix.py run this helper and then the lint
+in tests/repo/test_gate_stub_fix.py run this helper and then the lint
 on its output.
 """
 
@@ -41,8 +41,9 @@ GROUP = "${{ github.workflow }}-${{ " + KEY + " }}"
 CANCEL = "${{ github.event_name == 'pull_request' }}"
 
 WANT_CANCEL = f"cancel-in-progress: {CANCEL}"
-# The concurrency keys a caller's block holds, in the order written.
-KEYS = ("group", "cancel-in-progress")
+# The keys a caller's concurrency block holds, each with its wanted
+# value, in the order written.
+WANTED = {"group": GROUP, "cancel-in-progress": CANCEL}
 
 # grep's [[:space:]] within one line, as the lint has always read it.
 BLANKS = " \t\r\f\v"
@@ -93,16 +94,6 @@ def right(key: str, line: str) -> bool:
     return bare(line) == WANT_CANCEL
 
 
-def wanted(key: str) -> str:
-    """Return the wanted value for a key.
-
-    Returns:
-        The group or the cancel expression.
-
-    """
-    return GROUP if key == "group" else CANCEL
-
-
 def fix(text: str) -> str | None:
     """Rewrite the top-level concurrency block of one caller.
 
@@ -136,8 +127,10 @@ def fix(text: str) -> str | None:
         indent = match["indent"]
         if not right(key, lines[i].removesuffix("\n")):
             comment = match["comment"] or ""
-            lines[i] = f"{indent}{key}: {wanted(key)}{comment}\n"
-    missing = [f"{indent}{key}: {wanted(key)}\n" for key in KEYS if key not in seen]
+            lines[i] = f"{indent}{key}: {WANTED[key]}{comment}\n"
+    missing = [
+        f"{indent}{key}: {value}\n" for key, value in WANTED.items() if key not in seen
+    ]
     if missing and not lines[end - 1].endswith("\n"):
         lines[end - 1] += "\n"
     lines[end:end] = missing

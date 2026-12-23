@@ -50,3 +50,20 @@
   `node_modules/.bin/stryker run stryker.config.json --mutate src/add.js
   --reporters json,progress-append-only`, on node 24.12.0. 8 mutants:
   4 killed, 2 survived (`coveredBy: ["0"]`), 2 with no coverage.
+- `security-config/`: what `audit:security-config` compares, as
+  `tests/support/security_config.py` and
+  `tests/unit/test_security_config.py` read it.
+  - `repositories.json` and `listing.json`, 2026-11-15, and
+    `defaults.json`, 2026-12-03, when the org recorded
+    `dependabot_reachability` (#2222): the live org's answers, fetched
+    with read-only `gh api` calls and reduced only by `jq`.
+    `defaults.json` is
+    `orgs/monumental-archive/code-security/configurations/defaults`
+    (`jq .`); `repositories.json` is
+    `.../configurations/265775/repositories`, each row's `status` and
+    its repository's `name` and `private`; `listing.json` is
+    `orgs/monumental-archive/repos`, paginated and slurped, each
+    repository's `name` and `private`.
+  - `org-default.json` and `org-private.json`, 2026-12-23 (#2803):
+    copies of this repository's `security/` records at b8baed03, an
+    input of the unit rows and not a second record.
