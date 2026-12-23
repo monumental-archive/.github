@@ -161,6 +161,18 @@ def test_the_entry_or_the_skip(site: Site) -> None:
     assert drift.entry() == Skip("no tracked .bestpractices.json")
 
 
+@pytest.mark.usefixtures("site")
+def test_the_tree_asked_about_is_the_working_one(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GIT_DIR naming another repository hides neither answers nor README."""
+    other = tmp_path / "other"
+    other.mkdir()
+    track(other)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert drift.entry() == ID
+
+
 @pytest.mark.parametrize("name", ["readme", "Readme.markdown", "README.MD"])
 def test_a_readme_in_any_case_is_read(
     name: str, site: Site, capfd: pytest.CaptureFixture[str]

@@ -39,7 +39,6 @@ from pathlib import Path
 
 from belt import decoded, findings, identity, own_audits, selections, tracked
 
-EXIT_RED = 1
 EXIT_ERROR = 2
 CONFIG = Path("mise/config.toml")
 NAME = "lint:audit-scheduled"
@@ -75,13 +74,8 @@ def runs(lines: list[str], task: str) -> bool:
     return any(run.search(line) for line in lines)
 
 
-def belt_half(audits: list[str], lines: list[str]) -> int:
-    """Hold the belt's audit tasks to a scheduling workflow.
-
-    Returns:
-        0 when every one is run, EXIT_RED otherwise.
-
-    """
+def belt_half(audits: list[str], lines: list[str]) -> None:
+    """Hold the belt's audit tasks to a scheduling workflow."""
     bad = "".join(f" {t}" for t in audits if not runs(lines, t))
     if bad:
         findings.finding(
@@ -99,20 +93,15 @@ def belt_half(audits: list[str], lines: list[str]) -> int:
                 "nobody runs is a claim, not a check (#358 seam 1).",
             ],
         )
-        return EXIT_RED
+        return
     print(f"{NAME}: {len(audits)} belt audit task(s), every one scheduled", flush=True)
-    return 0
 
 
-def own_half(own: list[str], lines: list[str], canon: str | None) -> int:
+def own_half(own: list[str], lines: list[str], canon: str | None) -> None:
     """Hold this repository's own audit tasks to a workflow.
 
     `canon` is the canon's OWNER/REPO, None when no workflow is named:
     the canon is read only when there is a workflow to search.
-
-    Returns:
-        0 when every one is run or collected, EXIT_RED otherwise.
-
     """
     if canon is None:
         findings.finding(
@@ -125,7 +114,7 @@ def own_half(own: list[str], lines: list[str], canon: str | None) -> int:
                 "this repository defines (#704, #1858).",
             ],
         )
-        return EXIT_RED
+        return
     collector = re.compile(
         rf"uses:[ \t\r\f\v]*({re.escape(canon)}/|\./)"
         r"\.github/workflows/repo-own-audits\.ya?ml"
@@ -136,7 +125,7 @@ def own_half(own: list[str], lines: list[str], canon: str | None) -> int:
             " repo-own-audits.yml",
             flush=True,
         )
-        return 0
+        return
     missing = "".join(f" {t}" for t in own if not runs(lines, t))
     if missing:
         findings.finding(
@@ -152,24 +141,11 @@ def own_half(own: list[str], lines: list[str], canon: str | None) -> int:
                 "nobody runs is a claim, not a check (#358 seam 1, #704).",
             ],
         )
-        return EXIT_RED
+        return
     print(
         f"{NAME}: {len(own)} repo-defined audit task(s), each run by a workflow here",
         flush=True,
     )
-    return 0
-
-
-def canon_of() -> str:
-    """Name the canon, as the identity declaration states it.
-
-    A declaration that cannot name it is `identity`'s refusal.
-
-    Returns:
-        OWNER/REPO.
-
-    """
-    return identity.repository()
 
 
 def main(argv: list[str]) -> int:
@@ -177,23 +153,24 @@ def main(argv: list[str]) -> int:
 
     A canon that cannot be named, a workflow that cannot be read, or
     audit tasks that cannot be enumerated are their reader's refusal
-    (`canon_of`, `read`, belt/own_audits.py).
+    (belt/identity.py, `read`, belt/own_audits.py).
 
     Returns:
-        0 when both hold, EXIT_RED when one does not.
+        0. A half that does not hold is a finding, which the launcher
+        ends 1.
 
     """
     parser = argparse.ArgumentParser(prog="belt audit-scheduled")
     parser.parse_args(argv)
     workflows = selections.selected("workflows", root=Path.cwd())
     own = own_audits.tasks()
-    canon = canon_of() if own and workflows else None
+    canon = identity.repository() if own and workflows else None
     lines = [line for name in workflows for line in read(Path(name))]
-    status = 0
     # The belt half applies where git tracks a belt config (#2013).
     if tracked.has(str(CONFIG), root=Path.cwd()):
-        status = belt_half(sorted(own_audits.belt_audits(CONFIG)), lines)
+        belt_half(sorted(own_audits.belt_audits(CONFIG)), lines)
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
-        return status
-    return own_half(own, lines, canon) or status
+    else:
+        own_half(own, lines, canon)
+    return 0
