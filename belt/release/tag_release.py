@@ -51,18 +51,19 @@ template.
 THE PGRX UPGRADE PATH (seam 5 of #358). The path is derived on the
 Release PR against the release published at derivation time, and the PR
 machinery runs before the previous release's publish has finished, so a
-PR derived inside that window starts its path from a version about to
-be superseded, and the publish guard (build-pgrx-extension.yml) would
-find it only after this tag exists, burning an immutable version number
+PR derived inside that window starts its path from a version about to be
+superseded, and the publish guard (build-pgrx-extension.yml) would find
+it only after this tag exists, burning an immutable version number
 (release-lab v0.24.3). This is the same check at the last reversible
 moment: a stale derivation refuses the MINT, and nothing burns. The
 missing path is a file of the release commit, which no later commit
 changes, so the recovery is to revert that commit: the Release PR is
 then regenerated with a path derived against what is published now
-(#3033). The predecessor is belt/release/pgrx/previous_release.py's (#1592). It is
-here rather than in the plan because it compares a derived file against
-what a DIFFERENT release published, which the plan has no reach into.
-No control files, or no installable predecessor, pass.
+(#3033). The predecessor is belt/release/pgrx/previous_release.py's
+(#1592). It is here rather than in the plan because it compares a
+derived file against what a DIFFERENT release published, which the plan
+has no reach into. No control files, or no installable predecessor,
+pass.
 
 SIGNED, NOT MERELY ANNOTATED (#349 S4): gitsign puts a keyless x509
 signature in the tag object, under the same Sigstore root of trust as
@@ -81,12 +82,12 @@ depend on a search index the signer does not control.
 ONE PUSH REFUSAL IS NAMED (#1322). GitHub judges an App creating a ref
 by comparing that ref's workflow files with the default branch's tip,
 and the tag-mint App holds no `workflows` permission, by decision
-(#165). A workflow-changing commit merged after the release commit
-makes the push refusable until the default branch's workflow files
-equal the release commit's again (edtf v1.3.5: refused twice); the next
-run after that tags it. A refused push mints nothing and spends nothing,
-so the local tag is dropped with it. Any other push failure keeps git's own output and
-status.
+(#165). A workflow-changing commit merged after the release commit makes
+the push refusable until the default branch's workflow files equal the
+release commit's again (edtf v1.3.5: refused twice); the next run after
+that tags it. A refused push mints nothing and spends nothing, so the
+local tag is dropped with it. Any other push failure keeps git's own
+output and status.
 
 THE DRAFT. The notes are the plan's changelog section, the text
 reviewers approved in the Release PR. Draft, always: immutability
