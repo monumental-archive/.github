@@ -605,9 +605,9 @@ def test_a_push_that_cannot_reach_origin_keeps_gits_status(mint: Mint) -> None:
     mint.history("chore: release v1.1.0")
     mint.git(mint.repo, "remote", "remove", "origin")
     status, out, err = mint.run()
-    assert (status, out) == (128, "")
+    assert (status, out) == (128, "created draft release v1.1.0\n")
     assert err.endswith(f"{COMMAND}: git push origin v1.1.0 exited 128\n")
-    assert not mint.draft.exists()
+    assert [argv for argv, _ in mint.drafts()] == [CREATED]
 
 
 def test_an_accepted_push_says_so_and_cuts_the_draft(mint: Mint) -> None:
