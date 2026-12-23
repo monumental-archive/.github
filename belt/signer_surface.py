@@ -33,8 +33,6 @@ from belt import decoded, findings, identity, tracked, typed_std
 from belt.skipped import skipped
 
 TAG = "audit:signer-surface"
-# The canon's identity: the tree that tracks it is the canon (#738).
-IDENTITY = "security/identity.toml"
 SURFACE = "security/signing-surface.toml"
 
 # The allowlist arms: URL-shaped case patterns, each alone at the head
@@ -185,7 +183,7 @@ def judge() -> int:
     try:
         workflow = identity.field("signer-workflow")
     except identity.IdentityError as err:
-        refused.append(findings.RefusedError(str(err)))
+        refused.append(err)
     else:
         if gh is not None:
             try:
@@ -219,6 +217,6 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt signer-surface", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if not tracked.has(IDENTITY):
-        return skipped(f"no tracked {IDENTITY}, not the canon")
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     return judge()

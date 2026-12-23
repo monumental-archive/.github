@@ -40,7 +40,6 @@ from belt.skipped import skipped
 EXIT_RED = 1
 EXIT_ERROR = 2
 PIN_FILE = "security/signer.pin"
-# The canon, the signer, and at least one workflow.
 # grep's [[:space:]] within one line: lines split on "\n" alone, as grep's.
 SPACE = r"[ \t\r\f\v]"
 LITERAL = re.compile(rf"--signer-digest{SPACE}+[0-9a-f]{{40}}")
@@ -116,7 +115,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
         0 when they agree or there are none, EXIT_RED otherwise.
 
     """
-    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+    before = findings.written()
     found = literals(texts)
     if found:
         findings.finding(
@@ -129,7 +128,6 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
                 "($/.github/actions/verify-signed from a canon-owned workflow)",
             ],
         )
-        red = True
     # Asked of git, never the directory: an untracked copy is no
     # second statement (#2013).
     if tracked.has(PIN_FILE, root=Path.cwd()):
@@ -152,7 +150,6 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
                 ),
             ],
         )
-        red = True
     reading = readers(texts)
     if reading:
         findings.finding(
@@ -162,7 +159,6 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
             " instead:",
             reading,
         )
-        red = True
     pinned = refs(texts, signer)
     if len(pinned) > 1:
         findings.finding(
@@ -177,8 +173,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
                 ),
             ],
         )
-        red = True
-    if red:
+    if findings.written() > before:
         return EXIT_RED
     if not pinned:
         return skipped("no signer references")

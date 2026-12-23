@@ -319,7 +319,8 @@ def test_not_utf8_is_the_one_refusal(branches: Branches) -> None:
             findings.RefusedError,
             match="^not UTF-8: byte 4 cannot be decoded$",
             check=lambda refused: (refused.subject, refused.status) == (rel, 2),
-        )
+        ),
+        match=r"^workflows that cannot be read$",
     ):
         signer_pin.main([])
 

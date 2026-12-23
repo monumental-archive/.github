@@ -48,7 +48,6 @@ from belt import decoded, findings, selections, tool_run, typed_std
 from belt.skipped import skipped
 from belt.tracked import has
 
-EXIT_RED = 1
 EXIT_ERROR = 2
 # zizmor's own pattern (IGNORE_EXPR in the 1.33.1 binary), searched
 # on each line: the comment may close a line of YAML.
@@ -161,8 +160,7 @@ def report(files: list[str]) -> Spans:
     except decoded.UndecodableError as refused:
         raise findings.RefusedError(
             f"zizmor printed no report (exit {done.returncode}): {refused}",
-            done.stderr.decode().splitlines(),
-            status=EXIT_RED,
+            done.stderr.decode(errors="replace").splitlines(),
         ) from refused
 
 
@@ -170,8 +168,8 @@ def main(argv: list[str]) -> int:
     """Run zizmor, then report every ignore that suppresses nothing.
 
     Returns:
-        0 clean, or no action file; EXIT_RED on any finding; zizmor's
-        status when its run is red.
+        zizmor's status when its run is red, else 0: the launcher reds
+        a run that wrote a finding (#2280).
 
     Raises:
         findings.RefusedError: zizmor is not on PATH (EXIT_ERROR), or
@@ -191,17 +189,15 @@ def main(argv: list[str]) -> int:
     linted = tool_run.over(list(LINT), files)
     if linted:
         return linted
-    refused = configs()
-    for name in refused:
+    for name in configs():
         findings.finding(
             name,
             "a zizmor configuration file — an ignore there has no line to be"
             " checked against; write `# zizmor: ignore[<audit>]` on the line",
         )
-    unused = dead(files, report(files))
-    for name, line, audit in unused:
+    for name, line, audit in dead(files, report(files)):
         findings.finding(
             f"{name}:{line}",
             f"`# zizmor: ignore[{audit}]` suppresses nothing — delete it",
         )
-    return EXIT_RED if refused or unused else 0
+    return 0
