@@ -236,18 +236,30 @@ def test_a_version_of_two_words_is_the_pin(typed: Typed, pin: str) -> None:
     assert (done.status, done.err) == (0, "")
 
 
-def test_a_refused_pytest_environment_is_red(
-    typed: Typed,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The environment mypy would read cannot be built: red, no mypy run."""
+@pytest.fixture
+def _refused(stand_in: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the pytest environment one that cannot be built."""
+    assert stand_in.is_dir()
 
     def refused(_label: str) -> str:
         raise findings.RefusedError("it cannot be built")
 
     monkeypatch.setattr(pytest_env, "python", refused)
-    assert typed(CLEAN) == Run(1, "", f"{TASK}: it cannot be built\n")
+
+
+@pytest.mark.usefixtures("_refused")
+def test_a_refused_pytest_environment_is_red(typed: Typed) -> None:
+    """The environment a test is read on cannot be built: red, no mypy run."""
+    done = typed({**CLEAN, "test_a.py": "X: int = 1\n"})
+    assert done == Run(1, "", f"{TASK}: it cannot be built\n")
     assert typed.asked() == []
+
+
+@pytest.mark.usefixtures("_refused")
+def test_no_test_file_builds_no_pytest_environment(typed: Typed, pin: str) -> None:
+    """No file runs on it, so whether it can be built is not asked."""
+    assert typed(CLEAN) == Run(0, f"{TASK}: 1 file(s) clean under mypy {pin}\n", "")
+    assert typed.asked() == [["", *ASKED, "python3", "a.py"]]
 
 
 @pytest.mark.parametrize(
