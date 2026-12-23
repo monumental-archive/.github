@@ -36,6 +36,53 @@ def calls(helper: str) -> set[str]:
             id="a list headed by a constant",
         ),
         pytest.param(
+            'SUB = "llvm-cov"\nX = ["cargo", SUB]\n',
+            {"cargo", "cargo-llvm-cov"},
+            id="a subcommand in a constant",
+        ),
+        pytest.param('X = ["cargo", sub]\n', {"cargo"}, id="a computed subcommand"),
+        pytest.param('X = ["cargo"]\n', {"cargo"}, id="one word"),
+        pytest.param('X = [cargo, "fmt"]\n', set[str](), id="a computed command"),
+        pytest.param("X = []\nY = ()\n", set[str](), id="empty"),
+        pytest.param('X = ["two words", "b"]\n', set[str](), id="prose"),
+        pytest.param('X = [" git", "b"]\n', set[str](), id="a padded word"),
+        pytest.param('X = ["", "b"]\n', set[str](), id="an empty string"),
+        pytest.param(
+            'import shutil\nX = ["git"]\nshutil.which("jq")\n',
+            {"git", "jq"},
+            id="a lookup",
+        ),
+        pytest.param(
+            'import shutil\nJQ = "jq"\nshutil.which(JQ)\n',
+            {"jq"},
+            id="a lookup of a constant",
+        ),
+        pytest.param(
+            'import shutil\nshutil.which("jq x")\n',
+            set[str](),
+            id="a lookup of prose",
+        ),
+        pytest.param(
+            "import shutil\nshutil.which(name)\n",
+            set[str](),
+            id="a computed lookup",
+        ),
+        pytest.param(
+            'import subprocess\nsubprocess.run("jq . x", shell=True)\n',
+            {"jq"},
+            id="a string a subprocess call runs",
+        ),
+        pytest.param(
+            'import subprocess\nJQ = "jq . x"\nsubprocess.run(JQ, shell=True)\n',
+            {"jq"},
+            id="a constant a subprocess call runs",
+        ),
+        pytest.param(
+            "import subprocess\nsubprocess.run(argv)\nsubprocess.run()\n",
+            set[str](),
+            id="a computed argv",
+        ),
+        pytest.param(
             "import shutil\n\n\ndef find(name):\n"
             "    return shutil.what(name)\n\n\nfind('shellcheck')\n",
             set[str](),
@@ -61,7 +108,11 @@ def test_each_import_names_its_top_module(helper: str, expected: set[str]) -> No
     assert expected == python_runs.imports(ast.parse(helper))
 
 
-def test_a_helper_the_parser_cannot_read_is_refused_by_name() -> None:
-    """With no name given, the refusal names `a helper`."""
-    with pytest.raises(ValueError, match=r"^a helper: the parser cannot read it \("):
-        python_runs.python_code("x = (\n")
+def test_a_helper_reads_as_its_calls_its_imports_and_its_strings() -> None:
+    """`commands` holds the tools and the imports, `tasks` every string."""
+    helper = (
+        'import subprocess\nimport ruff.api\nsubprocess.run(["mise", "run", "a:b"])\n'
+    )
+    assert python_runs.python_code(helper, "helper.py") == python_runs.Runs(
+        commands={"mise", "ruff", "subprocess"}, tasks=["mise", "run", "a:b"]
+    )

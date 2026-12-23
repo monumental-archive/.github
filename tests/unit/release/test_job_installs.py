@@ -28,13 +28,13 @@ def test_an_inline_suppression_is_not_a_call() -> None:
         'subprocess.run(["git", "status"], check=True)'
         "  # ruff: ignore[start-process-with-partial-path]\n"
     )
-    assert {"git", "subprocess"} == python_code(helper).commands
+    assert {"git", "subprocess"} == python_code(helper, "helper.py").commands
 
 
 def test_a_hash_inside_a_string_is_code() -> None:
     """A `#` in a string literal is not a comment; the argv stays whole."""
     line = 'subprocess.run(["sh", "-c", "echo # not a comment"])  # a comment'
-    runs = python_code(f"import subprocess\n{line}\n")
+    runs = python_code(f"import subprocess\n{line}\n", "helper.py")
     assert {"sh", "subprocess"} == runs.commands
     assert runs.tasks == ["sh", "-c", "echo # not a comment"]
 
