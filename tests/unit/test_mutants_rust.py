@@ -8,9 +8,10 @@ under `--no-config`, the configured subset otherwise, less any name an
 command-line exclusions to the config's), and a mutation run by writing
 the `outcomes.json` and `missed.txt` the row plants into the `--output`
 directory and exiting with the row's status. Every call is logged, with
-the ICU mark of the major it was compiled at; each row asserts the
-exact calls and the exact messages, so a row cannot pass by stopping
-somewhere else.
+the ICU mark of the major it was compiled at, and a mutation run's
+`CARGO_INCREMENTAL` is logged apart, beside the same mark; each row
+asserts the exact calls and the exact messages, so a row cannot pass by
+stopping somewhere else.
 
 gate_surface.py is the real one. Postgres provisioning is the one
 thing replaced: pgrx_env's `provision`, `check` and `compile_env` are
@@ -98,6 +99,7 @@ case "$*" in
   "mutants --list --shard "*) listing "${PLANT_SHARD}" "$@" ;;
   "mutants --list "*) listing "${PLANT_LISTED}" "$@" ;;
   "mutants --output "*)
+    printf '%s%s\\n' "${CARGO_INCREMENTAL:-unset}" "${mark}" >> "${PLANT_INCREMENTAL}"
     out="$3/mutants.out"
     mkdir -p "${out}"
     [[ ! -f ${PLANT_OUTCOMES} ]] || cp "${PLANT_OUTCOMES}" "${out}/outcomes.json"
@@ -247,6 +249,7 @@ class Planted:
                 "shard",
                 "touched",
                 "diff",
+                "incremental",
             )
         }
         # What the row's environment adds to the suite's.
@@ -261,6 +264,7 @@ class Planted:
             "PLANT_SHARD": str(self.files["shard"]),
             "PLANT_TOUCHED": str(self.files["touched"]),
             "PLANT_DIFF": str(self.files["diff"]),
+            "PLANT_INCREMENTAL": str(self.files["incremental"]),
         }
         # What the stand-ins answer: the default major `provision` names,
         # whether it provisions, and the majors with no ICU headers.
@@ -971,6 +975,31 @@ def test_each_run_compiles_with_its_own_majors_variables(planted: Planted) -> No
     ]
     assert runs == want
     assert ICU not in os.environ
+
+
+def test_a_run_rebuilds_incrementally_under_ci(planted: Planted) -> None:
+    """The run's own need wins over a CI environment that says no (#2990)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    ran = planted.run_leg(CI="true", CARGO_INCREMENTAL="0")
+    assert ran.returncode == 0, ran.stderr
+    assert planted.files["incremental"].read_text().splitlines() == ["1"]
+
+
+def test_an_extensions_run_rebuilds_incrementally_at_its_major(
+    planted: Planted,
+) -> None:
+    """Each run builds incrementally beside its own major's variables (#2990)."""
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("ext", root, default=["pg18"]),
+        result=outcomes(3, 3, 0),
+    )
+    planted.default = "17"
+    ran = planted.run_leg(CI="true", CARGO_INCREMENTAL="0")
+    assert ran.returncode == 0, ran.stderr
+    want = ["1 [-Iicu-pg17]", "1 [-Iicu-pg18]"]
+    assert planted.files["incremental"].read_text().splitlines() == want
 
 
 def test_pgrx_crate_without_a_single_default_major_is_red(planted: Planted) -> None:
