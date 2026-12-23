@@ -298,7 +298,7 @@ def measured_env(
         )
     # Claimed for this run before it is cleaned (#2062): a second run
     # measuring in this checkout is refused by name, never mixed in.
-    coverage_owner.main(["claim", target, claimant])
+    coverage_owner.claim(Path(target), claimant)
     # The workspace's own artifacts and old profiles go (#2061): `report`
     # reads every workspace executable in the directory, and one an
     # earlier build left (a version bump renames them all) joins the

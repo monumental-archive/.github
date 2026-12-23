@@ -3088,7 +3088,7 @@ cleaning and reading the first one's directory (#2062). The claim
 makes the directory before cargo first builds there, and cargo writes
 `CACHEDIR.TAG` only into a directory it creates and refuses to clean
 one without it, so the claim writes cargo's tag (#2070). The clean
-runs through `coverage_owner.py clean`, red by name when cargo did
+runs through `coverage_owner.clean`, red by name when cargo did
 not clean: cargo-llvm-cov reports a failed `cargo clean` as a
 warning and exits 0, and the skipped clean put edtf's 2.0.0 release at
 72% against its 90% floor. A pgrx

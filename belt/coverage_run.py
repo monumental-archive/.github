@@ -1,6 +1,6 @@
 """The run's measurement directory, its sweep, and the Rust environment.
 
-`sweep <run directory>` (#1667): the belt's `[env]` names one directory
+`sweep(run)` (#1667): the belt's `[env]` names one directory
 per `mise run`, as ORG_COVERAGE_RUN: `org-coverage-<pid>` under the
 temporary directory, the pid being that run's mise. Every task of the
 run and every child of those tasks sees the same one, with no exec at
@@ -51,11 +51,12 @@ own directory, away from the stable leg's executables when both run
 side by side, and keeps each compiler's dependencies warm. Nothing
 prunes an old one: the nightly leg may be measuring into its own beside
 this.
+
+Imported, never run; stdlib only.
 """
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import os
 import re
@@ -179,31 +180,3 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
             f"{' '.join(SHOW_ENV)} exited {shown.returncode}", status=shown.returncode
         )
     return derived | exports(shown.stdout)
-
-
-class Args(argparse.Namespace):
-    """The arguments, each typed as parsed."""
-
-    command: str
-    run: str
-
-
-def main(argv: list[str]) -> int:
-    """Sweep a run's stale siblings.
-
-    Returns:
-        0.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt coverage-run", description=__doc__.splitlines()[0]
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-    sweeping = sub.add_parser("sweep", help="remove the run directories of runs gone")
-    sweeping.add_argument("run", help="this run's directory (ORG_COVERAGE_RUN)")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
-    sweep(args.run)
-    return 0

@@ -8,14 +8,13 @@ major's in pgrx_test.py). Each run's first call cleans that directory,
 so without an owner one run deletes what the other is measuring and
 both read a figure from a directory neither owns.
 
-    belt coverage-owner claim <target-dir> <run-dir>
-
-takes an exclusive `fcntl.flock` on `<target-dir>/.org-coverage-owner.lock`
-and reads `<target-dir>/.org-coverage-owner`. Absent, naming this run,
-or naming a run that is not live: it writes this run's directory into
-the file and exits 0. Naming another live run: it exits 1, naming that
-run, and writes nothing. The caller claims before it cleans, so the
-refusal ends the call before anything is cleaned or built.
+`claim(target, run)` takes an exclusive `fcntl.flock` on
+`<target>/.org-coverage-owner.lock` and reads
+`<target>/.org-coverage-owner`. Absent, naming this run, or naming a run
+that is not live: it writes this run's directory into the file. Naming
+another live run: it refuses, naming that run, and writes nothing. The
+caller claims before it cleans, so the refusal ends the call before
+anything is cleaned or built.
 
 Liveness is the sweep's rule (coverage_run.py), here in one place: a
 run directory named `org-coverage-<pid>` is live while it exists and
@@ -37,20 +36,18 @@ directory before cargo first builds there, so without the tag every
 later clean of it was refused. A restored cache that holds such an
 untagged directory is tagged at its next claim.
 
-    belt coverage-owner clean <target-dir>
-
-runs `cargo llvm-cov clean --workspace` in the claimed directory, as
-`CARGO_TARGET_DIR`, and is red when the clean did not happen; `clean`
-is the same in process, for `measured` (#2191).
-cargo-llvm-cov reports a `cargo clean` that failed only as a warning
-and exits 0, so the stale workspace executables the clean exists to
-remove (#2061) stayed and joined the figure with zero hits: edtf's
+`clean(target, env)` runs `cargo llvm-cov clean --workspace` in the
+claimed directory, as `CARGO_TARGET_DIR`, and refuses when the clean did
+not happen. cargo-llvm-cov reports a `cargo clean` that failed only as a
+warning and exits 0, so the stale workspace executables the clean exists
+to remove (#2061) stayed and joined the figure with zero hits: edtf's
 release measured 72% on a suite that holds its 90% floor.
+
+Imported, never run; stdlib only.
 """
 
 from __future__ import annotations
 
-import argparse
 import fcntl
 import os
 import re
@@ -118,8 +115,8 @@ def tag(target: Path) -> None:
     path.write_text(TAG_TEXT)
 
 
-def claim(target: Path, run: str) -> str | None:
-    """Claim `target` for `run`, unless another live run holds it.
+def _take(target: Path, run: str) -> str | None:
+    """Take `target` for `run` under its lock, unless another live run holds it.
 
     Returns:
         None when the claim is this run's; else the live run holding it.
@@ -129,12 +126,30 @@ def claim(target: Path, run: str) -> str | None:
     owner = target / OWNER
     with (target / LOCK).open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        held = decoded.load_text(owner.read_bytes()).strip() if owner.exists() else None
-        if held is not None and held != run and live(held):
+        held = decoded.load_text(owner.read_bytes()).strip() if owner.exists() else run
+        if held != run and live(held):
             return held
         tag(target)
         owner.write_text(f"{run}\n")
     return None
+
+
+def claim(target: Path, run: str) -> None:
+    """Claim `target` for `run`, refused while another live run holds it.
+
+    Raises:
+        findings.RefusedError: the claim failed or another live run
+            holds the directory, named (#2675).
+
+    """
+    try:
+        held = _take(target, run)
+    except OSError as err:
+        raise findings.RefusedError(f"could not claim {target}: {err}") from err
+    if held is not None:
+        raise findings.RefusedError(
+            f"{target} is being measured by another run ({held}); wait for it to finish"
+        )
 
 
 def clean(target: Path, env: Mapping[str, str]) -> None:
@@ -166,60 +181,3 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
             " hits (#2061): cargo-llvm-cov reported the failure above as a"
             " warning"
         )
-
-
-class Args(argparse.Namespace):
-    """The arguments, each typed as parsed."""
-
-    command: str
-    target: Path
-    run: str
-
-
-def parse(argv: list[str] | None) -> Args:
-    """Read the command line.
-
-    Returns:
-        The parsed arguments.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt coverage-owner", description=__doc__.splitlines()[0]
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-    one = sub.add_parser("claim", help="claim a build directory for a run")
-    one.add_argument("target", type=Path, help="the build directory measured into")
-    one.add_argument("run", help="this run's directory (ORG_COVERAGE_RUN)")
-    out = sub.add_parser("clean", help="clean the workspace out of a build directory")
-    out.add_argument("target", type=Path, help="the build directory measured into")
-    return parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
-
-
-def main(argv: list[str]) -> int:
-    """Claim, or refuse naming the run that holds the directory; or clean.
-
-    Returns:
-        0 when the directory is this run's, or `clean` cleaned it.
-
-    Raises:
-        findings.RefusedError: the claim failed or another live run
-            holds the directory, named (#2675).
-
-    """
-    args = parse(argv)
-    if args.command == "clean":
-        clean(args.target, os.environ)
-        return 0
-    try:
-        held = claim(args.target, args.run)
-    except OSError as err:
-        raise findings.RefusedError(f"could not claim {args.target}: {err}") from err
-    if held is not None:
-        raise findings.RefusedError(
-            f"{args.target} is being measured by another run ({held});"
-            " wait for it to finish"
-        )
-    return 0

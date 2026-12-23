@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_run, findings, launcher
+from belt import coverage_run, findings
 from tests.support import shared as support
 from tests.support.processes import dead_pid
 
@@ -43,7 +43,7 @@ def test_a_dead_run_goes_and_a_live_one_stays(
     other = tmp_path / "org-coverage-x"
     for one in (dead, live, this, other):
         (one / "python").mkdir(parents=True)
-    assert launcher.ended(lambda: coverage_run.main(["sweep", str(this)])) == 0
+    coverage_run.sweep(str(this))
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([
         live.name,
         this.name,
@@ -55,11 +55,8 @@ def test_a_run_named_another_way_sweeps_nothing(tmp_path: Path) -> None:
     """A run directory not of the shape: nothing beside it is touched."""
     dead = tmp_path / f"org-coverage-{dead_pid()}"
     dead.mkdir()
-    assert (
-        launcher.ended(lambda: coverage_run.main(["sweep", str(tmp_path / "gate-run")]))
-        == 0
-    )
-    assert launcher.ended(lambda: coverage_run.main(["sweep", ""])) == 0
+    coverage_run.sweep(str(tmp_path / "gate-run"))
+    coverage_run.sweep("")
     assert dead.exists()
 
 
@@ -73,55 +70,13 @@ def test_a_run_that_cannot_be_removed_is_passed_over(tmp_path: Path) -> None:
     (stuck / "python" / "data").write_text("")
     (stuck / "python").chmod(0o500)
     try:
-        assert launcher.ended(lambda: coverage_run.main(["sweep", str(this)])) == 0
+        coverage_run.sweep(str(this))
     finally:
         (stuck / "python").chmod(0o700)
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([
         stuck.name,
         this.name,
     ])
-
-
-@pytest.mark.parametrize(
-    ("argv", "said"),
-    [
-        pytest.param(
-            ["--help"],
-            "usage: belt coverage-run [-h] {sweep} ..."
-            " The run's measurement directory, its sweep, and the Rust environment."
-            " positional arguments: {sweep}"
-            " sweep remove the run directories of runs gone"
-            " options: -h, --help show this help message and exit",
-            id="command",
-        ),
-        pytest.param(
-            ["sweep", "--help"],
-            "usage: belt coverage-run sweep [-h] run"
-            " positional arguments:"
-            " run this run's directory (ORG_COVERAGE_RUN)"
-            " options: -h, --help show this help message and exit",
-            id="sweep",
-        ),
-    ],
-)
-def test_help_names_each_command(
-    argv: list[str], said: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Its prog, its description, and each subcommand's own (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        coverage_run.main(argv)
-    assert ended.value.code == 0
-    assert " ".join(capfd.readouterr().out.split()) == said
-
-
-def test_a_command_is_required(capfd: pytest.CaptureFixture[str]) -> None:
-    """No subcommand is argparse's usage exit, never a sweep."""
-    with pytest.raises(SystemExit) as ended:
-        coverage_run.main([])
-    assert ended.value.code == support.USAGE
-    assert capfd.readouterr().err.endswith(
-        "error: the following arguments are required: command\n"
-    )
 
 
 # The Rust environment, cargo's answers told by the row.
