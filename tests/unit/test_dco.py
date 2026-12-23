@@ -260,6 +260,17 @@ def test_a_broken_origin_main_is_red_in_gits_words(
     assert err.startswith(f"{TASK}: git could not {said}"), err
 
 
+@pytest.mark.usefixtures("tree")
+def test_a_commit_git_cannot_read_is_named() -> None:
+    """The sha asked after is in the refusal; it is never "unsigned"."""
+    absent = "f" * 40
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not read {absent} \(exit 128\): fatal: ",
+    ):
+        dco.signed_off(absent)
+
+
 def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     """Its prog and its description, the docstring's first line (#1872)."""
     with pytest.raises(SystemExit) as ended:

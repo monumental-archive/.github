@@ -531,6 +531,23 @@ def test_a_head_git_cannot_read_is_red_in_its_words(
     assert err.count("\n") == 1
 
 
+def test_a_queue_git_cannot_walk_is_red_in_its_words(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The base is there and HEAD has no commit: never no subjects, all held."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    git(repo, "checkout", "-q", "--orphan", "new", env=env)
+    assert launcher.ended(lambda: commits.main([])) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.startswith(
+        f"{TASK}: git could not list the queued commits (exit 128): fatal: "
+    ), err
+
+
 def test_no_committed_is_refused_by_name(
     repo: Path,
     tmp_path: Path,

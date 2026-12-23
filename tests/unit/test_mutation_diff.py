@@ -59,7 +59,7 @@ class Change:
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
-        self.git("add", path)
+        self.git("add", "--", path)
 
     def commit(self) -> str:
         """Commit everything tracked.
@@ -187,6 +187,40 @@ def test_a_renamed_file_adds_the_lines_it_was_renamed_with(change: Change) -> No
     assert mutation_diff.added(base) == {"new.ts": [range(3, 4), range(6, 7)]}
 
 
+def test_a_base_named_as_a_file_is_the_base(change: Change) -> None:
+    """A branch and a file of one name: the revision is asked for, not the path."""
+    change.write("start", "one\n")
+    change.commit()
+    change.git("branch", "start")
+    change.write("start", "one\ntwo\n")
+    change.commit()
+    assert b"\n+two\n" in mutation_diff.patch("start")
+    assert mutation_diff.added("start") == {"start": [range(2, 3)]}
+    assert mutation_diff.changed("start") == ["start"]
+
+
+def test_a_line_that_is_not_utf8_is_a_line(change: Change) -> None:
+    """The diff is read for its runs: a byte it cannot decode ends nothing."""
+    change.write("a.ts", "x\n")
+    base = change.commit()
+    (change.root / "a.ts").write_bytes(b"x\ncaf\xe9\n")
+    assert mutation_diff.added(base) == {"a.ts": [range(2, 3)]}
+
+
+def test_names_and_parts_that_do_not_pair_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tree moved between git's two answers: no line goes to another file."""
+    part = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"
+    monkeypatch.setattr(
+        mutation_diff,
+        "touched",
+        lambda *asked: b"a\0b\0" if "--name-only" in asked else part,
+    )
+    with pytest.raises(ValueError, match=r"^zip\(\) argument 2 is shorter"):
+        mutation_diff.added("base")
+
+
 def test_a_change_of_nothing_adds_nothing(change: Change) -> None:
     """The base itself: no part, no file."""
     change.write("a.ts", "x\n")
@@ -230,6 +264,8 @@ def test_a_base_git_does_not_hold_is_gits_refusal(change: Change) -> None:
         ({"mise.lock": LOCK}, {"mise.lock": MOVED}, "mise.lock"),
         ({"a/mise.lock": LOCK}, {"a/mise.lock": MOVED}, "a/mise.lock"),
         ({}, {"mise.lock": LOCK}, "mise.lock"),
+        ({"mise.lock": LOCK}, {"a.rs": "x\n", "mise.lock": MOVED}, "mise.lock"),
+        ({"-d/mise.lock": LOCK}, {"-d/mise.lock": MOVED}, "-d/mise.lock"),
         ({"mise.lock": LOCK}, {"mise.lock": LOCK + OTHER}, None),
         ({"mise.lock": LOCK}, {"src/a.rs": "x\n"}, None),
         ({}, {"not-a-mise.lock": LOCK}, None),
@@ -240,6 +276,8 @@ def test_a_base_git_does_not_hold_is_gits_refusal(change: Change) -> None:
         "tool-moved",
         "tool-moved-below-the-root",
         "tool-pinned",
+        "tool-moved-after-another-file",
+        "tool-moved-under-a-dash",
         "another-tool-moved",
         "lock-untouched",
         "another-file",
@@ -329,6 +367,6 @@ def test_the_log_says_what_is_judged(
 
 
 def test_a_lock_whose_tools_are_no_table_is_refused() -> None:
-    """The decoder names the field."""
-    with pytest.raises(decoded.UndecodableError, match="tools"):
-        mutation_diff.mise_entry(TOOL, b"tools = 7\n")
+    """The reader's own words, naming the key."""
+    with pytest.raises(decoded.UndecodableError, match=r"^tools is not an object$"):
+        mutation_diff.mise_entry(TOOL, b"tools = 1\n")

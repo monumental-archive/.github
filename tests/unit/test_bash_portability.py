@@ -9,12 +9,14 @@ across files, a tracked path that is not a regular file, the `printf %b`
 expansion the message went through (escapes, `\c`, a NUL, an unknown
 escape), an unguarded EXIT trap (belt/exit_trap.py's finding, red alone
 or beside the syntax), a file that is not UTF-8, a shfmt that fails,
-refused in its words, no shfmt, the shell files of two invocations, a
-vendored script, and the usage error. With nothing to check, or nothing
-tracked, it skips. The shell files are the real shfmt's answer.
+refused in its words, one a signal ended, no shfmt, the shell files of
+two invocations, a vendored script, and the usage error. With nothing to
+check, or nothing tracked, it skips. The shell files are the real
+shfmt's answer.
 """
 
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -24,7 +26,6 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:bash-portability"
@@ -195,6 +196,25 @@ def test_every_invocation_s_names_are_judged_as_spelled(
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
     assert err.splitlines() == red("  a b.sh: 2:mapfile x", "  c.sh: 2:mapfile y")
+
+
+def test_a_shfmt_a_signal_ends_is_128_and_its_number(
+    planted: Planted,
+    tmp_path_factory: pytest.TempPathFactory,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its own status, read as the shell reads it, and no words where it has none."""
+    planted.plant("a.sh", SCRIPT)
+    path = support.git_only(tmp_path_factory.mktemp("bin"))
+    stub = Path(path) / "shfmt"
+    stub.write_text("#!/bin/sh\nkill -TERM $$\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", path)
+    assert (planted.run(), capfd.readouterr()) == (
+        128 + 15,
+        ("", f"{TASK}: shfmt: could not name the shell files:\n"),
+    )
 
 
 def test_no_shfmt_is_refused_by_name(

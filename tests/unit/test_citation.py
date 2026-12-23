@@ -435,6 +435,18 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     ), said
 
 
+def test_a_branch_whose_commit_is_gone_has_no_date(repo: Repo) -> None:
+    """The branch is there and leads nowhere: refused, never today."""
+    repo.plant({"REUSE.toml": SOURCES})
+    head = (repo.root / ".git" / "HEAD").read_text().strip().removeprefix("ref: ")
+    (repo.root / ".git" / head).write_text(f"{'01' * 20}\n")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not date the last commit \(exit 128\): fatal: ",
+    ):
+        citation.last_commit_date()
+
+
 def test_a_repository_git_cannot_read_has_no_date(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
