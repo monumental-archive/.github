@@ -280,6 +280,8 @@ def record_digest(record: Path) -> str:
 def writer_mounts(canon: Path) -> list[str]:
     """Mount the canon's writers into a proof container.
 
+    `canon` is absolute: docker reads a bare relative name as a volume's.
+
     Returns:
         docker run's `-v` and `-e` arguments.
 
@@ -318,8 +320,8 @@ def prove(proof: Proof) -> int:
     below = int(proof.pg) < PATH_RECIPE_FLOOR
     recipes = ["copy"] if below else ["copy", "path"]
     rendered = {r: consumer_dockerfile(r, ref, base, proof.pg) for r in recipes}
-    mount = ["-v", f"{(proof.canon / 'docker').resolve()}:/proof:ro"]
-    mount += writer_mounts(proof.canon)
+    canon = proof.canon.resolve()
+    mount = ["-v", f"{canon}/docker:/proof:ro", *writer_mounts(canon)]
     tags = {
         "copy": f"consumer-proof:pg{proof.pg}",
         "path": f"consumer-path-proof:pg{proof.pg}",

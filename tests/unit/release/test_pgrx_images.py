@@ -1,4 +1,4 @@
-"""The pgrx images' staging and refusals, out of the workflow (#1381).
+"""The pgrx images' staging and consumer proof (#1381, #1439).
 
 build-pgrx-images.yml staged the per-architecture trees and proved the
 pushed image in 82 lines of inline shell with no test. The staging is
@@ -7,18 +7,22 @@ each recipe's Dockerfile and runs the tracked docker/pgrx-*-proof.sh.
 
 The staging rows plant real gzip tarballs and run the helper as the
 workflow does, asserting each refusal's exact `::error::` line (the
-wording the inline shell had). The rows that read the canon's tree,
-the base-image table and the proof against it, are repository rows
+wording the inline shell had). The proof rows put a recording `docker`
+first on PATH and prove against a small canon tree they plant, named
+`.org-canon` as the workflow names it: what it builds, with which
+arguments, and the Postgres-major branch (below 18, no path proof). The
+rows on the canon's own table and proof scripts are repository rows
 (`tests/repo/release/test_pgrx_images.py`).
 """
 
 import io
+import os
+import re
 import stat
 import sys
 import tarfile
-import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
@@ -37,19 +41,12 @@ CRATE = "crates/edtf-postgres"
 
 
 @pytest.fixture
-def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Name the helper by its command, as a run outside mise does (#1934).
-
-    An in-process call reads argv, whatever task runs this suite; an
-    empty ORG_FINDINGS records nothing (unset on a runner records to the
-    job's file, #1976).
-    """
+def _named_by_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Name the helper by its command, as the launcher does (#1934)."""
     monkeypatch.setattr(sys, "argv", ["pgrx-images"])
-    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
-    monkeypatch.setenv("ORG_FINDINGS", "")
 
 
-pytestmark = pytest.mark.usefixtures("_outside_mise")
+pytestmark = pytest.mark.usefixtures("_named_by_command")
 
 
 def tarball(path: Path, members: dict[str, bytes], links: dict[str, str]) -> None:
@@ -89,66 +86,60 @@ def cell(pg: str, *, lib: bool = True, share: bool = True) -> dict[str, bytes]:
     return out
 
 
-class Stage:
-    """`pgrx_images.py stage`: every branch, messages asserted."""
+def plant(pg: str, arch: str, *, lib: bool = True, share: bool = True) -> str:
+    """Plant one cell's tarball in the workspace, a symlink beside each file.
 
-    def __init__(self, tmp_path: Path) -> None:
-        """Make a workspace with a tarballs/ directory, removed after."""
-        self.root = tmp_path
-        (self.root / "tarballs").mkdir()
+    Returns:
+        The path the messages name, relative to the workspace.
 
-    def plant(self, pg: str, arch: str, **kw: bool) -> str:
-        """Plant one cell's tarball.
-
-        Returns:
-            The path the messages name, relative to the workspace.
-
-        """
-        name = f"edtf_postgres-{VERSION}-pg{pg}-linux-{arch}.tar.gz"
-        links = {}
-        if kw.pop("link", False):
-            links[f"pkgroot/usr/lib/postgresql/{pg}/lib/edtf.so"] = "edtf_postgres.so"
-            links[f"pkgroot/usr/share/postgresql/{pg}/extension/edtf.control"] = (
-                "edtf_postgres.control"
-            )
-        tarball(self.root / "tarballs" / name, cell(pg, **kw), links)
-        return f"tarballs/{name}"
+    """
+    path = Path("tarballs") / f"edtf_postgres-{VERSION}-pg{pg}-linux-{arch}.tar.gz"
+    links = {}
+    if lib:
+        links[f"pkgroot/usr/lib/postgresql/{pg}/lib/edtf.so"] = "edtf_postgres.so"
+    if share:
+        links[f"pkgroot/usr/share/postgresql/{pg}/extension/edtf.control"] = (
+            "edtf_postgres.control"
+        )
+    tarball(path, cell(pg, lib=lib, share=share), links)
+    return str(path)
 
 
 @pytest.fixture
-def stage_state(tmp_path: Path) -> Stage:
-    """Give each row its own Stage.
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Work in a directory holding an empty tarballs/, as the job does.
 
     Returns:
-        The row's Stage.
+        The directory.
 
     """
-    return Stage(tmp_path)
+    (tmp_path / "tarballs").mkdir()
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
 
 
+def stage(pg: str, *more: str) -> int:
+    """Stage one major the way the workflow step does.
+
+    Returns:
+        The command's exit status.
+
+    """
+    argv = ["stage", "--pg", pg, "--version", VERSION, "--crate-dir", CRATE, *more]
+    return launcher.ended(lambda: pgrx_images.main(argv))
+
+
+@pytest.mark.parametrize(
+    ("more", "out"), [((), "staged"), (("--out", "elsewhere"), "elsewhere")]
+)
 def test_both_architectures_staged(
-    stage_state: Stage,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    workspace: Path, capfd: pytest.CaptureFixture[str], more: tuple[str, ...], out: str
 ) -> None:
     """The one layout, for amd64 and arm64, from pkgroot only."""
     for arch in ("amd64", "arm64"):
-        stage_state.plant("17", arch, link=True)
-    monkeypatch.chdir(stage_state.root)
-    status = launcher.ended(
-        lambda: pgrx_images.main([
-            "stage",
-            "--pg",
-            "17",
-            "--version",
-            VERSION,
-            "--crate-dir",
-            CRATE,
-        ])
-    )
-    out, err = capfd.readouterr()
-    assert (status, out) == (0, ""), err
-    assert_staged(stage_state.root / "staged")
+        plant("17", arch)
+    assert (stage("17", *more), *capfd.readouterr()) == (0, "", "")
+    assert_staged(workspace / out)
 
 
 def assert_staged(staged: Path) -> None:
@@ -172,179 +163,74 @@ def assert_staged(staged: Path) -> None:
 
 
 def test_staging_into_a_staged_tree_is_refused(
-    stage_state: Stage,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    workspace: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The workflow stages once into a fresh tree; an existing lib is refused."""
     for arch in ("amd64", "arm64"):
-        stage_state.plant("17", arch)
-    (stage_state.root / "staged" / "amd64" / "image" / "lib").mkdir(parents=True)
-    monkeypatch.chdir(stage_state.root)
+        plant("17", arch)
+    (workspace / "staged" / "amd64" / "image" / "lib").mkdir(parents=True)
     with pytest.raises(FileExistsError) as refused:
-        pgrx_images.main([
-            "stage",
-            "--pg",
-            "17",
-            "--version",
-            VERSION,
-            "--crate-dir",
-            CRATE,
-        ])
-    _out, err = capfd.readouterr()
-    assert (str(refused.value), err) == (
-        "[Errno 17] File exists: 'staged/amd64/image/lib'",
-        "",
-    )
+        stage("17")
+    assert str(refused.value) == "[Errno 17] File exists: 'staged/amd64/image/lib'"
+    assert capfd.readouterr() == ("", "")
 
 
+@pytest.mark.usefixtures("workspace")
 @pytest.mark.parametrize(
     ("given", "named"), [("tarballs/", "tarballs"), ("./builtX//", "./builtX")]
 )
 def test_a_tarball_directory_named_with_a_slash(
-    stage_state: Stage,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    given: str,
-    named: str,
+    capfd: pytest.CaptureFixture[str], given: str, named: str
 ) -> None:
     """The directory is named as given, its trailing slashes alone dropped."""
-    monkeypatch.chdir(stage_state.root)
-    status = launcher.ended(
-        lambda: pgrx_images.main([
-            "stage",
-            "--pg",
-            "18",
-            "--version",
-            VERSION,
-            "--crate-dir",
-            CRATE,
-            "--tarballs",
-            given,
-        ])
-    )
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert err == (
+    assert stage("18", "--tarballs", given) == 1
+    assert capfd.readouterr().err == (
         f"::error::pgrx-images: missing {named}/"
         "edtf_postgres-1.2.3-pg18-linux-amd64.tar.gz"
         " — the extension build did not produce this cell\n"
     )
 
 
+@pytest.mark.usefixtures("workspace")
+@pytest.mark.parametrize(("built", "missing"), [("arm64", "amd64"), ("amd64", "arm64")])
 def test_a_missing_tarball(
-    stage_state: Stage,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str], built: str, missing: str
 ) -> None:
-    """No amd64 tarball: the build did not produce the cell."""
-    stage_state.plant("18", "arm64")
-    monkeypatch.chdir(stage_state.root)
-    status = launcher.ended(
-        lambda: pgrx_images.main([
-            "stage",
-            "--pg",
-            "18",
-            "--version",
-            VERSION,
-            "--crate-dir",
-            CRATE,
-        ])
-    )
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert err == (
+    """The architecture the build did not produce is named, whichever it is."""
+    plant("18", built)
+    assert stage("18") == 1
+    assert capfd.readouterr().err == (
         "::error::pgrx-images: missing"
-        " tarballs/edtf_postgres-1.2.3-pg18-linux-amd64.tar.gz"
-        " — the extension build did not produce this cell\n"
-    )
-
-
-def test_a_missing_second_architecture(
-    stage_state: Stage,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """amd64 stages, arm64 is missing and named."""
-    stage_state.plant("18", "amd64")
-    monkeypatch.chdir(stage_state.root)
-    status = launcher.ended(
-        lambda: pgrx_images.main([
-            "stage",
-            "--pg",
-            "18",
-            "--version",
-            VERSION,
-            "--crate-dir",
-            CRATE,
-        ])
-    )
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert err == (
-        "::error::pgrx-images: missing"
-        " tarballs/edtf_postgres-1.2.3-pg18-linux-arm64.tar.gz"
+        f" tarballs/edtf_postgres-1.2.3-pg18-linux-{missing}.tar.gz"
         " — the extension build did not produce this cell\n"
     )
 
 
 def test_a_tarball_without_lib(
-    stage_state: Stage,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    workspace: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Only the second copy's lib: refused, never read (#1274)."""
-    shown = stage_state.plant("16", "amd64", lib=False)
-    stage_state.plant("16", "arm64")
-    monkeypatch.chdir(stage_state.root)
-    status = launcher.ended(
-        lambda: pgrx_images.main([
-            "stage",
-            "--pg",
-            "16",
-            "--version",
-            VERSION,
-            "--crate-dir",
-            CRATE,
-        ])
-    )
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert (
+    shown = plant("16", "amd64", lib=False)
+    plant("16", "arm64")
+    assert stage("16") == 1
+    assert capfd.readouterr().err == (
         f"::error::pgrx-images: {shown} has no pkgroot/usr/lib/postgresql/16/lib\n"
-    ) == err
-    image_lib = stage_state.root / "staged" / "amd64" / "image" / "lib"
-    assert not image_lib.exists()
-
-
-def test_a_tarball_without_extension(
-    stage_state: Stage,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """No share/postgresql/<major>/extension: refused by path."""
-    shown = stage_state.plant("15", "amd64", share=False)
-    monkeypatch.chdir(stage_state.root)
-    status = launcher.ended(
-        lambda: pgrx_images.main([
-            "stage",
-            "--pg",
-            "15",
-            "--version",
-            VERSION,
-            "--crate-dir",
-            CRATE,
-        ])
     )
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert (
+    assert not (workspace / "staged" / "amd64" / "image" / "lib").exists()
+
+
+@pytest.mark.usefixtures("workspace")
+def test_a_tarball_without_extension(capfd: pytest.CaptureFixture[str]) -> None:
+    """No share/postgresql/<major>/extension: refused by path."""
+    shown = plant("15", "amd64", share=False)
+    assert stage("15") == 1
+    assert capfd.readouterr().err == (
         f"::error::pgrx-images: {shown} has no"
-        f" pkgroot/usr/share/postgresql/15/extension\n"
-    ) == err
+        " pkgroot/usr/share/postgresql/15/extension\n"
+    )
 
 
-A_TABLE_THAT_IS_NOT_MAJORS_TO_REFERENCES_ROWS = [
+NOT_MAJORS_TO_REFERENCES = [
     ("build = false\n", "[build] in {t} is not a table of majors"),
     ('build = "x16"\n', "[build] in {t} is not a table of majors"),
     ("build = {16 = []}\n", "pg16's build image in {t} is not a reference"),
@@ -354,99 +240,321 @@ A_TABLE_THAT_IS_NOT_MAJORS_TO_REFERENCES_ROWS = [
 ]
 
 
-def refusal(call: Callable[[], object]) -> str:
-    """Name the reason a step of the proof refuses.
+def refusal(call: Callable[[], object], capfd: pytest.CaptureFixture[str]) -> str:
+    """Read the finding a step of the proof refuses with, as it is written.
 
     Returns:
-        The refusal's text.
+        The refusal's lines on stderr.
 
     """
     with pytest.raises(findings.RefusedError) as refused:
         call()
-    return str(refused.value)
+    refused.value.write()
+    return capfd.readouterr().err
 
 
-@pytest.mark.parametrize(
-    ("text", "want"), A_TABLE_THAT_IS_NOT_MAJORS_TO_REFERENCES_ROWS
-)
-def test_a_table_that_is_not_majors_to_references(text: str, want: str) -> None:
+@pytest.mark.parametrize(("text", "want"), NOT_MAJORS_TO_REFERENCES)
+def test_a_table_that_is_not_majors_to_references(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], text: str, want: str
+) -> None:
     """#1556's shrunk examples are refused by name.
 
     `build = false` and a row of `[]` died with a TypeError, and
     `build = "x16"` matched pg 16 as a substring before dying.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        table = Path(tmp) / "pgrx-base-images.toml"
-        table.write_text(text)
-        assert refusal(lambda: pgrx_images.base_image(table, "16")) == want.format(
-            t=table
-        )
+    table = tmp_path / "pgrx-base-images.toml"
+    table.write_text(text)
+    assert refusal(lambda: pgrx_images.base_image(table, "16"), capfd) == (
+        f"::error::pgrx-images: {want.format(t=table)}\n"
+    )
 
 
 IMAGE = "ghcr.io/example/edtf-postgres"
-PINNED = IMAGE + "@sha256:" + "a" * 64
+DIGEST = "sha256:" + "a" * 64
+PINNED = f"{IMAGE}@{DIGEST}"
+# The planted canon's [build] rows: a major on each side of the floor.
+BASES = {
+    "17": "postgres:17-bookworm@sha256:" + "b" * 64,
+    "18": "postgres:18-bookworm@sha256:" + "c" * 64,
+}
 
 
-def test_an_unpinned_base_image() -> None:
-    """A stock postgres by tag: refused, nothing rendered."""
+@pytest.mark.parametrize(
+    ("image", "base", "named"),
+    [
+        (f"{IMAGE}:1.2.3-pg17-artifact", BASES["17"], "extension image {image}"),
+        (PINNED, "postgres:17-bookworm", "base image {base}"),
+    ],
+)
+def test_an_unpinned_reference(
+    capfd: pytest.CaptureFixture[str], image: str, base: str, named: str
+) -> None:
+    """A tag, not a digest, in either place: refused, nothing rendered."""
     assert refusal(
-        lambda: pgrx_images.consumer_dockerfile(
-            "path", PINNED, "postgres:18-bookworm", "18"
-        )
+        lambda: pgrx_images.consumer_dockerfile("copy", image, base, "17"), capfd
     ) == (
-        "the base image postgres:18-bookworm is not pinned by digest"
-        " (@sha256:); the consumer proof builds only from pinned references"
+        f"::error::pgrx-images: the {named.format(image=image, base=base)} is not"
+        " pinned by digest (@sha256:); the consumer proof builds only from"
+        " pinned references\n"
     )
 
 
-class ExtensionName:
-    """`extension_name`: the one shipped extension (#1439)."""
+def test_one_control_file_names_the_extension(tmp_path: Path) -> None:
+    """The stem of the one control file, SQL scripts beside it ignored."""
+    (tmp_path / "edtf_postgres.control").write_text("")
+    (tmp_path / "edtf_postgres--1.2.3.sql").write_text("")
+    assert pgrx_images.extension_name(tmp_path) == "edtf_postgres"
 
-    def __init__(self, tmp_path: Path) -> None:
-        """Make an empty staged share/extension tree, removed after."""
-        self.tree = tmp_path
+
+def test_no_control_file(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """An artifact that ships no extension is refused by name."""
+    (tmp_path / "edtf_postgres--1.2.3.sql").write_text("")
+    assert refusal(lambda: pgrx_images.extension_name(tmp_path), capfd) == (
+        f"::error::pgrx-images: {tmp_path} holds no extension control file; the"
+        " artifact image ships no extension for the consumer proof to create\n"
+    )
+
+
+def test_two_control_files(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """Two control files: the proof cannot tell which it is proving."""
+    (tmp_path / "edtf_postgres.control").write_text("")
+    (tmp_path / "amcheck.control").write_text("")
+    assert refusal(lambda: pgrx_images.extension_name(tmp_path), capfd) == (
+        f"::error::pgrx-images: {tmp_path} holds 2 extension control files"
+        " (amcheck, edtf_postgres); the consumer proof creates the one extension"
+        " the artifact image ships and cannot tell which\n"
+    )
+
+
+# A recording docker: each call's arguments, then the Dockerfile it was
+# handed, so a row sees what the proof actually builds. A call whose
+# arguments hold DOCKER_FAIL_ON exits 3, as a failed build or proof.
+DOCKER = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${DOCKER_LOG}"
+args=("$@")
+for i in "${!args[@]}"; do
+  if [[ ${args[i]} == --file ]]; then
+    sed 's/^/  | /' "${args[i + 1]}" >> "${DOCKER_LOG}"
+  fi
+done
+if [[ -n ${DOCKER_FAIL_ON:-} && $* == *"${DOCKER_FAIL_ON}"* ]]; then
+  exit 3
+fi
+"""
+
+
+FAILED = 3
+
+
+class Proved(NamedTuple):
+    """How a proof ended, what it said, and what docker was asked."""
+
+    status: int
+    out: str
+    err: str
+    calls: list[str]
+    built: list[str]
+
+
+class Proof:
+    """A job's directory with all `pgrx-images prove` reads, and its docker."""
+
+    def __init__(
+        self,
+        root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        """Plant the canon's table, a staged tree and the recording docker."""
+        self.capfd = capfd
+        self.canon = root / ".org-canon"
+        table = self.canon / "docker" / "pgrx-base-images.toml"
+        table.parent.mkdir(parents=True)
+        rows = (f'"{pg}" = "{ref}"\n' for pg, ref in BASES.items())
+        table.write_text("[build]\n" + "".join(rows))
+        self.staged = root / "staged"
+        self.staged.mkdir()
+        (self.staged / "edtf_postgres.control").write_text("control\n")
+        self.record = root / "pg.json"
+        self.log = root / "docker.log"
+        docker = root / "bin" / "docker"
+        docker.parent.mkdir()
+        docker.write_text(DOCKER)
+        docker.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{docker.parent}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("DOCKER_LOG", str(self.log))
+        monkeypatch.chdir(root)
+
+    def prove(self, pg: str, record: str = f'{{"digest": "{DIGEST}"}}') -> Proved:
+        """Run the proof for one major, the canon named as the workflow does.
+
+        Returns:
+            Its status, stdout and stderr, each docker call it made, and
+            the lines of the Dockerfiles it built, in order.
+
+        """
+        self.record.write_text(record)
+        argv = ["prove", "--image", IMAGE, "--record", str(self.record), "--pg", pg]
+        argv += ["--canon", ".org-canon", "--staged", str(self.staged)]
+        status = launcher.ended(lambda: pgrx_images.main(argv))
+        out, err = self.capfd.readouterr()
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        calls = [ln for ln in lines if not ln.startswith("  | ")]
+        built = [ln[4:] for ln in lines if ln.startswith("  | ")]
+        return Proved(status, out, err, calls, built)
+
+    def mounts(self) -> str:
+        """Name what each proof container is given: absolute, read-only.
+
+        Returns:
+            docker run's arguments: the proof scripts, then the writers
+            they source (#1660, #1934, #1986).
+
+        """
+        return (
+            f"-v {self.canon}/docker:/proof:ro"
+            f" -v {self.canon}/mise/findings.sh:/opt/org/findings.sh:ro"
+            f" -v {self.canon}/mise/workflow-command.sh:/opt/org/workflow-command.sh:ro"
+            f" -v {self.canon}/mise/tracked.sh:/opt/org/tracked.sh:ro"
+            " -e ORG_FINDINGS_WRITER=/opt/org/findings.sh"
+        )
 
 
 @pytest.fixture
-def extension_name_state(tmp_path: Path) -> ExtensionName:
-    """Give each row its own ExtensionName.
+def proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> Proof:
+    """Give each row its own Proof.
 
     Returns:
-        The row's ExtensionName.
+        The row's Proof.
 
     """
-    return ExtensionName(tmp_path)
+    return Proof(tmp_path, monkeypatch, capfd)
 
 
-def test_one_control_file_names_the_extension(
-    extension_name_state: ExtensionName,
+def test_below_18_runs_the_copy_recipe_only(proof: Proof) -> None:
+    """pg17: one build, one run, and the branch says why it stops."""
+    status, out, err, calls, built = proof.prove("17")
+    assert (status, err) == (0, "")
+    assert out == (
+        "pg17: below 18, no extension_control_path; path proof not applicable\n"
+    )
+    build, run = calls
+    assert re.fullmatch(
+        r"buildx build --file (\S+)/copy\.Dockerfile --load"
+        r" --tag consumer-proof:pg17 \1",
+        build,
+    )
+    assert run == (
+        f"run --rm {proof.mounts()} consumer-proof:pg17"
+        " bash /proof/pgrx-copy-proof.sh edtf_postgres"
+    )
+    assert built == [
+        f"FROM {PINNED} AS ext",
+        f"FROM {BASES['17']}",
+        "COPY --from=ext /lib/ /usr/lib/postgresql/17/lib/",
+        "COPY --from=ext /share/extension/ /usr/share/postgresql/17/extension/",
+    ]
+
+
+def test_18_adds_the_path_recipe(proof: Proof) -> None:
+    """pg18: the copy recipe, then the image mounted whole, as postgres."""
+    status, out, err, calls, built = proof.prove("18")
+    assert (status, out, err) == (0, "", "")
+    copy_build, copy_run, path_build, path_run = calls
+    assert "/copy.Dockerfile " in copy_build
+    assert copy_run == (
+        f"run --rm {proof.mounts()} consumer-proof:pg18"
+        " bash /proof/pgrx-copy-proof.sh edtf_postgres"
+    )
+    assert re.fullmatch(
+        r"buildx build --file (\S+)/path\.Dockerfile --load"
+        r" --tag consumer-path-proof:pg18 \1",
+        path_build,
+    )
+    assert path_run == (
+        f"run --rm --user postgres {proof.mounts()} consumer-path-proof:pg18"
+        " bash /proof/pgrx-path-proof.sh"
+    )
+    assert built == [
+        f"FROM {PINNED} AS ext",
+        f"FROM {BASES['18']}",
+        "COPY --from=ext /lib/ /usr/lib/postgresql/18/lib/",
+        "COPY --from=ext /share/extension/ /usr/share/postgresql/18/extension/",
+        f"FROM {PINNED} AS ext",
+        f"FROM {BASES['18']}",
+        "COPY --from=ext / /extensions/ext/",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pg", "needle", "made"),
+    [
+        ("17", "copy.Dockerfile", 1),
+        ("17", "pgrx-copy-proof.sh", 2),
+        ("18", "pgrx-copy-proof.sh", 2),
+        ("18", "path.Dockerfile", 3),
+        ("18", "pgrx-path-proof.sh", 4),
+    ],
+)
+def test_a_failed_docker_call_ends_the_proof_with_its_status(
+    proof: Proof, monkeypatch: pytest.MonkeyPatch, pg: str, needle: str, made: int
 ) -> None:
-    """The stem of the one control file, SQL scripts beside it ignored."""
-    tree = extension_name_state.tree
-    (tree / "edtf_postgres.control").write_text("")
-    (tree / "edtf_postgres--1.2.3.sql").write_text("")
-    assert pgrx_images.extension_name(tree) == "edtf_postgres"
+    """No later call is made, and no below-18 line claims the proof."""
+    monkeypatch.setenv("DOCKER_FAIL_ON", needle)
+    status, out, err, calls, _built = proof.prove(pg)
+    assert (status, out, err) == (FAILED, "", "")
+    assert len(calls) == made
+    assert needle in calls[-1]
 
 
-def test_no_control_file(extension_name_state: ExtensionName) -> None:
-    """An artifact that ships no extension is refused by name."""
-    tree = extension_name_state.tree
-    (tree / "edtf_postgres--1.2.3.sql").write_text("")
-    assert refusal(lambda: pgrx_images.extension_name(tree)) == (
-        f"{tree} holds no extension control file; the artifact image ships"
-        " no extension for the consumer proof to create"
+def refused_before_docker(message: str) -> Proved:
+    """Say how a refused proof ends.
+
+    Returns:
+        Status 1, the one error line, and no docker call.
+
+    """
+    return Proved(1, "", f"::error::pgrx-images: {message}\n", [], [])
+
+
+def test_a_major_with_no_build_image_builds_nothing(proof: Proof) -> None:
+    """No [build] row: refused before any docker call."""
+    assert proof.prove("13") == refused_before_docker(
+        "pg13 has no build image in .org-canon/docker/pgrx-base-images.toml"
     )
 
 
-def test_two_control_files(extension_name_state: ExtensionName) -> None:
-    """Two control files: the proof cannot tell which it is proving."""
-    tree = extension_name_state.tree
-    (tree / "edtf_postgres.control").write_text("")
-    (tree / "amcheck.control").write_text("")
-    assert refusal(lambda: pgrx_images.extension_name(tree)) == (
-        f"{tree} holds 2 extension control files (amcheck, edtf_postgres);"
-        " the consumer proof creates the one extension the artifact image"
-        " ships and cannot tell which"
+@pytest.mark.parametrize("record", ['{"digest": ""}', "{}", '{"digest": null}'])
+def test_a_record_without_a_digest_builds_nothing(proof: Proof, record: str) -> None:
+    """An empty, absent or non-string digest renders no Dockerfile."""
+    assert proof.prove("18", record) == refused_before_docker(
+        f"the extension image {IMAGE}@ is not pinned by digest (@sha256:);"
+        " the consumer proof builds only from pinned references"
+    )
+
+
+def test_an_array_record_builds_nothing(proof: Proof) -> None:
+    """The push step's record must be a JSON object: the refusal names it."""
+    assert proof.prove("18", "[]") == refused_before_docker(
+        f"the digest record {proof.record} is not an object"
+    )
+
+
+def test_a_record_that_is_not_json_builds_nothing(proof: Proof) -> None:
+    """The decoder's own words are the refusal."""
+    assert proof.prove("18", "not json") == refused_before_docker(
+        "Expecting value: line 1 column 1 (char 0)"
+    )
+
+
+def test_a_staged_tree_without_an_extension_builds_nothing(proof: Proof) -> None:
+    """No control file in the artifact's tree: no docker call."""
+    (proof.staged / "edtf_postgres.control").unlink()
+    assert proof.prove("17") == refused_before_docker(
+        f"{proof.staged} holds no extension control file; the artifact image"
+        " ships no extension for the consumer proof to create"
     )
 
 
