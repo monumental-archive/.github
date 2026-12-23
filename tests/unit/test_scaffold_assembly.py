@@ -55,8 +55,11 @@ PROBE = {
 }
 ASSEMBLED = f"{TASK}: 4 stub(s) assembled into a scratch repository"
 GREEN = f"{TASK}: 2 fixer(s) then 3 gate task(s), all green"
-# Who commits in the scratch tree, in the environment every call meets.
-IDENTITY = {
+# The only git variables a call meets: no configuration of the machine's,
+# and who commits in the scratch tree.
+GIT = {
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_AUTHOR_NAME": "scaffold probe",
     "GIT_AUTHOR_EMAIL": "probe@invalid",
     "GIT_COMMITTER_NAME": "scaffold probe",
@@ -201,7 +204,7 @@ def canon(
     mise.write_text(f"#!{sys.executable}\n{MISE}")
     mise.chmod(0o755)
     made.answer(*reversed(GATES), "ci", *reversed(FIXERS), "audit:one")
-    # The scratch commit is the probe's, never signed.
+    # A caller whose git signs with a gpg that fails: never the probe's.
     made.home.mkdir()
     (made.home / ".gitconfig").write_text(
         "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
@@ -286,7 +289,7 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     env = {
         "MISE_GLOBAL_CONFIG_FILE": str(canon.tree / "mise/config.toml"),
         "MISE_TRUSTED_CONFIG_PATHS": cwd,
-        **IDENTITY,
+        **GIT,
     }
     assert calls == [
         {"args": args, "cwd": cwd, "env": env}
@@ -324,6 +327,17 @@ def test_the_scratch_commit_is_the_probes(
     )
 
 
+def test_the_callers_git_configuration_is_not_read(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], tmp_path: Path
+) -> None:
+    """A global excludes file naming a stub and src/ leaves neither out."""
+    ignore = tmp_path / "ignore"
+    ignore.write_text("deny.toml\nsrc/\n")
+    (canon.home / ".gitconfig").write_text(f"[core]\n\texcludesFile = {ignore}\n")
+    assert run()[0] == 0
+    assert set(canon.git("ls-files").splitlines()) == {*STUBS.values(), *PROBE}
+
+
 def test_an_inherited_git_variable_is_scrubbed(
     canon: Canon,
     run: Callable[[], tuple[int, str, str]],
@@ -344,7 +358,7 @@ def test_an_inherited_git_variable_is_scrubbed(
     assert (status, err) == (0, "")
     for call in canon.calls():
         met = decoded.as_object(call["env"], "env")
-        assert {name for name in met if name.startswith("GIT_")} == IDENTITY.keys()
+        assert {name for name in met if name.startswith("GIT_")} == GIT.keys()
     assert "package.json" in canon.git("ls-files").splitlines()
     assert (git_dir / "index").read_bytes() == index
     # The caller's tree was tracked, never committed: still no commit.
@@ -364,20 +378,13 @@ def test_a_file_that_cannot_be_read_is_red(
 
 
 def test_a_commit_git_refuses_is_red(
-    canon: Canon, run: Callable[[], tuple[int, str, str]], tmp_path: Path
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A hook of the caller's refuses the scratch commit: red, mise never asked."""
-    hook = tmp_path / "hooks/pre-commit"
-    hook.parent.mkdir()
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
-    (canon.home / ".gitconfig").write_text(f"[core]\n\thooksPath = {hook.parent}\n")
-    assert run() == (
-        1,
-        "",
-        f"{TASK}: the scratch repository could not be committed\n",
+    """An empty scratch tree, which git has nothing to commit in: red."""
+    assert launcher.ended(lambda: scaffold_assembly.commit(tmp_path)) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: the scratch repository could not be committed\n"
     )
-    assert canon.calls() == []
 
 
 def test_a_mise_that_cannot_list_is_red_by_its_words(
