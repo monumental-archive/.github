@@ -82,15 +82,13 @@ def changed_unverified(verified: dict[Path, str]) -> list[str]:
         One line per crate whose bytes moved.
 
     """
-    lines = []
-    for crate, was in verified.items():
-        now = hashlib.sha256(crate.read_bytes()).hexdigest()
-        if now != was:
-            lines.append(
-                f"{crate.name} changed when packaged again"
-                f" without verifying: {was} verified, {now} now"
-            )
-    return lines
+    now = digests()
+    return [
+        f"{crate.name} changed when packaged again"
+        f" without verifying: {was} verified, {now[crate]} now"
+        for crate, was in verified.items()
+        if now[crate] != was
+    ]
 
 
 def package() -> list[str]:
@@ -132,16 +130,14 @@ def package() -> list[str]:
         shipping = crates_io_members.members(document)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), annotate=True) from err
-    ships = set()
-    missing = []
-    for name, version in shipping:
-        crate = f"{name}-{version}.crate"
-        ships.add(crate)
-        if not (PACKAGE / crate).is_file():
-            missing.append(
-                f"{name} {version} publishes to crates.io,"
-                f" but cargo package wrote no {crate}"
-            )
+    ships = {
+        f"{name}-{version}.crate": f"{name} {version}" for name, version in shipping
+    }
+    missing = [
+        f"{member} publishes to crates.io, but cargo package wrote no {crate}"
+        for crate, member in ships.items()
+        if not (PACKAGE / crate).is_file()
+    ]
     if missing:
         return missing
     for packed in sorted(PACKAGE.glob("*.crate")):
