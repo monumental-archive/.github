@@ -20,18 +20,16 @@ import os
 import re
 import sys
 import threading
+import urllib.request
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import override
 
 import pytest
 
 from belt import decoded, findings, launcher, typed_std
 from belt import standing_issue as standing
-
-if TYPE_CHECKING:
-    import urllib.request
-
-    from tests.support import shared as support
+from tests.support import dropping_host
+from tests.support import shared as support
 
 REPO = "example-owner/example-repo"
 WORKFLOW = "slsa"
@@ -1899,14 +1897,14 @@ def test_the_log_is_asked_of_the_api(
     def refused(request: urllib.request.Request, timeout: int) -> None:
         asked.append(request)
         assert timeout == standing.LOG_TIMEOUT
-        raise OSError("down")
+        raise typed_std.NoAnswerError(request.full_url, "down")
 
     if given is None:
         monkeypatch.delenv("GITHUB_API_URL", raising=False)
     else:
         monkeypatch.setenv("GITHUB_API_URL", given)
     monkeypatch.setenv("GH_TOKEN", BEARER)
-    monkeypatch.setattr(typed_std, "urlopen", refused)
+    monkeypatch.setattr(typed_std, "answered", refused)
     path = f"repos/{REPO}/actions/jobs/7/logs"
     with pytest.raises(standing.StandingIssueError) as failed:
         standing.job_log(REPO, 7)
@@ -1919,6 +1917,39 @@ def test_the_log_is_asked_of_the_api(
         "Authorization": f"Bearer {BEARER}",
     }
     assert request.unredirected_hdrs == {"Authorization": f"Bearer {BEARER}"}
+
+
+@pytest.mark.parametrize(
+    ("path", "why"),
+    [
+        ("hangup", "Remote end closed connection without response"),
+        ("cut", "IncompleteRead(2 bytes read, 1 more expected)"),
+    ],
+)
+def test_a_log_whose_connection_drops_is_named(
+    monkeypatch: pytest.MonkeyPatch, path: str, why: str
+) -> None:
+    """Closed unanswered, or partway through the log: the read named (#2803)."""
+    monkeypatch.setenv("GH_TOKEN", BEARER)
+    with dropping_host.serving() as origin:
+        monkeypatch.setenv("GITHUB_API_URL", f"{origin}/{path}")
+        with pytest.raises(standing.StandingIssueError) as failed:
+            standing.job_log(REPO, 7)
+    assert str(failed.value) == f"GET repos/{REPO}/actions/jobs/7/logs failed: {why}"
+
+
+def test_a_log_that_is_no_response_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What answered is not an HTTP response: the read named, never fatal."""
+    monkeypatch.setenv("GH_TOKEN", BEARER)
+    monkeypatch.setenv("GITHUB_API_URL", "https://api.invalid")
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", support.answers_none)
+    path = f"repos/{REPO}/actions/jobs/7/logs"
+    with pytest.raises(standing.StandingIssueError) as failed:
+        standing.job_log(REPO, 7)
+    assert str(failed.value) == (
+        f"GET {path} failed: https://api.invalid/{path} answered NoneType,"
+        " not an HTTP response"
+    )
 
 
 OWN = standing.Finding("lint:a", "x.py", "first\nline", ("d1", "d2"))

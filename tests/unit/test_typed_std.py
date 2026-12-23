@@ -8,7 +8,9 @@ none. `stdin_bytes`: a descriptor's bytes as given, the descriptor left
 open, and a text stream's text encoded. `urlopen` (#1682): urllib's
 answer and an opener's, read through `Response`; an answer that is
 not one, refused by name, a refusal (#2706) that the launcher ends as
-one finding. `request` (#2177): an http or https URL built as given,
+one finding. `answered` (#2803): a whole answer of any status, closed
+once read, and each way none comes, one refusal naming the URL and the
+reason. `request` (#2177): an http or https URL built as given,
 any other refused by name. The law that no other tracked file opens a
 URL or builds a request is tests/repo/test_typed_std.py's.
 """
@@ -16,12 +18,15 @@ URL or builds a request is tests/repo/test_typed_std.py's.
 import io
 import os
 import re
+import urllib.error
 import urllib.request
+from email.message import Message
 from typing import TYPE_CHECKING, Self, override
 
 import pytest
 
 from belt import findings, launcher, typed_std
+from tests.support import dropping_host
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -148,7 +153,10 @@ class Answer:
         """Hold the answer's status, body and Content-Type."""
         self.status = status
         self.body = body
-        self.ctype = ctype
+        self.headers = Message()
+        if ctype:
+            self.headers["Content-Type"] = ctype
+        self.closed = False
 
     def read(self) -> bytes:
         """Read the body.
@@ -158,15 +166,6 @@ class Answer:
 
         """
         return self.body
-
-    def getheader(self, name: str, default: str | None = None) -> str | None:
-        """Read the one header this answer carries.
-
-        Returns:
-            The Content-Type, or `default` for any other name.
-
-        """
-        return self.ctype if name == "Content-Type" else default
 
     def __enter__(self) -> Self:
         """Enter.
@@ -178,14 +177,15 @@ class Answer:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        """Leave; nothing to close."""
+        """Say it was closed."""
+        self.closed = True
 
 
 class Opener(urllib.request.OpenerDirector):
     """An opener that answers one canned value and records the request."""
 
     def __init__(self, answer: object) -> None:
-        """Hold the answer every open gives."""
+        """Hold the answer every open gives; an exception is raised."""
         super().__init__()
         self.answer = answer
         self.asked: list[tuple[str, float | None]] = []
@@ -206,6 +206,8 @@ class Opener(urllib.request.OpenerDirector):
         url = fullurl if isinstance(fullurl, str) else fullurl.full_url
         del data
         self.asked.append((url, timeout))
+        if isinstance(self.answer, Exception):
+            raise self.answer
         return self.answer
 
 
@@ -227,7 +229,7 @@ def test_urllib_s_answer_is_returned_and_read(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
     got = typed_std.urlopen(urllib.request.Request(URL), timeout=7)
-    assert (got.status, got.read(), got.getheader("Content-Type")) == (
+    assert (got.status, got.read(), got.headers["Content-Type"]) == (
         200,
         b"body",
         "text/plain",
@@ -247,6 +249,80 @@ def test_an_answer_that_is_not_a_response_is_refused() -> None:
     """Refused by name, the URL and what came back named."""
     with pytest.raises(typed_std.NotAResponseError) as caught:
         typed_std.urlopen(urllib.request.Request(URL), timeout=1, opener=Opener("page"))
+    assert f"{URL} answered str, not an HTTP response" == str(caught.value)
+
+
+# The one reader of a whole answer (#2803).
+@pytest.mark.parametrize("ctype", ["text/plain", ""])
+def test_an_answer_is_read_whole_and_closed(ctype: str) -> None:
+    """The status, body and Content-Type, "" for none; the timeout passed on."""
+    answer = Answer(201, b"made", ctype)
+    opener = Opener(answer)
+    got = typed_std.answered(urllib.request.Request(URL), timeout=3, opener=opener)
+    assert got == typed_std.Answer(201, b"made", ctype)
+    assert answer.closed
+    assert opener.asked == [(URL, 3)]
+
+
+@pytest.mark.parametrize("ctype", ["text/html", ""])
+def test_an_error_status_is_an_answer_too(ctype: str) -> None:
+    """Urllib raises it: its body is read, its type kept, and it is closed."""
+    body = io.BytesIO(b"gone")
+    headers = Answer(410, b"", ctype).headers
+    opener = Opener(urllib.error.HTTPError(URL, 410, "Gone", headers, body))
+    got = typed_std.answered(urllib.request.Request(URL), timeout=1, opener=opener)
+    assert got == typed_std.Answer(410, b"gone", ctype)
+    assert body.closed
+
+
+@pytest.mark.parametrize(
+    ("status", "ok"), [(199, False), (200, True), (299, True), (300, False)]
+)
+def test_ok_is_a_2xx(status: int, *, ok: bool) -> None:
+    """Both edges of the range."""
+    assert typed_std.Answer(status, b"", "").ok is ok
+
+
+@pytest.mark.parametrize(
+    ("raised", "reason"),
+    [
+        (urllib.error.URLError("no route"), "no route"),
+        (urllib.error.URLError(OSError("refused")), "refused"),
+        (TimeoutError("timed out"), "timed out"),
+    ],
+)
+def test_no_answer_names_the_url_and_the_reason(raised: Exception, reason: str) -> None:
+    """The failure's own words, urllib's wrapping of them left out."""
+    with pytest.raises(typed_std.NoAnswerError) as caught:
+        typed_std.answered(
+            urllib.request.Request(URL), timeout=1, opener=Opener(raised)
+        )
+    assert (str(caught.value), caught.value.reason) == (f"{URL}: {reason}", reason)
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        ("hangup", "Remote end closed connection without response"),
+        ("cut", "IncompleteRead(2 bytes read, 1 more expected)"),
+        ("refused/cut", "IncompleteRead(2 bytes read, 1 more expected)"),
+    ],
+)
+def test_a_connection_that_drops_is_no_answer(path: str, reason: str) -> None:
+    """Closed unanswered, or partway through any body, an error's included."""
+    with dropping_host.serving() as origin:
+        url = f"{origin}/{path}"
+        with pytest.raises(typed_std.NoAnswerError) as caught:
+            typed_std.answered(typed_std.request(url), timeout=5)
+    assert (str(caught.value), caught.value.reason) == (f"{url}: {reason}", reason)
+
+
+def test_what_is_no_response_is_refused_by_the_reader_too() -> None:
+    """Not an HTTP response: `urlopen`'s refusal, never "no answer"."""
+    with pytest.raises(typed_std.NotAResponseError) as caught:
+        typed_std.answered(
+            urllib.request.Request(URL), timeout=1, opener=Opener("page")
+        )
     assert f"{URL} answered str, not an HTTP response" == str(caught.value)
 
 

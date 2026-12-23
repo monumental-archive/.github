@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, NoReturn, override
 import pytest
 
 from belt import biome_rules, launcher, typed_std
+from tests.support import dropping_host
 
 if TYPE_CHECKING:
     import urllib.request
@@ -501,13 +502,20 @@ def test_the_fetch_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     """The schema is asked for with a sixty-second timeout."""
     asked: list[float] = []
 
-    def refuse(_request: urllib.request.Request, *, timeout: float) -> NoReturn:
+    def refuse(request: urllib.request.Request, *, timeout: float) -> NoReturn:
         asked.append(timeout)
-        raise OSError
+        raise typed_std.NoAnswerError(request.full_url, "down")
 
-    monkeypatch.setattr(typed_std, "urlopen", refuse)
+    monkeypatch.setattr(typed_std, "answered", refuse)
     assert biome_rules.fetch("http://127.0.0.1:1/schema.json") is None
     assert asked == [60.0]
+
+
+@pytest.mark.parametrize("path", ["hangup", "cut", "refused/cut"])
+def test_a_connection_that_drops_is_no_schema(path: str) -> None:
+    """Closed unanswered, or partway through the schema: not fetched (#2803)."""
+    with dropping_host.serving() as origin:
+        assert biome_rules.fetch(f"{origin}/{path}") is None
 
 
 def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
