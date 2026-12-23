@@ -132,6 +132,6 @@ def main(argv: list[str]) -> int:
                 " prop_*.py files:",
                 [*leaked, REMEDY],
             )
-    venv = pytest_env.python(label)
+    venv = pytest_env.python()
     runner = [venv, "-I", str(ROOT), RUNNER, args.profile, *files]
     return subprocess.run(runner).returncode

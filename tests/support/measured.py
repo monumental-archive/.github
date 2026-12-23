@@ -97,8 +97,8 @@ class Measured:
     def venv(self, refusal: str | None = None) -> None:
         """Stand in for the environment: its interpreter, or its refusal."""
 
-        def python(label: str) -> str:
-            self.checked.append(label)
+        def python(*, subject: str = "") -> str:
+            self.checked.append(subject)
             if refusal is None:
                 return VENV
             raise findings.RefusedError(refusal)

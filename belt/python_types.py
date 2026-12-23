@@ -143,7 +143,7 @@ def pinned_mypy(belt: Path) -> str:
     return pin
 
 
-def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]]:
+def interpreters(files: list[str]) -> list[tuple[str, list[str]]]:
     """Split the files by the interpreter each runs on (#2229).
 
     The pytest environment is built only when a file runs on it; one
@@ -158,7 +158,7 @@ def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]]:
     if split.python3:
         runs.append(("python3", split.python3))
     if split.venv:
-        runs.append((pytest_env.python(task), split.venv))
+        runs.append((pytest_env.python(), split.venv))
     return runs
 
 
@@ -208,7 +208,7 @@ def main(argv: list[str]) -> int:
     if not files:
         return skipped("no Python tracked")
     version = pinned_mypy(MISE)
-    runs = interpreters(task, files)
+    runs = interpreters(files)
     before = findings.written()
     seams(files)
     roots = import_roots(files)

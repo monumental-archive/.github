@@ -947,7 +947,7 @@ def python_leg(leg: Leg) -> list[str]:
             coverage could not read a total.
 
     """
-    python = pytest_env.python(f"{leg.label}: python")
+    python = pytest_env.python(subject=findings.leg(f"{leg.label}: python"))
     run = leg.run
     if (
         run is None

@@ -795,8 +795,8 @@ def test_a_refused_pytest_environment_is_red(row: Row) -> None:
     row.tracks()
     row.facts(python_test=True)
 
-    def refused(_label: str) -> str:
-        raise findings.RefusedError(PLANTED)
+    def refused(*, subject: str) -> str:
+        raise findings.RefusedError(PLANTED, subject=subject)
 
     row.monkeypatch.setattr(pytest_env, "python", refused)
     assert row.main()[0] == 1
