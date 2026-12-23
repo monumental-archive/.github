@@ -20,18 +20,17 @@ status.
 
 import argparse
 import os
-import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, inputs
+from belt.release import registry
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 ARCHES = ("amd64", "arm64")
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def digest(arch: str) -> str:
@@ -44,18 +43,13 @@ def digest(arch: str) -> str:
         findings.RefusedError: the leg left none that is one.
 
     """
-    try:
-        text = decoded.load_text((Path("digests") / arch).read_bytes())
-    except OSError:
-        text = ""
-    # `$(cat …)` dropped the trailing newlines; the match is whole.
-    text = text.rstrip("\n")
-    if not DIGEST.fullmatch(text):
+    recorded = registry.read_digest(Path("digests") / arch)
+    if recorded is None:
         raise findings.RefusedError(
             f"no {arch} digest to inventory; refusing to decide about a partial image",
             annotate=True,
         )
-    return text
+    return recorded
 
 
 def subject(document: str) -> str:
