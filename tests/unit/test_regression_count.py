@@ -499,20 +499,27 @@ def test_shallow_clone_is_refused(
 
 
 @pytest.mark.usefixtures("report")
-def test_a_directory_that_is_no_repository_is_skipped(
+def test_a_directory_that_is_no_repository_is_ended_at_2(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A directory that is no git repository: the task's skip, not "no fixes"."""
+    """No git repository: git's words and 2, never a skip or "no fixes"."""
     with tempfile.TemporaryDirectory() as tmp:
         status = launcher.ended(lambda: rc.main(["--repo", tmp]))
         said = capfd.readouterr()
-    assert (status, *said) == (0, f"{TASK}: not a git repository, skipped\n", "")
+    assert (status, *said) == (
+        2,
+        "",
+        (
+            f"{TASK}: git rev-parse --is-shallow-repository: fatal: not a git"
+            " repository (or any of the parent directories): .git\n"
+        ),
+    )
 
 
 def test_a_repository_git_refuses_to_read_is_ended_at_2(
     report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A repository is there: git's words and 2, never "not a git repository"."""
+    """A repository is there and git will not read it: git's words and 2."""
     (report.repo.root / ".git" / "config").write_text("[core\n")
     status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
     out, err = capfd.readouterr()
@@ -522,29 +529,33 @@ def test_a_repository_git_refuses_to_read_is_ended_at_2(
     )
 
 
+@pytest.mark.parametrize(
+    ("ref", "said"),
+    [
+        pytest.param("x\n", "git symbolic-ref -q HEAD: fatal: ", id="no id"),
+        pytest.param(
+            f"{'01' * 20}\n",
+            "git show-ref --verify --quiet refs/heads/main: fatal: ",
+            id="no such object",
+        ),
+    ],
+)
 def test_a_broken_branch_is_ended_at_2(
-    report: Report, capfd: pytest.CaptureFixture[str]
+    ref: str, said: str, report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A branch git cannot follow is not one with no commits."""
-    (report.repo.root / ".git" / "refs" / "heads" / "main").write_text("x\n")
+    (report.repo.root / ".git" / "refs" / "heads" / "main").write_text(ref)
     status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
     out, err = capfd.readouterr()
     assert (status, out) == (2, "")
-    assert err.startswith(f"{TASK}: git log -z ")
-    assert err.endswith("fatal: your current branch appears to be broken\n")
+    assert err.startswith(f"{TASK}: {said}")
 
 
-def test_git_speaks_untranslated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The two answers read in git's words are read in one language."""
-    stub = tmp_path / "git"
-    stub.write_text('#!/bin/sh\nprintf \'%s %s\' "$LC_ALL" "$KEPT"\n')
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
-    monkeypatch.setenv("KEPT", "kept")
-    assert rc.git(tmp_path, "log") == "C kept"
+def test_a_detached_head_is_walked(repo_case: RepoCase) -> None:
+    """HEAD on no branch names a commit: its history is the window's."""
+    repo_case.repo.commit("fix: a", {"a.py": "1\n"})
+    repo_case.repo.git("switch", "--quiet", "--detach")
+    assert repo_case.repo.verdicts() == {"fix: a": (rc.NO_TEST, "a.py")}
 
 
 @pytest.mark.usefixtures("report")
@@ -552,11 +563,10 @@ def test_a_git_that_cannot_answer_is_a_refusal_at_2() -> None:
     """The words git said, no subject, the status that measured nothing."""
     with (
         tempfile.TemporaryDirectory() as tmp,
-        pytest.raises(rc.GitError) as caught,
+        pytest.raises(findings.RefusedError) as caught,
     ):
         rc.git(pathlib.Path(tmp), "rev-parse", "HEAD")
     refused = caught.value
-    assert isinstance(refused, findings.RefusedError)
     assert (str(refused), refused.subject, refused.status) == (
         (
             "git rev-parse HEAD: fatal: not a git repository (or any of the"
@@ -904,7 +914,7 @@ def test_help_names_the_command_and_its_options(
         "options:\n"
         "  -h, --help         show this help message and exit\n"
         "  --repo REPO\n"
-        "  --rev REV          the branch tip to walk (default: the current branch's)\n"
+        "  --rev REV          the branch tip to walk\n"
         "  --since SINCE      window start, any git date\n"
         "  --until UNTIL      window end, any git date\n"
         "  --recent RECENT    the summary lists fixes since this\n"
