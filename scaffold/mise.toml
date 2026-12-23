@@ -69,9 +69,6 @@ lockfile = true
 # exist would enforce differently on different machines. Must match the
 # dated nightly in the rust pin above (#445).
 # FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"
-# How long each fuzz target runs on the cron. 60s is the floor, not the
-# recommendation — upstream's own CI example uses 300.
-# FUZZ_SECONDS = "300"
 
 # Tasks are files (#2189): a task's shell is an executable in
 # mise-tasks/, mise's own task directory, named for the task, starting
