@@ -3945,7 +3945,9 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   `progress-append-only` reporter and copies StrykerJS's output to the
   log as it runs, so a shard stopped by its timeout shows how far it
   got. A lost runner keeps no log at all, so short shards are the
-  protection there.
+  protection there. Each progress line carries the free disk, and a
+  weekly shard ends by saying what is on the disk, Docker's objects
+  included (#2994).
 - **Under pnpm the config must name its runner in `plugins`.** Core
   sits in `.pnpm/` and cannot find its sibling ("no TestRunner
   plugins were loaded").

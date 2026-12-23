@@ -398,6 +398,23 @@ def test_each_language_is_one_reported_job(lang: str) -> None:
     assert shards == totals
 
 
+def test_a_typescript_shard_ends_by_saying_what_is_on_the_disk() -> None:
+    """The step after the mutation says it, however the shard ended (#2994)."""
+    path = BELT.parent / ".github" / "workflows" / "repo-mutants.yml"
+    jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    steps = workflow_yaml.steps(jobs["mutants-typescript"])
+    mutation = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("run") == "mise run audit:mutants"
+    )
+    said = steps[mutation + 1]
+    assert said["if"] == "always()"
+    assert said["run"] == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript disk'
+    )
+
+
 def test_every_leg_is_one_name_of_the_task() -> None:
     """Each delivered leg is exactly one name in the command's LEGS.
 
