@@ -135,11 +135,11 @@ def overriding(values: Mapping[str, str]) -> Generator[None]:
                 os.environ[name] = value
 
 
-def rust_env(label: str) -> dict[str, str]:
+def rust_env(*, subject: str = "") -> dict[str, str]:
     """Derive the Rust measurement's environment, in the order it needs.
 
-    `label` is the caller's, a refusal's subject as findings.leg
-    reads it.
+    `subject` is what a refusal of its own concerns, where the caller
+    names one.
 
     Returns:
         CARGO_TARGET_DIR first, then what show-env prints for it.
@@ -149,7 +149,6 @@ def rust_env(label: str) -> dict[str, str]:
             status when it was the step (#2675).
 
     """
-    subject = findings.leg(label)
     try:
         document = cargo_workspace.workspace()
     except OSError as err:
@@ -214,7 +213,7 @@ def main(argv: list[str]) -> int:
     if args.command == "sweep":
         sweep(args.run)
         return 0
-    derived = rust_env(args.label)
+    derived = rust_env(subject=findings.leg(args.label))
     for name, value in derived.items():
         print(f"export {name}={shlex.quote(value)}")
     return 0

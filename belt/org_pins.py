@@ -114,17 +114,14 @@ class Walk:
         self.total += len(claims)
         self.stale += [(where, v) for where, v in claims if v != self.latest]
 
-    def graced(self, repos: int) -> int:
+    def graced(self, repos: int) -> None:
         """Judge the stale references by the age of the tag that left them behind.
 
         belt/canon_lag.py's measurement (#310 finding 1), version by
         version: red past 24h, listing only the references measured past
         it. An age not measured is a finding of its own, with why (#2321):
-        unknown fails closed, and is never said as over 24h.
-
-        Returns:
-            0 inside the post-release window, 1 past it or unmeasured.
-
+        unknown fails closed, and is never said as over 24h. Inside the
+        post-release window nothing is a finding, and the window is said.
         """
         versions = sorted({v for _, v in self.stale}, key=canon_lag.key)
         each = {
@@ -142,7 +139,7 @@ class Walk:
             )
             print("  hosted Renovate polls roughly hourly; the bump lands in one bot")
             print("  cycle (#227, #310). Red only past the 24h grace.")
-            return 0
+            return
         if past:
             behind = "".join(f" {where}:{v}" for where, v in self.stale if v in past)
             findings.finding(
@@ -163,17 +160,16 @@ class Walk:
                     "about Renovate.",
                 ],
             )
-        return 1
 
     def report(self, repos: int) -> int:
         """Say what the walk found.
 
         Returns:
             0 when every reference is at the latest tag, or inside the
-            grace; 1 otherwise.
+            grace; 1 when a finding was written.
 
         """
-        red = 0
+        before = findings.written()
         if self.unreadable:
             findings.finding(
                 "",
@@ -187,7 +183,6 @@ class Walk:
                     "population — a private member needs it (#692).",
                 ],
             )
-            red = 1
         if self.failed:
             findings.finding(
                 "",
@@ -198,15 +193,14 @@ class Walk:
                     "zero references means the repo — or this extraction — is broken.",
                 ],
             )
-            red = 1
         if self.stale:
-            red = self.graced(repos) or red
-        elif not red:
+            self.graced(repos)
+        elif findings.written() == before:
             print(
                 f"{TASK}: {self.total} canon references across {repos} repos,"
                 f" all at {self.latest}"
             )
-        return red
+        return 1 if findings.written() > before else 0
 
 
 def tagged(canon: str, env: Mapping[str, str]) -> list[str]:
@@ -278,8 +272,7 @@ def setting() -> Setting:
     missing: list[findings.RefusedError] = []
     if shutil.which("gh") is None:
         missing.append(findings.RefusedError("gh missing"))
-    token = os.environ.get("GH_TOKEN", "")
-    if not token:
+    if not os.environ.get("GH_TOKEN"):
         missing.append(
             findings.RefusedError(
                 "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,",
@@ -291,22 +284,20 @@ def setting() -> Setting:
                 ],
             )
         )
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
-    if not owner:
+    if not os.environ.get("GITHUB_REPOSITORY_OWNER"):
         missing.append(
             findings.RefusedError(
                 "GITHUB_REPOSITORY_OWNER unset — audit:org-pins walks an org the"
                 " environment names (#579) — Actions sets it; a local run exports it"
             )
         )
-    canon = ""
     try:
         canon = identity.repository()
     except identity.IdentityError as err:
-        missing.append(err)
+        raise ExceptionGroup("what the walk needs", [*missing, err]) from None
     if missing:
         raise ExceptionGroup("what the walk needs", missing)
-    return Setting(token, owner, canon)
+    return Setting(os.environ["GH_TOKEN"], os.environ["GITHUB_REPOSITORY_OWNER"], canon)
 
 
 def main(argv: list[str]) -> int:
@@ -331,7 +322,7 @@ def main(argv: list[str]) -> int:
     given = setting()
     env = authenticated(given.token)
     unread: list[findings.RefusedError] = []
-    tags: list[str] = []
+    tags: list[str] | None = None
     try:
         tags = tagged(given.canon, env)
     except findings.RefusedError as refused:
@@ -339,12 +330,13 @@ def main(argv: list[str]) -> int:
     else:
         if not tags:
             return skipped("canon has no tags")
-    repos: list[str] = []
+    repos: list[str] | None = None
     try:
         repos = listing(given.owner, env)
     except findings.RefusedError as refused:
         unread.append(refused)
-    if unread:
+    # Each listing left unread added its refusal.
+    if tags is None or repos is None:
         raise ExceptionGroup("the tags or the org cannot be read", unread)
     status = roster.reconcile(repos, Path.cwd())
     if status:

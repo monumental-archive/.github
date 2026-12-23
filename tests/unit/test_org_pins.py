@@ -353,6 +353,15 @@ def test_unlistable_tags_and_org_are_both_said(org: Org) -> None:
     )
 
 
+def test_the_unread_listings_are_one_group(org: Org) -> None:
+    """The group says what its refusals are, for a caller that is no launcher."""
+    org.forge.tags_status = 128
+    org.forge.listing_status = 1
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
+        org_pins.main([])
+    assert raised.value.message == "the tags or the org cannot be read"
+
+
 @pytest.mark.parametrize(
     ("listing", "why"),
     [
@@ -412,6 +421,7 @@ def test_a_missing_part_is_a_group_of_refusals(
     monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
     with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
         org_pins.setting()
+    assert raised.value.message == "what the walk needs"
     said = [str(refusal) for refusal in raised.value.exceptions]
     assert said == [
         "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,",
@@ -420,6 +430,21 @@ def test_a_missing_part_is_a_group_of_refusals(
             " environment names (#579) — Actions sets it; a local run exports it"
         ),
     ]
+
+
+def test_a_missing_identity_is_the_last_of_the_group(
+    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The identity's refusal joins the token's, unset here, in the one group."""
+    assert org.tree.is_dir()
+    monkeypatch.delenv("GH_TOKEN")
+    monkeypatch.setattr(identity, "ROOT", tmp_path / "bare")
+    with pytest.RaisesGroup(findings.RefusedError, identity.IdentityError) as raised:
+        org_pins.setting()
+    assert raised.value.message == "what the walk needs"
+    assert str(raised.value.exceptions[0]) == (
+        "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,"
+    )
 
 
 def test_an_unseen_repository_is_red_before_any_clone(org: Org) -> None:
@@ -675,7 +700,7 @@ def test_one_version_past_the_grace_reds_the_rest(org: Org) -> None:
 
 
 @pytest.mark.parametrize(
-    ("commit", "reason"),
+    ("answer", "reason"),
     [
         pytest.param(None, "", id="lookup-fails"),
         pytest.param(
@@ -690,17 +715,16 @@ def test_one_version_past_the_grace_reds_the_rest(org: Org) -> None:
             " format '%Y-%m-%dT%H:%M:%SZ'",
             id="not-a-date",
         ),
-        pytest.param(commit(stamp(-DAY)), "", id="future"),
     ],
 )
-def test_an_unknown_age_fails_closed(commit: str | None, reason: str, org: Org) -> None:
+def test_an_unknown_age_fails_closed(answer: str | None, reason: str, org: Org) -> None:
     """Unknown staleness is not fresh, and is never said as over 24h (#2321).
 
     An answer that does not read carries the reader's reason (#1676).
     """
     org.repo("alpha", references("v1.1.0"))
-    if commit is not None:
-        org.forge.commits[LATEST] = commit
+    if answer is not None:
+        org.forge.commits[LATEST] = answer
     status, out, err = org.run()
     assert (status, out) == (1, "")
     assert err == red(
@@ -709,6 +733,21 @@ def test_an_unknown_age_fails_closed(commit: str | None, reason: str, org: Org) 
         *UNMEASURED,
     )
     assert "over 24h" not in err
+
+
+def test_an_age_ahead_of_the_clock_fails_closed(org: Org) -> None:
+    """A tag dated tomorrow gives no age: not measured, never fresh."""
+    org.repo("alpha", references("v1.1.0"))
+    org.forge.dated(LATEST, -DAY)
+    assert org.run() == (
+        1,
+        "",
+        red(
+            "staleness not measured for: v1.1.0(age lookup failed:"
+            f" repos/{CANON}/commits/{LATEST})",
+            *UNMEASURED,
+        ),
+    )
 
 
 def test_a_version_the_canon_never_tagged_fails_closed(org: Org) -> None:

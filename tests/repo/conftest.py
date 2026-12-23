@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.belt_scripts import script
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -147,7 +146,7 @@ def task_run(tmp_path_factory: pytest.TempPathFactory) -> repo_support.TaskRunne
 
     """
     bash = support.tool("bash")
-    writer = str(script(repo_support.MISE, "findings.sh"))
+    writer = str(repo_support.MISE / "findings.sh")
 
     def run(name: str, source: str | None = None) -> repo_support.TaskRun:
         path = repo_support.task_file(name)

@@ -16,8 +16,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -27,6 +25,7 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 
 def doc(
@@ -47,16 +46,6 @@ def doc(
         "population": population or ["a", "b", "c", "d"],
         "ran": ran,
     }
-
-
-def lines(*text: str) -> list[str]:
-    """Spell the defects a row expects.
-
-    Returns:
-        The lines, as the union returns them.
-
-    """
-    return list(text)
 
 
 # ORG_SHARD is k/n with 1 <= k <= n, or nothing.
@@ -132,21 +121,19 @@ def test_whole() -> None:
 def test_a_shard_drops_an_item() -> None:
     """`d` ran nowhere: red, naming it."""
     got = shard.union([doc(1, 2, ["a", "c"]), doc(2, 2, ["b"])], {"t": 2})
-    assert lines("t: r: ran on no shard: d") == got
+    assert got == ["t: r: ran on no shard: d"]
 
 
 def test_a_shard_repeats_an_item() -> None:
     """`c` ran on both: red, naming it."""
     got = shard.union([doc(1, 2, ["a", "c"]), doc(2, 2, ["b", "c", "d"])], {"t": 2})
-    assert lines("t: r: ran on more than one shard: c") == got
+    assert got == ["t: r: ran on more than one shard: c"]
 
 
 def test_a_shard_reported_nothing() -> None:
     """Shard 2 of 2 is missing: red, naming it, and what it would have run."""
     got = shard.union([doc(1, 2, ["a", "c"])], {"t": 2})
-    want = lines(
-        "t: r: shard(s) 2 of 2 reported nothing", "t: r: ran on no shard: b, d"
-    )
+    want = ["t: r: shard(s) 2 of 2 reported nothing", "t: r: ran on no shard: b, d"]
     assert want == got
 
 
@@ -155,36 +142,57 @@ def test_shards_disagree_on_the_population() -> None:
     got = shard.union(
         [doc(1, 2, ["a"], ["a", "b"]), doc(2, 2, ["b"], ["a", "b", "c"])], {"t": 2}
     )
-    assert lines("t: r: the shards chose from 2 different populations") == got
+    assert got == ["t: r: the shards chose from 2 different populations"]
 
 
 def test_an_item_outside_the_population() -> None:
     """A shard ran what it did not choose from: red."""
     got = shard.union([doc(1, 2, ["a", "c", "z"]), doc(2, 2, ["b", "d"])], {"t": 2})
-    assert lines("t: r: ran but is not in the population: z") == got
+    assert got == ["t: r: ran but is not in the population: z"]
 
 
 def test_a_sharded_task_with_no_runner_that_takes_a_share() -> None:
     """A task planned on 3 shards that nothing reported for: red."""
     got = shard.union([], {"t": 3, "ci:lint": 1})
-    want = lines(
-        "t: planned on 3 shards, and no shard reported what it ran:"
-        " its command runs no runner that takes a share"
-    )
+    want = [
+        (
+            "t: planned on 3 shards, and no shard reported what it ran:"
+            " its command runs no runner that takes a share"
+        )
+    ]
     assert want == got
 
 
 def test_a_task_the_plan_did_not_shard() -> None:
     """A report from a task the plan gave one runner: red."""
     got = shard.union([doc(1, 2, ["a", "b", "c", "d"])], {})
-    assert lines("t: r: reported by a task the plan did not shard") == got
+    assert got == ["t: r: reported by a task the plan did not shard"]
 
 
-def test_the_command_line() -> None:
-    """`union` reads the directory and each task's count."""
-    with tempfile.TemporaryDirectory() as scratch:
-        assert launcher.ended(lambda: shard.main(["union", scratch, "t=1"])) == 0
-        assert launcher.ended(lambda: shard.main(["union", scratch, "t=2"])) == 1
+def test_each_defect_of_the_union_is_a_finding(
+    as_task: Callable[[str], None], tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Red: every defect written by name, nothing on stdout, exit 1."""
+    as_task("gate")
+    (tmp_path / "t.ran.json").write_text(json.dumps(doc(1, 2, ["a", "b", "c"])))
+    assert launcher.ended(lambda: shard.main(["union", str(tmp_path), "t=2"])) == 1
+    want = (
+        "gate: t: r: shard(s) 2 of 2 reported nothing\ngate: t: r: ran on no shard: d\n"
+    )
+    assert capfd.readouterr() == ("", want)
+
+
+def test_the_unions_refusals_say_what_they_share(tmp_path: Path) -> None:
+    """The group is named for the check, its refusals one per defect."""
+    (tmp_path / "t.ran.json").write_text(json.dumps(doc(1, 2, ["a", "b", "c"])))
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            findings.RefusedError, match=r"^t: r: shard\(s\) 2 of 2 reported nothing$"
+        ),
+        pytest.RaisesExc(findings.RefusedError, match=r"^t: r: ran on no shard: d$"),
+        match=r"^a shard's share is not its population$",
+    ):
+        shard.main(["union", str(tmp_path), "t=2"])
 
 
 def test_a_whole_union_names_every_sharded_task(
@@ -251,32 +259,34 @@ def test_a_scope_is_named_beside_its_runner() -> None:
     """A runner's scope, when it has one, is said with its name."""
     report = doc(1, 2, ["a", "b", "c", "d"]) | {"scope": "src"}
     got = shard.union([report], {"t": 2})
-    assert lines("t: r (src): shard(s) 2 of 2 reported nothing") == got
+    assert got == ["t: r (src): shard(s) 2 of 2 reported nothing"]
 
 
 def test_every_defect_of_every_task_is_said() -> None:
     """A task that reported nothing, one the plan did not shard, and a gap."""
     stray = doc(1, 2, ["a"]) | {"task": "a"}
     got = shard.union([stray, doc(1, 2, ["a", "b", "c", "d"])], {"t": 2, "u": 2})
-    want = lines(
-        "u: planned on 2 shards, and no shard reported what it ran:"
-        " its command runs no runner that takes a share",
+    want = [
+        (
+            "u: planned on 2 shards, and no shard reported what it ran:"
+            " its command runs no runner that takes a share"
+        ),
         "a: r: reported by a task the plan did not shard",
         "t: r: shard(s) 2 of 2 reported nothing",
-    )
+    ]
     assert want == got
 
 
 def test_the_first_shard_missing_is_named() -> None:
     """Shard 1 of 2 is missing: red, naming it."""
     got = shard.union([doc(2, 2, ["a", "b", "c", "d"])], {"t": 2})
-    assert lines("t: r: shard(s) 1 of 2 reported nothing") == got
+    assert got == ["t: r: shard(s) 1 of 2 reported nothing"]
 
 
 def test_each_missing_shard_is_named() -> None:
     """Shards 2 and 3 of 3 are missing: red, naming both."""
     got = shard.union([doc(1, 3, ["a", "b", "c", "d"])], {"t": 3})
-    assert lines("t: r: shard(s) 2, 3 of 3 reported nothing") == got
+    assert got == ["t: r: shard(s) 2, 3 of 3 reported nothing"]
 
 
 def test_each_item_repeated_or_foreign_is_named() -> None:
@@ -284,17 +294,17 @@ def test_each_item_repeated_or_foreign_is_named() -> None:
     got = shard.union(
         [doc(1, 2, ["a", "c", "y"]), doc(2, 2, ["a", "b", "c", "d", "z"])], {"t": 2}
     )
-    want = lines(
+    want = [
         "t: r: ran on more than one shard: a, c",
         "t: r: ran but is not in the population: y, z",
-    )
+    ]
     assert want == got
 
 
 def test_a_shard_of_another_count_is_red() -> None:
     """A shard that names itself of 3 in a task planned on 2: red."""
     got = shard.union([doc(1, 3, ["a", "c"]), doc(2, 2, ["b", "d"])], {"t": 2})
-    assert lines("t: r: a shard named itself of 3, not 2") == got
+    assert got == ["t: r: a shard named itself of 3, not 2"]
 
 
 @pytest.mark.parametrize(
@@ -476,6 +486,16 @@ def test_a_unit_with_no_time_costs_the_mean() -> None:
     assert shard.deal(["a", "new", "b"], 2, measured) == [["a"], ["b", "new"]]
 
 
+def test_the_mean_weighs_a_unit_between_the_longer_and_the_shorter() -> None:
+    """`x` and `y` weigh 4: dealt after `a`, before `b`.
+
+    A cost below `b`'s would leave `a` alone on its shard, one above
+    `a`'s would deal `x` and `y` to a shard each.
+    """
+    measured = {"a": 6.0, "b": 2.0}
+    assert shard.deal(["a", "b", "x", "y"], 2, measured) == [["a", "b"], ["x", "y"]]
+
+
 def test_no_times_is_a_count_deal() -> None:
     """Every unit costs 1: dealt in name order, round the shards."""
     assert shard.deal(["e", "d", "c", "b", "a"], 3, {}) == [
@@ -510,6 +530,17 @@ def test_a_row_deals_its_tasks_stored_times(reported: Reported, tmp_path: Path) 
     reported.set(ORG_SHARD_TIMES=str(times), ORG_SHARD_TASK="t:a")
     assert shard.times("t:a") == {"x": 5.0, "y": 1.5}
     assert shard.times("t:c") == {}
+    assert shard.dealt(["w", "x", "y"], 1, 2) == ["x"]
+    assert shard.dealt(["w", "x", "y"], 2, 2) == ["w", "y"]
+
+
+def test_a_row_with_no_task_deals_the_times_kept_for_none(
+    reported: Reported, tmp_path: Path
+) -> None:
+    """No ORG_SHARD_TASK: the empty task's table, as its report names it."""
+    times = tmp_path / "shard-times.json"
+    times.write_text(json.dumps({"": {"x": 5.0, "y": 1.5}}))
+    reported.set(ORG_SHARD_TIMES=str(times))
     assert shard.dealt(["w", "x", "y"], 1, 2) == ["x"]
     assert shard.dealt(["w", "x", "y"], 2, 2) == ["w", "y"]
 
@@ -652,7 +683,7 @@ class Guarded:
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Plant five test files and a reports directory."""
         self.make_env = env
-        self.root = Path(str(tmp_path))
+        self.root = tmp_path
         (self.root / "suite").mkdir()
         for name, body in SUITE.items():
             (self.root / "suite" / name).write_text(body)

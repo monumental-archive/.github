@@ -186,7 +186,7 @@ def times(task: str) -> dict[str, float]:
         or names no file: the default branch has kept none yet.
 
     """
-    where = os.environ.get(TIMES, "")
+    where = os.environ.get(TIMES)
     return stored(Path(where)).get(task, {}) if where else {}
 
 
@@ -203,10 +203,14 @@ def deal(units: list[str], n: int, measured: dict[str, float]) -> list[list[str]
 
     """
     known = [measured[u] for u in units if u in measured]
-    mean = sum(known) / len(known) if known else 1.0
+    mean = (
+        sum(known) / len(known)
+        if known
+        else 1.0  # pragma: no mutate -- every unit then costs this same amount, and any amount above 0 deals them alike
+    )
     cost = {u: measured.get(u, mean) for u in units}
     hands: list[list[str]] = [[] for _ in range(n)]
-    loads = [0.0] * n
+    loads = [0.0] * n  # pragma: no mutate -- loads are compared only with each other
     # Longest first; a stable sort keeps equal costs in name order.
     for unit in sorted(sorted(units), key=cost.__getitem__, reverse=True):
         # `index(min(...))` takes the first of equal loads: the lowest shard.
@@ -236,11 +240,10 @@ def load(directory: Path) -> list[dict[str, object]]:
         The reports, in file-name order.
 
     """
-    reports = []
-    for path in sorted(directory.rglob(f"*{RAN}")):
-        doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
-        reports.append(doc)
-    return reports
+    return [
+        decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+        for path in sorted(directory.rglob(f"*{RAN}"))
+    ]
 
 
 def union(reports: list[dict[str, object]], planned: dict[str, int]) -> list[str]:

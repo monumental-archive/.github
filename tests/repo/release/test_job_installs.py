@@ -701,10 +701,10 @@ def followed(module: Path, seen: set[str], *, env: support.Env) -> str:
     A helper's own text is never scanned (#1903): each command, as one
     bare word per line, is judged exactly as a word in a shell body is
     (#1499), and the `;` keeps CARGO_SUB from pairing two. Only the
-    scripts it hands `script()` and the strings its subprocess calls run
-    are followed (#2037), and the modules it imports, whose code it runs
-    in its own process (#2177). A module that provisions a tool by path
-    (MODULE_PROVISIONS) adds that tool's name.
+    strings its subprocess calls run are followed (#2037), and the
+    modules it imports, whose code it runs in its own process (#2177). A
+    module that provisions a tool by path (MODULE_PROVISIONS) adds that
+    tool's name.
 
     Returns:
         The commands and followed code of the module and its imports,
@@ -719,7 +719,7 @@ def followed(module: Path, seen: set[str], *, env: support.Env) -> str:
     runs = python_code(source, rel)
     out = [f"{c};" for c in sorted(runs.commands)]
     out += [f"{c};" for c in MODULE_PROVISIONS.get(rel, [])]
-    out.append(scripts("\n".join(runs.scripts + runs.tasks), seen, env=env))
+    out.append(scripts("\n".join(runs.tasks), seen, env=env))
     out += [
         followed(imported, seen, env=env)
         for imported in repo_support.belt_modules(source, CANON / "belt")
@@ -1521,20 +1521,17 @@ def test_an_imported_tool_module_is_a_call(
     )
 
 
-def test_a_script_handed_to_script_is_followed(
+def test_a_script_a_subprocess_call_names_is_followed(
     canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`script()` reaches a script; a string or a docstring does not (#2037).
+    """A subprocess call reaches a script; a string or a docstring does not (#2037).
 
     A file name in a constant, a message or a table runs nothing.
     """
     nxt = "ruff check .\n"
-    located = (
-        "from belt.belt_scripts import script\n"
-        'NEXT = script(RELEASE, "planted-next.sh")\n'
-    )
+    started = 'import subprocess\nsubprocess.run(["bash", "planted-next.sh"])\n'
     for helper, red in (
-        (located, PLANTED_RED),
+        (started, PLANTED_RED),
         ('import sys\nNEXT = "planted-next.sh"\n', []),
         ('"""Runs planted-next.sh, once."""\n', []),
     ):

@@ -379,6 +379,16 @@ def as_json(document: object) -> str:
     return json.dumps(document)
 
 
+def report(*entries: object) -> dict[str, object]:
+    """Wrap function entries in a report document.
+
+    Returns:
+        The document.
+
+    """
+    return {"profiler": "on", "preload": PRELOAD, "functions": list(entries)}
+
+
 class Collected(NamedTuple):
     """A row: the database, the teardown's argv, then what `totals` says."""
 
@@ -726,6 +736,66 @@ COLLECTED = [
             why=ANSWERED.format(what="the document: 'functions' is not a list")
         ),
     ),
+    Collected(
+        "an answer that is no object fails the collection",
+        Database(TWO, answer="[]"),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(why=ANSWERED.format(what="the document is not an object")),
+    ),
+    Collected(
+        "an answer with no preload fails the collection",
+        Database(TWO, answer=as_json({"profiler": "on", "functions": []})),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(
+            why=ANSWERED.format(what="the document: 'preload' is not a string")
+        ),
+    ),
+    Collected(
+        "a function that is no object fails the collection",
+        Database(TWO, answer=as_json(report(1))),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(why=ANSWERED.format(what="function 0 is not an object")),
+    ),
+    Collected(
+        "a function with no name fails the collection",
+        Database(({"error": "cache lookup failed"},)),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(
+            why=ANSWERED.format(what="function 0: 'function' is not a string")
+        ),
+    ),
+    Collected(
+        "an error that is no text fails the collection",
+        Database((GUARD_READ | {"error": 7},)),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(why=ANSWERED.format(what="function 0: 'error' is not a string")),
+    ),
+    Collected(
+        "an error that is not UTF-8 is still read",
+        Database(TWO, env={"STUB_FAIL": "ERREUR:  relation \udce9 absente"}),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(why="ERREUR:  relation \N{REPLACEMENT CHARACTER} absente"),
+    ),
+    Collected(
+        "a client that says nothing is named by its exit",
+        Database(TWO, env={"STUB_FAIL": " "}),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(why="psql exited 2"),
+    ),
 ]
 
 
@@ -769,13 +839,11 @@ def test_one_collect_starts_the_client_once(
     assert (planted.answers / "started").read_text() == "started\n"
 
 
-# A client the call names (#2114): logs the two words it was handed
-# before the helper's own, and the helper's own up to the first
-# statement, then runs the stub psql with the rest.
+# A client the call names (#2114): logs every word it was handed, each
+# ended by a NUL, then runs the stub psql with the helper's own.
 CLIENT = """\
 #!/usr/bin/env bash
-printf '[%s]' "${@:1:11}" >> "${STUB_DIR}/client"
-echo >> "${STUB_DIR}/client"
+printf '%s\\0' "$@" >> "${STUB_DIR}/client"
 shift 2
 exec "${STUB_PSQL}" "$@"
 """
@@ -823,9 +891,10 @@ def test_a_named_client_is_run_with_its_words_first(
     collected = pc.main([*COLLECT, "--", str(elsewhere / "client"), "a b", "c"])
     assert (collected, *capfd.readouterr()) == (0, "", "")
     assert planted.report().is_file()
-    calls = (planted.answers / "client").read_text()
-    own = "[-X][-q][-A][-t][-v][ON_ERROR_STOP=1][-d][postgres://stub][-c]"
-    assert calls == f"[a b][c]{own}\n"
+    words = (planted.answers / "client").read_text().split("\0")
+    own = ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", "postgres://stub"]
+    statements = ["-c", pc.CREATE_SQL, "-c", pc.READER_SQL, "-c", pc.REPORT_SQL]
+    assert words == ["a b", "c", *own, *statements, ""]
 
 
 def test_collect_without_a_report_path_is_refused(
@@ -864,16 +933,6 @@ GOOD = {
     "findings": [],
     "suppressions": [],
 }
-
-
-def report(*entries: object) -> dict[str, object]:
-    """Wrap function entries in a report document.
-
-    Returns:
-        The document.
-
-    """
-    return {"profiler": "on", "preload": PRELOAD, "functions": list(entries)}
 
 
 def without(key: str) -> dict[str, object]:
@@ -926,9 +985,24 @@ PLANTED: list[tuple[str, str]] = [
         as_json(report(GOOD | {"branches": [ELSE | {"exec_count": -1}]})),
         NOT_A_REPORT.format(what="function 0 branch 0: 'exec_count' is not a count"),
     ),
-    (
-        as_json(report(GOOD | {"statement_count": -1})),
-        NOT_A_REPORT.format(what="function 0: 'statement_count' is not a count"),
+    *(
+        (
+            as_json(report(GOOD | {"branches": [THEN | {key: -1}]})),
+            NOT_A_REPORT.format(what=f"function 0 branch 0: '{key}' is not a count"),
+        )
+        for key in ("stmtid", "branch_num")
+    ),
+    *(
+        (
+            as_json(report(entry)),
+            NOT_A_REPORT.format(what="function 0: 'statement_count' is not a count"),
+        )
+        for entry in (
+            GOOD | {"statement_count": -1},
+            GOOD | {"statement_count": True},
+            GOOD | {"statement_count": "5"},
+            without("statement_count"),
+        )
     ),
     (
         as_json(report(GOOD | {"branches": [1]})),
@@ -963,6 +1037,7 @@ PLANTED: list[tuple[str, str]] = [
             without("ran"),
             GOOD | {"ran": [1, True, 3, 4]},
             GOOD | {"ran": [2, 1, 3, 4]},
+            GOOD | {"ran": [1, 1, 2, 3]},
             GOOD | {"ran": [0, 1, 2, 3]},
         )
     ),
@@ -1665,7 +1740,7 @@ def recorded(name: str) -> Database:
     return Database((), answer=(RECORDED / f"{name}.json").read_text())
 
 
-def test_branches_merge_as_the_sum_of_what_ran(
+def test_branches_merge_as_the_union_of_what_ran(
     merging: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The then of sign in one database, its else in another: both taken."""

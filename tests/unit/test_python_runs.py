@@ -61,14 +61,6 @@ def test_each_import_names_its_top_module(helper: str, expected: set[str]) -> No
     assert expected == python_runs.imports(ast.parse(helper))
 
 
-def test_a_script_named_by_a_constant_is_read() -> None:
-    """`script(home, NAME)` reads NAME's string, as a literal reads."""
-    helper = (
-        "from belt import belt_scripts\nNAME = 'x.sh'\nbelt_scripts.script('.', NAME)\n"
-    )
-    assert python_runs.scripts(ast.parse(helper)) == ["x.sh"]
-
-
 def test_a_helper_the_parser_cannot_read_is_refused_by_name() -> None:
     """With no name given, the refusal names `a helper`."""
     with pytest.raises(ValueError, match=r"^a helper: the parser cannot read it \("):
