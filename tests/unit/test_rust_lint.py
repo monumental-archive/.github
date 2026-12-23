@@ -842,6 +842,7 @@ def unnamed(planted: Planted, config: str, version: str) -> str:
     [
         ('rust = { version = "1.99.1", components = "clippy" }', ["1.99.1"]),
         ('rust = { version = "1.99.1", profile = "" }', ["1.99.1"]),
+        ('rust = { version = "1.85.0" }', ["1.85.0"]),
         ('rust = "1.85.0"', ["1.85.0"]),
         (
             'rust = [{ version = "1.99.1", profile = "minimal" }, "1.85.0"]',
@@ -855,7 +856,14 @@ def unnamed(planted: Planted, config: str, version: str) -> str:
             ["1.99.1", "nightly-2026-07-20"],
         ),
     ],
-    ids=["table", "empty-profile", "bare-string", "one-bad-entry", "two-bad-entries"],
+    ids=[
+        "table",
+        "empty-profile",
+        "version-alone",
+        "bare-string",
+        "one-bad-entry",
+        "two-bad-entries",
+    ],
 )
 def test_a_pin_with_no_profile_is_red(
     planted_state: Planted,
