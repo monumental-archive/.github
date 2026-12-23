@@ -1,0 +1,73 @@
+# SCRATCH, never merged: the second probe for #2970. The first (run
+# 51325006873) had no lockfile in its stand-in caller, so its locked rows
+# proved nothing. This one gives the stand-in a lock that holds its Rust
+# pin, written in the form a real caller's lock has, and in one row
+# written by `mise lock` itself.
+---
+name: probe-2970
+
+"on":
+  pull_request:
+    paths:
+      - .github/workflows/probe-2970.yml
+      - .github/actions/probe-2970/**
+permissions:
+  contents: read
+
+jobs:
+  locked:
+    name: locked (${{ matrix.first }}, lock ${{ matrix.lock }}, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-24.04-arm]
+        first: [jq, jq rust@1.99.0]
+        lock: [written]
+        include:
+          - runner: ubuntu-26.04
+            first: jq
+            lock: generated
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/canon/mise/config.toml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: canon
+      - name: Stand in for a caller that pins a Rust the image does not carry
+        run: printf '[tools]\nrust = "1.99.0"\n' > mise.toml
+      - name: Give it the lock a real caller has
+        if: matrix.lock == 'written'
+        run: printf '[[tools.rust]]\nversion = "1.99.0"\nbackend = "core:rust"\n' > mise.lock
+      - name: First install (the job's own list)
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.9
+          cache: false
+          install_args: ${{ matrix.first }}
+      - name: Have mise write the lock itself
+        if: matrix.lock == 'generated'
+        env:
+          MISE_LOCKED: "0"
+        run: |
+          touch mise.lock
+          mise lock rust
+          cat mise.lock
+      - name: Show what resolves after the first install
+        run: |
+          echo "cargo: $(command -v cargo || echo none)"; cargo --version || true
+          echo "jq: $(command -v jq || echo none)"; jq --version || true
+      - name: The shared step
+        uses: ./canon/.github/actions/probe-2970
+        with:
+          install: rust@1.99.0
+      - name: Hold the result
+        run: |
+          set -euo pipefail
+          cargo --version | grep -F '1.99.0'
+          command -v jq | grep -F mise
