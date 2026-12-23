@@ -63,7 +63,8 @@ OLD_CANCEL = "  cancel-in-progress: true\n"
 MESSAGE = (
     "lint:gate-stub: gate caller's concurrency group is shared: a merged pull\n"
     "  request's event cancels the push gate (#1195), a push replaces the one\n"
-    "  pending (#1617). Run mise run fix:gate-stub, or set under concurrency:\n"
+    "  pending (#1617). Run mise run fix:gate-stub, or set in a top-level\n"
+    "  concurrency: block\n"
     "    group: ${{ github.workflow }}-" + WANT + "\n"
     "    cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
     "  in: .github/workflows/gate.yml\n"
@@ -241,13 +242,7 @@ def test_a_second_cancel_line_that_disagrees_is_red(
 ) -> None:
     """One right line does not excuse a wrong one."""
     assert_red(
-        STUB.read_text().replace(
-            "    uses: monumental-archive",
-            "    concurrency:\n"
-            "      group: x\n"
-            "      cancel-in-progress: true\n"
-            "    uses: monumental-archive",
-        ),
+        planted(CANCEL, CANCEL + OLD_CANCEL),
         env=env,
         track=track,
         task_run=task_run,
