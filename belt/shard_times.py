@@ -60,8 +60,9 @@ LINT_REPORT = re.compile(r"lint-[0-9]+-of-[0-9]+\.json")
 # A task that ran, so its duration is its own.
 RAN = frozenset({"passed", "failed"})
 # go test's summary line for a package (`go help test`): `ok` or `FAIL`,
-# the import path, then its seconds or `(cached)`.
-SUMMARY = re.compile(r"(?:ok|FAIL)\s+(\S+)\s+(?:([0-9.]+)s|\(cached\))")
+# the import path, then its seconds, which go writes to three places, or
+# `(cached)`.
+SUMMARY = re.compile(r"(?:ok|FAIL)\s+(\S+)\s+(?:([0-9]+\.[0-9]{3})s|\(cached\))")
 # The signals the go reader leaves to `go test`.
 IGNORED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 MILLISECONDS = 1000
@@ -159,10 +160,17 @@ def nextest_report(source: bytes) -> Times:
         `<binary-id> <test>`, as the adapter's population names it, its
         seconds.
 
+    Raises:
+        UndecodableError: a testcase does not name its binary and its
+            test: the report is not nextest's.
+
     """
     out: Times = {}
     for case in testcases(source):
-        unit = f"{case.get('classname', '')} {case.get('name', '')}"
+        if not case.keys() >= {"classname", "name"}:
+            msg = "a testcase has no classname and name: the report is not nextest's"
+            raise decoded.UndecodableError(msg)
+        unit = f"{case['classname']} {case['name']}"
         out[unit] = seconds(case, unit)
     return out
 
@@ -238,8 +246,10 @@ def merge(measured: dict[str, Times], previous: dict[str, Times]) -> dict[str, T
         every other unit at its stored one.
 
     """
-    tasks = sorted(previous.keys() | measured.keys())
-    return {task: previous.get(task, {}) | measured.get(task, {}) for task in tasks}
+    return {
+        task: previous.get(task, {}) | measured.get(task, {})
+        for task in previous.keys() | measured.keys()
+    }
 
 
 def follow(source: int, sink: BinaryIO) -> dict[str, float | None]:
@@ -301,7 +311,13 @@ def main(argv: list[str]) -> int:
     if args.mode == "go":
         for number in IGNORED:
             signal.signal(number, signal.SIG_IGN)
-        with open(STDOUT, "wb", closefd=False) as sink:
+        with (
+            open(
+                STDOUT,
+                "wb",
+                closefd=False,  # pragma: no mutate -- open reads closefd for its truth, and None is false: the descriptor stays open either way
+            ) as sink
+        ):
             taken = follow(STDIN, sink)
         Path(args.out).write_text(json.dumps(taken))
         return 0
