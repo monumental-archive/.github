@@ -299,7 +299,8 @@ def test_the_switch_and_the_verdict_ask_the_same() -> None:
 
     The verdict's third field is the job's own condition, so a skip
     passes exactly where the job was not due: `off` skips, any other
-    value, and none, runs.
+    value, and none, runs. GitHub compares strings without case, so
+    `OFF` is `off`.
     """
     job = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))["rust-mutants"]
     due = "needs.plan.outputs.rust-mutants != 'false' && vars.GATE_MUTANTS != 'off'"
@@ -336,8 +337,8 @@ def test_the_summary_names_each_language_switched_off(
     """An adopted language is named; one the tree does not adopt is not."""
     said = skipped_by_the_switch("Rust=true\nOther=false", tmp_path / "s", env=env)
     assert said == (
-        "Rust mutation was skipped: the variable GATE_MUTANTS is off."
-        " A survivor this change leaves is found by the weekly run.\n"
+        "Rust mutation was skipped: GATE_MUTANTS is off."
+        " The weekly run judges what this change touches.\n"
     )
 
 

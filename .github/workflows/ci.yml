@@ -1320,7 +1320,7 @@ jobs:
           set -euo pipefail
           while IFS='=' read -r language adopted; do
             [[ ${adopted} != false ]] || continue
-            printf '%s mutation was skipped: the variable GATE_MUTANTS is off. A survivor this change leaves is found by the weekly run.\n' \
+            printf '%s mutation was skipped: GATE_MUTANTS is off. The weekly run judges what this change touches.\n' \
               "${language}" | tee -a "${GITHUB_STEP_SUMMARY}"
           done <<< "${LANGUAGES}"
 

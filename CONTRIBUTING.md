@@ -447,16 +447,17 @@ of the gate's own mutates the lines the change touches, on the runners
 its `[mutants]` count names, and a survivor on one of them is red
 whether the change made it or it was already there. A change to
 `.cargo/mutants.toml`, or to cargo-mutants' entry in a lockfile the
-repository tracks, judges every mutant. The verdict and the
-explanations at the site are the weekly run's. Go, Python and
-TypeScript are judged weekly only.
+repository tracks, judges every mutant; the belt's own cargo-mutants
+moves with a repository's canon pin, and the next weekly run judges
+that move. The verdict and the explanations at the site are the weekly
+run's. Go, Python and TypeScript are judged weekly only.
 
-The job has one switch, the GitHub Actions variable `GATE_MUTANTS`,
-set on a repository or on the organisation, a repository's own value
-winning: `off` skips it from the next run that starts, and any other
-value, or none, runs it. The gate's summary says when it is off. The
-switch changes when a survivor is found, never whether: the weekly run
-reads no switch.
+Mutation in the gate has one switch for every language, the GitHub
+Actions variable `GATE_MUTANTS`, set on a repository or on the
+organisation, a repository's own value winning: `off` skips it from the
+next run that starts, and any other value, or none, runs it. The gate's
+summary says when it is off. The switch changes when a survivor is
+found, never whether: the weekly run reads no switch.
 
 Anything that is random (the random half of property testing), needs a
 second toolchain (Rust branch coverage) or re-runs the suite at

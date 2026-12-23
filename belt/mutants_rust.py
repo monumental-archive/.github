@@ -1,4 +1,4 @@
-"""The Rust leg of `audit:mutants`: would the suite fail? (#1355, #2191).
+"""The Rust mutation leg: would the suite fail? (#1355, #2191, #2977).
 
 cargo-mutants changes the code one site at a time and runs the tests; a
 mutant the tests still pass is a SURVIVOR, and a survivor is a named
@@ -76,6 +76,25 @@ negative). Every shard reports the same figure. Measured on
 cargo-mutants 27.1.0: a shard with nothing in it exits 0 and writes no
 outcomes.json, so nothing to run is said by name and nothing runs.
 
+TWO USES, ONE VERDICT. `audit:mutants` judges every mutant, weekly. The
+gate (`gate`, `test:rust-mutants`, #2977) judges the lines a change
+touches, by cargo-mutants' own diff mode: the change as a git diff
+(belt/mutation_diff.py) from its base (belt/queue_head.py's `base`),
+handed as `--in-diff` to every listing the counts come from and to the
+run. A survivor on a touched line is red whoever wrote the line. The
+listing the records are held to stays the whole population's, so a
+record is never called stale for sitting outside the diff. A change to
+`.cargo/mutants.toml`, or to cargo-mutants in a mise.lock the repository
+tracks, judges every mutant.
+
+THE GATE'S TIMEOUT IS FIXED (TIMEOUT), so a verdict does not depend on
+how fast the runner ran the unmutated tests, which is what cargo-mutants
+scales its own by. It is the tool's own figure for a run with nothing to
+scale from. The unmutated run is kept: 27.1.0 can skip it under a fixed
+timeout (`--baseline=skip`), and then a suite that fails in the copy the
+tool tests, as one that needs `.git` does, reads as every mutant caught.
+The test leg proves the suite in the checkout, not in that copy.
+
 THE VERDICT: which exit statuses of `cargo mutants` mean "judged" (0, 2
 survivors, 3 timeouts), the tally from each `outcomes.json` (a count it
 does not state is red by name, never read as zero), the survivors from
@@ -85,10 +104,12 @@ line: mutants, killed, survived, excluded. Given MUTANTS_SUMMARY_DIR, a
 shard that judged everything it was given writes its counts to
 `rust.tsv` there for the job that states the totals across shards.
 
-    belt mutants-rust      run the leg on this shard
+    belt mutants-rust      judge every mutant of this shard
+    belt mutants-rust gate judge this shard of what the change touches
 """
 
 import argparse
+import functools
 import os
 import re
 import shutil
@@ -104,7 +125,9 @@ from belt import (
     decoded,
     findings,
     gate_surface,
+    mutation_diff,
     pgrx_env,
+    queue_head,
     shard,
     typed_std,
 )
@@ -114,11 +137,14 @@ from belt.tracked import has, tracked
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-LABEL = "audit:mutants: rust"
-# The leg's language: the subject of its findings, as LABEL names it.
+# The leg's language: the subject of its findings, as `label` names it.
 LANGUAGE = "rust"
 SHARD = "MUTANTS_SHARD"
 ADOPTION = ".cargo/mutants.toml"
+# The leg's tool, as a mise.lock names it.
+TOOL = "cargo:cargo-mutants"
+# The seconds one mutant's tests get in the gate.
+TIMEOUT = 300
 # The statuses that mean cargo-mutants judged every mutant it was given:
 # 0 (all caught), 2 (survivors), 3 (timeouts). Anything else judged
 # nothing; a red baseline is 4.
@@ -155,6 +181,16 @@ NO_SINGLE_MAJOR = (
     "a pgrx extension whose default features name no single pgNN"
     " — it is mutated under its default major"
 )
+
+
+def label() -> str:
+    """Name the leg under the task that runs it.
+
+    Returns:
+        `<task>: rust`, so a finding's subject is the leg.
+
+    """
+    return f"{findings.task_name()}: {LANGUAGE}"
 
 
 def entry_text(line: str) -> str:
@@ -648,11 +684,11 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
 
     """
     for survivor in verdict.survivors:
-        print(f"{LABEL}: survived: {survivor}")
+        print(f"{label()}: survived: {survivor}")
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
     print(
-        f"{LABEL}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
+        f"{label()}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
         f" {verdict.survived} survived, {verdict.excluded} excluded"
     )
     if not verdict.runs:
@@ -699,6 +735,42 @@ def listing(flags: list[str], env: Mapping[str, str]) -> list[str]:
     return mutant_names(done.stdout)
 
 
+@dataclass(frozen=True)
+class Judging:
+    """What a use of the leg judges, as cargo-mutants' flags.
+
+    Neither is given in the weekly run: every mutant, under the tool's
+    own timeout.
+    """
+
+    # The flags that cut a listing or a run to a change's lines.
+    selecting: list[str] = field(default_factory=list)
+    # The flags of a run alone.
+    limits: list[str] = field(default_factory=list)
+
+
+def touched(scratch: Path) -> Judging:
+    """Find what the gate judges: the lines the change touches, or all.
+
+    Returns:
+        The change's diff, written into `scratch` for the tool to read,
+        or no selection where the whole population is judged; the gate's
+        timeout either way.
+
+    """
+    limits = ["--timeout", str(TIMEOUT)]
+    base = queue_head.base()
+    locks = {"mise.lock": functools.partial(mutation_diff.mise_entry, TOOL)}
+    why = mutation_diff.whole(base, ADOPTION, locks)
+    if why is not None:
+        print(f"{label()}: judging every mutant: {why}")
+        return Judging(limits=limits)
+    print(f"{label()}: judging the lines changed since {base}")
+    diff = scratch / "change.diff"
+    diff.write_bytes(mutation_diff.patch(base))
+    return Judging(["--in-diff", str(diff)], limits)
+
+
 @dataclass
 class Leg:
     """One shard's runs of cargo-mutants, and the log of them in order."""
@@ -706,6 +778,7 @@ class Leg:
     named: tuple[int, int]
     excludes: list[str]
     scratch: Path
+    judging: Judging
     log: list[Run | EmptyShard | str] = field(default_factory=list)
 
     @property
@@ -726,21 +799,28 @@ class Leg:
         """List one run's mutants, say what it mutates, and run it.
 
         The records' exclusions cut every listing but the `--no-config`
-        one, which is the population they are counted and held against.
+        ones: the whole population, which they are held against, and
+        what is judged of it, which they are counted against.
         """
         names = listing(["--no-config", *flags], env)
-        listed = len(listing([*self.excludes, *flags], env))
+        selecting = self.judging.selecting
+        every = len(names)
+        if selecting:
+            every = len(listing(["--no-config", *selecting, *flags], env))
+        cut = [*selecting, *self.excludes, *flags]
+        listed = len(listing(cut, env))
         here = listed
         if self.sharding:
-            here = len(listing([*self.sharding, *self.excludes, *flags], env))
-        plan = Plan(len(names), listed, here)
+            here = len(listing([*self.sharding, *cut], env))
+        plan = Plan(every, listed, here)
         print(
-            f"{LABEL}: mutating {name}{self.where}"
+            f"{label()}: mutating {name}{self.where}"
             f" ({plan.here} mutants, {plan.excluded} excluded)"
         )
         if plan.here == 0:
             print(
-                f"{LABEL}: {name}{self.where}: no mutants in this shard, nothing to run"
+                f"{label()}: {name}{self.where}: no mutants in this shard,"
+                " nothing to run"
             )
             self.log.append(EmptyShard(plan, names))
             return
@@ -753,9 +833,9 @@ class Leg:
                 "mutants",
                 "--output",
                 str(out),
+                *self.judging.limits,
                 *self.sharding,
-                *self.excludes,
-                *flags,
+                *cut,
             ],
             env=env,
         ).returncode
@@ -819,7 +899,7 @@ def extensions(
             )
         else:
             print(
-                f"{LABEL}: {name} is a pgrx extension,"
+                f"{label()}: {name} is a pgrx extension,"
                 f" mutated under its default major, {major}"
             )
             leg.mutate(
@@ -889,7 +969,9 @@ def tools() -> None:
         )
 
 
-def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
+def mutate_all(
+    named: tuple[int, int], found: Sequence[Record], *, gating: bool
+) -> Verdict:
     """Run every crate's mutants on this shard, and judge them.
 
     A step that cannot go on stops it with a refusal carrying its finding.
@@ -903,7 +985,9 @@ def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
     document = cargo_workspace.workspace()
     excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
     with tempfile.TemporaryDirectory() as scratch:
-        leg = Leg(named, excludes, Path(scratch))
+        where = Path(scratch)
+        judging = touched(where) if gating else Judging()
+        leg = Leg(named, excludes, where, judging)
         mutated(leg, document)
         return judge(leg.log, found)
 
@@ -918,7 +1002,7 @@ def adoption() -> str | Skip:
     return ADOPTION if has(ADOPTION) else Skip(f"no {ADOPTION} tracked")
 
 
-def run(named: tuple[int, int]) -> int:
+def run(named: tuple[int, int], *, gating: bool) -> int:
     """Run the leg on this shard of the tree in the working directory.
 
     The reasons, the skips and the records are held first: cheap, and
@@ -936,7 +1020,7 @@ def run(named: tuple[int, int]) -> int:
     adopted = adoption()
     if isinstance(adopted, Skip):
         summary(f"{k}/{n}\tskipped")
-        return skipped(adopted.why, subject=findings.leg(LABEL))
+        return skipped(adopted.why, subject=findings.leg(label()))
     reasons()
     marked = skips()
     if marked:
@@ -950,12 +1034,18 @@ def run(named: tuple[int, int]) -> int:
         )
     found = read_records()
     sound(found)
-    report(mutate_all(named, found), named)
+    report(mutate_all(named, found, gating=gating), named)
     return 0
 
 
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    mode: str | None
+
+
 def main(argv: list[str]) -> int:
-    """Run the leg on the shard MUTANTS_SHARD names.
+    """Run the leg on the shard MUTANTS_SHARD names, whole or in the gate.
 
     A red leg is refused where it is found, status 1.
 
@@ -963,8 +1053,15 @@ def main(argv: list[str]) -> int:
         0 when green or skipped.
 
     """
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="belt mutants-rust", description="Run this shard's Rust mutants"
-    ).parse_args(argv)
+    )
+    parser.add_subparsers(dest="mode").add_parser(
+        "gate", help="judge the lines the change touches"
+    )
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    return run(named or (1, 1))
+    return run(named or (1, 1), gating=args.mode == "gate")

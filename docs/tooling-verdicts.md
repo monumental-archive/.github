@@ -3998,7 +3998,8 @@ config file was needed (#1355's named fallback). repo-mutants.yml's
 `mutants-rust` jobs and, since #2977, ci.yml's `rust-mutants` are the
 places it is built, and they run only where `.cargo/mutants.toml` is
 tracked, since a repository with no Rust has no cargo to build it with.
-**Its own workflow, not an audit leg** (owner's ruling): `repo-mutants.yml`, called from each repository's
+**Its own workflow, not an audit leg** (owner's ruling):
+`repo-mutants.yml`, called from each repository's
 `workflow-templates/mutants.yml` stub on its own Monday slot (07:00,
 the audit's is 06:00). Folded into the weekly audit, one survivor
 turned the whole weekly audit red and nobody could tell what else had
@@ -4039,6 +4040,19 @@ five counted excluded under a reasoned `exclude_re` entry, then the
 same crate across four shards and their totals. *Reopen:* upstream
 publishing arm64 assets with checksums (move to `github:`), or an aqua
 package appearing.
+
+**On what a change touches, in the gate** (#2977): ci.yml's
+`rust-mutants` job runs the same leg (`test:rust-mutants`) on the lines
+a change touches, through the tool's own `--in-diff`, on the weekly
+run's shard counts. Measured on 27.1.0, 2026-12-23: `--in-diff` selects
+before `--shard` cuts, an empty diff lists nothing and exits 0, and a
+diff printed under `diff.noprefix` or `color.diff=always` is not the one
+git prints by default, so the leg pins git's flags. The timeout is
+fixed at 300 s, the tool's own figure for a run with no baseline, where
+the weekly run keeps the tool's five times the baseline. The unmutated
+first run stays: `--baseline=skip` on a crate whose test needs `.git`,
+which the tool's copy leaves out, reported 6 of 7 mutants caught and
+exited 0, where the run with its baseline exits 4.
 
 **A class every pgrx adopter meets: cargo-mutants mutates the pgrx
 tests.** A pgrx extension's `#[pg_test]` module is compiled under
