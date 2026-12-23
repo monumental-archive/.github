@@ -122,12 +122,17 @@ def test_a_tracked_taplo_config_is_refused(
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """Any name taplo discovers, at any depth: exit 1, named first."""
-    status = run(tmp_path, {"a.toml": CLEAN, local: CLEAN}, monkeypatch, track)
+    """Any name taplo discovers, at any depth: exit 1, both taplo checks clean.
+
+    The file is a config taplo accepts, so the refusal alone is the red.
+    """
+    files = {"a.toml": CLEAN, local: 'include = ["a.toml"]\n'}
+    status = run(tmp_path, files, monkeypatch, track)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     block = [REFUSED, f"  tracked: {local}", *HOW]
     assert err.splitlines()[: len(block)] == block
+    assert "ERROR" not in err
 
 
 def test_a_format_difference_names_fix_toml(
@@ -153,10 +158,10 @@ def test_a_duplicate_key_is_lint_red(
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """Formats clean, so only taplo lint sees it: its status, no count."""
+    """Formats clean, so only taplo lint sees it: exit 1, no count."""
     status = run(tmp_path, {"a.toml": "a = 1\na = 2\n"}, monkeypatch, track)
     out, err = capfd.readouterr()
-    assert status != 0
+    assert status == 1
     assert "duplicate key" in out + err
     assert "formatting differs" not in err
     assert "file(s) checked" not in out

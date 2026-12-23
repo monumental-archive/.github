@@ -12,7 +12,7 @@ package's own tree, each run whatever the others found:
 2. `taplo fmt --check --diff`; a difference is one finding naming
    fix:toml.
 3. `taplo lint` at the same config, which `fmt` does not do: a
-   duplicate key formats clean. Its status is the command's.
+   duplicate key formats clean.
 
 Usage:
   belt toml-lint
@@ -53,7 +53,7 @@ def main(argv: list[str]) -> int:
     if not files:
         return skipped("no TOML tracked")
     config = str(MISE / "taplo-org.toml")
-    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+    before = findings.written()
     local = tracked(*LOCAL)
     if local:
         findings.finding(
@@ -71,14 +71,11 @@ def main(argv: list[str]) -> int:
                 ),
             ],
         )
-        red = True
     fmt = ["taplo", "fmt", "--config", config, "--check", "--diff"]
     if tool_run.over(fmt, files) != 0:
         findings.finding("", "formatting differs from the org's — run fix:toml")
-        red = True
-    if tool_run.over(["taplo", "lint", "--config", config], files) != 0:
-        red = True
-    if red:
+    linted = tool_run.over(["taplo", "lint", "--config", config], files)
+    if linted != 0 or findings.written() > before:
         return EXIT_RED
     print(f"{NAME}: {len(files)} file(s) checked")
     return 0
