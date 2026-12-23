@@ -36,13 +36,11 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
-import http.client
 import json
 import os
 import re
 import subprocess
 import tempfile
-import urllib.error
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -188,24 +186,18 @@ class Registry:
         """
         try:
             req = typed_std.request(url, data=body, headers=headers, method=method)
-            with typed_std.urlopen(req, timeout=60) as resp:
-                ctype = resp.getheader(
-                    "Content-Type",  # pragma: no mutate -- http.client finds a header by its name in any case
-                )
-                return resp.read(), ctype or ""
+            answer = typed_std.answered(req, timeout=60)
         except typed_std.NotAResponseError as e:
             raise findings.RefusedError(str(e), annotate=True) from None
-        except urllib.error.HTTPError as e:
-            e.close()
-            raise findings.RefusedError(
-                f"{method} {url} answered {e.code}", annotate=True
-            ) from None
-        except urllib.error.URLError as e:
+        except typed_std.NoAnswerError as e:
             raise findings.RefusedError(
                 f"{method} {url}: {e.reason}", annotate=True
             ) from None
-        except (OSError, http.client.HTTPException) as e:
-            raise findings.RefusedError(f"{method} {url}: {e}", annotate=True) from None
+        if not answer.ok:
+            raise findings.RefusedError(
+                f"{method} {url} answered {answer.status}", annotate=True
+            )
+        return answer.body, answer.content_type
 
     def token(self, name: str) -> str:
         """Exchange the Actions token for a pull+push token on one package.

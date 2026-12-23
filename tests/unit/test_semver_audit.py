@@ -49,6 +49,10 @@ PLANTED = "planted refusal"
 
 GIT = support.tool("git")
 LABEL = "audit:semver"
+# The run's own refusal, its last word when any verdict is red. A finding
+# already written ends the run 1 without it, so a status alone does not
+# show that the verdict was red.
+RED = f"{LABEL}: red — every crate above was judged; fix the API or bump the major\n"
 INDEX = "https://index.crates.io"
 
 CARGO_STUB = """#!/usr/bin/env bash
@@ -395,9 +399,7 @@ def test_index_error_is_red_by_name(planted: Planted) -> None:
     assert semver_calls(log) == []
     want = [f"{LABEL}: alpha: could not read the crates.io index (HTTP 500)"]
     assert verdicts(done) == want
-    assert done.stderr == (
-        f"{LABEL}: red — every crate above was judged; fix the API or bump the major\n"
-    )
+    assert done.stderr == RED
 
 
 def test_a_curl_that_writes_no_status_is_red(planted: Planted) -> None:
@@ -478,6 +480,7 @@ def test_missing_icu_headers_red_the_majors_and_go_on(planted: Planted) -> None:
         for m in MAJORS
     ]
     assert verdicts(done) == judged
+    assert done.stderr == f"{LABEL}: {PLANTED}\n{RED}"
 
 
 def test_pgrx_major_red_is_its_own_verdict(planted: Planted) -> None:
@@ -519,6 +522,7 @@ def test_failed_provisioning_reds_majors_and_goes_on(planted: Planted) -> None:
         f"{LABEL}: zeta: judged clean",
     ]
     assert verdicts(done) == want
+    assert done.stderr == f"{LABEL}: {PLANTED}\n{RED}"
 
 
 def test_publish_false_and_empty_are_skipped(planted: Planted) -> None:
@@ -577,9 +581,7 @@ def test_one_red_among_three(planted: Planted) -> None:
         f"{LABEL}: c: judged clean",
     ]
     assert verdicts(done) == want
-    assert done.stderr == (
-        f"{LABEL}: red — every crate above was judged; fix the API or bump the major\n"
-    )
+    assert done.stderr == RED
 
 
 def test_bin_only_crate_is_named_not_judged(planted: Planted) -> None:
@@ -778,6 +780,7 @@ def test_an_ordinary_crate_alone_red_for_icu_reds_the_run(planted: Planted) -> N
         ),
     ]
     assert verdicts(done) == want
+    assert done.stderr == f"{LABEL}: {PLANTED}\n{RED}"
 
 
 def test_each_line_is_out_before_a_command_speaks(

@@ -2,7 +2,9 @@
 
 urllib wraps only a failure to connect or send in its `URLError`. A
 connection that ends later reaches the caller as `http.client`'s own
-exceptions, so each reader needs a row per place it can end:
+exceptions, so the one reader (`typed_std.answered`) and each of its callers have a
+row per place it can end. A path is read by how it begins, so a caller
+that appends its own still names the place:
 
 - `/hangup`: closed unanswered (`RemoteDisconnected`);
 - `/cut`: a 200 closed one byte short of the body it announced
@@ -30,7 +32,7 @@ class Dropping(BaseHTTPRequestHandler):
 
     def drop(self) -> None:
         """Answer as much as the path says, then close."""
-        if self.path == "/hangup":
+        if self.path.startswith("/hangup"):
             return
         self.send_response(500 if self.path.startswith("/refused") else 200)
         self.send_header("Content-Length", str(len(BODY) + 1))

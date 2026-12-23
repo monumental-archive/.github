@@ -499,14 +499,63 @@ def test_shallow_clone_is_refused(
 
 
 @pytest.mark.usefixtures("report")
-def test_a_directory_that_is_no_repository_is_skipped(
+def test_a_directory_that_is_no_repository_is_ended_at_2(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A directory that is no git repository: the task's skip, not "no fixes"."""
+    """No git repository: git's words and 2, never a skip or "no fixes"."""
     with tempfile.TemporaryDirectory() as tmp:
         status = launcher.ended(lambda: rc.main(["--repo", tmp]))
         said = capfd.readouterr()
-    assert (status, *said) == (0, f"{TASK}: not a git repository, skipped\n", "")
+    assert (status, *said) == (
+        2,
+        "",
+        (
+            f"{TASK}: git rev-parse --is-shallow-repository: fatal: not a git"
+            " repository (or any of the parent directories): .git\n"
+        ),
+    )
+
+
+def test_a_repository_git_refuses_to_read_is_ended_at_2(
+    report: Report, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A repository is there and git will not read it: git's words and 2."""
+    (report.repo.root / ".git" / "config").write_text("[core\n")
+    status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    assert err.startswith(
+        f"{TASK}: git rev-parse --is-shallow-repository: fatal: bad config line 1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("ref", "said"),
+    [
+        pytest.param("x\n", "git symbolic-ref -q HEAD: fatal: ", id="no id"),
+        pytest.param(
+            f"{'01' * 20}\n",
+            "git show-ref --verify --quiet refs/heads/main: fatal: ",
+            id="no such object",
+        ),
+    ],
+)
+def test_a_broken_branch_is_ended_at_2(
+    ref: str, said: str, report: Report, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A branch git cannot follow is not one with no commits."""
+    (report.repo.root / ".git" / "refs" / "heads" / "main").write_text(ref)
+    status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    assert err.startswith(f"{TASK}: {said}")
+
+
+def test_a_detached_head_is_walked(repo_case: RepoCase) -> None:
+    """HEAD on no branch names a commit: its history is the window's."""
+    repo_case.repo.commit("fix: a", {"a.py": "1\n"})
+    repo_case.repo.git("switch", "--quiet", "--detach")
+    assert repo_case.repo.verdicts() == {"fix: a": (rc.NO_TEST, "a.py")}
 
 
 @pytest.mark.usefixtures("report")
@@ -514,11 +563,10 @@ def test_a_git_that_cannot_answer_is_a_refusal_at_2() -> None:
     """The words git said, no subject, the status that measured nothing."""
     with (
         tempfile.TemporaryDirectory() as tmp,
-        pytest.raises(rc.GitError) as caught,
+        pytest.raises(findings.RefusedError) as caught,
     ):
         rc.git(pathlib.Path(tmp), "rev-parse", "HEAD")
     refused = caught.value
-    assert isinstance(refused, findings.RefusedError)
     assert (str(refused), refused.subject, refused.status) == (
         (
             "git rev-parse HEAD: fatal: not a git repository (or any of the"
@@ -529,17 +577,18 @@ def test_a_git_that_cannot_answer_is_a_refusal_at_2() -> None:
     )
 
 
+@pytest.mark.parametrize("rev", ["nowhere", ""])
 def test_a_branch_git_cannot_walk_is_ended_at_2(
-    report: Report, capfd: pytest.CaptureFixture[str]
+    rev: str, report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A tip that names no commit: git's words as the one finding, status 2."""
     status = launcher.ended(
-        lambda: rc.main(["--repo", str(report.repo.root), "--rev", "nowhere"])
+        lambda: rc.main(["--repo", str(report.repo.root), "--rev", rev])
     )
     out, err = capfd.readouterr()
     assert (status, out) == (2, "")
     assert err.startswith(f"{TASK}: git log -z ")
-    assert "fatal: bad revision 'nowhere'" in err
+    assert f"fatal: bad revision '{rev}'" in err
 
 
 def test_the_summary_is_the_runner_s_when_none_is_named(

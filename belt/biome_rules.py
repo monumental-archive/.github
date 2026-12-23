@@ -42,7 +42,6 @@ The version and the table are read by their owner's one reader each
 from __future__ import annotations
 
 import argparse
-import urllib.error
 from typing import TYPE_CHECKING
 
 from belt import biome_domains, decoded, findings, typed_std
@@ -76,14 +75,10 @@ def fetch(url: str) -> bytes | None:
 
     """
     try:
-        with typed_std.urlopen(typed_std.request(url), timeout=FETCH_SECONDS) as answer:
-            return answer.read()
-    except urllib.error.HTTPError as err:
-        # An HTTP refusal carries the answer's body; close it.
-        err.close()
+        answer = typed_std.answered(typed_std.request(url), timeout=FETCH_SECONDS)
+    except typed_std.NoAnswerError:
         return None
-    except OSError:
-        return None
+    return answer.body if answer.ok else None
 
 
 def definitions(schema: bytes) -> dict[str, object]:

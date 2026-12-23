@@ -113,7 +113,6 @@ import json
 import os
 import re
 import subprocess
-import urllib.error
 from collections import Counter
 from dataclasses import dataclass
 from itertools import groupby
@@ -575,13 +574,14 @@ def job_log(repo: str, job_id: int) -> str:
             "Authorization",  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
             f"Bearer {token}",
         )
-        with typed_std.urlopen(request, timeout=LOG_TIMEOUT) as answer:
-            return answer.read().decode(errors="replace")
-    except urllib.error.HTTPError as err:
-        err.close()
-        raise StandingIssueError(f"GET {path} answered HTTP {err.code}") from err
-    except (OSError, typed_std.NotAResponseError) as err:
+        answer = typed_std.answered(request, timeout=LOG_TIMEOUT)
+    except typed_std.NotAResponseError as err:
         raise StandingIssueError(f"GET {path} failed: {err}") from err
+    except typed_std.NoAnswerError as err:
+        raise StandingIssueError(f"GET {path} failed: {err.reason}") from err
+    if not answer.ok:
+        raise StandingIssueError(f"GET {path} answered HTTP {answer.status}")
+    return answer.body.decode(errors="replace")
 
 
 def read_tail(repo: str, job: Job) -> Entry:

@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
-import http.client
 import itertools
 import json
 import os
@@ -35,7 +34,6 @@ import re
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -430,14 +428,14 @@ class Zenodo:
         default_factory=lambda: urllib.request.build_opener(_NoRedirect()),
     )
 
-    def _once(self, ask: Ask) -> tuple[int, bytes]:
+    def _once(self, ask: Ask) -> typed_std.Answer:
         """Make one request.
 
         An authenticated one goes through the opener that never
         redirects; a public one through urllib's own, which follows.
 
         Returns:
-            The status and body, whatever the status.
+            The answer, whatever its status.
 
         Raises:
             HttpError: no answer at all, or one that dropped before its end.
@@ -456,24 +454,15 @@ class Zenodo:
             req = typed_std.request(
                 ask.url, data=ask.body, headers=headers, method=ask.method
             )
-            try:
-                with typed_std.urlopen(
-                    req, timeout=TIMEOUT, opener=self._authed if ask.auth else None
-                ) as resp:
-                    return resp.status, resp.read()
-            except urllib.error.HTTPError as e:
-                # The error is the response: read it, then close it, or its
-                # socket is left for the collector.
-                with e:
-                    return e.code, e.read()
+            return typed_std.answered(
+                req, timeout=TIMEOUT, opener=self._authed if ask.auth else None
+            )
         except typed_std.NotAResponseError as e:
             raise findings.RefusedError(str(e), annotate=True) from None
-        except urllib.error.URLError as e:
-            raise HttpError(ask.method, ask.url, str(e.reason)) from e
-        except (OSError, http.client.HTTPException) as e:
-            raise HttpError(ask.method, ask.url, str(e)) from e
+        except typed_std.NoAnswerError as e:
+            raise HttpError(ask.method, ask.url, e.reason) from e
 
-    def _retrying(self, ask: Ask, *, transient_only: bool = False) -> tuple[int, bytes]:
+    def _retrying(self, ask: Ask, *, transient_only: bool = False) -> typed_std.Answer:
         """Make a request, retrying as curl `--retry 5` does.
 
         Every answer of 400 or above is retried, as
@@ -481,7 +470,7 @@ class Zenodo:
         answers whatever it gets, and its HttpError is the caller's.
 
         Returns:
-            The last status and body.
+            The last answer.
 
         """
         start = time.monotonic()
@@ -489,25 +478,26 @@ class Zenodo:
             if time.monotonic() - start >= RETRY_MAX_TIME:
                 break
             try:
-                status, data = self._once(ask)
+                answer = self._once(ask)
             except HttpError as e:
                 print(f"retrying after {e}", file=sys.stderr)
             else:
                 again = (
-                    status in TRANSIENT
+                    answer.status in TRANSIENT
                     if transient_only
-                    else status >= HTTPStatus.BAD_REQUEST
+                    else answer.status >= HTTPStatus.BAD_REQUEST
                 )
                 if not again:
-                    return status, data
+                    return answer
                 print(
-                    f"retrying {ask.method} {ask.url}: HTTP {status}", file=sys.stderr
+                    f"retrying {ask.method} {ask.url}: HTTP {answer.status}",
+                    file=sys.stderr,
                 )
             time.sleep(2.0**retry)
         return self._once(ask)
 
     @staticmethod
-    def _body(ask: Ask, status: int, data: bytes) -> bytes:
+    def _body(ask: Ask, answer: typed_std.Answer) -> bytes:
         """Take the body of a 2xx answer.
 
         Returns:
@@ -517,9 +507,9 @@ class Zenodo:
             HttpError: any other status.
 
         """
-        if not HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES:
-            raise HttpError(ask.method, ask.url, f"HTTP {status}")
-        return data
+        if not answer.ok:
+            raise HttpError(ask.method, ask.url, f"HTTP {answer.status}")
+        return answer.body
 
     def get(self, url: str, *, accept: str | None = None) -> bytes:
         """Make an authenticated read, retrying.
@@ -529,7 +519,7 @@ class Zenodo:
 
         """
         ask = Ask("GET", url, auth=True, accept=accept)
-        return self._body(ask, *self._retrying(ask))
+        return self._body(ask, self._retrying(ask))
 
     def put(
         self, url: str, body: bytes, *, content_type: str, accept: str | None = None
@@ -543,7 +533,7 @@ class Zenodo:
         ask = Ask(
             "PUT", url, auth=True, body=body, accept=accept, content_type=content_type
         )
-        return self._body(ask, *self._retrying(ask))
+        return self._body(ask, self._retrying(ask))
 
     def post(
         self, url: str, body: bytes | None = None, *, content_type: str | None = None
@@ -555,12 +545,12 @@ class Zenodo:
 
         """
         ask = Ask("POST", url, auth=True, body=body, content_type=content_type)
-        return self._body(ask, *self._once(ask))
+        return self._body(ask, self._once(ask))
 
     def delete(self, url: str) -> None:
         """Make an authenticated DELETE, once, and take a 2xx answer."""
         ask = Ask("DELETE", url, auth=True)
-        self._body(ask, *self._once(ask))
+        self._body(ask, self._once(ask))
 
     def public(self, url: str, *, accept: str | None = None) -> bytes:
         """PUBLIC read that may REDIRECT, with no token (#316).
@@ -576,7 +566,7 @@ class Zenodo:
 
         """
         ask = Ask("GET", url, accept=accept)
-        return self._body(ask, *self._retrying(ask))
+        return self._body(ask, self._retrying(ask))
 
     def status(self, url: str) -> int:
         """Public read whose 404 is an answer: transient retries only.
@@ -585,8 +575,7 @@ class Zenodo:
             The final HTTP status.
 
         """
-        status, _ = self._retrying(Ask("GET", url), transient_only=True)
-        return status
+        return self._retrying(Ask("GET", url), transient_only=True).status
 
 
 def gh(env: Mapping[str, str], *args: str) -> subprocess.CompletedProcess[bytes]:
