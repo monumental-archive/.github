@@ -8,13 +8,15 @@ the package's tree, a row per branch, each asserting its message: no
 workflow (the skip), the `edited` type (as a list item and on a
 `types:` line, and named only in a comment), the `merge_group:`
 trigger (indented, and at column 0), all three unmet at once across
-two callers, each concurrency line held alone, what is not a gate
+two callers, each concurrency line held alone, a job's own lines, which
+are not the top-level block's (#2803), what is not a gate
 caller (no `ci.yml` call, another repository's, no `pull_request`), a
 caller in the canon itself (`./`), and the refusals: a workflow that
 is not UTF-8, one gone from the disk, no identity, and an argument.
 """
 
 import subprocess
+import textwrap
 from typing import TYPE_CHECKING
 
 import pytest
@@ -40,6 +42,9 @@ CONCURRENCY = (
 )
 JOB = f"jobs:\n  ci:\n    uses: {CANON}/.github/workflows/ci.yml@{'a' * 40} # v1\n"
 GOOD = TRIGGERS + CONCURRENCY + JOB
+# Lines of a job that read like the block's.
+JOB_BLOCK = "    concurrency:\n      group: deploy\n      cancel-in-progress: false\n"
+JOB_INPUT = "    with:\n      group: deploy\n"
 
 
 def unedited(files: str) -> list[str]:
@@ -84,7 +89,8 @@ def ungrouped(files: str) -> list[str]:
     return [
         "lint:gate-stub: gate caller's concurrency group is shared: a merged pull",
         "  request's event cancels the push gate (#1195), a push replaces the one",
-        "  pending (#1617). Run mise run fix:gate-stub, or set under concurrency:",
+        "  pending (#1617). Run mise run fix:gate-stub, or set in a top-level",
+        "  concurrency: block",
         f"    group: {gate_stub_fix.GROUP}",
         f"    cancel-in-progress: {gate_stub_fix.CANCEL}",
         f"  in:{files}",
@@ -267,6 +273,12 @@ def test_a_cancel_line_compares_without_its_comment(
         ),
         pytest.param(
             f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n",
+            f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n"
+            "  cancel-in-progress: true\n",
+            id="a second cancel that disagrees",
+        ),
+        pytest.param(
+            f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n",
             f"  cancel-in-progress: {gate_stub_fix.CANCEL}\N{NO-BREAK SPACE}\n",
             id="a cancel ending in a no-break space, which is not a blank",
         ),
@@ -282,6 +294,43 @@ def test_each_concurrency_line_is_held_alone(
     assert status == 1
     assert err.splitlines() == ungrouped(f" {rel}")
     assert out == ""
+
+
+def test_comments_inside_the_block_are_passed_over(
+    lint: Lint, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Neither an indented comment nor one at column 0 ends the block (#2803)."""
+    commented = GOOD.replace("concurrency:\n", "concurrency:\n# why\n  # and\n")
+    lint.plant("gate.yml", commented)
+    assert gate_stub.main([]) == 0
+    assert capfd.readouterr() == ("lint:gate-stub: ok\n", "")
+
+
+@pytest.mark.parametrize(
+    "elsewhere",
+    [
+        pytest.param(JOB_BLOCK, id="a job's own concurrency block"),
+        pytest.param(JOB_INPUT, id="an input named group"),
+    ],
+)
+def test_a_line_outside_the_top_level_block_is_not_judged(
+    elsewhere: str, lint: Lint, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A right block is ok, whatever a job's own lines say (#2803)."""
+    lint.plant("gate.yml", GOOD + elsewhere)
+    assert gate_stub.main([]) == 0
+    assert capfd.readouterr() == ("lint:gate-stub: ok\n", "")
+
+
+def test_the_wanted_lines_in_a_jobs_block_are_not_the_workflows(
+    lint: Lint, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No top-level block is red, though a job's holds both lines (#2803)."""
+    rel = lint.plant("gate.yml", TRIGGERS + JOB + textwrap.indent(CONCURRENCY, "    "))
+    assert gate_stub.main([]) == 1
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert err.splitlines() == ungrouped(f" {rel}")
 
 
 def test_a_caller_after_one_that_is_not_is_held(

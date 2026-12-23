@@ -19,12 +19,12 @@ someone's workflow is a decision, not a rewrite. That is said, not a
 finding, and the status is 0: lint:gate-stub reds the absent lines,
 and a fixer leaves what it cannot write to its lint (#2496).
 
-The wanted text, and the reading of a line (which workflow is a caller,
-which concurrency line is already right), are this module's, and
-lint:gate-stub imports them: the fixer sees each line exactly as its
-lint does, so what it leaves is what the lint reports (#2496). The rows
-in tests/repo/test_gate_stub_fix.py run this helper and then the lint
-on its output.
+The wanted text, and the reading of a workflow (which one is a caller,
+which lines are its top-level block, which of them is already right),
+are this module's, and lint:gate-stub imports them: the fixer sees each
+line exactly as its lint does, so what it leaves is what the lint
+reports (#2496). The rows in tests/repo/test_gate_stub_fix.py run this
+helper and then the lint on its output.
 """
 
 import argparse

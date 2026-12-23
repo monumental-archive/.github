@@ -12,14 +12,16 @@ three requirements, each red with its own message:
   it, so a title or base edit re-runs the gate;
   a `merge_group:` trigger (#1117), indented, so a queued entry's own
   run starts;
-  the concurrency lines (#1195, #1617): every `group:` line carries the
-  wanted key and every `cancel-in-progress:` line, its indent and a
-  trailing comment dropped, is exactly the wanted one; no line of
-  either is red too.
+  the concurrency lines (#1195, #1617), in the workflow's top-level
+  `concurrency:` block: every `group:` line carries the wanted key and
+  every `cancel-in-progress:` line, its indent and a trailing comment
+  dropped, is exactly the wanted one; no block, or no line of either,
+  is red too. A line anywhere else, a job's own block included, is not
+  judged (#2803).
 
-The wanted text and the reading of a line are fix:gate-stub's, imported
-from belt/gate_stub_fix.py, so the lint and its write-mode sibling hold
-one text and see each line alike (#2496).
+The wanted text, the reading of the block and the reading of a line are
+fix:gate-stub's, imported from belt/gate_stub_fix.py, so the lint and
+its write-mode sibling hold one text and see one block (#2496).
 
 Usage:
   belt gate-stub
@@ -50,16 +52,22 @@ def grouped(lines: list[str]) -> bool:
     """Judge the concurrency lines of one caller.
 
     Returns:
-        True when each concurrency key has at least one line, and every
-        line of it is a wanted one: every group line carries the key and
-        every cancel line is the wanted one.
+        True when the top-level block has a line for each concurrency
+        key, and every such line is a wanted one.
 
     """
-    for key in gate_stub_fix.WANTED:
-        keyed = [line for line in lines if re.match(rf"{SPACE}*{key}:", line)]
-        if not keyed or not all(gate_stub_fix.right(key, line) for line in keyed):
+    held = gate_stub_fix.block(lines)
+    if held is None:
+        return False
+    seen = set()
+    for i in held:
+        match = gate_stub_fix.LINE.match(lines[i])
+        if match is None:
+            continue
+        if not gate_stub_fix.right(match["key"], lines[i]):
             return False
-    return True
+        seen.add(match["key"])
+    return seen == gate_stub_fix.WANTED.keys()
 
 
 def report(bad: str, unqueued: str, ungrouped: str) -> int:
@@ -100,10 +108,8 @@ def report(bad: str, unqueued: str, ungrouped: str) -> int:
                     "request's event cancels the push gate (#1195), a push"
                     " replaces the one"
                 ),
-                (
-                    "pending (#1617). Run mise run fix:gate-stub, or set under"
-                    " concurrency:"
-                ),
+                "pending (#1617). Run mise run fix:gate-stub, or set in a top-level",
+                "concurrency: block",
                 f"  group: {gate_stub_fix.GROUP}",
                 f"  cancel-in-progress: {gate_stub_fix.CANCEL}",
                 f"in:{ungrouped}",

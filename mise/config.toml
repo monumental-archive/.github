@@ -3294,7 +3294,9 @@ dir = "{{cwd}}"
 # newer push replaces the waiting one, reported `cancelled`, so a burst
 # of merges judged only its first and last commit (#1617). Naming the
 # commit as well gives every commit its own verdict. Both lines are
-# required verbatim, and both are printed in the message.
+# required in the workflow's top-level block, the one the fixer
+# rewrites, and both are printed in the message; a job's own block is
+# not judged (#2803).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/gate-stub"
 
 [tasks."fix:gate-stub"]
