@@ -251,6 +251,77 @@ def test_the_whole_run_is_no_share(row: Measured) -> None:
     assert reached(["vitest", "run"]).argv == ["vitest", "run"]
 
 
+# A sharded `go test`'s reader (#2664). The real one is the belt's own
+# Python in a child (tests/repo/test_measured.py's rows); this stand-in
+# says how it was started, then copies its input.
+READER = """import sys
+
+print(sys.flags.isolated, *sys.argv[1:], flush=True)
+print(sys.stdin.read(), end="")
+"""
+
+
+def test_the_go_reader_takes_over_standard_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """What this process then writes reaches its old output through the reader.
+
+    The reader ends once nothing holds the pipe: no end of it is left open.
+    """
+    tree = tmp_path / "belt"
+    tree.mkdir()
+    (tree / "__main__.py").write_text(READER)
+    monkeypatch.setattr(measured, "ROOT", tree)
+    popen = subprocess.Popen
+    readers: list[subprocess.Popen[bytes]] = []
+
+    def start(argv: list[str], *, stdin: int) -> None:
+        readers.append(popen(argv, stdin=stdin))
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    output = os.dup(measured.STDOUT)
+    try:
+        measured.follow_go(Path("times.go.json"))
+        os.write(measured.STDOUT, b"ok  ex/b  0.552s\n")
+    finally:
+        os.dup2(output, measured.STDOUT)
+        os.close(output)
+    (reader,) = readers
+    assert reader.wait(timeout=60) == 0
+    assert capfd.readouterr() == (
+        "1 shard-times go times.go.json\nok  ex/b  0.552s\n",
+        "",
+    )
+
+
+def test_a_recording_shard_is_followed_before_it_is_run(
+    row: Measured,
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """The share's reader is started on its file, with nothing left unwritten."""
+    row.plant(floor=False)
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    times = row.tmp / "go-1-of-2.go.json"
+    out = flushed()
+
+    def share(command: list[str], _k: int, _n: int) -> shard_runner.Handed:
+        print("the share")
+        return shard_runner.Handed([*command, "ex/a"], reader=times)
+
+    followed: list[tuple[Path, list[str]]] = []
+
+    def follow(path: Path) -> None:
+        followed.append((path, list(out.at)))
+
+    monkeypatch.setattr(shard_runner, "share", share)
+    monkeypatch.setattr(measured, "follow_go", follow)
+    assert reached(["go", "test"]).argv == ["go", "test", "ex/a"]
+    assert followed == [(times, ["the share\n"])]
+
+
 # python: a pytest run runs under coverage (#2177).
 def rewritten(run: Path, *rest: str) -> list[str]:
     """Name the argv a pytest run is exec'd as, under coverage.
@@ -747,9 +818,8 @@ def test_the_clean_runs_in_this_process(
     """The clean is coverage_owner's, called here with the target (#2191)."""
     seen: list[tuple[Path, str]] = []
 
-    def clean(target: Path, env: Mapping[str, str]) -> int:
+    def clean(target: Path, env: Mapping[str, str]) -> None:
         seen.append((target, env["CARGO_TARGET_DIR"]))
-        return 0
 
     monkeypatch.setattr(coverage_owner, "clean", clean)
     rust.call(["cargo", "test"])
