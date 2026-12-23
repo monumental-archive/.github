@@ -129,9 +129,7 @@ def lint_each(
 
     """
     where = ("--manifest-path", root)
-    linted = ""
     for crate, major in pairs:
-        linted += f" {crate.name}(pg{major})"
         # `--no-deps` is load-bearing: without it clippy also lints the
         # workspace's other crates under --no-default-features, where
         # their lint expectations do not fire. In a subshell holding its
@@ -158,7 +156,8 @@ def lint_each(
         )
         if status != 0:
             return Linted(status)
-    print(f"lint:pg-clippy: {root}: {len(pairs)} extension(s) linted:{linted}")
+    linted = " ".join(f"{crate.name}(pg{major})" for crate, major in pairs)
+    print(f"lint:pg-clippy: {root}: {len(pairs)} extension(s) linted: {linted}")
     return Linted(0, len(pairs))
 
 

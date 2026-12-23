@@ -418,6 +418,31 @@ def test_a_clean_extension_says_what_was_linted(
     assert said == out.splitlines()
 
 
+def test_every_extension_is_linted_and_named(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two extensions in one workspace: each its own clippy, both named."""
+    planted_state.metadata.write_text(
+        planted.workspace(
+            planted.member("ext", pgrx=True), planted.member("other", pgrx=True)
+        )
+    )
+    planted_state.enter(monkeypatch)
+    assert pg_clippy.main([]) == 0
+    planted_state.assert_logged(
+        FETCH,
+        METADATA,
+        *REGISTER,
+        clippy("ext@0.1.0", planted_state.belt),
+        clippy("other@0.1.0", planted_state.belt),
+    )
+    assert capfd.readouterr().out.splitlines()[0] == (
+        "lint:pg-clippy: Cargo.toml: 2 extension(s) linted: ext(pg17) other(pg17)"
+    )
+
+
 def test_the_variable_is_not_read(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
