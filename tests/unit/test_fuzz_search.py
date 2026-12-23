@@ -1296,6 +1296,21 @@ def test_a_rust_measurement_that_fails_prints_its_last_40_lines(
     assert "audit:fuzz: failing target(s): parse_marker(measure)" in err
 
 
+def test_a_rust_measurement_a_tool_ends_is_named(search_case: SearchCase) -> None:
+    """A tool that fails for its output: its own words, and the target named."""
+    search_case.rust()
+    (search_case.tools / "llvm-cov").write_text(
+        "#!/bin/sh\necho 'error: planted' >&2\nexit 1\n"
+    )
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr == (
+        "error: planted\n"
+        "audit:fuzz: failing target(s): parse_marker(measure)\n"
+        "  each failed with no crash staged; the output above says why\n"
+    )
+
+
 def test_a_go_measurement_that_succeeds_prints_nothing(quiet_steps: QuietSteps) -> None:
     """Go test -coverprofile's output stays in its file."""
     quiet_steps.go()
@@ -2080,6 +2095,20 @@ def test_a_go_measurement_that_reads_nothing_is_refused(
     measure.go()
     measure.env[variable] = value
     assert measure.go_figure() == (None, says)
+
+
+def test_a_total_from_a_failed_go_report_is_not_read(measure: Measure) -> None:
+    """`go tool cover` prints a total and fails: refused, the total not taken."""
+    measure.go()
+    measure.env["STUB_GO_FAIL"] = "tool cover"
+    measure.env["STUB_GO_FAIL_OUT"] = "total:\t(statements)\t50.0%"
+    assert measure.go_figure() == (
+        None,
+        (
+            "go: tool cover failed\naudit:go-fuzz: fuzz-x: could not read a"
+            f" total from the Go profile — a\n{READS_NOTHING}\n"
+        ),
+    )
 
 
 def test_a_rust_measurement_asks_each_tool_once(measure: Measure) -> None:

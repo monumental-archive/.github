@@ -226,7 +226,10 @@ def test_one_old_lock_among_good_ones_is_red(tree: Planter) -> None:
     )
 
 
-@pytest.mark.parametrize("name", ["vendor/x/Cargo.lock", "crates/vendor/y/Cargo.lock"])
+@pytest.mark.parametrize(
+    "name",
+    ["vendor/x/Cargo.lock", "crates/vendor/y/Cargo.lock", "crates/vendor/Cargo.lock"],
+)
 @pytest.mark.parametrize(("profile", "skip"), PROFILES)
 def test_a_vendored_lock_is_not_read(
     name: str, profile: str, skip: str, tree: Planter

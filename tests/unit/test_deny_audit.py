@@ -314,7 +314,11 @@ def test_every_missing_input_raises_one_refusal_each(
     (audit_deny.bin / "stele").unlink()
     audit_deny.monkeypatch.chdir(audit_deny.root)
     audit_deny.monkeypatch.setenv("PATH", str(audit_deny.bin))
-    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as group:
+    with pytest.RaisesGroup(
+        findings.RefusedError,
+        findings.RefusedError,
+        match=r"^audit:deny cannot scan$",
+    ) as group:
         deny_audit.main([])
     assert [
         (type(each), str(each), each.subject, each.status)

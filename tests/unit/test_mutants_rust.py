@@ -610,7 +610,11 @@ def test_an_unexplained_exclusion_is_one_refusal_each(
     (tmp_path / ".cargo").mkdir()
     (tmp_path / CONFIG).write_text('exclude_globs = [\n  "a.rs",\n  "b.rs",\n]\n')
     monkeypatch.chdir(tmp_path)
-    with pytest.RaisesGroup(unexplained(2, "a.rs"), unexplained(3, "b.rs")):
+    with pytest.RaisesGroup(
+        unexplained(2, "a.rs"),
+        unexplained(3, "b.rs"),
+        match=r"^an exclusion is unexplained$",
+    ):
         helper.reasons()
 
 
@@ -824,6 +828,17 @@ def test_a_record_with_no_mutation_text_is_red_by_file_and_line(
     assert ran.returncode == 1
     want = [f"{LABEL}: src/lib.rs:19: {MARK} names no mutation", FORM]
     assert ran.stderr.splitlines() == want
+
+
+def test_every_malformed_record_is_one_refusal_each() -> None:
+    """`sound` raises each record that explains nothing, in one group."""
+    text = f"{MARK} {EQUAL}:\n{MARK} : one value\n"
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r" gives no reason$"),
+        pytest.RaisesExc(findings.RefusedError, match=r" names no mutation$"),
+        match=r"^a site record is malformed$",
+    ):
+        helper.sound(helper.records_in("src/lib.rs", text))
 
 
 def isolated(planted: Planted, *names: str) -> str:
@@ -1552,6 +1567,17 @@ def test_a_run_that_judged_nothing_is_red_and_unsummarised(
     assert err.startswith(f"{LABEL}: {said}")
     assert err.splitlines()[-len(RED) :] == RED
     assert not summarised.exists()
+
+
+def test_a_red_leg_is_one_group_ending_on_the_verdict(tmp_path: Path) -> None:
+    """The run that judged nothing, then the leg's own refusal."""
+    verdict = helper.judge([run_of(tmp_path, {})], [])
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r" wrote no outcomes\.json$"),
+        pytest.RaisesExc(findings.RefusedError, match=r"^red — delete code "),
+        match=r"^the leg is red$",
+    ):
+        helper.report(verdict, (1, 1))
 
 
 def test_a_clean_run_is_green_and_summarised(

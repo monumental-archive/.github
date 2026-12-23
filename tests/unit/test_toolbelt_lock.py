@@ -238,6 +238,17 @@ def test_a_config_and_a_lock_it_cannot_read_are_both_named(
     )
 
 
+@pytest.mark.parametrize("gone", ["mise.toml", "mise.lock"])
+def test_a_tracked_file_gone_from_the_disk_is_refused_by_name(
+    tree: Tree, capfd: pytest.CaptureFixture[str], gone: str
+) -> None:
+    """A config or lock git tracks and the tree lacks: refused, exit 2."""
+    tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
+    (tree.root / gone).unlink()
+    said = f"cannot read {gone} — [Errno 2] No such file or directory: '{gone}'"
+    assert lint(capfd) == (2, [], [f"{TASK}: {said}", UNREADABLE])
+
+
 def test_a_lock_that_is_not_utf8_is_refused_by_name(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -254,16 +265,23 @@ def test_a_lock_that_is_not_utf8_is_refused_by_name(
     )
 
 
-def test_a_file_it_cannot_read_is_the_one_refusal(tree: Tree) -> None:
-    """`tools_of` raises the refusal, the file in its words, status 2 (#2706)."""
-    tree.plant({"mise.toml": "tools = 1\n"})
-    with pytest.raises(findings.RefusedError) as refused:
-        toolbelt_lock.tools_of(tree.root / "mise.toml")
-    assert str(refused.value) == (
-        f"cannot read {tree.root / 'mise.toml'} — tools is not an object"
-    )
-    assert refused.value.detail == ("a file this cannot read is not one it may pass",)
-    assert (refused.value.subject, refused.value.status) == ("", 2)
+def test_files_it_cannot_read_are_one_group_of_refusals(tree: Tree) -> None:
+    """Each file's own refusal, status 2, in one group that says what they are."""
+    tree.plant({"mise.toml": "tools = 1\n", "mise.lock": "tools = 1\n"})
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(
+            findings.RefusedError,
+            match=r"^cannot read mise\.toml — ",
+            check=lambda error: error.status == 2,
+        ),
+        pytest.RaisesExc(
+            findings.RefusedError,
+            match=r"^cannot read mise\.lock — ",
+            check=lambda error: error.status == 2,
+        ),
+        match=r"^the config or the lock cannot be read$",
+    ):
+        toolbelt_lock.main([])
 
 
 def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:

@@ -1100,21 +1100,21 @@ def walk(owner: str) -> int:
     """Walk every repository of the org.
 
     Returns:
-        The process exit status.
+        0 when every shield agrees with its issuer, else 1.
+
+    Raises:
+        findings.RefusedError: GitHub would not list the repositories
+            (gh's own words on stderr above).
 
     """
-    shields_of = {
-        name: identity.field(f"shield-{name}")
-        for name in ("scorecard", "actions", "ghcr", "codecov", "codecov-api")
-    }
     run = Walk(
         owner=owner,
         floors=FLOORS,
-        scorecard=shields_of["scorecard"],
-        actions=shields_of["actions"],
-        ghcr=shields_of["ghcr"],
-        codecov=shields_of["codecov"],
-        codecov_api=shields_of["codecov-api"],
+        scorecard=identity.field("shield-scorecard"),
+        actions=identity.field("shield-actions"),
+        ghcr=identity.field("shield-ghcr"),
+        codecov=identity.field("shield-codecov"),
+        codecov_api=identity.field("shield-codecov-api"),
         agent=f"{owner}/.github {TASK} (https://github.com/{owner}/.github)",
         fresh=f"fresh={int(time.time())}",
     )
@@ -1123,7 +1123,11 @@ def walk(owner: str) -> int:
         stdout=subprocess.PIPE,
     )
     if listing.returncode != 0:
-        return listing.returncode
+        raise findings.RefusedError(
+            "could not enumerate the org's repositories — no population, no audit",
+            [f"gh api orgs/{owner}/repos exited {listing.returncode}"],
+        )
+    before = findings.written()
     for repo in listing.stdout.decode(errors="replace").splitlines():
         run.repo(repo)
     if run.failed:
@@ -1145,7 +1149,7 @@ def walk(owner: str) -> int:
             "",
             "walked the org and checked zero shields — the walk is broken, not the org",
         )
-    if run.failed or run.checked == 0:
+    if findings.written() > before:
         return 1
     print(
         f"{TASK}: {run.checked} shield(s) checked, all agree with their issuers",
@@ -1176,17 +1180,21 @@ def main(argv: list[str]) -> int:
     # so every one missing is said before the walk is refused (#2500).
     # The ratcheted floors are this leg's own data, and the task's guard
     # no longer stands in for them (#738).
+    floors = tracked.has(FLOORS)
+    gh_here = shutil.which("gh")
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    if floors and gh_here and owner:
+        return walk(owner)
     missing: list[findings.RefusedError] = []
-    if not tracked.has(FLOORS):
+    if not floors:
         missing.append(
             findings.RefusedError(
                 f"on the canon, and the input this leg reads is missing: {FLOORS}",
                 ["a canon-only audit reds on a missing input, never skips (#738)."],
             )
         )
-    if shutil.which("gh") is None:
+    if not gh_here:
         missing.append(findings.RefusedError("gh missing"))
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
         missing.append(
             findings.RefusedError(
@@ -1194,6 +1202,4 @@ def main(argv: list[str]) -> int:
                 " names (#579) — Actions sets it; a local run exports it"
             )
         )
-    if missing:
-        raise ExceptionGroup("the walk's inputs", missing)
-    return walk(owner)
+    raise ExceptionGroup("the walk's inputs", missing)

@@ -314,19 +314,33 @@ roll-forward.
      workflow-changing commit merged after the release commit, so that
      `git diff <release-commit> origin/<default> -- .github/workflows`
      is empty (edtf#261 reverted the canon bump; the trees were then
-     equal).
-  2. Re-run the failed **Tag on Release PR merge** job of the original
-     release run. It runs at the release commit; a `workflow_dispatch`
-     would run at the default branch's head, which is not a release
-     commit, and is refused.
-  3. Once the tag exists, land the reverted change again (Renovate
+     equal). That merge's own release run tags the release commit, and
+     so does any later run while the files stay equal, a
+     `workflow_dispatch` included: the tag job looks for the release
+     commit on the branch (#3008).
+  2. Once the tag exists, land the reverted change again (Renovate
      reopens its own PR). Until the tag exists, "Maintain the Release
-     PR" fails with "CHANGELOG.md already carries a section for X.Y.Z";
-     that is expected and clears with the tag.
+     PR" is skipped; that is expected and clears with the tag.
 
   Do not queue a workflow-changing merge behind a Release PR. The tag
   job reaches its push within seconds, but two queue entries merging
   seconds apart can still beat it.
+
+- **Tag refused: the release commit itself cannot be tagged** (the tag
+  job says "refusing to mint vX.Y.Z — no upgrade path …"). The release
+  commit is on the default branch with no tag, and the mint is refused
+  for a reason the commit carries: a pgrx upgrade script derived before
+  the previous release finished publishing (#358 seam 5). Nothing was
+  minted and the version is not spent. No re-run and no later commit
+  changes what the release commit holds, so take it back (#3033):
+  1. Revert it (`git revert <release-commit>`) in an ordinary pull
+     request, its subject
+     `revert: take back the vX.Y.Z release commit`. The tag job passes
+     the revert over, and the revert removes the changelog section and
+     the files the release commit added.
+  2. The Release PR is regenerated from the default branch as the same
+     version, its path derived against what is published now. Merge it
+     as any other.
 
 - **Tag-mint App dead**: break-glass in
   [`continuity.md`](continuity.md) — an org owner disables the tag

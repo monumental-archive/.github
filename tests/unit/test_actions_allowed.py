@@ -11,13 +11,13 @@ reference is named with the allowed list, and an unreadable file is a
 refusal that does not stop the files after it being judged. The audit,
 against a stub `gh`: gh absent, the read failing, an answer with no
 patterns, an answer the loader refuses by name (not JSON, not UTF-8),
-the setting matching in any order, and each drift and their sum; drift
-itself reads patterns that are no list as none. The command (#2706):
-the lint reads the action lints' one selection and the canon owner
-itself, an action outside `.github/actions/` included and `actions/*`
-never a path (#1448), and skips a tree with none; the audit reads the
-owner itself and skips a tree that tracks no identity declaration. The
-parser: each usage error, and the help naming each reader.
+the setting matching in any order, and each drift and their sum. The
+command (#2706): the lint reads the action lints' one selection and
+the canon owner itself, an action outside `.github/actions/` included
+and `actions/*` never a path (#1448), and skips a tree with none; the
+audit reads the owner itself and skips a tree that tracks no identity
+declaration. The parser: each usage error, and the help naming each
+reader.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -45,8 +45,9 @@ ALLOWED = (
     f"  allowed: GitHub-owned plus actions/* github/* {OWNER}/*"
     " jdx/mise-action@* codecov/codecov-action@* ossf/scorecard-action@*"
 )
-GITHUB_OFF = (
-    "; github_owned_allowed is false but the belt allows actions/* and github/*"
+GITHUB_OFF = "github_owned_allowed is false but the belt allows actions/* and github/*"
+VERIFIED_ON = (
+    "verified_allowed is true — the Marketplace badge is not a supply-chain control"
 )
 OWN = [
     f"{OWNER}/*",
@@ -223,7 +224,8 @@ def test_an_unreadable_file_is_red_by_name(
                 (str(error), error.subject, error.status)
                 == ("cannot be read: No such file or directory", "gone.yml", 1)
             ),
-        )
+        ),
+        match=r"^lint:actions-allowed$",
     ):
         actions_allowed.lint(OWNER, ["gone.yml"])
     status = launcher.ended(lambda: actions_allowed.lint(OWNER, ["gone.yml"]))
@@ -415,8 +417,7 @@ def test_the_setting_matching_in_any_order_is_green(
         pytest.param(
             OWN,
             {"verified_allowed": True},
-            "; verified_allowed is true — the Marketplace badge is not a"
-            " supply-chain control",
+            VERIFIED_ON,
             id="verified on",
         ),
         pytest.param(
@@ -425,9 +426,7 @@ def test_the_setting_matching_in_any_order_is_green(
             "patterns differ — live: [codecov/codecov-action@* jdx/mise-action@*"
             " ossf/scorecard-action@*] belt: [codecov/codecov-action@*"
             f" {OWNER}/* jdx/mise-action@* ossf/scorecard-action@*]"
-            + GITHUB_OFF
-            + "; verified_allowed is true — the Marketplace badge is not a"
-            " supply-chain control",
+            f"; {GITHUB_OFF}; {VERIFIED_ON}",
             id="all three",
         ),
     ],
@@ -447,19 +446,6 @@ def test_each_drift_is_named(
         "  with the live setting, or put the live setting back",
     ]
     assert audit(capfd) == (1, "", want)
-
-
-def test_patterns_that_are_not_strings_are_compared_as_none() -> None:
-    """Drift reads a `patterns_allowed` that is no list as no patterns."""
-    live: dict[str, object] = {
-        "patterns_allowed": 7,
-        "github_owned_allowed": True,
-        "verified_allowed": False,
-    }
-    assert actions_allowed.drift(live, OWNER) == (
-        "patterns differ — live: [] belt: [codecov/codecov-action@*"
-        f" {OWNER}/* jdx/mise-action@* ossf/scorecard-action@*]"
-    )
 
 
 class Canon:

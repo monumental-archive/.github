@@ -15,6 +15,8 @@ itself. The fresh lock is compared byte for byte with the committed one.
 
 In order:
 
+  a lock or config that cannot be read is a refusal naming it, written,
+  and the next lock is judged;
   a lock with no tracked config beside it is a stray, counted drifted;
   `mise lock` failing is a refusal: its output, then CANNOT_JUDGE on the
   lock, written, and the next lock is judged;
@@ -49,6 +51,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, selections, tracked
+from belt.lock_platforms import readable
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
@@ -172,15 +175,16 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
 
     Raises:
         findings.RefusedError: `mise lock` failed, its output said first.
+            A lock or config that cannot be read is `readable`'s.
 
     """
     d = Path(lock).parent
     work = scratch / f"tree{n}" / d
     work.mkdir(parents=True)
-    shutil.copyfile(lock, work / "mise.lock")
+    (work / "mise.lock").write_bytes(readable(Path(lock), Path.read_bytes))
     copied = [c for c in CONFIGS if tracked.has(str(d / c))]
     for c in copied:
-        shutil.copyfile(d / c, work / c)
+        (work / c).write_bytes(readable(d / c, Path.read_bytes))
     if not copied:
         return None
     env = {k: v for k, v in os.environ.items() if k != "MISE_LOCKED"}

@@ -408,6 +408,24 @@ def test_a_target_with_no_tracked_corpus_is_red(fuzz_build: FuzzBuild) -> None:
     assert calls == BUILT
 
 
+def test_every_target_with_no_corpus_is_one_refusal_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+) -> None:
+    """`seeded` raises one refusal per bare target, in the listing's order."""
+    tree = tmp_path / "tree"
+    seed = tree / "fuzz/corpus/parse/a"
+    seed.parent.mkdir(parents=True)
+    seed.write_text("x")
+    track(tree)
+    monkeypatch.chdir(tree)
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r"^fuzz target 'one' has no "),
+        pytest.RaisesExc(findings.RefusedError, match=r"^fuzz target 'two' has no "),
+        match=r"^fuzz targets with no committed corpus$",
+    ):
+        fuzz_corpus.seeded(["one", "parse", "two"], tmp_path / "scratch")
+
+
 def test_an_untracked_corpus_is_no_corpus(fuzz_build: FuzzBuild) -> None:
     """A corpus on disk that git does not track is red: tracked files only."""
     fuzz_build.manifest(MANIFEST)

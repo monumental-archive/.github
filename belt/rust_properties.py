@@ -44,7 +44,7 @@ import os
 import random
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from belt import decoded, findings, mise_tasks, selections
 from belt.skipped import Skip, skipped
@@ -67,7 +67,7 @@ def vendored(path: str) -> bool:
         True for `vendor/…` and `…/vendor/…`.
 
     """
-    return "vendor" in path.split("/")[:-1]
+    return "vendor" in PurePosixPath(path).parent.parts
 
 
 def versions(path: Path) -> list[str]:
@@ -267,8 +267,12 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Read the tracked lock files and run one profile.
 
+    A lock file that will not read is a finding, which the launcher
+    reds (#2280), and the profile still runs over the others.
+
     Returns:
-        The exit status.
+        The profile's status; 1 where no lock file that reads locks
+        proptest.
 
     """
     parser = argparse.ArgumentParser(
@@ -286,11 +290,8 @@ def main(argv: list[str]) -> int:
     if isinstance(found, Skip):
         return skipped(found.why)
     pins, unreadable = found
-    red = 0
     if unreadable:
         findings.finding("", "a tracked Cargo.lock could not be read:", unreadable)
-        red = 1
     if not pins:
-        return red
-    status = lint(label, pins) if args.profile == "lint" else audit(label, pins)
-    return status or red
+        return 1
+    return lint(label, pins) if args.profile == "lint" else audit(label, pins)
