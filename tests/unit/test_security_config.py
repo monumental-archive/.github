@@ -128,19 +128,6 @@ def test_a_disagreement_names_both_values(
 
 REPOS = "population.repositories"
 RECORDS_AND_ROSTER_ROWS: list[object] = [
-    (
-        lambda: sc.read_records([], {}, NAMED),
-        "org-default.json is not an object",
-    ),
-    (
-        lambda: sc.read_records({}, 1, NAMED),
-        "org-private.json is not an object",
-    ),
-    pytest.param(
-        lambda: sc.read_records({}, {}, {"population": {}}),
-        f"{REPOS} is absent or empty",
-        id="records whole, roster without names",
-    ),
     (lambda: NAMES([]), "the roster is not an object"),
     pytest.param(
         lambda: NAMES({}),
@@ -180,13 +167,35 @@ def test_records_and_roster(call: Callable[[], object], message: str) -> None:
     assert str(cm.value) == message
 
 
-def test_every_wrongly_shaped_input_is_refused() -> None:
-    """A wrong-shape record does not hide a roster without names (#2500)."""
-    with pytest.raises(decoded.UndecodableError) as cm:
-        sc.read_records([], {}, {"population": {}})
-    assert str(cm.value) == (
-        f"org-default.json is not an object; {REPOS} is absent or empty"
-    )
+@pytest.mark.parametrize(
+    ("public", "private", "roster", "said"),
+    [
+        ([], {}, NAMED, ["org-default.json is not an object"]),
+        ({}, 1, NAMED, ["org-private.json is not an object"]),
+        ({}, {}, {"population": {}}, [f"{REPOS} is absent or empty"]),
+        pytest.param(
+            [],
+            1,
+            {"population": {}},
+            [
+                "org-default.json is not an object",
+                "org-private.json is not an object",
+                f"{REPOS} is absent or empty",
+            ],
+            id="each a refusal of its own",
+        ),
+    ],
+)
+def test_every_wrongly_shaped_input_is_refused(
+    public: object, private: object, roster: object, said: list[str]
+) -> None:
+    """One wrongly shaped input does not hide another (#2500)."""
+    with pytest.RaisesGroup(*(findings.RefusedError,) * len(said)) as caught:
+        sc.read_records(public, private, roster)
+    assert caught.value.message == "an input is wrongly shaped"
+    assert [str(e) for e in caught.value.exceptions] == [
+        f"cannot read an input: {why}" for why in said
+    ]
 
 
 def test_pages_flatten() -> None:
@@ -665,6 +674,26 @@ def test_two_public_defaults_red(records: sc.Records, live: Live) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("row", "default", "visibility"),
+    [(0, "public", "public"), (1, "private_and_internal", "private")],
+)
+def test_a_default_whose_configuration_is_no_object_reds(
+    records: sc.Records, live: Live, row: int, default: str, visibility: str
+) -> None:
+    """The one default there is, malformed, is reported as that."""
+    live.rows(DEFAULTS)[row] = {"default_for_new_repos": default, "configuration": 7}
+    assert judged(records, live) == (
+        [
+            (
+                f"the default for new {visibility} repositories has a configuration"
+                " that is not an object"
+            )
+        ],
+        [],
+    )
+
+
 def test_refused_defaults_still_check_the_roster(
     records: sc.Records, live: Live
 ) -> None:
@@ -850,6 +879,19 @@ def test_main_reports_a_refusal_as_an_unreadable_input(
     assert capfd.readouterr().err == (
         f"{TASK}: cannot read an input: "
         "population.repositories[0].repo is not a string\n"
+    )
+
+
+def test_main_writes_a_finding_for_each_wrongly_shaped_input(
+    canon: Path, live: Live, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two inputs of the wrong shape are two findings, never one joined."""
+    (canon / sc.RECORD).write_text("[]")
+    (canon / sc.PRIVATE_RECORD).write_text("1")
+    assert launcher.ended(lambda: sc.main([], live)) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: cannot read an input: org-default.json is not an object\n"
+        f"{TASK}: cannot read an input: org-private.json is not an object\n"
     )
 
 
