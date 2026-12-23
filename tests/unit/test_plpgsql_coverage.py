@@ -1037,6 +1037,7 @@ PLANTED: list[tuple[str, str]] = [
             without("ran"),
             GOOD | {"ran": [1, True, 3, 4]},
             GOOD | {"ran": [2, 1, 3, 4]},
+            GOOD | {"ran": [1, 1, 2, 3]},
             GOOD | {"ran": [0, 1, 2, 3]},
         )
     ),
