@@ -146,8 +146,8 @@ def test_an_untracked_listing_git_cannot_make_raises_the_one_error(
 
 def test_an_answer_is_gits_standard_output(names: Path) -> None:
     """Any other command: the bytes git printed, in the root given."""
-    asked = ["ls-files", "-z", "plain.md"]
-    assert tracked.answer("list a file", asked, names) == b"plain.md\0"
+    asked = ["show", ":plain.md"]
+    assert tracked.answer("read a file", asked, names) == b"x\n"
 
 
 def test_an_answer_git_does_not_give_raises_the_one_error(names: Path) -> None:
