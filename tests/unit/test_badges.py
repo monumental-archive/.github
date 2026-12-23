@@ -308,9 +308,9 @@ def test_a_begin_marker_with_no_end_is_said_and_left(
 def test_the_block_is_spliced_between_the_markers(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Everything outside the markers is kept; the count is the shields'."""
+    """Everything outside the markers is kept; the count is the block's lines."""
     assert badges.main(["fix"]) == 0
-    assert capfd.readouterr() == (f"{FIX}: rendered 2 line(s) into README.md\n", "")
+    assert capfd.readouterr() == (f"{FIX}: rendered 4 line(s) into README.md\n", "")
     want = "".join(f"{line}\n" for line in BARE)
     assert (
         planted.read("README.md")
@@ -530,7 +530,9 @@ EVERY_BLOCK = [
 
 def test_every_fact_renders_its_shield(render: Render) -> None:
     """Each shield in render order; fair-software full and green."""
-    assert clean(render(published(EVERY))) == EVERY_BLOCK
+    done = render(published(EVERY))
+    assert clean(done) == EVERY_BLOCK
+    assert done.out == f"{FIX}: rendered {len(EVERY_BLOCK)} line(s) into README.md\n"
 
 
 # The gate's status shield.
@@ -615,7 +617,6 @@ def test_a_long_level_stub_still_renders_its_tracks(
     ("states", "want"),
     [
         pytest.param("bestpractices pending\n", BP_PENDING, id="pending"),
-        pytest.param("bestpractices\n", BP_PENDING, id="no id"),
         pytest.param("reuse pending\n", REUSE_PENDING, id="reuse pending"),
     ],
 )
@@ -623,6 +624,49 @@ def test_a_pending_step_says_what_to_do(states: str, want: str, render: Render) 
     """A state that is not yet the answer renders its human step."""
     block = clean(render({".badge-states": states}))
     assert want in block
+
+
+@pytest.mark.parametrize(
+    "key", ["bestpractices", "crates", "ghcr", "licence", "npm", "release", "static"]
+)
+def test_a_state_line_that_names_nothing_is_refused(key: str, render: Render) -> None:
+    """A key with no value is refused by name, whatever the key (#2803)."""
+    refused(
+        render({".badge-states": f"reuse registered\n{key} \n"}),
+        f"{FIX}: .badge-states: the '{key}' line names nothing — give it its value"
+        " or remove it",
+    )
+
+
+def test_each_state_line_that_names_nothing_is_said(render: Render) -> None:
+    """The lines after one that names nothing are read too."""
+    refused(
+        render({".badge-states": "ghcr\nstatic a\nnpm\n"}),
+        f"{FIX}: the badge block cannot be derived — 3 refusals:",
+        (
+            "  .badge-states: the 'ghcr' line names nothing — give it its value"
+            " or remove it"
+        ),
+        (
+            "  .badge-states: the 'npm' line names nothing — give it its value"
+            " or remove it"
+        ),
+        "  malformed static line — want 'static <path> <label>=<message>': static a ",
+    )
+
+
+def test_a_blank_line_and_a_bare_comment_mark_state_nothing(render: Render) -> None:
+    """Blank lines and comments sit between the lines that state something."""
+    states = "#\n# a comment\n\nreuse registered\n   \nstatic docs/size.md a=b\n"
+    block = clean(render({"docs/size.md": "x\n", ".badge-states": states}))
+    assert "[![a](https://img.shields.io/badge/a-b-blue)](docs/size.md)" in block
+    assert REUSE_PENDING not in block
+
+
+def test_a_value_is_the_line_s_second_word(render: Render) -> None:
+    """What follows the value on a line that takes one word is not read."""
+    block = clean(render({".badge-states": "reuse registered in 2026\n"}))
+    assert REUSE_PENDING not in block
 
 
 def test_an_untracked_state_file_is_not_read(render: Render) -> None:
@@ -925,6 +969,15 @@ def test_an_untracked_stub_renders_no_image(render: Render) -> None:
     assert ghcr_lines(clean(done)) == []
 
 
+def test_pgrx_guard_is_not_satisfied_by_the_repository_s_image(render: Render) -> None:
+    """oci-image's name cannot stand in for extension-crate-dir (#2803)."""
+    refused(
+        render({PUBLISH: publish("oci-image,pgrx-extension")}),
+        f"{FIX}: classes include pgrx-extension but the publish stub names no"
+        " extension-crate-dir",
+    )
+
+
 def test_pgrx_guard_is_not_satisfied_by_the_continuous_image(
     render: Render,
 ) -> None:
@@ -1038,7 +1091,6 @@ def test_an_image_with_no_identity_refuses(render: Render, canon: Canon) -> None
 @pytest.mark.parametrize(
     "line",
     [
-        pytest.param("static", id="no path"),
         pytest.param("static docs/size.md", id="no claim"),
         pytest.param("static docs/size.md size", id="no equals"),
         pytest.param("static docs/size.md =x", id="no label"),
@@ -1466,7 +1518,7 @@ def test_fix_flushes_each_line_as_it_is_printed(
     assert out.at[-1:] == [skipped]
     planted.git("add", "--", "REUSE.toml")
     assert badges.main(["fix"]) == 0
-    rendered = f"{FIX}: rendered 2 line(s) into README.md\n"
+    rendered = f"{FIX}: rendered 4 line(s) into README.md\n"
     assert out.at[-1:] == [f"{skipped}{rendered}"]
     assert out.getvalue() == f"{skipped}{rendered}"
 
@@ -1533,7 +1585,8 @@ def test_a_tracked_file_gone_from_disk_reads_empty() -> None:
 @pytest.mark.usefixtures("planted")
 def test_no_state_file_is_no_lines() -> None:
     """No tracked .badge-states: no line at all."""
-    assert badges.States.load() == badges.States(())
+    refused: list[project_licence.UnderivedError] = []
+    assert (badges.States.load(refused), refused) == (badges.States(()), [])
 
 
 def test_the_help_names_the_command_its_halves_and_its_purpose(

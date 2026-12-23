@@ -122,35 +122,36 @@ def shapes(records: Records) -> tuple[Shape, Shape]:
 def read_records(public: object, private: object, roster: object) -> Records:
     """Decode the two records and the roster.
 
-    Each is decoded whatever the others are; a record that is not an
-    object and a roster without its names are all refused in one
-    `UndecodableError`, each refusal naming its field.
+    Each is decoded whatever the others are: a record that is not an
+    object and a roster without its names are each a refusal of its
+    own, naming the field, all raised together.
 
     Returns:
         The records.
 
     Raises:
-        UndecodableError: any of the three is wrongly shaped.
+        ExceptionGroup: a `findings.RefusedError` per input that is
+            wrongly shaped.
 
     """
-    refused: list[str] = []
+    refused: list[findings.RefusedError] = []
     public_record: dict[str, object] | None = None
     private_record: dict[str, object] | None = None
     names: tuple[str, ...] | None = None
     try:
         public_record = decoded.as_object(public, "org-default.json")
     except decoded.UndecodableError as err:
-        refused.append(str(err))
+        refused.append(findings.RefusedError(f"cannot read an input: {err}"))
     try:
         private_record = decoded.as_object(private, "org-private.json")
     except decoded.UndecodableError as err:
-        refused.append(str(err))
+        refused.append(findings.RefusedError(f"cannot read an input: {err}"))
     try:
         names = roster_names(roster)
     except decoded.UndecodableError as err:
-        refused.append(str(err))
+        refused.append(findings.RefusedError(f"cannot read an input: {err}"))
     if public_record is None or private_record is None or names is None:
-        raise decoded.UndecodableError("; ".join(refused))
+        raise ExceptionGroup("an input is wrongly shaped", refused)
     return Records(public=public_record, private=private_record, roster=names)
 
 
@@ -382,12 +383,18 @@ class Audit:
             for d in rows
             if d.get("default_for_new_repos") == shape.default
         ]
-        hit = hits[0] if len(hits) == 1 else None
-        if not decoded.is_object(hit):
+        if len(hits) != 1:
             self.verdict.red.append(
                 f"{len(hits)} configurations are the default for new "
                 f"{shape.visibility} repositories; {shape.label} describes "
                 "exactly one"
+            )
+            return
+        hit = hits[0]
+        if not decoded.is_object(hit):
+            self.verdict.red.append(
+                f"the default for new {shape.visibility} repositories has a "
+                "configuration that is not an object"
             )
             return
         cid = hit.get("id")
@@ -512,9 +519,8 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
 
     Raises:
         ExceptionGroup: a `findings.RefusedError` per input that cannot
-            be read.
-        findings.RefusedError: the records or the live answers are not
-            in shape.
+            be read or is not in shape.
+        findings.RefusedError: a live answer is not in shape.
 
     """
     parser = argparse.ArgumentParser(
@@ -544,12 +550,12 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
     refused += unread
     if refused:
         raise ExceptionGroup("an input cannot be read", refused)
+    records = read_records(
+        public=loaded[RECORD],
+        private=loaded[PRIVATE_RECORD],
+        roster=loaded[stele_findings.POLICY],
+    )
     try:
-        records = read_records(
-            public=loaded[RECORD],
-            private=loaded[PRIVATE_RECORD],
-            roster=loaded[stele_findings.POLICY],
-        )
         verdict = Audit(owner, records, fetch).run()
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(f"cannot read an input: {err}") from err

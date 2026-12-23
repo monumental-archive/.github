@@ -1,11 +1,10 @@
 """The go reader of belt/shard_times.py, started as a process (#2664).
 
 `measured` starts `belt shard-times go` on a pipe, and these rows do
-the same: the reader copies go's output byte for byte as it reads it,
-passes a partial line on at once, and leaves a signal to go. The
-formats, the merge and the reports a run leaves are
-tests/unit/test_shard_times.py's, whose recorded reports these rows
-read.
+the same, for what only a process on a pipe shows: the reader passes a
+partial line on at once, and leaves a signal to go. What it copies and
+times, the formats, the merge and the reports a run leaves are
+tests/unit/test_shard_times.py's.
 """
 
 import os
@@ -19,7 +18,6 @@ import pytest
 from belt import decoded
 from belt.tree import ROOT
 from tests.repo import support as repo_support
-from tests.support.shard_times import recorded
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,20 +37,6 @@ def reader(out: Path) -> subprocess.Popen[bytes]:
         stdout=subprocess.PIPE,
         env=repo_support.environment(),
     )
-
-
-def test_the_reader_copies_gos_output_and_times_each_package(tmp_path: Path) -> None:
-    """Its output is go's, byte for byte; its file names every summary line."""
-    output = recorded("go-1.27.4-test.txt") + b"--- FAIL: TestC\nFAIL\tex/c\t1.250s\n"
-    out = tmp_path / "times.json"
-    with reader(out) as proc:
-        copied, _ = proc.communicate(output)
-    assert copied == output
-    assert decoded.load_json(out.read_bytes()) == {
-        "ex/a": None,
-        "ex/b": 0.552,
-        "ex/c": 1.25,
-    }
 
 
 def test_the_reader_passes_a_partial_line_on_at_once(tmp_path: Path) -> None:
