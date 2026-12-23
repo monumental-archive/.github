@@ -494,21 +494,17 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
         if RANGE.match(glob):
             raise findings.RefusedError(
                 f"`mutate` entry '{entry}' carries a mutation range; a range"
-                " cannot be shared out by file",
-                subject=LANGUAGE,
+                " cannot be shared out by file"
             )
         if EXTGLOB.search(glob):
             raise findings.RefusedError(
-                f"`mutate` entry '{entry}' is an extglob, which the leg cannot expand",
-                subject=LANGUAGE,
+                f"`mutate` entry '{entry}' is an extglob, which the leg cannot expand"
             )
         globs = [relative(x, root) for x in braces(glob)]
         hit = {f for f in files if any(matches(f, g) for g in globs)}
         chosen = chosen - hit if negate else chosen | hit
     if not chosen:
-        raise findings.RefusedError(
-            "`mutate` matches no tracked file", subject=LANGUAGE
-        )
+        raise findings.RefusedError("`mutate` matches no tracked file")
     return sorted(chosen)
 
 
@@ -558,8 +554,7 @@ def argument(files: list[str], lines: Lines | None = None) -> str:
         if "," in path or RANGE.match(path):
             raise findings.RefusedError(
                 f"{path}: StrykerJS's --mutate cannot name this file (a comma,"
-                " or a trailing range)",
-                subject=LANGUAGE,
+                " or a trailing range)"
             )
     named = {path: SYNTAX.sub(r"\\\g<0>", path) for path in files}
     if lines is None:
@@ -587,7 +582,7 @@ def shares(path: str, shard: str, lines: Lines | None = None) -> tuple[list[str]
         "mutate"
     )
     if not decoded.is_strings(mutate):
-        raise findings.RefusedError(f"{path} names no `mutate` list", subject=LANGUAGE)
+        raise findings.RefusedError(f"{path} names no `mutate` list")
     every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
     if lines is not None:
         every = [file for file in every if file in lines]
@@ -611,15 +606,16 @@ def share(
         The share as one `--mutate` argument, "" when it is empty.
 
     Raises:
-        findings.RefusedError: the config cannot be read, or the shard
-            or the list cannot be shared out, the leg its subject.
+        findings.RefusedError: the config cannot be read, or the shard,
+            the list or a file's name cannot be shared out; the subject
+            of each is given here, once.
 
     """
     try:
         mine, every = shares(path, shard, lines)
+        text = argument(mine, lines)
     except (OSError, findings.RefusedError) as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
-    text = argument(mine, lines)
     print(f"{label(LANGUAGE)}: shard {shard}: {len(mine)} of {every} files")
     if not mine:
         summary(summary_dir, f"{shard}\t0\t0\t0\t0\tshard")
