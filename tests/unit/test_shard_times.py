@@ -4,23 +4,38 @@ belt/shard_times.py reads every format a sharded row records: one row
 per format, each on a report its runner wrote in a real run
 (tests/testdata/SOURCE.md says how each was made). Then the merge (a
 unit measured this run replaces its stored time; an unmeasured one keeps
-it), and the reports a run leaves under one directory. The go reader,
-which copies go's output as it reads it, is started as `measured` starts
-it, a process on a pipe: its rows are tests/repo/test_shard_times.py's.
+it), and the reports a run leaves under one directory. Then the go
+reader, which copies go's output as it reads it: what it copies and what
+it times. What only a process on a pipe shows, a partial line passed on
+at once and a signal left to go, is tests/repo/test_shard_times.py's.
 """
 
 import json
+import os
+import signal
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, shard, shard_times
 from tests.support import shared as support
-from tests.support.shard_times import recorded
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable, Iterator
+
+RECORDED = Path(__file__).resolve().parents[1] / "testdata" / "shard-times"
+
+
+def recorded(name: str) -> bytes:
+    """Read one recorded report.
+
+    Returns:
+        Its bytes.
+
+    """
+    return (RECORDED / name).read_bytes()
 
 
 # One row per format, on its recorded report.
@@ -91,6 +106,27 @@ def test_a_cached_go_package_records_nothing() -> None:
             shard_times.mise_report, b"[]", "mise report is not an object", id="mise"
         ),
         pytest.param(
+            shard_times.mise_report, b"{}", "tasks is not a list", id="mise-tasks"
+        ),
+        pytest.param(
+            shard_times.mise_report,
+            b'{"tasks": [1]}',
+            "task is not an object",
+            id="mise-task",
+        ),
+        pytest.param(
+            shard_times.mise_report,
+            b'{"tasks": [{"status": "passed"}]}',
+            "name is not a string",
+            id="mise-name",
+        ),
+        pytest.param(
+            shard_times.mise_report,
+            b'{"tasks": [{"name": "lint:a"}]}',
+            "lint:a: status is not a string",
+            id="mise-status",
+        ),
+        pytest.param(
             shard_times.mise_report,
             b'{"tasks": [{"name": "lint:a", "status": "passed"}]}',
             "lint:a: duration_ms is not a number",
@@ -115,10 +151,34 @@ def test_a_cached_go_package_records_nothing() -> None:
             id="nextest-time",
         ),
         pytest.param(
+            shard_times.nextest_report,
+            b'<testsuite><testcase name="t" time="1"/></testsuite>',
+            "a testcase has no classname and name: the report is not nextest's",
+            id="nextest-classname",
+        ),
+        pytest.param(
+            shard_times.nextest_report,
+            b'<testsuite><testcase classname="b" time="1"/></testsuite>',
+            "a testcase has no classname and name: the report is not nextest's",
+            id="nextest-name",
+        ),
+        pytest.param(
+            shard_times.vitest_report,
+            b"[]",
+            "vitest durations is not an object",
+            id="vitest-shape",
+        ),
+        pytest.param(
             shard_times.vitest_report,
             b'{"f.test.ts": "9"}',
             "f.test.ts is not a number",
             id="vitest",
+        ),
+        pytest.param(
+            shard_times.go_report,
+            b"[]",
+            "go durations is not an object",
+            id="go-shape",
         ),
         pytest.param(
             shard_times.go_report, b'{"ex/a": true}', "ex/a is not a number", id="go"
@@ -233,29 +293,78 @@ def test_a_property_runner_s_times_are_collected(
     assert sorted(got["test:p"]) == units
 
 
+def test_the_shards_of_one_task_are_collected_together(tmp_path: Path) -> None:
+    """Two shards of a test task, and two of the lints: every unit of each."""
+    for shard_of, source in (("1-of-2", {"ex/a": 1.0}), ("2-of-2", {"ex/b": 2.0})):
+        plant(tmp_path, f"test_go.{shard_of}.go_test.7", "go test", "test:go")
+        (tmp_path / f"test_go.{shard_of}.go_test.7.go.json").write_text(
+            json.dumps(source)
+        )
+    (tmp_path / "lint-1-of-2.json").write_bytes(recorded("mise-2026.12.2-lints.json"))
+    (tmp_path / "lint-2-of-2.json").write_bytes(recorded("mise-2026.12.2-skipped.json"))
+    assert shard_times.collect(tmp_path) == {
+        "test:go": {"ex/a": 1.0, "ex/b": 2.0},
+        "ci:lint": {
+            "lint:toml": 0.242,
+            "lint:task-shell": 0.233,
+            "lint:go": 0.638,
+            "lint:plain": 0.008,
+        },
+    }
+
+
 def test_a_report_with_no_times_beside_it_adds_none(tmp_path: Path) -> None:
-    """A runner that recorded nothing, and one with no format of its own."""
-    plant(tmp_path, "test_py.1-of-2.pytest.7", "pytest", "test:py")
-    plant(tmp_path, "test_m.1-of-2.stryker.8", "stryker", "test:m")
+    """A runner with no format of its own, and one that recorded nothing.
+
+    Each is passed over, and the shard read after them still counts.
+    """
+    plant(tmp_path, "test_a.1-of-2.stryker.8", "stryker", "test:a")
+    plant(tmp_path, "test_b.1-of-2.pytest.7", "pytest", "test:b")
+    plant(tmp_path, "test_c.1-of-2.go_test.9", "go test", "test:c")
+    (tmp_path / "test_c.1-of-2.go_test.9.go.json").write_text('{"ex/a": 1.0}')
     (tmp_path / "lint-notes.json").write_text("{}")
-    assert shard_times.collect(tmp_path) == {}
+    assert shard_times.collect(tmp_path) == {"test:c": {"ex/a": 1.0}}
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("[]", " is not an object"),
+        ('{"task": "test:go"}', ": runner is not a string"),
+        ('{"runner": "go test"}', ": task is not a string"),
+    ],
+)
+def test_a_shards_report_off_its_shape_is_refused_by_file(
+    source: str, message: str, tmp_path: Path
+) -> None:
+    """The refusal names the shard's report and what it lacks."""
+    path = tmp_path / f"test_go.1-of-2.go_test.7{shard.RAN}"
+    path.write_text(source)
+    (tmp_path / "test_go.1-of-2.go_test.7.go.json").write_text("{}")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard_times.collect(tmp_path)
+    assert str(caught.value) == f"{path}{message}"
 
 
 def test_merge_writes_the_kept_times_over_the_stored(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`belt shard-times merge`: the file the save step keeps."""
+    """`belt shard-times merge`: the file the save step keeps, its keys sorted."""
     reports = tmp_path / "reports"
     reports.mkdir()
     (reports / "lint-1-of-2.json").write_bytes(recorded("mise-2026.12.2-skipped.json"))
     times = tmp_path / "shard-times.json"
     kept: dict[str, dict[str, float]] = {
-        "ci:lint": {"lint:fresh": 40.0, "lint:plain": 9.0}
+        "test:go": {"ex/b": 2.0, "ex/a": 1.0},
+        "ci:lint": {"lint:plain": 9.0, "lint:fresh": 40.0},
     }
     times.write_text(json.dumps(kept))
     assert shard_times.main(["merge", str(reports), str(times)]) == 0
-    assert shard.stored(times) == {"ci:lint": {"lint:fresh": 40.0, "lint:plain": 0.008}}
-    assert capfd.readouterr() == ("shard-times: 2 units in 1 tasks\n", "")
+    assert times.read_text() == (
+        '{"ci:lint": {"lint:fresh": 40.0, "lint:plain": 0.008},'
+        ' "test:go": {"ex/a": 1.0, "ex/b": 2.0}}'
+    )
+    assert capfd.readouterr() == ("shard-times: 4 units in 2 tasks\n", "")
 
 
 def test_merge_with_nothing_stored_writes_this_runs(tmp_path: Path) -> None:
@@ -271,15 +380,161 @@ def test_merge_with_nothing_stored_writes_this_runs(tmp_path: Path) -> None:
 
 
 def test_a_lint_report_is_named_for_its_shard(tmp_path: Path) -> None:
-    """`lint-<k>-of-<n>.json`, its directory made."""
-    got = shard_times.lint_report(str(tmp_path / "deep"), 3, 4)
-    assert got == tmp_path / "deep" / "lint-3-of-4.json"
-    assert got.parent.is_dir()
+    """`lint-<k>-of-<n>.json`, its directory made, or there already."""
+    where = tmp_path / "a" / "deep"
+    assert shard_times.lint_report(str(where), 3, 4) == where / "lint-3-of-4.json"
+    assert where.is_dir()
+    assert shard_times.lint_report(str(where), 4, 4) == where / "lint-4-of-4.json"
 
 
+# The go reader: go's output copied on, each package's summary line read.
+@pytest.mark.parametrize(
+    ("output", "times"),
+    [
+        pytest.param(
+            b"ok  \tex/a\t0.100s\nFAIL\tex/b\t12.250s\nok  \tex/c\t(cached)\n",
+            {"ex/a": 0.1, "ex/b": 12.25, "ex/c": None},
+            id="summaries",
+        ),
+        pytest.param(
+            b"ok  \tex/a\t0.100s\tcoverage: 50.0% of statements\n",
+            {"ex/a": 0.1},
+            id="a-coverage-figure-after-it",
+        ),
+        pytest.param(
+            b"FAIL\tex/a [build failed]\n?   \tex/b\t[no test files]\n",
+            {},
+            id="no-summary",
+        ),
+        pytest.param(
+            b"ok  \t1.2.3\t1.2.3s\nok  \tex/a\t0.100s\n",
+            {"ex/a": 0.1},
+            id="a-tests-own-line-is-not-gos-seconds",
+        ),
+        pytest.param(
+            b"\xff\xfe printed by a test\nok  \tex/a\t0.100s\n",
+            {"ex/a": 0.1},
+            id="bytes-that-are-not-utf-8",
+        ),
+        pytest.param(
+            b"-" * (shard_times.CHUNK - 5) + b"\nok  \tex/a\t0.100s\n",
+            {"ex/a": 0.1},
+            id="a-summary-over-two-chunks",
+        ),
+        pytest.param(b"", {}, id="nothing"),
+    ],
+)
+def test_the_go_reader_copies_every_byte_and_times_each_package(
+    output: bytes, times: dict[str, float | None], tmp_path: Path
+) -> None:
+    """The copy is whole before the sink is closed: each chunk is flushed."""
+    source = tmp_path / "go.txt"
+    source.write_bytes(output)
+    copy = tmp_path / "copy.txt"
+    with source.open("rb") as given, copy.open("wb") as sink:
+        assert shard_times.follow(given.fileno(), sink) == times
+        assert copy.read_bytes() == output
+
+
+@pytest.fixture
+def handlers() -> Iterator[None]:
+    """Put back the signal handlers the go reader replaces."""
+    held = {number: signal.getsignal(number) for number in shard_times.IGNORED}
+    yield
+    for number, handler in held.items():
+        signal.signal(number, handler)
+
+
+@pytest.mark.usefixtures("handlers")
+def test_go_copies_its_input_and_writes_the_times(
+    tmp_path: Path,
+    capfdbinary: pytest.CaptureFixture[bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`belt shard-times go`: go's output on, its times in the file named.
+
+    It ignores the four signals, and leaves standard output open.
+    """
+    source = tmp_path / "go.txt"
+    source.write_bytes(recorded("go-1.27.4-test.txt"))
+    out = tmp_path / "times.json"
+    with source.open("rb") as given:
+        monkeypatch.setattr(shard_times, "STDIN", given.fileno())
+        assert shard_times.main(["go", str(out)]) == 0
+    os.write(shard_times.STDOUT, b"after\n")
+    assert capfdbinary.readouterr() == (
+        recorded("go-1.27.4-test.txt") + b"after\n",
+        b"",
+    )
+    assert decoded.load_json(out.read_bytes()) == decoded.load_json(
+        recorded("go-1.27.4-reader.json")
+    )
+    ignored = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
+    assert [signal.getsignal(number) for number in ignored] == [signal.SIG_IGN] * 4
+
+
+# The command line.
 def test_usage(capfd: pytest.CaptureFixture[str]) -> None:
     """No mode is a usage error, exit 2."""
     with pytest.raises(SystemExit) as ended:
         shard_times.main([])
     assert ended.value.code == support.USAGE
-    assert "the following arguments are required: mode" in capfd.readouterr().err
+    assert capfd.readouterr() == (
+        "",
+        (
+            "usage: belt shard-times [-h] {merge,go} ...\n"
+            "belt shard-times: error: the following arguments are required: mode\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "text"),
+    [
+        pytest.param(
+            ["--help"],
+            "usage: belt shard-times [-h] {merge,go} ...\n\n"
+            "Keep each unit's measured time\n\n"
+            "positional arguments:\n"
+            "  {merge,go}\n"
+            "    merge     keep this run's times over the stored\n"
+            "    go        copy go test's output and time it\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n",
+            id="command",
+        ),
+        pytest.param(
+            ["merge", "--help"],
+            "usage: belt shard-times merge [-h] REPORTS_DIR TIMES\n\n"
+            "positional arguments:\n"
+            "  REPORTS_DIR\n"
+            "  TIMES\n\n"
+            "options:\n"
+            "  -h, --help   show this help message and exit\n",
+            id="merge",
+        ),
+        pytest.param(
+            ["go", "--help"],
+            "usage: belt shard-times go [-h] OUT\n\n"
+            "positional arguments:\n"
+            "  OUT\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n",
+            id="go",
+        ),
+    ],
+)
+def test_help(
+    argv: list[str],
+    text: str,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--help` names the command, its two modes and what each takes."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        shard_times.main(argv)
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (text, "")
