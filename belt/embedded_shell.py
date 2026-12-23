@@ -1231,7 +1231,7 @@ def excused(source: str, index: int) -> bool:
     # does not continue (`scan` blanks a continued one), and that is the
     # line a marker sits against (#1332).
     index = bisect.bisect_right(breaks, scanned.text[: starts[index]].rfind("\n"))
-    for above in range(index - 1, -1, -1):
+    for above in reversed(range(index)):
         if not alone(above):
             return False
         if marked(above):

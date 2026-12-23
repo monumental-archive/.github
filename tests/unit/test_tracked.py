@@ -2,7 +2,8 @@
 
 `belt/tracked.py` lists exactly what git tracks (`tracked`), what it
 does not (`untracked`, #2706), whether it tracks one path (`has`,
-#2013) and whether its branch has no commit (`unborn`, #2803),
+#2013), whether its branch has no commit (`unborn`, #2803) and whether
+a ref exists (`ref`, #2803),
 NUL-separated and unquoted: a name with a space or a non-ASCII
 letter is one entry, spelled as on disk. A git that cannot answer
 raises the one error, with git's status and its own words (#2453).
@@ -290,27 +291,72 @@ def test_a_detached_head_is_not_unborn(born: Path, env: support.Env) -> None:
     assert not tracked.unborn(root=born)
 
 
-@pytest.mark.parametrize(
-    ("ref", "what"),
-    [
-        # `show-ref --quiet` exits 1 on it, as on no ref at all, but
-        # `symbolic-ref` has refused it first.
-        pytest.param("x\n", "HEAD is on a branch", id="no id"),
-        pytest.param(
-            f"{'01' * 20}\n", "refs/heads/main has a commit", id="no such object"
-        ),
-    ],
-)
-def test_a_branch_git_cannot_follow_is_not_unborn(
-    born: Path, ref: str, what: str
-) -> None:
-    """A broken ref is git's refusal, never "no commit yet" (#2803)."""
-    (born / ".git" / "refs" / "heads" / "main").write_text(ref)
+def test_a_branch_git_cannot_follow_is_not_unborn(born: Path) -> None:
+    """A branch's ref that holds no id is git's refusal, never "no commit yet"."""
+    (born / ".git" / "refs" / "heads" / "main").write_text("x\n")
     with pytest.raises(
         tracked.GitUnanswerableError,
-        match=rf"^git could not say whether {what} \(exit 128\): fatal: ",
+        match=r"^git could not say whether HEAD is on a branch \(exit 128\): fatal: ",
     ):
         tracked.unborn(root=born)
+
+
+def test_a_ref_naming_no_object_exists_and_is_refused_when_followed(
+    born: Path,
+) -> None:
+    """The ref is there, so not unborn; the next command says what is not."""
+    (born / ".git" / "refs" / "heads" / "main").write_text(f"{'01' * 20}\n")
+    assert tracked.ref("refs/heads/main", root=born)
+    assert not tracked.unborn(root=born)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not walk it \(exit 128\): fatal: ",
+    ):
+        tracked.answer("walk it", ["rev-list", "HEAD"], born)
+
+
+@pytest.mark.parametrize("held", ["", "x\n"], ids=["empty", "no id"])
+def test_a_ref_git_cannot_read_is_not_absent(held: str, born: Path) -> None:
+    """A ref file that holds no id: 1, where no ref at all is 2 (#2803)."""
+    (born / ".git" / "refs" / "heads" / "side").write_text(held)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether refs/heads/side exists \(exit 1\):"
+            r" error: failed to look up reference"
+        ),
+    ):
+        tracked.ref("refs/heads/side", root=born)
+
+
+@pytest.mark.parametrize(
+    ("name", "exists"),
+    [
+        pytest.param("refs/heads/main", True, id="a branch"),
+        pytest.param("refs/heads/other", False, id="no such branch"),
+        pytest.param("refs/heads/kept", False, id="a path of that name"),
+    ],
+)
+def test_a_ref_exists_by_its_full_name(name: str, *, exists: bool, born: Path) -> None:
+    """The ref itself, never a path beside it (#2803)."""
+    (born / "refs" / "heads").mkdir(parents=True)
+    (born / "refs" / "heads" / "kept").write_text("")
+    assert tracked.ref(name, root=born) is exists
+
+
+def test_a_ref_git_cannot_ask_after_is_not_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A git that fails: its status and its words, never "no such ref"."""
+    fail_git(tmp_path / "stubs", monkeypatch)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether refs/heads/x exists \(exit 128\):"
+            r" git: planted failure$"
+        ),
+    ):
+        tracked.ref("refs/heads/x")
 
 
 def test_no_repository_is_not_an_unborn_branch(

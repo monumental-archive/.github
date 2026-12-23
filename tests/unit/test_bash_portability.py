@@ -1,17 +1,17 @@
 r"""Table tests for lint:bash-portability, belt/bash_portability.py (#1911, #2706).
 
-Each row plants workflows and shell files (a mise task file among
-them, #2189) in a tree it tracks, calls the command's `main` there,
-ended as the launcher ends it, and asserts the exit status and every
-line of the bash 4+ message: each forbidden form, the near misses that
-are not one, comment lines (dropped before numbering), several hits in
-one file and across files, a tracked path that is not a regular file,
-the `printf %b` expansion the message went through (escapes, `\c`, a
-NUL, an unknown escape), an unguarded EXIT trap (belt/exit_trap.py's
-finding, red alone or beside the syntax), a file that is not UTF-8,
-shfmt's own status when it cannot name the shell files, and the usage
-error. With nothing to check, or nothing tracked, it skips. The shell
-files are the real shfmt's answer.
+Each row plants workflows and shell files (a mise task file among them,
+#2189) in a tree it tracks, calls the command's `main` there, ended as
+the launcher ends it, and asserts the exit status and every line of the
+bash 4+ message: each forbidden form, the near misses that are not one,
+comment lines (dropped before numbering), several hits in one file and
+across files, a tracked path that is not a regular file, the `printf %b`
+expansion the message went through (escapes, `\c`, a NUL, an unknown
+escape), an unguarded EXIT trap (belt/exit_trap.py's finding, red alone
+or beside the syntax), a file that is not UTF-8, a shfmt that fails,
+refused in its words, no shfmt, the shell files of two invocations, a
+vendored script, and the usage error. With nothing to check, or nothing
+tracked, it skips. The shell files are the real shfmt's answer.
 """
 
 import sys
@@ -19,13 +19,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import bash_portability, findings, launcher
+from belt import bash_portability, findings, launcher, tool_run
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from tests.support import shared as support
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:bash-portability"
@@ -175,13 +174,71 @@ def test_hits_workflows_first(
     )
 
 
-def test_a_status_shfmt_ends_with_is_the_command_s(
+def test_a_vendored_script_is_never_read(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tracked file gone from the disk: shfmt's own 1, and nothing said."""
-    planted.plant("a.sh", SCRIPT + "mapfile x\n")
+    """vendor/ is upstream's code: tracked, offending, and still a skip."""
+    planted.plant("vendor/x/a.sh", SCRIPT + "mapfile -t x\n")
+    assert (planted.run(), capfd.readouterr()) == (0, SKIPPED)
+
+
+def test_every_invocation_s_names_are_judged_as_spelled(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One file an invocation: both are read, a name with a space whole."""
+    monkeypatch.setattr(tool_run, "capacity", lambda: 0)
+    planted.plant("a b.sh", SCRIPT + "mapfile x\n")
+    planted.plant("c.sh", SCRIPT + "mapfile y\n")
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red("  a b.sh: 2:mapfile x", "  c.sh: 2:mapfile y")
+
+
+def test_no_shfmt_is_refused_by_name(
+    planted: Planted,
+    tmp_path_factory: pytest.TempPathFactory,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One line naming the tool, and the shell's 127; no traceback."""
+    planted.plant("a.sh", SCRIPT)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path_factory.mktemp("bin")))
+    assert (planted.run(), capfd.readouterr()) == (
+        127,
+        ("", f"{TASK}: shfmt: No such file or directory\n"),
+    )
+
+
+def test_a_tracked_file_gone_from_the_disk_is_passed_over(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No regular file, so shfmt is not handed it: the others are judged."""
+    planted.plant("a.sh", SCRIPT)
     (planted.tree / planted.plant("gone.sh", SCRIPT)).unlink()
-    assert (planted.run(), capfd.readouterr()) == (1, ("", ""))
+    status = planted.run()
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out.splitlines()[-1] == clean(1)
+
+
+def test_a_shfmt_that_fails_is_refused_in_its_words(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A script it may not open: its status, and the reason it gives."""
+    (planted.tree / planted.plant("task", SCRIPT)).chmod(0)
+    assert (planted.run(), capfd.readouterr()) == (
+        1,
+        (
+            "",
+            (
+                f"{TASK}: shfmt: could not name the shell files:\n"
+                "  open task: permission denied\n"
+            ),
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -366,28 +423,12 @@ def test_a_script_not_utf8_is_refused_by_name(
     assert err == f"{TASK}: {rel}: not UTF-8: byte 12 cannot be decoded\n"
 
 
-def test_a_name_exit_trap_cannot_read_is_refused(tmp_path: Path) -> None:
-    """A directory handed to exit_trap.py: the refusal says so, exit 2."""
-    with pytest.raises(findings.RefusedError) as refused:
+def test_a_script_that_cannot_be_read_is_refused_by_name(tmp_path: Path) -> None:
+    """A directory among the scripts: the refusal names it, exit 2."""
+    with pytest.raises(findings.RefusedError, match="Is a directory") as refused:
         bash_portability.traps([str(tmp_path)])
-    assert str(refused.value).startswith("belt/exit_trap.py cannot read a file: ")
     assert (refused.value.subject, refused.value.status) == (
-        "",
-        bash_portability.EXIT_ERROR,
-    )
-
-
-def test_a_path_that_is_no_file_does_not_end_the_decoding(
-    planted: Planted,
-) -> None:
-    """A directory first, then a file not UTF-8: the file is still named."""
-    (planted.tree / "d.sh").mkdir()
-    rel = planted.plant("a.sh", b"#!/bin/bash\n\xff\n")
-    with pytest.raises(findings.RefusedError) as refused:
-        bash_portability.traps(["d.sh", rel])
-    assert (refused.value.subject, str(refused.value), refused.value.status) == (
-        rel,
-        "not UTF-8: byte 12 cannot be decoded",
+        str(tmp_path),
         bash_portability.EXIT_ERROR,
     )
 

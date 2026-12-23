@@ -14,7 +14,9 @@ off when one of its `Signed-off-by:` trailers (any case) carries
 metacharacters (the + in a GitHub noreply address), and a pattern
 would match the wrong person. Every trailer is read to the end (#1637).
 
-No `origin/main` is a skip, said by name.
+No `origin/main` is a skip, said by name. A git that cannot say whether
+there is one is no such answer: it ends the lint in its own words
+(`tracked.GitUnanswerableError`).
 
 Usage:
   belt dco                            (in the repository, from its root)
@@ -23,9 +25,9 @@ Exit 0 with one line, 1 with the finding naming each unsigned commit.
 """
 
 import argparse
-import subprocess
+import os
 
-from belt import findings, vex_one_per_merge
+from belt import findings, tracked, vex_one_per_merge
 from belt.skipped import skipped
 
 BASE = "origin/main"
@@ -41,9 +43,8 @@ def signed_off(sha: str) -> bool:
         True when a `Signed-off-by:` line carries `<author email>`.
 
     """
-    email, _, body = vex_one_per_merge.git(
-        "log", "-1", "--format=%ae%n%B", sha
-    ).partition("\n")
+    said = tracked.answer(f"read {sha}", ["log", "-1", "--format=%ae%n%B", sha])
+    email, _, body = os.fsdecode(said).partition("\n")
     return any(
         line.lower().startswith(TRAILER) and f"<{email}>" in line
         for line in body.split("\n")
@@ -60,12 +61,11 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt dco", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    known = subprocess.run(["git", "rev-parse", "--verify", BASE], capture_output=True)
-    if known.returncode != 0:
+    if not tracked.ref(tracked.ORIGIN_MAIN):
         return skipped(f"no {BASE}")
-    shas = vex_one_per_merge.git(
-        "rev-list", f"{BASE}..{vex_one_per_merge.tip()}"
-    ).split()
+    ahead = ["rev-list", f"{BASE}..{vex_one_per_merge.tip()}"]
+    listed = tracked.answer(f"list the commits ahead of {BASE}", ahead)
+    shas = os.fsdecode(listed).split()
     bad = [sha[:SHORT] for sha in shas if not signed_off(sha)]
     if bad:
         findings.finding(

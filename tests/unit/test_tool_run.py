@@ -174,6 +174,16 @@ def test_a_single_start_is_the_tool_s_own_status_and_output(
     assert capfd.readouterr() == ("said\n", "")
 
 
+def test_a_single_start_is_given_its_input_and_its_environment(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The bytes handed to `run` are the tool's standard input, `env` its own."""
+    command = [support.tool("sh"), "-c", 'read -r line; echo "$OWN $line"']
+    env = support.environment(OWN="mine")
+    assert tool_run.run(command, env, stdin=b"handed\n") == 0
+    assert capfd.readouterr() == ("mine handed\n", "")
+
+
 def test_a_single_start_a_signal_ends_is_128_and_its_number() -> None:
     """As the shell reads it: SIGTERM's 15 is 143."""
     assert tool_run.run([support.tool("sh"), "-c", "kill -TERM $$"]) == 143

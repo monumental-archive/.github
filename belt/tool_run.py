@@ -84,13 +84,15 @@ def batches(command: list[str], files: list[str], limit: int) -> list[list[str]]
     """
     room = limit - sum(cost(word) for word in command)
     out: list[list[str]] = []
-    used = 0
+    # No room is left before the first invocation, so the first file starts it.
+    left = 0  # pragma: no mutate -- a string costs at least 9, so 1 holds none either
     for name in files:
-        if not out or used + cost(name) > room:
+        size = cost(name)
+        if size > left:
             out.append([])
-            used = 0
+            left = room
         out[-1].append(name)
-        used += cost(name)
+        left -= size
     return out
 
 
@@ -117,10 +119,7 @@ def over(
     """
     worst = 0
     for batch in batches(command, files, capacity(env)):
-        try:
-            worst = max(worst, started([*command, *batch], env))
-        except OSError as err:
-            unstarted(err, command[0])
+        worst = max(worst, run([*command, *batch], env))
     return worst
 
 
@@ -132,30 +131,17 @@ def run(
 ) -> int:
     """Start the tool once, its output its own, `stdin` its standard input.
 
-    Returns:
-        Its status as the shell reads it.
-
-    """
-    try:
-        return started(command, env, stdin)
-    except OSError as err:
-        unstarted(err, command[0])
-
-
-def started(
-    command: list[str], env: Mapping[str, str], stdin: bytes | None = None
-) -> int:
-    """Start one invocation, the lines already printed out first.
-
-    A tool that cannot be started is subprocess's `OSError`, which each
-    caller hands to `unstarted`.
+    The lines already printed are out first.
 
     Returns:
         Its status as the shell reads it.
 
     """
     sys.stdout.flush()
-    return status(subprocess.run(command, env=env, input=stdin).returncode)
+    try:
+        return status(subprocess.run(command, env=env, input=stdin).returncode)
+    except OSError as err:
+        unstarted(err, command[0])
 
 
 def unstarted(err: OSError, tool: str) -> NoReturn:

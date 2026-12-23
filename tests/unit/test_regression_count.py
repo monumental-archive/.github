@@ -533,12 +533,8 @@ def test_a_repository_git_refuses_to_read_is_ended_at_1(
 @pytest.mark.parametrize(
     ("ref", "said"),
     [
-        pytest.param("x\n", "HEAD is on a branch", id="no id"),
-        pytest.param(
-            f"{'01' * 20}\n",
-            "refs/heads/main has a commit",
-            id="no such object",
-        ),
+        pytest.param("x\n", "say whether HEAD is on a branch", id="no id"),
+        pytest.param(f"{'01' * 20}\n", "walk 'HEAD'", id="no such object"),
     ],
 )
 def test_a_broken_branch_is_ended_at_1(
@@ -549,9 +545,7 @@ def test_a_broken_branch_is_ended_at_1(
     status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err.startswith(
-        f"{TASK}: git could not say whether {said} (exit 128): fatal: "
-    )
+    assert err.startswith(f"{TASK}: git could not {said} (exit 128): fatal: ")
 
 
 def test_a_detached_head_is_walked(repo_case: RepoCase) -> None:
