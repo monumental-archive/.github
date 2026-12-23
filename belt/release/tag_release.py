@@ -116,7 +116,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, tracked
 from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
 
@@ -145,12 +145,14 @@ def untagged_writer() -> tuple[str, str] | None:
         commit wrote the changelog or a release tag contains the last.
 
     """
-    written = git("log", "-1", "--first-parent", "--format=%H %s", "--", CHANGELOG)
+    command = ["log", "-1", "--first-parent", "--format=%H %s", "--", CHANGELOG]
+    written = tracked.answer(f"find what wrote {CHANGELOG}", command).decode()
     if not written:
         print(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
         return None
     commit, _, subject = written.rstrip("\n").partition(" ")
-    tags = git("tag", "--list", "v[0-9]*", "--contains", commit).split()
+    command = ["tag", "--list", "v[0-9]*", "--contains", commit]
+    tags = tracked.answer("list the release tags", command).decode().split()
     if tags:
         print(
             f"nothing awaits a tag: {commit}, the last commit to write"
@@ -249,7 +251,7 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
             is missing.
 
     """
-    controls = git("ls-files", "*.control").splitlines()
+    controls = tracked.tracked("*.control")
     if not controls:
         return
     status, rows = previous_release.listing(repo)

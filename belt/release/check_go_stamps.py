@@ -17,14 +17,13 @@ on PATH: every file in staged/ is checked against `git rev-parse HEAD`.
 A build leg carries no belt, so this is stdlib Python run from the canon
 tree the leg recorded.
 
-Exit status: 0 every stamp holds, 1 refused, else go's or git's own.
+Exit status: 0 every stamp holds, 1 refused, else go's own.
 """
 
 import argparse
-import subprocess
 from pathlib import Path
 
-from belt import findings, go_toolchain
+from belt import findings, go_toolchain, tracked
 
 
 def check(binary: Path, head: str) -> None:
@@ -70,9 +69,8 @@ def check_staged() -> None:
         findings.RefusedError: nothing staged, or a binary refused.
 
     """
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], check=True, stdout=subprocess.PIPE, text=True
-    ).stdout.strip()
+    command = ["rev-parse", "HEAD"]
+    head = tracked.answer("name the released commit", command).decode().strip()
     binaries = sorted(p for p in Path("staged").glob("*") if p.is_file())
     if not binaries:
         raise findings.RefusedError(
@@ -86,14 +84,11 @@ def main(argv: list[str]) -> int:
     """Run the step.
 
     Returns:
-        The exit status: 0 every stamp holds, 1 refused, else the tool's.
+        The exit status: 0 every stamp holds, 1 refused, else go's.
 
     """
     argparse.ArgumentParser(
         prog="belt check-go-stamps", description="Run the step"
     ).parse_args(argv)
-    try:
-        check_staged()
-    except subprocess.CalledProcessError as e:
-        return e.returncode
+    check_staged()
     return 0

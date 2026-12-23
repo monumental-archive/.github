@@ -16,13 +16,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import coverage_floor, coverage_measure, findings, launcher
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
-from tests.support import shared as support
 from tests.unit.release.test_coverage_figures import (
     LEGS,
     OTHER,
@@ -31,6 +31,9 @@ from tests.unit.release.test_coverage_figures import (
     run_record,
     zipped,
 )
+
+if TYPE_CHECKING:
+    from tests.support import shared as support
 
 # `belt derive-coverage-floor`, in process: the forge (`gh`), the gate's
 # measurement (`mise run coverage:check`) and the extension's
@@ -605,9 +608,9 @@ def test_a_tree_git_cannot_read_stops_the_step(
 ) -> None:
     """No commit to read the figure of: git's own failure, nothing measured."""
     monkeypatch.setenv("GIT_DIR", str(derive_state.base / "no-repository"))
-    with pytest.raises(subprocess.CalledProcessError) as failed:
-        derive_state.derive(measure=False)
-    assert failed.value.returncode == support.GIT_FATAL
+    status, _, err = derive_state.derive(measure=False)
+    assert status == 1
+    assert "git could not name the commit to measure (exit 128): fatal: " in err
     assert not (derive_state.base / "gh.log").exists()
 
 

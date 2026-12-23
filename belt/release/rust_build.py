@@ -145,7 +145,14 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, decoded, findings, inputs, workflow_command
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    inputs,
+    tracked,
+    workflow_command,
+)
 from belt.release import exclude_flags
 
 
@@ -314,15 +321,10 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         subprocess.run(
             ["sudo", "apt-get", "install", "-y", "-qq", "musl-tools"], check=True
         )
-    epoch = (
-        environ.get("SOURCE_DATE_EPOCH")
-        or subprocess.run(
-            ["git", "log", "-1", "--pretty=%ct"],
-            check=True,
-            stdout=subprocess.PIPE,
-            text=True,  # pragma: no mutate -- Popen hands cargo a bytes epoch as it does a str one
-        ).stdout.strip()
-    )
+    epoch = environ.get("SOURCE_DATE_EPOCH")
+    if not epoch:
+        command = ["log", "-1", "--pretty=%ct"]
+        epoch = tracked.answer("date the last commit", command).decode().strip()
     workspace = environ.get("GITHUB_WORKSPACE") or str(Path.cwd())
     # Set outright rather than appended: this command owns the flag set,
     # so a caller's job-level RUSTFLAGS cannot half-apply it.

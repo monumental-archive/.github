@@ -831,11 +831,11 @@ def test_an_unreadable_listing_refuses_the_mint(upgrade_path: UpgradePath) -> No
 def test_a_git_read_that_fails_stops_the_step(
     mint: Mint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Outside a repository git's own failure is the step's status."""
+    """Outside a repository: git's own words, in one finding."""
     monkeypatch.chdir(mint.tmp)
     status, out, err = mint.run()
-    assert (status, out) == (128, "")
-    assert "not a git repository" in err
+    assert (status, out) == (1, "")
+    assert "git could not find what wrote CHANGELOG.md (exit 128): fatal: not a" in err
 
 
 def test_the_help_names_the_command(

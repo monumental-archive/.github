@@ -19,13 +19,15 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from belt import findings, launcher
 from belt.release import check_go_stamps
-from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import shared as support
 
 COMMAND = "check-go-stamps"
 
@@ -400,7 +402,10 @@ def test_outside_a_repository_git_fails_the_step(
     stamping = stamp({"tool": info("f" * 40)}, repo=False)
     status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
-    assert run.returncode == support.GIT_FATAL
+    assert run.returncode == 1
+    assert run.stderr.startswith(
+        "check-go-stamps: git could not name the released commit (exit 128): fatal: "
+    )
     assert not run.stdout
 
 

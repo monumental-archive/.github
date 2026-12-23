@@ -479,7 +479,6 @@ def test_a_bin_the_build_did_not_produce_is_refused(build: Build) -> None:
         (GNU, f"rustup target add {GNU}"),
         (MUSL, "sudo apt-get update -qq"),
         (MUSL, "sudo apt-get install -y -qq musl-tools"),
-        (GNU, "git log -1 --pretty=%ct"),
     ],
 )
 def test_a_failed_setup_exits_with_its_status(
@@ -488,6 +487,16 @@ def test_a_failed_setup_exits_with_its_status(
     """The tool said why; nothing runs after it, nothing is staged."""
     run = build({"TARGET": target, "SOURCE_DATE_EPOCH": ""}, fail=call)
     assert run.status == TOOL_FAILED
+    assert run.log[-1] == call
+    assert run.staged() == {}
+
+
+def test_an_epoch_git_cannot_give_is_refused_in_its_words(build: Build) -> None:
+    """No commit to date the build by: nothing is compiled, nothing staged."""
+    call = "git log -1 --pretty=%ct"
+    run = build({"TARGET": GNU, "SOURCE_DATE_EPOCH": ""}, fail=call)
+    assert run.status == 1
+    assert run.stderr.startswith("rust-build: git could not date the last commit (exit")
     assert run.log[-1] == call
     assert run.staged() == {}
 
