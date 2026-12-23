@@ -42,7 +42,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, identity, selections, typed_std
+from belt import findings, identity, selections, tracked, typed_std
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -108,7 +108,8 @@ def first_tag(*args: str) -> str | None:
         The tag, or None when there is none.
 
     """
-    listed = git("tag", *args, "--list", "v[0-9]*").stdout.splitlines()
+    command = ["tag", *args, "--list", "v[0-9]*"]
+    listed = tracked.answer("list the release tags", command).decode().splitlines()
     return listed[0] if listed else None
 
 

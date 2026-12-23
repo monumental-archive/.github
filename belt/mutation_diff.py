@@ -33,7 +33,6 @@ Imported, never run; stdlib only.
 """
 
 import re
-import subprocess
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -75,23 +74,14 @@ def label(language: str) -> str:
     return f"{findings.task_name()}: {language}"
 
 
-def git(*args: str) -> bytes:
-    """Run one git command in the checkout.
+def touched(*command: str) -> bytes:
+    """Ask git what the change touched.
 
     Returns:
         What it printed.
 
-    Raises:
-        tracked.GitUnanswerableError: git exited with any status but 0.
-
     """
-    done = subprocess.run(["git", *args], capture_output=True)
-    if done.returncode != 0:
-        raise tracked.GitUnanswerableError(
-            f"git could not say what the change touched (exit {done.returncode}):"
-            f" {done.stderr.decode(errors='replace').strip()}"
-        )
-    return done.stdout
+    return tracked.answer("say what the change touched", command)
 
 
 def patch(base: str) -> bytes:
@@ -101,7 +91,7 @@ def patch(base: str) -> bytes:
         The unified diff, `a/` and `b/` before its paths.
 
     """
-    return git("diff", *PINNED, base, "--")
+    return touched("diff", *PINNED, base, "--")
 
 
 def added(base: str) -> dict[str, list[range]]:
@@ -118,9 +108,9 @@ def added(base: str) -> dict[str, list[range]]:
         Each file's runs of added lines, in the file's order.
 
     """
-    listed = git("diff", "--name-only", "--find-renames", "-z", base, "--")
+    listed = touched("diff", "--name-only", "--find-renames", "-z", base, "--")
     flags = ("--unified=0", "--inter-hunk-context=0")
-    diff = git("diff", *PINNED, *flags, base, "--").decode(errors="replace")
+    diff = touched("diff", *PINNED, *flags, base, "--").decode(errors="replace")
     parts = SECTION.split(diff)[1:]
     found: dict[str, list[range]] = {}
     for path, part in zip(tracked.split(listed), parts, strict=True):
@@ -140,7 +130,9 @@ def changed(base: str) -> list[str]:
         under both names.
 
     """
-    return tracked.split(git("diff", "--name-only", "--no-renames", "-z", base, "--"))
+    return tracked.split(
+        touched("diff", "--name-only", "--no-renames", "-z", base, "--")
+    )
 
 
 def mise_entry(tool: str, lock: bytes) -> object:
@@ -187,8 +179,8 @@ def whole(base: str, adoption: str, locks: Locks) -> str | None:
         entry = locks.get(PurePosixPath(path).name)
         if entry is None:
             continue
-        held = tracked.split(git("ls-tree", "--name-only", "-z", base, "--", path))
-        before = git("show", f"{base}:{path}") if held else b""
+        held = tracked.split(touched("ls-tree", "--name-only", "-z", base, "--", path))
+        before = touched("show", f"{base}:{path}") if held else b""
         after = Path(path).read_bytes() if Path(path).is_file() else b""
         if entry(before) != entry(after):
             return f"the change moves the leg's tool in {path}"

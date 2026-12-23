@@ -74,13 +74,8 @@ def status() -> list[str]:
         `git status --porcelain=v1`'s lines.
 
     """
-    listed = subprocess.run(
-        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-        capture_output=True,
-        check=True,
-        text=True,
-    ).stdout
-    return listed.splitlines()
+    command = ["status", "--porcelain=v1", "--untracked-files=all"]
+    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
 
 
 def spelled(state: list[str]) -> list[str]:

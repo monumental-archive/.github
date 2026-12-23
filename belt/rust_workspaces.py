@@ -35,6 +35,7 @@ finding in git's own words (#2453).
 stdlib only.
 """
 
+import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -63,21 +64,9 @@ def toplevel() -> Path:
     Returns:
         The top directory.
 
-    Raises:
-        GitUnanswerableError: git exited with any status but 0.
-
     """
-    done = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        text=True,
-    )
-    if done.returncode != 0:
-        raise tracked.GitUnanswerableError(
-            f"git could not name the tree (exit {done.returncode}):"
-            f" {done.stderr.strip()}"
-        )
-    return Path(done.stdout.strip()).resolve()
+    named = tracked.answer("name the tree", ["rev-parse", "--show-toplevel"])
+    return Path(os.fsdecode(named).strip()).resolve()
 
 
 def locate(manifest: str) -> Path:

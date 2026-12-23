@@ -127,16 +127,6 @@ def say(line: str) -> None:
     print(f"{LABEL}: {line}", flush=True)
 
 
-def git(*args: str) -> bytes:
-    """Run git in the checkout, reading what it prints.
-
-    Returns:
-        Its standard output.
-
-    """
-    return subprocess.run(["git", *args], capture_output=True, check=True).stdout
-
-
 def parents() -> int:
     """Count HEAD's parents.
 
@@ -144,7 +134,8 @@ def parents() -> int:
         The number of parents of HEAD.
 
     """
-    return len(git("rev-list", "--parents", "-n", "1", "HEAD").split()) - 1
+    command = ["rev-list", "--parents", "-n", "1", "HEAD"]
+    return len(tracked.answer("read HEAD's parents", command).split()) - 1
 
 
 def features(document: object, crate: str) -> list[str]:
@@ -248,19 +239,29 @@ def lines(text: bytes) -> list[str]:
     return split if split[-1] else split[:-1]
 
 
+def shown(name: str) -> bytes:
+    """Read a file as a commit holds it.
+
+    Returns:
+        Its content.
+
+    """
+    return tracked.answer(f"read {name}", ["show", name])
+
+
 def snapshots(verdict: Verdict) -> None:
     """Hold each schema snapshot the base tracks to the head's."""
-    listed = lines(git("ls-tree", "-r", "--name-only", "HEAD^1"))
-    for snapshot in listed:
+    base = ["ls-tree", "-r", "--name-only", "HEAD^1"]
+    for snapshot in lines(tracked.answer("list the base's files", base)):
         if snapshot != SNAPSHOT and not snapshot.endswith(f"/{SNAPSHOT}"):
             continue
         if not tracked.has(snapshot):
             verdict.breaks.append((snapshot, "tracked in the base and not in the head"))
             continue
-        kept = set(lines(git("show", f"HEAD:{snapshot}")))
+        kept = set(lines(shown(f"HEAD:{snapshot}")))
         lost = [
             line
-            for line in lines(git("show", f"HEAD^1:{snapshot}"))
+            for line in lines(shown(f"HEAD^1:{snapshot}"))
             if line and line not in kept
         ]
         verdict.breaks += [(snapshot, f"lost {line}") for line in lost]
@@ -281,7 +282,8 @@ def workspaces(scratch: Path) -> tuple[object, object]:
     """
     base = scratch / "base"  # pragma: no mutate -- a scratch name only this reads
     base.mkdir()
-    archives.extract(git("archive", "--format=tar.gz", "HEAD^1"), base)
+    command = ["archive", "--format=tar.gz", "HEAD^1"]
+    archives.extract(tracked.answer("archive the base", command), base)
     head = cargo_workspace.workspace()
     if not (base / "Cargo.toml").is_file():
         return None, head

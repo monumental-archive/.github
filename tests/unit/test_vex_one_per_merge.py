@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import vex_one_per_merge
+from belt import tracked, vex_one_per_merge
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -301,12 +301,29 @@ def test_no_origin_main_skips_by_name(
     assert said.at == [said.getvalue()] == [f"{TASK}: no origin/main, skipped\n"]
 
 
+def test_an_origin_main_naming_no_object_is_not_the_skip(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ref is there and leads nowhere: refused, never `no origin/main`."""
+    tree.enter(monkeypatch, tree.task_env(""))
+    ref = tree.dir / ".git" / "refs" / "remotes" / "origin" / "main"
+    ref.write_text(f"{'01' * 20}\n")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the commits ahead of origin/main \(exit 128\): ",
+    ):
+        vex_one_per_merge.main([])
+
+
 def test_a_git_that_fails_ends_the_task(
     tree: Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A range git cannot read raises; it is never read as no decisions."""
     tree.enter(monkeypatch, tree.task_env(""))
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the decisions changed \(exit 128\): ",
+    ):
         vex_one_per_merge.changed("origin/main...no-such-branch")
 
 

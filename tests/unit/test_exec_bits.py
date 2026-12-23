@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import exec_bits
+from belt import exec_bits, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -179,7 +179,10 @@ def test_a_git_that_cannot_answer_ends_the_lint(
     """Outside a repository `git ls-files` fails: raised, never read as no mode."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not read the scripts' modes \(exit 128\): ",
+    ):
         exec_bits.modes(["a.sh"])
 
 

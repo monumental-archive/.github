@@ -41,7 +41,6 @@ import dataclasses
 import datetime as dt
 import itertools
 import re
-import subprocess
 from pathlib import Path
 
 from belt import decoded, project_licence, tracked
@@ -98,16 +97,14 @@ def last_commit_date() -> str:
     """Date the tree's last commit, as the default date-released.
 
     Returns:
-        The committer date, YYYY-MM-DD; today's, in UTC, where git has
-        no commit to read.
+        The committer date, YYYY-MM-DD; today's, in UTC, on a branch
+        with no commit yet.
 
     """
-    done = subprocess.run(
-        ["git", "log", "-1", "--format=%cs"], capture_output=True, text=True
-    )
-    if done.returncode == 0:
-        return done.stdout.strip()
-    return dt.datetime.now(dt.UTC).date().isoformat()
+    if tracked.unborn():
+        return dt.datetime.now(dt.UTC).date().isoformat()
+    command = ["log", "-1", "--format=%cs"]
+    return tracked.answer("date the last commit", command).decode().strip()
 
 
 def first(lines: list[str], prefix: str) -> str:

@@ -344,6 +344,38 @@ def test_a_ref_exists_by_its_full_name(name: str, *, exists: bool, born: Path) -
     assert tracked.ref(name, root=born) is exists
 
 
+def test_a_commit_is_named_by_any_revision_of_it(born: Path) -> None:
+    """A name and the id itself: the full id, as git prints it."""
+    head = tracked.answer("name HEAD", ["rev-parse", "HEAD"], born).decode().strip()
+    assert tracked.commit("main", root=born) == head
+    assert tracked.commit(head, root=born) == head
+
+
+@pytest.mark.parametrize(
+    "revision",
+    ["HEAD^", "0" * 40, "01" * 20, "no-such-name", "HEAD:kept", ""],
+    ids=["a root's parent", "zeros", "absent", "no such name", "a blob", "empty"],
+)
+def test_a_revision_that_is_no_commit_is_none(revision: str, born: Path) -> None:
+    """Every way of there being none, and no refusal (#2803)."""
+    assert tracked.commit(revision, root=born) is None
+
+
+def test_a_commit_git_cannot_ask_after_is_not_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A git that fails: its status and its words, never "no such commit"."""
+    fail_git(tmp_path / "stubs", monkeypatch)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether 'HEAD' is a commit \(exit 128\):"
+            r" git: planted failure$"
+        ),
+    ):
+        tracked.commit("HEAD")
+
+
 def test_a_ref_git_cannot_ask_after_is_not_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

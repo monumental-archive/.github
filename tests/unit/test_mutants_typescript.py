@@ -1386,8 +1386,9 @@ def test_a_tree_git_cannot_read_after_the_run_ends_the_leg(
 ) -> None:
     """No git can say what the run left changed: its error ends the leg."""
     planted_state.plant(*KILLED)
-    with pytest.raises(subprocess.CalledProcessError):
-        planted_state.run_leg(PLANT_UNTREE="1")
+    done, _ = planted_state.run_leg(PLANT_UNTREE="1")
+    assert done.returncode == 1
+    assert "git could not read the tree's state (exit 128): fatal: " in done.stderr
 
 
 def test_an_empty_report_file_is_no_report(planted_state: Planted) -> None:

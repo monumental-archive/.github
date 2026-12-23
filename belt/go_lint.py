@@ -61,13 +61,9 @@ def cache() -> str:
         The cache directory's path.
 
     """
-    git_dir = subprocess.run(
-        ["git", "rev-parse", "--absolute-git-dir"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.removesuffix("\n")
-    return f"{git_dir}/golangci-lint"
+    command = ["rev-parse", "--absolute-git-dir"]
+    named = os.fsdecode(tracked.answer("name its directory", command))
+    return f"{named.removesuffix('\n')}/golangci-lint"
 
 
 def golangci(directory: str, env: dict[str, str], *args: str) -> int:

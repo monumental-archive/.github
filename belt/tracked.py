@@ -28,6 +28,9 @@ different files.
   path or a commit of that name being no ref. Raises
   `GitUnanswerableError` as `has` does. `ORIGIN_MAIN` is the default
   branch's, which the commit lints ask for.
+- `commit(revision, root=None)`: the id of the commit a revision names,
+  None where it names none (#2803): an absent sha, a root commit's
+  parent, a blob. Raises `GitUnanswerableError` as `has` does.
 - `answer(what, command, root=None)`: git's standard output for any
   other command, as bytes, the environment as `tracked`'s. Raises
   `GitUnanswerableError` on any git status but 0, saying git could not
@@ -208,6 +211,22 @@ def ref(name: str, root: Path | None = None) -> bool:
     """
     question = ["show-ref", "--exists", name]
     return _asked(f"{name} exists", question, root, no=2) is not None
+
+
+def commit(revision: str, root: Path | None = None) -> str | None:
+    """Name the commit a revision is, where the repository holds one.
+
+    `rev-parse --quiet` alone tells no such commit, 1, from a repository
+    git cannot read, 128: `cat-file -e` answers 128 to both.
+
+    Returns:
+        Its full id; None when git exits 1. Any other status is
+        `_asked`'s refusal.
+
+    """
+    question = ["rev-parse", "--quiet", "--verify", f"{revision}^{{commit}}"]
+    named = _asked(f"{revision!r} is a commit", question, root)
+    return None if named is None else named.decode().strip()
 
 
 def _asked(

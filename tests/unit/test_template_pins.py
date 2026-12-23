@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, identity, launcher, template_pins
+from belt import findings, identity, launcher, template_pins, tracked
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -370,6 +370,17 @@ def test_no_release_tag_skips_the_release_check_by_name(
         " skipped)"
     )
     assert out.splitlines() == [expected]
+
+
+def test_tags_git_cannot_list_are_not_no_tags(pins: Pins) -> None:
+    """An unreadable config: git's refusal, never the skip for a clone with none."""
+    with (pins.tree / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the release tags \(exit 128\): fatal: bad config ",
+    ):
+        template_pins.released([pins.sha])
 
 
 def test_not_utf8_is_the_one_refusal(pins: Pins) -> None:

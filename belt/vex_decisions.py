@@ -62,7 +62,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
     args.out.write_bytes(b"")
-    if vex_one_per_merge.is_commit(args.before):
+    if tracked.commit(args.before) is not None:
         mode: list[str] = []
         none = NO_RANGE
         files = vex_one_per_merge.changed(f"{args.before}..")

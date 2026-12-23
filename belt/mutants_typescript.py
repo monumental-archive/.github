@@ -886,12 +886,8 @@ def changed() -> list[str]:
         One `git status --porcelain` line per changed tracked file.
 
     """
-    return subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=no"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
+    command = ["status", "--porcelain", "--untracked-files=no"]
+    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
 
 
 def disk_free() -> str:
