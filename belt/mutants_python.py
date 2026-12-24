@@ -50,6 +50,13 @@ linked to a mutant (#2177); so is every other outcome that is not a
 kill (`suspicious`, `segfault`, `not checked`). The counts are
 written for the totals job, a timeout among the killed.
 
+A SURVIVOR'S CHANGE IS SHOWN (#3067): under the finding that names it,
+what `mutmut show` prints, the mutant's diff, on the finding's own
+stream so nothing comes between them. A survivor alone: a `no tests`
+mutant's remedy is a row that reaches the function, whatever the
+mutant changed. A `mutmut show` that fails is a finding naming the
+mutant, and the rest of the verdict is still written.
+
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's modules, sorted, from the
 k-th, and runs mutmut on those modules' mutants; each shard pays the
@@ -79,6 +86,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -101,6 +109,7 @@ SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
 KILLED = frozenset({"killed", "timeout"})
+SURVIVED = "survived"
 EXIT_RED = 1
 EXIT_USAGE = 2
 # One result line of `mutmut results --all true`.
@@ -228,7 +237,7 @@ def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
     for name, status in sorted(judged.items()):
         if status in KILLED:
             continue
-        if status == "survived":
+        if status == SURVIVED:
             module, function = function_of(name)
             survivors[f"{module}.{function}"].append(name)
         else:
@@ -287,9 +296,45 @@ def listing(venv: str) -> str:
 
     """
     argv = [venv, "-m", "mutmut", "results", "--all", "true"]
-    return subprocess.run(
-        argv, env=environment(), capture_output=True, text=True
-    ).stdout
+    return subprocess.run(argv, capture_output=True, text=True).stdout
+
+
+def show(venv: str, name: str) -> None:
+    """Print one mutant's diff as mutmut prints it, where findings go.
+
+    Raises:
+        findings.RefusedError: mutmut cannot show the mutant, its own
+            words above.
+
+    """
+    argv = [venv, "-m", "mutmut", "show", name]
+    status = subprocess.run(argv, stdout=sys.stderr).returncode
+    if status != 0:
+        raise findings.RefusedError(
+            f"mutmut show {name} exited {status}; see above", subject=LEG
+        )
+
+
+def report(venv: str, judged: dict[str, str]) -> bool:
+    """Write the verdict's findings, each survivor's diff under its own.
+
+    A diff mutmut cannot show is refused where it stands, and the walk
+    goes on: it hides no other finding.
+
+    Returns:
+        Whether the shard is red.
+
+    """
+    red = verdict(judged)
+    for subject, message, names in red:
+        findings.finding(subject, message, names)
+        for name in names:
+            if judged[name] == SURVIVED:
+                try:
+                    show(venv, name)
+                except findings.RefusedError as refused:
+                    refused.write()
+    return bool(red)
 
 
 def adoption() -> list[str] | Skip:
@@ -394,9 +439,7 @@ def judge(venv: str, mine: list[str], where: str) -> int:
         raise findings.RefusedError("mutmut generated no mutant", subject=LEG)
     killed = sum(1 for s in judged.values() if s in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
-    red = verdict(judged)
-    for subject, message, names in red:
-        findings.finding(subject, message, names)
+    red = report(venv, judged)
     print(f"{LABEL}: {len(judged)} mutant(s), {killed} killed, shard {where}")
     return EXIT_RED if red else 0
 
