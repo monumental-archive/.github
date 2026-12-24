@@ -4460,6 +4460,33 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     4.10.3, `@fast-check/vitest` 0.6.0, vitest 5.1.2: the same digests
     on both; a property under `fc.interruptAfterTimeLimit(100)` recorded
     21 of 200 runs, interrupted.
+  - **A record names the test its property ran in** (#3107, 2026-12-24).
+    At first the name was `expect.getState().currentTestName`, one value
+    for the whole worker, set as each test starts: under
+    `describe.concurrent` every record took the name of the last test
+    started, and a replay line named a property that had not failed. The
+    setup file now keeps each test's own context, in an
+    `AsyncLocalStorage` that vitest's `aroundEach` enters around the
+    test, and records its `fullTestName`, spelled as `currentTestName`
+    was. Probed on vitest 5.1.2 and fast-check 4.11.0, three properties
+    in one `describe.concurrent` (A holds and is slow, B fails, C holds),
+    20 runs each, vitest naming B as the failure. Before, the records
+    (digest, runs) were all C's: `d6021ed1` 20, `824f95c0` 20 and the
+    failed `090b871b` 6. After, the same three in the same order are
+    `side by side > C mid holds`, `side by side > A slow holds` and
+    `side by side > B fast fails`, the failed one B's.
+    A property in `beforeAll` left one record, `outside a test`, and two
+    awaited together in one test left two under that test's name. The
+    store is made once per worker, under a registered symbol on
+    `globalThis`: with vitest's `isolate: false` the setup file runs
+    again for each file a worker takes, while fast-check stays loaded
+    with the first run's plugin. Measured through the leg on vitest
+    5.1.2 and fast-check 5.0.1, one worker, `isolate: false`: a store
+    made on each run left every property of every file after the first
+    `outside a test`, and the worker's one store named each by its own
+    test, as under the default isolation. The
+    records come in the order the properties ended, so the belt sorts
+    them by file, test and digest before it prints them.
   - **A shard is a share of the runs, not of the files** (#3057): a file
     cannot be split and its runs can. `ORG_SHARD=k/n` runs every
     property file at its share of the 200 or the 10,000, at the seed

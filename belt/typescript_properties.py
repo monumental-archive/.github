@@ -79,12 +79,19 @@ one plugin, fast-check's own mechanism since 4.10.0. It digests each
 example as it runs, keeping none, and as each property ends it appends
 one record to the file ORG_PROPERTY_RECORDS names: the test, the runs
 and the seed fast-check reports, whether the run was interrupted, the
-digest, and a failure's replay path. fast-check still throws its own
-report of a failure, after the record is written, so a failure found
-survives a process that dies later. The belt holds every record to the
-seed and the run count this shard was dealt, and prints each as one
-line: two gate runs of one commit print the same lines, which is the
-determinism claim made visible. vitest exits 0 for a filter that
+digest, and a failure's replay path. The test is the one the property
+ran in, kept in an AsyncLocalStorage that vitest's `aroundEach` enters
+around each test (#3107): `expect`'s `currentTestName` is one value for
+the whole worker, so with tests side by side it names the last started.
+The store is one per worker, since an instance keeps the plugin of the
+first file a worker sets up. A property run in a hook, or as its file
+loads, is `outside a test`.
+fast-check still throws its own report of a failure, after the record is
+written, so a failure found survives a process that dies later. The belt
+holds every record to the seed and the run count this shard was dealt,
+and prints each as one line, ordered by file, test and digest, whichever
+ended first: two gate runs of one commit print the same lines, which is
+the determinism claim made visible. vitest exits 0 for a filter that
 matched nothing it could run, or for a file no project includes, so its
 JSON report is the proof that each property file ran a test and that no
 other file ran; and `onInit` changing a project's config is not a
@@ -133,9 +140,10 @@ DEFAULT_EXCLUDE = ["**/node_modules/**", "**/.git/**"]
 
 SETUP = """\
 // Written by the belt's typescript_properties.py for one run (#1549).
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
-import { expect } from "vitest";
+import { aroundEach, expect } from "vitest";
 
 const seed = Number(process.env.ORG_PROPERTY_SEED);
 const numRuns = Number(process.env.ORG_PROPERTY_RUNS);
@@ -158,6 +166,15 @@ const records = process.env.ORG_PROPERTY_RECORDS;
 if (!records) {
   throw new Error("typescript-properties: ORG_PROPERTY_RECORDS is unset");
 }
+// The test each property runs in, however many run side by side:
+// vitest's own currentTestName is the worker's, the last test started.
+// The store is made once per worker: with `isolate: false` this file runs
+// again for each test file, while a fast-check instance keeps the first
+// run's plugin, which must read the store every later run enters.
+const running: AsyncLocalStorage<any> = (
+  (globalThis as any)[Symbol.for("org.property.test")] ??= new AsyncLocalStorage()
+);
+aroundEach((runTest, { task }) => running.run(task, runTest));
 for (const fc of found) {
   if (typeof fc.installGlobalPlugin !== "function") {
     throw new Error(
@@ -180,10 +197,9 @@ for (const fc of found) {
       // Records and never throws: fast-check's own report of a failure
       // follows it.
       onAllRunsComplete: (out: any) => {
-        const { testPath, currentTestName } = expect.getState();
         const record = {
-          file: testPath,
-          test: currentTestName ?? "outside a test",
+          file: expect.getState().testPath,
+          test: running.getStore()?.fullTestName ?? "outside a test",
           runs: out.numRuns,
           seed: out.seed,
           interrupted: out.interrupted,
@@ -462,16 +478,6 @@ class Record:
         )
 
 
-def by_file(record: Record) -> str:
-    """Order the records by the file each is of.
-
-    Returns:
-        The file.
-
-    """
-    return record.file
-
-
 def recorded(source: bytes) -> list[Record]:
     """Read the records the setup file appended, a JSON object to a line.
 
@@ -479,8 +485,8 @@ def recorded(source: bytes) -> list[Record]:
     readers.
 
     Returns:
-        Each property's record, file by file, a file's own in the order
-        they ended: which file ends first is the machine's to say.
+        Each property's record, by file, then test, then examples: which
+        property ends first is the machine's to say.
 
     """
     out: list[Record] = []
@@ -502,7 +508,8 @@ def recorded(source: bytes) -> list[Record]:
                 path=None if path is None else decoded.as_str(path, f"{where}: path"),
             )
         )
-    return sorted(out, key=by_file)
+    out.sort(key=lambda record: (record.file, record.test, record.examples))
+    return out
 
 
 @dataclass(frozen=True)
