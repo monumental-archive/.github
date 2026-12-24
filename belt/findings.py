@@ -7,6 +7,7 @@ one JSON object on one line,
 
     {"v": 1, "task": …, "subject": …, "message": …, "detail": […]}
 
+a `Record` at `VERSION`, which belt/finding_records.py reads back,
 appended to the file the writer names (#1976): `ORG_FINDINGS` when it
 is set and not empty; unset on a runner (`RUNNER_TEMP` and `GITHUB_JOB`
 both set), `${RUNNER_TEMP}/findings/${GITHUB_JOB}-<16 lowercase
@@ -61,7 +62,7 @@ import os
 import random
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from belt import workflow_command
 
@@ -69,6 +70,17 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 VERSION = 1
+
+
+class Record(TypedDict):
+    """One finding's record: its keys, every one of them required."""
+
+    v: int
+    task: str
+    subject: str
+    message: str
+    detail: list[str]
+
 
 # This process's suffix of the job's findings file, drawn on its first
 # record: two processes of one job never share a file (#1976).
@@ -117,13 +129,12 @@ def record(task: str, subject: str, message: str, detail: Iterable[str]) -> str:
         The record: one JSON object, one line.
 
     """
-    lines: list[str] = list(detail)
-    fields: dict[str, object] = {
+    fields: Record = {
         "v": VERSION,
         "task": task,
         "subject": subject,
         "message": message,
-        "detail": lines,
+        "detail": list(detail),
     }
     return json.dumps(
         fields,

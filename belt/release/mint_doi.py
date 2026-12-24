@@ -19,7 +19,7 @@ latest PUBLISHED version), consulted before acting and again after a
 failed publish. The truth is the archive's state, never an HTTP status.
 
 stdlib only (`urllib`, `json`): no YAML library enters the canon to read
-three fields out of CITATION.cff (`read_citation`).
+three fields out of CITATION.cff (`read_citation`, belt/citation.py).
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
-import itertools
 import json
 import re
 import subprocess
@@ -40,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, override
 from urllib.parse import quote
 
-from belt import decoded, findings, inputs, typed_std, workflow_command
+from belt import citation, decoded, findings, inputs, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -66,8 +65,6 @@ RECOVERY_SPACING = 20
 LISTING_PAGE = 100
 LISTING_MAX_PAGES = 1000
 SPDX_ID = re.compile(r"[A-Za-z0-9.+-]+")
-FAMILY = re.compile(r'^\s*- family-names:\s*"?([^"]*?)"?\s*$')
-GIVEN = re.compile(r'^\s*given-names:\s*"?([^"]*?)"?\s*$')
 ALREADY = (
     "**Already published** — a previous attempt minted this version's DOI;"
     " this run converged on it (#484)."
@@ -278,55 +275,6 @@ def compact(value: object) -> str:
         separators=(",", ":"),
         ensure_ascii=False,  # pragma: no mutate -- None is as false
     )
-
-
-@dataclass(frozen=True)
-class Citation:
-    """The three things CITATION.cff is read for."""
-
-    creators: list[str]
-    licence: str
-    concept_doi: str
-
-
-def read_citation(text: str) -> Citation:
-    """Read authors, the licence line and the concept DOI.
-
-    The file is fix:citation's render, so its format is the generator's:
-    these reads parse what the generator writes, and nothing more.
-
-    - An author is a `- family-names:` line followed by a
-      `given-names:` line; it is credited as "family, given".
-    - The licence is the rest of the first `license: ` line, verbatim.
-    - The concept DOI is the last word of the first line containing
-      `value:` at or after the `identifiers:` line; empty when absent.
-
-    Returns:
-        The three fields, unvalidated.
-
-    """
-    lines = text.splitlines()
-    creators = []
-    for here, after in itertools.pairwise(lines):
-        family, given = FAMILY.match(here), GIVEN.match(after)
-        if family and given:
-            creators.append(f"{family.group(1)}, {given.group(1)}")
-    licence = next(
-        (
-            line.removeprefix("license: ")
-            for line in lines
-            if line.startswith("license: ")
-        ),
-        "",
-    )
-    identifiers = itertools.dropwhile(
-        lambda line: not line.startswith("identifiers:"), lines
-    )
-    concept = next(
-        (line.split()[-1] for line in identifiers if "value:" in line),
-        "",
-    )
-    return Citation(creators, licence, concept)
 
 
 def licence_ids(licence: str) -> list[str]:
@@ -709,7 +657,7 @@ class Mint:
                 annotate=True,
             )
 
-    def fetch(self) -> tuple[bytes, Citation]:
+    def fetch(self) -> tuple[bytes, citation.Citation]:
         """Fetch the tag's source tarball and its CITATION.cff.
 
         The tarball is GitHub's own of the tag, so the DOI names the
@@ -749,7 +697,7 @@ class Mint:
                 " from REUSE.toml (fix:citation; lint:citation gates this upstream)",
                 annotate=True,
             )
-        return tar.stdout, read_citation(text)
+        return tar.stdout, citation.read_citation(text)
 
     def check_vocabulary(self, licence: str) -> None:
         """Ask Zenodo's licence vocabulary for every id, before any deposit.
@@ -940,7 +888,7 @@ class Mint:
                 annotate=True,
             )
 
-    def metadata(self, cff: Citation, pipeline: str) -> str:
+    def metadata(self, cff: citation.Citation, pipeline: str) -> str:
         """Write the legacy deposit's metadata document.
 
         Returns:
@@ -1062,7 +1010,7 @@ class Mint:
         self.ids = licence_ids(cff.licence)
         self.check_vocabulary(cff.licence)
         metadata = self.metadata(cff, pipeline)
-        if cff.concept_doi:
+        if cff.concept_doi is not None:
             concept_recid = self.concept_record(cff.concept_doi)
             # One read answers two questions: is the goal state already
             # true (a rerun after a lost publish response), and if not,

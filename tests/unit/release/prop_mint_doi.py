@@ -1,4 +1,4 @@
-"""mint_doi.py's readers and renderer, on any CITATION.cff and value.
+"""What mint_doi.py reads and renders, on any CITATION.cff and value.
 
 The properties of `test_mint_doi.py`'s fixed rows (#1556):
 
@@ -20,7 +20,7 @@ the ordinary suite (`mise run test`) never imports this file.
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import citation, decoded, findings
 from belt.release import mint_doi as mint
 
 SPDX = st.from_regex(r"[A-Za-z0-9.+-]{1,12}", fullmatch=True)
@@ -85,9 +85,9 @@ def ids_or_refusal(licence: str) -> list[str] | None:
 @given(st.text())
 def test_read_citation_answers(text: str) -> None:
     """Any text: three fields, never a raise."""
-    cite = mint.read_citation(text)
+    cite = citation.read_citation(text)
     assert isinstance(cite.licence, str)
-    assert isinstance(cite.concept_doi, str)
+    assert isinstance(cite.concept_doi, str | None)
 
 
 @given(st.text())
@@ -120,7 +120,7 @@ def test_author_and_concept(
         *lines,
         *after,
     ])
-    cite = mint.read_citation(text)
+    cite = citation.read_citation(text)
     assert f"{family}, {given_}" in cite.creators
     assert cite.concept_doi == doi
 

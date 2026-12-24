@@ -122,7 +122,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, findings, inputs, launcher, typed_std
+from belt import decoded, finding_records, findings, inputs, launcher, typed_std
 
 EXIT_ERROR = 2
 LABEL = "red-check"
@@ -159,8 +159,6 @@ LEG = re.compile(r" \([^()]*\)$")
 # The last line of a body written from findings: each one's hash.
 HASHES = re.compile(r"^<!-- findings: ([0-9a-f ]*) -->$", re.MULTILINE)
 HASH_LENGTH = 16
-RECORD_KEYS = frozenset({"v", "task", "subject", "message", "detail"})
-RECORD_VERSION = 1
 
 
 class StandingIssueError(findings.RefusedError):
@@ -213,44 +211,6 @@ class Entry:
     job: Job
     tail: Excerpt | None
     missing: str | None
-
-
-@dataclass(frozen=True)
-class Finding:
-    """One record a check wrote through a findings writer (#1890)."""
-
-    task: str
-    subject: str
-    message: str
-    detail: tuple[str, ...] = ()
-
-    @property
-    def digest(self) -> str:
-        """Hash the finding's identity: its task, subject and message.
-
-        Returns:
-            The first HASH_LENGTH hex characters of its SHA-256.
-
-        """
-        fields: list[str] = [self.task, self.subject, self.message]
-        identity = json.dumps(
-            fields,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        return hashlib.sha256(identity.encode()).hexdigest()[:HASH_LENGTH]
-
-
-@dataclass(frozen=True)
-class Findings:
-    """Every record in a run's findings files, and the lines that were not.
-
-    `refused` names each line that is not a record, `<file>:<line>:
-    <reason>`, and each file that could not be read, `<file>: <reason>`.
-    """
-
-    records: tuple[Finding, ...]
-    refused: tuple[str, ...]
 
 
 class Args(argparse.Namespace):
@@ -598,58 +558,20 @@ def read_tail(repo: str, job: Job) -> Entry:
     return Entry(job, tail(log), None)
 
 
-def record(line: bytes) -> Finding:
-    """Read one line of a findings file as a record.
+def digest(found: finding_records.Finding) -> str:
+    """Hash a finding's identity: its task, subject and message.
 
     Returns:
-        The finding: the five keys, each of its type.
-
-    Raises:
-        UndecodableError: the line is not such a record, by name.
+        The first HASH_LENGTH hex characters of its SHA-256.
 
     """
-    item = decoded.as_object(decoded.load_json(line), "the record")
-    if set(item) != RECORD_KEYS:
-        keys, wanted = ", ".join(sorted(item)), ", ".join(sorted(RECORD_KEYS))
-        raise decoded.UndecodableError(f"the record's keys are {keys}, not {wanted}")
-    version = decoded.as_int(item["v"], "v")
-    if version != RECORD_VERSION:
-        raise decoded.UndecodableError(f"v is {version}, not {RECORD_VERSION}")
-    detail = decoded.as_array(item["detail"], "detail")
-    return Finding(
-        decoded.as_str(item["task"], "task"),
-        decoded.as_str(item["subject"], "subject"),
-        decoded.as_str(item["message"], "message"),
-        tuple(decoded.as_str(x, f"detail {at}") for at, x in enumerate(detail)),
+    fields: list[str] = [found.task, found.subject, found.message]
+    identity = json.dumps(
+        fields,
+        ensure_ascii=False,  # pragma: no mutate -- None is as false
+        separators=(",", ":"),
     )
-
-
-def read_findings(directory: Path) -> Findings:
-    """Read every record in a run's findings files.
-
-    Returns:
-        The records, file by file in name order, and the lines (or files
-        that could not be read) that were not records, each with its
-        reason. A blank line is neither. A directory that is not there
-        holds none.
-
-    """
-    records: list[Finding] = []
-    refused: list[str] = []
-    for path in sorted(directory.glob("*.jsonl")):
-        try:
-            data = path.read_bytes()
-        except OSError as err:
-            refused.append(f"{path.name}: {err.strerror}")
-            continue
-        for number, line in enumerate(data.splitlines(), start=1):
-            if not line.strip():
-                continue
-            try:
-                records.append(record(line))
-            except decoded.UndecodableError as err:
-                refused.append(f"{path.name}:{number}: {err}")
-    return Findings(tuple(records), tuple(refused))
+    return hashlib.sha256(identity.encode()).hexdigest()[:HASH_LENGTH]
 
 
 def seen_hashes(previous: Issue | None) -> frozenset[str]:
@@ -673,7 +595,7 @@ class Listed:
     `outside` is a finding whose task no red job's failing step ran.
     """
 
-    finding: Finding
+    finding: finding_records.Finding
     new: bool
     outside: bool = False
 
@@ -692,7 +614,7 @@ class Listing:
 
 
 def listing(
-    recorded: Findings | None,
+    recorded: finding_records.Findings | None,
     seen: frozenset[str],
     mine: frozenset[str],
     ran: frozenset[str],
@@ -711,12 +633,12 @@ def listing(
     """
     if recorded is None or not (recorded.records or recorded.refused):
         return None
-    unique: dict[str, Finding] = {}
+    unique: dict[str, finding_records.Finding] = {}
     for found in recorded.records:
-        unique.setdefault(found.digest, found)
+        unique.setdefault(digest(found), found)
     items: list[Listed] = []
     for found in unique.values():
-        new = found.digest not in seen
+        new = digest(found) not in seen
         if found.task in mine:
             items.append(Listed(found, new))
         elif found.task not in ran:
@@ -737,7 +659,7 @@ def one_line(text: str) -> str:
     return html.escape(" ".join(text.splitlines()))
 
 
-def listed_finding(item: Finding, *, detail: bool) -> str:
+def listed_finding(item: finding_records.Finding, *, detail: bool) -> str:
     """Write one finding as a list item, its detail collapsed under it.
 
     Returns:
@@ -963,7 +885,7 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
         return "\n".join([*lines, "## Red legs", "", *parts])
     shown = len(found.items) - cut.findings
     details = len(found.items) - cut.details
-    hashes = " ".join(i.finding.digest for i in found.items[:shown])
+    hashes = " ".join(digest(i.finding) for i in found.items[:shown])
     return "\n".join([
         *lines,
         findings_section(found, shown, details, len(found.refused) - cut.reasons),
@@ -989,7 +911,7 @@ def least(fits: Callable[[int], bool], top: int) -> int:
 def body(
     red: Red,
     entries: list[Entry],
-    recorded: Findings | None = None,
+    recorded: finding_records.Findings | None = None,
     seen: frozenset[str] = frozenset(),
     ran: frozenset[str] | None = None,
 ) -> str:
@@ -1146,7 +1068,7 @@ def keep_red(
     run: Run,
     named: dict[str, list[Job]],
     listed: list[Issue],
-    recorded: Findings | None = None,
+    recorded: finding_records.Findings | None = None,
 ) -> list[str]:
     """Create each red job's issue, or replace its body in place.
 
@@ -1233,7 +1155,9 @@ def report(repo: str, args: Args, run_url: str) -> str:
         return f"neither red nor green yet, nothing changed: {names}"
     listed = every_open(repo)
     run = Run(repo, args.workflow, args.ref.removeprefix("refs/heads/"), run_url)
-    recorded = read_findings(Path(args.findings)) if args.findings else None
+    recorded = (
+        finding_records.read_findings(Path(args.findings)) if args.findings else None
+    )
     done = keep_red(run, named, listed, recorded)
     if settled:
         done += keep_green(run, named, listed)
