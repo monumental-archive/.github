@@ -124,19 +124,6 @@ CHANGELOG = "CHANGELOG.md"
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
 
 
-def git(*args: str) -> str:
-    """Run one git step the mint cannot do without; a failing git ends it.
-
-    Returns:
-        Its output.
-
-    """
-    sys.stdout.flush()
-    return subprocess.run(
-        ["git", *args], stdout=subprocess.PIPE, text=True, check=True
-    ).stdout
-
-
 def untagged_writer() -> tuple[str, str] | None:
     """Find the last commit to write the changelog, unless it has its tag.
 
@@ -334,24 +321,27 @@ def mint(tag: str, version: str) -> None:
         raise findings.RefusedError(
             f"gitsign is not on PATH, so {tag} cannot be signed; nothing was minted"
         )
-    git(
-        "-c",
-        "gpg.format=x509",
-        "-c",
-        f"gpg.x509.program={gitsign}",
-        "-c",
-        "gitsign.rekorMode=offline",  # pragma: no mutate -- git reads a config key in any case
-        "tag",
-        "-s",
-        tag,
-        "-m",
-        tag,
+    tracked.answer(
+        f"sign {tag}",
+        [
+            "-c",
+            "gpg.format=x509",
+            "-c",
+            f"gpg.x509.program={gitsign}",
+            "-c",
+            "gitsign.rekorMode=offline",  # pragma: no mutate -- git reads a config key in any case
+            "tag",
+            "-s",
+            tag,
+            "-m",
+            tag,
+        ],
     )
     sys.stdout.flush()
     argv = ["git", "push", "origin", tag]
     push = subprocess.run(argv, stderr=subprocess.PIPE, text=True)
     if push.returncode != 0 and WORKFLOW_REFUSAL in push.stderr:
-        git("tag", "-d", tag)
+        tracked.answer(f"drop the local tag {tag}", ["tag", "-d", tag])
         raise findings.RefusedError(
             f"the push of {tag} was refused: a workflow-changing commit reached"
             " the default branch after the release commit, so its workflow files"
@@ -384,7 +374,7 @@ def tag_release(repo: str, plan_path: Path) -> None:
     if writer is None:
         return
     commit, subject = writer
-    git("checkout", "--quiet", commit)
+    tracked.answer(f"check out {commit}", ["checkout", "--quiet", commit])
     plan = derive(plan_path, repo)
     if not is_release_commit(plan, subject):
         print(

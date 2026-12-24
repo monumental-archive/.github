@@ -35,9 +35,11 @@ from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 import pytest
 
-from belt import findings, launcher, queue_head
+from belt import findings, launcher, queue_head, tracked
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.support import shared as support
 
 # A workflow step runs the command outside mise, so its findings carry
@@ -766,7 +768,7 @@ def test_a_head_unrelated_to_the_base_is_refused(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A head git cannot merge at all is red with git's own words."""
+    """A head git cannot merge at all is red with git's own words (#3063)."""
     repos = Repos(queue_head_state.tmp, env=env)
     git(repos.origin, "checkout", "-q", "--orphan", "lone", env=env)
     lone = repos.commit("unrelated head")
@@ -779,11 +781,38 @@ def test_a_head_unrelated_to_the_base_is_refused(
         env=env,
     )
     status = launcher.ended(lambda: queue_head.main([]))
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        (
+            f"{STEP}: git could not say whether {lone} merges onto {repos.base}"
+            " (exit 128): fatal: refusing to merge unrelated histories\n"
+        ),
+    )
+
+
+def test_a_pull_request_head_that_is_no_commit_is_refused(
+    queue_head_state: QueueHead,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fetch that succeeds and leaves no commit is red, not merged (#3063)."""
+    repos, _, current = queue_head_state.moved()
+    blob = git(repos.origin, "rev-parse", f"{current}:a.txt", env=env)
+    repos.publish(NUMBER, blob)
+    repos.clone()
+    as_the_step(
+        monkeypatch,
+        repos.checkout,
+        Queued(queue_ref(NUMBER, repos.base), repos.base, repos.base),
+        env=env,
+    )
+    status = launcher.ended(lambda: queue_head.main([]))
     refused(
         (status, *capfd.readouterr()),
-        f"merging pull request #{NUMBER}'s current head {lone} onto the"
-        f" group's base {repos.base} failed, so the group is unverified:"
-        " fatal: refusing to merge unrelated histories",
+        f"fetching pull request #{NUMBER}'s head (refs/pull/{NUMBER}/head) from"
+        " origin left no commit, so the group is unverified",
     )
 
 
@@ -813,13 +842,14 @@ def test_the_fetch_brings_no_tags(
 def test_a_name_that_is_not_one_commit_is_refused(
     name: str,
     queue_head_state: QueueHead,
+    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A base must name one commit, never a range of them."""
     repos, _, current = queue_head_state.moved()
     repos.clone()
     sha = name.format(base=repos.base, head=current)
-    monkeypatch.chdir(repos.checkout)
+    in_checkout(monkeypatch, repos, env=env)
     with pytest.raises(findings.RefusedError) as refusal:
         queue_head.commit(sha, "base")
     assert str(refusal.value) == (
@@ -1117,7 +1147,7 @@ def test_a_clones_base_is_where_it_left_main(
 def test_a_clone_with_no_main_is_refused(
     tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No origin/main: refused in git's own words."""
+    """No origin/main: refused, naming the ref the checkout lacks."""
     repos = Repos(tmp_path, env=env)
     repos.clone()
     git(repos.checkout, "update-ref", "-d", "refs/remotes/origin/main", env=env)
@@ -1129,4 +1159,95 @@ def test_a_clone_with_no_main_is_refused(
         "HEAD has no merge base with origin/main, so the change has no base to"
         " be measured from"
     )
-    assert refused.value.detail == ("fatal: Not a valid object name origin/main",)
+    assert refused.value.detail == ("the checkout has no refs/remotes/origin/main",)
+
+
+def test_a_history_apart_from_main_is_refused(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HEAD shares no commit with origin/main, which is there: git's no (#3063)."""
+    repos = Repos(tmp_path, env=env)
+    repos.clone()
+    git(repos.checkout, "checkout", "-q", "--orphan", "lone", env=env)
+    git(repos.checkout, "commit", "-q", "-m", "a root of its own", env=env)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    in_checkout(monkeypatch, repos, env=env)
+    with pytest.raises(findings.RefusedError) as refused:
+        queue_head.base()
+    assert (str(refused.value), refused.value.detail) == (
+        (
+            "HEAD has no merge base with origin/main, so the change has no base to"
+            " be measured from"
+        ),
+        (),
+    )
+
+
+# A checkout git cannot read is never one that lacks a commit (#3063).
+UNREADABLE: dict[str, tuple[Callable[[], str], str]] = {
+    "base": (queue_head.base, f"say whether '{'a' * 40}' is a commit"),
+    "commit": (
+        lambda: queue_head.commit("b" * 40, "group"),
+        f"say whether '{'b' * 40}' is a commit",
+    ),
+    "left": (
+        lambda: queue_head.left("main"),
+        "say whether refs/remotes/origin/main exists",
+    ),
+    "check": (
+        lambda: queue_head.check("a" * 40, "b" * 40, NUMBER, "c" * 40),
+        f"say whether {'c' * 40} merges onto {'a' * 40}",
+    ),
+}
+
+
+@pytest.mark.parametrize("asked", UNREADABLE)
+def test_a_checkout_git_cannot_read_is_gits_finding(
+    asked: str, tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken config: git's words, never a missing commit or a conflict."""
+    repos = Repos(tmp_path, env=env)
+    repos.clone()
+    on_event(monkeypatch, tmp_path, "push", {"before": "a" * 40})
+    in_checkout(monkeypatch, repos, env=env)
+    with (repos.checkout / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    ask, what = UNREADABLE[asked]
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not {what} \(exit 128\): fatal: bad config line ",
+    ):
+        ask()
+
+
+def test_a_head_git_cannot_follow_has_no_unknown_base(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """origin/main is there and HEAD names nothing: git's words (#3063)."""
+    repos = Repos(tmp_path, env=env)
+    repos.clone()
+    git(repos.checkout, "symbolic-ref", "HEAD", "refs/heads/unborn", env=env)
+    in_checkout(monkeypatch, repos, env=env)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether HEAD shares a commit with"
+            r" refs/remotes/origin/main \(exit 128\): fatal: "
+        ),
+    ):
+        queue_head.left("main")
+
+
+def test_a_group_whose_tree_git_cannot_name_is_not_a_moved_head(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The merge is clean and the group is no commit: never an empty tree (#3063)."""
+    repos = Repos(tmp_path, env=env)
+    repos.clone()
+    in_checkout(monkeypatch, repos, env=env)
+    absent = "f" * 40
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not name {absent}'s tree \(exit 128\): ",
+    ):
+        queue_head.check(repos.base, absent, NUMBER, repos.base)

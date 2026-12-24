@@ -316,29 +316,25 @@ def proposed(directory: str, dest: Path) -> list[str]:
     only regular files named by one segment; never a name starting
     crash-, timeout- or oom-, which would stop the search on a crash
     already proposed; never over a file `dest` already holds. Run from
-    the repository root.
+    the repository root. A git that cannot list the proposal, or read a
+    file of it, is `tracked`'s refusal, which ends the run (#3063).
 
     Returns:
         Each name written, in git's order; none when there is no
         proposal.
 
     Raises:
-        findings.RefusedError: git cannot list the proposal, or a file
-            of it cannot be read or written.
+        findings.RefusedError: a file of it cannot be written.
 
     """
     if not tracked.ref(PROPOSAL):
         return []
-    listing = subprocess.run(
-        ["git", "ls-tree", "-z", "--full-tree", PROPOSAL, "--", f"{directory}/"],
-        capture_output=True,
+    listing = tracked.answer(
+        f"list {directory}/ on origin/fuzz-corpus",
+        ["ls-tree", "-z", "--full-tree", PROPOSAL, "--", f"{directory}/"],
     )
-    if listing.returncode != 0:
-        raise findings.RefusedError(
-            f"git ls-tree failed listing {directory}/ on origin/fuzz-corpus"
-        )
     written: list[str] = []
-    for entry in tracked.split(listing.stdout):
+    for entry in tracked.split(listing):
         head, _, path = entry.partition("\t")
         mode, kind, oid = head.split()
         name = path.removeprefix(f"{directory}/")
@@ -348,30 +344,18 @@ def proposed(directory: str, dest: Path) -> list[str]:
             continue
         if name.startswith(CRASHES) or (dest / name).exists():
             continue
-        if not _blob(oid, dest / name):
+        blob = tracked.answer(
+            f"read {path} from origin/fuzz-corpus", ["cat-file", "blob", oid]
+        )
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / name).write_bytes(blob)
+        except OSError as err:
             raise findings.RefusedError(
-                f"could not read {path} from origin/fuzz-corpus"
-            )
+                f"could not write {path} from origin/fuzz-corpus"
+            ) from err
         written.append(name)
     return written
-
-
-def _blob(oid: str, to: Path) -> bool:
-    """Write one object of the repository's store to `to`.
-
-    Returns:
-        Whether git read it and the file was written.
-
-    """
-    blob = subprocess.run(["git", "cat-file", "blob", oid], capture_output=True)
-    if blob.returncode != 0:
-        return False
-    try:
-        to.parent.mkdir(parents=True, exist_ok=True)
-        to.write_bytes(blob.stdout)
-    except OSError:
-        return False
-    return True
 
 
 def select(

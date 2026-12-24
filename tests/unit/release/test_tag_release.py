@@ -691,13 +691,69 @@ def test_a_published_release_with_no_tag_is_refused(mint: Mint) -> None:
 
 
 def test_a_tag_the_signer_cannot_sign_is_not_minted(mint: Mint) -> None:
-    """Fail closed: no signature, no tag, nothing pushed (#349 S4)."""
+    """Fail closed: git's one finding, no tag, nothing pushed (#349 S4, #3063)."""
     mint.stub("gitsign", "#!/usr/bin/env bash\nexit 1\n")
     mint.history("chore: release v1.1.0")
-    status, out, _ = mint.run()
-    assert (status, out) == (128, "created draft release v1.1.0\n")
+    mint.stub("stele", STELE_STUB)
+    mint.monkeypatch.setenv("STUB_PLAN", PLAN)
+    status, out, err = mint.run()
+    assert (status, out) == (1, "created draft release v1.1.0\n")
+    assert err.startswith(
+        f"{COMMAND}: git could not sign v1.1.0 (exit 128):"
+        " error: gpg failed to sign the data"
+    ), err
+    assert err.count("\n") == 1, err
     assert not mint.tags(mint.repo)
     assert not mint.tags(mint.remote)
+
+
+def test_a_refused_tag_git_cannot_drop_is_named(mint: Mint) -> None:
+    """The push refused and the local tag already gone: git's finding (#3063)."""
+    mint.stub("stele", STELE_STUB)
+    mint.monkeypatch.setenv("STUB_PLAN", PLAN)
+    mint.history("chore: release v1.1.0")
+    mint.hook(WORKFLOW_REFUSAL)
+    pre = mint.remote / "hooks" / "pre-receive"
+    dropped = mint.repo / ".git" / "refs" / "tags" / "v1.1.0"
+    pre.write_text(pre.read_text().replace("exit 1", f"rm '{dropped}'\nexit 1"))
+    status, out, err = mint.run()
+    assert (status, out) == (1, "created draft release v1.1.0\n")
+    assert err == (
+        f"{COMMAND}: git could not drop the local tag v1.1.0 (exit 1):"
+        " error: tag 'v1.1.0' not found.\n"
+    )
+    assert not mint.tags(mint.remote)
+
+
+def test_a_release_commit_git_cannot_check_out_mints_nothing(mint: Mint) -> None:
+    """A local change in the way: git's finding, and no plan is derived (#3063)."""
+    release = mint.history("chore: release v1.1.0")
+    mint.commit("fix: a merge behind the release", "b.txt")
+    (mint.repo / "b.txt").write_text("not committed\n")
+    status, out, err = mint.run()
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{COMMAND}: git could not check out {release} (exit 1):"
+        " error: Your local changes to the following files would be overwritten"
+    ), err
+    assert err.count("\n") == 1, err
+    assert not mint.drafts()
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
+
+
+def test_release_tags_git_cannot_list_are_not_no_tags(mint: Mint) -> None:
+    """A setting only `git tag` refuses: its finding, and nothing minted (#3063)."""
+    mint.history("chore: release v1.1.0")
+    mint.git(mint.repo, "config", "tag.sort", "bogus")
+    assert mint.run() == (
+        1,
+        "",
+        (
+            f"{COMMAND}: git could not list the release tags (exit 128):"
+            " fatal: unknown field name: bogus\n"
+        ),
+    )
+    assert not mint.drafts()
 
 
 class UpgradePath:

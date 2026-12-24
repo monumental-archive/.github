@@ -18,6 +18,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -27,7 +28,6 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:template-pins"
@@ -280,6 +280,33 @@ def test_a_sha_the_clone_does_not_hold_is_red_in_the_lints_words(
             " not any ancestor)",
         ),
     )
+
+
+def test_a_clone_git_cannot_read_is_not_a_violation(pins: Pins) -> None:
+    """A broken config: git's refusal, never "not an ancestor" (#3063)."""
+    with (pins.tree / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            rf"^git could not say whether '{pins.sha}' is a commit \(exit 128\):"
+            r" fatal: bad config line "
+        ),
+    ):
+        template_pins.template_pins(Path(STUB), template(REUSABLE, pins.sha), CANON)
+
+
+def test_a_head_git_cannot_follow_is_not_a_violation(pins: Pins) -> None:
+    """The commit is held and HEAD names none: git's refusal (#3063)."""
+    pins.git("symbolic-ref", "HEAD", "refs/heads/unborn")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            rf"^git could not say whether {pins.sha} is an ancestor of HEAD"
+            r" \(exit 128\): fatal: "
+        ),
+    ):
+        template_pins.template_pins(Path(STUB), template(REUSABLE, pins.sha), CANON)
 
 
 def test_two_templates_on_one_sha_count_every_pin(

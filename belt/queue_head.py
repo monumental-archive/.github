@@ -23,8 +23,9 @@ ahead of it, which is what `base_sha` says.
 UNVERIFIED IS RED, each by name: no event file, one that cannot be read
 or decoded, an event with no `merge_group` or without its `base_sha`,
 `head_sha` or `head_ref`, a `head_ref` that is not a queue ref, a base
-or group commit missing from the checkout, a fetch that fails, a merge
-that conflicts.
+or group commit missing from the checkout, a fetch that fails or leaves
+no commit, a merge that conflicts. A git that cannot answer for the
+checkout is `tracked`'s one refusal, in git's words (#3063).
 
 THE BASE OF A CHANGE (`base()`, #2977) is read here too, for whatever
 judges only what a change touches:
@@ -70,7 +71,7 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, tracked
 
 # The queue's branch for one entry. The base branch may hold slashes;
 # the entry's own segment is the last one.
@@ -210,14 +211,20 @@ def left(branch: str) -> str:
             shares no commit with it.
 
     """
-    done = git("merge-base", f"origin/{branch}", "HEAD")
-    if done.returncode != 0:
+    ref = f"refs/remotes/origin/{branch}"
+    held = tracked.ref(ref)
+    shared = (
+        tracked.asked(f"HEAD shares a commit with {ref}", ["merge-base", ref, "HEAD"])
+        if held
+        else None
+    )
+    if shared is None:
         raise findings.RefusedError(
             f"HEAD has no merge base with origin/{branch}, so the change has no"
             " base to be measured from",
-            done.stderr.splitlines(),
+            [] if held else [f"the checkout has no {ref}"],
         )
-    return done.stdout.strip()
+    return shared.decode().strip()
 
 
 def base() -> str:
@@ -240,19 +247,19 @@ def base() -> str:
             named = before()
         case _:
             return left("main")
-    done = git("rev-parse", f"{named}^{{commit}}")
-    if done.returncode != 0:
+    held = tracked.commit(named)
+    if held is None:
         raise findings.RefusedError(
             f"the change's base {named} is not in the checkout, so what it"
             " changed is unknown"
         )
-    return done.stdout.strip()
+    return held
 
 
-def git(
-    *args: str, env: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
-    """Run one git command and capture it.
+def git(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Ask `origin`, under an environment that holds the token.
+
+    What is asked of the checkout goes through `tracked` (#3063).
 
     Returns:
         The run.
@@ -292,14 +299,14 @@ def commit(sha: str, what: str) -> str:
         findings.RefusedError: The commit is not in the checkout.
 
     """
-    done = git("rev-parse", "--verify", f"{sha}^{{commit}}")
-    if done.returncode != 0:
+    held = tracked.commit(sha)
+    if held is None:
         raise findings.RefusedError(
             f"the merge group's {what} commit {sha!r} is not in the checkout,"
             " so the group is unverified",
             annotate=True,
         )
-    return done.stdout.strip()
+    return held
 
 
 def fetch_head(number: str, token: str | None) -> str:
@@ -309,7 +316,7 @@ def fetch_head(number: str, token: str | None) -> str:
         The head's commit id.
 
     Raises:
-        findings.RefusedError: The fetch fails.
+        findings.RefusedError: The fetch fails, or left no commit.
 
     """
     ref = f"refs/queue-head/pr-{number}"
@@ -335,7 +342,14 @@ def fetch_head(number: str, token: str | None) -> str:
             f" from origin failed, so the group is unverified: {done.stderr.strip()}",
             annotate=True,
         )
-    return git("rev-parse", ref).stdout.strip()
+    head = tracked.commit(ref)
+    if head is None:
+        raise findings.RefusedError(
+            f"fetching pull request #{number}'s head (refs/pull/{number}/head)"
+            " from origin left no commit, so the group is unverified",
+            annotate=True,
+        )
+    return head
 
 
 def check(base: str, group: str, number: str, head: str) -> str:
@@ -348,22 +362,16 @@ def check(base: str, group: str, number: str, head: str) -> str:
         findings.RefusedError: The merge conflicts, or the trees differ.
 
     """
-    merged = git("merge-tree", base, head)
-    if merged.returncode == 1:
+    merged = tracked.asked(f"{head} merges onto {base}", ["merge-tree", base, head])
+    if merged is None:
         raise findings.RefusedError(
             f"pull request #{number}'s current head {head} conflicts with the"
             f" group's base {base}, so the group is unverified",
             annotate=True,
         )
-    if merged.returncode != 0:
-        raise findings.RefusedError(
-            f"merging pull request #{number}'s current head {head} onto the"
-            f" group's base {base} failed, so the group is unverified:"
-            f" {merged.stderr.strip()}",
-            annotate=True,
-        )
-    want = merged.stdout.splitlines()[0].strip()
-    have = git("rev-parse", f"{group}^{{tree}}").stdout.strip()
+    want = merged.decode().strip()
+    tree = tracked.answer(f"name {group}'s tree", ["rev-parse", f"{group}^{{tree}}"])
+    have = tree.decode().strip()
     if want != have:
         raise findings.RefusedError(
             f"the merge group {group} was not built from pull request #{number}'s"

@@ -31,6 +31,11 @@ different files.
 - `commit(revision, root=None)`: the id of the commit a revision names,
   None where it names none (#2803): an absent sha, a root commit's
   parent, a blob. Raises `GitUnanswerableError` as `has` does.
+- `asked(what, question, root=None, *, no=1)`: git's standard output
+  for its yes to any other question, None for its no, which it gives
+  with the status `no` (#3063): `has`, `unborn`, `ref` and `commit` are
+  built on it. Raises `GitUnanswerableError` on any status but 0 and
+  `no`, saying git could not say whether `what`.
 - `answer(what, command, root=None)`: git's standard output for any
   other command, as bytes, the environment as `tracked`'s. Raises
   `GitUnanswerableError` on any git status but 0, saying git could not
@@ -38,6 +43,11 @@ different files.
 - `stdin_paths()`: the list a task body piped in from `org_tracked`,
   NUL-separated on standard input (`typed_std.stdin_bytes`), decoded
   the same way.
+
+Every question the belt asks of the repository it runs in is asked here,
+and what a git that failed means is decided here, once (#3063). Another
+module starts git only to ask a remote, or on a scratch repository it
+made.
 
 Every one but `stdin_paths` raises the one error, its message carrying
 git's status and git's own words, and no caller catches it:
@@ -107,6 +117,25 @@ def answer(what: str, command: Sequence[str], root: Path | None = None) -> bytes
     return done.stdout
 
 
+def asked(
+    what: str, question: Sequence[str], root: Path | None = None, *, no: int = 1
+) -> bytes | None:
+    """Ask git a question it answers "no" to with status `no`.
+
+    Returns:
+        What git printed with its yes, status 0; None for a no.
+
+    Raises:
+        GitUnanswerableError: git exited with any other status, so it
+            did not say `what`.
+
+    """
+    done = _run(question, root)
+    if done.returncode not in {0, no}:
+        raise GitUnanswerableError(_said(f"say whether {what}", done))
+    return done.stdout if done.returncode == 0 else None
+
+
 def _run(
     command: Sequence[str], root: Path | None
 ) -> subprocess.CompletedProcess[bytes]:
@@ -173,24 +202,24 @@ def has(path: str, root: Path | None = None) -> bool:
 
     Returns:
         True when git exits 0, False when it exits 1; any other status
-        is `_asked`'s refusal.
+        is `asked`'s refusal.
 
     """
     question = ["ls-files", "--error-unmatch", "--", path]
-    return _asked(f"{path} is tracked", question, root) is not None
+    return asked(f"{path} is tracked", question, root) is not None
 
 
 def unborn(root: Path | None = None) -> bool:
     """Say whether the current branch has no commit yet.
 
     A detached HEAD is on no branch: it names a commit itself. A git
-    that cannot say is `_asked`'s refusal.
+    that cannot say is `asked`'s refusal.
 
     Returns:
         True when HEAD names a branch and no ref by that name exists.
 
     """
-    head = _asked("HEAD is on a branch", ["symbolic-ref", "-q", "HEAD"], root)
+    head = asked("HEAD is on a branch", ["symbolic-ref", "-q", "HEAD"], root)
     if head is None:
         return False
     branch = os.fsdecode(head).strip()
@@ -206,11 +235,11 @@ def ref(name: str, root: Path | None = None) -> bool:
 
     Returns:
         True when git exits 0, False when it exits 2; any other status
-        is `_asked`'s refusal.
+        is `asked`'s refusal.
 
     """
     question = ["show-ref", "--exists", name]
-    return _asked(f"{name} exists", question, root, no=2) is not None
+    return asked(f"{name} exists", question, root, no=2) is not None
 
 
 def commit(revision: str, root: Path | None = None) -> str | None:
@@ -221,31 +250,12 @@ def commit(revision: str, root: Path | None = None) -> str | None:
 
     Returns:
         Its full id; None when git exits 1. Any other status is
-        `_asked`'s refusal.
+        `asked`'s refusal.
 
     """
     question = ["rev-parse", "--quiet", "--verify", f"{revision}^{{commit}}"]
-    named = _asked(f"{revision!r} is a commit", question, root)
+    named = asked(f"{revision!r} is a commit", question, root)
     return None if named is None else named.decode().strip()
-
-
-def _asked(
-    what: str, question: Sequence[str], root: Path | None, *, no: int = 1
-) -> bytes | None:
-    """Ask git a question it answers "no" to with status `no`.
-
-    Returns:
-        What git printed with its yes, status 0; None for a no.
-
-    Raises:
-        GitUnanswerableError: git exited with any other status, so it
-            did not say `what`.
-
-    """
-    done = _run(question, root)
-    if done.returncode not in {0, no}:
-        raise GitUnanswerableError(_said(f"say whether {what}", done))
-    return done.stdout if done.returncode == 0 else None
 
 
 def stdin_paths() -> list[str]:

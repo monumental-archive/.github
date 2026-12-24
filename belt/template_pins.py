@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
 from pathlib import Path
 
 from belt import findings, identity, selections, tracked, typed_std
@@ -86,12 +85,23 @@ def template_pins(path: Path, text: str, canon: str) -> tuple[list[str], list[st
             continue
         sha = typed_std.required(match, 1)
         shas.append(sha)
-        # A SHA this clone does not hold is no ancestor either, so git's
-        # words for it are not shown.
-        asked = ["git", "merge-base", "--is-ancestor", sha, "HEAD"]
-        if subprocess.run(asked, capture_output=True).returncode != 0:
+        if not merged(sha):
             bad.append(f"{path}({sha[:8]} not an ancestor of HEAD)")
     return shas, bad
+
+
+def merged(sha: str) -> bool:
+    """Say whether HEAD's history holds a commit.
+
+    Returns:
+        False for a SHA this clone does not hold, which is no ancestor
+        either, and for a commit off HEAD's history.
+
+    """
+    if tracked.commit(sha) is None:
+        return False
+    question = ["merge-base", "--is-ancestor", sha, "HEAD"]
+    return tracked.asked(f"{sha} is an ancestor of HEAD", question) is not None
 
 
 def first_tag(*args: str) -> str | None:
