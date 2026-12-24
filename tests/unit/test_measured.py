@@ -287,6 +287,38 @@ def test_a_share_that_cannot_be_listed_runs_nothing(
     )
 
 
+def test_a_malformed_shard_runs_nothing(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ORG_SHARD=0/2: exit 1, the value named, nothing exec'd."""
+    row.plant(floor=False)
+    row.monkeypatch.setenv("ORG_SHARD", "0/2")
+    assert launcher.ended(lambda: measured.main(["pytest", "tests"])) == 1
+    assert capsys.readouterr() == (
+        "",
+        f"{TASK}: ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)\n",
+    )
+
+
+def test_a_nextest_listing_out_of_shape_is_one_finding(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The field named, never a traceback, and nothing exec'd.
+
+    #2741: the reader's refusal escaped the command as a traceback.
+    """
+    row.plant(floor=False)
+    cargo = row.tmp / "bin" / "cargo"
+    cargo.parent.mkdir()
+    cargo.write_text("#!/bin/sh\nprintf '{}'\n")
+    cargo.chmod(0o755)
+    row.monkeypatch.setenv("PATH", str(cargo.parent))
+    row.monkeypatch.setenv("ORG_SHARD", "1/2")
+    argv = ["cargo", "nextest", "run", "--workspace"]
+    assert launcher.ended(lambda: measured.main(argv)) == 1
+    assert capsys.readouterr() == ("", f"{TASK}: rust-suites is not an object\n")
+
+
 def test_the_whole_run_is_no_share(row: Measured) -> None:
     """ORG_SHARD=1/1 is the whole suite: the command goes as given."""
     row.plant(floor=False)

@@ -24,7 +24,6 @@ from belt import (
     decoded,
     findings,
     launcher,
-    measured,
     pytest_env,
     shard,
     shard_runner,
@@ -737,13 +736,3 @@ def test_one_shard_alone_is_red(
     assert len(got) == 2, got
     assert "shard(s) 2 of 2 reported nothing" in got[0]
     assert "ran on no shard: " in got[1]
-
-
-def test_a_malformed_shard_is_refused(
-    guarded: Guarded, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """ORG_SHARD=0/2: exit 1, the value named, nothing run."""
-    guarded.enter(monkeypatch, "0/2")
-    assert launcher.ended(lambda: measured.main(PYTEST_RUN)) == 1
-    want = "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)"
-    assert capfd.readouterr().err.endswith(f": {want}\n")

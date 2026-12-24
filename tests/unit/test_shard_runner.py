@@ -50,15 +50,13 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
 import pytest
 
 from belt import (
     decoded,
     findings,
-    launcher,
-    measured,
     pytest_env,
     shard,
     shard_runner,
@@ -66,10 +64,6 @@ from belt import (
 )
 from belt.tree import MISE
 from tests.support import shared as support
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
 
 # The stand-ins, one Python script per runner. Each reads its fixture
 # from the environment and writes what its `run` ran to STUB_RAN.
@@ -1324,28 +1318,6 @@ def test_a_nextest_listing_out_of_shape_is_refused_by_name(
     with pytest.raises(decoded.UndecodableError) as caught:
         shard_runner.matching(listing)
     assert str(caught.value) == message
-
-
-def test_a_run_on_a_nextest_listing_out_of_shape_writes_its_field(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    as_task: Callable[[str], None],
-) -> None:
-    """A listing out of shape is one finding naming the field, never a traceback.
-
-    #2741: `matching`'s refusal escaped the command as a traceback.
-    """
-    as_task("test:rs")
-    cargo = tmp_path / "cargo"
-    cargo.write_text("#!/bin/sh\nprintf '{}'\n")
-    cargo.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setenv("ORG_SHARD", "1/2")
-    monkeypatch.delenv("ORG_SHARD_REPORTS", raising=False)
-    argv = ["cargo", "nextest", "run", "--workspace"]
-    assert launcher.ended(lambda: measured.main(argv)) == 1
-    assert capfd.readouterr() == ("", "test:rs: rust-suites is not an object\n")
 
 
 @pytest.mark.parametrize(

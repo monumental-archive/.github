@@ -247,18 +247,17 @@ def runner(command: Sequence[str]) -> Run | None:
     if words[:1] == ["pytest"]:
         return Run("pytest", words[:1], words[1:])
     for at, word in enumerate(words):
-        match [Path(word).name, *words[at + 1 :]]:
-            case ["vitest", *rest] if tuple(words[:at]) in LAUNCHERS:
-                if rest[:1] == ["run"]:
-                    return Run("vitest", words[: at + 1], rest[1:])
-                if SUBCOMMANDS.isdisjoint(rest[:1]):
-                    return Run("vitest", words[: at + 1], rest)
-            case ["cargo", "nextest", "run", *rest]:
-                return Run("nextest", words[: at + 2], rest)
-            case ["go", "test", *rest]:
-                return Run("go test", words[: at + 1], rest)
-            case _:
-                pass
+        name, head, rest = Path(word).name, words[: at + 1], words[at + 1 :]
+        if (
+            name == "vitest"
+            and tuple(words[:at]) in LAUNCHERS
+            and SUBCOMMANDS.isdisjoint(rest[:1])
+        ):
+            return Run("vitest", head, rest[1:] if rest[:1] == ["run"] else rest)
+        if name == "cargo" and rest[:2] == ["nextest", "run"]:
+            return Run("nextest", [*head, "nextest"], rest[2:])
+        if name == "go" and rest[:1] == ["test"]:
+            return Run("go test", head, rest[1:])
     return None
 
 
