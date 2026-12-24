@@ -1062,7 +1062,10 @@ def test_the_setup_sets_two_bounds_and_records() -> None:
     assert "fc.configureGlobal({ seed, numRuns });" in tp.SETUP
     assert "fc.installGlobalPlugin(() => {" in tp.SETUP
     assert (
-        "const running = new AsyncLocalStorage<any>();\n"
+        "const running: AsyncLocalStorage<any> = (\n"
+        '  (globalThis as any)[Symbol.for("org.property.test")]'
+        " ??= new AsyncLocalStorage()\n"
+        ");\n"
         "aroundEach((runTest, { task }) => running.run(task, runTest));\n"
     ) in tp.SETUP
 

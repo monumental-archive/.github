@@ -4477,6 +4477,14 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     `side by side > B fast fails`, the failed one B's.
     A property in `beforeAll` left one record, `outside a test`, and two
     awaited together in one test left two under that test's name. The
+    store is made once per worker, under a registered symbol on
+    `globalThis`: with vitest's `isolate: false` the setup file runs
+    again for each file a worker takes, while fast-check stays loaded
+    with the first run's plugin. Measured through the leg on vitest
+    5.1.2 and fast-check 5.0.1, one worker, `isolate: false`: a store
+    made on each run left every property of every file after the first
+    `outside a test`, and the worker's one store named each by its own
+    test, as under the default isolation. The
     records come in the order the properties ended, so the belt sorts
     them by file, test and digest before it prints them.
   - **A shard is a share of the runs, not of the files** (#3057): a file

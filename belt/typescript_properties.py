@@ -83,7 +83,9 @@ digest, and a failure's replay path. The test is the one the property
 ran in, kept in an AsyncLocalStorage that vitest's `aroundEach` enters
 around each test (#3107): `expect`'s `currentTestName` is one value for
 the whole worker, so with tests side by side it names the last started.
-A property run in a hook, or as its file loads, is `outside a test`.
+The store is one per worker, since an instance keeps the plugin of the
+first file a worker sets up. A property run in a hook, or as its file
+loads, is `outside a test`.
 fast-check still throws its own report of a failure, after the record is
 written, so a failure found survives a process that dies later. The belt
 holds every record to the seed and the run count this shard was dealt,
@@ -166,7 +168,12 @@ if (!records) {
 }
 // The test each property runs in, however many run side by side:
 // vitest's own currentTestName is the worker's, the last test started.
-const running = new AsyncLocalStorage<any>();
+// The store is made once per worker: with `isolate: false` this file runs
+// again for each test file, while a fast-check instance keeps the first
+// run's plugin, which must read the store every later run enters.
+const running: AsyncLocalStorage<any> = (
+  (globalThis as any)[Symbol.for("org.property.test")] ??= new AsyncLocalStorage()
+);
 aroundEach((runTest, { task }) => running.run(task, runTest));
 for (const fc of found) {
   if (typeof fc.installGlobalPlugin !== "function") {
@@ -501,7 +508,7 @@ def recorded(source: bytes) -> list[Record]:
                 path=None if path is None else decoded.as_str(path, f"{where}: path"),
             )
         )
-    out.sort(key=lambda left: (left.file, left.test, left.examples))
+    out.sort(key=lambda record: (record.file, record.test, record.examples))
     return out
 
 
