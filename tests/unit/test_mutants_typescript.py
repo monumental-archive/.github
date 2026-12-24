@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, launcher, mutants_typescript
+from belt import decoded, findings, launcher, mutants_typescript, stryker_discover
 from belt.mutants_typescript import Outcome
 from belt.skipped import Skip
 from belt.stryker_discover import Mutant
@@ -43,6 +43,8 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from belt.stryker_discover import Selection
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "audit:mutants"
@@ -264,9 +266,13 @@ class Planted:
 
     def listed(self, *mutants: dict[str, object]) -> None:
         """Plant the mutants the stub's server answers with."""
+        self.answers(listing_of(*mutants))
+
+    def answers(self, files: object) -> None:
+        """Plant the listing the stub's server answers with, as it wrote it."""
         answers: list[dict[str, object]] = [
             {"id": 1, "result": {"version": "0.4.0"}},
-            {"id": 2, "result": {"files": listing_of(*mutants)}},
+            {"id": 2, "result": {"files": files}},
         ]
         bodies = [json.dumps(answer).encode() for answer in answers]
         self.answer.write_bytes(
@@ -831,6 +837,111 @@ def test_a_change_to_the_leg_itself_mutates_no_file(
     assert log == [LISTED, SERVED]
 
 
+# The listing before more than one runner starts (#3115).
+def counting(gated: Planted) -> tuple[Done, list[str], str]:
+    """Run `listing`, as the gate's listing job does.
+
+    Returns:
+        Its status and output, the stub's calls, and the step's outputs.
+
+    """
+    output = gated.tmp / "output"
+    output.touch()
+    done, log = gated.run_leg("listing", GITHUB_OUTPUT=str(output))
+    return done, log, output.read_text()
+
+
+def test_the_listing_counts_the_probes_mutants(gated: Planted) -> None:
+    """What StrykerJS 10.1.1 listed of the probe: 36, and no test is listed or run."""
+    recorded = decoded.as_object(
+        decoded.load_json((PROBE / "typescript-1-of-4.json").read_bytes()), "result"
+    )
+    gated.answers(recorded["listing"])
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, log, output = counting(gated)
+    assert (done.returncode, done.stderr) == (0, "")
+    first, *rest = done.stdout.splitlines()
+    assert first.startswith(f"{GATED}: judging what changed since ")
+    assert rest == [f"{GATED}: 36 mutants listed"]
+    assert output == "mutants=36\n"
+    assert log == [SERVED]
+
+
+def test_the_listing_of_lines_that_hold_no_mutant_is_none(gated: Planted) -> None:
+    """A comment's line in a mutated file: 0, for which no runner starts."""
+    gated.listed()
+    changing(gated, {"src/add.ts": f"// why\n{SOURCE}"})
+    done, _, output = counting(gated)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[1:] == [f"{GATED}: 0 mutants listed"]
+    assert output == "mutants=0\n"
+
+
+def test_a_listing_of_none_names_what_the_cap_left_out(gated: Planted) -> None:
+    """No verdict runs to name it (#3115); with a mutant, the verdict does."""
+    changing(gated, {"src/a.ts": "//\n" * 1001})
+    page = gated.tmp / "page"
+    gated.monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
+    done, _, _ = counting(gated)
+    assert done.stdout.splitlines()[1:] == [f"{GATED}: 2 mutants listed"]
+    assert not page.exists()
+    gated.listed()
+    done, _, _ = counting(gated)
+    said = "left to the weekly run: src/a.ts:1001-1001"
+    assert done.stdout.splitlines()[1:] == [
+        f"{GATED}: 0 mutants listed",
+        f"{GATED}: {said}",
+    ]
+    assert page.read_text() == f"- `{said}`\n"
+
+
+def test_the_listing_and_the_gate_ask_for_the_same_lines(gated: Planted) -> None:
+    """Both hand StrykerJS the first 1,000 added lines, and none past them."""
+    changing(gated, {"src/a.ts": "a;\n" * 600, "src/b.ts": "b;\n" * 401})
+    asked: list[object] = []
+    discover = stryker_discover.discover
+
+    def spy(stryker: str, config: str, selection: Selection) -> object:
+        asked.append(selection)
+        return discover(stryker, config, selection)
+
+    gated.monkeypatch.setattr(stryker_discover, "discover", spy)
+    counting(gated)
+    gated.run_leg("gate")
+    lines = {"src/a.ts": [range(1, 601)], "src/b.ts": [range(1, 401)]}
+    assert asked == [lines, lines]
+
+
+def test_a_listing_stryker_does_not_give_is_red(gated: Planted) -> None:
+    """Refused, and no count is written for a runner to start by."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    stub = gated.tree / "node_modules" / ".bin" / "stryker"
+    stub.write_text("#!/usr/bin/env bash\nexit 3\n")
+    done, _, output = counting(gated)
+    assert (done.returncode, output) == (1, "")
+    assert done.stderr == (
+        f"{GATED}: `node_modules/.bin/stryker serve stdio` did not list the"
+        " mutants: it ended before it answered\n"
+    )
+
+
+def test_the_listing_holds_the_tree_as_the_leg_does(gated: Planted) -> None:
+    """A tree the runners would refuse is red before one starts."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    (gated.tree / "src" / "add.ts").write_text("mutated\n")
+    done, log, output = counting(gated)
+    assert (done.returncode, log, output) == (1, [], "")
+    assert f"{GATED}: uncommitted:  M src/add.ts" in done.stderr
+
+
+def test_the_listing_skips_clean_where_the_leg_does(gated: Planted) -> None:
+    """Not adopted: said as the leg says it, and nothing listed."""
+    gated.git("rm", "-q", "stryker.config.json")
+    done, log, output = counting(gated)
+    assert (done.returncode, log, output) == (0, [], "")
+    assert done.stdout == f"{GATED}: no stryker.config.json tracked, skipped\n"
+
+
 # The verdict over every gate runner (#2996), from the recorded results.
 def probed(tmp_path: Path) -> Path:
     """Copy the four recorded results, for a row to plant in.
@@ -1094,8 +1205,7 @@ def test_a_change_that_holds_no_mutant_is_green(
     [
         ({"src/five.ts": f"{FIVE}\n"}, 8),
         ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 50}, 8),
-        ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 51}, 16),
-        ({"src/a.ts": "a;\n" * 150, "test/b.ts": "b;\n" * 50}, 8),
+        ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 51}, 8),
         ({"test/five.ts": "x\n"}, 0),
         ({"src/five.ts": FIVE.replace("export const n2 = 2 + 1;\n", "")}, 0),
         ({"stryker.config.json": json.dumps(CONFIG, indent=1)}, 0),
@@ -1104,7 +1214,6 @@ def test_a_change_that_holds_no_mutant_is_green(
         "a-line-to-mutate",
         "150-lines",
         "151-lines",
-        "150-lines-and-others",
         "outside-mutate",
         "a-line-lost",
         "adoption",
@@ -1113,7 +1222,7 @@ def test_a_change_that_holds_no_mutant_is_green(
 def test_the_runners_a_change_needs(
     gated: Planted, files: dict[str, str], want: int
 ) -> None:
-    """None, the count up to 150 lines of `mutate` files, else twice (#2996)."""
+    """The count for any line added to a `mutate` file, however many, else none."""
     changing(gated, files)
     assert mutants_typescript.runners("refs/remotes/origin/main", 8) == want
 
@@ -1996,7 +2105,7 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     err = capfd.readouterr().err
     assert err.endswith(
         "error: argument mode: invalid choice: 'judge'"
-        " (choose from 'gate', 'verdict', 'disk')\n"
+        " (choose from 'listing', 'gate', 'verdict', 'disk')\n"
     ), err
 
 

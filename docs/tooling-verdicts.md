@@ -3922,13 +3922,15 @@ eight shares of monumental-archive's source each ran 1330 to 1659 tests
 first, in 6 to 9 minutes. So every runner is handed the same ranges and,
 through `--testFiles`, its own share of `vitest list --filesOnly --json`,
 and one job merges their reports. Lines that hold no mutant start no
-run. Where the tests reach no mutated file a run exits 1, or with
-`--allowEmpty` 0 and no report, so the mutants are taken from `stryker
-serve stdio`'s `discover`, which runs no test and leaves the tree
-unchanged. On a scratch project of five source files and four test
-files, 36 mutants, the merge of one run per test file and one whole run
-gave no difference. Both uses pass `--dryRunTimeoutMinutes 360`,
-GitHub's cap on a job; 0 is not "no limit" but an immediate timeout.
+run, and where the runners are several, no runner: one job lists the
+mutants before them (`belt mutants-typescript listing`, #3115). Where
+the tests reach no mutated file a run exits 1, or with `--allowEmpty` 0
+and no report, so the mutants are taken from `stryker serve stdio`'s
+`discover`, which runs no test and leaves the tree unchanged. On
+a scratch project of five source files and four test files, 36 mutants,
+the merge of one run per test file and one whole run gave no difference.
+Both uses pass `--dryRunTimeoutMinutes 360`, GitHub's cap on a job; 0 is
+not "no limit" but an immediate timeout.
 
 A mutant's timeout is `netTime * timeoutFactor + timeoutMS + overhead`
 (`mutant-test-planner.js`), and StrykerJS's own values stay. The gate

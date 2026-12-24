@@ -345,72 +345,13 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
-      # The tool cache's name (#1406): the key jdx/mise-action v5.2.7
-      # rendered when it restored and saved this cache itself, reproduced
-      # by belt/gate_cache_key.py and pinned by its test to a key the
-      # action logged, then `-b` and the sha256 of the delivered belt's
-      # mise.lock (#1414), so a belt tool bump names a new cache.
-      #
-      # `mise-v2` is the cache's NAME, moved by hand when its CONTENTS
-      # must change and its key would not (#1165). The key hashes the
-      # mise configs and an exact hit is never re-saved, so a change to
-      # WHAT is cached that touches no config keeps restoring the old
-      # copy: the Rust toolchains moved inside the cached directory in
-      # v1.64.2, the key stayed the same through v1.64.4, and every job
-      # went on restoring a cache without them and fetching them again
-      # at about ten seconds a toolchain. v2 is that change. Only this
-      # job uses it: the pgrx legs name their own cache (#1408), and the
-      # coverage upload installs nothing (#1528). A bump costs each
-      # repository one cold install.
-      - name: Name the tool cache
-        id: tool-key
-        env:
-          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
-
-      # unattested-path: this gate signs and publishes nothing, so the
-      # cold-build rule (#117, docs/release.md) permits caches exactly
-      # here — a human is waiting on a pull request. The rule covers
-      # TOOLS as well as build artifacts (#660): the toolchain
-      # installed below restores from cache, and so do the Go and
-      # cargo caches under it. Every signing and publishing workflow
-      # builds cold and carries no cache; this marker is reviewed by
-      # lint:cold-attested, which fails any workflow that caches
-      # without one.
-      #
-      # The tool cache is not free, and this is the property it
-      # spends: mise verifies every tool against mise.lock's
-      # per-platform checksum and its GitHub attestation at INSTALL
-      # time, and a restored cache skips that verification — so a
-      # poisoned entry could hold a lint open that should have closed.
-      # Accepted here because this gate signs nothing, because the
-      # cargo cache below already accepts the identical property, and
-      # because writing an Actions cache at all implies an attacker
-      # already inside CI write scope. Same trust class, applied
-      # consistently.
-      #
-      # Staleness is not the exposure: mise installs what mise.lock
-      # pins, and a restored directory only spares it the download, so
-      # an older cache is a slower run, never a different one. The key
-      # names what is installed (belt/gate_cache_key.py): the mise
-      # configs mise-action's globs find at the workspace root — on the
-      # canon's own gate, mise/config.toml then mise.toml — and the
-      # delivered belt's .org-canon/mise/mise.lock (#1414). #660
-      # measured an earlier pin's glob following the .org-canon tree
-      # through its symlink; v5.2.7's globs stop at the workspace root,
-      # so the belt was out of the key and a belt tool bump was
-      # installed on every run and never saved. The lockfile, not the
-      # belt's config.toml: it changes exactly when a belt tool does,
-      # where config.toml changes with every task body. Off the default
-      # branch a missed key restores the nearest earlier entry by
-      # prefix and installs only what changed (#1406).
+      # The tool cache every job of the gate that installs the whole
+      # toolset restores, on its unsigned standing (#3115):
+      # .github/actions/tool-cache says how it is named and what
+      # restoring it spends.
       - name: Restore the tool cache (unsigned gate only)
         id: tool-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.tool-key.outputs.dir }}
-          key: ${{ steps.tool-key.outputs.key }}
-          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+        uses: $/.github/actions/tool-cache
 
       # `cache: false` (#1406): the action restores by exact key only —
       # its restoreMiseCache passes no restore keys — and saves from
@@ -425,16 +366,16 @@ jobs:
       # above, on the same standing. It runs on a push to the default
       # branch only, and only when the restore missed: an exact hit is
       # already saved, and every other ref writes nothing (#1406). Every
-      # leg installs the same tools under the one key, so one leg saves
-      # them: the test leg's (#1740).
+      # leg, and every other job that restores it, installs the same tools
+      # under the one key, so one leg saves them: the test leg's (#1740).
       - name: Save the tool cache (default branch only)
         if: >-
           ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.leg == 'test'
-          && matrix.shard == 1 && steps.tool-cache.outputs.cache-hit != 'true' }}
+          && matrix.shard == 1 && steps.tool-cache.outputs.hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
-          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
+          path: ${{ steps.tool-cache.outputs.dir }}
+          key: ${{ steps.tool-cache.outputs.key }}
 
       # unattested-path: this gate signs and publishes nothing, so
       # the cold-build rule (#117, docs/release.md) permits the Go
@@ -1012,42 +953,19 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # The gate job's cache name, so this job restores the entry the
-      # gate's test leg saved (#1406).
-      - name: Name the tool cache
-        id: tool-key
-        env:
-          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
-      # unattested-path: the gate's tool cache, on the gate job's
-      # standing (#1406): this job signs and publishes nothing, restores
-      # off the default branch with the fallback, and saves on a push to
-      # the default branch that missed.
+      # The entry the gate's test leg saved (#1406).
       - name: Restore the tool cache (unsigned gate only)
-        id: tool-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.tool-key.outputs.dir }}
-          key: ${{ steps.tool-key.outputs.key }}
-          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+        uses: $/.github/actions/tool-cache
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.10
           cache: false
-
-      # unattested-path: the write half of the restore above, on its
-      # standing (#1406).
-      - name: Save the tool cache (default branch only)
-        if: >-
-          ${{ env.ORG_GATE_CACHE_SAVE == 'true'
-          && steps.tool-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.tool-key.outputs.dir }}
-          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       - name: Gather every shard's report of what it ran
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1256,28 +1174,8 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
-      # A cache of its own beside the gate's (#1406): the same tools and
-      # cargo-mutants, which is compiled from source and which no other
-      # job of the gate installs. The key carries the belt's lock, so a
-      # bump of the tool names a new cache (#1414).
-      - name: Name the tool cache
-        id: tool-key
-        env:
-          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-rust-mutants-v1 .org-canon'
-
-      # unattested-path: this gate signs and publishes nothing, so the
-      # cold-build rule (#117, docs/release.md) permits the tool cache
-      # exactly here, on the same reasoning and with the same accepted
-      # property as the `gate` job's own tool cache above, and is
-      # restored and saved as it is there (#1406).
       - name: Restore the tool cache (unsigned gate only)
-        id: tool-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.tool-key.outputs.dir }}
-          key: ${{ steps.tool-key.outputs.key }}
-          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+        uses: $/.github/actions/tool-cache
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -1285,23 +1183,10 @@ jobs:
           version: 2026.12.10
           cache: false
 
-      # Pinned `lazy`, so the bare install above skips it.
+      # Pinned `lazy`, so the bare install above skips it, and the gate's
+      # tool cache does not hold it: built here, from source.
       - name: Install cargo-mutants, by name
         run: mise install cargo:cargo-mutants
-
-      # unattested-path: the write half of the tool cache restored
-      # above, on the same standing. It runs on a push to the default
-      # branch only, and only when the restore missed: an exact hit is
-      # already saved, and every other ref writes nothing (#1406). Every
-      # shard installs the same tools, so the first saves them.
-      - name: Save the tool cache (default branch only)
-        if: >-
-          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.shard == 1
-          && steps.tool-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.tool-key.outputs.dir }}
-          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
@@ -1338,6 +1223,13 @@ jobs:
 
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      - name: Restore the tool cache (unsigned gate only)
+        uses: $/.github/actions/tool-cache
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -1387,6 +1279,13 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      - name: Restore the tool cache (unsigned gate only)
+        uses: $/.github/actions/tool-cache
+
       # The bare install puts uv and the belt's pinned Python in place;
       # the leg builds the pytest environment, mutmut in it, from its
       # lock, as in repo-mutants.yml.
@@ -1401,19 +1300,85 @@ jobs:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }}
         run: mise run test:python-mutants
 
+  # WHETHER THE TYPESCRIPT A CHANGE TOUCHES HOLDS A MUTANT, ASKED ONCE
+  # (#3115). The plan cannot list the mutants, since it installs nothing
+  # of the caller's, so every runner below started to learn that a
+  # comment or a type holds none: eight runners for a verdict one listing
+  # gives. This job lists the lines they would judge, and none of them
+  # starts where it lists none. Only for a count above 1: one runner
+  # lists for itself at the same cost.
+  typescript-mutants-listing:
+    name: gate (typescript mutants listing)
+    needs: plan
+    if: >-
+      ${{ github.event_name == 'pull_request' && needs.plan.outputs.typescript-mutants != 'false'
+      && needs.plan.outputs.typescript-mutants-of > 1 && vars.GATE_MUTANTS != 'off' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      mutants: ${{ steps.listing.outputs.mutants }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      - name: Restore the tool cache (unsigned gate only)
+        uses: $/.github/actions/tool-cache
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.10
+          cache: false
+
+      # The caller's own dependencies, StrykerJS among them, from its own
+      # tracked lockfile, as repo-mutants.yml installs them.
+      - name: Install the caller's JavaScript dependencies
+        if: ${{ hashFiles('pnpm-lock.yaml') != '' }}
+        run: pnpm install --frozen-lockfile
+
+      - name: Count the mutants the change's lines hold
+        id: listing
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript listing'
+
   # MUTATION OF THE TYPESCRIPT A CHANGE TOUCHES (#2977), as the Rust job
   # above: the same switch, base and measure. StrykerJS takes the lines
   # the change adds as ranges, and is the repository's own, from its
   # lockfile (belt/mutants_typescript.py). Every runner mutates the same
   # lines under its own share of the test files and judges none of them:
-  # it keeps its result for the verdict job below (#2996). The count is
-  # the repository's, and twice it for a large change.
+  # it keeps its result for the verdict job below (#2996).
+  #
+  # DUE WHERE THERE IS A MUTANT TO RUN (#3115): where the count is 1,
+  # whose one runner lists for itself, or where the listing job above
+  # passed and listed any. A listing that failed or was cancelled starts
+  # no runner, and is red in `ci` by its own name. `!cancelled()` is
+  # load-bearing: without a status function the listing job's skip, at a
+  # count of 1, would skip this one.
   typescript-mutants:
     name: gate (typescript mutants ${{ matrix.shard }}/${{ needs.plan.outputs.typescript-mutants-of }})
-    needs: plan
+    needs:
+      - plan
+      - typescript-mutants-listing
     if: >-
-      ${{ github.event_name == 'pull_request' && needs.plan.outputs.typescript-mutants != 'false'
-      && needs.plan.outputs.typescript-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
+      ${{ !cancelled() && github.event_name == 'pull_request' && needs.plan.outputs.typescript-mutants != 'false'
+      && needs.plan.outputs.typescript-mutants-of != '0' && vars.GATE_MUTANTS != 'off'
+      && (needs.plan.outputs.typescript-mutants-of == '1'
+      || needs.typescript-mutants-listing.result == 'success'
+      && needs.typescript-mutants-listing.outputs.mutants != '0') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -1434,6 +1399,13 @@ jobs:
 
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      - name: Restore the tool cache (unsigned gate only)
+        uses: $/.github/actions/tool-cache
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -1469,17 +1441,22 @@ jobs:
   # ONE VERDICT OVER EVERY RUNNER ABOVE (#2996). A mutant one runner's
   # tests leave alive another's may kill, so no runner judges and this job
   # does. `always()` is load-bearing: a red or cancelled runner must not
-  # skip it. It is due exactly where the runners are, and a runner that
-  # left no result is red here by name, never a survivor or a pass. It
-  # runs no caller code and installs nothing.
+  # skip it. It is due exactly where the runners are, so its condition
+  # states the listing job's outcome too, which `always()` passes over
+  # (#3115). A runner that left no result is red here by name, never a
+  # survivor or a pass. It runs no caller code and installs nothing.
   typescript-mutants-verdict:
     name: gate (typescript mutants)
     needs:
       - plan
+      - typescript-mutants-listing
       - typescript-mutants
     if: >-
       ${{ always() && github.event_name == 'pull_request' && needs.plan.outputs.typescript-mutants != 'false'
-      && needs.plan.outputs.typescript-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
+      && needs.plan.outputs.typescript-mutants-of != '0' && vars.GATE_MUTANTS != 'off'
+      && (needs.plan.outputs.typescript-mutants-of == '1'
+      || needs.typescript-mutants-listing.result == 'success'
+      && needs.typescript-mutants-listing.outputs.mutants != '0') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -1515,6 +1492,7 @@ jobs:
       - rust-mutants
       - go-mutants
       - python-mutants
+      - typescript-mutants-listing
       - typescript-mutants
       - typescript-mutants-verdict
     if: ${{ always() }}
@@ -1572,12 +1550,21 @@ jobs:
             python mutants=${{ needs.python-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
+            typescript mutants listing=${{ needs.typescript-mutants-listing.result }}=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of > 1
+              && vars.GATE_MUTANTS != 'off' }}
             typescript mutants=${{ needs.typescript-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0'
-              && vars.GATE_MUTANTS != 'off' }}
+              && vars.GATE_MUTANTS != 'off'
+              && (needs.plan.outputs.typescript-mutants-of == '1'
+              || needs.typescript-mutants-listing.result == 'success'
+              && needs.typescript-mutants-listing.outputs.mutants != '0') }}
             typescript mutants verdict=${{ needs.typescript-mutants-verdict.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0'
-              && vars.GATE_MUTANTS != 'off' }}
+              && vars.GATE_MUTANTS != 'off'
+              && (needs.plan.outputs.typescript-mutants-of == '1'
+              || needs.typescript-mutants-listing.result == 'success'
+              && needs.typescript-mutants-listing.outputs.mutants != '0') }}
           MAJORS: ${{ needs.plan.outputs.majors }}
         # Reads what the jobs above computed, one job at a time: a job
         # passes when it succeeded, or was skipped where its third field

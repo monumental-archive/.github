@@ -112,9 +112,11 @@ shared lives here and nowhere else. Five layers:
    leg collects: on every pull-request run, ci.yml's
    `gate (<language> mutants)` jobs mutate what the change touches, none
    starting where it touches nothing of the language (#3059);
-   TypeScript's runners share out the tests, and one job more gives
-   their one verdict (#2996). The repository's Actions variable
-   `GATE_MUTANTS`, at `off`, skips them all. `audit:mutants` stays the
+   TypeScript's runners share out the tests, one job more gives their
+   one verdict (#2996), and where they are several, one before them
+   lists the mutants, so none starts for none (#3115). The
+   repository's Actions variable `GATE_MUTANTS`, at `off`, skips them
+   all. `audit:mutants` stays the
    weekly whole run. Guarded and skip-clean like every belt task, so a
    repo with no pgrx crate, no `prop_*.py` or no mutation adopted pays
    nothing.
