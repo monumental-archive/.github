@@ -305,7 +305,8 @@ class Tree:
     # applies, None where it does not.
     ts_provider: str | None
     recorded: tuple[str, ...]
-    test_task: bool
+    # Whether discovery looks for a plpgsql leg here.
+    plpgsql: bool
 
 
 def tree_facts() -> Tree:
@@ -333,10 +334,10 @@ def tree_facts() -> Tree:
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
     # wherever a `test` task exists: the suite's run is how a PL/pgSQL leg
     # is first found and recorded.
-    any_test = python_test or (
-        bool(os.environ.get("ORG_COVERAGE_DISCOVER")) and test_task()
+    plpgsql = bool(os.environ.get("ORG_COVERAGE_DISCOVER")) and (
+        python_test or test_task()
     )
-    return Tree(python_test, ts_provider, recorded, any_test)
+    return Tree(python_test, ts_provider, recorded, plpgsql)
 
 
 def probe() -> list[str]:
@@ -360,7 +361,7 @@ def probe() -> list[str]:
         legs.append("python")
     if facts.ts_provider is not None:
         legs.append("typescript")
-    if os.environ.get("ORG_COVERAGE_DISCOVER") and facts.test_task:
+    if facts.plpgsql:
         legs.append("plpgsql")
     legs.extend(leg.removesuffix("-branches") for leg in facts.recorded)
     return legs

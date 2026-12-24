@@ -98,10 +98,10 @@ class Row:
         python_test: bool = False,
         ts_provider: str | None = None,
         recorded: tuple[str, ...] = (),
-        test_task: bool = False,
+        plpgsql: bool = False,
     ) -> None:
         """Answer the tree's facts: no suite, no provider, no record, unless given."""
-        facts = coverage_measure.Tree(python_test, ts_provider, recorded, test_task)
+        facts = coverage_measure.Tree(python_test, ts_provider, recorded, plpgsql)
         self.monkeypatch.setattr(coverage_measure, "tree_facts", Answer(facts))
 
     def main(self, *argv: str) -> tuple[int, str, str]:
@@ -546,9 +546,8 @@ def test_the_probe_names_every_leg_that_applies(row: Row) -> None:
         python_test=True,
         ts_provider="v8",
         recorded=("rust", "python-branches"),
-        test_task=True,
+        plpgsql=True,
     )
-    row.monkeypatch.setenv("ORG_COVERAGE_DISCOVER", "1")
     status, out, err = row.main("probe")
     assert status == 0, err
     assert out == "go\nrust\npython\ntypescript\nplpgsql\nrust\npython\n"
@@ -565,7 +564,7 @@ def test_a_git_that_cannot_answer_is_red_by_name(row: Row) -> None:
 
 
 def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
-    """Tracked *.py and a test task: python; no lockfile: no provider."""
+    """Tracked *.py and a test task: python; no lockfile, no discovery."""
     (row.tree / "a.py").touch()
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
@@ -577,7 +576,7 @@ def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
         python_test=True,
         ts_provider=None,
         recorded=("python",),
-        test_task=True,
+        plpgsql=False,
     )
 
 
@@ -1632,7 +1631,7 @@ VITEST_LOCK = (
                 python_test=False,
                 ts_provider="v8",
                 recorded=(),
-                test_task=False,
+                plpgsql=False,
             ),
         ),
         (
@@ -1641,7 +1640,7 @@ VITEST_LOCK = (
                 python_test=False,
                 ts_provider="v8",
                 recorded=(),
-                test_task=True,
+                plpgsql=True,
             ),
         ),
     ],
