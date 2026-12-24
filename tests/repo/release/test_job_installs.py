@@ -433,28 +433,20 @@ def uncached(step: Step) -> bool:
     return inputs(step).get("cache", "true") != "true"
 
 
-# The one way a job restores the gate's tool cache (#3115).
-TOOL_CACHE = "$/.github/actions/tool-cache"
-
-
 def tool_cache_restored(job: Job) -> bool:
     """Say whether a job restores its tool cache before the install (#1406).
 
-    The gate's jobs install with `cache: false` because the tool-cache
-    action, or for the pgrx legs' own cache an `actions/cache` step,
-    restores the tool cache instead: cached, so not a release install, and
-    held by tests/repo/release/test_gate_caches.py.
+    The gate's jobs install with `cache: false` because an `actions/cache`
+    step restores the tool cache instead: cached, so not a release install,
+    and held by tests/repo/release/test_gate_caches.py.
 
     Returns:
-        True when a step runs the action, or restores the mise dir.
+        True when a step restores the mise dir.
 
     """
     return any(
-        field(s, "uses") == TOOL_CACHE
-        or (
-            "actions/cache/restore@" in field(s, "uses")
-            and "tool-key.outputs.dir" in inputs(s).get("path", "")
-        )
+        "actions/cache/restore@" in field(s, "uses")
+        and "tool-key.outputs.dir" in inputs(s).get("path", "")
         for s in workflow_yaml.steps(job)
     )
 

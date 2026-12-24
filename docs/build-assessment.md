@@ -169,7 +169,9 @@ signs or publishes builds cold, and `lint:cold-attested` fails the gate on
 any cache **declaration** without its own `unattested-path:` marker
 explaining why its path signs nothing. The marker anchors to the step it
 introduces, never to the file (#676): a comment that merely mentions the
-marker exempts nothing, and one marker never covers a second cache.
+marker exempts nothing, and one marker never covers a second cache. An
+action holds no cache, because it has no path of its own (#3124): its
+steps run in whichever job calls it.
 
 **Container build environments.** The pgrx classes build inside postgres
 containers, digest-pinned in `docker/pgrx-base-images.toml`, org-attested

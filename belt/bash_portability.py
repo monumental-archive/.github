@@ -5,7 +5,7 @@ bash-4-ism passes CI and fails on the machine the code is written on.
 The task's comment in mise/config.toml has the history; this is its
 logic (#1911). Two halves:
 
-  bash 4+ syntax in a workflow or a shell file: `${v,,}` `${v^^}`
+  bash 4+ syntax in a workflow, an action or a shell file: `${v,,}` `${v^^}`
   `${v,}` `${v^}` (case modification), `declare -A` / `typeset -A`
   (associative arrays), `mapfile` / `readarray`, and `&>>`. Comment
   lines are dropped first, so documenting a forbidden form is not a
@@ -21,20 +21,21 @@ The bash 4+ finding names every hit, each file's first as
 through bash's `printf %b` and a newline-split read, so it is expanded
 and split here the same way (bash 5's escapes, a NUL ending the text,
 empty lines dropped). Either half red is exit 1; else one line with
-the number of workflows and shell files.
+the number of workflows, actions and shell files.
 
 Usage:
   belt bash-portability
 
-reads the tracked workflows (belt/selections.py) and the tracked shell
-files, as `shfmt --find` names them among every tracked regular file
-outside vendor/ (a list is handed to it, as `xargs` hands one: given
+reads the tracked workflows and action definitions (belt/selections.py's
+`actions`: an action's steps run in its caller's job) and the tracked
+shell files, as `shfmt --find` names them among every tracked regular
+file outside vendor/ (a list is handed to it, as `xargs` hands one: given
 none it walks the directory). A tracked file gone from the working tree
 is no regular file, so it is passed over, and is in no count: only
 shfmt can say a file is shell. A shfmt that ends with a
 status that is not 0 is refused in its own words and with that status,
-and one that cannot be started by name (belt/tool_run.py). With neither
-a workflow nor a shell file it says it skipped.
+and one that cannot be started by name (belt/tool_run.py). With no
+workflow, action or shell file it says it skipped.
 
 Each file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
 a finding, 2 on a usage or read error. Stdlib only.
@@ -244,7 +245,7 @@ def shell_files(files: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    """Check the tracked workflows and shell files, then their EXIT traps.
+    """Check the tracked workflows, actions and shell files, then their EXIT traps.
 
     Returns:
         0 when clean, or there is nothing to check; EXIT_RED on a
@@ -254,15 +255,15 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt bash-portability",
         description=(
-            "Check the tracked workflows and shell files, then their EXIT traps"
+            "Check the tracked workflows, actions and shell files,"
+            " then their EXIT traps"
         ),
     )
     parser.parse_args(argv)
     scripts = shell_files([n for n in tracked(":!vendor/**") if Path(n).is_file()])
-    flows = selections.selected("workflows")
-    if not (flows or scripts):
+    files = selections.selected("actions") + scripts
+    if not files:
         return skipped("nothing to check")
-    files = flows + scripts
     found = "".join(hits(n, read(Path(n))) for n in files if Path(n).is_file())
     trapped = traps(scripts)
     if found:

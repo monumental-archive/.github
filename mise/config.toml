@@ -3581,7 +3581,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/installer-pinned"
 
 [tasks."lint:cold-attested"]
-description = "No cache on any attested path — caches are unattested, writable-from-any-branch build inputs (#117)"
+description = "No cache on any attested path, and none in an action — caches are unattested, writable-from-any-branch build inputs (#117)"
 dir = "{{cwd}}"
 # The cold-build rule, made mechanical. actions/cache (and every tool
 # cache riding an action's `cache:` default) is state injected into the
@@ -3591,6 +3591,14 @@ dir = "{{cwd}}"
 # say why its path is unattested, with an `unattested-path:` marker —
 # the capability-boundary pattern: an exception you have to write down
 # is an exception somebody reviews.
+#
+# A MARKER IS A WORKFLOW'S TO WRITE (#3124). A step in a composite action
+# runs in whichever job calls the action, so action definitions are read
+# too. A workflow owns its jobs and can say what their path is; an action
+# has no path of its own, so in one no marker is accepted: a marker, an
+# `actions/cache` step, and a step that caches by default without
+# `cache: false` are each red. A cache belongs to the workflow that runs
+# the action.
 #
 # WHAT MAKES A MARKER A MARKER (#676). The exemption is per CACHE
 # DECLARATION, never per file, and prose cannot forge it:
@@ -3643,9 +3651,9 @@ dir = "{{cwd}}"
 # it, while recognising the cache SHAPE does.
 #
 # Indentation-keyed parsing is defensible for the reason
-# lint:input-forwarding's is: actionlint runs ahead of this in the same
-# gate and guarantees well-formed YAML, and the canon's two-space style
-# is uniform. Deterministic, no network — belongs in `ci`.
+# lint:input-forwarding's is: actionlint and yamllint run ahead of this in
+# the same gate and guarantee well-formed YAML, and the canon's two-space
+# style is uniform. Deterministic, no network — belongs in `ci`.
 #
 # lint:capability-boundary takes rule 1 and not rules 2-4, deliberately:
 # whether a workflow runs caller-supplied code is a property of the
@@ -4906,7 +4914,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/release-planned"
 
 [tasks."lint:bash-portability"]
-description = "No bash 4+ syntax: it runs on the runner and not on a Mac"
+description = "No bash 4+ syntax in a workflow, an action or a shell file: it runs on the runner and not on a Mac"
 dir = "{{cwd}}"
 # GitHub runners ship bash 5; macOS ships bash 3.2.57 and always will,
 # because bash 4 changed licence. The toolbelt sets
@@ -4929,5 +4937,7 @@ dir = "{{cwd}}"
 # EXIT trap — in a shell file, task files among them (#2189) —
 # carries a completion guard, and the script's last statement is the
 # mark the guard reads. exit_trap.py holds both and prints the shape.
-# Workflow `run:` steps are not held to it: they only ever meet bash 5.
+# A step's `run:` block, a workflow's or an action's, is held to the
+# first half alone. An action's is read because its steps run in the job
+# that calls it (#3124).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/bash-portability"

@@ -7,14 +7,16 @@ no cache, a marker a blank line or another line ends, a marker at
 another indent, prose naming the marker below a block's first line,
 the two cache-by-default shapes with and without `cache: false`, a
 step closed by a dedent or by the next file, a nested list item that
-is not a step, a commented-out cache, and an empty file. Each finding
-is its own refusal, its own line, in the order found. Every row calls
-the command's `main` in this process, as the launcher ends it. The
-command reads the tracked workflows itself, in git's order (#2706): a
-tree with none says it skipped, and a workflow git does not track is
-not read. A missing and a non-UTF-8 workflow are refusals naming the
-file. Every row asserts the whole of each stream: a red row scored on
-exit alone can pass for the wrong reason.
+is not a step, a commented-out cache, and an empty file. Each row
+of ACTIONS does the same for action definitions, where no marker is
+accepted (#3124). Each finding is its own refusal, its own line, in the
+order found. Every row calls the command's `main` in this process, as
+the launcher ends it. The command reads the tracked workflows and
+actions itself, in git's order (#2706): a tree with neither says it
+skipped, and a file git does not track is not read. A missing and a
+non-UTF-8 workflow are refusals naming the file. Every row asserts the
+whole of each stream: a red row scored on exit alone can pass for the
+wrong reason.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -42,6 +44,18 @@ MISE = "      - uses: jdx/mise-action@v4\n"
 OFF = "        with:\n          cache: false\n"
 WF = ".github/workflows"
 CLEAN = [cold_attested.CLEAN]
+# An action definition to its steps, and what is red in one (#3124).
+STEPS = "name: x\nruns:\n  using: composite\n  steps:\n"
+ACTION = ".github/actions/x/action.yml"
+MARKED_ACTION = (
+    "unattested-path marker in an action: an action has no path of its own,"
+    " and a cache belongs to the workflow that runs it"
+)
+CACHE_ACTION = (
+    "actions/cache step in an action: a cache belongs to the workflow that runs it"
+)
+MISE_ACTION = "mise-action step in an action does not say `cache: false`"
+SETUP_ACTION = "actions/setup-* step in an action does not say `cache: false`"
 
 
 def red(*found: tuple[str, str]) -> list[str]:
@@ -237,9 +251,99 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
     ),
 }
 
+# As CASES, each file named from the tree's top.
+ACTIONS: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
+    "an unmarked cache is red at its uses line": (
+        {ACTION: STEPS + CACHE, f"{WF}/a.yml": HEAD + CHECKOUT},
+        1,
+        [],
+        red((f"{ACTION}:5", CACHE_ACTION)),
+    ),
+    "a marked cache is red at the marker and at the cache": (
+        {ACTION: STEPS + MARK + CACHE},
+        1,
+        [],
+        red((f"{ACTION}:5", MARKED_ACTION), (f"{ACTION}:6", CACHE_ACTION)),
+    ),
+    "a mise-action step left at its default is red": (
+        {ACTION: STEPS + MISE},
+        1,
+        [],
+        red((f"{ACTION}:5", MISE_ACTION)),
+    ),
+    "a marked mise-action step is red at both": (
+        {ACTION: STEPS + MARK + MISE},
+        1,
+        [],
+        red((f"{ACTION}:5", MARKED_ACTION), (f"{ACTION}:6", MISE_ACTION)),
+    ),
+    "a setup step left at its default is red": (
+        {ACTION: STEPS + SETUP},
+        1,
+        [],
+        red((f"{ACTION}:5", SETUP_ACTION)),
+    ),
+    "a marked setup step is red at both": (
+        {ACTION: STEPS + MARK + SETUP},
+        1,
+        [],
+        red((f"{ACTION}:5", MARKED_ACTION), (f"{ACTION}:6", SETUP_ACTION)),
+    ),
+    "a step that says cache: false is clean": (
+        {ACTION: STEPS + MISE + OFF + SETUP + OFF},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a marker on a step with no cache is one finding": (
+        {ACTION: STEPS + MARK + CHECKOUT},
+        1,
+        [],
+        red((f"{ACTION}:5", MARKED_ACTION)),
+    ),
+    "a marker that introduces no step is one finding": (
+        {ACTION: STEPS + MARK + "\n" + CHECKOUT},
+        1,
+        [],
+        red((f"{ACTION}:5", MARKED_ACTION)),
+    ),
+    "a marker below its block's first line is red at its own line": (
+        {ACTION: STEPS + "      # Why:\n" + MARK + CHECKOUT},
+        1,
+        [],
+        red((f"{ACTION}:6", MARKED_ACTION)),
+    ),
+    "a comment that is no marker, and a commented-out cache, are clean": (
+        {ACTION: STEPS + "      # - uses: actions/cache@v5\n" + CHECKOUT},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a root action.yml and an action.yaml are actions": (
+        {"action.yml": STEPS + CACHE, "x/action.yaml": STEPS + CACHE},
+        1,
+        [],
+        red(("action.yml:5", CACHE_ACTION), ("x/action.yaml:5", CACHE_ACTION)),
+    ),
+    "each file is held to the rules of its own kind": (
+        {
+            ACTION: STEPS + CACHE,
+            f"{WF}/a.yml": HEAD + MARK + CACHE + CACHE,
+            "action.yml": STEPS + MARK + CHECKOUT,
+        },
+        1,
+        [],
+        red(
+            (f"{ACTION}:5", CACHE_ACTION),
+            (f"{WF}/a.yml:10", cold_attested.NO_MARKER),
+            ("action.yml:5", MARKED_ACTION),
+        ),
+    ),
+}
+
 
 class ColdAttested:
-    """A tracked tree of workflows; the lint's verdict on it."""
+    """A tracked tree of workflows and actions; the lint's verdict on it."""
 
     def __init__(self, tmp_path: Path, track: support.Track) -> None:
         """Make an empty workflows directory."""
@@ -247,10 +351,16 @@ class ColdAttested:
         self.track = track
         (self.tree / WF).mkdir(parents=True)
 
+    def write(self, files: dict[str, str]) -> None:
+        """Write files, each named from the tree's top, untracked until `run`."""
+        for name, text in files.items():
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
     def plant(self, files: dict[str, str]) -> None:
         """Write workflows, untracked until `run`."""
-        for name, text in files.items():
-            (self.tree / WF / name).write_text(text)
+        self.write({f"{WF}/{name}": text for name, text in files.items()})
 
     def run(
         self, capfd: pytest.CaptureFixture[str]
@@ -297,6 +407,18 @@ def test_cases(
     assert cold_attested_state.run(capfd) == (status, out, err)
 
 
+@pytest.mark.parametrize("case", ACTIONS.values(), ids=list(ACTIONS))
+def test_actions(
+    case: tuple[dict[str, str], int, list[str], list[str]],
+    cold_attested_state: ColdAttested,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each row of ACTIONS: an action declares no cache, under any marker (#3124)."""
+    files, status, out, err = case
+    cold_attested_state.write(files)
+    assert cold_attested_state.run(capfd) == (status, out, err)
+
+
 def refusal(where: str, message: str) -> pytest.RaisesExc[findings.RefusedError]:
     """Expect one finding's refusal: its words and the line it names, status 1.
 
@@ -334,14 +456,17 @@ def test_each_finding_is_its_own_refusal(
     )
 
 
-def test_no_tracked_workflow_is_skipped_by_name(
+def test_no_tracked_workflow_or_action_is_skipped_by_name(
     cold_attested_state: ColdAttested, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A workflow git does not track: the command says it skipped (#2706)."""
+    """A workflow and an action git does not track: it says it skipped (#2706)."""
     cold_attested_state.track(cold_attested_state.tree)
-    cold_attested_state.plant({"a.yml": HEAD + CACHE})
+    cold_attested_state.write({f"{WF}/a.yml": HEAD + CACHE, ACTION: STEPS + CACHE})
     assert cold_attested.main([]) == 0
-    assert capfd.readouterr() == ("lint:cold-attested: no workflows, skipped\n", "")
+    assert capfd.readouterr() == (
+        "lint:cold-attested: no workflows or actions, skipped\n",
+        "",
+    )
 
 
 def test_only_the_tracked_workflows_are_read(
