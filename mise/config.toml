@@ -1987,7 +1987,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/dco"
 
 [tasks."lint:exec-bits"]
-description = "Every tracked shell script is executable (exit-126 trap)"
+description = "Every tracked file with a shebang is executable (exit-126 trap)"
 dir = "{{cwd}}"
 # Found by the v1.5.0 publish: fix:shell recreated collect-vex.sh
 # without its mode, workflows exec release scripts by path, and the

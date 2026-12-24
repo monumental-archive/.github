@@ -1,16 +1,22 @@
-"""lint:exec-bits: every tracked shell script is executable.
+"""lint:exec-bits: every tracked file with a shebang is executable.
 
-Workflows exec scripts by path, so a lost mode is exit 126 at run time:
-the v1.5.0 publish died that way after its immutable tag, and the
-version was burned. The task's comment in mise/config.toml has the
-history; this is its logic (#2191).
+A file that opens with a shebang is meant to be run by path, in any
+language and under any name, and a lost mode stops it. A workflow that
+execs it is exit 126 at run time: the v1.5.0 publish died that way
+after its immutable tag, and the version was burned. A task file is no
+task to mise, so a wildcard runs green without it (#3103). The task's
+comment in mise/config.toml has the history; this is its logic (#2191).
 
-The scripts are the tracked `*.sh` outside `vendor/`, read from the
-index by `tracked`. Each one's mode is the index's, asked of those
-exact names, so a file whose working-tree mode is right but whose
-index mode is not is still red: the index is what the tag carries.
+The files are the index's regular files outside `vendor/`, one listing
+giving their names and their modes. A link or a submodule holds no
+shebang, and a link's target is judged where it is tracked. The shebang
+is read from the working tree: `#!`, any spaces or tabs, then `/`,
+which a Rust source file's `#![...]` is not. A file with none is not
+judged: a `*.sh` library is sourced, never run. The mode is the
+index's, so a file whose working-tree mode is right but whose index
+mode is not is still red: the index is what the tag carries.
 
-No script tracked is a skip, said by name.
+No file with a shebang tracked is a skip, said by name.
 
 Usage:
   belt exec-bits                      (in the repository, from its root)
@@ -20,28 +26,45 @@ mode.
 """
 
 import argparse
+from pathlib import Path
 
 from belt import findings, tracked
 from belt.skipped import skipped
 
 NAME = "lint:exec-bits"
-SCRIPTS = (":!vendor/**", "*.sh")
 EXECUTABLE = "100755"
+REGULAR = frozenset({"100644", EXECUTABLE})
 
 
-def modes(names: list[str]) -> dict[str, str]:
-    """Read the index's mode of each named path.
+def has_shebang(path: Path) -> bool:
+    """Say whether a file opens with a shebang, reading one line at most.
 
     Returns:
-        Each path's mode, as `git ls-files -s` prints it.
+        True when its first bytes are `#!`, any spaces or tabs, then
+        `/`. A file deleted from the working tree has none.
 
     """
-    command = ["--literal-pathspecs", "ls-files", "-s", "-z", "--", *names]
-    out = tracked.answer("read the scripts' modes", command)
+    if not path.is_file():
+        return False
+    with path.open("rb") as file:
+        return file.read(2) == b"#!" and file.readline().lstrip(b" \t").startswith(b"/")
+
+
+def scripts() -> dict[str, str]:
+    """List the tracked files that open with a shebang, and their modes.
+
+    Returns:
+        Each path's mode in the index, in git's order.
+
+    """
+    command = ["ls-files", "-s", "-z", "--", ":!vendor/**"]
+    listing = tracked.answer("list the tracked files' modes", command)
     found: dict[str, str] = {}
-    for record in tracked.split(out):
+    for record in tracked.split(listing):
         meta, _, path = record.partition("\t")
-        found.setdefault(path, meta.partition(" ")[0])
+        mode = meta.partition(" ")[0]
+        if mode in REGULAR and has_shebang(Path(path)):
+            found[path] = mode
     return found
 
 
@@ -55,11 +78,10 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt exec-bits", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    names = tracked.tracked(*SCRIPTS)
-    if not names:
-        return skipped("no shell scripts tracked")
-    mode = modes(names)
-    bad = [f"{name}({mode[name]})" for name in names if mode[name] != EXECUTABLE]
+    found = scripts()
+    if not found:
+        return skipped("no file with a shebang tracked")
+    bad = [f"{name}({mode})" for name, mode in found.items() if mode != EXECUTABLE]
     if bad:
         findings.finding(
             "",
@@ -70,5 +92,5 @@ def main(argv: list[str]) -> int:
             ],
         )
         return 1
-    print(f"{NAME}: {len(names)} scripts executable")
+    print(f"{NAME}: {len(found)} scripts executable")
     return 0
