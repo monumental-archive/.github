@@ -7,8 +7,8 @@ survivor is a named line to fix.
 THE MEASURE IS "NO UNEXPLAINED SURVIVOR", NEVER A SCORE (#1336). Red
 while any survivor stands. Its three outcomes, in order (#1981): delete
 code it proves redundant, kill it with an assertion, or (the code must
-stay and no input can tell) record it, at its site, as equivalent, with
-a reason.
+stay, and no input can tell or no test can run the line) record it, at
+its site, as equivalent or as unreachable, with a reason.
 
 ADOPTION IS THE TOOL'S OWN FILE. gomu has no config file; the one file
 it reads is `.gomuignore`. A repository adopts by tracking one at its
@@ -18,9 +18,10 @@ denominator bought (#1336, "no number can be bought"). gomu finds the
 nearest `.gomuignore` walking up from each file, so a pattern in ANY
 tracked one is red, by name.
 
-THE RECORD OF AN EQUIVALENT MUTANT IS A COMMENT AT ITS SITE:
+THE RECORD OF A MUTANT IS A COMMENT AT ITS SITE, under one of two marks:
 
     //mutants:equivalent <type> <column> <original> <written> <reason>
+    //mutants:unreachable <type> <column> <original> <written> <reason>
 
 either trailing the mutant's line (code before the comment: its site is
 that line) or alone on a line above it. Records stack: every record in
@@ -32,24 +33,36 @@ mutated`, and the record is that name with the arrow left out (#3130):
 column, <original> what it replaced and <written> what it wrote. Each
 text is printed as one word that no other text shares, and the record
 repeats it as it stands: a backslash is doubled, whitespace is its
-escape (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), and
-an empty text is `\0`. A record explains ONE survivor, the one it names,
-and leaves every other on its line a survivor: gomu writes up to five
-mutants of one type on one comparison, and one equivalent is no excuse
-for the rest. Nothing less names one: in `a + b - c` both
-operators' mutants stand where `a` does, and both write `*`.
+escape (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), and an
+empty text is `\0`. A record explains ONE survivor, the one it names,
+and leaves every other on its line red: gomu writes up to five mutants
+of one type on one comparison, and one equivalent is no excuse for the
+rest. Nothing less names one: in `a + b - c` both operators' mutants
+stand where `a` does, and both write `*`.
+
+THE MARK IS THE CLAIM (#3134). `equivalent` says no input can tell the
+mutant from the code, and explains a survivor. `unreachable` says no
+test can run the line, and explains a NOT COVERED one: an error return
+after a call that cannot fail for the inputs this code gives it, the
+reason saying which call and why. A guard that a seam, a failing writer
+or a bad input can provoke takes a test. Records of both marks stack
+together, and as a line runs or does not as a whole, every survivor on
+it takes the same one. The mark is no coverage exclusion: the coverage
+leg still counts the line as not run, and a test that reaches it turns
+the record red.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
 no reason, when it is in no mutated file, and (in the shard that mutated
-its file) when the mutant it names is NOT COVERED (untested is not
-equivalent: only a test fixes it), when only other mutants survive at
-its site, each of which the message names, when another record already
-explains its mutant, or when nothing survives there at all (stale: the
-mutant is now killed, or gone, or the line below the records is blank or
-a comment, which holds no mutant). An edit earlier in the line moves the
-column, and the record is red until its reason is read again. The belt
-delivers the reader, never a record.
+its file) when the mutant it names takes the other mark (untested is not
+equivalent, and a mutant the leg does not report NOT COVERED is not
+unreachable), when only other mutants survive at its site, each of which
+the message names, when another record already explains its mutant, or
+when nothing survives there at all (stale: the mutant is now killed, or
+gone, or the line below the records is blank or a comment, which holds
+no mutant). An edit earlier in the line moves the column, and the record
+is red until its reason is read again. The belt delivers the reader,
+never a record.
 
 NOT COVERED IS ITS OWN VERDICT. gomu takes no coverage, so it runs a
 mutant on a line no test executes and calls it SURVIVED. This leg takes
@@ -60,10 +73,12 @@ statements ran and which did not, and a survivor's line is one of three
 (`Reach`, #3135):
 
 - in a block that ran: covered;
-- in no block that ran and in one that did not: NOT COVERED;
+- in no block that ran and in one that did not: NOT COVERED, unless an
+  `unreachable` record names it;
 - in no block at all: the profile is silent, and the mutant is judged
-  as gomu judged it, a survivor a record can explain. Whether a test
-  runs the line is then held at review, with the record's reason.
+  as gomu judged it, a survivor an `equivalent` record can explain.
+  Whether a test runs the line is then held at review, with the
+  record's reason.
 
 Go writes no block for a `case` expression or a declaration. Probed on
 go1.27.5 (2026-12-24), a tagless `switch` of guards and a tagged struct
@@ -88,8 +103,9 @@ Each mutant is classed by its result's `status`:
   only when the error is the compiler's, naming a `.go` file and line;
   any other failure of the check (a shim, a missing toolchain) was not a
   judgement of the mutant, and is red as not judged;
-- SURVIVED is NOT COVERED on a line whose block no test ran; on any
-  other it is explained by a record that names it, or is a survivor;
+- SURVIVED is explained by a record that names it under the mark its
+  line takes, or is NOT COVERED on a line whose block no test ran, or
+  is a survivor;
 - ERROR, or any other status, was not judged, and is red.
 
 GOMU EXITS 0 WHATEVER HAPPENED (v0.3.0, outside --ci-mode), and it
@@ -105,6 +121,14 @@ scratch directory with the file's absolute path; `--incremental=false`,
 always, because an incremental run judges only what changed. ONE
 WORKER: four parallel `-overlay` workers were running when a Mac ran
 out of memory (93 GB, 2026-11-17).
+
+A MUTANT'S RUN STOPS AT ITS FIRST FAILING TEST (#3136): each file's
+`gomu run` ends `-- -failfast`, and gomu hands what follows `--` to
+`go test`. One failure decides a killed mutant, and `go test` runs the
+rest of the package's tests whatever the first one said, so in a slow
+package every killed mutant paid for them all. No verdict moves: `go
+test` exits non-zero on the first failure as on the last, and a survivor
+fails nothing and runs the whole suite.
 
 THE REAL TOOLCHAIN, NEVER A SHIM: `$(go env GOROOT)/bin` goes first on
 the PATH every child is given, and the leg refuses to run if `go`
@@ -131,12 +155,12 @@ mutated file.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes the k-th of every n packages in `go list` order, sorted.
-EXCLUDED IS THE WHOLE POPULATION'S: the number of well-formed records
-in mutated files, the same figure in every shard, because the totals
-across shards take it once (`belt mutation-totals` refuses shards that
-disagree). Given MUTANTS_SUMMARY_DIR, the leg writes its counts to
-`go.tsv` there (creating it) for the job that states the totals, when
-it judged everything it was given.
+EXCLUDED IS THE WHOLE POPULATION'S: the number of well-formed records of
+either mark in mutated files, the same figure in every shard, because
+the totals across shards take it once (`belt mutation-totals` refuses
+shards that disagree). Given MUTANTS_SUMMARY_DIR, the leg writes its
+counts to `go.tsv` there (creating it) for the job that states the
+totals, when it judged everything it was given.
 
 TWO USES, ONE VERDICT. `audit:mutants` judges every mutant, weekly. The
 gate (`gate`, `test:go-mutants`, #2977) judges what a change touches, BY
@@ -182,13 +206,37 @@ ADOPTION = ".gomuignore"
 GOMU = "go:github.com/sivchari/gomu/cmd/gomu"
 EXIT_RED = 1
 
-MARK = "//mutants:equivalent"
-FORM = f"{MARK} <type> <column> <original> <written> <reason>"
-# A line that holds a record: the code before it, and its fields. The
-# three fields that name a mutant of its type are read together or not at
-# all.
+
+class Mark(enum.StrEnum):
+    """What a record claims of the mutant it names, as it is written."""
+
+    # No input can tell the mutant from the code.
+    EQUIVALENT = "//mutants:equivalent"
+    # No test can run the mutant's line.
+    UNREACHABLE = "//mutants:unreachable"
+
+
+# Why a record is refused on a mutant that takes the other mark. The
+# second is said of any survivor the leg does not report NOT COVERED, so
+# it does not claim that a test ran the line.
+REFUSED = {
+    Mark.EQUIVALENT: (
+        "records a mutant no test runs — untested is not equivalent; add a"
+        f" test, or where none can run the line, record it {Mark.UNREACHABLE}"
+    ),
+    Mark.UNREACHABLE: (
+        "records a mutant the leg does not report NOT COVERED — kill it with"
+        f" an assertion, or where no input can tell, record it {Mark.EQUIVALENT}"
+    ),
+}
+FORM = (
+    "//mutants:<equivalent|unreachable> <type> <column> <original> <written> <reason>"
+)
+# A line that holds a record: the code before it, its mark and its
+# fields. The three fields that name a mutant of its type are read
+# together or not at all.
 RECORD = re.compile(
-    rf"(?P<before>.*?){MARK}\s*(?P<kind>\S*)"
+    rf"(?P<before>.*?)(?P<mark>{'|'.join(Mark)})\s*(?P<kind>\S*)"
     r"(?:\s+(?P<column>[0-9]+)\s+(?P<original>\S+)\s+(?P<written>\S+))?"
     r"\s*(?P<reason>.*?)\s*"
 )
@@ -275,11 +323,12 @@ class Mutant:
 
 @dataclass
 class Record:
-    """One `//mutants:equivalent` comment."""
+    """One comment that records a mutant."""
 
     path: str
     line: int
     site: int
+    mark: Mark
     kind: str
     # None where the fields after the type name no mutant.
     name: Name | None
@@ -294,7 +343,7 @@ class Record:
     @property
     def spelled(self) -> str:
         """Its location and mark, as every message about it begins."""
-        return f"{self.path}:{self.line}: {MARK}"
+        return f"{self.path}:{self.line}: {self.mark}"
 
 
 class Reach(enum.Enum):
@@ -326,10 +375,8 @@ class Verdict:
     not_covered: list[str] = field(default_factory=list)
     red: list[str] = field(default_factory=list)
     unjudged: list[str] = field(default_factory=list)
-    # (file, line) to each survivor there, and what the profile says of it.
-    at_site: dict[tuple[str, int], list[tuple[Mutant, Reach]]] = field(
-        default_factory=dict
-    )
+    # (file, line) to each survivor there, and the mark its record takes.
+    at_site: dict[tuple[str, int], dict[Name, Mark]] = field(default_factory=dict)
 
     @property
     def green(self) -> bool:
@@ -469,7 +516,7 @@ def named_in(record: re.Match[str]) -> Name | None:
 
 
 def records_in(path: str, text: str) -> list[Record]:
-    """Parse every `//mutants:equivalent` comment in one file's text.
+    """Parse every comment that records a mutant in one file's text.
 
     A record's site is its own line where code precedes it, else the
     first line below it that is not a record alone.
@@ -492,6 +539,7 @@ def records_in(path: str, text: str) -> list[Record]:
                     path=path,
                     line=number,
                     site=site,
+                    mark=Mark(required(record, "mark")),
                     kind=required(record, "kind"),
                     name=named_in(record),
                     reason=required(record, "reason"),
@@ -698,6 +746,8 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
             "--output",
             "json",
             "--fail-on-gate=false",
+            "--",
+            "-failfast",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -734,19 +784,22 @@ def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -
 
 
 def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) -> None:
-    """Class one SURVIVED mutant: not covered, explained, or a survivor."""
+    """Class one SURVIVED mutant: explained, a survivor, or not covered."""
     path = relative(mutant.file, shard.root)
     line = mutant.line
-    reached = reach(shard.blocks.get(path, []), line)
-    verdict.at_site.setdefault((path, line), []).append((mutant, reached))
-    if reached is Reach.NOT_RUN:
-        verdict.not_covered.append(site)
-        return
+    unrun = reach(shard.blocks.get(path, []), line) is Reach.NOT_RUN
+    takes = Mark.UNREACHABLE if unrun else Mark.EQUIVALENT
+    verdict.at_site.setdefault((path, line), {})[mutant.name] = takes
     for r in shard.records:
-        if r.sound and (r.path, r.site, r.name) == (path, line, mutant.name):
+        if r.sound and (r.path, r.site, r.mark, r.name) == (
+            path,
+            line,
+            takes,
+            mutant.name,
+        ):
             r.used = True
             return
-    verdict.survived.append(site)
+    (verdict.not_covered if unrun else verdict.survived).append(site)
 
 
 def distinct(results: tuple[Result, ...]) -> list[Result]:
@@ -834,23 +887,18 @@ def unmatched(shard: Shard, verdict: Verdict) -> list[str]:
     for r in shard.records:
         if r.used or r.name is None or not r.reason or r.path not in shard.mine:
             continue
-        here = verdict.at_site.get((r.path, r.site), [])
-        its_own = [reached for mutant, reached in here if mutant.name == r.name]
+        here = verdict.at_site.get((r.path, r.site), {})
+        takes = here.get(r.name)
         named = f"{r.spelled} {r.kind}"
-        if Reach.NOT_RUN in its_own:
-            found.append(
-                f"{named} records a mutant no test runs — untested is not"
-                " equivalent; only a test fixes it"
-            )
-        elif its_own:
+        if takes is r.mark:
             found.append(
                 f"{named} is stale: another record explains {r.name.spelled}"
                 f" at line {r.site} — delete it"
             )
+        elif takes is not None:
+            found.append(f"{named} {REFUSED[r.mark]}")
         elif here:
-            others = ", ".join(
-                name.spelled for name in sorted(mutant.name for mutant, _ in here)
-            )
+            others = ", ".join(name.spelled for name in sorted(here))
             found.append(
                 f"{named} names {r.name.spelled}, but what survives here is {others}"
             )
@@ -895,7 +943,8 @@ def report(named: tuple[int, int], verdict: Verdict, excluded: int) -> None:
             LANGUAGE,
             "red — delete code a survivor proves redundant, kill each survivor"
             " with an assertion, add a test for each line no test runs, or"
-            f" record an equivalent mutant at its site: {FORM}",
+            " record at its site a mutant no input can tell (equivalent) or no"
+            f" test can reach (unreachable): {FORM}",
         )
 
 
@@ -1097,7 +1146,7 @@ def run(root: Path, named: tuple[int, int], *, gating: bool) -> int:
             f"pattern in {hit}",
             [
                 f"a {ADOPTION} pattern drops whole files from the run and the count;",
-                f"record an equivalent mutant at its site instead: {FORM}",
+                f"record the mutant at its site instead: {FORM}",
             ],
         )
     if found:

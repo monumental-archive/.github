@@ -36,7 +36,7 @@ honestly blocked on.
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
-| cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds |
+| cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open |
 | reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
 | jq (`aqua:jqlang/jq`) | JSON on the command line for eleven belt tasks, one of them in the gate |
@@ -65,7 +65,7 @@ honestly blocked on.
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
 | shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`, and a task file that does not open with that shebang and strict mode (#3114). `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
-| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus thirteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
+| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus fourteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate that publishes is built at a pin of exactly the `rust-version` it declares, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
@@ -117,7 +117,7 @@ arm64 host, so the ratio is indicative); on arm64 there was no
 difference. The lint stands: the cost is a question about that build
 target, and is iiif-server's.
 
-*The thirteen exclusions are mechanical, not taste.* clippy's own book says
+*The fourteen exclusions are mechanical, not taste.* clippy's own book says
 the restriction group must not be enabled wholesale, because its lints
 contradict each other — enabling it as a group even makes clippy lint
 you for doing so (`blanket_clippy_restriction_lints`, allowed here with
@@ -203,6 +203,42 @@ and because every site suppressed it — 29 files across edtf and
 iiif-server, every one a test target, none under `src/` — which is the
 waiver #694 refused under another name. In a pgrx crate it is a strict
 contradiction, below.
+
+The fourteenth, `pattern_type_mismatch`, is a pair with `ref_patterns`
+(2026-12-24, #3133). Each one's remedy is the other's finding, so a
+`match` that borrows from a reference had no accepted form. Measured at
+this ladder on a scratch crate, Rust 1.100.1, where `Failure::Other`
+holds a `String`:
+
+```rust
+pub fn modern(failure: &Failure) -> &str {
+    match failure {
+        Failure::Missing => "missing",
+        Failure::Other(words) => words,
+    }
+}
+
+pub fn asked_for(failure: &Failure) -> &str {
+    match *failure {
+        Failure::Missing => "missing",
+        Failure::Other(ref words) => words,
+    }
+}
+```
+
+`modern` is `type of pattern does not match the expression type`
+(`pattern_type_mismatch`), whose remedy is to dereference with `*` and
+bind with `ref`. That is `asked_for`, and it is `usage of ref pattern`
+(`ref_patterns`). `String` is not `Copy`, so there is no third form.
+With `pattern_type_mismatch` allowed, `modern` is clean and `asked_for`
+is still a finding. `ref_patterns` is the one kept, because the form it
+accepts is the language's own since default binding modes (Rust 1.26,
+2018), and is what the org's files already write. The excluded lint's
+stated reason is that it "increases ownership hints in the code", for
+which its own page recommends an editor's type display. The pair was
+live wherever a value was matched behind a reference: 16 sites in 7
+files of iiif-server at `311a48f`, 11 of them with no accepted form,
+under file-wide expectations that hid each new site.
 
 *`.expect("…")` is how a Rust test makes a fallible step (#2933).* A
 test's failure signal is a panic, and the ladder refused every form a
@@ -2933,8 +2969,24 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   the form before #3130, when only other mutants survive at its site,
   each of which the message names, on a mutant no test runs, beside
   another record of the same mutant, or matching nothing (stale).
-  "Excluded" is the number of sound records in the tree, the same in
-  every shard, because the totals across shards take it once.
+  "Excluded" is the number of sound records in the tree, of this mark
+  and the next, the same in every shard, because the totals across
+  shards take it once.
+- **A mutant on a line no test can run is recorded as unreachable**
+  (#3134): `//mutants:unreachable`, the same fields, read, matched and
+  stacked the same way. It explains the one NOT COVERED survivor it
+  names: an error return after a call that cannot fail for the inputs
+  the code gives it, which Go puts on a line of its own. Measured
+  2026-12-24 on stele: `os.Setenv` with a constant key, `os.Executable`
+  in a running test binary, a JSON encoding of a `[]string`. The reason
+  says which call cannot fail and why, and is held at review. Red by
+  name wherever an equivalent record is, and on a survivor the leg does
+  not report NOT COVERED; an `equivalent` record on a NOT COVERED one
+  stays red and names this mark. It is not a coverage exclusion: the
+  coverage leg still counts the line as not run, against the
+  repository's floor, the mutation leg alone reads the mark, and a test
+  that reaches the line turns it red, where a `no cover` pragma outlives
+  its claim.
 - **Nothing less than all four fields names a mutant** (probed on
   v0.3.0, 2026-12-24). In `a + b - c` gomu gives both operators' mutants
   the column of `a`, and in `return "x", "y"` both literals' the
@@ -2961,12 +3013,13 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   says a block did not run** (#3135). gomu takes no coverage, so the leg
   takes each package's own coverage profile first and classes a
   survivor's line three ways. In a block that ran it is covered. In no
-  block that ran and in one that did not it is NOT COVERED, never a
-  survivor a record could explain. In no block at all the profile is
+  block that ran and in one that did not it is NOT COVERED, which only an
+  `unreachable` record explains. In no block at all the profile is
   silent, and the mutant is judged as gomu judged it: a survivor, with
-  the three outcomes open to it, a record among them; whether a test
-  runs that line is held at review, as the record's reason is. A
-  baseline that passes and leaves no profile ends the run.
+  the three outcomes open to it, an `equivalent` record among them;
+  whether a test runs that line is held at review, as the record's
+  reason is. The class is the line's, so every survivor on it takes the
+  same mark. A baseline that passes and leaves no profile ends the run.
 - **NOT_VIABLE is its own count**, never killed; TIMED_OUT is killed,
   with the timeout ten times the package's own measured test time and
   never under 30 s.
@@ -2979,6 +3032,16 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   `mutation-report.json` to its working directory, so it runs from a
   scratch directory with the file's absolute path, `--incremental=false`
   always.
+- **A mutant's run stops at its first failing test** (#3136). The leg
+  ends each `gomu run` with `-- -failfast`: gomu hands what follows `--`
+  to `go test`, and only the flags `go build` also takes to its compile
+  check, which is given none here. `go test` otherwise runs every test
+  of the package after the one that killed the mutant; on stele, 149
+  mutants of one file took 40 minutes of the job's 60 (gate run
+  51646768965), in a package whose suite takes 93 s on a developer's
+  machine. No verdict moves: the exit status is non-zero on the first
+  failure as on the last, and a survivor fails nothing and runs the
+  whole suite.
 - **The real toolchain first on PATH**, and the leg refuses to run if
   `go` resolves elsewhere: a `go test` that fails for an environment
   reason is killed to gomu as well (probed on a module of one function).

@@ -3,11 +3,11 @@
 The properties of `test_mutants_go.py`'s fixed rows (#1555), over
 generated Go files, coverage profiles and gomu results:
 
-- Round trip (T): a `//mutants:equivalent` comment in a file's text
-  reads back as its path, line, mutator, column, original, written text
-  and reason, and names its own line as the site when code precedes it,
-  the first line below that is not a record alone when it stands alone;
-  a line without one reads as nothing.
+- Round trip (T): a comment that records a mutant, of either mark, in a
+  file's text reads back as its path, line, mark, mutator, column,
+  original, written text and reason, and names its own line as the site
+  when code precedes it, the first line below that is not a record alone
+  when it stands alone; a line without one reads as nothing.
 - Round trip (T): the word that spells a mutant's text holds no
   whitespace and decodes back to the text, for any text, so no two
   texts share one.
@@ -19,12 +19,13 @@ generated Go files, coverage profiles and gomu results:
   blocks of which none ran it is not covered, and in no block the
   profile is silent about it, whatever other blocks the file has and in
   whatever order.
-- Invariance (V): a surviving mutant on a line that is covered, or that
-  the profile is silent about, is explained by a sound record that names
-  it at its site and survives without one, however near another record
-  comes (its line, mutator, column, original or written text alone may
-  differ), and on a line whose block did not run it is not covered,
-  whatever order the records come in.
+- Invariance (V): a surviving mutant with a sound record that names it
+  at its site is explained, under `unreachable` where its line's block
+  did not run and under `equivalent` where it ran or the profile is
+  silent; without one it is not covered on the first line and survives
+  on the others, however near another record comes (its line, mark,
+  mutator, column, original or written text alone may differ), whatever
+  order the records come in.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -50,10 +51,11 @@ TEXT = st.one_of(
     st.sampled_from(["<=", "!=", "-", "", '"a b"', '"ab"', r"\0"]), st.text(max_size=4)
 ).map(mg.word)
 NAME = st.builds(mg.Name, KIND, COLUMN, TEXT, TEXT)
-# A mutant of a file: its line, and its name there.
-PLACED = st.tuples(st.integers(1, 200), NAME)
-Placed = tuple[int, mg.Name]
-Line = tuple[str, mg.Name, str] | None
+MARK = st.sampled_from(mg.Mark)
+# What a record says: its site's line, its mark, and its mutant's name there.
+PLACED = st.tuples(st.integers(1, 200), MARK, NAME)
+Placed = tuple[int, mg.Mark, mg.Name]
+Line = tuple[str, mg.Mark, mg.Name, str] | None
 Profile = tuple[str, dict[str, str], dict[str, list[mg.Block]]]
 
 
@@ -89,7 +91,7 @@ def test_a_word_decodes_to_its_text(text: str) -> None:
 @given(
     PATH,
     st.lists(
-        st.one_of(st.none(), st.tuples(CODE, NAME, REASON)),
+        st.one_of(st.none(), st.tuples(CODE, MARK, NAME, REASON)),
         max_size=8,
     ),
 )
@@ -98,14 +100,20 @@ def test_records_read_back(path: str, lines: list[Line]) -> None:
     text = "".join(
         "\tx++\n"
         if line is None
-        else f"{line[0]}{mg.MARK} {line[1].spelled} {line[2]}\n"
+        else f"{line[0]}{line[1]} {line[2].spelled} {line[3]}\n"
         for line in lines
     )
     held = [n for n, line in enumerate(lines, 1) if line is None or line[0].strip()]
     ends = [*held, len(lines) + 1]
     assert mg.records_in(path, text) == [
         mg.Record(
-            path, n, min(e for e in ends if e >= n), line[1].kind, line[1], line[2]
+            path,
+            n,
+            min(e for e in ends if e >= n),
+            line[1],
+            line[2].kind,
+            line[2],
+            line[3],
         )
         for n, line in enumerate(lines, 1)
         if line is not None
@@ -172,28 +180,29 @@ def test_relative_strips_the_root(path: str, root: list[str]) -> None:
 
 
 def draw_near(draw: st.DrawFn) -> tuple[Placed, list[Placed]]:
-    """Draw a mutant, and others that differ from it, some in one field.
+    """Draw the record that explains a mutant, and others that do not.
 
     Returns:
-        The mutant, and the others.
+        The record, and the others, some of which differ in one field.
 
     """
     placed = draw(PLACED)
-    line, name = placed
+    line, mark, name = placed
     near = st.one_of(
         PLACED,
-        st.integers(1, 200).map(lambda other: (other, name)),
-        KIND.map(lambda other: (line, name._replace(kind=other))),
-        COLUMN.map(lambda other: (line, name._replace(column=other))),
-        TEXT.map(lambda other: (line, name._replace(original=other))),
-        TEXT.map(lambda other: (line, name._replace(written=other))),
+        st.integers(1, 200).map(lambda other: (other, mark, name)),
+        MARK.map(lambda other: (line, other, name)),
+        KIND.map(lambda other: (line, mark, name._replace(kind=other))),
+        COLUMN.map(lambda other: (line, mark, name._replace(column=other))),
+        TEXT.map(lambda other: (line, mark, name._replace(original=other))),
+        TEXT.map(lambda other: (line, mark, name._replace(written=other))),
     )
     return placed, draw(
         st.lists(near.filter(lambda other: other != placed), max_size=4)
     )
 
 
-near_mutants = st.composite(draw_near)
+near_records = st.composite(draw_near)
 
 
 # What the blocks that hold a line say, among others that do not.
@@ -211,34 +220,30 @@ def test_a_line_is_read_from_the_blocks_that_hold_it(
     assert mg.reach(blocks, line) is (mg.Reach.RAN if True in holding else unrun)
 
 
-# Not covered, explained, or a survivor.
-@given(
-    st.data(),
-    PATH,
-    near_mutants(),
-    st.sampled_from(mg.Reach),
-)
+# Explained, or a survivor or not covered by what the profile says of the line.
+@given(st.data(), PATH, near_records(), st.sampled_from(["explained", "red"]))
 def test_three_classes(
     data: st.DataObject,
     path: str,
     drawn: tuple[Placed, list[Placed]],
-    reach: mg.Reach,
+    how: str,
 ) -> None:
-    """The class follows coverage and a sound record that names the mutant."""
+    """The class follows coverage and a sound record under the mark it takes."""
     placed, others = drawn
-    named = data.draw(st.booleans())
-    recorded = [*others, placed] if named else others
     records = data.draw(
         st.permutations([
-            mg.Record(path, line, line, name.kind, name, "why")
-            for line, name in recorded
+            mg.Record(path, line, line, mark, name.kind, name, "why")
+            for line, mark, name in (
+                [*others, placed] if how == "explained" else others
+            )
         ])
     )
-    line, name = placed
+    line, mark, name = placed
+    unrun = mark is mg.Mark.UNREACHABLE
     # The line below is in a block that ran, whatever this one is in.
     blocks = [mg.Block(range(line + 1, line + 2), ran=True)]
-    if reach is not mg.Reach.SILENT:
-        blocks.append(mg.Block(range(line, line + 1), reach is mg.Reach.RAN))
+    if unrun or data.draw(st.booleans()):
+        blocks.append(mg.Block(range(line, line + 1), not unrun))
     shard = mg.Shard("/r", {path}, {path}, {path: blocks}, records)
     verdict = mg.Verdict()
     mutant = mg.Mutant(
@@ -250,7 +255,7 @@ def test_three_classes(
         text_of(name.written),
     )
     mg.class_survivor(shard, verdict, mutant, "site")
-    uncovered = reach is mg.Reach.NOT_RUN
-    assert verdict.not_covered == (["site"] if uncovered else [])
-    assert verdict.survived == ([] if uncovered or named else ["site"])
-    assert verdict.at_site == {(path, line): [(mutant, reach)]}
+    red = ["site"] if how == "red" else []
+    assert (verdict.survived, verdict.not_covered) == (
+        ([], red) if unrun else (red, [])
+    )
