@@ -545,37 +545,71 @@ def test_a_changed_line_may_hold_no_mutant(gated: Planted) -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "text", "why"),
+    ("path", "text"),
     [
-        (
-            "stryker.config.json",
-            json.dumps(CONFIG, indent=1),
-            "the change touches stryker.config.json",
-        ),
-        (
-            "pnpm-lock.yaml",
-            "packages:\n  '@stryker-mutator/core@10.2.0':\n",
-            "the change moves the leg's tool in pnpm-lock.yaml",
-        ),
+        ("stryker.config.json", json.dumps(CONFIG, indent=1)),
+        ("pnpm-lock.yaml", "packages:\n  '@stryker-mutator/core@10.2.0':\n"),
     ],
     ids=["adoption", "tool"],
 )
-def test_a_change_to_the_leg_itself_judges_every_file(
-    gated: Planted, path: str, text: str, why: str
+def test_a_change_to_the_leg_itself_mutates_no_file(
+    gated: Planted, path: str, text: str
 ) -> None:
-    """Every file, no range, the gate's timeout; an empty report is red again."""
-    gated.planted.write_text(json.dumps(report()))
+    """Its lines are in no file of `mutate`: StrykerJS is never started (#3059)."""
     changing(gated, {path: text})
     done, log = gated.run_leg("gate")
-    assert done.returncode == 1
-    assert done.stdout.splitlines()[:2] == [
-        f"{GATED}: judging every mutant: {why}",
-        f"{GATED}: shard 1/1: 2 of 2 files",
+    assert done.returncode == 0, done.stderr
+    first, *rest = done.stdout.splitlines()
+    assert first.startswith(f"{GATED}: judging what changed since ")
+    assert rest == [
+        f"{GATED}: shard 1/1: 0 of 0 files",
+        f"{GATED}: shard 1/1: no file to mutate, nothing run",
     ]
-    assert log == [mutating("src/add.ts,src/five.ts")]
-    assert done.stderr.splitlines()[0] == (
-        f"{GATED}: not judged: the report holds no mutant — nothing was mutated"
-    )
+    assert log == []
+
+
+@pytest.mark.parametrize(
+    ("files", "want"),
+    [
+        ({"src/five.ts": f"{FIVE}\n"}, 8),
+        ({"test/five.ts": "x\n"}, 0),
+        ({"src/five.ts": FIVE.replace("export const n2 = 2 + 1;\n", "")}, 0),
+        ({"stryker.config.json": json.dumps(CONFIG, indent=1)}, 0),
+    ],
+    ids=["a-line-to-mutate", "outside-mutate", "a-line-lost", "adoption"],
+)
+def test_the_runners_a_change_needs(
+    gated: Planted, files: dict[str, str], want: int
+) -> None:
+    """The count where a file of `mutate` gained a line, else none (#3059)."""
+    changing(gated, files)
+    assert mutants_typescript.runners("refs/remotes/origin/main", 8) == want
+
+
+def test_a_tree_without_typescript_mutation_needs_no_runner(gated: Planted) -> None:
+    """Not adopted: none, whatever the change adds."""
+    changing(gated, {"src/five.ts": f"{FIVE}\n"})
+    gated.git("rm", "-q", "stryker.config.json")
+    assert mutants_typescript.runners("refs/remotes/origin/main", 8) == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "said"),
+    [
+        ("{", "Expecting property name enclosed in double quotes"),
+        ('{"mutate": ["none/*.ts"]}', "`mutate` matches no tracked file"),
+    ],
+    ids=["undecodable", "matches-nothing"],
+)
+def test_a_list_the_plan_cannot_read_is_refused_as_the_legs(
+    gated: Planted, config: str, said: str
+) -> None:
+    """No count is guessed: the refusal names the leg, as the leg's own does."""
+    changing(gated, {"stryker.config.json": config})
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.runners("refs/remotes/origin/main", 8)
+    assert said in str(raised.value)
+    assert raised.value.subject == "typescript"
 
 
 @pytest.fixture

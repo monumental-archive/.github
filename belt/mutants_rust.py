@@ -92,9 +92,9 @@ touches, by cargo-mutants' own diff mode: the change as a git diff
 handed as `--in-diff` to every listing the counts come from and to the
 run. A survivor on a touched line is red whoever wrote the line. The
 listing the records are held to stays the whole population's, so a
-record is never called stale for sitting outside the diff. A change to
-`.cargo/mutants.toml`, or to cargo-mutants in a mise.lock the repository
-tracks, judges every mutant.
+record is never called stale for sitting outside the diff. The gate's
+plan asks `runners` first, and starts none for a change that touches no
+Rust (#3059).
 
 THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests,
@@ -118,7 +118,6 @@ shard that judged everything it was given writes its counts to
 """
 
 import argparse
-import functools
 import os
 import re
 import shutil
@@ -150,8 +149,6 @@ if TYPE_CHECKING:
 LANGUAGE = "rust"
 SHARD = "MUTANTS_SHARD"
 ADOPTION = ".cargo/mutants.toml"
-# The leg's tool, as a mise.lock names it.
-TOOL = "cargo:cargo-mutants"
 # The statuses that mean cargo-mutants judged every mutant it was given:
 # 0 (all caught), 2 (survivors), 3 (timeouts). Anything else judged
 # nothing; a red baseline is 4.
@@ -747,25 +744,20 @@ class Judging:
 
 
 def touched(scratch: Path) -> Judging:
-    """Find what the gate judges: the lines the change touches, or all.
+    """Find what the gate judges: the lines the change touches.
 
     Returns:
         The change's diff, written into `scratch` for the tool to read,
-        or no selection where the whole population is judged; the gate's
-        timeout either way.
+        and the gate's timeout.
 
     """
-    limits = ["--timeout", str(TIMEOUT)]
-    locks = {"mise.lock": functools.partial(mutation_diff.mise_entry, TOOL)}
-    base = mutation_diff.measured(LANGUAGE, ADOPTION, locks)
-    if base is None:
-        return Judging(limits=limits)
+    base = mutation_diff.measured(LANGUAGE)
     diff = Path(
         scratch,
         "change.diff",  # pragma: no mutate -- only cargo-mutants, handed the path, reads the name
     )
     diff.write_bytes(mutation_diff.patch(base))
-    return Judging(["--in-diff", str(diff)], limits)
+    return Judging(["--in-diff", str(diff)], ["--timeout", str(TIMEOUT)])
 
 
 @dataclass
@@ -998,6 +990,19 @@ def adoption() -> str | Skip:
 
     """
     return ADOPTION if has(ADOPTION) else Skip(f"no {ADOPTION} tracked")
+
+
+def runners(base: str, count: int) -> int:
+    """Say how many of the leg's runners a change needs (#3059).
+
+    Returns:
+        `count`, or 0 where the leg would skip or no Rust file changed.
+
+    """
+    if isinstance(adoption(), Skip):
+        return 0
+    touching = any(path.endswith(".rs") for path in mutation_diff.changed(base))
+    return count if touching else 0
 
 
 def run(named: tuple[int, int], *, gating: bool) -> int:

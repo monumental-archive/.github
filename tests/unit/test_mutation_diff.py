@@ -1,28 +1,21 @@
 """What a change touched, belt/mutation_diff.py (#2977).
 
 Every row plants a real git history and reads it through the module, so
-the diff, the paths and the lock entries come from git, never a
-stand-in.
+the diff and the paths come from git, never a stand-in.
 """
 
-import functools
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mutation_diff, tracked
+from belt import mutation_diff, tracked
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
 
-ADOPTION = ".cargo/mutants.toml"
-TOOL = "cargo:cargo-mutants"
-LOCK = '[[tools."cargo:cargo-mutants"]]\nversion = "27.1.0"\n'
-MOVED = LOCK.replace("27.1.0", "27.2.0")
-OTHER = '[[tools.ruff]]\nversion = "1"\n'
 LINES = "".join(f"line {n}\n" for n in range(1, 9))
 
 
@@ -85,17 +78,6 @@ def change(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) ->
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(made.root)
     return made
-
-
-def why(base: str) -> str | None:
-    """Ask as the Rust leg does whether every mutant is judged.
-
-    Returns:
-        The reason, or None for the change's lines.
-
-    """
-    locks = {"mise.lock": functools.partial(mutation_diff.mise_entry, TOOL)}
-    return mutation_diff.whole(base, ADOPTION, locks)
 
 
 def test_the_patch_is_the_tree_against_the_base(change: Change) -> None:
@@ -257,116 +239,29 @@ def test_a_base_git_does_not_hold_is_gits_refusal(change: Change) -> None:
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "reason"),
-    [
-        ({ADOPTION: ""}, {ADOPTION: "# x\n"}, f"the change touches {ADOPTION}"),
-        ({}, {ADOPTION: ""}, f"the change touches {ADOPTION}"),
-        ({"mise.lock": LOCK}, {"mise.lock": MOVED}, "mise.lock"),
-        ({"a/mise.lock": LOCK}, {"a/mise.lock": MOVED}, "a/mise.lock"),
-        ({}, {"mise.lock": LOCK}, "mise.lock"),
-        ({"mise.lock": LOCK}, {"a.rs": "x\n", "mise.lock": MOVED}, "mise.lock"),
-        ({"-d/mise.lock": LOCK}, {"-d/mise.lock": MOVED}, "-d/mise.lock"),
-        ({"mise.lock": LOCK}, {"mise.lock": LOCK + OTHER}, None),
-        ({"mise.lock": LOCK}, {"src/a.rs": "x\n"}, None),
-        ({}, {"not-a-mise.lock": LOCK}, None),
-    ],
-    ids=[
-        "adoption-edited",
-        "adoption-added",
-        "tool-moved",
-        "tool-moved-below-the-root",
-        "tool-pinned",
-        "tool-moved-after-another-file",
-        "tool-moved-under-a-dash",
-        "another-tool-moved",
-        "lock-untouched",
-        "another-file",
-    ],
+    "touched",
+    [".cargo/mutants.toml", ".gomuignore", "stryker.config.json", "src/a.rs"],
 )
-def test_the_whole_population_is_judged_when_the_leg_itself_changes(
-    change: Change, before: dict[str, str], after: dict[str, str], reason: str | None
-) -> None:
-    """The adoption file or the tool's own lock entry, and nothing else."""
-    for path, text in before.items():
-        change.write(path, text)
-    base = change.commit()
-    for path, text in after.items():
-        change.write(path, text)
-    change.commit()
-    if reason in after:
-        reason = f"the change moves the leg's tool in {reason}"
-    assert why(base) == reason
-
-
-def test_a_deleted_lock_that_pinned_the_tool_moves_it(change: Change) -> None:
-    """The side without the file holds no entry."""
-    change.write("mise.lock", LOCK)
-    base = change.commit()
-    change.git("rm", "-q", "mise.lock")
-    change.commit()
-    assert why(base) == "the change moves the leg's tool in mise.lock"
-
-
-def test_an_entry_is_read_by_the_tools_own_name() -> None:
-    """The entry whole, None for a tool the lock lacks and for no tools."""
-    lock = (LOCK + OTHER).encode()
-    assert mutation_diff.mise_entry(TOOL, lock) == [{"version": "27.1.0"}]
-    assert mutation_diff.mise_entry("go", lock) is None
-    assert mutation_diff.mise_entry(TOOL, b"") is None
-
-
-def test_a_scopes_packages_are_read_without_their_peers() -> None:
-    """Each package and version once, from pnpm 11's own keys.
-
-    A peer that moves (`@types/node`) moves no entry; another scope's
-    package, and a dependency's bare name, are none.
-    """
-    lock = (
-        "packages:\n"
-        "  '@stryker-mutator/core@10.2.0':\n"
-        "  '@types/node@26.6.12':\n"
-        "snapshots:\n"
-        "  '@stryker-mutator/core@10.2.0(@types/node@26.6.12)':\n"
-        "    dependencies:\n"
-        "      '@stryker-mutator/api': 10.2.0\n"
-        "  '@stryker-mutator/vitest-runner@10.2.0(@stryker-mutator/core@10.2.0"
-        "(@types/node@26.6.12))(vitest@5.1.2)':\n"
-    )
-    want = ["@stryker-mutator/core@10.2.0", "@stryker-mutator/vitest-runner@10.2.0"]
-    read = functools.partial(mutation_diff.pnpm_entry, "stryker-mutator")
-    assert read(lock.encode()) == want
-    assert read(lock.replace("26.6.12", "27.0.0").encode()) == want
-    assert read(b"") == []
-
-
-@pytest.mark.parametrize("touched", [ADOPTION, "src/a.rs"])
-def test_the_log_says_what_is_judged(
+def test_every_change_is_judged_by_what_it_touches(
     change: Change,
     touched: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """From the clone's base: the base handed on, or None for every mutant."""
+    """The clone's base, said in the log, whichever file changed (#3059).
+
+    An adoption file is a file like any other: what is read from the
+    base is that file alone.
+    """
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.setenv("MISE_TASK_NAME", "test:rust-mutants")
+    change.write("src/b.rs", "x\n")
     base = change.commit()
     change.git("update-ref", "refs/remotes/origin/main", base)
     change.write(touched, "x\n")
     change.commit()
-    got = mutation_diff.measured("rust", ADOPTION, {})
+    assert mutation_diff.measured("rust") == base
     said = capsys.readouterr().out
-    if touched == ADOPTION:
-        assert got is None
-        assert said == (
-            "test:rust-mutants: rust: judging every mutant:"
-            f" the change touches {ADOPTION}\n"
-        )
-    else:
-        assert got == base
-        assert said == f"test:rust-mutants: rust: judging what changed since {base}\n"
-
-
-def test_a_lock_whose_tools_are_no_table_is_refused() -> None:
-    """The reader's own words, naming the key."""
-    with pytest.raises(decoded.UndecodableError, match=r"^tools is not an object$"):
-        mutation_diff.mise_entry(TOOL, b"tools = 1\n")
+    assert said == f"test:rust-mutants: rust: judging what changed since {base}\n"
+    assert mutation_diff.changed(base) == [touched]
+    assert mutation_diff.added(base) == {touched: [range(1, 2)]}
