@@ -269,6 +269,7 @@ def test_each_raising_reader_names_where() -> None:
         ("as_object", decoded.as_object, {1: 1}, "the doc is not an object"),
         ("as_array", decoded.as_array, {"a": 1}, "the doc is not a list"),
         ("as_str", decoded.as_str, 1, "the doc is not a string"),
+        ("as_bool", decoded.as_bool, 1, "the doc is not a boolean"),
         ("as_int", decoded.as_int, "1", "the doc is not an integer"),
         ("as_int", decoded.as_int, True, "the doc is not an integer"),
         ("as_number", decoded.as_number, "1", "the doc is not a number"),
@@ -287,6 +288,7 @@ def test_each_raising_reader_returns_its_kind() -> None:
     assert table == decoded.as_object(table, "w")
     assert items == decoded.as_array(items, "w")
     assert decoded.as_str("a", "w") == "a"
+    assert [decoded.as_bool(b, "w") for b in (True, False)] == [True, False]
     assert decoded.as_int(3, "w") == 3
     for number in (3, 0.5):
         got = decoded.as_number(number, "w")

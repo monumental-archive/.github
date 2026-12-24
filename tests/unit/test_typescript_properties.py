@@ -6,14 +6,13 @@ runner is a STUB standing at `node_modules/.bin/vitest`, where the leg
 looks for the repository's own: the belt pins neither vitest nor
 fast-check (#1357's rule), so there is no real one to run here. The
 stub records its arguments, the seed and run count it was handed and
-the wrapper config it was given, prints a seed line per file and
-appends it to the seeded list as the belt's setup file would, and
-writes the JSON report the leg verifies. What fast-check does with the
-seed was measured on a real repository and is recorded in
-docs/tooling-verdicts.md. No fast-check in a tracked lockfile, none
-tracked at all among those, is the command's skip, before anything else
-is read (#2706); a refusal is raised, and the rows end the call as the
-launcher does.
+the wrapper config it was given, appends one property's record per file
+as the belt's setup file would, and writes the JSON report the leg
+verifies. What fast-check reports to the setup file was measured on the
+real one and is recorded in docs/tooling-verdicts.md. No fast-check in a
+tracked lockfile, none tracked at all among those, is the command's
+skip, before anything else is read (#2706); a refusal is raised, and the
+rows end the call as the launcher does.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
@@ -24,13 +23,13 @@ import os
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, findings, launcher, shard, shard_runner, typed_std
+from belt import decoded, findings, launcher, shard, typed_std
 from belt import typescript_properties as tp
 from belt.skipped import Skip
 from tests.support import shared as support
@@ -73,15 +72,14 @@ test("one", () => {
 """
 
 # The repository's runner: records what it was handed, then writes the
-# report vitest's JSON reporter would. STUB_SKIP leaves one file out of
-# the report, as vitest does a file no project includes; STUB_UNSEEDED
-# runs one without the belt's setup file, so it prints no seed line and
-# is not in the seeded list; STUB_EXIT is its exit status, and
-# STUB_SIGNAL has it die by SIGTERM, and STUB_NO_REPORT writes no
-# report. It records ORG_SHARD_DURATIONS, the durations reporter's file,
-# and runs the share ORG_SHARD_SHARE names, as the repository's
-# sequencer would, recording it; STUB_EXTRA also runs one more file,
-# seeded, as a file filter that matched beyond the share would.
+# report vitest's JSON reporter would, and a record per file as the
+# belt's setup file does, at the seed and run count it was handed.
+# STUB_SKIP leaves one file out of both, as vitest does a file no
+# project includes; STUB_UNRECORDED runs one without the belt's setup
+# file, so it leaves no record; STUB_RECORDS is appended to the records
+# as it is; STUB_EXIT is its exit status, and STUB_SIGNAL has it die by
+# SIGTERM; STUB_REPORT is a report written as it is, and STUB_NO_REPORT
+# writes none.
 # Asked to `list`, it answers with
 # STUB_COLLECTS, the repository's own collection; STUB_LISTING is a
 # listing written as it is, STUB_UNLISTED writes none, and
@@ -111,39 +109,34 @@ if [[ $1 == list ]]; then
 fi
 printf '%s\\n' "$@" > "${out}/argv"
 echo "${ORG_PROPERTY_SEED} ${ORG_PROPERTY_RUNS}" > "${out}/env"
-printf '%s' "${ORG_SHARD_DURATIONS:-}" > "${out}/durations"
 config=""
 files=()
 while (($#)); do
   case "$1" in
     -c) config="$2"; shift 2 ;;
     --root) shift 2 ;;
-    --shard=*) shift ;;
     run) shift ;;
     *) files+=("$1"); shift ;;
   esac
 done
-if [[ -n ${ORG_SHARD_SHARE:-} ]]; then
-  cp "${ORG_SHARD_SHARE}" "${out}/share"
-  # One file to a line, the last unterminated (the protocol's).
-  while IFS= read -r f || [[ -n ${f} ]]; do
-    files+=("${f}")
-  done < "${ORG_SHARD_SHARE}"
-fi
-[[ -z ${STUB_EXTRA:-} ]] || files+=("${STUB_EXTRA}")
 cp "${config}" "${out}/wrapper"
 [[ -z ${STUB_SIGNAL:-} ]] || kill -TERM "$$"
 results=""
 for f in "${files[@]}"; do
   [[ ${f} == "${STUB_SKIP:-}" ]] && continue
-  if [[ ${f} != "${STUB_UNSEEDED:-}" ]]; then
-    echo "fast-check: ${f}: ${ORG_PROPERTY_RUNS} runs, seed ${ORG_PROPERTY_SEED}"
-    echo "${PWD}/${f}" >> "${ORG_PROPERTY_SEEDED:?}"
+  if [[ ${f} != "${STUB_UNRECORDED:-}" ]]; then
+    held='"interrupted": false, "failed": false, "path": null'
+    form='{"file": "%s", "test": "%s", "runs": %s, "seed": %s, "examples": "%s"'
+    printf "${form}, %s}\\n" \\
+      "${PWD}/${f}" "${f} holds" "${ORG_PROPERTY_RUNS}" "${ORG_PROPERTY_SEED}" \\
+      0123456789abcdef "${held}" >> "${ORG_PROPERTY_RECORDS:?}"
   fi
   results+="${results:+,}{\\"name\\": \\"${PWD}/${f}\\", \\"assertionResults\\": [{}]}"
 done
+printf '%s' "${STUB_RECORDS:-}" >> "${ORG_PROPERTY_RECORDS}"
+report="{\\"testResults\\": [${results}]}"
 [[ -n ${STUB_NO_REPORT:-} ]] ||
-  echo "{\\"testResults\\": [${results}]}" > "${ORG_PROPERTY_REPORT:?}"
+  echo "${STUB_REPORT:-${report}}" > "${ORG_PROPERTY_REPORT:?}"
 exit "${STUB_EXIT:-0}"
 """
 
@@ -161,7 +154,6 @@ STEERING = (
     shard.VARIABLE,
     shard.REPORTS,
     shard.TASK,
-    shard_runner.SHARE,
 )
 
 
@@ -197,9 +189,6 @@ class Ran:
     seed: str | None
     runs: str | None
     wrapper: str | None
-    durations: str | None
-    # The share ORG_SHARD_SHARE named; None where the run was handed none.
-    share: str | None
 
     def handed(self) -> list[str]:
         """Read what the runner was handed, where a row needs it to have run.
@@ -245,8 +234,7 @@ class Leg(Protocol):
 
         Returns:
             The exit status, stdout and stderr, and the stub's records
-            (`argv`, `seed`, `runs`, `wrapper`, `durations`, `share`;
-            None where it never ran, or `share` where it was handed none).
+            (`argv`, `seed`, `runs`, `wrapper`; None where it never ran).
 
         """
         ...
@@ -304,8 +292,6 @@ def leg(
             seed=seed,
             runs=runs_,
             wrapper=(out / "wrapper").read_text() if argv.exists() else None,
-            durations=((out / "durations").read_text() if argv.exists() else None),
-            share=((out / "share").read_text() if (out / "share").exists() else None),
         )
 
     make_env = env
@@ -491,11 +477,11 @@ def test_no_vitest_pinned_raises_the_refusal(monkeypatch: pytest.MonkeyPatch) ->
 def test_a_malformed_shard_raises_the_usage_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The deal raises it, in the shard reader's words, status 2."""
+    """The leg raises it, in the shard reader's words, status 2."""
     monkeypatch.setenv("MISE_TASK_NAME", "test:typescript-properties")
     monkeypatch.setenv(shard.VARIABLE, "0/2")
     with pytest.raises(findings.RefusedError) as refused:
-        tp.share("test:typescript-properties", ["a.prop.test.ts"])
+        tp.shard_named()
     got = refused.value
     assert (str(got), got.subject, got.status) == (
         "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)",
@@ -526,7 +512,6 @@ def test_the_runner_gets_the_fixed_seed_and_only_property_files(leg: Leg) -> Non
     assert argv[3] == "-c"
     assert argv[4].endswith("/org-property.config.mts"), argv
     assert args_after_config(argv) == ["src/a.prop.test.ts", "src/b.prop.test.tsx"]
-    assert done.share is None
     asked = (Path(done.root).parent / "out" / "list-argv").read_text().splitlines()
     assert asked[:2] == ["list", "--filesOnly"]
     assert re.fullmatch(r"--json=.*/collected\.json", asked[2]), asked
@@ -534,8 +519,10 @@ def test_the_runner_gets_the_fixed_seed_and_only_property_files(leg: Leg) -> Non
     assert done.stdout == (
         "test:typescript-properties: seed 1336, 200 runs per property,"
         " vitest.config.ts\n"
-        "fast-check: src/a.prop.test.ts: 200 runs, seed 1336\n"
-        "fast-check: src/b.prop.test.tsx: 200 runs, seed 1336\n"
+        "fast-check: src/a.prop.test.ts holds: 200 runs, seed 1336,"
+        " examples 0123456789abcdef\n"
+        "fast-check: src/b.prop.test.tsx holds: 200 runs, seed 1336,"
+        " examples 0123456789abcdef\n"
         "test:typescript-properties: every property file held\n"
     )
 
@@ -679,13 +666,13 @@ def test_a_failing_property_is_red(leg: Leg) -> None:
     assert "every property file held" not in done.stdout
 
 
-def test_a_file_that_ran_unseeded_is_red_by_name(leg: Leg) -> None:
-    """In the report but not in the seeded list: red (#2104)."""
-    done = leg(GATE, GATE_FILES, env={"STUB_UNSEEDED": "src/a.prop.test.ts"})
+def test_a_file_that_left_no_record_is_red_by_name(leg: Leg) -> None:
+    """In the report, and fast-check recorded nothing of it: red (#2104, #3057)."""
+    done = leg(GATE, GATE_FILES, env={"STUB_UNRECORDED": "src/a.prop.test.ts"})
     assert done.returncode == 1
     assert done.stderr == (
-        "test:typescript-properties: the share did not run as handed:\n"
-        "  src/a.prop.test.ts: ran without the belt's seed\n"
+        "test:typescript-properties: the run is not what it was dealt:\n"
+        "  src/a.prop.test.ts: ran, and fast-check recorded no property\n"
     )
     assert "every property file held" not in done.stdout
 
@@ -695,7 +682,7 @@ def test_a_file_the_runner_did_not_run_is_red(leg: Leg) -> None:
     done = leg(GATE, GATE_FILES, env={"STUB_SKIP": "src/b.prop.test.tsx"})
     assert done.returncode == 1
     assert (
-        "test:typescript-properties: the share did not run as handed:\n"
+        "test:typescript-properties: the run is not what it was dealt:\n"
         "  src/b.prop.test.tsx: did not run, or ran no test\n"
     ) in done.stderr
 
@@ -755,9 +742,9 @@ def test_each_project_s_property_runs_seeded_and_an_orphan_is_red(leg: Leg) -> N
     done = leg(GATE, files, env={"STUB_SKIP": "orphan/o.prop.test.ts"})
     assert done.returncode == 1
     for name in ("tests/stack/trig.prop.test.ts", "tests/unit/h.prop.test.ts"):
-        assert f"fast-check: {name}: 200 runs, seed 1336\n" in done.stdout
+        assert f"fast-check: {name} holds: 200 runs, seed 1336," in done.stdout
     assert done.stderr == (
-        "test:typescript-properties: the share did not run as handed:\n"
+        "test:typescript-properties: the run is not what it was dealt:\n"
         "  orphan/o.prop.test.ts: did not run, or ran no test\n"
     )
 
@@ -794,6 +781,59 @@ def test_a_failure_says_where_the_example_lands(leg: Leg) -> None:
         " as a fixed\n"
         "  example of its property, with its fix, and the gate replays it\n"
     )
+
+
+@pytest.mark.parametrize(
+    "left",
+    [{"STUB_NO_REPORT": "1"}, {"STUB_REPORT": "{"}],
+    ids=["none written", "cut short"],
+)
+def test_an_audit_that_did_not_finish_names_no_counterexample(
+    left: dict[str, str], leg: Leg
+) -> None:
+    """Out of memory, status 134, no report to read: said as that (#3057)."""
+    env = {"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "134"}
+    done = leg(AUDIT, AUDIT_FILES, env=env | left)
+    assert done.returncode == 134
+    assert done.stderr == (
+        "audit:typescript-properties: vitest ended with status 134 and left no"
+        " report: the run did not finish\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("ended", "said"),
+    [
+        ({"STUB_NO_REPORT": "1"}, "the run did not finish\n"),
+        ({}, "seed 7 — commit each counterexample above as a fixed\n"),
+    ],
+    ids=["with no report", "with a report"],
+)
+def test_a_failure_found_is_replayed_however_the_run_ended(
+    ended: dict[str, str], said: str, leg: Leg
+) -> None:
+    """A failed record beside either end: its replay parameters are printed."""
+    failed = (
+        '{"file": "a.prop.test.ts", "test": "n < 10", "runs": 6, "seed": 7,'
+        ' "interrupted": false, "examples": "4b425b931b846f20", "failed": true,'
+        ' "path": "5:1:0"}\n'
+    )
+    env = {"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "134", "STUB_RECORDS": failed}
+    done = leg(AUDIT, AUDIT_FILES, env=env | ended)
+    assert done.returncode == 134
+    assert done.stdout.endswith(
+        "fast-check: a.prop.test.ts holds: 10000 runs, seed 7,"
+        " examples 0123456789abcdef\n"
+        "fast-check: n < 10: 6 runs, seed 7, examples 4b425b931b846f20\n"
+        'failed: a.prop.test.ts: n < 10: replay with { seed: 7, path: "5:1:0" }\n'
+    )
+    assert said in done.stderr
+
+
+def test_a_failure_with_no_counterexample_replays_by_its_seed() -> None:
+    """Too many examples skipped: fast-check has no path to give."""
+    skipped = replace(record(runs=0, seed=7, interrupted=True), failed=True)
+    assert skipped.replay() == "failed: a.prop.test.ts: x: replay with { seed: 7 }"
 
 
 def lint(files: dict[str, str], *, leg: Leg) -> Ran:
@@ -921,6 +961,32 @@ def test_a_property_setting_its_own_time_is_red_by_name(judge: Judge) -> None:
     ):
         assert f"{site}: restates {what}{tail}" in out
     assert out.count(": restates ") == 7, out
+
+
+@pytest.mark.parametrize(
+    ("line", "what"),
+    [
+        (
+            "fc.assert(p, { plugins: [fc.interruptAfterTimeLimit(200)] });",
+            "interruptAfterTimeLimit()",
+        ),
+        ("fc.installGlobalPlugin(mine);", "installGlobalPlugin()"),
+        ("fc.assert(p, { plugins: [fc.timeout(200)] });", "fc.timeout()"),
+        ("fc.assert(p, { noGlobalPlugins: true });", "noGlobalPlugins"),
+        ("fc.assert(p, { noDefaultPlugins: true });", "noDefaultPlugins"),
+    ],
+)
+def test_fast_check_5_s_spellings_are_red_by_line(
+    line: str, what: str, judge: Judge
+) -> None:
+    """A limit or a plugin switch, as 5 writes it: named once, at its line (#3057)."""
+    assert judge({"a.prop.test.ts": f"{PROPERTY}{line}\n"}) == (
+        1,
+        (
+            f"a.prop.test.ts:4: restates {what}; the belt's seed, run count and"
+            " time bound own every property\n"
+        ),
+    )
 
 
 def test_a_quote_in_a_regex_hides_no_bound(judge: Judge) -> None:
@@ -1061,25 +1127,6 @@ def test_an_unclosed_call_and_a_bare_chain_still_read() -> None:
 
 
 # vitest's report and file list, each refused by name when misshapen.
-def test_a_missing_seeded_list_is_red(tmp_path: Path) -> None:
-    """Refuse a report with no seeded list to read: red, named."""
-    report = tmp_path / "report.json"
-    report.write_text('{"testResults": []}')
-    gone = tmp_path / "seeded"
-    got = tp.unproven(report, gone, ["a.prop.test.ts"])
-    assert [f"no seeded list at {gone} (FileNotFoundError)"] == got
-
-
-def test_a_seeded_list_that_is_not_utf8_is_red(tmp_path: Path) -> None:
-    """A seeded list the loader refuses: red, named with the loader's words."""
-    report = tmp_path / "report.json"
-    report.write_text('{"testResults": []}')
-    seeded = tmp_path / "seeded"
-    seeded.write_bytes(b"\xff")
-    got = tp.unproven(report, seeded, ["a.prop.test.ts"])
-    assert [f"no seeded list at {seeded} (not UTF-8: byte 0 cannot be decoded)"] == got
-
-
 def test_a_report_of_the_wrong_shape(tmp_path: Path) -> None:
     """Each field the leg reads, by name."""
     rows = (
@@ -1094,23 +1141,21 @@ def test_a_report_of_the_wrong_shape(tmp_path: Path) -> None:
         ('{"a": 1, "a": 2}', 'duplicate key "a"'),
     )
     report = tmp_path / "report.json"
-    seeded = tmp_path / "seeded"
-    seeded.write_text("")
     for text, why in rows:
         report.write_text(text)
-        got = tp.unproven(report, seeded, ["a.prop.test.ts"])
-        want: list[str] = [f"no vitest JSON report at {report} ({why})"]
-        assert want == got
+        with pytest.raises(findings.RefusedError) as refused:
+            tp.reported(report)
+        assert str(refused.value) == f"no vitest JSON report at {report} ({why})"
 
 
 def test_a_report_the_runner_never_wrote_is_red(leg: Leg) -> None:
-    """A green vitest that wrote no report: red, named under the finding."""
+    """A green vitest that wrote no report: red, named."""
     done = leg(GATE, GATE_FILES, env={"STUB_NO_REPORT": "1"})
     assert done.returncode == 1
     said = re.sub(r"at \S+/report\.json", "at REPORT", done.stderr)
     assert said == (
-        "test:typescript-properties: the share did not run as handed:\n"
-        "  no vitest JSON report at REPORT (FileNotFoundError)\n"
+        "test:typescript-properties: no vitest JSON report at REPORT"
+        " (FileNotFoundError)\n"
     )
     assert "every property file held" not in done.stdout
 
@@ -1139,179 +1184,88 @@ def test_a_listing_the_leg_cannot_read_is_red(
     assert done.argv is None, "nothing may run before the refusal"
 
 
-FILES = ("c.prop.test.ts", "a.prop.test.ts", "b.prop.test.mts")
+# A shard is a share of the runs (#3057).
+@pytest.mark.parametrize("total", [200, 10_000])
+@pytest.mark.parametrize("n", [1, 4, 7, 128])
+def test_the_shards_runs_are_the_whole_run(total: int, n: int) -> None:
+    """Divisible or not: they sum to it, no two differ by more than one."""
+    dealt = [tp.share(total, 1336, k, n) for k in range(1, n + 1)]
+    runs = [part.runs for part in dealt]
+    assert sum(runs) == total
+    assert runs == sorted(runs, reverse=True)
+    assert runs[0] - runs[-1] == (1 if total % n else 0)
+    assert [part.seed for part in dealt] == list(range(1336, 1336 + n))
 
 
-@pytest.fixture
-def sharded(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None]:
-    """Hand the runner one shard of the property files (#2160).
-
-    Returns:
-        A function that sets ORG_SHARD to `spec`, reporting to `reports`.
-
-    """
-
-    def hand(spec: str, reports: str) -> None:
-        for name, value in {
-            "ORG_SHARD": spec,
-            "ORG_SHARD_TASK": "test:typescript-properties",
-            "ORG_SHARD_REPORTS": reports,
-        }.items():
-            monkeypatch.setenv(name, value)
-
-    return hand
+def test_one_of_one_is_the_whole_run_at_the_base() -> None:
+    """Unsharded: every run, at the seed as it is."""
+    assert tp.share(200, 1336, 1, 1) == tp.Share(200, 1336)
 
 
-def test_two_shards_hold_every_file_once(
-    sharded: Callable[[str, str], None], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """1/2 and 2/2, no times kept: the count deal, the union whole."""
-    with tempfile.TemporaryDirectory() as reports:
-        got_shares: list[tp.Dealt | None] = []
-        said: list[str] = []
-        for spec in ("1/2", "2/2"):
-            sharded(spec, reports)
-            got_shares.append(tp.share("x", list(FILES)))
-            said.append(capfd.readouterr().out)
-        want: list[tp.Dealt | None] = [
-            tp.Dealt(["a.prop.test.ts", "c.prop.test.ts"], "1/2"),
-            tp.Dealt(["b.prop.test.mts"], "2/2"),
-        ]
-        assert want == got_shares
-        assert said == [
-            "x: shard 1/2, 2 of 3 file(s)\n",
-            "x: shard 2/2, 1 of 3 file(s)\n",
-        ]
-        named = {
-            (
-                decoded.as_str(body.get("runner"), "runner"),
-                decoded.as_str(body.get("scope"), "scope"),
-            )
-            for body in (
-                decoded.as_object(decoded.load_json(r.read_bytes()), r.name)
-                for r in Path(reports).iterdir()
-            )
-        }
-        assert named == {("typescript-properties", "")}
-        none: list[str] = []
-        got = shard.union(shard.load(Path(reports)), {"test:typescript-properties": 2})
-        assert none == got
+def test_a_seed_past_fast_check_s_bound_begins_again() -> None:
+    """The last seed fast-check takes, then 0: a shard's, or one given."""
+    assert tp.share(10, 2**31 - 1, 1, 2).seed == 2**31 - 1
+    assert tp.share(10, 2**31 - 1, 2, 2).seed == 0
 
 
-def test_a_shard_is_dealt_by_the_stored_times(
-    sharded: Callable[[str, str], None],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """The first file by name took longest: shard 1 of 2 holds it alone."""
-    times = tmp_path / "times.json"
-    stored = {"a.prop.test.ts": 10.0, "b.prop.test.mts": 1.0, "c.prop.test.ts": 1.0}
-    kept: dict[str, dict[str, float]] = {"test:typescript-properties": stored}
-    times.write_text(json.dumps(kept))
-    sharded("1/2", str(tmp_path / "reports"))
-    monkeypatch.setenv(shard.TIMES, str(times))
-    mine: tp.Dealt | None = tp.Dealt(["a.prop.test.ts"], "1/2")
-    assert mine == tp.share("x", list(FILES))
+@pytest.mark.parametrize("spec", ["", "1/1"])
+def test_no_shard_is_one_of_one(spec: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset, empty or 1/1: the whole run."""
+    monkeypatch.setenv(shard.VARIABLE, spec)
+    assert tp.shard_named() == (1, 1)
+    monkeypatch.delenv(shard.VARIABLE)
+    assert tp.shard_named() == (1, 1)
 
 
-def test_no_shard_is_every_file(
-    sharded: Callable[[str, str], None], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Unset or 1/1: every file, as given, no shard, said nowhere, no report."""
-    with tempfile.TemporaryDirectory() as reports:
-        for spec in ("", "1/1"):
-            sharded(spec, reports)
-            every: tp.Dealt | None = tp.Dealt(list(FILES), None)
-            assert every == tp.share("x", list(FILES))
-            assert not capfd.readouterr().out
-        written: list[Path] = list(Path(reports).iterdir())
-        nothing: list[Path] = []
-        assert nothing == written
-
-
-def test_a_shard_holding_no_file_skips_clean_by_name(leg: Leg, tmp_path: Path) -> None:
-    """3/3 of two files: nothing to run, said, exit 0, no runner."""
+def test_a_shard_runs_every_file_at_its_share(leg: Leg, tmp_path: Path) -> None:
+    """2/3 of 200: both files, 67 runs, the next seed, said and reported."""
     reports = tmp_path / "reports"
-    done = leg(
-        GATE,
-        GATE_FILES,
-        env={"ORG_SHARD": "3/3", "ORG_SHARD_REPORTS": str(reports)},
-    )
+    env = {
+        "ORG_SHARD": "2/3",
+        "ORG_SHARD_REPORTS": str(reports),
+        "ORG_SHARD_TASK": "test:typescript-properties",
+    }
+    done = leg(GATE, GATE_FILES, env=env)
     assert done.returncode == 0, done.stderr
-    assert done.stdout == (
-        "test:typescript-properties: shard 3/3 holds none of the 2 file(s), skipped\n"
-    )
-    assert done.argv is None
-
-
-def test_a_shard_runs_only_its_files(leg: Leg, tmp_path: Path) -> None:
-    """2/2 of two files: the second file only, said, then held."""
-    reports = tmp_path / "reports"
-    done = leg(
-        GATE,
-        GATE_FILES,
-        env={"ORG_SHARD": "2/2", "ORG_SHARD_REPORTS": str(reports)},
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.share == "src/b.prop.test.tsx"
-    assert "fast-check: src/b.prop.test.tsx: 200 runs, seed 1336\n" in done.stdout
+    assert (done.seed, done.runs) == ("1337", "67")
+    assert args_after_config(done.handed()) == [
+        "src/a.prop.test.ts",
+        "src/b.prop.test.tsx",
+    ]
     assert done.stdout.startswith(
-        "test:typescript-properties: shard 2/2, 1 of 2 file(s)\n"
+        "test:typescript-properties: shard 2/3, 67 of 200 runs\n"
+        "test:typescript-properties: seed 1337, 67 runs per property,"
+        " vitest.config.ts\n"
     ), done.stdout
+    (report,) = shard.load(reports)
+    assert (report["runner"], report["scope"]) == ("typescript-properties", "")
+    assert report["population"] == ["runs 1/3", "runs 2/3", "runs 3/3"]
+    assert report["ran"] == ["runs 2/3"]
 
 
-def test_a_shard_is_handed_through_the_sequencer(leg: Leg, tmp_path: Path) -> None:
-    """1/2 of three files: --shard and the share's file, no file argument."""
-    files = {**GATE_FILES, "src/d.prop.test.mts": PROPERTY}
-    reports = tmp_path / "reports"
-    done = leg(GATE, files, env={"ORG_SHARD": "1/2", "ORG_SHARD_REPORTS": str(reports)})
-    assert done.returncode == 0, done.stderr
-    assert args_after_config(done.handed()) == ["--shard=1/2"]
-    # One file to a line, no trailing newline (belt/shard_runner.py).
-    assert done.share == "src/a.prop.test.ts\nsrc/d.prop.test.mts"
-
-
-def test_a_file_outside_the_share_that_ran_is_red(leg: Leg, tmp_path: Path) -> None:
-    """2/2 holds b; vitest also ran a, seeded: red, a named (#2736)."""
-    reports = tmp_path / "reports"
-    env = {
-        "ORG_SHARD": "2/2",
-        "ORG_SHARD_REPORTS": str(reports),
-        "STUB_EXTRA": "src/a.prop.test.ts",
-    }
-    done = leg(GATE, GATE_FILES, env=env)
-    assert done.returncode == 1
-    assert done.stderr == (
-        "test:typescript-properties: the share did not run as handed:\n"
-        "  src/a.prop.test.ts: ran outside this shard's share\n"
-    )
-    assert "every property file held" not in done.stdout
-
-
-def test_a_recording_shard_names_its_durations_and_share(
-    leg: Leg, tmp_path: Path
-) -> None:
-    """ORG_SHARD_REPORTS named: the durations' file, and the share recorded."""
-    reports = tmp_path / "reports"
+def test_the_shards_union_is_the_whole_run(leg: Leg, tmp_path: Path) -> None:
+    """1/2 and 2/2 report the whole; 2/2 alone does not."""
     task = "test:typescript-properties"
-    env = {
-        "ORG_SHARD": "2/2",
-        "ORG_SHARD_REPORTS": str(reports),
-        "ORG_SHARD_TASK": task,
-    }
-    done = leg(GATE, GATE_FILES, env=env)
-    assert done.returncode == 0, done.stderr
-    stem = f"{shard.slug(task)}.2-of-2.{tp.REPORTED}.{os.getpid()}"
-    assert done.durations == str(reports / f"{stem}.vitest.json")
-    # The share is recorded beside them (belt/shard_runner.py's `handing`).
-    assert (reports / f"{stem}.share").read_text() == "src/b.prop.test.tsx"
+    reports = tmp_path / "reports"
+    env = {"ORG_SHARD_REPORTS": str(reports), "ORG_SHARD_TASK": task}
+    leg(GATE, GATE_FILES, env={**env, "ORG_SHARD": "2/2"})
+    assert shard.union(shard.load(reports), {task: 2}) == [
+        f"{task}: typescript-properties: shard(s) 1 of 2 reported nothing",
+        f"{task}: typescript-properties: ran on no shard: runs 1/2",
+    ]
+    leg(GATE, GATE_FILES, env={**env, "ORG_SHARD": "1/2"})
+    assert shard.union(shard.load(reports), {task: 2}) == []
 
 
-def test_an_unsharded_run_names_no_durations(leg: Leg) -> None:
-    """No shard: nothing is recorded, so vitest is handed no durations' file."""
-    done = leg(GATE, GATE_FILES)
+def test_an_audit_s_shard_prints_the_seed_that_replays_it(leg: Leg) -> None:
+    """2/4 from 7: seed 8 is what it ran, so 8 is what it says to give."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7", "ORG_SHARD": "2/4"})
     assert done.returncode == 0, done.stderr
-    assert not done.durations
+    assert (done.seed, done.runs) == ("8", "2500")
+    assert done.stdout.startswith(
+        "audit:typescript-properties: seed 8 (reproduce: ORG_PROPERTY_SEED=8)\n"
+        "audit:typescript-properties: shard 2/4, 2500 of 10000 runs\n"
+    ), done.stdout
 
 
 def test_a_malformed_shard_is_the_usage_exit(leg: Leg) -> None:
@@ -1490,6 +1444,14 @@ def test_the_stage_writes_the_wrapper_and_the_setup(
     assert setup.read_text() == tp.SETUP
 
 
+def test_the_setup_sets_two_bounds_and_records() -> None:
+    """The seed and the count alone, no option fast-check 5 dropped (#3057)."""
+    assert "reporter" not in tp.SETUP
+    assert "verbose" not in tp.SETUP
+    assert "fc.configureGlobal({ seed, numRuns });" in tp.SETUP
+    assert "fc.installGlobalPlugin(() => {" in tp.SETUP
+
+
 def test_a_report_entry_with_no_name_is_no_file_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1502,7 +1464,7 @@ def test_a_report_entry_with_no_name_is_no_file_s(
             {"name": "a.prop.test.ts", "assertionResults": [{}, {}]},
         ]
     }
-    want = {str(tmp_path / "a.prop.test.ts"): 2}
+    want = {"a.prop.test.ts": 2}
     assert want == tp.report_runs(report)
 
 
@@ -1522,71 +1484,192 @@ def test_the_header_is_flushed_before_vitest_runs(
     vitest = root / tp.RUNNER
     wrapper = tp.stage(scratch, None, [])
     out = flushed()
-    ran = tp.Ran("x", "1", 2, None, vitest, wrapper, scratch, tp.Dealt([], None))
+    ran = tp.Ran("x", tp.Share(2, 1), [], None, vitest, wrapper, scratch)
     assert tp.held(ran, audit=False) == 0
     assert out.at[0] == "x: seed 1, 2 runs per property, no vitest config\n"
 
 
-REPORT = '{"testResults": [{"name": "a.prop.test.ts", "assertionResults": [1]}]}'
-# The share's file and one more, its path one directory deeper (#2736).
-REPORT_AND_ONE_MORE = (
-    '{"testResults": [{"name": "a.prop.test.ts", "assertionResults": [1]},'
-    ' {"name": "sub/a.prop.test.ts", "assertionResults": [1]}]}'
-)
+def record(
+    file: str = "a.prop.test.ts",
+    *,
+    runs: int = 200,
+    seed: int = 1336,
+    interrupted: bool = False,
+) -> tp.Record:
+    """Give a record of a property that held, as dealt but for what is named.
+
+    Returns:
+        The record.
+
+    """
+    return tp.Record(
+        file=file,
+        test="x",
+        runs=runs,
+        seed=seed,
+        interrupted=interrupted,
+        examples="0123456789abcdef",
+        failed=False,
+        path=None,
+    )
+
+
+# A record as (runs, seed, interrupted), of a run dealt 200 at 1336.
+AS_DEALT = (200, 1336, False)
 
 
 @pytest.mark.parametrize(
-    ("report", "seeded", "want"),
+    ("ran", "left", "want"),
     [
-        (REPORT, "a.prop.test.ts\n\n", []),
-        (REPORT, "", ["a.prop.test.ts: ran without the belt's seed"]),
+        (["a.prop.test.ts"], [AS_DEALT], []),
+        (["a.prop.test.ts"], [AS_DEALT, AS_DEALT], []),
         (
-            '{"testResults": [{"name": "a.prop.test.ts"}]}',
-            "a.prop.test.ts\n",
-            ["a.prop.test.ts: did not run, or ran no test"],
+            ["a.prop.test.ts"],
+            [],
+            ["a.prop.test.ts: ran, and fast-check recorded no property"],
         ),
-        ("{}", "a.prop.test.ts\n", ["a.prop.test.ts: did not run, or ran no test"]),
+        ([], [], ["a.prop.test.ts: did not run, or ran no test"]),
         (
-            REPORT_AND_ONE_MORE,
-            "a.prop.test.ts\nsub/a.prop.test.ts\n",
-            ["sub/a.prop.test.ts: ran outside this shard's share"],
+            ["a.prop.test.ts", "sub/a.prop.test.ts", "../a.prop.test.ts"],
+            [AS_DEALT],
+            [
+                f"{name}: ran, and is not one of the run's property files"
+                for name in ("../a.prop.test.ts", "sub/a.prop.test.ts")
+            ],
         ),
         (
-            REPORT_AND_ONE_MORE.replace("sub/", "../"),
-            "a.prop.test.ts\n../a.prop.test.ts\n",
-            ["../a.prop.test.ts: ran outside this shard's share"],
+            ["a.prop.test.ts"],
+            [(200, 7, False)],
+            ["a.prop.test.ts: x: ran at seed 7, not 1336"],
+        ),
+        (
+            ["a.prop.test.ts"],
+            [AS_DEALT, (9, 1336, False)],
+            ["a.prop.test.ts: x: ran 9 of its 200 runs"],
+        ),
+        (
+            ["a.prop.test.ts"],
+            [(201, 1336, False)],
+            ["a.prop.test.ts: x: ran 201 of its 200 runs"],
+        ),
+        (
+            ["a.prop.test.ts"],
+            [(200, 1336, True)],
+            ["a.prop.test.ts: x: was interrupted"],
         ),
     ],
     ids=[
-        "ran seeded",
-        "ran unseeded",
-        "ran no test",
-        "no results",
+        "as dealt",
+        "two properties",
+        "no record",
+        "did not run",
         "ran outside",
-        "ran outside the tree",
+        "another seed",
+        "fewer runs",
+        "more runs",
+        "interrupted",
     ],
 )
-def test_unproven_holds_every_file_to_a_seeded_run(
-    report: str,
-    seeded: str,
+def test_the_run_is_held_to_what_it_was_dealt(
+    ran: list[str],
+    left: list[tuple[int, int, bool]],
     want: list[str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each file of the share ran a test, seeded, and no other; a blank line is none."""
+    """Each breach is one finding, by file and test (#3057)."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "report.json").write_text(report)
-    (tmp_path / "seeded").write_text(seeded)
-    got = tp.unproven(tmp_path / "report.json", tmp_path / "seeded", ["a.prop.test.ts"])
-    assert want == got
-
-
-def test_unproven_with_no_report_is_red(tmp_path: Path) -> None:
-    """No report written: red, named, before the seeded list is read."""
-    gone = tmp_path / "gone.json"
-    assert [f"no vitest JSON report at {gone} (FileNotFoundError)"] == tp.unproven(
-        gone, tmp_path / "seeded", ["a.prop.test.ts"]
+    records = [
+        record(runs=runs, seed=seed, interrupted=interrupted)
+        for runs, seed, interrupted in left
+    ]
+    got = tp.unproven(
+        dict.fromkeys(ran, 1), records, ["a.prop.test.ts"], tp.Share(200, 1336)
     )
+    assert got == want
+
+
+def test_a_file_that_ran_no_test_did_not_run() -> None:
+    """In the report with no test: said once, whatever it recorded."""
+    got = tp.unproven(
+        {"a.prop.test.ts": 0}, [record()], ["a.prop.test.ts"], tp.Share(200, 1336)
+    )
+    assert got == ["a.prop.test.ts: did not run, or ran no test"]
+
+
+def test_a_property_that_cut_its_run_is_red(leg: Leg) -> None:
+    """Green from vitest, 9 of 200 runs, interrupted: red, both named."""
+    cut = (
+        '{"file": "src/a.prop.test.ts", "test": "slow", "runs": 9, "seed": 1336,'
+        ' "interrupted": true, "examples": "e", "failed": false, "path": null}\n'
+    )
+    done = leg(GATE, GATE_FILES, env={"STUB_RECORDS": cut})
+    assert done.returncode == 1
+    assert done.stderr == (
+        "test:typescript-properties: the run is not what it was dealt:\n"
+        "  src/a.prop.test.ts: slow: ran 9 of its 200 runs\n"
+        "  src/a.prop.test.ts: slow: was interrupted\n"
+    )
+
+
+FIELDS: dict[str, object] = {
+    "file": "b.prop.test.ts",
+    "test": "x",
+    "runs": 200,
+    "seed": 1336,
+    "interrupted": False,
+    "examples": "0123456789abcdef",
+    "failed": False,
+    "path": None,
+}
+
+
+def test_the_records_are_read_file_by_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whichever file ended first; a file's own properties stay in order."""
+    monkeypatch.chdir(tmp_path)
+    written = [
+        FIELDS,
+        FIELDS | {"file": str(tmp_path / "a.prop.test.ts"), "test": "z"},
+        FIELDS | {"file": "a.prop.test.ts", "test": "y", "failed": True, "path": "1:0"},
+    ]
+    source = "".join(f"{json.dumps(fields)}\n" for fields in written).encode()
+    assert tp.recorded(source) == [
+        replace(record(), test="z"),
+        replace(record(), test="y", failed=True, path="1:0"),
+        record("b.prop.test.ts"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "kind"),
+    [
+        ("file", "a string"),
+        ("test", "a string"),
+        ("runs", "an integer"),
+        ("seed", "an integer"),
+        ("interrupted", "a boolean"),
+        ("examples", "a string"),
+        ("failed", "a boolean"),
+        ("path", "a string"),
+    ],
+)
+def test_a_misshapen_record_is_refused_by_name(field: str, kind: str) -> None:
+    """The record by its number, and the field."""
+    source = "".join(
+        f"{json.dumps(fields)}\n" for fields in (FIELDS, FIELDS | {field: [1]})
+    )
+    with pytest.raises(decoded.UndecodableError) as refused:
+        tp.recorded(source.encode())
+    assert str(refused.value) == f"property record 2: {field} is not {kind}"
+
+
+def test_a_record_that_is_no_object_is_refused_by_name() -> None:
+    """A line of JSON that is not a record."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        tp.recorded(b"5\n")
+    assert str(refused.value) == "property record 1 is not an object"
 
 
 @pytest.mark.parametrize(

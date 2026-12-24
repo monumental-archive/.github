@@ -44,7 +44,8 @@ at its root, `shards.toml` (FILE):
     python = 48                       its mutation, per language: weekly, and in
                                       the gate too but for Python (#2977)
     [deep-tests]
-    python = 8                        repo-deep-tests.yml's properties
+    python = 8                        repo-deep-tests.yml's properties,
+                                      python and typescript
 
 Anything the file does not name gets the canon's default from
 mise/gate-shards.toml: its platform, one job per task, and its lint and
@@ -160,7 +161,7 @@ LANGUAGES = {
 }
 ADAPTED = {
     "mutants": ("rust", "go", "python", "typescript"),
-    "deep-tests": ("python",),
+    "deep-tests": ("python", "typescript"),
 }
 
 
