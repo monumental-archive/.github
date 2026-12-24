@@ -39,7 +39,25 @@ MANIFEST = pathlib.Path("evidence-manifest.json")
 RELEASE_TAG = re.compile(r"^v[0-9]")
 
 
-def types_its_entries(manifest: bytes) -> bool:
+def document(path: pathlib.Path) -> object:
+    """Read the evidence manifest.
+
+    Returns:
+        Its document.
+
+    Raises:
+        findings.RefusedError: it is not JSON.
+
+    """
+    try:
+        return decoded.json_file(path)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            str(err), subject=err.subject, annotate=True
+        ) from err
+
+
+def types_its_entries(doc: object) -> bool:
     """Say whether a manifest names its first entry, the typing the step reads.
 
     The step's jq read `.entries[0].name // empty`: a name that is
@@ -53,12 +71,6 @@ def types_its_entries(manifest: bytes) -> bool:
             entries are not a list.
 
     """
-    try:
-        doc = decoded.load_json(manifest)
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(
-            f"{MANIFEST} is not JSON: {err}", annotate=True
-        ) from err
     if not decoded.is_object(doc):
         raise findings.RefusedError(f"{MANIFEST} is not a JSON object", annotate=True)
     entries = doc.get("entries") or []
@@ -146,10 +158,10 @@ def resolve(repo: str) -> tuple[str, str]:
         ],
         stderr=subprocess.DEVNULL,
     )
-    manifest = MANIFEST.read_bytes() if MANIFEST.is_file() else b""
-    if manifest and types_its_entries(manifest):
+    stated = MANIFEST.is_file() and MANIFEST.stat().st_size > 0
+    if stated and types_its_entries(document(MANIFEST)):
         handed = decoded.load_text(
-            manifest
+            MANIFEST.read_bytes()
         ).rstrip(
             "\n",  # pragma: no mutate -- a JSON object never ends in X: only its newlines go
         )

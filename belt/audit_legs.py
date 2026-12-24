@@ -97,17 +97,17 @@ ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 Target = dict[str, str]
 
 
-def bin_names(manifest: bytes) -> list[str]:
+def bin_names(manifest: dict[str, object]) -> list[str]:
     """Read a fuzz crate manifest's `[[bin]]` names, in order.
 
-    A manifest that is not TOML, or a `[[bin]]` with no string name,
-    raises decoded's UndecodableError, naming the field.
+    A `[[bin]]` with no string name raises decoded's UndecodableError,
+    naming the field.
 
     Returns:
         The names.
 
     """
-    bins = decoded.as_array(decoded.load_toml(manifest).get("bin", []), "[[bin]]")
+    bins = decoded.as_array(manifest.get("bin", []), "[[bin]]")
     names: list[str] = []
     for i, entry in enumerate(bins, 1):
         name = decoded.as_object(entry, f"[[bin]] {i}").get("name")
@@ -138,7 +138,7 @@ def fuzz_targets() -> list[Target]:
     found: list[Target] = []
     if tracked.has(FUZZ_MANIFEST):
         try:
-            names = bin_names(Path(FUZZ_MANIFEST).read_bytes())
+            names = bin_names(decoded.toml_file(Path(FUZZ_MANIFEST)))
         except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=FUZZ_MANIFEST, annotate=True

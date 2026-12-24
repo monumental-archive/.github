@@ -570,11 +570,13 @@ def test_two_packages_sharing_a_fuzz_name_get_two_legs(planted: Planted) -> None
 @pytest.mark.parametrize(
     ("manifest", "message"),
     [
-        pytest.param(b"bin = 1\n", "[[bin]] is not a list", id="bin not a list"),
-        pytest.param(b"bin = [1]\n", "[[bin]] 1 is not an object", id="a bare bin"),
+        pytest.param({"bin": 1}, "[[bin]] is not a list", id="bin not a list"),
+        pytest.param({"bin": [1]}, "[[bin]] 1 is not an object", id="a bare bin"),
     ],
 )
-def test_a_bin_of_the_wrong_shape_is_named(manifest: bytes, message: str) -> None:
+def test_a_bin_of_the_wrong_shape_is_named(
+    manifest: dict[str, object], message: str
+) -> None:
     """The fuzz manifest's decoder names the field it refuses."""
     with pytest.raises(decoded.UndecodableError) as refused:
         audit_legs.bin_names(manifest)

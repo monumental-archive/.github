@@ -229,8 +229,8 @@ def render() -> dict[str, str]:
     data: dict[str, dict[str, object]] = {}
     for source in (LEVELS, REQUIREMENTS):
         try:
-            data[source] = decoded.load_toml(read(source))
-        except decoded.UndecodableError as error:
+            data[source] = decoded.toml_file(Path(source))
+        except (OSError, decoded.UndecodableError) as error:
             raise RenderError(str(error), subject=source) from error
     out: dict[str, str] = {}
     for table in TABLES:

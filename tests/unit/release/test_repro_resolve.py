@@ -377,7 +377,7 @@ def test_manifest_that_is_not_json(
     written = read_the_latest_release.written()
     assert status == 1, out + err
     assert err.startswith(
-        "::error::repro-resolve: evidence-manifest.json is not JSON:"
+        "::error::repro-resolve: evidence-manifest.json: Expecting"
     ), err
     assert not written
 
@@ -426,7 +426,7 @@ def test_manifest_whose_entries_are_not_a_list(
 def test_a_manifest_that_is_not_an_object_raises_the_refusal() -> None:
     """The reader raises the one refusal: its words, annotated, and 1."""
     with pytest.raises(findings.RefusedError) as refused:
-        repro_resolve.types_its_entries(b"[]")
+        repro_resolve.types_its_entries([])
     assert (
         str(refused.value),
         refused.value.subject,

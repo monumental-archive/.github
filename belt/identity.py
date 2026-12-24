@@ -67,16 +67,14 @@ def field(name: str, canon: Path | None = None) -> str:
     """
     path = declaration(canon)
     try:
-        text = path.read_bytes()
+        table = decoded.toml_file(path)
     except FileNotFoundError:
         raise IdentityError(
             f"{path} missing — a tree carrying the belt owes the identity"
             " declaration (#579)"
         ) from None
-    try:
-        table = decoded.load_toml(text)
     except decoded.UndecodableError as err:
-        raise IdentityError(f"{path} is not TOML: {err}") from None
+        raise IdentityError(str(err), subject=err.subject) from None
     value = table.get(name)
     if not isinstance(value, str) or not value:
         raise IdentityError(

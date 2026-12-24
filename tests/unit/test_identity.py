@@ -137,7 +137,7 @@ def test_a_declaration_that_is_not_toml_is_refused(
     declared.write_text('owner = "\n')
     assert launcher.ended(lambda: identity.main(["owner"])) == 1
     err = capfd.readouterr().err
-    assert err.startswith(f"{TASK}: {declared} is not TOML: ")
+    assert err.startswith(f"{TASK}: {declared}: ")
 
 
 @pytest.mark.usefixtures("_named")

@@ -32,7 +32,7 @@ The rules, each red with its own message:
 
 [omitted] is a record of files deliberately not taken. It is parsed
 past and never checked: whether upstream still has them is a question
-about upstream. The manifest is read by `decoded.load_toml`, the
+about upstream. The manifest is read by `decoded.toml_file`, the
 belt's one TOML reader: a manifest it refuses (a line that is not
 TOML, a path listed twice) is red with tomllib's line and fault, and
 nothing it covers is verified.

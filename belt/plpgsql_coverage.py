@@ -144,6 +144,7 @@ from belt.decoded import (
     as_object,
     as_str,
     is_array,
+    json_file,
     load_json,
 )
 from belt.typed_std import required
@@ -746,8 +747,25 @@ def branches_field(entry: dict[str, object], where: str) -> tuple[Branch, ...]:
     return found
 
 
-def decode(source: bytes) -> Report | Failed:
-    """Decode a report file: the one place its JSON is read.
+def read_report(path: Path) -> Report | Failed:
+    """Read a report file: the one place its JSON is read.
+
+    Returns:
+        The typed report.
+
+    Raises:
+        NotAReportError: it is not JSON; or `decode`'s refusal.
+
+    """
+    try:
+        document = json_file(path)
+    except UndecodableError as exc:
+        raise NotAReportError(f"not JSON ({exc})") from exc
+    return decode(document)
+
+
+def decode(value: object) -> Report | Failed:
+    """Narrow a report file's document to the report it holds.
 
     Returns:
         The typed report.
@@ -756,13 +774,9 @@ def decode(source: bytes) -> Report | Failed:
         NotAReportError: what about the file is not a coverage report.
 
     """
-    try:
-        decoded = load_json(source)
-    except UndecodableError as exc:
-        raise NotAReportError(f"not JSON ({exc})") from exc
     # A wrong shape the shared readers refuse is this report's refusal.
     try:
-        document = as_object(decoded, "the document")
+        document = as_object(value, "the document")
         if "error" in document:
             return Failed(text_field(document, "error", "the document"))
         listed = as_array(document.get("functions"), "the document: 'functions'")
@@ -985,7 +999,7 @@ def read_reports(paths: list[Path]) -> list[Report | Failed]:
     for path in paths:
         which = "the report" if len(paths) == 1 else f"the report {path.name}"
         try:
-            decoded.append(decode(path.read_bytes()))
+            decoded.append(read_report(path))
         except NotAReportError as exc:
             bad.append(f"{which} is not a coverage report: {exc}")
     if len(bad) == 1:

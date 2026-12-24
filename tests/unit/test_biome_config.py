@@ -1058,9 +1058,8 @@ def test_an_org_config_it_cannot_read_is_refused_by_name(
     err = capfd.readouterr().err
     lines = err.splitlines()
     assert status == 1
-    assert f"{TASK}: {org} cannot be read" == lines[0]
-    assert lines[1].startswith(f"  {said}"), lines[1]
-    assert lines[2] == "  it is the belt's delivered config; restore it from the canon"
+    assert lines[0].startswith(f"{TASK}: {org}: {said}"), lines[0]
+    assert lines[1] == "  it is the belt's delivered config; restore it from the canon"
     assert not args.out.exists()
 
 

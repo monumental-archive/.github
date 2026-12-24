@@ -32,6 +32,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings
 from belt.rekor_monitor import certificate_issues
+from tests.support import shared as support
 
 INDEX = st.integers(0, 10**12)
 CONDITIONS = st.lists(st.text(max_size=20), max_size=4)
@@ -175,7 +176,7 @@ def test_refuses_by_name_or_groups_every_finding(report: object) -> None:
     """Only the refusal escapes; a grouping holds each finding once."""
     try:
         grouped = certificate_issues.by_certificate(
-            certificate_issues.report_of(dumps(report).encode())
+            support.from_file(certificate_issues.read_report, dumps(report).encode())
         )
     except findings.RefusedError:
         return
@@ -195,7 +196,7 @@ def test_refuses_by_name_or_groups_every_finding(report: object) -> None:
 def test_any_bytes_refused_by_name(content: bytes) -> None:
     """Whatever bytes the report holds: a report, or the refusal."""
     try:
-        certificate_issues.report_of(content)
+        support.from_file(certificate_issues.read_report, content)
     except findings.RefusedError:
         return
 

@@ -184,7 +184,9 @@ def workspace_package(root: Path) -> dict[str, object]:
         workspace = as_object(doc.get("workspace", {}), "workspace")
         return as_object(workspace.get("package", {}), "workspace.package")
     except (OSError, UndecodableError) as exc:
-        raise findings.RefusedError(f"{manifest} is unreadable ({exc})") from exc
+        raise findings.RefusedError(
+            f"unreadable ({exc})", subject=str(manifest)
+        ) from exc
 
 
 def same_file(declared: str, reported: str, root: Path, manifest: Path) -> bool:

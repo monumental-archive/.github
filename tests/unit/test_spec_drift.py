@@ -354,6 +354,12 @@ MALFORMED_MAPPING_ROWS = [
     pytest.param("declined = 1\n", "declined is not a list", id="declined"),
     pytest.param("declined = [1]\n", "declined[0] is not an object", id="declined-row"),
     pytest.param(
+        "[[source",
+        f"{spec_drift.REQUIREMENTS}: Expected ']]' at the end of an array"
+        " declaration (at end of document)",
+        id="not-toml",
+    ),
+    pytest.param(
         '[[declined]]\nreason = "x"\n',
         "declined[0].spec_id is not a string",
         id="declined-id",

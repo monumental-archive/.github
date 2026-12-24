@@ -1127,9 +1127,7 @@ def test_a_policy_that_does_not_parse_refuses(
     root = canon(files)
     done = render({})
     assert (done.status, done.err) == (0, "")
-    assert done.out.startswith(f"{FIX}: {root}/slsa/policy.json does not parse: "), (
-        done.out
-    )
+    assert done.out.startswith(f"{FIX}: {root}/slsa/policy.json: "), done.out
 
 
 def test_an_image_with_no_identity_refuses(render: Render, canon: Canon) -> None:
@@ -1139,6 +1137,21 @@ def test_an_image_with_no_identity_refuses(render: Render, canon: Canon) -> None
         render({PUBLISH: publish("oci-image")}),
         f"{FIX}: {root}/security/identity.toml missing — a tree carrying the"
         " belt owes the identity declaration (#579)",
+    )
+
+
+def test_an_identity_that_does_not_decode_is_named(
+    render: Render, canon: Canon
+) -> None:
+    """The declaration is the finding's subject, by its path (#3116)."""
+    root = canon({
+        "slsa/policy.json": json.dumps(POLICY),
+        "security/identity.toml": "[",
+    })
+    refused(
+        render({PUBLISH: publish("oci-image")}),
+        f"{FIX}: {root}/security/identity.toml: Invalid initial character for a"
+        " key part (at end of document)",
     )
 
 

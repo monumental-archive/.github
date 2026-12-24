@@ -140,7 +140,7 @@ def emit(*lines: str) -> None:
 
 
 def read_json(source: bytes, where: str) -> object:
-    """Decode a document a tool printed or a file held.
+    """Decode a document a tool printed.
 
     Returns:
         The value.
@@ -249,9 +249,7 @@ def blast_radius(repo: str) -> dict[str, object]:
 
     """
     canonical = ROOT / stele_findings.POLICY
-    policy = decoded.as_object(
-        read_json(canonical.read_bytes(), "the policy"), "the policy"
-    )
+    policy = decoded.as_object(decoded.json_file(canonical), "the policy")
     blast = policy.get("blastRadius")
     if decoded.is_object(blast):
         blast.pop("canary", None)
@@ -546,9 +544,7 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
 
     """
     _, name = repo.split("/")
-    plan = decoded.as_object(
-        read_json(plan_path.read_bytes(), "the release plan"), "the plan"
-    )
+    plan = decoded.as_object(decoded.json_file(plan_path), "the plan")
     subject, branch = releasable(plan)
     number = release_pr(repo, branch, subject)
     report = blast_radius(repo)

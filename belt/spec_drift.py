@@ -99,7 +99,7 @@ def pinned(text: str) -> list[str]:
     return [line for line in text.splitlines() if not line.startswith("#")]
 
 
-def mapped(text: bytes) -> list[str]:
+def mapped(table: dict[str, object]) -> list[str]:
     """Read the ids the requirement mappings name.
 
     Returns:
@@ -107,7 +107,6 @@ def mapped(text: bytes) -> list[str]:
         row's `spec_id`, unique, sorted.
 
     """
-    table = decoded.load_toml(text)
     ids: set[str] = set()
     for i, raw in enumerate(decoded.as_array(table.get("source", []), "source")):
         row = decoded.as_object(raw, f"source[{i}]")
@@ -218,7 +217,8 @@ def judge() -> int:
             refused.append(drifted)
         else:
             if not missing:
-                refused.extend(coverage(pin, mapped(Path(REQUIREMENTS).read_bytes())))
+                mappings = decoded.toml_file(Path(REQUIREMENTS))
+                refused.extend(coverage(pin, mapped(mappings)))
             if not refused:
                 print(
                     f"{TAG}: {len(pin)} requirement(s), matrix unchanged, all covered"

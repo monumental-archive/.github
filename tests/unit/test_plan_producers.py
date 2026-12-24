@@ -477,7 +477,7 @@ def test_an_unreadable_policy_is_this_checks_own_input(planted: Tree) -> None:
     status, out, err = planted.judged()
     assert (status, out) == (1, "")
     assert err == (
-        f"{TASK}: {POLICY} does not read as JSON\n"
+        f"{TASK}: {POLICY}: does not read as JSON\n"
         f"  [Errno 2] No such file or directory: '{POLICY}'\n"
     )
 
@@ -571,7 +571,7 @@ def test_main_refuses_a_duplicate_key_as_json(planted: Tree) -> None:
     assert planted.judged() == (
         1,
         "",
-        f'{TASK}: {POLICY} does not read as JSON\n  duplicate key "evidence"\n',
+        f'{TASK}: {POLICY}: does not read as JSON\n  duplicate key "evidence"\n',
     )
 
 

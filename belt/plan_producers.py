@@ -383,7 +383,7 @@ def loaded(policy: str) -> Policy:
         document = decoded.json_file(Path(policy))
     except (OSError, decoded.UndecodableError) as bad:
         raise findings.RefusedError(
-            f"{policy} does not read as JSON", [str(bad)]
+            "does not read as JSON", [str(bad)], subject=policy
         ) from bad
     try:
         return read_policy(document)

@@ -873,16 +873,19 @@ def test_a_report_of_the_wrong_shape(tmp_path: Path) -> None:
         report.write_text(text)
         with pytest.raises(findings.RefusedError) as refused:
             tp.reported(report)
-        assert str(refused.value) == f"no vitest JSON report at {report} ({why})"
+        assert (refused.value.subject, str(refused.value)) == (
+            str(report),
+            f"no vitest JSON report ({why})",
+        )
 
 
 def test_a_report_the_runner_never_wrote_is_red(leg: Leg) -> None:
     """A green vitest that wrote no report: red, named."""
     done = leg(GATE, GATE_FILES, env={"STUB_NO_REPORT": "1"})
     assert done.returncode == 1
-    said = re.sub(r"at \S+/report\.json", "at REPORT", done.stderr)
+    said = re.sub(r" \S+/report\.json:", " REPORT:", done.stderr)
     assert said == (
-        "test:typescript-properties: no vitest JSON report at REPORT"
+        "test:typescript-properties: REPORT: no vitest JSON report"
         " (FileNotFoundError)\n"
     )
     assert "every property file held" not in done.stdout
@@ -905,9 +908,9 @@ def test_a_listing_the_leg_cannot_read_is_red(
     env = {"STUB_UNLISTED": "1"} if listing is None else {"STUB_LISTING": listing}
     done = leg(GATE, GATE_FILES, env=env)
     assert done.returncode == 1
-    said = re.sub(r"at \S+/collected\.json", "at LIST", done.stderr)
+    said = re.sub(r" \S+/collected\.json:", " LIST:", done.stderr)
     assert said == (
-        f"test:typescript-properties: no readable vitest file list at LIST ({why})\n"
+        f"test:typescript-properties: LIST: no readable vitest file list ({why})\n"
     )
     assert done.argv is None, "nothing may run before the refusal"
 

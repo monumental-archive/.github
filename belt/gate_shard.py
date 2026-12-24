@@ -806,7 +806,7 @@ def language_lines(leg: str) -> list[str]:
 
     """
     costs = load()
-    counts = plan_languages(leg, costs, tracked(), Path.cwd())
+    counts = plan_languages(leg, costs, tracked(), Path())
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
         counts = {

@@ -1042,15 +1042,15 @@ def test_a_reported_mutant_nobody_listed_is_red_by_name(
 @pytest.mark.parametrize(
     ("result", "why"),
     [
-        ([], "is not a runner's result: the result is not an object"),
-        ({"left": 1}, "is not a runner's result: left is not a list"),
+        ([], "not a runner's result: the result is not an object"),
+        ({"left": 1}, "not a runner's result: left is not a list"),
         (
             {"left": [], "listing": []},
-            "is not a runner's result: files is not an object",
+            "not a runner's result: files is not an object",
         ),
         (
             {"left": [1], "listing": {}},
-            "is not a runner's result: left[0] is not a string",
+            "not a runner's result: left[0] is not a string",
         ),
     ],
 )
@@ -1059,7 +1059,7 @@ def test_a_result_of_another_shape_is_red_by_its_file(
 ) -> None:
     """Each field the verdict reads of a result."""
     write("typescript-1-of-1.json", result, tmp_path=tmp_path)
-    want = f"{LABEL}: typescript-1-of-1.json {why}\n"
+    want = f"{TASK}: {tmp_path}/typescript-1-of-1.json: {why}\n"
     assert judged(tmp_path, capfd) == Done(1, "", want)
 
 
@@ -1070,8 +1070,8 @@ def test_a_report_a_result_holds_is_refused_by_the_results_file(
     held: dict[str, object] = {"left": [], "listing": {}, "report": []}
     write("typescript-1-of-1.json", held, tmp_path=tmp_path)
     want = (
-        f"{LABEL}: no readable report at typescript-1-of-1.json:"
-        " the report is not an object\n"
+        f"{TASK}: {tmp_path}/typescript-1-of-1.json: StrykerJS's report could"
+        " not be read: the report is not an object\n"
     )
     assert judged(tmp_path, capfd) == Done(1, "", want)
 
@@ -1126,22 +1126,30 @@ def test_a_tree_without_typescript_mutation_needs_no_runner(gated: Planted) -> N
 
 
 @pytest.mark.parametrize(
-    ("config", "said"),
+    ("config", "subject", "said"),
     [
-        ("{", "Expecting property name enclosed in double quotes"),
-        ('{"mutate": ["none/*.ts"]}', "`mutate` matches no tracked file"),
+        (
+            "{",
+            "stryker.config.json",
+            "Expecting property name enclosed in double quotes",
+        ),
+        (
+            '{"mutate": ["none/*.ts"]}',
+            "typescript",
+            "`mutate` matches no tracked file",
+        ),
     ],
     ids=["undecodable", "matches-nothing"],
 )
 def test_a_list_the_plan_cannot_read_is_refused_as_the_legs(
-    gated: Planted, config: str, said: str
+    gated: Planted, config: str, subject: str, said: str
 ) -> None:
-    """No count is guessed: the refusal names the leg, as the leg's own does."""
+    """No count is guessed: the refusal names the file it read, else the leg."""
     changing(gated, {"stryker.config.json": config})
     with pytest.raises(findings.RefusedError) as raised:
         mutants_typescript.runners("refs/remotes/origin/main", 8)
     assert said in str(raised.value)
-    assert raised.value.subject == "typescript"
+    assert raised.value.subject == subject
 
 
 @pytest.fixture
@@ -1731,7 +1739,7 @@ def test_a_config_that_is_not_json_is_red(planted_state: Planted) -> None:
     done, log = planted_state.run_leg()
     assert done.returncode == 1
     assert done.stderr.startswith(
-        f"{LABEL}: stryker.config.json is not readable JSON: "
+        f"{TASK}: stryker.config.json: not readable JSON: "
     ), done.stderr
     assert log == []
 
@@ -1993,8 +2001,8 @@ def test_an_empty_report_file_does_not_read(planted_state: Planted) -> None:
     done, _ = planted_state.run_leg(PLANT_EMPTY="1")
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: no readable report at reports/mutation/mutation.json:"
-        " Expecting value: line 1 column 1 (char 0)\n"
+        f"{TASK}: reports/mutation/mutation.json: StrykerJS's report could not"
+        " be read: Expecting value: line 1 column 1 (char 0)\n"
     )
     assert not (planted_state.tree / "reports/mutation/mutation.json").exists()
 
@@ -2195,8 +2203,8 @@ def test_each_field_the_verdict_reads(value: object, why: str) -> None:
     with pytest.raises(findings.RefusedError) as raised:
         mutants_typescript.read_report(value, "here")
     refusal = raised.value
-    assert str(refusal) == f"no readable report at here: {why}"
-    assert refusal.subject == "typescript"
+    assert str(refusal) == f"StrykerJS's report could not be read: {why}"
+    assert refusal.subject == "here"
 
 
 # The config check and the verdict, on their own, in this process (#1696).
@@ -2267,7 +2275,7 @@ def test_the_check_refuses_an_unreadable_config(
     status = launcher.ended(lambda: mutants_typescript.check_config(str(path)))
     err = capfd.readouterr().err
     assert status == 1
-    assert err.startswith(f"{LABEL}: {path} is not readable JSON: "), err
+    assert err.startswith(f"{TASK}: {path}: not readable JSON: "), err
 
 
 def judging(report_: object, *excluded: str, summary: Path | None = None) -> int:
@@ -2425,7 +2433,10 @@ def test_an_outcome_of_another_shape_refuses_the_report(
     into[field] = value
     with pytest.raises(findings.RefusedError) as raised:
         mutants_typescript.read_report(document, "here")
-    assert str(raised.value) == f"no readable report at here: {message}"
+    assert (raised.value.subject, str(raised.value)) == (
+        "here",
+        f"StrykerJS's report could not be read: {message}",
+    )
 
 
 def test_a_test_file_that_names_no_tests_names_none() -> None:

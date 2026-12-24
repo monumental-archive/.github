@@ -1034,9 +1034,7 @@ def test_a_report_of_the_wrong_shape_is_named(
 @pytest.mark.parametrize(
     ("name", "where"),
     [
-        ("plan", "the release plan"),
         ("pr", "gh pr list"),
-        ("policy", "the policy"),
         ("report", "stele's report"),
         ("issues", "gh issue list"),
     ],
@@ -1044,7 +1042,20 @@ def test_a_report_of_the_wrong_shape_is_named(
 def test_a_document_that_is_not_json_is_named(
     repo: Repo, name: str, where: str
 ) -> None:
-    """A document the loader refuses is named with the loader's reason."""
+    """An answer the loader refuses is named with the loader's reason."""
     plant(repo, name, b"not json")
     why = refusal(decoded.load_json, b"not json")
     repo.fails(f"{where} is not readable: {why}")
+
+
+@pytest.mark.parametrize("name", ["plan", "policy"])
+def test_a_file_that_is_not_json_is_named_by_its_path(repo: Repo, name: str) -> None:
+    """A file the loader refuses is the finding's subject (#3116)."""
+    plant(repo, name, b"not json")
+    why = refusal(decoded.load_json, b"not json")
+    status, _, err = repo.run()
+    assert status == 1
+    assert (
+        err == f"{COMMAND}: {repo.root.joinpath(*INPUTS[name])}: cannot decide: {why}\n"
+    )
+    assert repo.outputs() == {}

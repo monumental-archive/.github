@@ -428,9 +428,11 @@ def served(crate: Crate, want: str, mapping: Path) -> list[str]:
     try:
         matrix.pgrx_extension(mapping, want)
     except findings.RefusedError as refusal:
+        # A mapping that does not decode carries its file as the subject.
+        said = f"{refusal.subject}: {refusal}" if refusal.subject else str(refusal)
         refused = (
             f"{crate.spec} declares features for {want}, and the release "
-            f"would refuse it: {refusal} — drop the feature, or pin the "
+            f"would refuse it: {said} — drop the feature, or pin the "
             "canon at a release that still serves that major"
         )
         return [refused]

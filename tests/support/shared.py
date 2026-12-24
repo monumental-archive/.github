@@ -84,13 +84,14 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, override
 
 from belt import gate_cache_key
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 
 # The one stand-in a row hands a step for a credential: no service is
@@ -162,6 +163,22 @@ def not_help(word: str) -> bool:
     return not (
         word.startswith("-h") or (word.startswith("--h") and "--help".startswith(word))
     )
+
+
+def from_file[T](read: Callable[[Path], T], content: bytes) -> T:
+    """Hand a reader a file holding these bytes, for a generated row.
+
+    Hypothesis runs a row many times in one `tmp_path`, so each reading
+    has a directory of its own.
+
+    Returns:
+        What the reader made of the file.
+
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "document"
+        path.write_bytes(content)
+        return read(path)
 
 
 class MissingToolError(RuntimeError):

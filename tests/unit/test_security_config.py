@@ -883,8 +883,8 @@ def test_main_names_a_missing_input(
     (canon / sc.PRIVATE_RECORD).unlink()
     assert launcher.ended(lambda: sc.main([], live)) == 1
     assert capfd.readouterr().err == (
-        f"{TASK}: cannot read an input: [Errno 2] No such file or directory: "
-        "'security/org-private.json'\n"
+        f"{TASK}: {sc.PRIVATE_RECORD}: cannot read an input: [Errno 2] No such"
+        " file or directory: 'security/org-private.json'\n"
     )
 
 
@@ -895,7 +895,7 @@ def test_main_names_an_input_that_is_not_json(
     (canon / sc.RECORD).write_text('{"a": 1, "a": 2}')
     assert launcher.ended(lambda: sc.main([], live)) == 1
     assert capfd.readouterr().err == (
-        f'{TASK}: cannot read an input: duplicate key "a"\n'
+        f'{TASK}: {sc.RECORD}: cannot read an input: duplicate key "a"\n'
     )
 
 

@@ -223,8 +223,9 @@ def candidates(lock_path: pathlib.Path) -> list[Candidate]:
         tools = as_object(data.get("tools", {}), "tools")
     except (OSError, UndecodableError) as exc:
         raise findings.RefusedError(
-            f"CANNOT_JUDGE {lock_path} — the lock did not read",
+            "CANNOT_JUDGE — the lock did not read",
             [str(exc), "Not judged, not passed."],
+            subject=str(lock_path),
         ) from exc
     found: list[Candidate] = []
     for tool, entries in sorted(tools.items()):

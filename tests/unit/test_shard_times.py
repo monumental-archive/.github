@@ -37,36 +37,48 @@ def recorded(name: str) -> bytes:
     return (RECORDED / name).read_bytes()
 
 
+def planted(directory: Path, report: object) -> Path:
+    """Write a report as mise writes it.
+
+    Returns:
+        Its path.
+
+    """
+    path = directory / "lint-1-of-1.json"
+    path.write_text(json.dumps(report))
+    return path
+
+
 # One row per format, on its recorded report.
 def test_a_mise_report_times_each_lint_that_ran() -> None:
     """Each task's `duration_ms`, as seconds."""
-    got = shard_times.mise_report(recorded("mise-2026.12.2-lints.json"))
+    got = shard_times.mise_report(RECORDED / "mise-2026.12.2-lints.json")
     assert got == {"lint:toml": 0.242, "lint:task-shell": 0.233, "lint:go": 0.638}
 
 
 def test_a_skipped_lint_records_nothing() -> None:
     """`skipped` carries a duration, and it is not the lint's."""
-    got = shard_times.mise_report(recorded("mise-2026.12.2-skipped.json"))
+    got = shard_times.mise_report(RECORDED / "mise-2026.12.2-skipped.json")
     assert got == {"lint:plain": 0.008}
 
 
 @pytest.mark.parametrize("status", ["passed", "failed"])
-def test_a_lint_that_ran_records_its_time(status: str) -> None:
+def test_a_lint_that_ran_records_its_time(status: str, tmp_path: Path) -> None:
     """A failed lint ran too: its time is its own."""
     report = {"tasks": [{"name": "lint:a", "status": status, "duration_ms": 1500}]}
-    assert shard_times.mise_report(json.dumps(report).encode()) == {"lint:a": 1.5}
+    assert shard_times.mise_report(planted(tmp_path, report)) == {"lint:a": 1.5}
 
 
 @pytest.mark.parametrize("status", ["skipped", "cached", "cancelled", "not_run"])
-def test_a_lint_that_did_not_run_records_nothing(status: str) -> None:
+def test_a_lint_that_did_not_run_records_nothing(status: str, tmp_path: Path) -> None:
     """Each status mise documents for a task it did not run to its end."""
     report = {"tasks": [{"name": "lint:a", "status": status, "duration_ms": 9}]}
-    assert shard_times.mise_report(json.dumps(report).encode()) == {}
+    assert shard_times.mise_report(planted(tmp_path, report)) == {}
 
 
 def test_a_pytest_report_times_each_file() -> None:
     """Each file's testcases summed, under the name the share uses."""
-    got = shard_times.pytest_report(recorded("pytest-9.2.0-xunit1.xml"))
+    got = shard_times.pytest_report(RECORDED / "pytest-9.2.0-xunit1.xml")
     assert sorted(got) == ["tests/test_arguments.py", "tests/test_findings.py"]
     assert got["tests/test_arguments.py"] == pytest.approx(0.003)
     assert got["tests/test_findings.py"] == pytest.approx(0.918)
@@ -74,7 +86,7 @@ def test_a_pytest_report_times_each_file() -> None:
 
 def test_a_nextest_report_times_each_test() -> None:
     """`<binary-id> <test>`, as the nextest adapter's population names it."""
-    got = shard_times.nextest_report(recorded("nextest-0.9.152-junit.xml"))
+    got = shard_times.nextest_report(RECORDED / "nextest-0.9.152-junit.xml")
     assert got == {
         "alpha tests::t_one": 0.013,
         "alpha tests::t_two": 0.013,
@@ -86,7 +98,7 @@ def test_a_nextest_report_times_each_test() -> None:
 
 def test_the_vitest_durations_report_times_each_file() -> None:
     """Each file's milliseconds, as seconds."""
-    got = shard_times.vitest_report(recorded("vitest-5.1.2-durations.json"))
+    got = shard_times.vitest_report(RECORDED / "vitest-5.1.2-durations.json")
     assert sorted(got) == ["t/b.test.js", "t/merge.test.js"]
     assert got["t/b.test.js"] == pytest.approx(0.023633542)
     assert got["t/merge.test.js"] == pytest.approx(0.023735584)
@@ -94,7 +106,7 @@ def test_the_vitest_durations_report_times_each_file() -> None:
 
 def test_a_cached_go_package_records_nothing() -> None:
     """`ex/a` was `(cached)`: no time; `ex/b` its seconds."""
-    got = shard_times.go_report(recorded("go-1.27.4-reader.json"))
+    got = shard_times.go_report(RECORDED / "go-1.27.4-reader.json")
     assert got == {"ex/b": 0.552}
 
 
@@ -185,11 +197,16 @@ def test_a_cached_go_package_records_nothing() -> None:
     ],
 )
 def test_a_report_off_its_shape_is_refused_by_name(
-    read: Callable[[bytes], shard_times.Times], source: bytes, message: str
+    read: Callable[[Path], shard_times.Times],
+    source: bytes,
+    message: str,
+    tmp_path: Path,
 ) -> None:
     """Each reader names what it could not read."""
+    report = tmp_path / "report"
+    report.write_bytes(source)
     with pytest.raises(decoded.UndecodableError) as caught:
-        read(source)
+        read(report)
     assert str(caught.value) == message
 
 
@@ -338,6 +355,31 @@ def test_a_shards_report_off_its_shape_is_refused_by_file(
 def test_a_shards_report_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
     """A shard's report that is not JSON, named by its path (#3116)."""
     path = tmp_path / f"x{shard.RAN}"
+    path.write_text('{"a": ')
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard_times.collect(tmp_path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expecting value: line 1 column 7 (char 6)",
+    )
+
+
+@pytest.mark.parametrize(
+    ("runner", "name"),
+    [
+        ("vitest", "x.vitest.json"),
+        ("go test", "x.go.json"),
+        (None, "lint-1-of-2.json"),
+    ],
+)
+def test_a_time_report_that_does_not_decode_carries_its_file(
+    runner: str | None, name: str, tmp_path: Path
+) -> None:
+    """The runner's own report is the subject, not the shard's (#3116)."""
+    if runner is not None:
+        ran = tmp_path / f"x{shard.RAN}"
+        ran.write_text(json.dumps({"runner": runner, "task": "t"}))
+    path = tmp_path / name
     path.write_text('{"a": ')
     with pytest.raises(decoded.UndecodableError) as caught:
         shard_times.collect(tmp_path)

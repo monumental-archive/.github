@@ -513,8 +513,9 @@ def run(
         config, silenced = generate(org, claimed, domains, nursery, resolved)
     except UndecodableError as bad:
         raise findings.RefusedError(
-            f"{delivered} cannot be read",
-            [str(bad), "it is the belt's delivered config; restore it from the canon"],
+            str(bad),
+            ["it is the belt's delivered config; restore it from the canon"],
+            subject=str(delivered),
         ) from bad
     args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"

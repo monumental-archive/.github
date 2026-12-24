@@ -45,7 +45,7 @@ NO_ROSTER = (
     "  without it an unseen repository cannot be told from a clean one.\n"
 )
 UNREADABLE = (
-    "probe: slsa/policy.json has no readable .population.repositories[].repo: {}\n"
+    "probe: slsa/policy.json: no readable .population.repositories[].repo: {}\n"
 )
 
 

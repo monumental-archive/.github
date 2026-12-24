@@ -21,15 +21,12 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded
 from belt.rekor_monitor import gain
-
-if TYPE_CHECKING:
-    from tests.support import shared as support
+from tests.support import shared as support
 
 COMMAND = "gain"
 
@@ -631,10 +628,12 @@ def test_the_head_time_is_utc_in_any_zone(
 
 def test_green_outcomes_are_not_red() -> None:
     """At the head, founded and gaining: red is False, never only falsy."""
-    behind = gain.checkpoint_of(json.dumps(checkpoint()).encode())
-    head = gain.checkpoint_of(json.dumps(checkpoint("checkpoint-pass.json")).encode())
-    ahead = gain.checkpoint_of(
-        json.dumps(checkpoint(next=BEHIND_NEXT + 10000)).encode()
+    behind = support.from_file(gain.read_checkpoint, json.dumps(checkpoint()).encode())
+    head = support.from_file(
+        gain.read_checkpoint, json.dumps(checkpoint("checkpoint-pass.json")).encode()
+    )
+    ahead = support.from_file(
+        gain.read_checkpoint, json.dumps(checkpoint(next=BEHIND_NEXT + 10000)).encode()
     )
     rows = [
         (gain.judge(behind, "true", head), gain.AT_HEAD),

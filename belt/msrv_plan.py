@@ -118,7 +118,7 @@ from belt.decoded import (
     as_str,
     is_strings,
     load_json,
-    load_toml,
+    toml_file,
 )
 
 if TYPE_CHECKING:
@@ -363,7 +363,7 @@ def members(metadata: object) -> list[Package]:
     return [pkg for pkg in packages_of(doc) if pkg.id in ids]
 
 
-def read_floor(source: bytes) -> Floor:
+def read_floor(table: dict[str, object]) -> Floor:
     """Read Debian stable's rustc from the floor file.
 
     Returns:
@@ -371,11 +371,11 @@ def read_floor(source: bytes) -> Floor:
         package version as recorded.
 
     Raises:
-        UndecodableError: the file is not TOML, lacks the key, or holds
-            a version that is not a Debian rustc package's.
+        UndecodableError: the file lacks the key, or holds a version
+            that is not a Debian rustc package's.
 
     """
-    debian = as_str(load_toml(source).get(FLOOR_KEY), FLOOR_KEY)
+    debian = as_str(table.get(FLOOR_KEY), FLOOR_KEY)
     match = DEBIAN_RUSTC.fullmatch(debian)
     if match is None:
         raise UndecodableError(
@@ -728,10 +728,9 @@ def rule(
 
     """
     try:
-        floor = read_floor(floor_file.read_bytes())
+        floor = read_floor(toml_file(floor_file))
     except (OSError, UndecodableError) as bad:
-        subject = f"the floor file {floor_file}"
-        raise findings.RefusedError(str(bad), subject=subject) from bad
+        raise findings.RefusedError(str(bad), subject=str(floor_file)) from bad
     try:
         found = derivations(metadata, workspace, floor)
     except UndecodableError as bad:

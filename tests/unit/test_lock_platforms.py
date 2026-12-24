@@ -458,18 +458,18 @@ def assert_refused(
 @pytest.mark.parametrize(
     ("files", "said"),
     [
-        (tree(config="[tools\n"), "cannot read mise.toml — "),
+        (tree(config="[tools\n"), "mise.toml: cannot be read — "),
         (
             tree(config="tools = 1\n"),
-            "cannot read mise.toml — tools is not an object",
+            "mise.toml: cannot be read — tools is not an object",
         ),
         (
             tree(lock="tools = 1\n"),
-            "cannot read mise.lock — tools is not an object",
+            "mise.lock: cannot be read — tools is not an object",
         ),
         (
             tree(lock='[tools]\nnode = ["26.5.1"]\n'),
-            "cannot read mise.lock — tools.node[0] is not an object",
+            "mise.lock: cannot be read — tools.node[0] is not an object",
         ),
     ],
 )
@@ -622,9 +622,9 @@ def test_each_unreadable_file_is_refused_by_name(
         refused.value.subject,
         refused.value.status,
     ) == (
-        f"cannot read {path} — {said}",
+        f"cannot be read — {said}",
         ("a file this cannot read is not one it may pass",),
-        "",
+        str(path),
         2,
     )
     assert capfd.readouterr() == ("", "")
@@ -1040,8 +1040,9 @@ def test_an_entry_that_is_no_table_is_named(
     _, lock_path = documents(tmp_path, CONFIG, '[tools]\nnode = ["1"]\n')
     with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.readable(lock_path, lock_platforms.lock_entries)
-    assert str(refused.value) == (
-        f"cannot read {lock_path} — tools.node[0] is not an object"
+    assert (refused.value.subject, str(refused.value)) == (
+        str(lock_path),
+        "cannot be read — tools.node[0] is not an object",
     )
     assert capfd.readouterr() == ("", "")
 
@@ -1113,7 +1114,7 @@ def test_a_config_it_cannot_read_ends_2_in_process(
     checked(tree(config="tools = 1\n"))
     assert launcher.ended(lambda: lock_platforms.main([])) == 2
     assert capfd.readouterr().err == (
-        f"{NAME}: cannot read mise.toml — tools is not an object\n"
+        f"{NAME}: mise.toml: cannot be read — tools is not an object\n"
         "  a file this cannot read is not one it may pass\n"
     )
 
@@ -1128,9 +1129,15 @@ def test_a_file_the_system_cannot_read_is_refused_by_name(
     gone = tmp_path / "gone"
     with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.readable(gone, read)
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        f"cannot read {gone} — [Errno 2] No such file or directory: '{gone}'",
+    assert (
+        str(refused.value),
+        refused.value.detail,
+        refused.value.subject,
+        refused.value.status,
+    ) == (
+        f"cannot be read — [Errno 2] No such file or directory: '{gone}'",
         ("a file this cannot read is not one it may pass",),
+        str(gone),
         2,
     )
 

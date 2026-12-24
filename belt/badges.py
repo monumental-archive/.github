@@ -548,7 +548,7 @@ def continuous_image(tree: Tree) -> str:
     try:
         document = decoded.json_file(policy)
     except (OSError, decoded.UndecodableError) as error:
-        raise UnderivedError(f"{policy} does not parse: {error}") from None
+        raise UnderivedError(str(error), subject=str(policy)) from None
     found: object = document
     for key in ("evidence", "continuous"):
         found = found.get(key) if decoded.is_object(found) else None
@@ -606,7 +606,7 @@ class Org:
         try:
             return cls(identity.field("owner"), identity.field("shield-ghcr"))
         except identity.IdentityError as error:
-            raise UnderivedError(str(error)) from None
+            raise UnderivedError(str(error), subject=error.subject) from None
 
 
 def registries(tree: Tree, refused: list[UnderivedError]) -> list[str]:

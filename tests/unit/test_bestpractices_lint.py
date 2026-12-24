@@ -231,7 +231,7 @@ def test_a_file_over_the_size_cap_is_red(
     [
         pytest.param(
             "{",
-            " is not JSON: Expecting property name enclosed in double quotes:"
+            ": Expecting property name enclosed in double quotes:"
             " line 1 column 2 (char 1)",
             id="not JSON",
         ),

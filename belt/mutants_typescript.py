@@ -367,9 +367,7 @@ def check_config(path: str) -> None:
     try:
         config = read_config(decoded.json_file(Path(path)))
     except (OSError, decoded.UndecodableError) as err:
-        raise findings.RefusedError(
-            f"{path} is not readable JSON: {err}", subject=LANGUAGE
-        ) from err
+        raise findings.RefusedError(f"not readable JSON: {err}", subject=path) from err
     found = refused_settings(config)
     refused = [
         findings.RefusedError(f"{path} {line}", subject=LANGUAGE) for line in found
@@ -638,7 +636,9 @@ def population(path: str, lines: Lines | None = None) -> list[str]:
 
 @contextlib.contextmanager
 def refusing() -> Generator[None]:
-    """Refuse, under the leg's name, a list or a file that cannot be shared out.
+    """Refuse a list or a file that cannot be shared out.
+
+    The subject is the file where the refusal carries one, else the leg.
 
     Yields:
         Nothing: the reading of the list runs here.
@@ -649,8 +649,10 @@ def refusing() -> Generator[None]:
     """
     try:
         yield
-    except (OSError, findings.RefusedError) as err:
+    except OSError as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
+    except findings.RefusedError as err:
+        raise findings.RefusedError(str(err), subject=err.subject or LANGUAGE) from err
 
 
 def written(directory: str, name: str, text: str) -> None:
@@ -779,7 +781,7 @@ def read_report(report: object, source: str) -> Report:
         ]
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"no readable report at {source}: {err}", subject=LANGUAGE
+            f"StrykerJS's report could not be read: {err}", subject=source
         ) from err
 
 
@@ -1069,7 +1071,7 @@ def taken() -> object:
         return decoded.json_file(report)
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
-            f"no readable report at {REPORT}: {err}", subject=LANGUAGE
+            f"StrykerJS's report could not be read: {err}", subject=REPORT
         ) from err
     finally:
         report.unlink()
@@ -1268,12 +1270,12 @@ def read_result(path: Path) -> Result:
         left = decoded.as_array(kept.get("left"), "left")
         return Result(
             stryker_discover.read_listing(kept.get("listing")),
-            read_report(kept.get("report"), path.name),
+            read_report(kept.get("report"), str(path)),
             [decoded.as_str(item, f"left[{index}]") for index, item in enumerate(left)],
         )
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
-            f"{path.name} is not a runner's result: {err}", subject=LANGUAGE
+            f"not a runner's result: {err}", subject=str(path)
         ) from err
 
 

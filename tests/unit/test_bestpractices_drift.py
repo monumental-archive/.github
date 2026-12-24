@@ -369,7 +369,7 @@ def test_an_unreadable_file_is_named_by_its_path(
     """The file that is not JSON is the one named."""
     site.plant({".bestpractices.json": "{"})
     said = (
-        f"{LABEL}: .bestpractices.json is not JSON: Expecting property name"
+        "audit:bestpractices: .bestpractices.json: Expecting property name"
         " enclosed in double quotes: line 1 column 2 (char 1)\n"
     )
     assert audited(capfd) == (1, "", said)

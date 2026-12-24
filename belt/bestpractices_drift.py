@@ -174,24 +174,36 @@ def drift(answers: dict[str, str | None], entry: dict[str, str | None]) -> list[
     return [f"{criterion}: {'; '.join(why)}" for criterion, why in found.items()]
 
 
-def load(source: bytes, what: str) -> dict[str, object]:
-    """Parse one JSON object.
+def an_object(data: object, what: str) -> dict[str, object]:
+    """Narrow a document to a JSON object.
 
     Returns:
         The object.
 
     Raises:
-        findings.RefusedError: the bytes are not a JSON document, or the
-            JSON is not an object.
+        findings.RefusedError: it is not one, naming `what`.
+
+    """
+    if not decoded.is_object(data):
+        raise findings.RefusedError(f"{what} is not a JSON object")
+    return data
+
+
+def load(source: bytes, what: str) -> dict[str, object]:
+    """Parse one JSON object something answered.
+
+    Returns:
+        The object.
+
+    Raises:
+        findings.RefusedError: the bytes are not a JSON document.
 
     """
     try:
         data = decoded.load_json(source)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(f"{what} is not JSON: {err}") from err
-    if not decoded.is_object(data):
-        raise findings.RefusedError(f"{what} is not a JSON object")
-    return data
+    return an_object(data, what)
 
 
 def compare(path: str, repo: str, ident: str, answer: bytes) -> int:
@@ -202,16 +214,19 @@ def compare(path: str, repo: str, ident: str, answer: bytes) -> int:
 
     Raises:
         findings.RefusedError: either side cannot be read, or they
-            differ, the entry its subject.
+            differ, the entry its subject; or the file does not
+            decode, the file its subject.
 
     """
     entry_name = f"{repo} (bestpractices.dev project {ident})"
     try:
-        wanted = answers(load(Path(path).read_bytes(), path), path)
+        wanted = answers(an_object(decoded.json_file(Path(path)), path), path)
         entry = load(answer, "the site's answer")
         have = published(entry, list(wanted))
     except findings.RefusedError as err:
-        raise findings.RefusedError(str(err), subject=entry_name) from err
+        raise findings.RefusedError(
+            str(err), subject=err.subject or entry_name
+        ) from err
     lines = drift(wanted, have)
     if lines:
         raise findings.RefusedError(

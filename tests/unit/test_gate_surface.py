@@ -607,3 +607,18 @@ def test_fields_of_the_wrong_type_read_as_absent() -> None:
         "dependencies": {},
         "manifest_path": 2,
     }) == gate_surface.Package("", "", "", (), (), "", harness=False)
+
+
+def test_a_mapping_that_does_not_decode_is_named_by_its_file(tmp_path: Path) -> None:
+    """The release's refusal carries the file, and the line says it (#3116)."""
+    mapping = tmp_path / "images.toml"
+    mapping.write_text("[build")
+    crate = gate_surface.Crate("ext", "ext@1.3.1", (17,), "")
+    assert gate_surface.served(crate, "17", mapping) == [
+        (
+            "ext@1.3.1 declares features for 17, and the release would refuse it:"
+            f" {mapping}: Expected ']' at the end of a table declaration (at end of"
+            " document) — drop the feature, or pin the canon at a release that"
+            " still serves that major"
+        )
+    ]

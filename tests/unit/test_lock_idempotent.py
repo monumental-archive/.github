@@ -301,7 +301,7 @@ def test_a_tracked_file_gone_from_the_disk_leaves_the_rest_judged(
         1,
         f"{TASK}: b/mise.lock is what `mise lock` writes today\n",
         (
-            f"{TASK}: cannot read {gone} — [Errno 2] No such file or directory:"
+            f"{TASK}: {gone}: cannot be read — [Errno 2] No such file or directory:"
             f" '{gone}'\n"
             "  a file this cannot read is not one it may pass\n"
         ),

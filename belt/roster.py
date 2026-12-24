@@ -63,7 +63,8 @@ def members(root: Path) -> set[str]:
         }
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
-            f"{POLICY} has no readable .population.repositories[].repo: {err}",
+            f"no readable .population.repositories[].repo: {err}",
+            subject=POLICY,
             status=REFUSED,
         ) from err
     if not names:

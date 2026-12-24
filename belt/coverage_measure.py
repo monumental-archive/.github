@@ -265,7 +265,7 @@ def at(document: object, *keys: str | int) -> object:
 
 
 def report_document(source: bytes, name: str) -> object:
-    """Decode a JSON report a leg's tool wrote (#1676).
+    """Decode a JSON report a leg's tool printed (#1676).
 
     Returns:
         The document.
@@ -283,17 +283,22 @@ def report_document(source: bytes, name: str) -> object:
 def json_file(path: Path, name: str) -> object:
     """Read a JSON report a leg's tool wrote; one never written is none.
 
-    A file that does not decode is refused by `report_document`.
-
     Returns:
         The document, or None where no file could be read.
 
+    Raises:
+        findings.RefusedError: it does not decode; the file is the
+            subject, and the words say which report it is.
+
     """
     try:
-        source = path.read_bytes()
+        return decoded.json_file(path)
     except OSError:
         return None
-    return report_document(source, name)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"{name} could not be read: {err}", subject=err.subject
+        ) from err
 
 
 @dataclass

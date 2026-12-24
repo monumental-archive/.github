@@ -683,7 +683,7 @@ def test_nextests_junit_report_times_each_test_it_ran(
     ran = nextest.share(handed.command)
     report = shard.recording("nextest", ".nextest.xml")
     assert report is not None
-    assert sorted(shard_times.nextest_report(report.read_bytes())) == ran
+    assert sorted(shard_times.nextest_report(report)) == ran
 
 
 def test_nextest_records_nothing_where_the_row_does_not(
@@ -796,7 +796,7 @@ def test_the_real_pytest_runs_each_file_on_one_shard(
         assert done.returncode == 0, done.stdout
         report = shard.recording("pytest", ".pytest.xml")
         assert report is not None
-        ran.append(sorted(shard_times.pytest_report(report.read_bytes())))
+        ran.append(sorted(shard_times.pytest_report(report)))
     assert ran == [["suite/test_a.py", "test_named.py"], ["suite/test_b.py"]]
 
 
