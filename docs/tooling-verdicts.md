@@ -3035,6 +3035,21 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   machine. No verdict moves: the exit status is non-zero on the first
   failure as on the last, and a survivor fails nothing and runs the
   whole suite.
+- **What a tool started ends with it** (#3143). gomu runs `go test`
+  through `exec.CommandContext` under a timeout context
+  (`internal/execution/engine.go`, `runTestWithOverlay`). When the
+  context ends, `os/exec` kills that one `go` process, and the test
+  binary `go` started, with whatever the binary started, lives on. On
+  stele, 2026-12-24, a mutant that made a test start copies of its own
+  suite ran the runner out of memory, and the job's post steps then
+  waited up to 45 minutes on the copies. So the leg starts the baseline
+  `go test` and each `gomu run` as the leader of a new session, and
+  ends the session's process group, not the process: a terminate signal
+  when the tool returns or when the leg is told to stop, and a kill two
+  seconds later to whatever is left. The output goes to a file: a
+  process left behind holds a pipe open, and a leg reading one waits
+  for that process (probed on a shell with two background sleeps of
+  8 s: the shell returned in 0.01 s, its pipe closed after 8.01 s).
 - **The real toolchain first on PATH**, and the leg refuses to run if
   `go` resolves elsewhere: a `go test` that fails for an environment
   reason is killed to gomu as well (probed on a module of one function).
