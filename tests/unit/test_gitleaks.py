@@ -219,26 +219,6 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert capfd.readouterr().err.startswith("usage: belt gitleaks")
 
 
-def test_help_names_the_command_and_what_it_does(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help`: the command, the first line of its docstring, exit 0."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        gitleaks.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt gitleaks [-h]\n\n"
-            "lint:gitleaks: a secret scan of the checked-out history, at commit"
-            " depth.\n\n"
-            "options:\n  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 def test_no_gitleaks_is_one_line_and_127(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

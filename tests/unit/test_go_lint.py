@@ -317,18 +317,3 @@ def test_a_git_that_cannot_name_its_dir_ends_the_run(
         go_lint.main([])
     assert tree.runs() == []
     capfd.readouterr()
-
-
-def test_help_says_what_it_runs(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        go_lint.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt go-lint [-h] [--fix]", said[0]
-    assert "lint:go and fix:go: golangci-lint over every tracked Go module." in said

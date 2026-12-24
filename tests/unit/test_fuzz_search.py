@@ -2761,29 +2761,6 @@ def test_a_summary_line_is_on_the_pipe_and_in_the_file_it_makes(
     assert named.read_text() == "- line\n"
 
 
-@pytest.mark.parametrize(
-    ("task", "says"),
-    [
-        (
-            "audit:fuzz",
-            "usage: belt fuzz-search-rust [-h]\n\nRun the scheduled Rust fuzz search\n",
-        ),
-        (
-            "audit:go-fuzz",
-            "usage: belt fuzz-search-go [-h]\n\nRun the scheduled Go fuzz search\n",
-        ),
-    ],
-)
-def test_each_command_says_what_it_does(
-    task: str, says: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help: the usage and the description."""
-    with pytest.raises(SystemExit) as exit_info:
-        COMMANDS[task](["--help"])
-    assert exit_info.value.code == 0
-    assert capfd.readouterr().out.startswith(says)
-
-
 def test_an_empty_rust_corpus_raises_its_refusal(measure: Measure) -> None:
     """The measurement raises its finding; it writes nothing itself (#2706)."""
     measure.rust()

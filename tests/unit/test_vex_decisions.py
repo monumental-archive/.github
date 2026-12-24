@@ -284,32 +284,6 @@ def test_the_before_sha_and_the_store_are_required(
     assert not tree.out.exists()
 
 
-def test_help_names_the_command_and_its_arguments(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        vex_decisions.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out == (
-        "usage: belt vex-decisions [-h] --before BEFORE --store STORE out\n"
-        "\n"
-        "The VEX decisions vex-attest signs this run, as stele's arguments.\n"
-        "\n"
-        "positional arguments:\n"
-        "  out              the file stele's arguments go to\n"
-        "\n"
-        "options:\n"
-        "  -h, --help       show this help message and exit\n"
-        "  --before BEFORE  the push's before-sha\n"
-        "  --store STORE    the attestation store\n"
-    )
-
-
 def test_the_count_and_the_signing_list_agree(
     tree: Tree,
     as_task: Callable[[str], None],

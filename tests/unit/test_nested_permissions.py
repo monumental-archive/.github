@@ -243,19 +243,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         "belt nested-permissions: error: unrecognized arguments:"
         " .github/workflows/ci.yml"
     )
-
-
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt nested-permissions`."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        nested_permissions.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt nested-permissions [-h]\n\n"
-        "Check every tracked workflow\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

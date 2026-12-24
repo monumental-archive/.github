@@ -155,27 +155,6 @@ def test_the_variable_is_not_read(
     assert capfd.readouterr() == (".github\n", "")
 
 
-def test_the_help_is_argparses(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` names the command, what it does and its one argument."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        identity.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt identity [-h] field\n\n"
-            "Print one field of the canon identity\n\n"
-            "positional arguments:\n"
-            "  field       a key of security/identity.toml\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 def test_no_field_is_a_usage_error() -> None:
     """Argparse's own refusal, and its status."""
     with pytest.raises(SystemExit) as stopped:

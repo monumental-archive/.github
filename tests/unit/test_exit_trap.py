@@ -515,21 +515,6 @@ def test_green_counts_the_scripts(
     )
 
 
-def test_the_help_says_what_the_lint_holds(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the description."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        et.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt exit-trap [-h] [files ...]", said[0]
-    assert "hold EXIT traps to the guard" in said
-
-
 def test_each_trap_is_judged_after_a_guarded_one(
     capfd: pytest.CaptureFixture[str], plant: Plant
 ) -> None:

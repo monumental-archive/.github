@@ -597,34 +597,6 @@ def test_no_report_without_a_directory_and_a_shard(
     assert reported.written() == []
 
 
-def test_usage_names_both_modes(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        shard.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (HELP, "")
-
-
-HELP = (
-    "usage: belt shard [-h] {union,name} ...\n"
-    "\n"
-    "Read a shard; hold every shard's share to its population\n"
-    "\n"
-    "positional arguments:\n"
-    "  {union,name}\n"
-    "    union       hold the shards' reports\n"
-    "    name        print the shard a variable names, `k n`\n"
-    "\n"
-    "options:\n"
-    "  -h, --help    show this help message and exit\n"
-)
-
-
 @pytest.mark.parametrize(
     ("argv", "error"),
     [

@@ -16,7 +16,6 @@ page has, one `<tr id>` row per requirement with a `<td>✓` per level.
 """
 
 import functools
-import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, override
@@ -455,30 +454,6 @@ def test_a_connection_that_drops_is_an_unfetched_page(path: str) -> None:
     ):
         spec_drift.fetch(f"{origin}/{path}")
     assert str(refused.value) == spec_drift.UNFETCHED
-
-
-def test_usage_names_the_command(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        spec_drift.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt spec-drift [-h]\n"
-            "\n"
-            "audit:spec-drift: the live SLSA source matrix still equals the pin"
-            " (#349 S2).\n"
-            "\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

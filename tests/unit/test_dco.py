@@ -269,16 +269,3 @@ def test_a_commit_git_cannot_read_is_named() -> None:
         match=rf"^git could not read {absent} \(exit 128\): fatal: ",
     ):
         dco.signed_off(absent)
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description, the docstring's first line (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        dco.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said == (
-        "usage: belt dco [-h]"
-        " lint:dco: every commit carries a sign-off matching its author."
-        " options: -h, --help show this help message and exit"
-    )

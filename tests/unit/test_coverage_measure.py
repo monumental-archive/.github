@@ -1695,7 +1695,7 @@ def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) 
     assert refused.value.subject == "package.json"
 
 
-# The command line: its defaults and its help.
+# The command line's defaults.
 
 
 def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
@@ -1707,33 +1707,6 @@ def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
     )
     assert (status, out) == (0, "")
     assert err.startswith("coverage:measure: python: the test run measured no Python")
-
-
-def test_the_help_names_the_command_and_its_label(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help`: the command, the module's first line, the label's meaning."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    selectors = "{all,reports,probe,pgrx,pgrx-majors,rust-branches,rust-export}"
-    with pytest.raises(SystemExit) as ended:
-        coverage_measure.main(["--help"])
-    assert ended.value.code == 0
-    assert capsys.readouterr() == (
-        (
-            f"usage: belt coverage-measure [-h] [label] [{selectors}]\n"
-            "\n"
-            "Measure statement coverage, one line per language leg (#652, #2191).\n"
-            "\n"
-            "positional arguments:\n"
-            "  label                 the caller's name\n"
-            f"  {selectors}\n"
-            "\n"
-            "options:\n"
-            "  -h, --help            show this help message and exit\n"
-        ),
-        "",
-    )
 
 
 # No run named: a directory of the run's name in the tree is not read.

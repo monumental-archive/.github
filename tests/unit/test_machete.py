@@ -15,14 +15,14 @@ tools (`mise run test`, or `mise x --`).
 
 from typing import TYPE_CHECKING
 
-import pytest
-
 from belt import launcher, machete
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    import pytest
 
 CLEAN = '[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
 UNUSED = CLEAN + '\n[dependencies]\nserde = "1"\n'
@@ -88,18 +88,3 @@ def test_a_tracked_unused_dependency_reds(
     assert "fuzz/Cargo.toml" in out
     assert "serde" in out
     assert "no unused dependencies" not in out
-
-
-def test_help_names_the_command_and_its_rule(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is the usage and the rule, the module's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        machete.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt machete [-h]\n\n"
-        "lint:machete: no unused Rust dependency, read statically.\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

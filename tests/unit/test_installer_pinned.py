@@ -8,8 +8,7 @@ each way it falls short (no pin, fewer pins than steps, a pin only in
 a comment), a file that is not UTF-8 and one tracked but gone, each a
 refusal naming it. The command reads the tracked workflows and action
 definitions itself (#2706, #2970): a tree with none says it skipped,
-and a file git does not track is not judged. And the usage error and
-the help.
+and a file git does not track is not judged. And the usage error.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -226,22 +225,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         "usage: belt installer-pinned [-h]",
         "belt installer-pinned: error: unrecognized arguments: a.yml",
     ]
-
-
-def test_the_help_is_argparses(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        installer_pinned.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt installer-pinned [-h]\n\n"
-            "Judge every tracked workflow and action\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

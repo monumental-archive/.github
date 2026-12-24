@@ -61,23 +61,6 @@ def test_a_property_file_is_named_prop_py(path: str, *, held: bool) -> None:
     assert python_properties.is_property(path) is held
 
 
-def test_the_help_says_what_the_command_runs(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then what the command runs."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        python_properties.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt python-properties [-h] {gate,audit}",
-        "",
-        "Run the property files",
-    ]
-
-
 # The stand-in environment: it records what it was started with.
 VENV_STUB = """\
 #!/bin/sh

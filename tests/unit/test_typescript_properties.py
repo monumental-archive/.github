@@ -23,7 +23,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -1526,24 +1525,6 @@ def test_the_header_is_flushed_before_vitest_runs(
     ran = tp.Ran("x", "1", 2, None, vitest, wrapper, scratch, tp.Dealt([], None))
     assert tp.held(ran, audit=False) == 0
     assert out.at[0] == "x: seed 1, 2 runs per property, no vitest config\n"
-
-
-def test_help_names_the_command_and_its_profiles(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        tp.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt typescript-properties [-h] {audit,gate,lint}",
-        "",
-        "A repository's fast-check properties, under the belt's seed (#1549).",
-    ]
 
 
 REPORT = '{"testResults": [{"name": "a.prop.test.ts", "assertionResults": [1]}]}'

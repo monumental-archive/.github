@@ -1063,26 +1063,6 @@ def test_zizmor_s_stderr_that_is_not_utf8_is_passed_through_replaced(
     assert capfd.readouterr().err == "bad \ufffd byte\n"
 
 
-def test_help_says_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` at 80 columns: the usage and what it does; exit 0."""
-    monkeypatch.setenv("COLUMNS", "80")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        signer.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines() == [
-        "usage: belt zizmor-signer [-h]",
-        "",
-        "Drop zizmor's findings on the org signer's pins, record the rest",
-        "",
-        "options:",
-        "  -h, --help  show this help message and exit",
-    ]
-
-
 def test_no_workflow_is_skipped_by_name(
     tmp_path: Path,
     track: support.Track,

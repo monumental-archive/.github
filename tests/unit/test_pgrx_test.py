@@ -680,24 +680,6 @@ def test_a_named_reports_directory_is_made_and_reused(planted: Planted) -> None:
         assert (reports / "lcov-pgrx-pg18.info").is_file()
 
 
-def test_help_names_the_command_and_what_it_runs(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is the one argument, and it says what the command is."""
-    monkeypatch.setenv("COLUMNS", "80")
-    with pytest.raises(SystemExit) as done:
-        pgrx_test.main(["--help"])
-    assert done.value.code == 0
-    assert capsys.readouterr().out == (
-        "usage: belt pgrx-test [-h]\n"
-        "\n"
-        "the pgrx extension's own suite\n"
-        "\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 def test_a_major_the_crate_does_not_declare_is_refused(planted: Planted) -> None:
     """ORG_PGRX_MAJOR names a declared major, or the leg is red."""
     done = planted.run_pgrx(ORG_PGRX_MAJOR="16")

@@ -563,18 +563,3 @@ def test_no_committed_is_refused_by_name(
         "",
         f"{TASK}: committed: No such file or directory\n",
     )
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog, its description, and its one mode (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        commits.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said == (
-        "usage: belt commits [-h] {message} ..."
-        " Hold commits to the org's commit canon (committed)"
-        " positional arguments: {message}"
-        " message check the one message ORG_COMMIT_MSG_FILE names"
-        " options: -h, --help show this help message and exit"
-    ), said

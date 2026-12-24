@@ -1795,53 +1795,7 @@ def test_a_fuzz_figure_in_a_measurement_is_no_leg_apart() -> None:
     assert not cf.apart(MARKER)
 
 
-# The command line's own contract: its help, and what it refuses.
-OPTIONS = "options:\n  -h, --help            show this help message and exit\n"
-
-
-@pytest.mark.parametrize(
-    ("argv", "said"),
-    [
-        (
-            ["--help"],
-            (
-                "usage: belt coverage-floor [-h] {planned} ...\n"
-                "\n"
-                "the derived coverage floor\n"
-                "\n"
-                "positional arguments:\n"
-                "  {planned}\n"
-                "    planned   hold the floor's recorded legs to the jobs"
-                " this run plans\n"
-                "\n"
-                "options:\n"
-                "  -h, --help  show this help message and exit\n"
-            ),
-        ),
-        (
-            ["planned", "--help"],
-            "usage: belt coverage-floor planned [-h] --majors-json MAJORS_JSON\n"
-            "\n" + OPTIONS + "  --majors-json MAJORS_JSON\n"
-            "                        the plan's majors output verbatim: a JSON"
-            " array of major strings\n",
-        ),
-    ],
-)
-def test_the_help_says_what_each_command_does(
-    argv: list[str],
-    said: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Each command's whole help, on one line a sentence at a wide terminal."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as stopped:
-        cf.main(argv)
-    assert stopped.value.code == 0
-    assert capfd.readouterr() == (said, "")
-
-
+# The command line's own contract: what it refuses.
 @pytest.mark.parametrize(
     ("argv", "refusal"),
     [

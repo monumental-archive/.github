@@ -573,21 +573,6 @@ def test_a_quiet_run_says_nothing_and_a_loud_one_everything(
     assert capfd.readouterr() == ("out\n", "err\n")
 
 
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the description."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        deny_lint.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0].startswith("usage: belt deny-lint "), said[0]
-    assert "Check each Rust workspace against its own deny.toml" in said
-
-
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """The command takes none: argparse refuses one by name."""
     with pytest.raises(SystemExit) as ended:

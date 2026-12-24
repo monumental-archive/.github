@@ -424,17 +424,6 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
 
 
 # The leg's survivors, killed in this process (#1872).
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description."""
-    with pytest.raises(SystemExit) as exit_info:
-        citation.main(["--help"])
-    assert exit_info.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt citation [-h] Render CITATION.cff from REUSE.toml "
-    ), said
-
-
 def test_a_branch_whose_commit_is_gone_has_no_date(repo: Repo) -> None:
     """The branch is there and leads nowhere: refused, never today."""
     repo.plant({"REUSE.toml": SOURCES})

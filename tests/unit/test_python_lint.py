@@ -95,22 +95,6 @@ def test_a_ruff_config_is_linted_with_no_python_tracked(
     assert err == CHECK
 
 
-def test_help_names_the_command_and_its_rule(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is the usage and the rule, the module's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        python_lint.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt python-lint [-h]\n\n"
-        "lint:python: ruff's lint and format check over the Python and ruff's"
-        " configs.\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )
-
-
 def test_each_red_check_raises_its_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:

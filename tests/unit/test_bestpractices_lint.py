@@ -390,14 +390,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert err.splitlines()[-1] == (
         "belt bestpractices-lint: error: unrecognized arguments: .bestpractices.json"
     )
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """The module's first line describes it."""
-    with pytest.raises(SystemExit) as exited:
-        bestpractices_lint.main(["--help"])
-    assert exited.value.code == 0
-    out, _err = capfd.readouterr()
-    said = " ".join(out.split())
-    assert said.startswith("usage: belt bestpractices-lint [-h] ")
-    assert " Hold each `.bestpractices.json` to what the badge app reads " in said

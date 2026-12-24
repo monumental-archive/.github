@@ -151,29 +151,6 @@ def test_a_plan_directory_already_there_is_written_into(
     assert run.plan == GOLDEN
 
 
-def test_help_names_the_command_and_its_arguments(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help prints the usage, what the command does and each argument."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as exited:
-        inventory_plan.main(["--help"])
-    assert exited.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt inventory-plan [-h] CRATE_DIR MAJOR\n"
-        "\n"
-        "Run the step\n"
-        "\n"
-        "positional arguments:\n"
-        "  CRATE_DIR\n"
-        "  MAJOR\n"
-        "\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 def test_the_major_names_the_artifact_and_the_feature(
     plant: Plant, capfd: pytest.CaptureFixture[str]
 ) -> None:

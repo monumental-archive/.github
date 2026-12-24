@@ -421,7 +421,9 @@ def main(argv: list[str]) -> int:
         0 when every needed pin was read, 2 on bad usage.
 
     """
-    parser = argparse.ArgumentParser(prog="belt caller-pins")
+    parser = argparse.ArgumentParser(
+        prog="belt caller-pins", description=__doc__.splitlines()[0]
+    )
     sub = parser.add_subparsers(dest="mode", required=True)
     installing = sub.add_parser("install")
     installing.add_argument("--input-of", required=True)

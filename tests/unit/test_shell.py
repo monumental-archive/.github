@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -387,32 +386,6 @@ def test_a_mode_that_is_not_lint_or_fix_is_a_usage_error(
         "belt shell: error: argument mode: invalid choice: 'check'"
         " (choose from 'lint', 'fix')"
     )
-
-
-def test_usage_names_the_command(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        shell.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (HELP, "")
-
-
-HELP = (
-    "usage: belt shell [-h] {lint,fix}\n"
-    "\n"
-    "the tracked shell is formatted and linted at the org's config\n"
-    "\n"
-    "positional arguments:\n"
-    "  {lint,fix}\n"
-    "\n"
-    "options:\n"
-    "  -h, --help  show this help message and exit\n"
-)
 
 
 def test_every_check_reports_in_one_run(

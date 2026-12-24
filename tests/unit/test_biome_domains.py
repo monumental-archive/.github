@@ -391,7 +391,7 @@ def test_no_domain_table_tracked_is_the_task_s_skip(
     )
 
 
-# Each row past the first, each name, and the command's own help (#1872).
+# Each row past the first, and each name (#1872).
 def test_every_moved_row_is_named(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -458,17 +458,6 @@ def test_a_config_of_the_wrong_shape_is_red_by_name(
     """Which part of the org config is not an object is named."""
     planted.write(CONFIG, config)
     assert run(capfd) == (1, [], [f"{TASK}: {CONFIG}: {said}"])
-
-
-def test_the_help_names_the_three_files(capfd: pytest.CaptureFixture[str]) -> None:
-    """The usage line and the description, as argparse prints them."""
-    with pytest.raises(SystemExit) as ended:
-        biome_domains.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    lines = out.splitlines()
-    assert lines[0] == "usage: belt biome-domains [-h] DOMAINS NURSERY CONFIG"
-    assert lines[2] == "Hold the org's biome domain tables against the pinned biome"
 
 
 @pytest.mark.parametrize("table", [True, False], ids=["nursery", "no nursery"])

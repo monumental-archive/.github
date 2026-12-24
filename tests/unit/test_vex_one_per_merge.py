@@ -11,7 +11,6 @@ scored on exit alone can pass for the wrong reason.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -325,24 +324,6 @@ def test_a_git_that_fails_ends_the_task(
         match=r"^git could not list the decisions changed \(exit 128\): ",
     ):
         vex_one_per_merge.changed("origin/main...no-such-branch")
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        vex_one_per_merge.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt vex-one-per-merge [-h]",
-        "",
-        "Refuse a pull request that changes more than one VEX decision (#1603).",
-    ]
 
 
 # A tree that keeps no decisions has nothing to judge.

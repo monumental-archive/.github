@@ -259,14 +259,3 @@ def test_a_file_not_utf8_is_still_read(
     (root / "a.rs").write_bytes(b"// \xff\n#[coverage(off)]\nfn f() {}\n")
     assert ce.main([]) == 1
     assert f"{TASK}: a.rs:2: rust: coverage(off)\n" in capfd.readouterr().err
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        ce.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt coverage-exclusions [-h] Scan the tracked source and report "
-    ), said

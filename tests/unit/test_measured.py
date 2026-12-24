@@ -118,28 +118,6 @@ def test_no_command_is_refused(
     )
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        measured.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = out.splitlines()
-    assert said[:5] == [
-        "usage: belt measured [-h] ...",
-        "",
-        "Run a repository's test command, measured where it runs (#1667).",
-        "",
-        "positional arguments:",
-    ]
-    assert said[5].split() == ["command", "the", "test", "command"]
-
-
 def test_a_command_not_found_is_a_shells_127(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

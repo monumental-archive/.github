@@ -17,7 +17,6 @@ release commit, which is when its triage runs (#2727).
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -310,27 +309,6 @@ def test_a_bad_trailer_and_no_parent_are_both_red(repo: History) -> None:
             f"  Planned-At: {'f' * 12}\n"
             f"{NAME}: HEAD has no parent in this checkout\n"
         ),
-    )
-
-
-def test_the_help_says_what_the_command_judges(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, the description and the mode; argv is the one read."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as exited:
-        release_planned.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (exited.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt release-planned [-h] [planned]",
-        "",
-        "A release commit lands on the commit it was planned at",
-    ]
-    assert "  planned     print release=true or release=false, for GITHUB_OUTPUT" in (
-        out.splitlines()
     )
 
 

@@ -2271,26 +2271,6 @@ def test_fix_with_a_root_cargo_cannot_place_is_red(
     assert not any(" --fix " in line for line in fix_branches.logged())
 
 
-def test_the_help_names_both_tasks(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, the one line, and each mode's own."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        rust_lint.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    lines = [line.strip() for line in out.splitlines()]
-    assert lines[:3] == [
-        "usage: belt rust-lint [-h] {lint,fix} ...",
-        "",
-        "Lint or fix every Rust workspace",
-    ]
-    assert "lint      clippy and rustfmt, read-only" in lines
-    assert "fix       clippy and rustfmt, writing" in lines
-
-
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_no_cargo_toml_tracked_is_the_task_s_skip(
     planted_state: Planted,

@@ -337,24 +337,6 @@ def test_a_package_before_the_first_target_is_not_run(
     assert calls == [f".|{LIST}", f".|{RUN} example.com/probe/b"]
 
 
-def test_help_says_what_it_checks(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        command.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt go-fuzz-seeds [-h]", said[0]
-    assert (
-        "lint:go-fuzz-seeds: every Go fuzz target's seed corpus passes, race on."
-        in said
-    )
-
-
 def test_a_listing_that_fails_raises_its_refusal(
     go_fuzz_seeds: GoFuzzSeeds, monkeypatch: pytest.MonkeyPatch
 ) -> None:

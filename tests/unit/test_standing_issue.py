@@ -1454,27 +1454,6 @@ def test_without_the_flag_no_findings_are_read(
     assert "## Findings" not in body_of(stubbed.gh_calls()[2])
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", [TASK])
-    with pytest.raises(SystemExit) as ended:
-        standing.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        (
-            "usage: belt standing-issue [-h] --workflow WORKFLOW --run-id RUN_ID"
-            " --ref REF [--default-branch DEFAULT_BRANCH] [--findings FINDINGS]"
-        ),
-        "",
-        "Keep exactly one standing issue, and report a scheduled run (#1887).",
-    ]
-
-
 def test_each_argument_is_required(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -300,20 +300,3 @@ def test_an_export_with_no_name_raises_its_refusal(tmp_path: Path) -> None:
         1,
         True,
     )
-
-
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage under the command's name, then the description."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        inventory_digests.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt inventory-digests [-h]",
-        "",
-        "Inventory each pushed digest from the registry",
-    ]

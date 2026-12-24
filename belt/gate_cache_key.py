@@ -498,7 +498,9 @@ def parse(argv: list[str] | None) -> Args:
         The parsed arguments.
 
     """
-    parser = argparse.ArgumentParser(prog=NAME, description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog="belt gate-cache-key", description=__doc__.splitlines()[0]
+    )
     caches = parser.add_subparsers(dest="cache", required=True)
     tool = caches.add_parser("tool", help="name the tool cache (#1406)")
     tool.add_argument("name", help="the cache's hand-moved name (#1165)")

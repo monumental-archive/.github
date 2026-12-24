@@ -263,7 +263,9 @@ def main(argv: list[str]) -> int:
         tracked (a skip); else 1.
 
     """
-    argparse.ArgumentParser(prog=TASK, description=__doc__).parse_args(argv)
+    argparse.ArgumentParser(
+        prog="belt lock-idempotent", description=__doc__.splitlines()[0]
+    ).parse_args(argv)
     found = locks()
     if isinstance(found, Skip):
         return skipped(found.why)

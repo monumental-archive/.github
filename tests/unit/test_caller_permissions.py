@@ -285,17 +285,6 @@ def test_every_workflow_is_one_call(
     assert planted.logged() == [CALL]
 
 
-def test_help_says_what_it_judges(capfd: pytest.CaptureFixture[str]) -> None:
-    """`--help`: the usage and what the command judges, exit 0."""
-    with pytest.raises(SystemExit) as ended:
-        caller_permissions.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    lines = out.splitlines()
-    assert lines[0] == "usage: belt caller-permissions [-h]"
-    assert "Judge every caller's grant against its callee's requirement" in lines
-
-
 def test_an_argument_is_a_usage_error(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

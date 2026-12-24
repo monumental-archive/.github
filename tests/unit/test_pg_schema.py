@@ -41,7 +41,6 @@ the caller's real index when the suite runs from pre-push.
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -667,21 +666,3 @@ def test_wrong_arguments_are_red(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt pg-schema"), err
     assert err.splitlines()[-1] == error
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        pg_schema.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt pg-schema [-h] {check,write}",
-        "",
-        "Check or write the schema snapshot",
-    ]

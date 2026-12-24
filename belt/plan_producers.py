@@ -434,9 +434,9 @@ def main(argv: list[str]) -> int:
         RefusedError: the obligations and their producers disagree.
 
     """
-    argparse.ArgumentParser(prog="belt plan-producers", description=__doc__).parse_args(
-        argv
-    )
+    argparse.ArgumentParser(
+        prog="belt plan-producers", description=__doc__.splitlines()[0]
+    ).parse_args(argv)
     if not tracked.has(stele_findings.POLICY):
         return skipped("no committed policy")
     policy, files = read(stele_findings.POLICY, tracked.tracked(*WORKFLOWS))

@@ -591,28 +591,6 @@ def test_a_variable_is_named_up_to_the_first_equals_sign(
     assert err.startswith("::error::caller-pins: B=rust missing — pin B=rust in")
 
 
-def test_the_help_names_both_modes(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and its two modes."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        caller_pins.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt caller-pins [-h] {install,env} ...\n\n"
-            "positional arguments:\n"
-            "  {install,env}\n\n"
-            "options:\n"
-            "  -h, --help     show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 @pytest.mark.parametrize(
     ("key", "tool"),
     [

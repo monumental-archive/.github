@@ -430,7 +430,7 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     ]
 
 
-# Each name a refusal carries, the bound on the fetch, the help (#1872).
+# Each name a refusal carries, and the bound on the fetch (#1872).
 @pytest.mark.parametrize(
     ("doc", "error"),
     [
@@ -543,19 +543,6 @@ def test_a_connection_that_drops_is_no_schema(path: str) -> None:
     """Closed unanswered, or partway through the schema: not fetched (#2803)."""
     with dropping_host.serving() as origin:
         assert biome_rules.fetch(f"{origin}/{path}") is None
-
-
-def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """The usage line and the description, as argparse prints them."""
-    with pytest.raises(SystemExit) as ended:
-        biome_rules.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    lines = out.splitlines()
-    assert lines[0] == "usage: belt biome-rules [-h]"
-    assert lines[2] == (
-        "Hold the org's biome domain table against biome's published schema"
-    )
 
 
 def flushed_line(out: support.Flushed) -> str:

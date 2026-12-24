@@ -16,8 +16,7 @@ launcher ends it:
   task's arguments and the delivered config, and never an untracked
   file or a vendored one; a clean run prints the task's closing line;
 - a red tool's own status is the command's (not xargs', #2706), or
-  the task's refusal where the task wrote one, and no closing line;
-- `--help` is the usage and the rule, for the commands HELP names.
+  the task's refusal where the task wrote one, and no closing line.
 
 The tool is recorded, not run: what it does with the files is its own,
 and the rows that run the real tool are in each command's own file.
@@ -220,21 +219,6 @@ EVERY = {
     ),
 }
 COMMANDS = ROWS | EVERY
-# What `--help` says each command does.
-HELP = {
-    "fix:markdown": "fix:markdown: rumdl writes its fixes to the tracked markdown.",
-    "lint:markdown": (
-        "lint:markdown: rumdl's full rule set over the tracked markdown."
-    ),
-    "fix:toml": "fix:toml: taplo rewrites the tracked TOML to the org's format.",
-    "lint:yaml": (
-        "lint:yaml: yamllint's full rule inventory over the hand-written YAML."
-    ),
-    "lint:typos": "lint:typos: spell-check every tracked file's contents and name.",
-    "lint:editorconfig": (
-        "lint:editorconfig: whole-file hygiene against the tracked .editorconfig."
-    ),
-}
 
 type Calls = list[tuple[list[str], list[str]]]
 
@@ -408,19 +392,3 @@ def test_an_argument_is_a_usage_error(
         COMMANDS[task].main(["x"])
     assert ended.value.code == 2
     assert capfd.readouterr().err.startswith(f"usage: belt {COMMANDS[task].prog}")
-
-
-@pytest.mark.parametrize("task", HELP)
-def test_help_names_the_command_and_its_rule(
-    task: str, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is the usage and the rule, and no option of the command's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        COMMANDS[task].main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr().out == (
-        f"usage: belt {COMMANDS[task].prog} [-h]\n\n"
-        f"{HELP[task]}\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

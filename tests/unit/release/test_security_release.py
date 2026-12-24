@@ -1126,23 +1126,3 @@ def test_a_document_that_is_not_json_is_named(
     plant(repo, name, b"not json")
     why = refusal(decoded.load_json, b"not json")
     repo.fails(f"{where} is not readable: {why}")
-
-
-def test_help_names_the_command(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` says what the command decides, and decides nothing."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", [COMMAND])
-    with pytest.raises(SystemExit) as stopped:
-        security_release.main(["--help"])
-    assert stopped.value.code == 0
-    assert capsys.readouterr().out == (
-        "usage: belt security-release [-h]\n"
-        "\n"
-        "Decide whether to release to remedy an advisory\n"
-        "\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )

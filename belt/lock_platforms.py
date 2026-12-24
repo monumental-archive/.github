@@ -524,7 +524,9 @@ def main(argv: list[str]) -> int:
         The exit status.
 
     """
-    argparse.ArgumentParser(prog="belt lock-platforms").parse_args(argv)
+    argparse.ArgumentParser(
+        prog="belt lock-platforms", description=__doc__.splitlines()[0]
+    ).parse_args(argv)
     found = located()
     if found is None:
         return 0

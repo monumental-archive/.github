@@ -428,25 +428,6 @@ def test_only_the_last_300_lines_survive() -> None:
 
 
 # The command's one argument.
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, with the command's line and its argument."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        publish_npm.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt publish-npm [-h] NAME@VERSION\n\n"
-        "Publish argv's one package from the job's environment\n\n"
-        "positional arguments:\n"
-        "  NAME@VERSION\n\n"
-        "options:\n"
-        "  -h, --help    show this help message and exit\n"
-    )
-
-
 @pytest.mark.parametrize(
     ("argv", "error"),
     [

@@ -1815,26 +1815,6 @@ def test_an_exclusion_with_no_reason_field_is_red(
     assert err.splitlines() == want
 
 
-def test_the_help_names_the_command_and_its_purpose(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's: the command and its docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        mutants_typescript.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt mutants-typescript [-h] {gate,disk} ...\n\n"
-        "The TypeScript mutation leg: would the suite fail? (#1358, #2977).\n\n"
-        "positional arguments:\n"
-        "  {gate,disk}\n"
-        "    gate       judge the lines the change adds\n"
-        "    disk       say what is on the disk\n\n"
-        "options:\n  -h, --help   show this help message and exit\n"
-    )
-
-
 def test_a_survivor_names_the_tests_that_ran(
     capfd: pytest.CaptureFixture[str],
 ) -> None:

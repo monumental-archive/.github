@@ -764,25 +764,6 @@ def test_a_line_is_flushed_as_it_is_said(
     assert out.at == [f"{LABEL}: measuring core against HEAD^1\n"]
 
 
-def test_help_says_what_it_holds(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` at 80 columns: the usage and what it holds, exit 0."""
-    monkeypatch.setenv("COLUMNS", "80")
-    with pytest.raises(SystemExit) as ended:
-        break_check.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines() == [
-        "usage: belt break-check [-h]",
-        "",
-        "Hold a pull request's title to what the change breaks",
-        "",
-        "options:",
-        "  -h, --help  show this help message and exit",
-    ]
-
-
 @pytest.mark.parametrize(
     ("text", "split"),
     [

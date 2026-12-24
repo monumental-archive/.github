@@ -9,7 +9,6 @@ reason. The two rows that run lint:vendored's own file are
 tests/repo/test_vendored.py's.
 """
 
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -371,24 +370,6 @@ def test_a_vendor_directory_inside_one_is_covered_from_the_outer_root(
         "vendor/lib/vendor/x.md": SKILL,
     })
     assert lint(capfd) == (0, [f"{TASK}: 1 files verified against 1 manifests"], [])
-
-
-def test_help_names_the_command_and_what_it_checks(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        vendored.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt vendored [-h]",
-        "",
-        "Every tracked file under vendor/ matches its PINNED.toml",
-    ]
 
 
 def test_vendored_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:

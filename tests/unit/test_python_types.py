@@ -2,8 +2,8 @@
 
 The command: no Python tracked is the task's skip, before mypy is
 asked; a mypy missing or not the belt's pin, and two files that would
-be one module, are refusals raised for the launcher to write; its help
-and the pin's reading. The `typed` rows run it from a planted tree with
+be one module, are refusals raised for the launcher to write; and the
+pin's reading. The `typed` rows run it from a planted tree with
 a stand-in `mypy` on PATH, which records each run and prints and exits
 as the row says: they hold what mypy is asked and what its answer
 makes red. The seams a file holds (#1697) and the import roots, each by
@@ -12,7 +12,6 @@ config makes it refuse, are tests/repo/test_python_types.py's.
 """
 
 import os
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -506,24 +505,6 @@ def test_two_files_that_are_one_module_are_a_clash() -> None:
     """Two roots each holding helper.py: a clash, by module name."""
     _found, clashes = python_roots.roots(["a/helper.py", "b/helper.py"])
     assert clashes == ["helper: a/helper, b/helper"]
-
-
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help, from the argv it is handed: the usage, then the one line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        python_types.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt python-types [-h]",
-        "",
-        "Type-check the tracked Python with mypy at its strictest",
-    ]
 
 
 @pytest.mark.parametrize(

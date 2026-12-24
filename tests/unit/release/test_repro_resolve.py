@@ -423,27 +423,6 @@ def test_manifest_whose_entries_are_not_a_list(
     assert not written
 
 
-def test_the_help_is_argparses(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` names the command and what it does, and takes no other."""
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        repro_resolve.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt repro-resolve [-h]\n\n"
-            "Resolve the release and hand its facts to the next jobs\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 def test_a_manifest_that_is_not_an_object_raises_the_refusal() -> None:
     """The reader raises the one refusal: its words, annotated, and 1."""
     with pytest.raises(findings.RefusedError) as refused:

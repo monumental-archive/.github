@@ -697,21 +697,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert capfd.readouterr().err.splitlines()[-1] == (
         f"belt plan-producers: error: unrecognized arguments: --policy {POLICY}"
     )
-
-
-def test_help_names_the_command_and_its_inputs(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help`: the usage, the description, and no argument but help."""
-    monkeypatch.setenv("COLUMNS", "80")
-    with pytest.raises(SystemExit) as done:
-        pp.main(["--help"])
-    assert done.value.code == 0
-    out = capsys.readouterr().out
-    assert out.startswith(
-        "usage: belt plan-producers [-h]\n"
-        "\n"
-        "Join the policy's planned SBOM obligations to the legs that produce"
-        " them. Org\n"
-    )
-    assert out.endswith("options:\n  -h, --help  show this help message and exit\n")

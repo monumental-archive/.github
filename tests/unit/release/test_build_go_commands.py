@@ -260,27 +260,6 @@ def test_a_staged_directory_already_there_is_built_into(
     assert run.staged == ["stele"]
 
 
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        build_go_commands.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt build-go-commands [-h]\n\n"
-            "Run the step\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 def test_a_failing_list_fails_the_step_with_its_status(
     capfd: pytest.CaptureFixture[str], build: Build, monkeypatch: pytest.MonkeyPatch
 ) -> None:

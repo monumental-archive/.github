@@ -12,7 +12,7 @@ of its declaration, the end of a declaration at a sibling key or a
 sibling trigger, blank lines, a job named `workflow_call`, a workflow
 that is not UTF-8, a tracked file that is gone, alone and beside
 readable ones it does not hide, each finding its own refusal, and the
-usage error and the help. The command reads the tracked workflows
+usage error. The command reads the tracked workflows
 itself (#2706): a workflow git does not track is not walked.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
@@ -362,25 +362,6 @@ def test_a_workflow_that_is_not_utf8_is_judged(tree: Tree) -> None:
     tree.track(tree.tree)
     want = unforwarded("caller.yml", "call", "input", "a", "callee.yml")
     assert tree.run() == (1, [], [want])
-
-
-def test_the_help_is_argparses(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        input_forwarding.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt input-forwarding [-h]\n\n"
-            "Judge every local reusable-workflow call site's forwarding\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

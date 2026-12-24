@@ -1454,7 +1454,9 @@ def main(argv: list[str]) -> int:
         The process exit status.
 
     """
-    ap = argparse.ArgumentParser(prog="belt embedded-shell", description=__doc__)
+    ap = argparse.ArgumentParser(
+        prog="belt embedded-shell", description=__doc__.splitlines()[0]
+    )
     ap.add_argument("--no-format", action="store_true")
     ap.add_argument("--no-lint", action="store_true")
     ap.add_argument("--write", action="store_true", help="format blocks in place")

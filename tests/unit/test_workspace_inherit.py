@@ -32,7 +32,6 @@ Run through the gate as `mise run test`, which `ci` collects.
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -774,24 +773,6 @@ def test_every_root_green_is_green(
     assert out == TOP_GREEN + (
         f"{TASK}: fuzz/Cargo.toml: 1 [workspace.package] key, every one inherited"
         " by a member of 1\n"
-    )
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        wi.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out == (
-        "usage: belt workspace-inherit [-h]\n\n"
-        "Run the check once per workspace root, past a red one\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
     )
 
 

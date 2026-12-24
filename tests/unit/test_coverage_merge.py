@@ -600,16 +600,3 @@ def test_no_rows_directory_gathers_none_into_a_new_run(
         assert coverage_merge.main([f"{scratch}/rows", str(run)]) == 0
         assert run.is_dir()
     assert capfd.readouterr().out == f"coverage_merge: 0 row(s) gathered into {run}\n"
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog, its description, and its two directories (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        coverage_merge.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said == (
-        "usage: belt coverage-merge [-h] ROWS_DIR RUN_DIR Gather the rows"
-        " positional arguments: ROWS_DIR RUN_DIR"
-        " options: -h, --help show this help message and exit"
-    )

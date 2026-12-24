@@ -30,7 +30,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -675,32 +674,6 @@ def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     assert err.splitlines()[-1] == (
         "belt sql-lint: error: argument mode: invalid choice: 'check'"
         " (choose from 'fix', 'lint')"
-    )
-
-
-def test_usage_names_the_command(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        sql_lint.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt sql-lint [-h] {fix,lint}\n"
-            "\n"
-            "sqlfluff over the repository's own SQL\n"
-            "\n"
-            "positional arguments:\n"
-            "  {fix,lint}\n"
-            "\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
     )
 
 

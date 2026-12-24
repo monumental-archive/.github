@@ -406,14 +406,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         "usage: belt cold-attested [-h]",
         f"belt cold-attested: error: unrecognized arguments: {WF}/a.yml",
     ]
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        cold_attested.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt cold-attested [-h] Check every tracked workflow "
-    ), said

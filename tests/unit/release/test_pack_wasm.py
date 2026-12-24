@@ -235,27 +235,6 @@ def test_a_dist_already_there_is_packed_into(
     assert (Path("dist") / TARBALL).read_bytes() == BYTES
 
 
-def test_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help prints the command's usage and what it runs.
-
-    sys.argv holds no --help, so only the argv given asks for it.
-    """
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as exited:
-        pack_wasm.main(["--help"])
-    assert exited.value.code == 0
-    out = capfd.readouterr().out
-    assert out.splitlines()[:3] == [
-        "usage: belt pack-wasm [-h]",
-        "",
-        "Run the pack step",
-    ]
-
-
 @pytest.mark.parametrize("url", [f"git+{WANT}.git", f"git+{WANT}", f"{WANT}.git"])
 def test_the_git_url_forms_are_the_repository(
     url: str, capfd: pytest.CaptureFixture[str], pack: Pack

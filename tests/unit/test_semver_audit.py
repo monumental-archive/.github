@@ -31,7 +31,6 @@ caller's index when this suite runs from the pre-push hook.
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -790,24 +789,6 @@ def test_each_line_is_out_before_a_command_speaks(
     out = flushed()
     semver_audit.say("judging alpha")
     assert out.at == [f"{LABEL}: judging alpha\n"]
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        semver_audit.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt semver-audit [-h]",
-        "",
-        "Judge each published crate's API against crates.io",
-    ]
 
 
 def test_the_tracked_manifests_or_the_skip(

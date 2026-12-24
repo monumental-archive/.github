@@ -20,7 +20,6 @@ monumental-archive/signer's sign.yml as `gh api` served it on
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -434,30 +433,6 @@ def test_a_signer_in_a_repository_named_github_is_read(
         0,
         [],
         f"{TASK}: 1 declared type(s), allowlist and callers agree\n",
-    )
-
-
-def test_usage_names_the_command(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        signer_surface.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt signer-surface [-h]\n"
-            "\n"
-            "Reconcile the signer's live allowlist with the declared surface"
-            " (#349 S5).\n"
-            "\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
     )
 
 

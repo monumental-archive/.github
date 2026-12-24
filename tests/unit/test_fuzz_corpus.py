@@ -681,24 +681,6 @@ def test_a_tool_s_words_end_on_one_newline(
     assert capfd.readouterr() == ("", printed)
 
 
-def test_the_help_says_what_the_lint_holds(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        fuzz_corpus.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt fuzz-corpus [-h]", said[0]
-    assert (
-        "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
-        in said
-    )
-
-
 def test_a_git_that_cannot_answer_is_red_not_skipped(fuzz_build: FuzzBuild) -> None:
     """Git exiting 128: its words are the one finding, never the skip (#2013)."""
     fuzz_build.manifest(MANIFEST)
