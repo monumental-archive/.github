@@ -76,19 +76,25 @@ def digests() -> dict[Path, str]:
 
 
 def changed_unverified(verified: dict[Path, str]) -> list[str]:
-    """Name each verified crate the --no-verify run rewrote differently.
+    """Name each verified crate the --no-verify run did not reproduce.
 
     Returns:
-        One line per crate whose bytes moved.
+        One line per crate that is gone, or whose bytes moved.
 
     """
     now = digests()
-    return [
-        f"{crate.name} changed when packaged again"
-        f" without verifying: {was} verified, {now[crate]} now"
-        for crate, was in verified.items()
-        if now[crate] != was
-    ]
+    lines: list[str] = []
+    for crate, was in verified.items():
+        if crate not in now:
+            lines.append(
+                f"{crate.name} was not written when packaged again without verifying"
+            )
+        elif now[crate] != was:
+            lines.append(
+                f"{crate.name} changed when packaged again"
+                f" without verifying: {was} verified, {now[crate]} now"
+            )
+    return lines
 
 
 def package() -> list[str]:
@@ -98,8 +104,9 @@ def package() -> list[str]:
     (#2444).
 
     Returns:
-        The verdict's lines, the crates that changed or the crates not
-        written; empty when the set is packaged and cut.
+        The verdict's lines, the verified crates the second run did not
+        reproduce or the crates not written; empty when the set is
+        packaged and cut.
 
     Raises:
         findings.RefusedError: there is no crate to verify, or cargo's
