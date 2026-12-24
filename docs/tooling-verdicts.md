@@ -1625,8 +1625,9 @@ not a debugging leftover, and the rule exists to catch strays in library
 code. **`EXE001` was fixed rather than ignored**: the script carried a
 shebang with mode 644. `lint:exec-bits` exists because a missing
 executable bit burned `.github@v1.5.0` with exit 126 after an immutable
-tag — but it covers shell only, and ruff extended that hard-won rule to
-Python and immediately found the same defect.
+tag. It covered shell only when ruff found the same defect in Python; it
+now reads every tracked file outside `vendor/` that opens with a
+shebang, whatever its language or name (#3103).
 
 The remaining ~28 findings were fixed, not silenced, and the refactor was
 verified behaviourally rather than by inspection: the pre-change
