@@ -19,12 +19,13 @@ planted.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 
-from belt import decoded, workflow_yaml
+from belt import decoded, typed_std, workflow_yaml
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -38,6 +39,8 @@ STEP = "- name: Every part of the gate passed"
 # spell them.
 LANGUAGES = ("rust", "go", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
+# One language of that step's list, and its expression.
+ENTRY = re.compile(r"(?P<name>\w+)=\$\{\{ (?P<asked>.*?) \}\}")
 
 
 def step_script(step: str = STEP) -> str:
@@ -304,6 +307,23 @@ def condition(language: str) -> str:
     return " ".join(written.removeprefix("${{").removesuffix("}}").split())
 
 
+def unswitched(language: str) -> str:
+    """Read what the switch's step asks of a language, as ci.yml writes it.
+
+    Returns:
+        The expression, on one line.
+
+    """
+    env = decoded.as_object(ci_step(SWITCHED)["env"], "env")
+    text = " ".join(decoded.as_str(env["LANGUAGES"], "LANGUAGES").split())
+    (asked,) = [
+        typed_std.required(entry, "asked")
+        for entry in ENTRY.finditer(text)
+        if typed_std.required(entry, "name").lower() == language
+    ]
+    return asked
+
+
 def holds(expression: str, given: dict[str, str]) -> bool:
     """Answer a chain of comparisons with `'...'`, joined by `&&`.
 
@@ -319,19 +339,19 @@ def holds(expression: str, given: dict[str, str]) -> bool:
     )
 
 
-def due(language: str, planned: tuple[str, str, str, str]) -> bool:
-    """Answer a mutation job's own `if:` for one run.
+def due(expression: str, language: str, planned: tuple[str, str, str, str]) -> bool:
+    """Answer a mutation job's condition, or part of it, for one run.
 
     `planned` is the run's event, the plan's two answers (whether the
     tree adopts the language, and its runners) and GATE_MUTANTS.
 
     Returns:
-        Whether the job runs.
+        Whether it holds.
 
     """
     name = f"needs.plan.outputs.{language}-mutants"
     named = ("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS")
-    return holds(condition(language), dict(zip(named, planned, strict=True)))
+    return holds(expression, dict(zip(named, planned, strict=True)))
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -340,7 +360,7 @@ def test_a_planned_mutation_job_is_required(
     language: str, switch: str, env: support.Env
 ) -> None:
     """On a pull request with a count, the job runs, and a skip is red."""
-    assert due(language, ("pull_request", "true", "4", switch))
+    assert due(condition(language), language, ("pull_request", "true", "4", switch))
     planted = {language: ("skipped", "true")}
     done = verdict("success", "success", "success", mutants=planted, env=env)
     assert done.returncode == 1, done.stderr
@@ -362,7 +382,7 @@ def test_a_mutation_job_with_no_work_is_skipped_green(
     language: str, planned: tuple[str, str, str, str], env: support.Env
 ) -> None:
     """The job's `if:` is false, and `ci` passes over its skip."""
-    assert not due(language, planned)
+    assert not due(condition(language), language, planned)
     planted = {language: ("skipped", "false")}
     done = verdict("success", "success", "success", mutants=planted, env=env)
     assert done.returncode == 0, done.stderr
@@ -372,7 +392,8 @@ def test_a_mutation_job_with_no_work_is_skipped_green(
 def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
     """The verdict's third field is the job's own condition.
 
-    So a skip passes exactly where the job was not due.
+    So a skip passes exactly where the job was not due. The switch's
+    step asks the same without the switch.
     """
     name = f"{language}-mutants"
     env = decoded.as_object(ci_step(STEP)["env"], "env")
@@ -380,9 +401,7 @@ def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
     asked = condition(language)
     line = f"{language} mutants=${{{{ needs.{name}.result }}}}=${{{{ {asked} }}}}"
     assert line in results
-    switched = decoded.as_object(ci_step(SWITCHED)["env"], "env")
-    named = decoded.as_str(switched["LANGUAGES"], "LANGUAGES").lower()
-    assert f"{language}=${{{{ needs.plan.outputs.{name} }}}}" in named
+    assert f"{unswitched(language)} && vars.GATE_MUTANTS != 'off'" == asked
 
 
 def skipped_by_the_switch(languages: str, summary: Path, *, env: support.Env) -> str:
@@ -408,7 +427,7 @@ def skipped_by_the_switch(languages: str, summary: Path, *, env: support.Env) ->
 def test_the_summary_names_each_language_switched_off(
     tmp_path: Path, env: support.Env
 ) -> None:
-    """An adopted language is named; one the tree does not adopt is not."""
+    """A language that was due is named; one that was not is not."""
     said = skipped_by_the_switch(
         "Rust=true\nGo=false\nTypeScript=true", tmp_path / "s", env=env
     )
@@ -419,11 +438,45 @@ def test_the_summary_names_each_language_switched_off(
     assert said == f"Rust {tail}TypeScript {tail}"
 
 
-def test_the_summary_is_silent_where_nothing_is_adopted(
-    tmp_path: Path, env: support.Env
+def blamed(
+    language: str, planned: tuple[str, str, str], summary: Path, *, env: support.Env
+) -> str:
+    """Run the switch's step, off, on ci.yml's own answer for a language.
+
+    Returns:
+        What it said.
+
+    """
+    answer = due(unswitched(language), language, (*planned, "off"))
+    line = f"{language}={str(answer).lower()}"
+    return skipped_by_the_switch(line, summary, env=env)
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_summary_names_a_language_the_switch_skipped(
+    language: str, tmp_path: Path, env: support.Env
 ) -> None:
-    """The switch skipped nothing in a tree that adopts nothing."""
-    assert not skipped_by_the_switch("Rust=false", tmp_path / "s", env=env)
+    """On a pull request with a count, only the switch kept the job from it."""
+    said = blamed(language, ("pull_request", "true", "4"), tmp_path / "s", env=env)
+    assert said.startswith(f"{language} mutation was skipped: GATE_MUTANTS is off.")
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize(
+    "planned",
+    [
+        ("merge_group", "true", "4"),
+        ("push", "true", "4"),
+        ("pull_request", "false", "0"),
+        ("pull_request", "true", "0"),
+    ],
+    ids=["merge-queue", "push", "not-adopted", "untouched"],
+)
+def test_the_summary_is_silent_on_a_language_that_was_not_due(
+    language: str, planned: tuple[str, str, str], tmp_path: Path, env: support.Env
+) -> None:
+    """Skipped for another reason, so the switch is not blamed (#3059)."""
+    assert not blamed(language, planned, tmp_path / "s", env=env)
 
 
 def test_the_summary_step_runs_only_when_the_switch_is_off() -> None:

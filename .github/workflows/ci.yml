@@ -1428,17 +1428,21 @@ jobs:
     steps:
       # AN OFF GATE IS NEVER READ AS A CLEAN ONE (#2977): each language
       # whose mutation GATE_MUTANTS switched off is named in the run's
-      # summary and in this job's log. One line per language, its plan's
-      # answer beside it; `false` is one the tree does not adopt, which
-      # the switch did not skip.
+      # summary and in this job's log. One line per language, its job's
+      # `if:` without the switch beside it; `false` is one that was not
+      # due (not a pull request, not adopted, or a plan of 0, #3059),
+      # which the switch did not skip.
       # Every branch is a row in tests/repo/test_gate_verdict.py.
       - name: Name the mutation jobs the switch skipped
         if: ${{ vars.GATE_MUTANTS == 'off' }}
         env:
           LANGUAGES: |-
-            Rust=${{ needs.plan.outputs.rust-mutants }}
-            Go=${{ needs.plan.outputs.go-mutants }}
-            TypeScript=${{ needs.plan.outputs.typescript-mutants }}
+            Rust=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.rust-mutants != 'false' && needs.plan.outputs.rust-mutants-of != '0' }}
+            Go=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0' }}
+            TypeScript=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0' }}
         run: |
           set -euo pipefail
           while IFS='=' read -r language adopted; do
