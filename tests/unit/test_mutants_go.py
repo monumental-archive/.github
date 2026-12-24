@@ -517,6 +517,51 @@ def test_a_survivor_no_test_runs_is_not_covered(planted: Planted) -> None:
     assert (planted.summary / "go.tsv").read_text() == "1/1\t4\t1\t3\t0\twhole\n"
 
 
+def test_a_survivor_the_profile_is_silent_about_is_a_survivor(
+    planted: Planted,
+) -> None:
+    """A line in no block, run or not: no word that a test misses it."""
+    planted.adopt()
+    planted.cover_lines(a=[(3, 5, 1), (7, 7, 1), (9, 12, 0)], b=[(3, 5, 1)])
+    planted.report(
+        "a",
+        ("SURVIVED", 8, "conditional_binary"),
+        ("SURVIVED", 9, "return"),
+    )
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:8:9 conditional_binary < -> <=\n"
+        + f"{LABEL}: not covered: a/a.go:9:9 return < -> <=\n"
+        + summary_line((3, 1, 1, 1, 0, 0))
+    )
+    assert got.stderr == RED_TAIL
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [[(3, 9, 1), (9, 12, 0)], [(3, 9, 0), (9, 12, 1)]],
+    ids=["ran-first", "ran-last"],
+)
+def test_a_survivor_in_a_run_and_an_unrun_block_is_covered(
+    planted: Planted, blocks: list[tuple[int, int, int]]
+) -> None:
+    """Two blocks share a line: a test ran one, so a test ran the line."""
+    planted.adopt()
+    planted.cover_lines(a=blocks, b=[(3, 5, 1)])
+    planted.report("a", ("SURVIVED", 9, "return"))
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:9:9 return < -> <=\n"
+        + summary_line((2, 1, 1, 0, 0, 0))
+    )
+
+
 def test_an_error_result_is_not_judged(planted: Planted) -> None:
     """Gomu's ERROR is a mutant nobody asked a test about."""
     planted.adopt()
@@ -811,6 +856,19 @@ def test_a_record_on_a_not_covered_mutant_is_still_red(records: Records) -> None
         f"{LABEL}: a/a.go:8: //mutants:equivalent conditional records a mutant"
         " no test runs — untested is not equivalent; only a test fixes it\n" + RED_TAIL
     )
+
+
+def test_a_record_on_a_line_in_no_block_explains_its_survivor(
+    records: Records,
+) -> None:
+    """The profile's silence is no word that the mutant is untested."""
+    records.adopt()
+    records.cover_lines(a=[(3, 5, 1), (7, 7, 1), (10, 13, 0)], b=[(3, 5, 1)])
+    records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
+    records.survive_at_sign(9)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((3, 2, 0, 0, 0, 1))
 
 
 # Survivors of one comparison, as gomu v0.3.0 reports `len(a) == 0`.
@@ -1643,27 +1701,27 @@ def test_a_stack_of_records_has_the_line_below_it_as_its_site() -> None:
     [
         (
             f"mode: set\n{MODULE}/a/a.go:3.14,5.2 1 1\n{MODULE}/a/a.go:7.2,12.16 3 0\n",
-            {"a/a.go": [range(3, 6)]},
+            {"a/a.go": [(range(3, 6), True), (range(7, 13), False)]},
         ),
         (
             f"{MODULE}/a/a.go:7.2,12.16 3 0\n{MODULE}/a/a.go:3.14,5.2 1 2\n",
-            {"a/a.go": [range(3, 6)]},
+            {"a/a.go": [(range(7, 13), False), (range(3, 6), True)]},
         ),
-        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [range(1, 3)]}),
-        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [range(4, 5)]}),
+        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [(range(1, 3), True)]}),
+        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [(range(4, 5), True)]}),
         (
             f"example.org/other/o.go:1.1,9.1 1 1\n{MODULE}/a/a.go:2.1,3.1 1 1\n",
-            {"a/a.go": [range(2, 4)]},
+            {"a/a.go": [(range(2, 4), True)]},
         ),
     ],
 )
-def test_the_profile_is_read_as_lines_a_test_executed(
-    profile: str, want: dict[str, list[range]]
+def test_the_profile_is_read_as_blocks_run_and_not(
+    profile: str, want: dict[str, list[tuple[range, bool]]]
 ) -> None:
-    """Each counted block's first to last line, by file from the root.
+    """Each block's first to last line and whether it ran, by file.
 
-    A block counted zero, or of a package not in the tree, is dropped,
-    and the next is read; the module's own package lives at the root.
+    A block of a package not in the tree is dropped, and the next is
+    read; the module's own package lives at the root.
     """
     packages = {MODULE: "", f"{MODULE}/a": "a"}
     assert mutants_go.read_coverage(profile, packages) == want

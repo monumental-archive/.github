@@ -11,15 +11,20 @@ generated Go files, coverage profiles and gomu results:
 - Round trip (T): the word that spells a mutant's text holds no
   whitespace and decodes back to the text, for any text, so no two
   texts share one.
-- Round trip (T): a `set`-mode profile's executed blocks read back as
-  line ranges under the file's path from the root; a block never
-  executed, or in a package outside the shard, is dropped.
+- Round trip (T): a `set`-mode profile's blocks read back as line
+  ranges, each with whether it ran, under the file's path from the
+  root; a block in a package outside the shard is dropped.
 - Invariance (V): a path relative to the root and back is the path.
-- Invariance (V): a surviving mutant on a covered line with a sound
-  record that names it at its site is explained, without one it
-  survives, however near another record comes (its line, mutator,
-  column, original or written text alone may differ), and on an uncovered line it
-  is not covered, whatever order the records come in.
+- Invariance (V): a line in blocks of which any ran is covered, in
+  blocks of which none ran it is not covered, and in no block the
+  profile is silent about it, whatever other blocks the file has and in
+  whatever order.
+- Invariance (V): a surviving mutant on a line that is covered, or that
+  the profile is silent about, is explained by a sound record that names
+  it at its site and survives without one, however near another record
+  comes (its line, mutator, column, original or written text alone may
+  differ), and on a line whose block did not run it is not covered,
+  whatever order the records come in.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -49,7 +54,7 @@ NAME = st.builds(mg.Name, KIND, COLUMN, TEXT, TEXT)
 PLACED = st.tuples(st.integers(1, 200), NAME)
 Placed = tuple[int, mg.Name]
 Line = tuple[str, mg.Name, str] | None
-Profile = tuple[str, dict[str, str], dict[str, list[range]]]
+Profile = tuple[str, dict[str, str], dict[str, list[mg.Block]]]
 
 
 WORDED = re.compile(r"\\(?:u(?P<code>[0-9a-f]{4})|(?P<sign>.))")
@@ -111,7 +116,7 @@ def draw_profile(draw: st.DrawFn) -> Profile:
     """Write a coverage profile over some packages.
 
     Returns:
-        The profile, the import path to directory map, and the ranges
+        The profile, the import path to directory map, and the blocks
         it should read back as.
 
     """
@@ -127,7 +132,7 @@ def draw_profile(draw: st.DrawFn) -> Profile:
     )
     known = sorted(packages)
     lines = ["mode: set"]
-    expected: dict[str, list[range]] = {}
+    expected: dict[str, list[mg.Block]] = {}
     for _ in range(draw(st.integers(0, 8))):
         package = draw(st.sampled_from([*known, "example.com/other"]))
         base = draw(SEGMENT) + ".go"
@@ -138,19 +143,21 @@ def draw_profile(draw: st.DrawFn) -> Profile:
             f"{package}/{base}:{start}.2,{end}.9 {draw(st.integers(1, 9))} {count}"
         )
         directory = packages.get(package)
-        if count and directory is not None:
+        if directory is not None:
             path = f"{directory}/{base}" if directory else base
-            expected.setdefault(path, []).append(range(start, end + 1))
+            expected.setdefault(path, []).append(
+                mg.Block(range(start, end + 1), count > 0)
+            )
     return "\n".join(lines) + "\n", packages, expected
 
 
 profile = st.composite(draw_profile)
 
 
-# Executed blocks, under the path from the root.
+# Every block, under the path from the root.
 @given(profile())
 def test_profile_reads_back(drawn: Profile) -> None:
-    """Count-zero and foreign blocks dropped; the rest as ranges."""
+    """Foreign blocks dropped; the rest as ranges, run or not."""
     text, packages, expected = drawn
     assert mg.read_coverage(text, packages) == expected
 
@@ -189,19 +196,38 @@ def draw_near(draw: st.DrawFn) -> tuple[Placed, list[Placed]]:
 near_mutants = st.composite(draw_near)
 
 
+# What the blocks that hold a line say, among others that do not.
+@given(st.data(), st.integers(1, 200), st.lists(st.booleans(), max_size=4))
+def test_a_line_is_read_from_the_blocks_that_hold_it(
+    data: st.DataObject, line: int, holding: list[bool]
+) -> None:
+    """Any that ran, else any at all, else silence."""
+    below = st.builds(mg.Block, st.just(range(line)), st.booleans())
+    above = st.builds(mg.Block, st.just(range(line + 1, line + 9)), st.booleans())
+    others = data.draw(st.lists(st.one_of(below, above), max_size=4))
+    held = [mg.Block(range(line, line + 1), ran) for ran in holding]
+    blocks = data.draw(st.permutations([*held, *others]))
+    unrun = mg.Reach.NOT_RUN if holding else mg.Reach.SILENT
+    assert mg.reach(blocks, line) is (mg.Reach.RAN if True in holding else unrun)
+
+
 # Not covered, explained, or a survivor.
 @given(
     st.data(),
     PATH,
     near_mutants(),
-    st.sampled_from(["uncovered", "explained", "survived"]),
+    st.sampled_from(mg.Reach),
 )
 def test_three_classes(
-    data: st.DataObject, path: str, drawn: tuple[Placed, list[Placed]], how: str
+    data: st.DataObject,
+    path: str,
+    drawn: tuple[Placed, list[Placed]],
+    reach: mg.Reach,
 ) -> None:
     """The class follows coverage and a sound record that names the mutant."""
     placed, others = drawn
-    recorded = [*others, placed] if how == "explained" else others
+    named = data.draw(st.booleans())
+    recorded = [*others, placed] if named else others
     records = data.draw(
         st.permutations([
             mg.Record(path, line, line, name.kind, name, "why")
@@ -209,8 +235,11 @@ def test_three_classes(
         ])
     )
     line, name = placed
-    covered = {} if how == "uncovered" else {path: [range(line, line + 1)]}
-    shard = mg.Shard("/r", {path}, {path}, covered, records)
+    # The line below is in a block that ran, whatever this one is in.
+    blocks = [mg.Block(range(line + 1, line + 2), ran=True)]
+    if reach is not mg.Reach.SILENT:
+        blocks.append(mg.Block(range(line, line + 1), reach is mg.Reach.RAN))
+    shard = mg.Shard("/r", {path}, {path}, {path: blocks}, records)
     verdict = mg.Verdict()
     mutant = mg.Mutant(
         f"/r/{path}",
@@ -221,5 +250,7 @@ def test_three_classes(
         text_of(name.written),
     )
     mg.class_survivor(shard, verdict, mutant, "site")
-    assert verdict.not_covered == (["site"] if how == "uncovered" else [])
-    assert verdict.survived == (["site"] if how == "survived" else [])
+    uncovered = reach is mg.Reach.NOT_RUN
+    assert verdict.not_covered == (["site"] if uncovered else [])
+    assert verdict.survived == ([] if uncovered or named else ["site"])
+    assert verdict.at_site == {(path, line): [(mutant, reach)]}

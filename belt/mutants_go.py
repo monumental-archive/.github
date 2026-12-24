@@ -33,10 +33,10 @@ column, <original> what it replaced and <written> what it wrote. Each
 text is printed as one word that no other text shares, and the record
 repeats it as it stands: a backslash is doubled, whitespace is its
 escape (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), and
-an empty text is `\0`. A record explains ONE covered survivor, the one
-it names, and leaves every other on its line a survivor: gomu writes up
-to five mutants of one type on one comparison, and one equivalent is no
-excuse for the rest. Nothing less names one: in `a + b - c` both
+an empty text is `\0`. A record explains ONE survivor, the one it names,
+and leaves every other on its line a survivor: gomu writes up to five
+mutants of one type on one comparison, and one equivalent is no excuse
+for the rest. Nothing less names one: in `a + b - c` both
 operators' mutants stand where `a` does, and both write `*`.
 
 A record is red, by name, when it gives no type, when the fields after
@@ -55,8 +55,21 @@ NOT COVERED IS ITS OWN VERDICT. gomu takes no coverage, so it runs a
 mutant on a line no test executes and calls it SURVIVED. This leg takes
 the shard's packages' own coverage profile first (`set` mode: gomu runs
 only the package's own tests against its mutants, so the package's own
-tests are the coverage that counts), and a survivor on a line no test
-executes is reported NOT COVERED.
+tests are the coverage that counts). The profile says which blocks of
+statements ran and which did not, and a survivor's line is one of three
+(`Reach`, #3135):
+
+- in a block that ran: covered;
+- in no block that ran and in one that did not: NOT COVERED;
+- in no block at all: the profile is silent, and the mutant is judged
+  as gomu judged it, a survivor a record can explain. Whether a test
+  runs the line is then held at review, with the record's reason.
+
+Go writes no block for a `case` expression or a declaration. Probed on
+go1.27.5 (2026-12-24), a tagless `switch` of guards and a tagged struct
+under a test that takes every branch, 100.0% of statements: the blocks
+are the `switch` line and each statement under a `case`, and neither a
+`case` line nor the field's is in any, executed or not.
 
 RESULTS ALIKE IN EVERY FIELD ARE ONE MUTANT. For `a && b && c` gomu
 reports `&&` to `||` twice where `a` stands, and applies both to the
@@ -73,8 +86,8 @@ Each mutant is classed by its result's `status`:
   only when the error is the compiler's, naming a `.go` file and line;
   any other failure of the check (a shim, a missing toolchain) was not a
   judgement of the mutant, and is red as not judged;
-- SURVIVED on a covered line is explained by a record that names it, or
-  is a survivor;
+- SURVIVED is NOT COVERED on a line whose block no test ran; on any
+  other it is explained by a record that names it, or is a survivor;
 - ERROR, or any other status, was not judged, and is red.
 
 GOMU EXITS 0 WHATEVER HAPPENED (v0.3.0, outside --ci-mode), and it
@@ -143,6 +156,7 @@ the weekly run scales each package's by its own.
 """
 
 import argparse
+import enum
 import os
 import re
 import subprocess
@@ -281,6 +295,24 @@ class Record:
         return f"{self.path}:{self.line}: {MARK}"
 
 
+class Reach(enum.Enum):
+    """What the coverage profile says of a line."""
+
+    # In a block a test executed.
+    RAN = enum.auto()
+    # In a block, and in none a test executed.
+    NOT_RUN = enum.auto()
+    # In no block: a `case` expression, a declaration.
+    SILENT = enum.auto()
+
+
+class Block(NamedTuple):
+    """One block of the coverage profile: its lines, and whether it ran."""
+
+    lines: range
+    ran: bool
+
+
 @dataclass
 class Verdict:
     """What one shard found."""
@@ -292,8 +324,8 @@ class Verdict:
     not_covered: list[str] = field(default_factory=list)
     red: list[str] = field(default_factory=list)
     unjudged: list[str] = field(default_factory=list)
-    # (file, line) to each survivor there, and whether a test runs it.
-    at_site: dict[tuple[str, int], list[tuple[Mutant, bool]]] = field(
+    # (file, line) to each survivor there, and what the profile says of it.
+    at_site: dict[tuple[str, int], list[tuple[Mutant, Reach]]] = field(
         default_factory=dict
     )
 
@@ -319,7 +351,7 @@ class Shard:
     root: str
     population: set[str]
     mine: set[str]
-    covered: dict[str, list[range]]
+    blocks: dict[str, list[Block]]
     records: list[Record]
 
 
@@ -470,30 +502,45 @@ def read_records(root: Path) -> list[Record]:
     ]
 
 
-def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[range]]:
-    """Read the profile's executed blocks, keyed by file from the root.
+def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[Block]]:
+    """Read the profile's blocks, keyed by file from the root.
 
     `packages` maps an import path to its directory from the root; the
-    profile names a file by its import path. A block with count 0 was
-    not executed and is dropped.
+    profile names a file by its import path. A block with count 0 is one
+    no test executed.
 
     Returns:
-        File to the line ranges of blocks a test executed.
+        File to its blocks, executed or not.
 
     """
-    covered: dict[str, list[range]] = {}
+    blocks: dict[str, list[Block]] = {}
     for entry in text.splitlines():
         block = BLOCK.fullmatch(entry)
         if block is None:
             continue
         package, _, base = required(block, "file").rpartition("/")
         directory = packages.get(package)
-        if int(required(block, "count")) == 0 or directory is None:
+        if directory is None:
             continue
         path = f"{directory}/{base}" if directory else base
         lines = range(int(required(block, "start")), int(required(block, "end")) + 1)
-        covered.setdefault(path, []).append(lines)
-    return covered
+        ran = int(required(block, "count")) > 0
+        blocks.setdefault(path, []).append(Block(lines, ran))
+    return blocks
+
+
+def reach(blocks: list[Block], line: int) -> Reach:
+    """Read what one file's blocks say of a line.
+
+    Returns:
+        RAN where any block holding the line ran, NOT_RUN where none of
+        them did, SILENT where none holds it.
+
+    """
+    ran = [block.ran for block in blocks if line in block.lines]
+    if not ran:
+        return Reach.SILENT
+    return Reach.RAN if any(ran) else Reach.NOT_RUN
 
 
 def patterns(root: Path) -> list[str]:
@@ -670,9 +717,9 @@ def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) ->
     """Class one SURVIVED mutant: not covered, explained, or a survivor."""
     path = relative(mutant.file, shard.root)
     line = mutant.line
-    runs = any(line in block for block in shard.covered.get(path, []))
-    verdict.at_site.setdefault((path, line), []).append((mutant, runs))
-    if not runs:
+    reached = reach(shard.blocks.get(path, []), line)
+    verdict.at_site.setdefault((path, line), []).append((mutant, reached))
+    if reached is Reach.NOT_RUN:
         verdict.not_covered.append(site)
         return
     for r in shard.records:
@@ -768,9 +815,9 @@ def unmatched(shard: Shard, verdict: Verdict) -> list[str]:
         if r.used or r.name is None or not r.reason or r.path not in shard.mine:
             continue
         here = verdict.at_site.get((r.path, r.site), [])
-        its_own = [runs for mutant, runs in here if mutant.name == r.name]
+        its_own = [reached for mutant, reached in here if mutant.name == r.name]
         named = f"{r.spelled} {r.kind}"
-        if not all(its_own):
+        if Reach.NOT_RUN in its_own:
             found.append(
                 f"{named} records a mutant no test runs — untested is not"
                 " equivalent; only a test fixes it"
@@ -978,7 +1025,7 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path, *, gating: bool) 
         root=top,
         population=work.population,
         mine={relative(file, top) for _, file in work.files},
-        covered=(
+        blocks=(
             read_coverage(decoded.text_file(cover), packages) if cover.is_file() else {}
         ),
         records=read_records(root),
