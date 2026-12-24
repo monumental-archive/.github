@@ -347,6 +347,7 @@ red on any identifier a `REUSE.toml` names without its
 [#1981]: https://github.com/monumental-archive/.github/issues/1981
 [#1987]: https://github.com/monumental-archive/.github/issues/1987
 [#3130]: https://github.com/monumental-archive/.github/issues/3130
+[#3134]: https://github.com/monumental-archive/.github/issues/3134
 
 ### No number can be bought
 
@@ -365,9 +366,10 @@ red on any identifier a `REUSE.toml` names without its
      behaviour, so every test of behaviour passes unchanged, and the
      new form's own mutants are cleared like any other.
   2. **A test can tell: write the assertion.**
-  3. **The code must stay and no input can tell: record it** as
-     equivalent, with a reason, at its site in the repository: a
-     comment that moves with the code (Rust:
+  3. **The code must stay, and no input can tell or no test can run
+     the line at all: record it**, with a reason, at its site in the
+     repository. A mutant no input can tell from the code is recorded
+     as equivalent, in a comment that moves with the code (Rust:
      `// mutants:equivalent <mutation>: <reason>`, [#1987]; Go:
      `//mutants:equivalent <type> <column> <original> <written> <reason>`,
      [#3130]; Python:
@@ -377,14 +379,20 @@ red on any identifier a `REUSE.toml` names without its
      names the one mutant it explains, as the leg prints it with the
      arrow left out, and leaves every other on its line a survivor;
      records for several mutants of one line stack above it.
-     This is the last resort, for a site already in its best form,
-     and its reason says why no input can tell the two apart. A
-     mutant that only makes a loop never end is killed in every leg,
-     as a timeout, so it takes no pragma. There are no org-level
-     exclusions. Where a formatter would rewrap a
-     Python statement and move the pragma off the mutant's line, the
-     mutated argument goes on its own line with a trailing comma; no
-     `# fmt: skip` and no other hand layout.
+     A line no test can run is an error return after a call that cannot
+     fail for the inputs it is given. In Go its mutants are recorded as
+     unreachable, in the same form ([#3134]):
+     `//mutants:unreachable <type> <column> <original> <written> <reason>`,
+     the reason saying which call cannot fail and why. A guard that a
+     seam, a failing writer or a bad input can provoke takes a test.
+     A record is the last resort, for a site already in its best form,
+     and an equivalent one's reason says why no input can tell the two
+     apart. A mutant that only makes a loop never end is killed in every
+     leg, as a timeout, so it takes no pragma. There are no org-level
+     exclusions. Where a formatter would rewrap a Python statement and
+     move the pragma off the mutant's line, the mutated argument goes on
+     its own line with a trailing comma; no `# fmt: skip` and no other
+     hand layout.
 - A rewrite meets the [code standard](#code-standard): it is the
   code a reviewer would choose with no tool in the room. Moving a
   value into a constant, adding an indirection or rewriting an
@@ -401,7 +409,12 @@ red on any identifier a `REUSE.toml` names without its
   why. The mutation run is the guard: a test that was needed leaves
   its mutants alive when it goes. What a test of behaviour asserts is
   never weakened to make a change pass.
-- No `#[coverage(off)]`, `# pragma: no cover` or equivalent.
+- No `#[coverage(off)]`, `# pragma: no cover` or equivalent. Go's
+  `//mutants:unreachable` is not one: it takes no line out of a figure.
+  The coverage leg still counts the line as not run, against the
+  repository's floor, and the mutation leg alone reads the mark. Nor
+  can it outlive its claim, as a `no cover` pragma can: a test that
+  reaches the line turns the mark red.
 - No deleting fail-closed guards to shrink the denominator.
 - No test that calls code without asserting on its result.
 - A regression test counts only if it fails with its fix reverted, and

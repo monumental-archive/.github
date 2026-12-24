@@ -2933,8 +2933,24 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   the form before #3130, when only other mutants survive at its site,
   each of which the message names, on a mutant no test runs, beside
   another record of the same mutant, or matching nothing (stale).
-  "Excluded" is the number of sound records in the tree, the same in
-  every shard, because the totals across shards take it once.
+  "Excluded" is the number of sound records in the tree, of this mark
+  and the next, the same in every shard, because the totals across
+  shards take it once.
+- **A mutant on a line no test can run is recorded as unreachable**
+  (#3134): `//mutants:unreachable`, the same fields, read, matched and
+  stacked the same way. It explains the one NOT COVERED survivor it
+  names: an error return after a call that cannot fail for the inputs
+  the code gives it, which Go puts on a line of its own. Measured
+  2026-12-24 on stele: `os.Setenv` with a constant key,
+  `os.Executable` in a running test binary, a JSON encoding of a
+  `[]string`. The reason says which call cannot fail and why, and is
+  held at review. Red by name wherever an equivalent record is, and on
+  a survivor that is not NOT COVERED; an `equivalent` record on a NOT
+  COVERED one stays red and names this mark. It is not a coverage
+  exclusion: the coverage leg still counts the line as not run, against
+  the repository's floor, the mutation leg alone reads the mark, and a
+  test that reaches the line turns it red, where a `no cover` pragma
+  outlives its claim.
 - **Nothing less than all four fields names a mutant** (probed on
   v0.3.0, 2026-12-24). In `a + b - c` gomu gives both operators' mutants
   the column of `a`, and in `return "x", "y"` both literals' the
@@ -2959,8 +2975,9 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   leg names it.
 - **NOT COVERED is the leg's own verdict.** gomu takes no coverage, so
   the leg takes each package's own coverage profile first and reports a
-  survivor on a line no test executes as NOT COVERED, never as a
-  survivor a record could explain. NOT_VIABLE is its own count, never
+  survivor on a line no test executes as NOT COVERED, which only an
+  `unreachable` record explains. A line runs or does not as a whole, so
+  every survivor on it takes the same mark. NOT_VIABLE is its own count, never
   killed; TIMED_OUT is killed, with the timeout ten times the package's
   own measured test time and never under 30 s.
 - **gomu exits 0 whatever happened**, outside `--ci-mode`, and skips a
