@@ -143,6 +143,10 @@ jobs:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Full history, every branch: a pull request's mutation is
+          # planned from what it changed since its base (#3059), a commit
+          # of the branch it lands on (belt/queue_head.py's `base`).
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -188,8 +192,10 @@ jobs:
       # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
       # (#2977): the two answers repo-mutants.yml's adoption job reads,
       # from the same two commands. `false` is a language whose leg would
-      # skip; the counts are the repository's `[mutants]`. A language
-      # added to the gate is three output lines above.
+      # skip; the counts are the repository's `[mutants]`, and on a pull
+      # request 0 for a language the change touches nothing of, so no
+      # runner starts to judge nothing (#3059). A language added to the
+      # gate is three output lines above.
       - name: Ask each language's mutation leg whether the tree adopts it
         id: mutants
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"'
@@ -1202,6 +1208,10 @@ jobs:
   # job of its own, in no leg of `ci`, and the weekly run
   # (repo-mutants.yml) still judges every mutant.
   #
+  # ON A PULL REQUEST ONLY, AND ONLY WHERE IT HAS WORK (#3059): the merge
+  # queue and the push would judge the lines the pull request's own run
+  # judged, and a plan of 0 is a change that touches none of the language.
+  #
   # THE SWITCH IS THE CALLER'S VARIABLE, GATE_MUTANTS, one for every
   # language: `off` skips these jobs from the next run that starts, and
   # any other value, or none, runs them. A repository's value overrides the organisation's, and a called
@@ -1212,10 +1222,12 @@ jobs:
   rust-mutants:
     name: gate (rust mutants ${{ matrix.shard }}/${{ needs.plan.outputs.rust-mutants-of }})
     needs: plan
-    if: ${{ needs.plan.outputs.rust-mutants != 'false' && vars.GATE_MUTANTS != 'off' }}
+    if: >-
+      ${{ github.event_name == 'pull_request' && needs.plan.outputs.rust-mutants != 'false'
+      && needs.plan.outputs.rust-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
     runs-on: ubuntu-26.04
-    # The weekly job's: a change to the adoption file judges the whole
-    # population on the same number of runners.
+    # The weekly job's: a change can touch no more than the population
+    # that run judges, on the same number of runners.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -1300,7 +1312,9 @@ jobs:
   go-mutants:
     name: gate (go mutants ${{ matrix.shard }}/${{ needs.plan.outputs.go-mutants-of }})
     needs: plan
-    if: ${{ needs.plan.outputs.go-mutants != 'false' && vars.GATE_MUTANTS != 'off' }}
+    if: >-
+      ${{ github.event_name == 'pull_request' && needs.plan.outputs.go-mutants != 'false'
+      && needs.plan.outputs.go-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -1345,7 +1359,9 @@ jobs:
   typescript-mutants:
     name: gate (typescript mutants ${{ matrix.shard }}/${{ needs.plan.outputs.typescript-mutants-of }})
     needs: plan
-    if: ${{ needs.plan.outputs.typescript-mutants != 'false' && vars.GATE_MUTANTS != 'off' }}
+    if: >-
+      ${{ github.event_name == 'pull_request' && needs.plan.outputs.typescript-mutants != 'false'
+      && needs.plan.outputs.typescript-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -1412,17 +1428,21 @@ jobs:
     steps:
       # AN OFF GATE IS NEVER READ AS A CLEAN ONE (#2977): each language
       # whose mutation GATE_MUTANTS switched off is named in the run's
-      # summary and in this job's log. One line per language, its plan's
-      # answer beside it; `false` is one the tree does not adopt, which
-      # the switch did not skip.
+      # summary and in this job's log. One line per language, its job's
+      # `if:` without the switch beside it; `false` is one that was not
+      # due (not a pull request, not adopted, or a plan of 0, #3059),
+      # which the switch did not skip.
       # Every branch is a row in tests/repo/test_gate_verdict.py.
       - name: Name the mutation jobs the switch skipped
         if: ${{ vars.GATE_MUTANTS == 'off' }}
         env:
           LANGUAGES: |-
-            Rust=${{ needs.plan.outputs.rust-mutants }}
-            Go=${{ needs.plan.outputs.go-mutants }}
-            TypeScript=${{ needs.plan.outputs.typescript-mutants }}
+            Rust=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.rust-mutants != 'false' && needs.plan.outputs.rust-mutants-of != '0' }}
+            Go=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0' }}
+            TypeScript=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0' }}
         run: |
           set -euo pipefail
           while IFS='=' read -r language adopted; do
@@ -1436,9 +1456,9 @@ jobs:
           # One job per line, `name=result`, with `=false` appended where
           # a skip is not a failure: the coverage job where no leg was
           # split, the release triage where it is not due (#2727), a
-          # language's mutation where the tree does not adopt it or
-          # GATE_MUTANTS is off (#2977). A job added later is one line
-          # here and no shell.
+          # language's mutation where its job's own `if:` is false
+          # (#2977, #3059). A job added later is one line here and no
+          # shell.
           RESULTS: |-
             plan=${{ needs.plan.result }}
             gate=${{ needs.gate.result }}
@@ -1446,11 +1466,14 @@ jobs:
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
               && needs.plan.outputs.release == 'true' }}
-            rust mutants=${{ needs.rust-mutants.result }}=${{ needs.plan.outputs.rust-mutants != 'false'
+            rust mutants=${{ needs.rust-mutants.result }}=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.rust-mutants != 'false' && needs.plan.outputs.rust-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
-            go mutants=${{ needs.go-mutants.result }}=${{ needs.plan.outputs.go-mutants != 'false'
+            go mutants=${{ needs.go-mutants.result }}=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
-            typescript mutants=${{ needs.typescript-mutants.result }}=${{ needs.plan.outputs.typescript-mutants != 'false'
+            typescript mutants=${{ needs.typescript-mutants.result }}=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
           MAJORS: ${{ needs.plan.outputs.majors }}
         # Reads what the jobs above computed, one job at a time: a job

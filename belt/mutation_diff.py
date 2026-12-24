@@ -18,12 +18,13 @@ A SETTING OUTSIDE THE TREE CHANGES NOTHING (PINNED). `diff.noprefix`,
 bare `git diff` prints, and a tool handed that diff finds no file in it,
 selects nothing and passes. git's own flags pin each.
 
-WHEN THE WHOLE POPULATION IS JUDGED (`whole`): the change touches the
-file that adopts the language's leg, or moves the leg's tool in a
-lockfile the repository tracks. Either can change the verdict on a line
-nobody touched. A tool the belt pins (cargo-mutants, gomu) is in no
-repository's own lockfile: it moves with the repository's canon pin,
-and the next weekly run, which judges every mutant, judges that move.
+ONLY WHAT THE CHANGE TOUCHES, WHATEVER IT TOUCHES (#3059). The file that
+adopts a language's leg, and the leg's tool in a lockfile, can change
+the verdict on a line nobody touched. They are judged as any other file
+is, by what of them changed, and the weekly run, which judges every
+mutant, judges what they moved. A tool the belt pins (cargo-mutants,
+gomu) moves with the repository's canon pin, and is the weekly run's
+the same way.
 
 What else every leg shares in the gate is here too: how it names itself
 (`label`), where it is measured from (`measured`) and how long one
@@ -33,16 +34,8 @@ Imported, never run; stdlib only.
 """
 
 import re
-from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
 
-from belt import decoded, findings, queue_head, tracked, typed_std
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
-
-    # What reads a tool's entry from each lockfile name that can pin it.
-    Locks = Mapping[str, Callable[[bytes], object]]
+from belt import findings, queue_head, tracked, typed_std
 
 # The seconds one mutant's tests get in the gate, whatever the language
 # and however fast the runner ran the unmutated ones (#2977). It is
@@ -135,70 +128,13 @@ def changed(base: str) -> list[str]:
     )
 
 
-def mise_entry(tool: str, lock: bytes) -> object:
-    """Read one tool's entry of a mise.lock.
-
-    Returns:
-        The entry, or None where the lock has none.
-
-    """
-    tools = decoded.load_toml(lock).get("tools", {})
-    return decoded.as_object(tools, "tools").get(tool)
-
-
-def pnpm_entry(scope: str, lock: bytes) -> object:
-    """Read a scope's packages from a pnpm-lock.yaml, as its text spells them.
-
-    pnpm keys each package it resolves `<name>@<version>`, the peers it
-    was resolved against after it in brackets: those move with other
-    packages, and are left out.
-
-    Returns:
-        Each package and its version, sorted.
-
-    """
-    spelled = re.compile(rf"(?<=')@{re.escape(scope)}/[^@'(]+@[^'(]+")
-    found = spelled.finditer(decoded.load_text(lock))
-    return sorted({typed_std.required(match) for match in found})
-
-
-def whole(base: str, adoption: str, locks: Locks) -> str | None:
-    """Say why a change has a language's whole population judged.
-
-    A lockfile the change adds or deletes is read as empty on the side
-    that lacks it.
-
-    Returns:
-        The reason, or None where only the lines it touches are judged.
-
-    """
-    paths = changed(base)
-    if adoption in paths:
-        return f"the change touches {adoption}"
-    for path in paths:
-        entry = locks.get(PurePosixPath(path).name)
-        if entry is None:
-            continue
-        held = touched("ls-tree", base, "--", path)
-        before = touched("show", f"{base}:{path}") if held else b""
-        after = Path(path).read_bytes() if Path(path).is_file() else b""
-        if entry(before) != entry(after):
-            return f"the change moves the leg's tool in {path}"
-    return None
-
-
-def measured(language: str, adoption: str, locks: Locks) -> str | None:
+def measured(language: str) -> str:
     """Say, in the log, what a language's leg judges in the gate.
 
     Returns:
-        The base the change is measured from, or None where the leg's
-        whole population is judged.
+        The base the change is measured from.
 
     """
     base = queue_head.base()
-    why = whole(base, adoption, locks)
-    if why is not None:
-        print(f"{label(language)}: judging every mutant: {why}")
-        return None
     print(f"{label(language)}: judging what changed since {base}")
     return base

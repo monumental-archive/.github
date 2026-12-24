@@ -12,6 +12,7 @@ the canon's own tree are tests/repo/test_gate_shard.py's.
 
 import json
 import os
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -1241,6 +1242,8 @@ class Gate:
         stub.chmod(0o755)
         self.monkeypatch = monkeypatch
         monkeypatch.chdir(self.tree)
+        # The mutation plan reads the event: a row names its own (#3059).
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
 
     def plant(self, files: dict[str, str], track: support.Track) -> None:
@@ -1444,6 +1447,129 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
         assert read == [(k, n) for k in range(1, n + 1)]
         shares = [every[k - 1 :: n] for k in range(1, n + 1)]
         assert sorted(item for share in shares for item in share) == sorted(every)
+
+
+# A tree that adopts the three languages the gate mutates, each with a
+# count of its own (#3059).
+COUNTED = {"rust": 2, "go": 3, "typescript": 5}
+ADOPTING = {
+    "mise.toml": THREE,
+    gate_shard.FILE: "[mutants]\nrust = 2\ngo = 3\npython = 7\ntypescript = 5\n",
+    ".cargo/mutants.toml": "",
+    ".gomuignore": "",
+    "stryker.config.json": '{"mutate": ["src/*.ts"]}',
+    "README.md": "words\n",
+    "src/lib.rs": "one\n",
+    "src/a.go": "one\n",
+    "src/a.ts": "one\n",
+}
+
+
+class Changed:
+    """An adopting tree whose HEAD holds one change since origin/main."""
+
+    def __init__(self, gate: Gate, track: support.Track, *, env: support.Env) -> None:
+        """Commit the adopting tree as origin/main's tip."""
+        self.gate = gate
+        self.track = track
+        self.env = env
+        gate.plant(ADOPTING, track)
+        self.git("commit", "-q", "-m", "base")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def git(self, *args: str) -> None:
+        """Run git in the tree."""
+        subprocess.run(["git", *args], cwd=self.gate.tree, env=self.env(), check=True)
+
+    def commit(self, files: dict[str, str]) -> None:
+        """Commit the change."""
+        self.gate.plant(files, self.track)
+        self.git("commit", "-q", "-m", "change")
+
+    def on(self, name: str) -> None:
+        """Name the event, a pull request's file with it."""
+        event = self.gate.bin / "event.json"
+        event.write_text('{"pull_request": {"base": {"ref": "main"}}}')
+        self.gate.monkeypatch.setenv("GITHUB_EVENT_NAME", name)
+        self.gate.monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+
+
+@pytest.fixture
+def changed(gate: Gate, track: support.Track, env: support.Env) -> Changed:
+    """Give each row its own adopting tree.
+
+    Returns:
+        The row's Changed.
+
+    """
+    return Changed(gate, track, env=env)
+
+
+def planned(counts: dict[str, int]) -> list[str]:
+    """Spell the mutation plan of some counts, in the plan's order.
+
+    Returns:
+        The lines for GITHUB_OUTPUT.
+
+    """
+    every = {name: counts.get(name, 0) for name in ("rust", "go")}
+    every |= {"python": 7, "typescript": counts.get("typescript", 0)}
+    return [
+        line
+        for name, n in every.items()
+        for line in (f"{name}-shards={[*range(1, n + 1)]}", f"{name}-of={n}")
+    ]
+
+
+@pytest.mark.parametrize("language", COUNTED)
+def test_a_pull_request_touching_none_of_a_language_plans_no_runner(
+    language: str, changed: Changed, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A Markdown file alone: `[]` and 0, though the tree adopts it (#3059)."""
+    changed.commit({"README.md": "other words\n"})
+    changed.on("pull_request")
+    assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
+    said = capfd.readouterr().out.splitlines()
+    assert [line for line in said if line.startswith(f"{language}-")] == [
+        f"{language}-shards=[]",
+        f"{language}-of=0",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "language"),
+    [("src/lib.rs", "rust"), ("src/a.go", "go"), ("src/a.ts", "typescript")],
+)
+def test_a_pull_request_touching_a_language_plans_its_count(
+    path: str, language: str, changed: Changed, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The repository's own count, the other languages none, Python never asked."""
+    changed.commit({path: "one\ntwo\n"})
+    changed.on("pull_request")
+    assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
+    want = planned({language: COUNTED[language]})
+    assert capfd.readouterr().out.splitlines() == want
+
+
+@pytest.mark.parametrize("event", ["push", "merge_group", "schedule"])
+def test_any_other_event_plans_every_count(
+    event: str, changed: Changed, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The change is not read: every count, as repo-mutants.yml takes it."""
+    changed.commit({"README.md": "other words\n"})
+    changed.on(event)
+    assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
+    assert capfd.readouterr().out.splitlines() == planned(COUNTED)
+
+
+def test_a_pull_requests_deep_tests_plan_reads_no_change(
+    changed: Changed, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Only mutation is planned from a change: the other leg keeps its counts."""
+    changed.commit({"README.md": "other words\n"})
+    changed.on("pull_request")
+    assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
+    assert capfd.readouterr().out.splitlines()[-2:] == ["rust-shards=[1]", "rust-of=1"]
 
 
 @pytest.mark.parametrize("command", [["plan"], ["plan", "mutants"], ["union", "r"]])
