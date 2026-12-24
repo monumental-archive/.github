@@ -91,6 +91,14 @@ always, because an incremental run judges only what changed. ONE
 WORKER: four parallel `-overlay` workers were running when a Mac ran
 out of memory (93 GB, 2026-11-17).
 
+A MUTANT'S RUN STOPS AT ITS FIRST FAILING TEST (#3136): each file's
+`gomu run` ends `-- -failfast`, and gomu hands what follows `--` to
+`go test`. One failure decides a killed mutant, and `go test` runs the
+rest of the package's tests whatever the first one said, so in a slow
+package every killed mutant paid for them all. No verdict moves: `go
+test` exits non-zero on the first failure as on the last, and a survivor
+fails nothing and runs the whole suite.
+
 THE REAL TOOLCHAIN, NEVER A SHIM: `$(go env GOROOT)/bin` goes first on
 the PATH every child is given, and the leg refuses to run if `go`
 resolves anywhere else. A shim that fails `go test` for a reason of its
@@ -631,6 +639,8 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
             "--output",
             "json",
             "--fail-on-gate=false",
+            "--",
+            "-failfast",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

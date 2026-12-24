@@ -61,6 +61,9 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 LABEL = "audit:mutants: go"
 MODULE = "example.com/p"
+# How every `gomu run` ends, in the weekly use and in the gate: a mutant's
+# `go test` stops at its first failing test (#3136).
+TAIL = "--incremental=false --output json --fail-on-gate=false -- -failfast"
 RED_TAIL = (
     f"{LABEL}: red — delete code a survivor proves redundant, kill each"
     " survivor with an assertion, add a test for each line no test"
@@ -1100,10 +1103,9 @@ def test_gomu_is_called_per_file_non_incremental_with_one_worker(
     planted.clean_reports()
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
-    tail = "--incremental=false --output json --fail-on-gate=false"
     want = [
-        f"gomu run {planted.root}/a/a.go --workers 1 --timeout 30 {tail}",
-        f"gomu run {planted.root}/b/b.go --workers 1 --timeout 124 {tail}",
+        f"gomu run {planted.root}/a/a.go --workers 1 --timeout 30 {TAIL}",
+        f"gomu run {planted.root}/b/b.go --workers 1 --timeout 124 {TAIL}",
     ]
     assert planted.calls("gomu") == want
 
@@ -1697,7 +1699,6 @@ def test_an_argument_is_a_usage_error(
 # gate task, on a change committed on origin/main's tip.
 GATE = "test:go-mutants"
 GATED = f"{GATE}: go"
-TAIL = "--incremental=false --output json --fail-on-gate=false"
 
 
 @pytest.fixture
