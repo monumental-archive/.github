@@ -22,14 +22,15 @@ place the caller gives it the shard.
 
 EACH SHARD SAYS WHAT IT RAN. A runner that takes a share calls
 `report(runner, scope, population, ran)`: the whole population it chose
-from (files, packages, tests) and the items it kept. Where
-ORG_SHARD_REPORTS names a directory, the report is one JSON file there,
-`<stem>.ran.json`, its stem named for the row's task (ORG_SHARD_TASK),
-the shard, the runner and its process, so two runners in one row, or
-one runner called twice, never overwrite each other. Unset, nothing is
-written: a laptop has no union to check. The runner records each
-unit's time beside it, `<stem>.<format>` (`recording`), in the runner's
-own report (belt/shard_times.py reads each; #2664).
+from (files, packages, tests, shares of a run) and the items it kept.
+Where ORG_SHARD_REPORTS names a directory, the report is one JSON file
+there, `<stem>.ran.json`, its stem named for the row's task
+(ORG_SHARD_TASK), the shard, the runner and its process, so two runners
+in one row, or one runner called twice, never overwrite each other.
+Unset, nothing is written: a laptop has no union to check. A runner that
+deals by time records each unit's beside it, `<stem>.<format>`
+(`recording`), in the runner's own report (belt/shard_times.py reads
+each; #2664).
 
 EACH SHARD DEALS BY MEASURED TIME (#2664). `deal(units, n, times)` is
 the one deal: longest first, each unit to the least-loaded shard, the
@@ -37,9 +38,11 @@ lowest shard number on a tie. A unit with no time costs the mean of the
 known ones; with none known every unit costs 1, a count deal. A
 runner deals its own population through `dealt`, which refuses an empty
 one: a listing that names no unit is not a suite with nothing in it
-(#3074). ORG_SHARD_TIMES names the file the default branch's last push
-kept, `{task: {unit: seconds}}` (`times`); every row of a run reads the
-same file, so every shard computes the same deal.
+(#3074). The TypeScript property runner alone deals no units: each of
+its shards runs every file at a share of the runs (#3057).
+ORG_SHARD_TIMES names the file the default branch's last push kept,
+`{task: {unit: seconds}}` (`times`); every row of a run reads the same
+file, so every shard computes the same deal.
 
 THE UNION IS THE POPULATION. `belt shard union <dir> <task>=<n> …` reads
 every report the rows kept and is red, by name, unless for every task

@@ -152,9 +152,10 @@ IMPORT = re.compile(
 
 # A property restating what the belt owns (#2144: the seed, the run
 # count and the time): a `seed` or `numRuns` parameter (shorthand
-# `{ seed }` included); fast-check's time limits, each a key in 4 and a
-# plugin in 5 (#3057); a key that turns off the plugins that record and
-# report the run; or a call that adds such a plugin or replaces the
+# `{ seed }` included); fast-check's time limits, as keys and, for
+# `interruptAfterTimeLimit` and `timeout`, as the plugins that are their
+# only form in 5 (#3057); a key that turns off the plugins that record
+# and report the run; or a call that adds such a plugin or replaces the
 # global configuration the setup file installs (fast-check's, or
 # vitest's `vi.setConfig`, which can set the test timeout). A `timeout`
 # key is TIMEOUT's, as it belongs to whichever call holds it.
@@ -225,8 +226,10 @@ const records = process.env.ORG_PROPERTY_RECORDS;
 if (!records) {
   throw new Error("typescript-properties: ORG_PROPERTY_RECORDS is unset");
 }
-// Both imports are one object where both resolve.
-for (const fc of new Set(found)) {
+// Two imports can be two objects over one instance, whose one function
+// they share.
+const instances = new Map(found.map((fc) => [fc.installGlobalPlugin, fc]));
+for (const fc of instances.values()) {
   if (typeof fc.installGlobalPlugin !== "function") {
     throw new Error(
       "typescript-properties: this fast-check has no installGlobalPlugin:"

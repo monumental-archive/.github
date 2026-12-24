@@ -4465,10 +4465,12 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   as a restated bound is for Python, and so is a time a property sets
   itself: a vitest per-test timeout (`test()`'s third argument or a
   `timeout` option), `vi.setConfig`, and fast-check's `timeout`,
-  `interruptAfterTimeLimit` and `skipAllAfterTimeLimit` (#2144), as
-  keys and as fast-check 5's plugins; so are `installGlobalPlugin(...)`,
-  `noGlobalPlugins` and `noDefaultPlugins` (#3057); so is a fast-check
-  import outside a `*.prop.test.*` file. A second
+  `interruptAfterTimeLimit` and `skipAllAfterTimeLimit` (#2144). In
+  fast-check 5 the first two are plugins and the third is gone, so
+  `fc.timeout(...)` and `interruptAfterTimeLimit(...)` are refused too,
+  with `installGlobalPlugin(...)`, `noGlobalPlugins` and
+  `noDefaultPlugins` (#3057); so is a fast-check import outside a
+  `*.prop.test.*` file. A second
   property library pinned by the belt, an unseeded gate, and a
   coverage-guided TypeScript fuzzer are refused in the issue.
   *Reopen:* vitest accepting `setupFiles` on its command line (the
