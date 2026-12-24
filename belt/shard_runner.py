@@ -488,23 +488,6 @@ def listed(line: str) -> str:
     return file if sep else ""
 
 
-def pytest_given(command: Sequence[str]) -> list[str] | None:
-    """Read the arguments a command gives pytest, in either way of starting it.
-
-    Returns:
-        Every word after `pytest` or `<python> -m pytest`; None when the
-        command is neither.
-
-    """
-    match command:
-        case [program, *given] if Path(program).name == "pytest":
-            return given
-        case [program, "-m", "pytest", *given] if PYTHONS.fullmatch(Path(program).name):
-            return given
-        case _:
-            return None
-
-
 def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
     """Give a pytest run its share of its test files.
 
@@ -514,9 +497,13 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
         `true` for a shard that holds none; None when it is not one.
 
     """
-    given = pytest_given(command)
-    if given is None:
-        return None
+    match command:
+        case [program, *given] if Path(program).name == "pytest":
+            pass
+        case [program, "-m", "pytest", *given] if PYTHONS.fullmatch(Path(program).name):
+            pass
+        case _:
+            return None
     listing = [
         *command,
         "--collect-only",
