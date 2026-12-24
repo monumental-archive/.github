@@ -3903,8 +3903,8 @@ at a time, and stops that run after `dryRunTimeoutMinutes`, default 5:
 eight shares of monumental-archive's source each ran 1330 to 1659 tests
 first, in 6 to 9 minutes. So every runner is handed the same ranges and,
 through `--testFiles`, its own share of `vitest list --filesOnly --json`,
-and one job merges their reports. Where the tests reach no mutated file
-a run exits 1, or with `--allowEmpty` 0 and no report, so the mutants
+and one job merges their reports. Lines that hold no mutant start no
+run. Where the tests reach no mutated file a run exits 1, or with `--allowEmpty` 0 and no report, so the mutants
 are taken from `stryker serve stdio`'s `discover`, which runs no test
 and leaves the tree unchanged. On a scratch project of five source files
 and four test files, 36 mutants, the merge of one run per test file and

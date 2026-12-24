@@ -107,10 +107,12 @@ code repeat it on every runner; shares of the tests divide it. So every
 shard is handed the same lines, and shard `k` of `n` takes every test
 file whose index `i` has `i % n == k - 1` of the sorted `vitest list
 --filesOnly --json`, through StrykerJS's own `--testFiles`. A shard with
-no test file runs nothing. NO SHARD JUDGES: a mutant one shard's tests
-leave alive another's may kill. Each writes `typescript-<k>-of-<n>.json`
-into MUTANTS_SUMMARY_DIR (its listing, its report or null, and what the
-cap left out) and is red only when StrykerJS fails, lists nothing that
+no test file runs nothing, and nor does any where the lines hold no
+mutant (a comment's, a type's): the first run would judge nothing.
+NO SHARD JUDGES: a mutant one shard's tests leave alive another's may
+kill. Each writes `typescript-<k>-of-<n>.json` into MUTANTS_SUMMARY_DIR
+(its listing, its report or null, and what the cap left out) and is red
+only when StrykerJS fails, lists nothing that
 reads, or leaves the tree changed. `verdict` then judges them all, in a
 job of its own, and is red by name where a shard of `n` wrote no result
 or listed other mutants than the first.
@@ -1230,12 +1232,13 @@ def gate(k: int, n: int, results: str) -> None:
         mine = every[k - 1 :: n]
         print(f"{shard}: {len(mine)} of {len(every)} test files")
         files = stryker_discover.discover(STRYKER, ADOPTION, judged)
-        print(f"{shard}: {len(stryker_discover.read_listing(files))} mutants listed")
+        listing = stryker_discover.read_listing(files)
+        print(f"{shard}: {len(listing)} mutants listed")
 
     def keep(report: object) -> None:
         written(results, f"typescript-{k}-of-{n}.json", result(files, report, left))
 
-    if judged and mine:
+    if listing and mine:
         mutated(argument(judged), argument(dict.fromkeys(mine, ())), keep)
     else:
         print(f"{shard}: nothing to run")

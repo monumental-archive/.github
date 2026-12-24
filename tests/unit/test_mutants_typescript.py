@@ -660,6 +660,21 @@ def test_a_gate_shard_with_no_test_file_runs_nothing(gated: Planted) -> None:
     }
 
 
+def test_a_change_that_lists_no_mutant_runs_no_test(gated: Planted) -> None:
+    """A comment's line in a mutated file: listed, and StrykerJS never run."""
+    gated.listed()
+    changing(gated, {"src/add.ts": f"// why\n{SOURCE}"})
+    done, log = gated.run_leg("gate")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[1:] == [
+        f"{GATED}: shard 1/1: 4 of 4 test files",
+        f"{GATED}: shard 1/1: 0 mutants listed",
+        f"{GATED}: shard 1/1: nothing to run",
+    ]
+    assert log == [LISTED, SERVED]
+    assert kept(gated) == {"listing": {}, "report": None, "left": []}
+
+
 def test_a_survivor_is_no_red_in_a_gate_shard(gated: Planted) -> None:
     """Another shard's tests may kill it, so this one keeps it and says nothing."""
     gated.planted.write_text(json.dumps(report(mutant("Survived", 7))))
@@ -757,8 +772,6 @@ def test_the_gate_judges_the_first_thousand_added_lines(
     The files are cut in path order, and the run that crosses the cap is
     cut at it.
     """
-    gated.listed()
-    gated.planted.write_text("")
     changing(gated, {"src/a.ts": "a;\n" * 600, "src/b.ts": "b;\n" * 401})
     done, log = gated.run_leg("gate")
     assert done.returncode == 0, done.stderr
