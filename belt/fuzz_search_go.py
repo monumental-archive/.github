@@ -77,6 +77,8 @@ class Target:
         self.package = package
         self.name = name
         self.rel = rel
+        # How a finding names the target; the step that failed follows it.
+        self.where = f"{package}.{name}"
         self.seeds = (
             f"testdata/fuzz/{name}" if rel == "." else f"{rel}/testdata/fuzz/{name}"
         )
@@ -138,16 +140,15 @@ class Search:
             a step failed, which is named.
 
         """
-        where = f"{target.package}.{target.name}"
         before = tracked.untracked(f"{target.seeds}/")
         if subprocess.run(["go", "clean", "-fuzzcache"], cwd=target.module).returncode:
-            self.failed.append(f"{where}(cache)")
+            self.failed.append(f"{target.where}(cache)")
             return None
         try:
             proposal = fuzz_search.proposed(target.seeds, Path(target.seeds))
         except findings.RefusedError as refused:
             refused.write()
-            self.failed.append(f"{where}(corpus)")
+            self.failed.append(f"{target.where}(corpus)")
             return None
         return before, [f"{target.seeds}/{name}" for name in proposal]
 
@@ -183,9 +184,8 @@ class Search:
         """
         # Each pass, and the measurement, writes to a log named after it.
         logs = {step: self.work / step for step in ("plain", "race", "measure")}
-        where = f"{target.package}.{target.name}"
         passes = [
-            f"{where}({mode})"
+            f"{target.where}({mode})"
             for mode in ("plain", "race")
             if not target.fuzz(self.half, logs[mode], race=mode == "race")
         ]
@@ -210,11 +210,11 @@ class Search:
             )
         except findings.RefusedError as refused:
             refused.write()
-            self.failed.append(f"{where}(measure)")
+            self.failed.append(f"{target.where}(measure)")
             return True
         except subprocess.CalledProcessError:
             # Go's own words are above; the closing finding names it.
-            self.failed.append(f"{where}(measure)")
+            self.failed.append(f"{target.where}(measure)")
             return True
         plain_says, race_says = (
             fuzz_search.timing(
@@ -253,7 +253,7 @@ class Search:
                 fuzz_search.stage(Path(file), self.stage, path)
             except findings.RefusedError as refused:
                 refused.write()
-                self.failed.append(f"{target.package}.{target.name}(stage)")
+                self.failed.append(f"{target.where}(stage)")
                 continue
             Path(file).unlink()
             staged += 1

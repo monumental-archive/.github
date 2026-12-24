@@ -325,10 +325,7 @@ def tree_facts() -> Tree:
 
     """
     python_test = bool(tracked.tracked("*.py")) and test_task()
-    js = tracked.tracked(*JS_FILES)
-    ts_runner = ""
-    if js:
-        ts_runner = coverage_js_runner.runner(js) or ""
+    ts_runner = coverage_js_runner.runner(tracked.tracked(*JS_FILES)) or ""
     # The leg measures the repository's own `test` task (#1357 item 2),
     # so a vitest tree with no `test` task has no suite the gate runs: it
     # skips clean, as a Python tree with no `test` task does.

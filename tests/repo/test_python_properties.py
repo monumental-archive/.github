@@ -499,7 +499,7 @@ def test_one_of_one_is_the_whole_run(fan_out: FanOut, run: Run) -> None:
 
 # Both property jobs are bounded, sharded and share one seed (#1631).
 def test_both_jobs_carry_a_bound_planned_shards_and_one_seed() -> None:
-    """A timeout, the plan's shards as k/n, and the seed from a planning job.
+    """A timeout, the plan's shards as k/n, and the seed one job draws.
 
     One job since #1858: the canon runs the consumers' workflow
     through self-deep-tests.yml rather than a copy of the job. The
@@ -516,7 +516,7 @@ def test_both_jobs_carry_a_bound_planned_shards_and_one_seed() -> None:
         assert isinstance(job.get("timeout-minutes"), int)
         strategy = decoded.as_object(job["strategy"], "strategy")
         matrix = decoded.as_object(strategy["matrix"], "matrix")
-        planned = "needs.python-properties-seed.outputs"
+        planned = "needs.applies.outputs"
         assert f"${{{{ fromJSON({planned}.python-shards) }}}}" == matrix["shard"]
         env = {
             k: v
@@ -528,7 +528,7 @@ def test_both_jobs_carry_a_bound_planned_shards_and_one_seed() -> None:
             == env["ORG_SHARD"]
         )
         assert f"${{{{ {seed} }}}}" == env["ORG_PROPERTY_SEED"]
-        planner = jobs["python-properties-seed"]
+        planner = jobs["applies"]
         outputs = decoded.as_object(planner["outputs"], "outputs")
         for name in ("python-shards", "python-of"):
             assert f"${{{{ steps.shards.outputs.{name} }}}}" == outputs[name]

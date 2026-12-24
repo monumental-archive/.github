@@ -49,7 +49,11 @@ jobs:
   # job of its own because a job's `if:` reads another job's outputs and
   # runs nothing. `fuzz-targets` is the fuzz job's matrix (#1899): every
   # fuzz target the tree declares, and `fuzz` is false where there are
-  # none.
+  # none. `<language>-shards` and `-of` are each property job's matrix
+  # (#2160): how many legs the repository's own shards.toml asks for
+  # (`[deep-tests] <language>`), else the canon's default in
+  # mise/gate-shards.toml. Read by the plan, never an input: this
+  # workflow takes none.
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04
@@ -62,6 +66,10 @@ jobs:
       python-properties: ${{ steps.applies.outputs.python-properties }}
       typescript-properties: ${{ steps.applies.outputs.typescript-properties }}
       rust-properties: ${{ steps.applies.outputs.rust-properties }}
+      python-shards: ${{ steps.shards.outputs.python-shards }}
+      python-of: ${{ steps.shards.outputs.python-of }}
+      typescript-shards: ${{ steps.shards.outputs.typescript-shards }}
+      typescript-of: ${{ steps.shards.outputs.typescript-of }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +82,10 @@ jobs:
       - name: Decide which jobs apply
         id: applies
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-deep-tests >> "${GITHUB_OUTPUT}"'
+
+      - name: Plan the properties' legs
+        id: shards
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -384,34 +396,16 @@ jobs:
           retention-days: 1
 
   # One seed for every leg of the property job (#1631), drawn once so a
-  # finding in any shard reruns with one ORG_PROPERTY_SEED, and the legs
-  # themselves (#2160): how many the repository's own shards.toml asks
-  # for (`[deep-tests] python`), else the canon's default in
-  # mise/gate-shards.toml. Read by the plan, never an input: this
-  # workflow takes none.
+  # finding in any shard reruns with one ORG_PROPERTY_SEED.
   python-properties-seed:
-    name: draw the python property seed and plan its legs
+    name: draw the python property seed
     needs: applies
     if: ${{ needs.applies.outputs.python-properties != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       seed: ${{ steps.seed.outputs.seed }}
-      python-shards: ${{ steps.shards.outputs.python-shards }}
-      python-of: ${{ steps.shards.outputs.python-of }}
     steps:
-      - name: Check out caller repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
-
-      - name: Plan the properties' legs
-        id: shards
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"'
-
       - name: Draw the property seed
         id: seed
         run: |
@@ -430,7 +424,7 @@ jobs:
           retention-days: 1
 
   python-properties:
-    name: python properties hold at a random seed (${{ matrix.shard }}/${{ needs.python-properties-seed.outputs.python-of }})
+    name: python properties hold at a random seed (${{ matrix.shard }}/${{ needs.applies.outputs.python-of }})
     needs:
       - applies
       - python-properties-seed
@@ -446,12 +440,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.python-properties-seed.outputs.python-shards) }}
+        shard: ${{ fromJSON(needs.applies.outputs.python-shards) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
       MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
-      ORG_SHARD: ${{ matrix.shard }}/${{ needs.python-properties-seed.outputs.python-of }}
+      ORG_SHARD: ${{ matrix.shard }}/${{ needs.applies.outputs.python-of }}
       ORG_PROPERTY_SEED: ${{ needs.python-properties-seed.outputs.seed }}
     steps:
       - name: Check out caller repository
@@ -490,14 +484,25 @@ jobs:
           retention-days: 1
 
   typescript-properties:
-    name: typescript properties hold at a random seed
+    name: typescript properties hold at a random seed (${{ matrix.shard }}/${{ needs.applies.outputs.typescript-of }})
     needs: applies
     if: ${{ needs.applies.outputs.typescript-properties != 'false' }}
     runs-on: ubuntu-26.04
+    # Legs dealt by runs, not by file (#3057): every leg runs every
+    # property file at its share of the 10,000, so one slow file is
+    # divided too. The bound is the Python legs'; a repository whose legs
+    # near it names more in its `[deep-tests] typescript`. No fail-fast:
+    # each leg searches from a seed of its own.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.applies.outputs.typescript-shards) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
       MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+      ORG_SHARD: ${{ matrix.shard }}/${{ needs.applies.outputs.typescript-of }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -528,11 +533,11 @@ jobs:
 
       # The cron half of #1549, the TypeScript mirror of the Python
       # step above: every tracked *.prop.test.* at a fresh fast-check
-      # seed and 10,000 runs per property. Not the gate, because a
-      # random seed is not deterministic. The seed prints first and a
-      # failure prints fast-check's shrunk counterexample: commit it as
-      # a fixed example of its property with its fix and the gate
-      # replays it. Skips clean where no lockfile holds fast-check.
+      # seed and 10,000 runs per property, over all the legs. Not the
+      # gate, because a random seed is not deterministic. The seed prints
+      # first and a failure prints fast-check's shrunk counterexample:
+      # commit it as a fixed example of its property with its fix and the
+      # gate replays it. Skips clean where no lockfile holds fast-check.
       - name: Run every TypeScript property at a random seed
         run: mise run audit:typescript-properties
 

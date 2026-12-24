@@ -2,8 +2,9 @@
 
 The helper on the trees the scheduled runs meet is
 tests/unit/test_audit_legs.py's (#1891, #2885); here it runs in the
-canon's tree, and repo-deep-tests.yml's `rust-properties` job is held to
-the output it reads and the audit it runs (#1930).
+canon's tree, and repo-deep-tests.yml's `rust-properties` and
+`typescript-properties` jobs are held to the outputs they read and the
+audit each runs (#1930, #3057).
 """
 
 import pytest
@@ -84,3 +85,23 @@ def test_the_job_is_gated_and_runs_the_audit() -> None:
     assert "mise run audit:rust-properties" in runs
     report = workflow_yaml.jobs(document)["report"]
     assert "rust-properties" in needs_of(report)
+
+
+def test_the_typescript_job_is_bounded_and_dealt_by_the_plan() -> None:
+    """A matrix of the plan's shards, each named to the audit, 60 minutes each."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOWS / "repo-deep-tests.yml"))
+    job = jobs["typescript-properties"]
+    assert job["timeout-minutes"] == 60
+    strategy = decoded.as_object(job["strategy"], "strategy")
+    assert strategy["fail-fast"] is False
+    matrix = decoded.as_object(strategy["matrix"], "matrix")
+    planned = "needs.applies.outputs.typescript"
+    assert matrix == {"shard": f"${{{{ fromJSON({planned}-shards) }}}}"}
+    share = f"${{{{ matrix.shard }}}}/${{{{ {planned}-of }}}}"
+    assert decoded.as_object(job["env"], "env")["ORG_SHARD"] == share
+    assert decoded.as_str(job["name"], "name").endswith(f"({share})")
+    runs = [step.get("run") for step in workflow_yaml.steps(job)]
+    assert "mise run audit:typescript-properties" in runs
+    outputs = decoded.as_object(jobs["applies"]["outputs"], "outputs")
+    for name in ("typescript-shards", "typescript-of"):
+        assert outputs[name] == f"${{{{ steps.shards.outputs.{name} }}}}"

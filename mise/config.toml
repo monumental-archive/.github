@@ -2460,11 +2460,15 @@ dir = "{{cwd}}"
 # and fast-check (both read from its lockfile, the #1357 rule: the belt
 # pins neither) at a fixed seed and a bounded run count, with no
 # per-test time limit (#2144: the job's timeout-minutes bounds it, and
-# the audit's 50 times the examples needs no limit tuned), and prints a
-# digest of each property's examples, so two runs of one commit print
-# the same lines. How the seed gets in is typescript_properties.py's
-# header: vitest refuses a setup file on its command line, so a wrapper
-# config imports the repository's own and adds the belt's.
+# the audit's 50 times the examples needs no limit tuned). fast-check
+# reports what each property ran, and a run count, a seed or an
+# interruption that is not what the belt set is red (#3057); the belt
+# prints it with a digest of the examples, so two runs of one commit
+# print the same lines. A shard of this task (`shards.toml`) runs every
+# file at a share of the runs. How the seed gets in is
+# typescript_properties.py's header: vitest refuses a setup file on its
+# command line, so a wrapper config imports the repository's own and
+# adds the belt's.
 #
 # A repository whose own vitest run would also collect a property
 # file is red by name first (the 2026-11-19 ruling on #1549): its
@@ -2486,11 +2490,15 @@ dir = "{{cwd}}"
 # runs property files with no per-test limit, so a vitest per-test
 # timeout (`test()`'s third argument, a `timeout` option, or
 # `vi.setConfig`) and fast-check's `timeout`, `interruptAfterTimeLimit`
-# and `skipAllAfterTimeLimit` are refused, the last two because they
-# end a run before the examples the belt asked for. Red by name, file
-# and line, matched on the raw text: a bound named in a comment or
-# string is red too, a loud false positive rather than a silent pass.
-# Skips clean where no tracked lockfile holds fast-check.
+# and `skipAllAfterTimeLimit` are refused, the last two because they end
+# a run before the examples the belt asked for. The first two are
+# refused as plugins too, their only form in fast-check 5 (#3057). So
+# are `installGlobalPlugin(...)`, `noGlobalPlugins` and
+# `noDefaultPlugins`, which change the plugins that record and report
+# the run. Red by name, file and line, matched on the raw text: a bound
+# named in a comment or string is red too, a loud false positive rather
+# than a silent pass. Skips clean where no tracked lockfile holds
+# fast-check.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/typescript-properties"
 
 [tasks."lint:rust-properties"]
@@ -4281,15 +4289,18 @@ description = "Every tracked *.prop.test.* at a random fast-check seed and a far
 dir = "{{cwd}}"
 # The cron half of #1549, `audit:python-properties` in shape: the same
 # files as `test:typescript-properties`, a fresh seed and 10,000 runs
-# per property. Not the gate, because a random seed is not
-# deterministic.
+# per property, over as many jobs as the repository's `[deep-tests]
+# typescript` names, each a share of the runs (#3057). Not the gate,
+# because a random seed is not deterministic.
 #
 # WHERE A FINDING LANDS: the seed prints first and a failure prints
 # fast-check's own report, the shrunk counterexample and its replay
-# path. The counterexample is committed as a fixed example of its
-# property (fast-check's `examples` parameter, which the lint does not
-# refuse), with its fix, and the gate replays it from then on.
-# ORG_PROPERTY_SEED reruns the exact search. The cron never pushes.
+# path, and the belt prints that path again after the run, which it has
+# even where vitest died before it reported. The counterexample is
+# committed as a fixed example of its property (fast-check's `examples`
+# parameter, which the lint does not refuse), with its fix, and the gate
+# replays it from then on. ORG_PROPERTY_SEED reruns the exact search.
+# The cron never pushes.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/typescript-properties"
 
 [tasks."audit:rust-properties"]
