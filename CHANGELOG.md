@@ -10,6 +10,72 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [3.0.0](https://github.com/monumental-archive/.github/compare/v2.1.1...v3.0.0) - 2026-12-24
+
+### Breaking
+
+- a `//mutants:equivalent <type> <reason>` record in Go
+is red until it names its mutant's column, what it replaced and what it
+wrote:
+`//mutants:equivalent <type> <column> <original> <written> <reason>`.
+--------- ([#3137](https://github.com/monumental-archive/.github/pull/3137))
+- an expectation that names
+`clippy::pattern_type_mismatch` is unfulfilled, and red, at the pin
+that carries this. Delete it in the pull request that takes the pin. ([#3138](https://github.com/monumental-archive/.github/pull/3138))
+
+### Added
+
+- judge the python a pull request touches ([#3087](https://github.com/monumental-archive/.github/pull/3087))
+- record a go mutant no test can reach (#3134) ([#3141](https://github.com/monumental-archive/.github/pull/3141))
+
+### Changed
+
+- recognise a pytest run where it is sharded ([#3091](https://github.com/monumental-archive/.github/pull/3091))
+- clear the mutants of the typescript leg ([#3092](https://github.com/monumental-archive/.github/pull/3092))
+- name only the languages that take no share ([#3093](https://github.com/monumental-archive/.github/pull/3093))
+- put each format's reader beside its writer ([#3104](https://github.com/monumental-archive/.github/pull/3104))
+- divide it by who uses each part ([#3112](https://github.com/monumental-archive/.github/pull/3112))
+
+### Fixed
+
+- update monumental-archive/signer to be62291 ([#3096](https://github.com/monumental-archive/.github/pull/3096))
+- refuse a rust count the deep tests never read ([#3101](https://github.com/monumental-archive/.github/pull/3101))
+- hold a listed block to its exact count ([#3106](https://github.com/monumental-archive/.github/pull/3106))
+- read pnpm's lockfile alone, in one place ([#3102](https://github.com/monumental-archive/.github/pull/3102))
+- name a vitest that cannot start, split the lint ([#3109](https://github.com/monumental-archive/.github/pull/3109))
+- search each go target in a copy of its own ([#3108](https://github.com/monumental-archive/.github/pull/3108))
+- recognise a test command once, where it is run ([#3110](https://github.com/monumental-archive/.github/pull/3110))
+- let the merge queue wait 30 minutes for a gate ([#3117](https://github.com/monumental-archive/.github/pull/3117))
+- decode a mise config once, as mise does ([#3119](https://github.com/monumental-archive/.github/pull/3119))
+- record each run under its own test's name ([#3120](https://github.com/monumental-archive/.github/pull/3120))
+- judge every file that opens with a shebang ([#3118](https://github.com/monumental-archive/.github/pull/3118))
+- hold every task file to its opening ([#3122](https://github.com/monumental-archive/.github/pull/3122))
+- update ruff to 0.17.8 ([#3125](https://github.com/monumental-archive/.github/pull/3125))
+- share out the weekly typescript run by mutant ([#3127](https://github.com/monumental-archive/.github/pull/3127))
+- name the file a document was read from ([#3126](https://github.com/monumental-archive/.github/pull/3126))
+- read actions, and accept no cache in one ([#3129](https://github.com/monumental-archive/.github/pull/3129))
+- update aqua:sigstore/cosign to 3.1.7 ([#3131](https://github.com/monumental-archive/.github/pull/3131))
+- stop a go mutant at its first failing test (#3136) ([#3139](https://github.com/monumental-archive/.github/pull/3139))
+- keep coverage tables in a careful link (#3132) ([#3140](https://github.com/monumental-archive/.github/pull/3140))
+- say not covered only of an unrun go block (#3135) ([#3142](https://github.com/monumental-archive/.github/pull/3142))
+- end all a go mutation tool started (#3143) ([#3144](https://github.com/monumental-archive/.github/pull/3144))
+- measure rust in a nextest run only (#3145) ([#3148](https://github.com/monumental-archive/.github/pull/3148))
+- clear the typescript leg's survivors (#2091) ([#3150](https://github.com/monumental-archive/.github/pull/3150))
+- use the aqua registry mise carries, no file (#3146) ([#3152](https://github.com/monumental-archive/.github/pull/3152))
+
+### Performance
+
+- judge the python functions a change touches ([#3105](https://github.com/monumental-archive/.github/pull/3105))
+- list typescript mutants before the runners start ([#3123](https://github.com/monumental-archive/.github/pull/3123))
+
+### Testing
+
+- cut the planted steps from ci.yml, never a copy (#3149) ([#3151](https://github.com/monumental-archive/.github/pull/3151))
+
+### Dependencies
+
+- update monumental-archive-db to acecdbc ([#3111](https://github.com/monumental-archive/.github/pull/3111))
+
 ## [2.1.1](https://github.com/monumental-archive/.github/compare/v2.1.0...v2.1.1) - 2026-12-24
 
 ### Changed
