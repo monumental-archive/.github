@@ -1061,6 +1061,10 @@ def test_the_setup_sets_two_bounds_and_records() -> None:
     assert "verbose" not in tp.SETUP
     assert "fc.configureGlobal({ seed, numRuns });" in tp.SETUP
     assert "fc.installGlobalPlugin(() => {" in tp.SETUP
+    assert (
+        "const running = new AsyncLocalStorage<any>();\n"
+        "aroundEach((runTest, { task }) => running.run(task, runTest));\n"
+    ) in tp.SETUP
 
 
 def test_a_report_entry_with_no_name_is_no_file_s(
@@ -1287,10 +1291,43 @@ FIELDS: dict[str, object] = {
 }
 
 
+def lines(source: list[dict[str, object]]) -> list[str]:
+    """Read records written in this order, as the log prints them.
+
+    Returns:
+        Each record's line.
+
+    """
+    written = "".join(f"{json.dumps(fields)}\n" for fields in source)
+    return [left.line() for left in tp.recorded(written.encode())]
+
+
+def test_a_file_s_lines_print_in_one_order_however_they_ended() -> None:
+    """Three properties side by side, ended in two orders: by test (#3107)."""
+    a, b, c = (FIELDS | {"test": name} for name in ("a", "b", "c"))
+    want = [
+        f"fast-check: {name}: 200 runs, seed 1336, examples 0123456789abcdef"
+        for name in ("a", "b", "c")
+    ]
+    assert lines([c, a, b]) == want
+    assert lines([b, c, a]) == want
+
+
+def test_two_properties_of_one_test_are_ordered_by_their_examples() -> None:
+    """One test awaiting two properties together: by digest (#3107)."""
+    first, second = (FIELDS | {"examples": digest} for digest in ("1a", "2b"))
+    want = [
+        f"fast-check: x: 200 runs, seed 1336, examples {digest}"
+        for digest in ("1a", "2b")
+    ]
+    assert lines([second, first]) == want
+    assert lines([first, second]) == want
+
+
 def test_the_records_are_read_file_by_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Whichever file ended first; a file's own properties stay in order."""
+    """Whichever file ended first, and by test within a file."""
     monkeypatch.chdir(tmp_path)
     written = [
         FIELDS,
@@ -1299,8 +1336,8 @@ def test_the_records_are_read_file_by_file(
     ]
     source = "".join(f"{json.dumps(fields)}\n" for fields in written).encode()
     assert tp.recorded(source) == [
-        replace(record(), test="z"),
         replace(record(), test="y", failed=True, path="1:0"),
+        replace(record(), test="z"),
         record("b.prop.test.ts"),
     ]
 
