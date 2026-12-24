@@ -237,10 +237,10 @@ def published_checksum(
     )
 
 
-def exchange_token(env: Mapping[str, str], user_agent: str, fetch: Fetch) -> str:
+def exchange_token(user_agent: str, fetch: Fetch) -> str:
     """Mint the runner's OIDC token for crates.io and exchange it.
 
-    An `env` without the runner's token request is the reader's refusal.
+    A step without the runner's token request is the reader's refusal.
 
     Returns:
         The short-lived crates.io token.
@@ -250,8 +250,8 @@ def exchange_token(env: Mapping[str, str], user_agent: str, fetch: Fetch) -> str
             or with anything but a JSON object holding its token string.
 
     """
-    url = inputs.required("ACTIONS_ID_TOKEN_REQUEST_URL", env=env)
-    bearer = inputs.required("ACTIONS_ID_TOKEN_REQUEST_TOKEN", env=env)
+    url = inputs.required("ACTIONS_ID_TOKEN_REQUEST_URL")
+    bearer = inputs.required("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
     oidc = fetch(f"{url}&audience=crates.io", {"Authorization": f"bearer {bearer}"})
     if oidc.status != HTTP_OK:
         raise findings.RefusedError(
@@ -354,7 +354,7 @@ def run(fetch: Fetch) -> int:
         )
         return 0
 
-    token = exchange_token(os.environ, user_agent, fetch)
+    token = exchange_token(user_agent, fetch)
     workflow_command.mask(token)
     excludes = [flag for name, _, _ in held for flag in ("--exclude", name)]
     publish = ["cargo", "publish", "--workspace", "--locked", "--no-verify", *excludes]

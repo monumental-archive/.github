@@ -78,9 +78,9 @@ class Draft:
     repo: str
     tag: str
     kind: str
-    run_url: str = ""
-    fixed_forward: str = ""
-    registries: str = ""
+    run_url: str | None = None
+    fixed_forward: str | None = None
+    registries: str | None = None
 
 
 def checked(draft: Draft) -> None:
@@ -316,9 +316,9 @@ def main(argv: list[str]) -> int:
             repo=os.environ.get("REPO") or inputs.required("GITHUB_REPOSITORY"),
             tag=inputs.required("TAG"),
             kind=inputs.required("KIND"),
-            run_url=os.environ.get("RUN_URL", ""),
-            fixed_forward=os.environ.get("FIXED_FORWARD", ""),
-            registries=os.environ.get("REGISTRIES", ""),
+            run_url=os.environ.get("RUN_URL"),
+            fixed_forward=os.environ.get("FIXED_FORWARD"),
+            registries=os.environ.get("REGISTRIES"),
         )
     )
     return 0

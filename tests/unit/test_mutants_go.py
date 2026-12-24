@@ -468,6 +468,8 @@ def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
         + summary_line((3, 2, 1, 0, 0, 0))
     )
     assert got.stderr == RED_TAIL
+    # The leg's own status: `belt mutants` reads it in process.
+    assert mutants_go.main([]) == 1
 
 
 def test_a_survivor_no_test_runs_is_not_covered(planted: Planted) -> None:
@@ -1475,6 +1477,20 @@ def test_a_record_in_an_untouched_file_is_not_called_stale(gated: Planted) -> No
     gated.git("commit", "-q", "-m", "a record")
     gated.git("update-ref", "refs/remotes/origin/main", "HEAD")
     changing(gated, "a/a.go")
+    got = gated.run_leg("gate")
+    assert got.returncode == 0, got.stderr
+    assert got.stdout.endswith(" 1 excluded\n")
+
+
+def test_a_record_in_another_shards_file_is_counted(gated: Planted) -> None:
+    """Every mutant judged: a file outside the share is still the population's."""
+    kept = f"{ABOVE.replace(IF_LINE, '')}"
+    gated.write("b/b.go", f"{B_GO}{kept}\n")
+    gated.git("commit", "-q", "-m", "a record")
+    gated.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    gated.write(".gomuignore", "# touched\n")
+    gated.git("commit", "-q", "-m", "change")
+    gated.monkeypatch.setenv("MUTANTS_SHARD", "1/2")
     got = gated.run_leg("gate")
     assert got.returncode == 0, got.stderr
     assert got.stdout.endswith(" 1 excluded\n")

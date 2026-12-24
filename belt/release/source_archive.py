@@ -20,16 +20,10 @@ Exit status: 0 built, 1 refused, else git's own failing status.
 
 import argparse
 import hashlib
-import os
 import subprocess
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 
 from belt import findings, inputs, workflow_command
 
@@ -57,7 +51,7 @@ def archive(base: str, version: str, out: Path) -> str:
     return hashlib.sha256(out.read_bytes()).hexdigest()
 
 
-def build(env: Mapping[str, str]) -> str:
+def build() -> str:
     """Build, rebuild, compare and count.
 
     An input not set is the reader's refusal.
@@ -69,8 +63,8 @@ def build(env: Mapping[str, str]) -> str:
         findings.RefusedError: the builds differ, or the archive is too short.
 
     """
-    version = inputs.required("VERSION", env=env)
-    _, repository = inputs.required("GITHUB_REPOSITORY", env=env).split("/")
+    version = inputs.required("VERSION")
+    _, repository = inputs.required("GITHUB_REPOSITORY").split("/")
     base = f"{repository.removeprefix('.')}-{version}"
     dist = Path("dist")
     dist.mkdir(exist_ok=True)
@@ -103,7 +97,7 @@ def main(argv: list[str]) -> int:
         prog="belt source-archive", description="Run the step"
     ).parse_args(argv)
     try:
-        workflow_command.notice(build(os.environ))
+        workflow_command.notice(build())
     except subprocess.CalledProcessError as e:
         return e.returncode
     return 0

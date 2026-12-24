@@ -1390,6 +1390,11 @@ def test_a_curried_test_with_no_second_call_is_read_as_one() -> None:
     assert tp.test_calls(code) == [[(10, 20)]]
 
 
+def test_a_chain_is_one_test_call_with_its_last_arguments() -> None:
+    """`test.prop(a)(b, c)`: the property's arguments are not the test's."""
+    assert tp.test_calls("test.prop(a)(b, c);\n") == [[(13, 14), (15, 17)]]
+
+
 def test_a_name_that_is_not_called_is_no_test_call() -> None:
     """`test` imported, compared or a member's name: no call to read."""
     code = 'import { test } from "vitest";\nit = test;\nvi.test(1);\nlatest(2);\n'

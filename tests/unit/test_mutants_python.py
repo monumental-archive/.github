@@ -537,7 +537,8 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
         "    pkg.chain.x_untested__mutmut_2: no tests\n",
     )
     leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
-    status = launcher.ended(lambda: mutants_python.main([]))
+    # The leg's own status: `belt mutants` reads it in process.
+    status = mutants_python.main([])
     out, err = capfd.readouterr()
     assert status == 1
     assert err == (

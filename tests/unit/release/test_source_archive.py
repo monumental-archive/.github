@@ -323,16 +323,15 @@ def test_a_failing_git_fails_the_step_with_its_status(
 
 
 @pytest.mark.parametrize("name", ["VERSION", "GITHUB_REPOSITORY"])
-def test_an_input_not_set_is_refused(archive: Archive, name: str) -> None:
-    """A name the mapping lacks is refused before git runs.
-
-    The environment holds it: the mapping handed over is the one read.
-    """
+def test_an_input_not_set_is_refused(
+    archive: Archive, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name the step does not set is refused before git runs."""
     data = tarball(1)
     archiving = archive((data, data), tracked=1)
-    given = {k: v for k, v in os.environ.items() if k != name}
+    monkeypatch.delenv(name)
     with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
-        source_archive.build(given)
+        source_archive.build()
     assert not archiving.git_log.exists()
 
 
@@ -341,7 +340,7 @@ def test_two_builds_that_differ_raise_their_refusal(archive: Archive) -> None:
     a, b = tarball(5), tarball(5, salt="x")
     archive((a, b), tracked=5)
     with pytest.raises(findings.RefusedError) as refused:
-        source_archive.build(os.environ)
+        source_archive.build()
     error = refused.value
     assert (str(error), error.subject, error.status, error.annotate) == (
         f"source archive is not deterministic ({sha(a)} vs {sha(b)})",

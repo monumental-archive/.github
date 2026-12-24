@@ -157,13 +157,13 @@ def main(argv: list[str]) -> int:
     refusal).
 
     Returns:
-        0 packaged, 1 when a crate changed or was not written.
+        0. A crate that changed or was not written is a finding, which
+        the launcher ends 1.
 
     """
     argparse.ArgumentParser(
         prog="belt package-crates", description="Run the Package step"
     ).parse_args(argv)
-    red = package()
-    for line in red:
+    for line in package():
         findings.finding("", line, annotate=True)
-    return 1 if red else 0
+    return 0

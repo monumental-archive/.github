@@ -450,15 +450,14 @@ def test_a_version_that_is_not_the_tags_raises_its_refusal() -> None:
 @pytest.mark.parametrize(
     "name", ["UNTRUSTED_CRATE_DIR", "UNTRUSTED_VERSION", "GITHUB_REPOSITORY"]
 )
-def test_an_input_not_set_is_refused(pack: Pack, name: str) -> None:
-    """A name the mapping lacks is refused before npm runs.
-
-    The environment holds it: the mapping handed over is the one read.
-    """
+def test_an_input_not_set_is_refused(
+    pack: Pack, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name the step does not set is refused before npm runs."""
     packing = pack(package())
-    given = {k: v for k, v in os.environ.items() if k != name}
+    monkeypatch.delenv(name)
     with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
-        pack_wasm.pack(given)
+        pack_wasm.pack()
     assert not packing.npm_log.exists()
 
 

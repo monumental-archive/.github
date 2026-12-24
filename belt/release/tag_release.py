@@ -149,8 +149,8 @@ def untagged_writer() -> tuple[str, str] | None:
     if not written:
         print(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
         return None
-    commit, _, subject = written.rstrip("\n").partition(" ")
-    tags = git("tag", "--list", "v[0-9]*", "--contains", commit).split()
+    commit, _, subject = written.removesuffix("\n").partition(" ")
+    tags = git("tag", "--contains", commit, "v[0-9]*").split()
     if tags:
         print(
             f"nothing awaits a tag: {commit}, the last commit to write"
@@ -382,7 +382,7 @@ def tag_release(repo: str, plan_path: Path) -> None:
     if writer is None:
         return
     commit, subject = writer
-    git("checkout", "--quiet", "--detach", commit)
+    git("checkout", "--quiet", commit)
     plan = derive(plan_path, repo)
     if not is_release_commit(plan, subject):
         print(

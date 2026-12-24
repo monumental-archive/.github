@@ -1332,6 +1332,29 @@ def test_a_failing_stryker_is_red_with_its_output(planted_state: Planted) -> Non
     assert done.stderr.splitlines() == want
 
 
+@pytest.mark.parametrize(
+    "configs",
+    [
+        ["stryker.conf.js"],
+        ["stryker.config.json", "stryker.conf.js"],
+        ["stryker.config.json"],
+    ],
+    ids=["stray alone", "stray beside", "a failing stryker"],
+)
+def test_the_legs_refusals_are_one_group_named_for_it(
+    configs: list[str], planted_state: Planted
+) -> None:
+    """Wherever the leg stops, what it raises is headed by its label."""
+    for name in configs:
+        planted_state.track(name, json.dumps(CONFIG))
+    planted_state.install()
+    planted_state.git("commit", "-q", "-m", "plant")
+    planted_state.monkeypatch.setenv("PLANT_STATUS", "3")
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.main([])
+    assert raised.value.message == LABEL
+
+
 def test_a_failing_stryker_shows_its_last_forty_lines(planted_state: Planted) -> None:
     """All of the output reached the log as it ran; the red repeats its tail."""
     planted_state.plant(*KILLED)

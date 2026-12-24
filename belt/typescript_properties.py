@@ -379,7 +379,7 @@ def _code_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
         stack.append("`")
     elif text[i] == "{" and stack:
         stack.append("}")
-    elif text[i] == "}" and stack:
+    elif stack[-1:] == [text[i]]:
         stack.pop()
     return i + 1, i, i
 

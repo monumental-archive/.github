@@ -24,16 +24,11 @@ Exit status: 0 packed, 1 refused, else npm's own failing status.
 import argparse
 import hashlib
 import json
-import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from belt import decoded, findings, inputs
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 
 def npm(cwd: Path, *args: str) -> str:
@@ -144,7 +139,7 @@ def read_manifest(path: Path) -> Manifest:
     )
 
 
-def pack(env: Mapping[str, str]) -> list[str]:
+def pack() -> list[str]:
     """Check the package, pack it and hash the tarball.
 
     An input not set is the reader's refusal.
@@ -159,10 +154,10 @@ def pack(env: Mapping[str, str]) -> list[str]:
     """
     dist = Path("dist")
     dist.mkdir(exist_ok=True)
-    pkg = Path(inputs.required("UNTRUSTED_CRATE_DIR", env=env)) / "pkg"
+    pkg = Path(inputs.required("UNTRUSTED_CRATE_DIR")) / "pkg"
     manifest = read_manifest(pkg / "package.json")
-    version = inputs.required("UNTRUSTED_VERSION", env=env)
-    check(manifest, version, inputs.required("GITHUB_REPOSITORY", env=env))
+    version = inputs.required("UNTRUSTED_VERSION")
+    check(manifest, version, inputs.required("GITHUB_REPOSITORY"))
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball
     if not packed.is_file() or packed.stat().st_size == 0:
@@ -192,7 +187,7 @@ def main(argv: list[str]) -> int:
         prog="belt pack-wasm", description="Run the pack step"
     ).parse_args(argv)
     try:
-        outputs = pack(os.environ)
+        outputs = pack()
     except subprocess.CalledProcessError as e:
         return e.returncode
     with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
