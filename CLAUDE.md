@@ -201,8 +201,9 @@ shared lives here and nowhere else. Five layers:
 - Task shell lives in files (#2189): each task is an executable bash
   file (`mise/tasks/<group>/<name>`, named by its stanza's `file =`;
   a repository's own in `mise-tasks/`) opening `#!/usr/bin/env bash`
-  then `set -euo pipefail`. No mise config carries shell in a `run`
-  (lint:task-shell), so lint:shell lints task shell as any shell file.
+  then `set -euo pipefail`. No mise config carries shell in a `run`.
+  lint:task-shell holds both, so lint:shell, which finds shell by its
+  shebang, lints task shell as any shell file.
 - Commits: conventional, **imperative**, lowercase subjects, 72-column
   ceiling — enforced by `committed` at commit-msg, pre-push, and in CI.
   PRs are squash-merged; the PR title and body become the permanent

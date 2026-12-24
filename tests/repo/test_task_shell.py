@@ -10,10 +10,10 @@ into the file: every task file opens `#!/usr/bin/env bash` then
 
 The first table runs a failing command, a failing pipeline and an unset
 name under that opening, as a file: each stops before its last line,
-and each run is red. The second holds every belt task file to the
-opening. The third runs mise for real, in a planted repository whose
-own task is a file in mise-tasks/ and which loads the belt through a
-clone's `conf.d` link.
+and each run is red. The next runs mise for real, in a planted
+repository whose own task is a file in mise-tasks/ and which loads the
+belt through a clone's `conf.d` link. That every task file opens this
+way is lint:task-shell's to hold (#3114).
 
 The last rows run lint:task-shell's nested-mise check over the real
 `lint:badges` task file, whose derivation runs without one (#394). The
@@ -33,7 +33,6 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from tests.support import shared as support
 
-TASKS = repo_support.MISE / "tasks"
 OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
 # Each failure, then the line that must never run.
 BODIES = {
@@ -62,25 +61,6 @@ def test_the_opening_stops_at_the_first_failure(
     )
     assert "reached" not in done.stdout
     assert done.returncode != 0
-
-
-# Every belt task file carries the opening, so no task is the one that
-# runs without it.
-@pytest.mark.parametrize(
-    "path",
-    [
-        pytest.param(path, id=str(path.relative_to(TASKS)))
-        for path in sorted(TASKS.rglob("*"))
-        if path.is_file()
-    ],
-)
-def test_every_belt_task_file_opens_strict(path: Path) -> None:
-    """The bash shebang, then `set -euo pipefail` before any command."""
-    lines = path.read_text().splitlines()
-    assert lines[0] == "#!/usr/bin/env bash"
-    code = [x for x in lines[1:] if x.strip() and not x.lstrip().startswith("#")]
-    assert code[0] == "set -euo pipefail"
-    assert path.stat().st_mode & 0o111
 
 
 class ALinkedCloneWithAFileTask:

@@ -97,6 +97,9 @@ executable form:
    task shell lives in files (#2189), and a mise task's file holds at
    most **15** lines counted the same way, its opening
    `set -euo pipefail` aside; no mise config carries shell in a `run`.
+   A task file's first line is `#!/usr/bin/env bash`, and its first
+   line after that, comments and blank lines aside, is
+   `set -euo pipefail` (#3114).
    No list excuses a task file over it. Where the logic goes, for a
    block or a body:
    - a block that **judges or emits SLSA evidence** moves to stele,
