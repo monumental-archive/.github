@@ -2104,6 +2104,19 @@ dir = "{{cwd}}"
 #                              by lint:rust at belt 1818749 — a count
 #                              from this ladder means nothing without
 #                              the belt SHA that produced it)
+#   single_call_fn           — contradicts pedantic's too_many_lines,
+#                              whose remedy is the split it bans, and
+#                              cannot see a caller in another crate, a
+#                              wasm host or a macro (#1995)
+#   tests_outside_test_module — demands `#[cfg(test)]`, which gates
+#                              nothing in the `tests/` targets where it
+#                              fires; pgrx demands another cfg on the
+#                              same module (#813, #1995)
+#   pattern_type_mismatch    — pairs with ref_patterns: its remedy,
+#                              `match *x` with `ref`, is that lint's
+#                              finding. Default binding modes are the
+#                              language's own form, so ref_patterns is
+#                              the one on (#3133)
 #
 # blanket_clippy_restriction_lints fires because we enable the group on
 # purpose; allowed with that as its reason. multiple_crate_versions is
