@@ -15,10 +15,9 @@ generated Go files, coverage profiles and gomu results:
   ranges, each with whether it ran, under the file's path from the
   root; a block in a package outside the shard is dropped.
 - Invariance (V): a path relative to the root and back is the path.
-- Invariance (V): a line in blocks of which any ran is covered, in
-  blocks of which none ran it is not covered, and in no block the
-  profile is silent about it, whatever other blocks the file has and in
-  whatever order.
+- Invariance (V): the profile says a line did not run where blocks hold
+  it and none of them ran, and not where any of them ran or where none
+  holds it, whatever other blocks the file has and in whatever order.
 - Invariance (V): a surviving mutant with a sound record that names it
   at its site is explained, under `unreachable` where its line's block
   did not run and under `equivalent` where it ran or the profile is
@@ -210,14 +209,13 @@ near_records = st.composite(draw_near)
 def test_a_line_is_read_from_the_blocks_that_hold_it(
     data: st.DataObject, line: int, holding: list[bool]
 ) -> None:
-    """Any that ran, else any at all, else silence."""
+    """Not run: held, and by no block that ran. Silence does not say so."""
     below = st.builds(mg.Block, st.just(range(line)), st.booleans())
     above = st.builds(mg.Block, st.just(range(line + 1, line + 9)), st.booleans())
     others = data.draw(st.lists(st.one_of(below, above), max_size=4))
     held = [mg.Block(range(line, line + 1), ran) for ran in holding]
     blocks = data.draw(st.permutations([*held, *others]))
-    unrun = mg.Reach.NOT_RUN if holding else mg.Reach.SILENT
-    assert mg.reach(blocks, line) is (mg.Reach.RAN if True in holding else unrun)
+    assert mg.not_run(blocks, line) is (bool(holding) and True not in holding)
 
 
 # Explained, or a survivor or not covered by what the profile says of the line.

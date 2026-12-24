@@ -46,10 +46,10 @@ test can run the line, and explains a NOT COVERED one: an error return
 after a call that cannot fail for the inputs this code gives it, the
 reason saying which call and why. A guard that a seam, a failing writer
 or a bad input can provoke takes a test. Records of both marks stack
-together, and as a line is classed as a whole (`Reach`), every survivor
-on it takes the same one. The mark is no coverage exclusion: the
-coverage leg still counts the line as not run, and a test that reaches
-it turns the record red.
+together, and as a line is classed as a whole, every survivor on it
+takes the same one. The mark is no coverage exclusion: the coverage leg
+still counts the line as not run, and a test that reaches it turns the
+record red.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
@@ -70,7 +70,7 @@ the shard's packages' own coverage profile first (`set` mode: gomu runs
 only the package's own tests against its mutants, so the package's own
 tests are the coverage that counts). The profile says which blocks of
 statements ran and which did not, and a survivor's line is one of three
-(`Reach`, #3135):
+(#3135):
 
 - in a block that ran: covered;
 - in no block that ran and in one that did not: NOT COVERED, unless an
@@ -346,17 +346,6 @@ class Record:
         return f"{self.path}:{self.line}: {self.mark}"
 
 
-class Reach(enum.Enum):
-    """What the coverage profile says of a line."""
-
-    # In a block a test executed.
-    RAN = enum.auto()
-    # In a block, and in none a test executed.
-    NOT_RUN = enum.auto()
-    # In no block: a `case` expression, a declaration.
-    SILENT = enum.auto()
-
-
 class Block(NamedTuple):
     """One block of the coverage profile: its lines, and whether it ran."""
 
@@ -589,18 +578,15 @@ def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[Block]]
     return blocks
 
 
-def reach(blocks: list[Block], line: int) -> Reach:
-    """Read what one file's blocks say of a line.
+def not_run(blocks: list[Block], line: int) -> bool:
+    """Whether one file's blocks say that no test ran a line.
 
     Returns:
-        RAN where any block holding the line ran, NOT_RUN where none of
-        them did, SILENT where none holds it.
+        True where a block holds the line and none that holds it ran;
+        False where one ran, and where none holds it, which says nothing.
 
     """
-    ran = [block.ran for block in blocks if line in block.lines]
-    if not ran:
-        return Reach.SILENT
-    return Reach.RAN if any(ran) else Reach.NOT_RUN
+    return {block.ran for block in blocks if line in block.lines} == {False}
 
 
 def patterns(root: Path) -> list[str]:
@@ -787,7 +773,7 @@ def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) ->
     """Class one SURVIVED mutant: explained, a survivor, or not covered."""
     path = relative(mutant.file, shard.root)
     line = mutant.line
-    unrun = reach(shard.blocks.get(path, []), line) is Reach.NOT_RUN
+    unrun = not_run(shard.blocks.get(path, []), line)
     takes = Mark.UNREACHABLE if unrun else Mark.EQUIVALENT
     verdict.at_site.setdefault((path, line), {})[mutant.name] = takes
     for r in shard.records:
