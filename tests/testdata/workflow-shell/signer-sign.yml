@@ -1,0 +1,410 @@
+# THE ORG'S SIGNING IDENTITY. Every artifact this organisation publishes
+# names this file as its SLSA `builder.id`, because the GitHub Actions
+# buildType defines that field as the entity that *generated the
+# provenance* — the workflow that assembled and signed it, not the one that
+# compiled the bytes. Consumers verify against this path.
+#
+# capability-boundary: this workflow holds `id-token: write` and runs no
+# caller-supplied code, which is the whole reason it exists as a separate
+# repository. The rule it enforces, in one line:
+#
+#   NOTHING HERE COMES FROM THE CALLER EXCEPT DECLARED INPUT VALUES.
+#
+# No `actions/checkout` — not of this repository and emphatically not of
+# the caller's. No caller scripts, no build, no cargo, no npm, no docker.
+# Inside a called workflow the `github` context is the CALLER's, so a bare
+# checkout here would fetch the calling repository at its tag, and any
+# `run:` step would then execute code the caller controls in the same job
+# as the OIDC token — which every step can retrieve through
+# $ACTIONS_ID_TOKEN_REQUEST_TOKEN. That is exactly the property this
+# boundary removes, and it is why GitHub calls the ordinary
+# "attest in your build job" pattern L2 rather than L3.
+#
+# SLSA v1.2 Build L3, secret material: signing keys "MUST NOT be accessible
+# to the environment running the user-defined build steps."
+#
+# The caller's own publish job may hold `id-token: write` for registry
+# trusted publishing, and a compromised build step there can still mint a
+# Fulcio certificate — but it will bear the CALLER's workflow identity in
+# OID .9, and every documented verification pins `--signer-workflow` to
+# THIS path plus `--signer-digest` for the commit. The reachable token is
+# not the one that counts.
+#
+# Residual, stated rather than hidden: the subject digests are computed by
+# the caller's build, so a compromised build can ask this workflow to sign
+# a digest of its choosing and it will. SLSA permits precisely that —
+# tenant-generated `subject` is explicit at L2-L3, and forging an output
+# digest is a declared non-threat (threats E2). Reproducible builds are the
+# leg that closes it; more hardening here is not.
+#
+# The same residual extends to predicates: a caller can hand this workflow
+# a false claim and it will be signed. Two things bound it. The predicate
+# TYPE is allowlist-shaped — the case statement in the validate step is the
+# org's entire signing surface, enumerable by reading this file, and
+# growing it is a reviewed change here. The predicate CONTENT is bounded by
+# placement, not by this file: every predicate must be assembled in a job
+# that runs no caller-supplied code (today that is VEX from the org's own
+# tooling; VSAs moved to the verifier's own identity in canon v1.14.0),
+# which is a contract on the callers that this workflow cannot check and
+# does not pretend to.
+#
+# DO NOT RENAME this repository or move this file. `job_workflow_ref`
+# becomes the Fulcio certificate identity of every artifact the org ships,
+# and Sigstore is append-only: a rename breaks verification for everything
+# previously published, unfixably.
+---
+name: sign
+
+"on":
+  workflow_call:
+    inputs:
+      subjects:
+        description: >
+          The subject manifest, in `sha256sum` output format: one
+          "<64-hex-digest><two spaces><name>" line per artifact. Passed as
+          a value, never through the artifact store — a declared input is
+          delivered by the platform, so there is no transport to verify and
+          no artifact hop to guard. Every line is validated before use.
+
+          Exactly one of `subjects` or `image-name`+`image-digest` must be
+          given: a file artifact is identified by its content hash, an
+          image by a registry-qualified name and a digest, and they are not
+          interchangeable.
+        required: false
+        type: string
+        default: ""
+      image-name:
+        description: >
+          Fully-qualified image name for an OCI subject, e.g.
+          `ghcr.io/owner/name`. Registry-qualified and lowercase — ghcr.io
+          rejects an owner with capitals, which is a failure that surfaces
+          only at push time.
+        required: false
+        type: string
+        default: ""
+      image-digest:
+        description: >
+          Digest of the OCI subject, `sha256:<64 hex>`. For a multi-arch
+          image this is the **index** digest: measured in the lab,
+          `gh attestation verify oci://<image>:<tag>` resolves the index, so
+          attesting it is what covers the ordinary pull path. Per-arch
+          digests are not covered and are attested separately where
+          consumers pin an architecture.
+        required: false
+        type: string
+        default: ""
+      predicate-type:
+        description: >
+          Predicate type URI for a claim other than build provenance. Must
+          name a type on the allowlist in the validate step — that list is
+          the org's signing surface, and a type not on it is refused.
+          Empty means what it always meant: SLSA build provenance over the
+          subjects.
+        required: false
+        type: string
+        default: ""
+      predicate:
+        description: >
+          The predicate document as JSON, required exactly when
+          `predicate-type` is given and refused otherwise. Passed as a
+          value for the same reason `subjects` is: a declared input has no
+          transport to verify and no artifact hop to guard. Callers MUST
+          assemble it in a job that runs no caller-supplied code — this
+          workflow signs what it is handed, and that residual covers whole
+          claims, not just digests (see the header).
+        required: false
+        type: string
+        default: ""
+      bundle-artifact:
+        description: >
+          Artifact name to publish the Sigstore bundle under, for the
+          caller's attach step to collect.
+        required: false
+        type: string
+        default: attestation-bundle
+    outputs:
+      bundle-artifact:
+        description: Artifact name the Sigstore bundle was uploaded under.
+        value: ${{ jobs.sign.outputs.bundle-artifact }}
+      attestation-id:
+        description: GitHub's identifier for the stored attestation.
+        value: ${{ jobs.sign.outputs.attestation-id }}
+
+permissions: {}
+
+jobs:
+  sign:
+    name: Sign provenance over the declared subjects
+    runs-on: ubuntu-26.04
+    # Hang guard, not a budget: this job writes one text file and signs it.
+    timeout-minutes: 15
+    # Deliberately NO `environment:`. Measured in the lab: a reusable
+    # workflow's job resolves `environment:` against the CALLER, so one
+    # here would import each caller's protection rules into the middle of
+    # a release — pausing for approval after the bytes are published but
+    # before they are attested, which is the one place a pause is harmful.
+    # It would also buy nothing: environment secrets do not reach a
+    # reusable workflow at all (docs/slsa-reference.md in .github).
+    permissions:
+      # These three are EXACTLY what a caller must grant, no more and no
+      # less. A called workflow can only DOWNGRADE the caller's grant,
+      # never elevate it, so requesting a scope the caller withheld kills
+      # the run before any job starts — as `startup_failure`, with no jobs,
+      # no annotations and no log. Nothing local catches that: actionlint
+      # validates each repository in isolation and this contract spans two.
+      id-token: write # OIDC: the Sigstore signing identity
+      attestations: write # persist the provenance GitHub serves verifiers
+      artifact-metadata: write # the artifact storage record
+      #
+      # `contents: write` is absent and must stay absent. A signer that can
+      # publish is a signer that can be made to publish, and the release
+      # order — attest last, and only on proof — is enforceable only while
+      # this job cannot reach the caller's releases.
+    outputs:
+      bundle-artifact: ${{ steps.manifest.outputs.bundle-artifact }}
+      # Folded rather than one line: the org's 130-column rule reaches
+      # workflows too, and a `>-` scalar rejoins on spaces, so the
+      # expression the runner sees is byte-identical to the long form.
+      attestation-id: >-
+        ${{ steps.attest.outputs.attestation-id
+        || steps.attest-image.outputs.attestation-id
+        || steps.attest-predicate.outputs.attestation-id
+        || steps.attest-image-predicate.outputs.attestation-id }}
+    steps:
+      # No runner-hardening agent here, decided rather than overlooked. It
+      # is required by nothing this org targets — not SLSA Build L1-L3
+      # (whose "Isolated" requirement explicitly "does not prohibit a build
+      # from calling out to a remote execution service", and is a
+      # requirement on the platform, not on us), not the Source, Dependency
+      # or Build Environment tracks, not any of Scorecard's twenty checks,
+      # not Best Practices through Gold, not any OSPS Baseline control.
+      # Hermeticity remains a future-directions candidate that "may or may
+      # not" become a level.
+      #
+      # Against that, egress blocking has a measured cost in this
+      # organisation: wrong allowlists broke releases, in a pipeline where
+      # crates.io is yank-only and a pulled digest exists forever. Adding
+      # fragility to an irreversible pipeline to answer an unscored threat
+      # is the wrong trade, and admitting a third-party agent to the org
+      # allowlist — currently `verified_allowed: false` — would weaken a
+      # real control to add an unscored one.
+      #
+      # What protects this job is structural and cheaper: it runs no
+      # caller code, its steps are all first-party and SHA-pinned, and it
+      # holds no `contents: write`. Revisit only if SLSA promotes
+      # hermeticity into an actual level, and then derive the allowlist
+      # from audit data across real releases — never write it by
+      # construction, which is the mistake that burned the last attempt.
+      #
+      # Every caller-supplied value is routed through env and prefixed
+      # UNTRUSTED_: nothing the caller controls is ever expanded into `run:`
+      # code. The validation is whitelist-shaped — a line either is a
+      # sha256sum record or the job fails — because a permissive parse here
+      # signs whatever it was handed.
+      - name: Validate and materialise the subject manifest
+        id: manifest
+        env:
+          UNTRUSTED_SUBJECTS: ${{ inputs.subjects }}
+          UNTRUSTED_IMAGE_NAME: ${{ inputs.image-name }}
+          UNTRUSTED_IMAGE_DIGEST: ${{ inputs.image-digest }}
+          UNTRUSTED_PREDICATE_TYPE: ${{ inputs.predicate-type }}
+          UNTRUSTED_PREDICATE: ${{ inputs.predicate }}
+          UNTRUSTED_BUNDLE_ARTIFACT: ${{ inputs.bundle-artifact }}
+        run: |
+          set -euo pipefail
+          # Checked before anything is written: it is the one input that
+          # reaches GITHUB_OUTPUT as given, and a newline in it would add
+          # output lines of the caller's choosing, `mode=` and `predicate=`
+          # among them (#91). One name in the set an artifact name takes.
+          if [[ ! ${UNTRUSTED_BUNDLE_ARTIFACT} =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::bundle-artifact must be one name of letters, digits, '.', '_' and '-'"
+            exit 1
+          fi
+          echo "bundle-artifact=${UNTRUSTED_BUNDLE_ARTIFACT}" >> "${GITHUB_OUTPUT}"
+
+          # THE ALLOWLIST. This case statement is the complete set of claim
+          # types the org is willing to sign; everything else is refused.
+          # Adding a type is a reviewed change to this file — which is the
+          # point: the signing surface stays enumerable by reading it.
+          predicate=false
+          if [[ -n ${UNTRUSTED_PREDICATE_TYPE} || -n ${UNTRUSTED_PREDICATE//[[:space:]]/} ]]; then
+            case "${UNTRUSTED_PREDICATE_TYPE}" in
+              # verification_summary/v1 was REMOVED from this list
+              # (monumental-archive/.github#349 finding 6): since the
+              # verifier signs its own verdicts under its own identity
+              # (#264, canon v1.14.0), no caller needs this signer to
+              # mint a VSA — and a capability with no live caller is a
+              # path for any caller to mint a syntactically perfect
+              # PASSED under the signer identity. Verdicts signed here
+              # before v1.14.0 still VERIFY against this workflow's
+              # historical identity; removal closes the mint, not the
+              # record. The org's declared surface lives in the canon:
+              # security/signing-surface.toml, reconciled against this
+              # case statement by audit:signer-surface.
+              https://openvex.dev/ns/v0.2.0) ;; # OpenVEX
+              *)
+                # The offending value is NOT echoed: it is caller-controlled.
+                echo "::error::predicate-type is not on this signer's allowlist"
+                exit 1
+                ;;
+            esac
+            if [[ -z ${UNTRUSTED_PREDICATE//[[:space:]]/} ]]; then
+              echo "::error::predicate-type without a predicate asserts nothing"
+              exit 1
+            fi
+            # Exactly one JSON object, in standard JSON, or the job fails —
+            # the same whitelist-shaped posture as the subject records. One
+            # parse both judges and writes: what is signed is that object,
+            # re-serialised compactly. The document itself is never echoed.
+            #
+            # The runner image's python3, not jq (#92). Measured on jq 1.8.2:
+            # `jq -e` judges only the LAST of several documents, so `{}{}`
+            # passed and both were written; and jq reads `NaN`, `.5`, `+1`
+            # and `01`, none of them JSON, writing a value other than the
+            # one sent. Python's json refuses all of those but the three
+            # constants, which `parse_constant=int` turns into a refusal
+            # (int("NaN") raises), and a number too large for a double,
+            # which `allow_nan=False` refuses on the way out. `-I`: no
+            # environment variable or working directory reaches the
+            # interpreter. A non-object exits 1 before anything is printed.
+            py='import json, sys; d = json.load(sys.stdin, parse_constant=int); type(d) is dict or sys.exit(1); '
+            py+='print(json.dumps(d, separators=(",", ":"), allow_nan=False))'
+            if ! printf '%s' "${UNTRUSTED_PREDICATE}" | python3 -Ic "${py}" > "${RUNNER_TEMP}/predicate.json" 2> /dev/null; then
+              echo "::error::predicate is not a single JSON object"
+              exit 1
+            fi
+            echo "PREDICATE_FILE=${RUNNER_TEMP}/predicate.json" >> "${GITHUB_ENV}"
+            predicate=true
+            echo "::notice::predicate claim: ${UNTRUSTED_PREDICATE_TYPE}"
+          fi
+          echo "predicate=${predicate}" >> "${GITHUB_OUTPUT}"
+
+          # Exactly one subject shape. Both would sign two unrelated things
+          # under one certificate; neither would sign nothing and report
+          # success, which is the failure this workflow exists to refuse.
+          have_files=0
+          have_image=0
+          [[ -n ${UNTRUSTED_SUBJECTS//[[:space:]]/} ]] && have_files=1
+          [[ -n ${UNTRUSTED_IMAGE_NAME} || -n ${UNTRUSTED_IMAGE_DIGEST} ]] && have_image=1
+          if ((have_files + have_image != 1)); then
+            echo "::error::give exactly one of subjects, or image-name plus image-digest"
+            exit 1
+          fi
+
+          if ((have_image)); then
+            if [[ -z ${UNTRUSTED_IMAGE_NAME} || -z ${UNTRUSTED_IMAGE_DIGEST} ]]; then
+              echo "::error::an image subject needs BOTH image-name and image-digest"
+              exit 1
+            fi
+            if [[ ! ${UNTRUSTED_IMAGE_DIGEST} =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::image-digest must be sha256:<64 lowercase hex>"
+              exit 1
+            fi
+            # ghcr.io rejects an owner with capitals, and the failure lands
+            # at push time rather than here unless it is checked.
+            #
+            # `tr`, not ${var,,}: the latter is bash 4+, and macOS ships
+            # bash 3.2. A bash-4-ism here runs fine on the runner and
+            # cannot be tested on the machine this is written on, which
+            # defeats the point of testing it before spending a release.
+            lowered=$(printf '%s' "${UNTRUSTED_IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')
+            if [[ ${UNTRUSTED_IMAGE_NAME} != "${lowered}" ]]; then
+              echo "::error::image-name must be lowercase"
+              exit 1
+            fi
+            echo "mode=image" >> "${GITHUB_OUTPUT}"
+            echo "::notice::signing one image subject"
+            exit 0
+          fi
+
+          echo "mode=files" >> "${GITHUB_OUTPUT}"
+          manifest="${RUNNER_TEMP}/subjects.sha256"
+          : > "${manifest}"
+          # sha256sum text mode: 64 lowercase hex, two spaces, a name.
+          record='^[0-9a-f]{64}  [^[:space:]]'
+          count=0
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            [[ -n ${line} ]] || continue
+            count=$((count + 1))
+            if [[ ! ${line} =~ ${record} ]]; then
+              # The offending line is NOT echoed: it is caller-controlled,
+              # and a log line is a place workflow commands get parsed.
+              echo "::error::subject line ${count} is not a sha256sum record"
+              exit 1
+            fi
+            printf '%s\n' "${line}" >> "${manifest}"
+          done <<< "${UNTRUSTED_SUBJECTS}"
+          if ((count == 0)); then
+            echo "::error::no subjects declared — a signature over nothing is not a success"
+            exit 1
+          fi
+          # actions/attest caps a single attestation at 1024 subjects, and
+          # silently signing a truncated set would be worse than failing.
+          if ((count > 1024)); then
+            echo "::error::${count} subjects exceeds the 1024 an attestation carries"
+            exit 1
+          fi
+          echo "SUBJECTS_FILE=${manifest}" >> "${GITHUB_ENV}"
+          echo "::notice::${count} subjects declared and validated"
+          # Safe to echo: every line begins with 64 hex characters, so no
+          # line can start with a `::workflow-command::`.
+          cat "${manifest}"
+      # `subject-checksums` derives every subject from sha256sum's own
+      # output format, so this job never needs — and never receives — the
+      # artifact bytes themselves.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        if: steps.manifest.outputs.mode == 'files' && steps.manifest.outputs.predicate == 'false'
+        with:
+          subject-checksums: ${{ env.SUBJECTS_FILE }}
+
+      # The predicate variants are separate steps, not conditional inputs:
+      # the provenance steps must keep calling the action exactly as every
+      # verified release has, and `with:` cannot omit a key conditionally.
+      # `predicate-path`, never `predicate`: the document was already
+      # materialised by the validate step, and handing the action a file
+      # avoids a second trip through expression expansion.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest-predicate
+        if: steps.manifest.outputs.mode == 'files' && steps.manifest.outputs.predicate == 'true'
+        with:
+          subject-checksums: ${{ env.SUBJECTS_FILE }}
+          predicate-type: ${{ inputs.predicate-type }}
+          predicate-path: ${{ env.PREDICATE_FILE }}
+
+      # No `push-to-registry`, deliberately. It would store the attestation
+      # as an OCI referrer, which SLSA prefers long-term, but it costs this
+      # job `packages: write` — a write capability on the registry, in the
+      # one repository whose whole value is holding as little as possible.
+      # Measured in the lab: `gh attestation verify oci://<image>:<tag>`
+      # resolves and passes without it, against GitHub's attestation store.
+      # Revisit as a written decision, not as a default.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest-image
+        if: steps.manifest.outputs.mode == 'image' && steps.manifest.outputs.predicate == 'false'
+        with:
+          subject-name: ${{ inputs.image-name }}
+          subject-digest: ${{ inputs.image-digest }}
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest-image-predicate
+        if: steps.manifest.outputs.mode == 'image' && steps.manifest.outputs.predicate == 'true'
+        with:
+          subject-name: ${{ inputs.image-name }}
+          subject-digest: ${{ inputs.image-digest }}
+          predicate-type: ${{ inputs.predicate-type }}
+          predicate-path: ${{ env.PREDICATE_FILE }}
+
+      - name: Publish the Sigstore bundle back to the caller
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.manifest.outputs.bundle-artifact }}
+          path: >-
+            ${{ steps.attest.outputs.bundle-path
+            || steps.attest-image.outputs.bundle-path
+            || steps.attest-predicate.outputs.bundle-path
+            || steps.attest-image-predicate.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 7
+...

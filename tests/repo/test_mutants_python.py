@@ -5,7 +5,7 @@ Each row plants a repository (a package, its tests and mutmut's own
 on it, asserting the leg's exact words: a survivor red by its module
 and function, a mutant no test reaches red by name, a timeout green
 and counted killed, a shard's share, a shard with no mutant, the
-gate's judgement of a touched module alone (#2698), a run
+gate's judgement of a touched function alone (#2698, #3089), a run
 red at its baseline, a package with no mutant, and the canon's shape,
 a mutated package named `belt`. mutmut is given what it is designed
 for (#2706): its section names the unit suite, so a repository row
@@ -46,12 +46,19 @@ def test_spin() -> None:
     assert spin.spin(0) == 0
     assert spin.spin(3) == 3
 """
-WEAK = '''"""A module its test never checks."""
-
+# Beside the chain's function in one module: one its test never checks,
+# and one under a decorator, where mutmut makes no mutant.
+BESIDE = '''
 
 def weak(a: int) -> bool:
     """Called, and its answer never checked."""
     return a > 0
+
+
+@functools.cache
+def held(a: int) -> int:
+    """Double."""
+    return a * 2
 '''
 # The canon's shape: the package mutated is `belt` itself, so the tree
 # the belt sits in must not come before the copy.
@@ -194,36 +201,49 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
 @pytest.mark.parametrize(
     "row",
     [
-        ("pkg/chain.py", "1 mutant(s), 1 killed, shard 1/1"),
-        ("pkg/__init__.py", "shard 1/1 holds none of the 3 mutant(s)"),
+        pytest.param(
+            ('"""Add."""', "total", "1 mutant(s), 1 killed, shard 1/1"),
+            id="a function",
+        ),
+        pytest.param(
+            (
+                '"""Double."""',
+                "held",
+                "shard 1/1 holds none of the 3 mutant(s)",
+            ),
+            id="a decorated function",
+        ),
     ],
-    ids=["a function", "a docstring"],
 )
-def test_the_gate_judges_the_touched_module_alone(
-    row: tuple[str, str],
+def test_the_gate_judges_the_touched_function_alone(
+    row: tuple[str, str, str],
     tmp_path: Path,
     mutants_gate: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`pkg.weak`'s survivors are nobody's here, and `pkg` holds no mutant.
+    """`weak`'s survivors, in the same file, are nobody's here (#3089).
 
-    For `pkg.x*` mutmut generates every mutant and runs its stats, then
-    asserts "Filtered for specific mutants, but nothing matches" and
-    exits 1; its list still names the others'.
+    `held` has no mutant: mutmut generates every mutant and runs its
+    stats, then asserts "Filtered for specific mutants, but nothing
+    matches" and exits 1; its list still names the others'.
     """
-    path, said = row
-    tests = support.CHAIN_TESTS.replace("import chain", "import chain, weak")
-    tests += "\n\ndef test_weak() -> None:\n    weak.weak(5)\n"
+    docstring, name, said = row
+    tests = support.CHAIN_TESTS + "    chain.weak(5)\n    assert chain.held(2) == 4\n"
     root = support.chain_tree(tmp_path / "repo", tests, track)
-    (root / "pkg" / "weak.py").write_text(WEAK)
+    module = root / "pkg" / "chain.py"
+    chain = support.CHAIN.replace("\n\n\n", "\n\nimport functools\n\n\n", 1)
+    module.write_text(chain + BESIDE)
     track(root)
     mutants_gate(root)
-    with (root / path).open("a") as file:
-        file.write("# touched\n")
+    module.write_text(module.read_text().replace(docstring, '"""Changed."""'))
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
     assert status == 0, err
+    assert (
+        f"test:python-mutants: python: shard 1/1 judges 1 of 1 function(s):\n"
+        f"  pkg.chain:{name}\n"
+    ) in out
     assert out.endswith(f"test:python-mutants: python: {said}\n")
 
 

@@ -9,13 +9,55 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mutation_diff, tracked
+from belt import findings, mutation_diff, tracked
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
 
+# A Python file: two functions, one decorated, a name defined twice, and
+# a class with a method. A row edits it, and names what that touches.
+SOURCE = '''"""A module."""
+
+import functools
+
+LIMIT = 3
+
+
+def one(a: int) -> int:
+    """Add."""
+    b = a + 1  # pragma: no mutate -- a reason
+    b += LIMIT
+    return b  # the last line
+
+
+# Above the decorator.
+@functools.cache
+@functools.wraps(one)
+def two(a: int) -> int:
+    return a
+
+
+class Box:
+    """A box."""
+
+    side = 2
+
+    async def size(self) -> int:
+        return self.side
+
+    @property
+    def flat(self) -> int:
+        return 1
+
+    @flat.setter
+    def flat(self, value: int) -> None:
+        self.side = value
+
+
+LAST = 1
+'''
 LINES = "".join(f"line {n}\n" for n in range(1, 9))
 
 
@@ -225,6 +267,106 @@ def test_every_path_is_named_once_as_it_is_on_disk(change: Change) -> None:
         "old.rs",
         'é "x".rs',
     ]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param(("b = a + 1", "b = a + 2", ["one"]), id="a changed body"),
+        pytest.param(("    b += LIMIT\n", "", ["one"]), id="a deleted line"),
+        pytest.param(("(one)", "(len)", ["two"]), id="a changed decorator"),
+        pytest.param(("@functools.cache\n", "", ["two"]), id="a removed decorator"),
+        pytest.param(
+            ("  # pragma: no mutate -- a reason", "", ["one"]), id="a removed pragma"
+        ),
+        pytest.param(("  # the last line", "", ["one"]), id="the last line's comment"),
+        pytest.param(("self.side\n", "self.side + 1\n", ["Box.size"]), id="a method"),
+        pytest.param(("return 1", "return 2", ["Box.flat"]), id="a name twice, first"),
+        pytest.param(
+            ("self.side = value", "self.side = 1", ["Box.flat"]),
+            id="a name twice, last",
+        ),
+        pytest.param(
+            ("    @flat.setter\n", "    @flat.deleter\n", ["Box.flat"]),
+            id="a name twice, its decorator",
+        ),
+        pytest.param(
+            ("async def size", "def size", ["Box.size"]), id="no longer async"
+        ),
+        pytest.param(("def one(", "def uno(", ["uno"]), id="a new name"),
+        pytest.param(("LIMIT = 3\n", "LIMIT = 3\nMORE = 4\n", []), id="moved lines"),
+        pytest.param(("# Above", "# Over", []), id="the line above a function"),
+        pytest.param(("    side = 2", "    side = 3", []), id="a class's constant"),
+        pytest.param(("LAST = 1", "LAST = 2", []), id="a constant"),
+        pytest.param(("A module.", "The module.", []), id="a docstring"),
+    ],
+)
+def test_a_function_is_touched_when_its_text_differs(
+    row: tuple[str, str, list[str]], change: Change
+) -> None:
+    """From its first decorator to its last line, comments included (#3089)."""
+    old, new, touched = row
+    change.write("a.py", SOURCE)
+    base = change.commit()
+    assert old in SOURCE
+    change.write("a.py", SOURCE.replace(old, new))
+    assert mutation_diff.functions("a.py", base) == touched
+
+
+EVERY = ["one", "two", "Box.size", "Box.flat"]
+
+
+def test_every_function_of_a_file_the_base_does_not_hold_is_touched(
+    change: Change,
+) -> None:
+    """A new file, and a renamed one, whose text the base holds by another name."""
+    change.write("old.py", SOURCE)
+    base = change.commit()
+    change.git("mv", "old.py", "renamed.py")
+    change.write("new.py", SOURCE)
+    assert mutation_diff.functions("new.py", base) == EVERY
+    assert mutation_diff.functions("renamed.py", base) == EVERY
+
+
+def test_a_name_that_reads_as_an_option_is_a_path(change: Change) -> None:
+    """The base is asked for the file, never given a flag."""
+    change.write("-a.py", SOURCE)
+    base = change.commit()
+    change.write("-a.py", SOURCE.replace("a + 1", "a + 2"))
+    assert mutation_diff.functions("-a.py", base) == ["one"]
+
+
+def test_a_base_that_does_not_parse_holds_no_function(change: Change) -> None:
+    """Every function of the tree's file is touched."""
+    change.write("a.py", f"{SOURCE}def (\n")
+    base = change.commit()
+    change.write("a.py", SOURCE)
+    assert mutation_diff.functions("a.py", base) == EVERY
+
+
+def test_a_file_of_the_tree_that_does_not_parse_is_refused_by_name(
+    change: Change,
+) -> None:
+    """The file, and the parser's own words."""
+    change.write("a.py", SOURCE)
+    base = change.commit()
+    change.write("a.py", "def (\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        mutation_diff.functions("a.py", base)
+    assert refused.value.subject == "a.py"
+    assert str(refused.value) == "does not parse: invalid syntax (a.py, line 1)"
+
+
+def test_functions_at_a_base_git_does_not_hold_are_gits_refusal(
+    change: Change,
+) -> None:
+    """A base that cannot be read is never a file it does not hold."""
+    change.write("a.py", SOURCE)
+    with pytest.raises(tracked.GitUnanswerableError) as refused:
+        mutation_diff.functions("a.py", "a" * 40)
+    assert str(refused.value) == (
+        "git could not say what the change touched (exit 128): fatal: not a tree object"
+    )
 
 
 def test_a_base_git_does_not_hold_is_gits_refusal(change: Change) -> None:

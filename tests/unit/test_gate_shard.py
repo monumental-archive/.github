@@ -46,7 +46,7 @@ COSTS = gate_shard.Costs(
     ceiling=128,
     languages={
         "mutants": {"rust": 4, "go": 4, "python": 48, "typescript": 1},
-        "deep-tests": {"python": 8, "typescript": 1, "rust": 1},
+        "deep-tests": {"python": 8, "typescript": 1},
     },
 )
 
@@ -561,12 +561,6 @@ def test_no_file_holds_no_count() -> None:
     assert gate_shard.counts_of({}, COSTS) == gate_shard.Counts()
 
 
-def test_a_count_of_one_needs_no_share() -> None:
-    """A language with no shard support may still be counted once."""
-    got = gate_shard.counts_of({"deep-tests": {"rust": 1}}, COSTS)
-    assert got == gate_shard.Counts(languages={"deep-tests": {"rust": 1}})
-
-
 def test_every_unknown_language_is_named(planted_state: Planted) -> None:
     """Two that are not languages: two lines, not the first alone."""
     got = planted_state.red(THREE, "[mutants]\ncobol = 2\nzig = 2\n")
@@ -575,6 +569,13 @@ def test_every_unknown_language_is_named(planted_state: Planted) -> None:
         f"shards.toml: [mutants] cobol: not a language {known}",
         f"shards.toml: [mutants] zig: not a language {known}",
     ] == got
+
+
+def test_the_deep_tests_take_no_rust_count(planted_state: Planted) -> None:
+    """Rust's deep tests are one job, so even a count of 1 is refused (#3095)."""
+    assert planted_state.red(THREE, "[deep-tests]\nrust = 1\n") == [
+        "shards.toml: [deep-tests] rust: not a language (python, typescript)"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -621,16 +622,6 @@ def test_a_task_that_does_not_exist(planted_state: Planted) -> None:
         )
     ]
     assert want == got
-
-
-def test_a_language_with_no_shard_support(planted_state: Planted) -> None:
-    """Deep-test Rust properties run as one job: a count above 1 is red."""
-    assert planted_state.red(THREE, "[deep-tests]\nrust = 2\n") == [
-        (
-            "shards.toml: [deep-tests] rust = 2: rust has no way to take a share"
-            " there, so every shard would run all of it"
-        )
-    ]
 
 
 def test_a_dependency_nothing_defines(planted_state: Planted) -> None:
@@ -870,7 +861,6 @@ typescript = 1
 [shards.deep-tests]
 python = 1
 typescript = 1
-rust = 1
 """
 
 
@@ -984,7 +974,7 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
         ceiling=256,
         languages={
             "mutants": {"rust": 1, "go": 1, "python": 1, "typescript": 1},
-            "deep-tests": {"python": 1, "typescript": 1, "rust": 1},
+            "deep-tests": {"python": 1, "typescript": 1},
         },
     )
     assert gate_shard.load(path) == want
@@ -1360,13 +1350,22 @@ def test_a_split_properties_leg_is_no_test_split(
     ]
 
 
+# `plan deep-tests` whole, at the canon's own counts: none for Rust (#3095).
+DEEP_TESTS_PLAN = [
+    "python-shards=[1, 2, 3, 4, 5, 6, 7, 8]",
+    "python-of=8",
+    "typescript-shards=[1]",
+    "typescript-of=1",
+]
+
+
 def test_a_per_language_plan_reads_no_task(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`plan deep-tests` prints its counts where the matrix could not be laid out."""
     gate.plant({"mise.toml": '[tasks.test]\ndepends = ["test:gone"]\n'}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
-    assert capfd.readouterr().out.splitlines()[-2:] == ["rust-shards=[1]", "rust-of=1"]
+    assert capfd.readouterr().out.splitlines() == DEEP_TESTS_PLAN
 
 
 @pytest.mark.parametrize(
@@ -1385,17 +1384,7 @@ def test_a_per_language_plan_reads_no_task(
                 "typescript-of=8",
             ],
         ),
-        (
-            "deep-tests",
-            [
-                "python-shards=[1, 2, 3, 4, 5, 6, 7, 8]",
-                "python-of=8",
-                "typescript-shards=[1]",
-                "typescript-of=1",
-                "rust-shards=[1]",
-                "rust-of=1",
-            ],
-        ),
+        ("deep-tests", DEEP_TESTS_PLAN),
     ],
 )
 def test_a_per_language_plan_counts_from_one(
@@ -1553,19 +1542,27 @@ def test_a_pull_request_touching_none_of_a_language_plans_no_runner(
 
 
 @pytest.mark.parametrize(
-    ("path", "language"),
+    ("change", "language"),
     [
-        ("src/lib.rs", "rust"),
-        ("src/a.go", "go"),
-        ("src/a.py", "python"),
-        ("src/a.ts", "typescript"),
+        ({"src/lib.rs": "one\ntwo\n"}, "rust"),
+        ({"src/a.go": "one\ntwo\n"}, "go"),
+        ({"src/a.py": "def one(): ...\ndef two(): ...\n"}, "python"),
+        ({"src/a.ts": "one\ntwo\n"}, "typescript"),
     ],
+    ids=["rust", "go", "python", "typescript"],
 )
 def test_a_pull_request_touching_a_language_plans_its_count(
-    path: str, language: str, changed: Changed, capfd: pytest.CaptureFixture[str]
+    change: dict[str, str],
+    language: str,
+    changed: Changed,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The language's own count, and the other languages none."""
-    changed.commit({path: "one\ntwo\n"})
+    """The language's own count, and the other languages none.
+
+    Python takes a runner for each function touched, so its change
+    touches as many as its count (#3089).
+    """
+    changed.commit(change)
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
     want = planned({language: COUNTED[language]})
@@ -1603,7 +1600,7 @@ def test_a_pull_requests_deep_tests_plan_reads_no_change(
     changed.commit({"README.md": "other words\n"})
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
-    assert capfd.readouterr().out.splitlines()[-2:] == ["rust-shards=[1]", "rust-of=1"]
+    assert capfd.readouterr().out.splitlines() == DEEP_TESTS_PLAN
 
 
 @pytest.mark.parametrize("command", [["plan"], ["plan", "mutants"], ["union", "r"]])
