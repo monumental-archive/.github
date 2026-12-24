@@ -15,27 +15,16 @@ check it. And the archive must list more than half as many entries as
 the tree tracks: a smoke test that it holds the tagged tree, not an
 empty or truncated stream.
 
-Exit status: 0 built, 1 refused, else git's own failing status.
+Exit status: 0 built, 1 refused, git's own refusal among them.
 """
 
 import argparse
 import hashlib
-import subprocess
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from belt import findings, inputs, workflow_command
-
-
-def git(*args: str) -> bytes:
-    """Run git in the checkout; a failing git ends the step with its status.
-
-    Returns:
-        Its standard output.
-
-    """
-    return subprocess.run(["git", *args], stdout=subprocess.PIPE, check=True).stdout
+from belt import findings, inputs, tracked, workflow_command
 
 
 def archive(base: str, version: str, out: Path) -> str:
@@ -45,9 +34,9 @@ def archive(base: str, version: str, out: Path) -> str:
         The archive's sha256.
 
     """
-    git(
-        "archive", "--format=tar.gz", f"--prefix={base}/", "-o", str(out), f"v{version}"
-    )
+    tag = f"v{version}"
+    command = ["archive", "--format=tar.gz", f"--prefix={base}/", "-o", str(out), tag]
+    tracked.answer(f"archive {tag}", command)
     return hashlib.sha256(out.read_bytes()).hexdigest()
 
 
@@ -78,10 +67,10 @@ def build() -> str:
         )
     with tarfile.open(shipped) as tar:
         count = len(tar.getmembers())
-    tracked = len(git("ls-files").splitlines())
-    if 2 * count <= tracked:
+    files = len(tracked.tracked())
+    if 2 * count <= files:
         raise findings.RefusedError(
-            f"archive lists {count} entries for {tracked} tracked files", annotate=True
+            f"archive lists {count} entries for {files} tracked files", annotate=True
         )
     return f"{base}.tar.gz: {count} entries, digest {a}"
 
@@ -90,14 +79,11 @@ def main(argv: list[str]) -> int:
     """Run the step.
 
     Returns:
-        The exit status: 0 built, 1 refused, else git's.
+        The exit status: 0 built, 1 refused.
 
     """
     argparse.ArgumentParser(
         prog="belt source-archive", description="Run the step"
     ).parse_args(argv)
-    try:
-        workflow_command.notice(build())
-    except subprocess.CalledProcessError as e:
-        return e.returncode
+    workflow_command.notice(build())
     return 0

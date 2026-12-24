@@ -25,21 +25,22 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import source_archive
-from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import shared as support
 
 COMMAND = "source-archive"
 VERSION = "1.3.4"
 
 GIT_STUB = """#!/usr/bin/env bash
 # Stub `git`: `archive ... -o OUT REF` copies the next planted archive;
-# `ls-files` prints STUB_TRACKED lines; STUB_FAIL fails `archive`.
+# `ls-files` lists STUB_TRACKED names; STUB_FAIL fails `archive`.
 set -euo pipefail
 printf '%s\\n' "$*" >> "${STUB_LOG}"
 case $1 in
-  ls-files) for ((i = 0; i < STUB_TRACKED; i++)); do echo "file${i}"; done ;;
+  ls-files) for ((i = 0; i < STUB_TRACKED; i++)); do printf 'file%s\\0' "${i}"; done ;;
   archive)
     if [[ -n ${STUB_FAIL} ]]; then echo "fatal: not a valid object" >&2; exit 128; fi
     n=$(cat "${STUB_COUNTER}" 2> /dev/null || echo 0)
@@ -306,19 +307,19 @@ def test_an_empty_archive_is_refused(
     )
 
 
-def test_a_failing_git_fails_the_step_with_its_status(
+def test_a_failing_git_fails_the_step_in_its_words(
     capfd: pytest.CaptureFixture[str], archive: Archive
 ) -> None:
-    """A tag git cannot archive: git's run.returncode and message.
-
-    git's message is its own stderr, which the call reads.
-    """
+    """A tag git cannot archive: one finding, git's status and message in it."""
     data = tarball(1)
     archiving = archive((data, data), tracked=1, fail=True)
     status = launcher.ended(lambda: source_archive.main([]))
     run = archiving.ran(status, capfd.readouterr())
-    assert run.returncode == support.GIT_FATAL
-    assert run.stderr == "fatal: not a valid object\n"
+    assert run.returncode == 1
+    assert run.stderr == (
+        "source-archive: git could not archive v1.3.4 (exit 128):"
+        " fatal: not a valid object\n"
+    )
     assert not run.stdout
 
 

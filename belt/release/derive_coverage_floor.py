@@ -49,7 +49,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure, decoded, findings, inputs
+from belt import coverage_floor, coverage_measure, decoded, findings, inputs, tracked
 from belt.release import coverage_figures as figures
 from belt.skipped import skipped
 
@@ -181,12 +181,8 @@ def derive(version: str) -> int:
     if record is None:
         emit("")
         return skipped(f"no {coverage_floor.DEFAULT_PATH}")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    command = ["rev-parse", "HEAD"]
+    sha = tracked.answer("name the commit to measure", command).decode().strip()
     legs = read(sha) or measured(sha)
     source = f"{legs}\n{extension(sha)}\n"
     coverage_floor.derive(coverage_floor.DEFAULT_PATH, record, source, f"v{version}")
