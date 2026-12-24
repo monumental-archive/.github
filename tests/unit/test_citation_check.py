@@ -321,7 +321,7 @@ def test_a_reuse_that_does_not_parse_is_red(
     tree.plant({"REUSE.toml": "[[annotations]\n", "CITATION.cff": "x\n"})
     status, out, err = run(capfd)
     assert (status, out) == (1, "")
-    assert err.startswith("lint:citation: REUSE.toml does not parse: "), err
+    assert err.startswith("lint:citation: REUSE.toml: Expected ']]' "), err
 
 
 def test_the_absence_of_a_source_is_a_refusal(tree: Tree) -> None:

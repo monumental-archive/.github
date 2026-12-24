@@ -494,7 +494,7 @@ def collected(served: Server, database: str, reports: Path) -> pc.Report:
     """
     assert pc.main(teardown(served, database)) == 0
     (written,) = reports.glob("*.json")
-    report = pc.decode(written.read_bytes())
+    report = pc.read_report(written)
     assert isinstance(report, pc.Report), report
     return report
 

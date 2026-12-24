@@ -359,8 +359,7 @@ def test_a_belt_config_not_utf8_is_an_error(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        "lint:audit-scheduled: mise/config.toml is not TOML:"
-        " not UTF-8: byte 7 cannot be decoded\n"
+        "lint:audit-scheduled: mise/config.toml: not UTF-8: byte 7 cannot be decoded\n"
     )
 
 
