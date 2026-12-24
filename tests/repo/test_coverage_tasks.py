@@ -538,9 +538,8 @@ def test_python_run_outside_measured_reports_no_figure(
         "coverage:check: python: the test run measured no Python — its test"
         ' command runs\n  pytest through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
         ' "${ORG_CANON_DIR:?}" measured (#1667,'
-        " #2177): `measured pytest …` or\n  `measured python3 -m pytest …`;"
-        " any other Python command is not measured,\n  or no suite ran under"
-        " mise\n"
+        " #2177): `measured pytest …`;\n  any other Python command is not"
+        " measured, or no suite ran under mise\n"
     ) in done.stderr
     assert "python" not in done.stdout
 

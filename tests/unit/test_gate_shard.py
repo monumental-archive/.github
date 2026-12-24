@@ -508,23 +508,31 @@ def test_a_count_on_a_task_the_tree_gives_nothing_to_run(
     ]
 
 
-def test_a_count_on_a_task_with_no_adapter(planted_state: Planted) -> None:
-    """Cargo test cannot take a share: red, by name, never run n times."""
-    got = planted_state.red(THREE, '[test]\n"test:rs" = 2\n')
-    assert got == [
-        (
-            "shards.toml: [test] test:rs = 2: its command runs no runner the belt"
-            " can take a share of (the property tasks, or pytest, vitest, nextest"
-            " or go test through measured), so every shard would run all of it"
-        )
+def test_a_count_is_planned_whatever_the_command(plan_state: Plan) -> None:
+    """The plan reads no command: the shard refuses one no runner takes (#3094)."""
+    files = plan_state.plant(THREE, '[test]\n"test:rs" = 2\n')
+    rows = legs(gate_shard.plan(COSTS, files, plan_state.tree))
+    assert [r for r in rows if r[1] == "test:rs"] == [
+        ("test", "test:rs", 1, 2),
+        ("test", "test:rs", 2, 2),
     ]
 
 
-def test_a_count_of_one_on_a_task_with_no_adapter(plan_state: Plan) -> None:
-    """One shard is the whole task: no adapter is needed to run it once."""
-    files = plan_state.plant(THREE, '[test]\n"test:rs" = 1\n')
+def test_a_command_over_two_lines_takes_its_count(plan_state: Plan) -> None:
+    """`measured` on one line and its command on the next, as edtf's task (#3094)."""
+    plan_state.hold({
+        "mise-tasks/test": (
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
+            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured \\\n'
+            "  cargo nextest run --workspace\n"
+        )
+    })
+    files = [*plan_state.plant("", "[test]\ntest = 2\n"), "mise-tasks/test"]
     rows = legs(gate_shard.plan(COSTS, files, plan_state.tree))
-    assert ("test", "test:rs", 1, 1) in rows
+    assert [r for r in rows if r[0] == "test"] == [
+        ("test", "test", 1, 2),
+        ("test", "test", 2, 2),
+    ]
 
 
 def test_a_count_on_a_leg_with_no_task(planted_state: Planted) -> None:
@@ -723,70 +731,6 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
         ("test", "test:belt", 1, 1),
         ("test", "test:own", 1, 1),
     ]
-
-
-# A task's command names the runner it takes a share through.
-@pytest.mark.parametrize(
-    ("line", "want"),
-    [
-        (
-            (
-                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" measured pytest tests'
-            ),
-            "pytest",
-        ),
-        ("pytest tests", None),
-        (
-            (
-                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" python-properties gate'
-            ),
-            "python-properties",
-        ),
-        ('echo "test:python-properties: no prop_*.py tracked, skipped"', None),
-        (
-            (
-                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" typescript-properties gate'
-            ),
-            "typescript-properties",
-        ),
-        ('echo "typescript-properties: skipped"', None),
-        (
-            (
-                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" measured pnpm exec vitest run'
-            ),
-            "vitest",
-        ),
-        (
-            (
-                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" measured cargo nextest run --workspace'
-            ),
-            "nextest",
-        ),
-        (
-            (
-                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" measured go test ./...'
-            ),
-            "go test",
-        ),
-        ("pnpm exec vitest run", None),
-        (
-            (
-                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" measured cargo test'
-            ),
-            None,
-        ),
-    ],
-)
-def test_each_runner(line: str, want: str | None) -> None:
-    """Each adapter, read off the line that runs it."""
-    assert want == gate_shard.adapter({"run": line})
 
 
 # A malformed command line is the usage exit, never a run.
@@ -1022,60 +966,15 @@ def test_the_task_table_reads_every_shape_a_config_holds(tmp_path: Path) -> None
 
 
 def test_a_task_directory_at_the_root_holds_file_tasks(tmp_path: Path) -> None:
-    """Each tracked file there is a task by its path, its text its source.
-
-    A task directory below the root is not mise's, and a file the tree
-    tracks but no longer holds is a task with no source.
-    """
-    (tmp_path / "mise-tasks" / "test").mkdir(parents=True)
-    (tmp_path / "mise-tasks" / "test" / "unit").write_text("pytest unit\n")
-    files = [
-        "mise-tasks/test/unit",
-        "mise-tasks/test/gone",
-        "sub/mise-tasks/test/deep",
-    ]
+    """Each tracked file there is a task by its path; one below the root is none."""
+    files = ["mise-tasks/test/unit", "sub/mise-tasks/test/deep"]
     got = gate_shard.task_table(files, tmp_path, tmp_path / "no-belt.toml")
-    assert got == {
-        "test:unit": {"file": "mise-tasks/test/unit", "source": "pytest unit\n"},
-        "test:gone": {"file": "mise-tasks/test/gone"},
-    }
-
-
-def test_a_file_task_carries_its_files_text(tmp_path: Path) -> None:
-    """A config's `file` resolves from the config's root; one that cannot stays."""
-    (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "t.sh").write_text("pytest\n")
-    (tmp_path / "mise.toml").write_text(
-        '[tasks.a]\nfile = "scripts/t.sh"\n'
-        '[tasks.b]\nfile = "{{ env.GATE_SHARD_UNSET }}/t.sh"\n'
-        '[tasks.c]\nfile = "scripts/none.sh"\n'
-    )
-    got = gate_shard.task_table(["mise.toml"], tmp_path, tmp_path / "no-belt.toml")
-    assert got == {
-        "a": {"file": "scripts/t.sh", "source": "pytest\n"},
-        "b": {"file": "{{ env.GATE_SHARD_UNSET }}/t.sh"},
-        "c": {"file": "scripts/none.sh"},
-    }
-
-
-def test_the_belt_names_its_own_directory(tmp_path: Path) -> None:
-    """A belt task's `file` under ORG_BELT_DIR resolves to the belt beside it."""
-    belt = tmp_path / "belt" / "config.toml"
-    (belt.parent / "tasks").mkdir(parents=True)
-    (belt.parent / "tasks" / "x").write_text("echo x\n")
-    belt.write_text('[tasks."lint:x"]\nfile = "{{ env.ORG_BELT_DIR }}/tasks/x"\n')
-    got = gate_shard.task_table([], tmp_path, belt)
-    assert got == {
-        "lint:x": {"file": "{{ env.ORG_BELT_DIR }}/tasks/x", "source": "echo x\n"},
-    }
+    assert got == {"test:unit": {"file": "mise-tasks/test/unit"}}
 
 
 def test_a_root_definition_wins(tmp_path: Path) -> None:
     """A root config over a task directory, a task directory over the belt."""
     (tmp_path / "mise.toml").write_text('[tasks."lint:a"]\nrun = "repo"\n')
-    (tmp_path / "mise-tasks").mkdir()
-    for name in ("lint:a", "lint:b"):
-        (tmp_path / "mise-tasks" / name.replace(":", "_")).write_text("dir\n")
     belt = tmp_path / "belt.toml"
     belt.write_text(
         '[tasks."lint:a"]\nrun = "belt"\n[tasks."lint:b"]\nrun = "belt"\n'
@@ -1085,8 +984,8 @@ def test_a_root_definition_wins(tmp_path: Path) -> None:
     got = gate_shard.task_table(files, tmp_path, belt)
     assert got == {
         "lint:a": {"run": "repo"},
-        "lint_a": {"file": "mise-tasks/lint_a", "source": "dir\n"},
-        "lint_b": {"file": "mise-tasks/lint_b", "source": "dir\n"},
+        "lint_a": {"file": "mise-tasks/lint_a"},
+        "lint_b": {"file": "mise-tasks/lint_b"},
         "lint:b": {"run": "belt"},
         "lint:c": {"run": "belt"},
     }
@@ -1108,22 +1007,6 @@ def test_a_task_with_a_command_runs(task: gate_shard.Task) -> None:
 def test_a_task_without_a_command_does_not_run(task: gate_shard.Task) -> None:
     """An empty run, or depends alone, is no command."""
     assert not gate_shard.runs(task)
-
-
-@pytest.mark.parametrize(
-    ("task", "want"),
-    [
-        ({"run": "a"}, ["a"]),
-        ({"run": ["a", "b"]}, ["a", "b"]),
-        ({"run": ["a", {"task": "b"}]}, ["a"]),
-        ({"file": "scripts/x.sh"}, ["scripts/x.sh"]),
-        ({"depends": ["a"]}, []),
-    ],
-    ids=["a line", "a list", "a list with a task", "a file task", "no command"],
-)
-def test_a_tasks_lines(task: gate_shard.Task, want: list[str]) -> None:
-    """The lines an adapter is looked for in, from each shape of command."""
-    assert gate_shard.lines(task) == want
 
 
 def test_dependencies_by_pattern_and_shape(tmp_path: Path) -> None:

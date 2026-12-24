@@ -855,8 +855,8 @@ def resolved(
 ) -> Path | str:
     """Resolve a stanza's `file` as mise does: its env, then its root.
 
-    `given` names variables ahead of the environment: a caller that
-    knows the belt's directory states it (belt/gate_shard.py).
+    `given` names variables ahead of the environment: `own_belt`'s, the
+    belt's own directory.
 
     Returns:
         The task file's path, or what stops it resolving.

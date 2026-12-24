@@ -1,17 +1,18 @@
 """Hand a test command's share to its runner, in the runner's terms (#2160).
 
-    belt shard-runner -- <command> [<argument>…]
+`runner` reads which of four runners a test command runs, or none, and
+starts nothing (#3094). `share` and `measured` ask it, and nothing else
+says which runner a command runs.
 
 `measured` calls `share` whenever ORG_SHARD names a shard other than
-1/1 (belt/shard.py); the command prints the command it hands on,
-NUL-separated. It reads the command the repository's `test` task gives
-`measured`, lists the runner's population, deals it (`shard.deal`,
+1/1 (belt/shard.py), with the command the repository's `test` task gave
+it. `share` lists the runner's population, deals it (`shard.deal`,
 longest first by the times the default branch kept, #2664), hands the
 runner this shard's share, and writes the shard's report (what it
 chose from, what it kept) for the gate's union check. Where the row
 records (ORG_SHARD_REPORTS), it also asks the runner for each unit's
 time, in the report the runner is designed to write
-(belt/shard_times.py reads each). Four runners, each in its own terms:
+(belt/shard_times.py reads each). Each runner in its own terms:
 
     vitest    the population is vitest's own `list --filesOnly
               --json`, with the run's own arguments, each file named
@@ -35,9 +36,9 @@ time, in the report the runner is designed to write
               adapter writes, whose JUnit report records each test's
               time. A shard dealt none runs `true`: nextest's default
               --no-tests=auto is exit 4.
-    pytest    no shard of its own (#2177): a run is `pytest …` or
-              `<python> -m pytest …`. The population is the test files
-              its own arguments collect (`--collect-only
+    pytest    no shard of its own (#2177): a run is `pytest …`. The
+              population is the test files its own arguments collect, on
+              the belt's pytest environment (`--collect-only
               --verbosity=-1 -o verbosity_test_cases=-1`, with the
               arguments every belt pytest run carries,
               belt/pytest_run.py, so rooted at the working directory and
@@ -72,23 +73,19 @@ THE VITEST PROTOCOL, here and nowhere else:
                          milliseconds}`, as JSON; only where the row
                          records.
 
-A command with none of the four goes unchanged: `measured` also runs
-a task's setup lines, and the belt's property runners take their share
-themselves: the Python one from the same deal (`shard.dealt`), the
-TypeScript one as a share of the runs. The plan refuses a count above 1
-on a task whose command names no adapter before any runner starts, and
-the gate's union check reds a sharded task none of whose shards
-reported a share, so a whole suite run on every shard is red either
-way.
+A command with none of the four is refused before it starts (#3094):
+every shard would run all of it. The belt's property runners take their
+share themselves and never come here: the Python one from the same deal
+(`shard.dealt`), the TypeScript one as a share of the runs. The gate's
+union check reds a sharded task none of whose shards reported a share,
+which is a task that never reached `measured`.
 
 stdlib only.
 """
 
-import argparse
 import itertools
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -96,8 +93,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, pytest_run, shard
-from belt.coverage_js_runner import LAUNCHERS, SUBCOMMANDS
+from belt import decoded, findings, pytest_env, pytest_run, shard
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -193,8 +189,28 @@ GO_BUILD = frozenset({
     "-toolexec",
 })
 
-# The interpreters a `<python> -m pytest` run may start with.
-PYTHONS = re.compile(r"python(3(\.[0-9]+)?)?")
+# What may stand before `vitest` in a run: pnpm's ways of running a
+# dependency's binary, or nothing. A path ending in `/vitest`
+# (`node_modules/.bin/vitest`) is the binary itself.
+LAUNCHERS = (
+    (),
+    ("pnpm",),
+    ("pnpm", "exec"),
+)
+
+# vitest subcommands other than `run`; a command given one of them is not
+# the suite's run. An argument that is none of them is a file filter or
+# an option, which `vitest run` takes as it is.
+SUBCOMMANDS = frozenset({
+    "watch",
+    "dev",
+    "bench",
+    "init",
+    "list",
+    "related",
+    "typecheck",
+})
+
 # The vitest protocol's variables (the module's docstring).
 SHARE = "ORG_SHARD_SHARE"
 DURATIONS = "ORG_SHARD_DURATIONS"
@@ -202,6 +218,64 @@ DURATIONS = "ORG_SHARD_DURATIONS"
 
 # The profile the nextest adapter's tool config names.
 PROFILE = "org"
+
+
+@dataclass(frozen=True)
+class Run:
+    """A command read as one runner's run."""
+
+    # The runner: `pytest`, `vitest`, `nextest` or `go test`.
+    name: str
+    # The command's words that start the runner, less its subcommand.
+    head: list[str]
+    # The run's own arguments, after its subcommand.
+    rest: list[str]
+
+
+def runner(command: Sequence[str]) -> Run | None:
+    """Read which runner a test command runs. Nothing is started.
+
+    A pytest run has one spelling, `pytest …`: `measured` puts it on
+    the belt's pytest environment. The others may follow what starts
+    them: vitest one of the LAUNCHERS alone, cargo and go any words.
+
+    Returns:
+        The run, or None where the command runs none of the four.
+
+    """
+    words = list(command)
+    if words[:1] == ["pytest"]:
+        return Run("pytest", words[:1], words[1:])
+    for at, word in enumerate(words):
+        name, head, rest = Path(word).name, words[: at + 1], words[at + 1 :]
+        if (
+            name == "vitest"
+            and tuple(words[:at]) in LAUNCHERS
+            and SUBCOMMANDS.isdisjoint(rest[:1])
+        ):
+            return Run("vitest", head, rest[1:] if rest[:1] == ["run"] else rest)
+        if name == "cargo" and rest[:2] == ["nextest", "run"]:
+            return Run("nextest", [*head, "nextest"], rest[2:])
+        if name == "go" and rest[:1] == ["test"]:
+            return Run("go test", head, rest[1:])
+    return None
+
+
+def pytest_command(command: Sequence[str]) -> list[str]:
+    """Put a `pytest …` command on the belt's pytest environment (#2498).
+
+    The arguments every belt pytest run carries (#2401) go after the
+    command's own, so the belt's `-c` is the one pytest reads (the last)
+    whatever the command names. No argument of the command's is read or
+    refused.
+
+    Returns:
+        The environment's interpreter running the command as a module.
+
+    An environment that cannot be built refuses through pytest_env.py.
+
+    """
+    return [pytest_env.python(), "-m", *command, *pytest_run.arguments()]
 
 
 @dataclass(frozen=True)
@@ -259,28 +333,18 @@ def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
     return done.stdout
 
 
-def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
+def vitest(run: Run, k: int, n: int) -> Handed:
     """Give a vitest run its share, through the repository's sequencer.
 
     Returns:
         The run with `--shard=k/n` and the share's file named in its
-        environment, and the durations' where the row records; None when
-        it is not a vitest run.
+        environment, and the durations' where the row records.
 
     Raises:
         findings.RefusedError: vitest's sharded listing is not the share.
 
     """
-    at = next((i for i, w in enumerate(command) if Path(w).name == "vitest"), None)
-    if at is None or tuple(command[:at]) not in LAUNCHERS:
-        return None
-    rest = list(command[at + 1 :])
-    if rest and rest[0] in SUBCOMMANDS:
-        return None
-    if rest and rest[0] == "run":
-        rest = rest[1:]
-    head = list(command[: at + 1])
-    listing = [*head, "list", "--filesOnly", "--json", *rest]
+    listing = [*run.head, "list", "--filesOnly", "--json", *run.rest]
     every = vitest_files(run_out(listing))
     mine = shard.dealt(every, k, n)
     env = handing(mine)
@@ -296,8 +360,8 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
             f" sequencer that reads {SHARE}); the files that differ:"
             f" {', '.join(differ)}"
         )
-    shard.report("vitest", " ".join(rest), every, mine)
-    return Handed([*head, "run", *rest, f"--shard={k}/{n}"], env)
+    shard.report("vitest", " ".join(run.rest), every, mine)
+    return Handed([*run.head, "run", *run.rest, f"--shard={k}/{n}"], env)
 
 
 def vitest_files(listing: bytes) -> list[str]:
@@ -328,38 +392,32 @@ def vitest_files(listing: bytes) -> list[str]:
     return sorted(files)
 
 
-def nextest(command: Sequence[str], k: int, n: int) -> Handed | None:
+def nextest(run: Run, k: int, n: int) -> Handed:
     """Give a `cargo nextest run` its share, one exact filterset per test.
 
     Returns:
         The command with this shard's filtersets, and the profile whose
         JUnit report records each test's time where the row records;
-        `true` for a shard dealt no test; None when it is not one.
+        `true` for a shard dealt no test.
 
     """
-    words = list(command)
-    at = next(
-        (
-            i
-            for i, word in enumerate(words)
-            if Path(word).name == "cargo" and words[i + 1 : i + 3] == ["nextest", "run"]
-        ),
-        None,
-    )
-    if at is None:
-        return None
-    head, rest = words[: at + 2], words[at + 3 :]
-    listing = [*head, "list", *rest, "--message-format", "json"]
+    listing = [*run.head, "list", *run.rest, "--message-format", "json"]
     every = matching(run_out(listing))
     mine = shard.dealt(every, k, n)
-    shard.report("nextest", " ".join(rest), every, mine)
+    shard.report("nextest", " ".join(run.rest), every, mine)
     if not mine:
         return Handed(["true"])
     chosen = [
         ["-E", f"binary_id(={binary}) & test(={test})"]
         for binary, _, test in (unit.partition(" ") for unit in mine)
     ]
-    return Handed([*head, "run", *rest, *junit(), *itertools.chain(*chosen)])
+    return Handed([
+        *run.head,
+        "run",
+        *run.rest,
+        *junit(),
+        *itertools.chain(*chosen),
+    ])
 
 
 def junit() -> list[str]:
@@ -401,39 +459,26 @@ def matching(listing: bytes) -> list[str]:
     return out
 
 
-def go_test(command: Sequence[str], k: int, n: int) -> Handed | None:
+def go_test(run: Run, k: int, n: int) -> Handed:
     """Give a `go test` its share of its packages.
 
     Returns:
         The command with its patterns replaced by this shard's packages,
         and where the go reader writes their times where the row
-        records; `true` for a shard that holds none; None when it is not
-        one.
+        records; `true` for a shard that holds none.
 
     """
-    words = list(command)
-    at = next(
-        (
-            i
-            for i, word in enumerate(words)
-            if Path(word).name == "go" and words[i + 1 : i + 2] == ["test"]
-        ),
-        None,
-    )
-    if at is None:
-        return None
-    rest = words[at + 2 :]
-    end = next((i for i, w in enumerate(rest) if w in GO_ARGS), len(rest))
-    flags, patterns = go_parted(rest[:end])
+    end = next((i for i, w in enumerate(run.rest) if w in GO_ARGS), len(run.rest))
+    flags, patterns = go_parted(run.rest[:end])
     build = [w for flag in flags if go_name(flag[0]) in GO_BUILD for w in flag]
-    listing = [*words[: at + 1], "list", *build, *(patterns or ["."])]
+    listing = [*run.head, "list", *build, *(patterns or ["."])]
     every = sorted(run_out(listing).decode().split())
     mine = shard.dealt(every, k, n)
     shard.report("go test", " ".join(patterns or ["."]), every, mine)
     if not mine:
         return Handed(["true"])
     return Handed(
-        [*words[: at + 2], *itertools.chain(*flags), *mine, *rest[end:]],
+        [*run.head, "test", *itertools.chain(*flags), *mine, *run.rest[end:]],
         reader=shard.recording("go test", ".go.json"),
     )
 
@@ -488,33 +533,26 @@ def listed(line: str) -> str:
     return file if sep else ""
 
 
-def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
+def pytest(run: Run, k: int, n: int) -> Handed:
     """Give a pytest run its share of its test files.
 
     Returns:
         The command as given, with an xunit1 JUnit report where the row
         records and every file outside this shard's share deselected;
-        `true` for a shard that holds none; None when it is not one.
+        `true` for a shard that holds none.
 
     """
-    match command:
-        case [program, *given] if Path(program).name == "pytest":
-            pass
-        case [program, "-m", "pytest", *given] if PYTHONS.fullmatch(Path(program).name):
-            pass
-        case _:
-            return None
-    listing = [
+    command = [*run.head, *run.rest]
+    listing = pytest_command([
         *command,
         "--collect-only",
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
-        *pytest_run.arguments(),
-    ]
+    ])
     files = {listed(line) for line in run_out(listing).decode().splitlines()} - {""}
     every = sorted(files)
     mine = shard.dealt(every, k, n)
-    shard.report("pytest", " ".join(given), every, mine)
+    shard.report("pytest", " ".join(run.rest), every, mine)
     if not mine:
         return Handed(["true"])
     report = shard.recording("pytest", ".pytest.xml")
@@ -527,52 +565,25 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
     return Handed([*command, *recorded, *others])
 
 
+# What hands each runner its share, by the name `runner` gives it.
+ADAPTERS = {"pytest": pytest, "vitest": vitest, "nextest": nextest, "go test": go_test}
+
+
 def share(command: Sequence[str], k: int, n: int) -> Handed:
     """Hand the command's runner this shard.
 
     Returns:
-        The command with its share, or as given when no adapter names it.
+        The command with its share, in the spelling it was given.
+
+    Raises:
+        findings.RefusedError: the command runs none of the four runners.
 
     """
-    for adapt in (vitest, nextest, pytest, go_test):
-        got = adapt(command, k, n)
-        if got is not None:
-            return got
-    return Handed(list(command))
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    command: list[str]
-
-
-def main(argv: list[str]) -> int:
-    """Print the command with this shard's share, NUL-separated.
-
-    A malformed shard, or a runner's share that could not be listed
-    or was not kept, is refused where it is found, status 1.
-
-    Returns:
-        0, or 2 for a bad command line.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt shard-runner",
-        description="Print the command with this shard's share, NUL-separated",
-    )
-    parser.add_argument(
-        "command",
-        nargs="+",
-        metavar="COMMAND",
-        help="after --: the command and its arguments",
-    )
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
-    command = args.command
-    named = shard.read()
-    out = command if named is None else share(command, *named).command
-    sys.stdout.write("".join(f"{w}\0" for w in out))
-    return 0
+    run = runner(command)
+    if run is None:
+        raise findings.RefusedError(
+            f"shard {k}/{n}: `{' '.join(command)}` runs no runner the belt can"
+            " take a share of (pytest, vitest, nextest or go test), so every"
+            " shard would run all of it"
+        )
+    return ADAPTERS[run.name](run, k, n)

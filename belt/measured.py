@@ -12,30 +12,27 @@ that line sits in. It ends in `os.execvpe`, as the shell it replaced
 ended in `exec` (#2313): this process becomes the command, so the exit
 status and the signals are the command's.
 
-A PYTEST RUN'S INTERPRETER FIRST (#2498): a pytest run (`pytest …` or
-`<python> -m pytest …`), floor or none, runs as `-m pytest` on the
-belt's pytest environment's interpreter (belt/pytest_env.py), before
-anything else reads the command, so a shard lists the run's files with
-the same pytest.
-
-THEN A SHARD (#2160): with ORG_SHARD naming one other than 1/1, the
+A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
 through the repository's own sequencer, nextest's exact filtersets, a
 share of pytest's files or of `go test`'s packages), dealt by the times
 the default branch kept (#2664), and the shard's report is written for the
-gate's union check; any other command goes as it is (a setup line, or a
-belt runner that reads ORG_SHARD itself). shard_runner.py reads the
+gate's union check; a command that runs none of them is refused, since
+every shard would run all of it (#3094). shard_runner.py reads the
 command. Before the floor's switch: a share is not coverage. A sharded
 `go test` whose row records gets a reader beside it, started just
 before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
 go's own summary lines (`belt shard-times go`).
 
-THEN A PYTEST RUN'S ARGUMENTS (#2401): a pytest run has the arguments
-every belt pytest run carries (belt/pytest_run.py) appended after its
-own: the belt's `pytest.toml` with `-c`, the last one pytest reads,
-the working directory as its root and the tree the belt package sits
-in on its path. A repository's `test` names only its own arguments.
+A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
+floor or none, stays as the repository wrote it until it is run, then
+runs as `-m pytest` on the belt's pytest environment's interpreter
+(belt/pytest_env.py), the pytest a shard lists the run's files with. It
+has the arguments every belt pytest run carries (belt/pytest_run.py,
+#2401) appended after its own: the belt's `pytest.toml` with `-c`, the
+last one pytest reads, and the working directory as its root. A
+repository's `test` names only its own arguments.
 
 With no `.coverage-floor` at the repository root, or outside a run
 that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
@@ -51,10 +48,10 @@ With both, it first EXTENDS the environment the command really has,
 merging and never replacing (#1667 item 2), because a variable the
 command's task set is the repository's:
 
-    python   a pytest run (`pytest …` or `<python> -m pytest …`) is
-             rewritten to run under coverage, from the belt's pytest
-             environment, into the run's directory; any other command
-             measures no Python (#2177).
+    python   a pytest run (`pytest …`) is rewritten to run under
+             coverage, from the belt's pytest environment, into the
+             run's directory; any other command measures no Python
+             (#2177).
     plpgsql  ORG_PLPGSQL_COVERAGE names the directory, in the run's,
              where each of the suite's teardowns writes its database's
              report, one file per database (#2163).
@@ -74,20 +71,19 @@ Then, where the tree's lockfile pins vitest, it READS its own arguments
 measurement is a few flags on the run's own command line.
 
     typescript  in a tree with a tracked root lockfile that pins vitest
-             and exactly one coverage provider, the first argument whose
-             basename is `vitest`, with only pnpm (`pnpm`, `pnpm exec`)
-             before it, is the run: `run` is inserted where it has no
-             subcommand, and the provider, the json-summary and
-             lcov reporters and a reports directory in the run's
-             directory are appended (coverage_js_runner.py reads the
-             command). A vitest subcommand other than `run`, or no
-             vitest argument, leaves the command unchanged. A
-             `--coverage` argument of the command's own is refused by
-             name. The reports directory is the task's own, under the
-             run's `typescript` (#2407), so a repository's vitest suites
-             may be tasks of their own in one run: coverage:check reads
-             every one into one figure. A second vitest run inside one
-             task is refused by name: one task is one suite.
+             and exactly one coverage provider, a vitest run, with
+             nothing or only pnpm (`pnpm`, `pnpm exec`) before it
+             (shard_runner.py reads the command): `run` is inserted
+             where it has no subcommand, and the provider, the
+             json-summary and lcov reporters and a reports directory in
+             the run's directory are appended (coverage_js_runner.py).
+             Any other command goes unchanged. A `--coverage` argument
+             of the command's own is refused by name. The reports
+             directory is the task's own, under the run's `typescript`
+             (#2407), so a repository's vitest suites may be tasks of
+             their own in one run: coverage:check reads every one into
+             one figure. A second vitest run inside one task is refused
+             by name: one task is one suite.
 
 go.mod, Cargo.toml and the lockfile are asked of git, as every belt
 task asks whether a file is the repository's (#2013): a file on disk
@@ -117,8 +113,6 @@ from belt import (
     findings,
     inputs,
     once,
-    pytest_env,
-    pytest_run,
     shard,
     shard_runner,
     tool_run,
@@ -131,8 +125,6 @@ if TYPE_CHECKING:
 
 # This process's standard output: the go reader's pipe goes in its place.
 STDOUT = 1
-# A Python, by the name a pytest run's command starts it with.
-PYTHONS = ("python", "python3")
 # The run's rc file (#1336 property 2, #2177). Branches from the start.
 # Test files are omitted: a suite executes itself completely by
 # construction, and counting it would raise the number without one more
@@ -234,58 +226,15 @@ def words(command: list[str]) -> list[str]:
     return [word for argument in command for word in argument.split()]
 
 
-def pytest_skip(command: list[str]) -> int:
-    """Count the words that start a pytest run.
+def run_of(name: str, command: list[str]) -> shard_runner.Run | None:
+    """Read a command as one named runner's run.
 
     Returns:
-        1 for `pytest …`, 3 for `<python> -m pytest …`, 0 for any other.
+        The run, or None where the command runs another runner or none.
 
     """
-    first = Path(command[0]).name
-    if first == "pytest":
-        return 1
-    python = first in PYTHONS or first.startswith("python3.")
-    return 3 if python and command[1:3] == ["-m", "pytest"] else 0
-
-
-def pytest_command(command: list[str]) -> list[str]:
-    """Run a pytest run on the belt's pytest environment (#2498).
-
-    `pytest …` and `<python> -m pytest …` alike become the
-    environment's interpreter running `-m pytest` with the command's
-    own arguments, before anything else reads the command: a shard's
-    listing of the run's files is the environment's pytest too.
-
-    Returns:
-        The command, rewritten, or as given when it is no pytest run.
-
-    An environment that cannot be built refuses through pytest_env.py.
-
-    """
-    skip = pytest_skip(command)
-    if not skip:
-        return command
-    python = pytest_env.python()
-    return [python, "-m", "pytest", *command[skip:]]
-
-
-def pytest_arguments(command: list[str]) -> list[str]:
-    """Give a pytest run the arguments every belt pytest run carries (#2401).
-
-    They go after the command's own, so the belt's `-c` is the one
-    pytest reads (the last) whatever the command names, and the tree
-    the belt package sits in is on the run's path: a repository's test
-    file imports the belt's typed helpers with one line. No argument of
-    the command's is read or refused.
-
-    Returns:
-        The command with belt/pytest_run.py's arguments appended, or
-        as given when it is no pytest run.
-
-    """
-    if not pytest_skip(command):
-        return command
-    return [*command, *pytest_run.arguments()]
+    run = shard_runner.runner(command)
+    return run if run is not None and run.name == name else None
 
 
 def measure_python(command: list[str], run: Path, root: str) -> list[str]:
@@ -294,8 +243,8 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
     The belt keeps no start-up hook: belt logic is tested in the suite's
     own process, and a child that starts the belt runs the repository's
     tracked belt under ORG_PYTHON, unmeasured (#2199), so the run that
-    holds the suite is the measurement. The command is pytest_command's,
-    on the environment's interpreter, whose coverage runs it: the tracer
+    holds the suite is the measurement. The environment's own coverage
+    runs the command shard_runner.pytest_command puts there: the tracer
     is a compiled extension, and the environment is built on the suite's
     Python (pytest_env.py).
 
@@ -307,25 +256,16 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
         The command, rewritten, or as given when it is no pytest run.
 
     """
-    skip = pytest_skip(command)
-    if not skip:
+    if run_of("pytest", command) is None:
         return command
+    python, *module = shard_runner.pytest_command(command)
     rc = run / "coverage.rc"
     if not rc.is_file():
         (run / "python").mkdir(exist_ok=True)
         partial = run / f"coverage.rc.{os.getpid()}"
         partial.write_text(RC.format(root=root, run=run))
         partial.replace(rc)
-    return [
-        command[0],
-        "-m",
-        "coverage",
-        "run",
-        f"--rcfile={rc}",
-        "-m",
-        "pytest",
-        *command[skip:],
-    ]
+    return [python, "-m", "coverage", "run", f"--rcfile={rc}", *module]
 
 
 def check_cover_flag(where: str, word: str) -> None:
@@ -483,9 +423,9 @@ def measure_typescript(
     """Hand the run's own vitest the leg's flags (#2105).
 
     vitest and its provider are the tracked root lockfile's, read by
-    coverage_js_runner.py, which also reads the command: the vitest run
-    with the leg's flags, or None when the command is not one, and a
-    coverage flag of the command's own refused. The reports go to a
+    coverage_js_runner.py, which also writes the run with the leg's
+    flags and refuses a coverage flag of the command's own. A command
+    that is no vitest run goes as it is. The reports go to a
     directory of the task's own under the run's `typescript` (#2407),
     made exclusively: each of a repository's vitest tasks has its own,
     and coverage:check reads every one into one figure. One there
@@ -506,10 +446,11 @@ def measure_typescript(
     provider = coverage_js_runner.provider(Path(root))
     if provider not in JS_MEASURED:
         return command
-    directory = run / "typescript" / task_directory(task)
-    measured = coverage_js_runner.measured_run(provider, str(directory), command)
-    if measured is None:
+    vitest = run_of("vitest", command)
+    if vitest is None:
         return command
+    directory = run / "typescript" / task_directory(task)
+    measured = coverage_js_runner.measured_run(provider, str(directory), vitest)
     if not task:
         msg = "no task names this vitest run (MISE_TASK_NAME is unset):"
         raise findings.RefusedError(
@@ -559,7 +500,7 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
 
 
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
-    """Read the command, in order: interpreter, shard, arguments, measurement.
+    """Read the command, in order: shard, measurement, pytest's environment.
 
     Returns:
         The command to run, its environment extended in `env` where the
@@ -567,17 +508,17 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         reader writes, for a sharded `go test` whose row records.
 
     """
-    command = pytest_command(command)
     named = shard.read()
     reader = None
     if named is not None:
         handed = shard_runner.share(command, *named)
         command, reader = handed.command, handed.reader
         env |= handed.env
-    command = pytest_arguments(command)
     run = env.get("ORG_COVERAGE_RUN")
     if run and Path(root := toplevel(), ".coverage-floor").is_file():
         command = measure(command, env, Path(run), root)
+    elif run_of("pytest", command) is not None:
+        command = shard_runner.pytest_command(command)
     return command, reader
 
 

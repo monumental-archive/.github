@@ -943,8 +943,8 @@ def python_leg(leg: Leg) -> list[str]:
         )
         say(
             f"  pytest through {MEASURED_START} measured (#1667, #2177): `measured"
-            " pytest …` or\n  `measured python3 -m pytest …`; any other Python"
-            f" command is not measured,\n  or {NO_TEST}"
+            " pytest …`;\n  any other Python command is not measured, or"
+            f" {NO_TEST}"
         )
         return []
     rc = f"--rcfile={run / 'coverage.rc'}"
