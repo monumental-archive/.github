@@ -617,20 +617,17 @@ def report_runs(data: object) -> dict[str, int]:
 
     """
     out: dict[str, int] = {}
-    results = decoded.as_object(data, "the report").get("testResults")
-    for index, item in enumerate(
-        decoded.as_array(results, "testResults") if results else []
-    ):
+    results = decoded.as_object(data, "the report").get("testResults") or []
+    for index, item in enumerate(decoded.as_array(results, "testResults")):
         where = f"testResults[{index}]"
         result = decoded.as_object(item, where)
         name = result.get("name")
         if not name:
             continue
-        tests = result.get("assertionResults")
-        count = (
-            len(decoded.as_array(tests, f"{where}.assertionResults")) if tests else 0
+        tests = result.get("assertionResults") or []
+        out[relative(decoded.as_str(name, f"{where}.name"))] = len(
+            decoded.as_array(tests, f"{where}.assertionResults")
         )
-        out[relative(decoded.as_str(name, f"{where}.name"))] = count
     return out
 
 
@@ -1101,11 +1098,10 @@ def held(ran: Ran, *, audit: bool) -> int:
         ).returncode
     )
     records = recorded(left.read_bytes())
-    for record in records:
-        print(record.line(), flush=True)
-    for record in records:
-        if record.failed:
-            print(record.replay(), flush=True)
+    replays = [record.replay() for record in records if record.failed]
+    # Out before a refusal, which is on stderr and speaks of the lines above it.
+    for line in [*(record.line() for record in records), *replays]:
+        print(line, flush=True)
     if status != 0:
         if audit:
             refuse(status, report, ran.dealt.seed)

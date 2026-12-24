@@ -1258,13 +1258,13 @@ def test_the_shards_union_is_the_whole_run(leg: Leg, tmp_path: Path) -> None:
 
 
 def test_an_audit_s_shard_prints_the_seed_that_replays_it(leg: Leg) -> None:
-    """2/4 from 7: seed 8 is what it ran, so 8 is what it says to give."""
-    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7", "ORG_SHARD": "2/4"})
+    """2/2 from 7: seed 8 is what it ran, so 8 is what it says to give."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7", "ORG_SHARD": "2/2"})
     assert done.returncode == 0, done.stderr
-    assert (done.seed, done.runs) == ("8", "2500")
+    assert (done.seed, done.runs) == ("8", "5000")
     assert done.stdout.startswith(
         "audit:typescript-properties: seed 8 (reproduce: ORG_PROPERTY_SEED=8)\n"
-        "audit:typescript-properties: shard 2/4, 2500 of 10000 runs\n"
+        "audit:typescript-properties: shard 2/2, 5000 of 10000 runs\n"
     ), done.stdout
 
 
@@ -1468,13 +1468,42 @@ def test_a_report_entry_with_no_name_is_no_file_s(
     assert want == tp.report_runs(report)
 
 
-def test_the_header_is_flushed_before_vitest_runs(
-    tmp_path: Path,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    flushed: Callable[[], support.Flushed],
+@pytest.mark.parametrize("report", [{}, {"testResults": []}], ids=["missing", "empty"])
+def test_a_report_with_no_results_ran_no_file(report: dict[str, object]) -> None:
+    """Vitest leaves the list out, or empty: no file ran."""
+    assert tp.report_runs(report) == {}
+
+
+@pytest.mark.parametrize(
+    "tests", [{}, {"assertionResults": []}], ids=["missing", "empty"]
+)
+def test_a_file_reported_with_no_tests_ran_none(
+    tests: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The run's line reaches the log ahead of anything vitest prints."""
+    """The file is in the report, and its count is 0."""
+    monkeypatch.chdir(tmp_path)
+    report = {"testResults": [{"name": "a.prop.test.ts", **tests}]}
+    assert tp.report_runs(report) == {"a.prop.test.ts": 0}
+
+
+def test_a_file_outside_the_working_directory_is_named_from_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sibling directory's file: up with `..`, then down."""
+    (tmp_path / "repo").mkdir()
+    monkeypatch.chdir(tmp_path / "repo")
+    outside = tmp_path / "other" / "a.prop.test.ts"
+    assert tp.relative(str(outside)) == "../other/a.prop.test.ts"
+
+
+@pytest.fixture
+def dealt(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> tp.Ran:
+    """Plant a tree with the stub runner and deal it a run of no file.
+
+    Returns:
+        The run, for `held`: 2 runs at seed 1.
+
+    """
     root = tmp_path / "repo"
     plant(root, {}, runner=True, env=env)
     monkeypatch.chdir(root)
@@ -1483,10 +1512,33 @@ def test_the_header_is_flushed_before_vitest_runs(
     scratch.mkdir()
     vitest = root / tp.RUNNER
     wrapper = tp.stage(scratch, None, [])
+    return tp.Ran("x", tp.Share(2, 1), [], None, vitest, wrapper, scratch)
+
+
+def test_the_header_is_flushed_before_vitest_runs(
+    dealt: tp.Ran, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The run's line reaches the log ahead of anything vitest prints."""
     out = flushed()
-    ran = tp.Ran("x", tp.Share(2, 1), [], None, vitest, wrapper, scratch)
-    assert tp.held(ran, audit=False) == 0
+    assert tp.held(dealt, audit=False) == 0
     assert out.at[0] == "x: seed 1, 2 runs per property, no vitest config\n"
+
+
+def test_every_record_is_flushed_before_the_refusal(
+    dealt: tp.Ran,
+    flushed: Callable[[], support.Flushed],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal is on stderr, and "above" is where the records must be."""
+    monkeypatch.setenv("STUB_RECORDS", json.dumps(FIELDS | {"failed": True}))
+    monkeypatch.setenv("STUB_EXIT", "1")
+    out = flushed()
+    with pytest.raises(findings.RefusedError, match="each counterexample above"):
+        tp.held(dealt, audit=True)
+    assert out.at[-1].endswith(
+        "fast-check: x: 200 runs, seed 1336, examples 0123456789abcdef\n"
+        "failed: b.prop.test.ts: x: replay with { seed: 1336 }\n"
+    )
 
 
 def record(
