@@ -1,7 +1,7 @@
 """Table tests for audit:mutants' Go leg, belt/mutants_go.py (#1356, #2191).
 
 The leg runs in process, in a planted git tree — a module with two
-packages, `a` and `b`, whose files and `//mutants:equivalent` comments
+packages, `a` and `b`, whose files and the comments that record a mutant
 are real tracked files, because the leg reads them with `git grep` —
 with `go` and `gomu` as stubs. No row runs gomu: the Mac it was chosen
 on ran out of memory under a real run, and the first real run is the
@@ -67,8 +67,10 @@ TAIL = "--incremental=false --output json --fail-on-gate=false -- -failfast"
 RED_TAIL = (
     f"{LABEL}: red — delete code a survivor proves redundant, kill each"
     " survivor with an assertion, add a test for each line no test"
-    " runs, or record an equivalent mutant at its site:"
-    " //mutants:equivalent <type> <column> <original> <written> <reason>\n"
+    " runs, or record at its site a mutant no input can tell (equivalent)"
+    " or no test can reach (unreachable):"
+    " //mutants:<equivalent|unreachable>"
+    " <type> <column> <original> <written> <reason>\n"
 )
 
 REAL_GO_STUB = """#!/usr/bin/env bash
@@ -440,8 +442,9 @@ def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> No
     assert got.stderr == (
         f"{LABEL}: pattern in .gomuignore:2: b/\n"
         "  a .gomuignore pattern drops whole files from the run and the count;\n"
-        "  record an equivalent mutant at its site instead:"
-        " //mutants:equivalent <type> <column> <original> <written> <reason>\n"
+        "  record the mutant at its site instead:"
+        " //mutants:<equivalent|unreachable>"
+        " <type> <column> <original> <written> <reason>\n"
     )
     assert planted.calls("gomu") == []
 
@@ -681,7 +684,7 @@ def test_a_red_baseline_is_red_before_any_mutant(planted: Planted) -> None:
 
 
 class Records(Planted):
-    """A `//mutants:equivalent` record at its mutant's site, and only there."""
+    """A record at its mutant's site, and only there."""
 
     def survive_at_sign(self, line: int, kind: str = "conditional") -> None:
         """Plant one covered survivor in a/a.go."""
@@ -799,7 +802,7 @@ def test_a_stale_record_is_red(records: Records) -> None:
 
 
 def test_a_record_on_a_not_covered_mutant_is_still_red(records: Records) -> None:
-    """Untested is not equivalent: only a test fixes it."""
+    """Untested is not equivalent: a test fixes it, or the other mark."""
     records.adopt()
     records.cover_lines(a=[(3, 5, 1), (7, 13, 0)], b=[(3, 5, 1)])
     records.write(
@@ -812,7 +815,8 @@ def test_a_record_on_a_not_covered_mutant_is_still_red(records: Records) -> None
     assert f"{LABEL}: not covered: a/a.go:9:9 conditional < -> <=\n" in got.stdout
     assert got.stderr == (
         f"{LABEL}: a/a.go:8: //mutants:equivalent conditional records a mutant"
-        " no test runs — untested is not equivalent; only a test fixes it\n" + RED_TAIL
+        " no test runs — untested is not equivalent; add a test, or where none"
+        " can run the line, record it //mutants:unreachable\n" + RED_TAIL
     )
 
 
@@ -902,6 +906,152 @@ def test_a_record_explains_the_one_mutant_it_names(
         + summary_line((len(survivors) + 1, 1, len(left), 0, 0, 1))
     )
     assert (got.returncode, got.stderr) == ((1, RED_TAIL) if left else (0, ""))
+
+
+# Two survivors of one line no test runs, and the record of the first.
+UNRUN = Row("SURVIVED", 9, "error_nilify", 3, "err", "nil")
+BESIDE = UNRUN._replace(column=20)
+UNREACHABLE = "//mutants:unreachable error_nilify 3 err nil"
+WHY = "Setenv takes this constant key"
+
+
+def unrun(records: Records) -> None:
+    """Plant a profile in which no test runs a/a.go past its first function."""
+    records.cover_lines(a=[(3, 5, 1), (7, 14, 0)], b=[(3, 5, 1)])
+
+
+def test_an_unreachable_record_explains_a_not_covered_survivor(
+    records: Records,
+) -> None:
+    """A line no test can run: green, and counted with the excluded (#3134)."""
+    recorded(records, [f"{UNREACHABLE} {WHY}"])
+    unrun(records)
+    records.report("a", UNRUN)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((2, 1, 0, 0, 0, 1))
+
+
+def test_an_unreachable_record_leaves_another_column_not_covered(
+    records: Records,
+) -> None:
+    """It explains the one mutant it names, as every record does."""
+    recorded(records, [f"{UNREACHABLE} {WHY}"])
+    unrun(records)
+    records.report("a", UNRUN, BESIDE)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (1, RED_TAIL)
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: not covered: a/a.go:9:20 error_nilify err -> nil\n"
+        + summary_line((3, 1, 0, 1, 0, 1))
+    )
+
+
+def test_an_unreachable_record_on_a_covered_survivor_is_red(
+    records: Records,
+) -> None:
+    """The line runs, so the claim is false, and the survivor stays one."""
+    recorded(records, [f"{UNREACHABLE} {WHY}"])
+    records.report("a", UNRUN)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{AT}:3 error_nilify err -> nil\n"
+        + summary_line((2, 1, 1, 0, 0, 1))
+    )
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:8: //mutants:unreachable error_nilify records a mutant"
+        " the leg does not report NOT COVERED — kill it with an assertion, or"
+        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "says", "excluded"),
+    [
+        ("", "names no mutator", 0),
+        (
+            " error_nilify err nil the key is constant",
+            (
+                "error_nilify names no mutant: write its column, what it replaced"
+                " and what it wrote after its type"
+            ),
+            0,
+        ),
+        (" error_nilify 3 err nil", "error_nilify gives no reason", 0),
+        (
+            " error_nilify 3 err nil the key is constant",
+            "error_nilify is stale: nothing survives at line 9 — delete it",
+            1,
+        ),
+    ],
+    ids=["no-type", "no-column", "no-reason", "stale"],
+)
+def test_an_unreachable_record_that_explains_nothing_is_red(
+    records: Records, record: str, says: str, excluded: int
+) -> None:
+    """Held to the form and the site an equivalent one is."""
+    recorded(records, [f"//mutants:unreachable{record}"])
+    unrun(records)
+    records.report("a", UNRUN._replace(status="KILLED"))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == measuring() + summary_line((2, 2, 0, 0, 0, excluded))
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:8: //mutants:unreachable {says}\n" + RED_TAIL
+    )
+
+
+def test_a_second_unreachable_record_of_one_mutant_is_red(records: Records) -> None:
+    """The first explains the mutant, and the second is stale."""
+    recorded(records, [f"{UNREACHABLE} {WHY}"] * 2)
+    unrun(records)
+    records.report("a", UNRUN._replace(line=10))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:9: //mutants:unreachable error_nilify is stale:"
+        " another record explains error_nilify 3 err nil at line 10"
+        " — delete it\n" + RED_TAIL
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "refused"),
+    [
+        (
+            1,
+            (
+                "9: //mutants:unreachable error_nilify records a mutant the leg"
+                " does not report NOT COVERED — kill it with an assertion, or"
+                " where no input can tell, record it //mutants:equivalent"
+            ),
+        ),
+        (
+            0,
+            (
+                "8: //mutants:equivalent conditional_binary records a mutant no test"
+                " runs — untested is not equivalent; add a test, or where none can"
+                " run the line, record it //mutants:unreachable"
+            ),
+        ),
+    ],
+    ids=["line-runs", "line-does-not"],
+)
+def test_records_of_both_marks_stacked_are_each_held_to_their_own_mutant(
+    records: Records, count: int, refused: str
+) -> None:
+    """One site for both; a line runs or does not, so one mark is right there."""
+    recorded(records, [STACK[0], f"{UNREACHABLE} {WHY}"])
+    records.cover_lines(a=[(3, 5, 1), (7, 14, count)], b=[(3, 5, 1)])
+    records.report("a", *(row._replace(line=10) for row in (EQUIVALENT, UNRUN)))
+    got = records.run_leg()
+    assert got.returncode == 1
+    red = (1, 0) if count else (0, 1)
+    assert got.stdout.endswith(summary_line((3, 1, *red, 0, 2)))
+    assert got.stderr == f"{LABEL}: a/a.go:{refused}\n" + RED_TAIL
 
 
 # The three equivalent mutants of a line of three guards.
@@ -1608,7 +1758,15 @@ def test_a_record_is_its_mutant_its_reason_and_its_site(
     """Type, column, original, written, the reason; code before: own line."""
     site, name, reason = want
     assert mutants_go.records_in("x.go", f"package x\n{text}") == [
-        mutants_go.Record("x.go", 2, site, name[0], mutants_go.Name(*name), reason)
+        mutants_go.Record(
+            "x.go",
+            2,
+            site,
+            mutants_go.Mark.EQUIVALENT,
+            name[0],
+            mutants_go.Name(*name),
+            reason,
+        )
     ]
 
 
@@ -1628,16 +1786,24 @@ def test_a_record_without_the_three_fields_names_no_mutant(
 ) -> None:
     """The type is read, and what follows it is a reason for nothing."""
     assert mutants_go.records_in("x.go", f"//mutants:equivalent{fields}\n") == [
-        mutants_go.Record("x.go", 1, 2, kind, None, reason)
+        mutants_go.Record("x.go", 1, 2, mutants_go.Mark.EQUIVALENT, kind, None, reason)
     ]
 
 
 def test_a_stack_of_records_has_the_line_below_it_as_its_site() -> None:
-    """In file order; a line with code ends the run and is its own site."""
-    mark = "//mutants:equivalent k 1 a b c"
-    text = f"{mark}\n\t{mark}\nx() {mark}\n{mark}\n\n{mark}\n"
-    read = [(r.line, r.site) for r in mutants_go.records_in("x.go", text)]
-    assert read == [(1, 3), (2, 3), (3, 3), (4, 5), (6, 7)]
+    """In file order, of either mark; a line with code ends the run."""
+    same = "//mutants:equivalent k 1 a b c"
+    unrun = "//mutants:unreachable k 1 a b c"
+    text = f"{same}\n\t{unrun}\nx() {same}\n{unrun}\n\n{same}\n"
+    read = [(r.line, r.site, r.mark) for r in mutants_go.records_in("x.go", text)]
+    equivalent, unreachable = mutants_go.Mark
+    assert read == [
+        (1, 3, equivalent),
+        (2, 3, unreachable),
+        (3, 3, equivalent),
+        (4, 5, unreachable),
+        (6, 7, equivalent),
+    ]
 
 
 @pytest.mark.parametrize(
