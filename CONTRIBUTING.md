@@ -476,9 +476,9 @@ of the code would each repeat most of the suite. Every runner mutates
 the same lines under its own share of the test files, and none of them
 judges: one job, `gate (typescript mutants)`, reads every runner's
 result and gives the one verdict, and it is red where a runner left
-none. A change of up to 150 lines takes the runners its `[mutants]`
-count names, and a larger one twice that, never above the canon's
-ceiling.
+none. A change takes the runners its `[mutants]` count names. Where that
+is more than one, a job before them lists the mutants the change's lines
+hold, and none of the runners starts where there are none (#3115).
 
 The gate judges the first 1,000 lines a change adds to the TypeScript a
 repository mutates, in path order. The verdict job names each range left

@@ -71,9 +71,8 @@ A PULL REQUEST'S MUTATION IS PLANNED FROM ITS CHANGE (#3059). On that
 event `plan mutants` asks each leg the gate judges (RUNNERS) how many
 runners the change needs, given its count and the change's base
 (belt/queue_head.py's `base`): none where the change touches none of its
-language, so no runner starts to judge nothing; and for TypeScript twice
-the count where the change is large (#2996), never above the canon's
-ceiling. On every other event the counts are the repository's, as
+language, so no runner starts to judge nothing, and never more than the
+count. On every other event the counts are the repository's, as
 repo-mutants.yml takes them.
 
 The plan can fail a gate, never pass one: the first row of a split leg
@@ -798,21 +797,16 @@ def language_lines(leg: str) -> list[str]:
     """Lay out one per-language workflow's outputs.
 
     Every leg names a shard from 1, as belt/shard.py reads it (#2199).
-    A pull request's mutation takes the runners its change needs (#3059),
-    never more than the ceiling (#2996).
+    A pull request's mutation takes the runners its change needs (#3059).
 
     Returns:
         `<language>-shards` and `<language>-of` for each language.
 
     """
-    costs = load()
-    counts = plan_languages(leg, costs, tracked(), Path.cwd())
+    counts = plan_languages(leg, load(), tracked(), Path.cwd())
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
-        counts = {
-            name: min(RUNNERS[name](base, n), costs.ceiling)
-            for name, n in counts.items()
-        }
+        counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
     said: list[str] = []
     for name, n in counts.items():
         shards: list[int] = list(range(1, n + 1))

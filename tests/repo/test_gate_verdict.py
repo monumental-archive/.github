@@ -39,10 +39,12 @@ STEP = "- name: Every part of the gate passed"
 # spell them.
 LANGUAGES = ("rust", "go", "python", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
-# TypeScript's one verdict over its runners (#2996): its job, and its line
-# in the results.
+# TypeScript's one verdict over its runners (#2996) and the one listing
+# before them (#3115): each its job, and its line in the results.
 VERDICT = "typescript-mutants-verdict"
 VERDICT_LINE = "typescript mutants verdict"
+LISTING = "typescript-mutants-listing"
+LISTING_LINE = "typescript mutants listing"
 # One language of that step's list, and its expression.
 ENTRY = re.compile(r"(?P<name>\w+)=\$\{\{ (?P<asked>.*?) \}\}")
 
@@ -93,6 +95,7 @@ class Verdict(TypedDict, total=False):
     triage: str
     due: str
     mutants: dict[str, tuple[str, str]]
+    listed: tuple[str, str]
     judged: tuple[str, str]
 
 
@@ -120,7 +123,8 @@ def verdict(
     mutants = dict.fromkeys(LANGUAGES, ("skipped", "false")) | options.get(
         "mutants", {}
     )
-    # TypeScript's verdict job (#2996), the same way.
+    # TypeScript's listing (#3115) and verdict (#2996) jobs, the same way.
+    listed, listed_due = options.get("listed", ("skipped", "false"))
     judged, judged_due = options.get("judged", ("skipped", "false"))
     results = "\n".join([
         f"plan={plan}",
@@ -129,6 +133,7 @@ def verdict(
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
         *(f"{name} mutants={got}={due_}" for name, (got, due_) in mutants.items()),
+        f"{LISTING_LINE}={listed}={listed_due}",
         f"{VERDICT_LINE}={judged}={judged_due}",
     ])
     return subprocess.run(
@@ -318,11 +323,14 @@ def asked_by(job: str) -> str:
 def condition(language: str) -> str:
     """Read when a language's mutation job runs, as ci.yml writes it.
 
+    TypeScript's follows a job that may be skipped, so it opens with a
+    status function (#3115); what it asks is the rest.
+
     Returns:
         The expression, on one line.
 
     """
-    return asked_by(f"{language}-mutants")
+    return asked_by(f"{language}-mutants").removeprefix("!cancelled() && ")
 
 
 def unswitched(language: str) -> str:
@@ -342,34 +350,59 @@ def unswitched(language: str) -> str:
     return asked
 
 
-def holds(expression: str, given: dict[str, str]) -> bool:
-    """Answer a chain of comparisons with `'...'`, joined by `&&`.
+def compares(term: str, given: dict[str, str]) -> bool:
+    """Answer one comparison, with a quoted string or, for `>`, a number.
 
     Returns:
-        Whether every one holds; GitHub reads a variable nobody set as
-        empty, and compares strings without case.
+        Whether it holds; GitHub reads a variable nobody set as empty,
+        compares strings without case, and reads the empty one as 0.
 
     """
-    terms = [term.split() for term in expression.split(" && ")]
-    return all(
-        (given.get(name, "").lower() == value.strip("'")) is (operator == "==")
-        for name, operator, value in terms
+    name, operator, value = term.split()
+    got = given.get(name, "").lower()
+    if operator == ">":
+        return int(got or "0") > int(value)
+    return (got == value.strip("'")) is (operator == "==")
+
+
+def holds(expression: str, given: dict[str, str]) -> bool:
+    """Answer a chain of comparisons joined by `&&`.
+
+    It may end in one group of such chains, `&& (... || ...)`.
+
+    Returns:
+        Whether every one holds, and one chain of the group.
+
+    """
+    chain, grouped, group = expression.partition(" && (")
+    return all(compares(term, given) for term in chain.split(" && ")) and (
+        not grouped
+        or any(holds(one, given) for one in group.removesuffix(")").split(" || "))
     )
 
 
-def due(expression: str, language: str, planned: tuple[str, str, str, str]) -> bool:
+def due(
+    expression: str,
+    language: str,
+    planned: tuple[str, str, str, str],
+    listed: tuple[str, str] = ("success", "36"),
+) -> bool:
     """Answer a mutation job's condition, or part of it, for one run.
 
     `planned` is the run's event, the plan's two answers (whether the
-    tree adopts the language, and its runners) and GATE_MUTANTS.
+    tree adopts the language, and its runners) and GATE_MUTANTS; `listed`
+    is the listing job's result and count, which TypeScript's ask (#3115).
 
     Returns:
         Whether it holds.
 
     """
     name = f"needs.plan.outputs.{language}-mutants"
-    named = ("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS")
-    return holds(expression, dict(zip(named, planned, strict=True)))
+    named = (
+        *("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS"),
+        *(f"needs.{LISTING}.result", f"needs.{LISTING}.outputs.mutants"),
+    )
+    return holds(expression, dict(zip(named, planned + listed, strict=True)))
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -406,20 +439,35 @@ def test_a_mutation_job_with_no_work_is_skipped_green(
     assert done.returncode == 0, done.stderr
 
 
+def required(line: str, job: str, asked: str) -> bool:
+    """Say whether `ci` needs a job, and passes its skip only where not due.
+
+    Returns:
+        Whether the verdict's list holds the job's line, its third field
+        the condition given.
+
+    """
+    env = decoded.as_object(ci_step(STEP)["env"], "env")
+    results = " ".join(decoded.as_str(env["RESULTS"], "RESULTS").split())
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    return (
+        job in decoded.as_array(jobs["ci"]["needs"], "needs")
+        and f"{line}=${{{{ needs.{job}.result }}}}=${{{{ {asked} }}}}" in results
+    )
+
+
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
     """The verdict's third field is the job's own condition.
 
     So a skip passes exactly where the job was not due. The switch's
-    step asks the same without the switch.
+    step asks what the plan alone can say, without the switch: where it
+    is off nothing was listed (#3115).
     """
-    name = f"{language}-mutants"
-    env = decoded.as_object(ci_step(STEP)["env"], "env")
-    results = " ".join(decoded.as_str(env["RESULTS"], "RESULTS").split())
     asked = condition(language)
-    line = f"{language} mutants=${{{{ needs.{name}.result }}}}=${{{{ {asked} }}}}"
-    assert line in results
-    assert f"{unswitched(language)} && vars.GATE_MUTANTS != 'off'" == asked
+    assert required(f"{language} mutants", f"{language}-mutants", asked)
+    planned, _, _ = asked.partition(" && (")
+    assert f"{unswitched(language)} && vars.GATE_MUTANTS != 'off'" == planned
 
 
 # TypeScript's one verdict (#2996), a job of its own over every runner's
@@ -468,12 +516,129 @@ def test_the_verdict_job_is_required_and_due_as_its_runners_are() -> None:
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     runners = condition("typescript")
     assert asked_by(VERDICT) == f"always() && {runners}"
-    assert jobs[VERDICT]["needs"] == ["plan", "typescript-mutants"]
-    assert VERDICT in decoded.as_array(jobs["ci"]["needs"], "needs")
-    env = decoded.as_object(ci_step(STEP)["env"], "env")
-    results = " ".join(decoded.as_str(env["RESULTS"], "RESULTS").split())
-    line = f"{VERDICT_LINE}=${{{{ needs.{VERDICT}.result }}}}=${{{{ {runners} }}}}"
-    assert line in results
+    assert jobs[VERDICT]["needs"] == ["plan", LISTING, "typescript-mutants"]
+    assert required(VERDICT_LINE, VERDICT, runners)
+
+
+# TypeScript's listing (#3115), one job before more than one runner.
+def listed_run(
+    of: str, listed: tuple[str, str], *, env: support.Env
+) -> tuple[dict[str, bool], subprocess.CompletedProcess[str]]:
+    """Judge a pull request's run: its count, and what the listing job made.
+
+    Every job that ci.yml's own conditions start passes, but the listing,
+    whose result is given; every other job is skipped.
+
+    Returns:
+        Whether the listing, the runners and the verdict are each due,
+        and what `ci` said.
+
+    """
+    planned = ("pull_request", "true", of, "")
+    asked = {
+        "listing": asked_by(LISTING),
+        "runners": condition("typescript"),
+        "verdict": asked_by(VERDICT).removeprefix("always() && "),
+    }
+    dues = {
+        job: due(expression, "typescript", planned, listed)
+        for job, expression in asked.items()
+    }
+
+    def row(job: str) -> tuple[str, str]:
+        return ("success", "true") if dues[job] else ("skipped", "false")
+
+    done = verdict(
+        "success",
+        "success",
+        "success",
+        listed=(listed[0], row("listing")[1]),
+        mutants={"typescript": row("runners")},
+        judged=row("verdict"),
+        env=env,
+    )
+    return dues, done
+
+
+@pytest.mark.parametrize(
+    ("of", "listed", "want"),
+    [
+        ("1", ("skipped", ""), (False, True, True)),
+        ("2", ("success", "0"), (True, False, False)),
+        ("2", ("success", "36"), (True, True, True)),
+    ],
+    ids=["one-runner", "no-mutant", "mutants"],
+)
+def test_the_runners_start_where_there_is_a_mutant_to_run(
+    of: str,
+    listed: tuple[str, str],
+    want: tuple[bool, bool, bool],
+    env: support.Env,
+) -> None:
+    """One runner lists for itself; several wait for a listing that is not 0."""
+    dues, done = listed_run(of, listed, env=env)
+    assert (dues["listing"], dues["runners"], dues["verdict"]) == want
+    assert done.returncode == 0, done.stdout
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_a_listing_that_did_not_pass_is_red_and_starts_no_runner(
+    result: str, env: support.Env
+) -> None:
+    """No runner, no verdict, and `ci` red for the listing by name."""
+    dues, done = listed_run("2", (result, ""), env=env)
+    assert dues == {"listing": True, "runners": False, "verdict": False}
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job typescript\\ mutants\\ listing: {result}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "planned",
+    [
+        ("merge_group", "true", "4", ""),
+        ("push", "true", "4", ""),
+        ("pull_request", "true", "0", ""),
+        ("pull_request", "false", "0", ""),
+        ("pull_request", "", "", ""),
+        ("pull_request", "true", "4", "OFF"),
+    ],
+    ids=["merge-queue", "push", "untouched", "not-adopted", "no-plan", "switched-off"],
+)
+def test_a_listing_with_no_runners_to_save_is_not_due(
+    planned: tuple[str, str, str, str],
+) -> None:
+    """It is due only where the runners are."""
+    assert not due(asked_by(LISTING), "typescript", planned)
+
+
+def test_the_listing_job_is_required_and_the_runners_wait_for_it() -> None:
+    """`ci` asks what the job does, and the runners' skip is not its skip.
+
+    `!cancelled()` lets a runner start after a listing that was skipped,
+    at a count of 1.
+    """
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    assert required(LISTING_LINE, LISTING, asked_by(LISTING))
+    assert jobs["typescript-mutants"]["needs"] == ["plan", LISTING]
+    assert asked_by("typescript-mutants").startswith("!cancelled() && ")
+    listing = workflow_yaml.steps(jobs[LISTING])[-1]
+    assert jobs[LISTING]["outputs"] == {
+        "mutants": f"${{{{ steps.{listing['id']}.outputs.mutants }}}}"
+    }
+    assert listing["run"] == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript listing'
+    )
+
+
+def test_the_listing_job_installs_as_a_runner_does() -> None:
+    """The same steps, the caller's dependencies included, up to the leg's own."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    listing = workflow_yaml.steps(jobs[LISTING])[:-1]
+    assert listing == workflow_yaml.steps(jobs["typescript-mutants"])[: len(listing)]
+    assert jobs[LISTING]["env"] == jobs["typescript-mutants"]["env"]
 
 
 def test_the_verdict_job_reads_what_every_runner_kept() -> None:
