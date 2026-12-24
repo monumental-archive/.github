@@ -1039,6 +1039,7 @@ def test_a_template_s_code_is_code_and_its_close_closes_it() -> None:
         ("`ab${c}` + x", "`  ${c}` + x"),
         ("a(`t\\`${b({ c: 1 })}u`)", "a(`   ${b({ c: 1 })} `)"),
         ("`a${'x'}b`", "` ${' '} `"),
+        ("`a${bc}d` + e", "` ${bc} ` + e"),
     )
     for text, want in rows:
         assert tp.masked(text) == want
