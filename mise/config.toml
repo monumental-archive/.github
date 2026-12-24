@@ -478,7 +478,7 @@ python = "3.15.3"
 # cosign sign-blob under the workflow's ambient identity — the binary
 # deliberately has none of its own, and the signing tool still arrives
 # through the belt like every other tool.
-"aqua:sigstore/cosign" = "3.1.6"
+"aqua:sigstore/cosign" = "3.1.7"
 # The org's own verifier, pinned and locked like every other tool. It
 # replaces the `go run <module>@<commit>` bootstrap the source and
 # verdict paths carried while stele had no release class (stele#7):
