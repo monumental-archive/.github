@@ -1608,17 +1608,32 @@ def test_a_reports_run_sweeps_the_runs_gone(row: Row) -> None:
     assert not stale.exists()
 
 
-# The tree's facts: in a work tree or not, the runner, the record.
+# The tree's facts: the suites, the runner, the record.
 
 
-def test_outside_a_work_tree_there_are_no_suites(row: Row) -> None:
-    """No repository: no Python, no runner, whatever mise says."""
+def test_outside_a_repository_the_suites_are_not_none(row: Row) -> None:
+    """No repository: git's one finding, never "no suites" (#3063)."""
     row.monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(row.tmp))
-    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
-    facts = coverage_measure.tree_facts()
-    assert facts == coverage_measure.Tree(
-        python_test=False, ts_runner="", ts_test=False, recorded=(), test_task=False
-    )
+    status, out, err = row.main("probe")
+    assert (status, out, err.count("\n")) == (1, "", 1)
+    assert (
+        ": git could not list the tracked files (exit 128): fatal: not a git repository"
+    ) in err
+
+
+def test_a_repository_git_cannot_read_is_not_one_with_no_suites(
+    row: Row, track: support.Track
+) -> None:
+    """A tracked test behind a broken config: git's finding (#3063)."""
+    (row.tree / "a.py").touch()
+    track(row.tree)
+    with (row.tree / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    status, out, err = row.main("probe")
+    assert (status, out, err.count("\n")) == (1, "", 1)
+    assert (
+        ": git could not list the tracked files (exit 128): fatal: bad config line "
+    ) in err
 
 
 VITEST_LOCK = (

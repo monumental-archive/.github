@@ -2,8 +2,9 @@
 
 `belt/tracked.py` lists exactly what git tracks (`tracked`), what it
 does not (`untracked`, #2706), whether it tracks one path (`has`,
-#2013), whether its branch has no commit (`unborn`, #2803) and whether
-a ref exists (`ref`, #2803),
+#2013), whether its branch has no commit (`unborn`, #2803), whether
+a ref exists (`ref`, #2803) and any other question git answers no to
+with a status of its own (`asked`, #3063),
 NUL-separated and unquoted: a name with a space or a non-ASCII
 letter is one entry, spelled as on disk. A git that cannot answer
 raises the one error, with git's status and its own words (#2453).
@@ -342,6 +343,40 @@ def test_a_ref_exists_by_its_full_name(name: str, *, exists: bool, born: Path) -
     (born / "refs" / "heads").mkdir(parents=True)
     (born / "refs" / "heads" / "kept").write_text("")
     assert tracked.ref(name, root=born) is exists
+
+
+def test_a_question_is_answered_with_what_git_printed(born: Path) -> None:
+    """Status 0 is git's yes: its bytes, or none where it prints none (#3063)."""
+    named = ["symbolic-ref", "-q", "HEAD"]
+    silent = ["merge-base", "--is-ancestor", "HEAD", "HEAD"]
+    assert tracked.asked("HEAD is on a branch", named, born) == b"refs/heads/main\n"
+    assert tracked.asked("HEAD is its own ancestor", silent, born) == b""
+
+
+def test_a_question_git_says_no_to_is_none(born: Path) -> None:
+    """Status 1 is git's no, or the status the caller names (#3063)."""
+    unset = ["config", "--get", "no.such"]
+    absent = ["show-ref", "--exists", "refs/heads/x"]
+    assert tracked.asked("no.such is set", unset, born) is None
+    assert tracked.asked("refs/heads/x exists", absent, born, no=2) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "no", "status"),
+    [
+        pytest.param(["show-ref", "--exists", "refs/heads/x"], 1, 2, id="2 for 1"),
+        pytest.param(["config", "--get", "no.such"], 2, 1, id="1 for 2"),
+    ],
+)
+def test_a_status_that_is_not_the_no_named_is_refused(
+    question: list[str], no: int, status: int, born: Path
+) -> None:
+    """Any status but 0 and the one named: git did not say (#3063)."""
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not say whether it is there \(exit {status}\): ",
+    ):
+        tracked.asked("it is there", question, born, no=no)
 
 
 def test_a_commit_is_named_by_any_revision_of_it(born: Path) -> None:

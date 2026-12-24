@@ -94,14 +94,36 @@ def test_no_run_directory_leaves_the_environment_unchanged(row: Measured) -> Non
     assert seen.env == os.environ
 
 
-def test_outside_a_repository_the_command_runs_unchanged(row: Measured) -> None:
-    """No git root to find a floor at: nothing is added."""
+def test_outside_a_repository_nothing_runs(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No git root to find a floor at: git's one finding, never no floor (#3063)."""
     row.tmp.joinpath("bare").mkdir()
     row.monkeypatch.chdir(row.tmp / "bare")
     row.monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(row.tmp))
     row.in_run()
-    seen = reached(["true"])
-    assert seen.env == os.environ
+    assert launcher.ended(lambda: measured.main(["true"])) == 1
+    out, err = capsys.readouterr()
+    assert (out, err.count("\n")) == ("", 1)
+    assert err.startswith(
+        f"{TASK}: git could not name the tree (exit 128): fatal: not a git repository"
+    ), err
+
+
+def test_a_repository_git_cannot_read_runs_nothing(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A floor behind a broken config: git's finding, never unmeasured (#3063)."""
+    row.plant()
+    with (row.tree / ".git" / "config").open("a") as config:
+        config.write("[core\n")
+    row.in_run()
+    assert launcher.ended(lambda: measured.main(["true"])) == 1
+    out, err = capsys.readouterr()
+    assert (out, err.count("\n")) == ("", 1)
+    assert err.startswith(
+        f"{TASK}: git could not name the tree (exit 128): fatal: bad config line "
+    ), err
 
 
 def test_no_command_is_refused(

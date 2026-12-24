@@ -43,7 +43,9 @@ that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
 measures nothing: the environment reaches the command unchanged. The
 floor file's EXISTENCE is the switch, whatever it holds: coverage:adopt
 measures a tree adopting for the first time by creating it empty
-before the suite runs.
+before the suite runs. In such a run git names the root, and a git that
+cannot ends it as git's one finding, status 1 (#3063): a floor nobody
+could look for is never read as no floor.
 
 With both, it first EXTENDS the environment the command really has,
 merging and never replacing (#1667 item 2), because a variable the
@@ -222,14 +224,11 @@ def toplevel() -> str:
     """Ask git for the repository's root.
 
     Returns:
-        The root, or "" outside a repository, where git prints the
-        root nowhere and its refusal on stderr.
+        The root.
 
     """
-    done = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
-    )
-    return done.stdout.strip()
+    named = tracked.answer("name the tree", ["rev-parse", "--show-toplevel"])
+    return os.fsdecode(named).strip()
 
 
 def words(command: list[str]) -> list[str]:
@@ -590,7 +589,7 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         env |= handed.env
     command = pytest_arguments(command)
     run = env.get("ORG_COVERAGE_RUN")
-    if run and (root := toplevel()) and Path(root, ".coverage-floor").is_file():
+    if run and Path(root := toplevel(), ".coverage-floor").is_file():
         command = measure(command, env, Path(run), root)
     return command, reader
 

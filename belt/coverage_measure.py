@@ -318,17 +318,14 @@ class Tree:
 def tree_facts() -> Tree:
     """Read which suites the tree has and which legs its floor records.
 
-    Tracked files are read from a work tree; outside one there are none.
-
     Returns:
         The facts the legs and the probe decide by.
 
     A tree file that does not read refuses through coverage_js_runner.py.
 
     """
-    in_tree = quiet(["git", "rev-parse", "--is-inside-work-tree"]).strip() == "true"
-    python_test = in_tree and bool(tracked.tracked("*.py")) and test_task()
-    js = tracked.tracked(*JS_FILES) if in_tree else []
+    python_test = bool(tracked.tracked("*.py")) and test_task()
+    js = tracked.tracked(*JS_FILES)
     ts_runner = ""
     if js:
         ts_runner = coverage_js_runner.runner(js) or ""

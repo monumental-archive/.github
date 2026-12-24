@@ -1659,7 +1659,7 @@ def test_git_failing_mid_run_ends_it(search_case: SearchCase) -> None:
 
 
 def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None:
-    """A proposal whose tree is gone: the target's corpus step is named."""
+    """A proposal whose tree is gone: git's one finding ends the run (#3063)."""
     search_case.go()
     search_case.git("commit", "-qm", "base")
     search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
@@ -1667,10 +1667,10 @@ def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None
     (search_case.tree / ".git/objects" / tree[:2] / tree[2:]).unlink()
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
-    assert (
-        "audit:go-fuzz: failing target(s):"
-        " example.com/x/internal/policy.FuzzLoad(corpus)\n"
-    ) in result.stderr
+    assert result.stderr.startswith(
+        f"audit:go-fuzz: git could not list {SEEDS}/ on origin/fuzz-corpus (exit 128): "
+    ), result.stderr
+    assert result.stderr.count("\n") == 1, result.stderr
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
 
 
@@ -2436,6 +2436,21 @@ class Proposal(SearchCase):
         assert got is None or isinstance(got, list)
         return got, err
 
+    def unanswered(self) -> str:
+        """Read the proposal where git cannot, as the launcher ends it.
+
+        Returns:
+            Its one finding.
+
+        """
+
+        def read() -> None:
+            fuzz_search.proposed("fuzz/corpus/t", self.tmp / "dest")
+
+        status, out, err = self.call("audit:fuzz", lambda: launcher.ended(read))
+        assert (status, out, err.count("\n")) == (1, "", 1), err
+        return err
+
     def propose_tree(self, names: list[str]) -> None:
         """Commit a tree whose fuzz/corpus/t holds `names` as origin/fuzz-corpus.
 
@@ -2540,15 +2555,14 @@ def test_a_repository_git_cannot_read_is_not_no_proposal(proposal: Proposal) -> 
 
 
 def test_a_proposal_git_cannot_list_is_named(proposal: Proposal) -> None:
-    """A proposal ref that names a commit ls-tree cannot read: red."""
+    """A proposal ref that names a commit ls-tree cannot read: git's finding."""
     proposal.propose({"fuzz/corpus/t/a": "a"})
     objects = proposal.tree / ".git/objects"
     tree = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus^{tree}").strip()
     (objects / tree[:2] / tree[2:]).unlink()
-    got, err = proposal.proposed(proposal.tmp / "dest")
-    assert got is None
-    assert err.endswith(
-        "audit:fuzz: git ls-tree failed listing fuzz/corpus/t/ on origin/fuzz-corpus\n"
+    assert proposal.unanswered().startswith(
+        "audit:fuzz: git could not list fuzz/corpus/t/ on origin/fuzz-corpus"
+        " (exit 128): "
     )
 
 
@@ -2560,20 +2574,19 @@ def test_a_proposed_file_that_cannot_be_written_is_named(proposal: Proposal) -> 
     got, err = proposal.proposed(dest)
     assert got is None
     assert err == (
-        "audit:fuzz: could not read fuzz/corpus/t/a from origin/fuzz-corpus\n"
+        "audit:fuzz: could not write fuzz/corpus/t/a from origin/fuzz-corpus\n"
     )
 
 
 def test_a_proposed_file_git_cannot_read_is_named(proposal: Proposal) -> None:
-    """A blob missing from the store: red, naming its path."""
+    """A blob missing from the store: git's finding, naming its path."""
     proposal.propose({"fuzz/corpus/t/a": "a proposed seed"})
     blob = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus:fuzz/corpus/t/a")
     blob = blob.strip()
     (proposal.tree / ".git/objects" / blob[:2] / blob[2:]).unlink()
-    got, err = proposal.proposed(proposal.tmp / "dest")
-    assert got is None
-    assert err.endswith(
-        "audit:fuzz: could not read fuzz/corpus/t/a from origin/fuzz-corpus\n"
+    assert proposal.unanswered().startswith(
+        "audit:fuzz: git could not read fuzz/corpus/t/a from origin/fuzz-corpus"
+        " (exit 128): "
     )
 
 
@@ -2825,23 +2838,6 @@ def test_a_candidate_that_cannot_be_added_raises_its_refusal(rule: Select) -> No
         1,
     )
     assert not any((rule.tmp / "corpus").iterdir())
-
-
-def test_a_proposal_git_cannot_list_raises_its_refusal(proposal: Proposal) -> None:
-    """A proposal ref whose tree is gone: the reader raises, naming the listing."""
-    proposal.propose({"fuzz/corpus/t/a": "a"})
-    tree = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus^{tree}").strip()
-    (proposal.tree / ".git/objects" / tree[:2] / tree[2:]).unlink()
-    proposal.enter("audit:fuzz")
-    with pytest.raises(findings.RefusedError) as refused:
-        fuzz_search.proposed("fuzz/corpus/t", proposal.tmp / "dest")
-    said = refused.value
-    assert (str(said), said.subject, said.detail, said.status) == (
-        "git ls-tree failed listing fuzz/corpus/t/ on origin/fuzz-corpus",
-        "",
-        (),
-        1,
-    )
 
 
 def test_an_unknown_target_raises_its_refusal(
