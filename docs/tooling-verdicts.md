@@ -64,7 +64,7 @@ honestly blocked on.
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires adoption — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) adopts that language's mutation leg and tracks a `.coverage-floor`, red by name otherwise; file names say what is shipped, and each leg's own first step says whether it is adopted (#2895) |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
-| shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`. `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
+| shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`, and a task file that does not open with that shebang and strict mode (#3114). `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
 | clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus thirteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate that publishes is built at a pin of exactly the `rust-version` it declares, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
@@ -3923,13 +3923,15 @@ eight shares of monumental-archive's source each ran 1330 to 1659 tests
 first, in 6 to 9 minutes. So every runner is handed the same ranges and,
 through `--testFiles`, its own share of `vitest list --filesOnly --json`,
 and one job merges their reports. Lines that hold no mutant start no
-run. Where the tests reach no mutated file a run exits 1, or with
-`--allowEmpty` 0 and no report, so the mutants are taken from `stryker
-serve stdio`'s `discover`, which runs no test and leaves the tree
-unchanged. On a scratch project of five source files and four test
-files, 36 mutants, the merge of one run per test file and one whole run
-gave no difference. Both uses pass `--dryRunTimeoutMinutes 360`,
-GitHub's cap on a job; 0 is not "no limit" but an immediate timeout.
+run, and where the runners are several, no runner: one job lists the
+mutants before them (`belt mutants-typescript listing`, #3115). Where
+the tests reach no mutated file a run exits 1, or with `--allowEmpty` 0
+and no report, so the mutants are taken from `stryker serve stdio`'s
+`discover`, which runs no test and leaves the tree unchanged. On
+a scratch project of five source files and four test files, 36 mutants,
+the merge of one run per test file and one whole run gave no difference.
+Both uses pass `--dryRunTimeoutMinutes 360`, GitHub's cap on a job; 0 is
+not "no limit" but an immediate timeout.
 
 A mutant's timeout is `netTime * timeoutFactor + timeoutMS + overhead`
 (`mutant-test-planner.js`), and StrykerJS's own values stay. The gate

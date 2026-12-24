@@ -7,8 +7,10 @@ Task shell lives in files (#2189): a stanza names its body with
 `file =`, and a file in one of mise's own task directories is a task by
 its path. A `run` holds no shell: it is absent, or a list whose every
 entry is a task reference (`{ task = "name" }`), the sequence mise runs
-in one process (coverage:adopt). And no task executes `mise run`
-unanswered (#764).
+in one process (coverage:adopt). Every task file opens one way, the bash
+shebang then strict mode, so no task runs under the machine's `sh` and
+lint:shell, which finds shell by its shebang, reads them all (#3114).
+And no task executes `mise run` unanswered (#764).
 
 Every mise config by name and every file in a task directory, tracked
 only, none under vendor/, read by belt/mise_config.py. None tracked is
@@ -41,6 +43,9 @@ TASK_SHELL = (
     "*mise-tasks/*",
     "*mise/tasks/*",
 )
+# The line every task file starts with (#2189): the shell it runs under,
+# and what lint:shell finds it by.
+SHEBANG = "#!/usr/bin/env bash"
 # The strict-mode line every task file opens with (#2189). It replaced
 # the `[task_config] shell` pin's flags, which the ceiling never
 # counted, so a leading one is not counted either; anywhere else it is
@@ -340,6 +345,32 @@ def nested(bodies: list[TaskBody]) -> list[str]:
     return found
 
 
+def opens(source: str) -> bool:
+    """Say whether a task file opens as every one does (#2189).
+
+    Returns:
+        True when line 1 is the shebang, and the first line after it that
+        is neither blank nor a comment is strict mode.
+
+    """
+    first, *rest = source.split("\n")
+    return first == SHEBANG and next(filter(counted, rest), None) == STRICT
+
+
+def unopened(bodies: list[TaskBody]) -> list[str]:
+    """Name every task file that opens any other way (#3114).
+
+    Returns:
+        One finding per file, however many tasks run it.
+
+    """
+    files = {body.file for body in bodies if not opens(body.source)}
+    return [
+        f"{file}: a task file opens `{SHEBANG}` then `{STRICT}` (#2189)"
+        for file in sorted(files)
+    ]
+
+
 def oversized(bodies: list[TaskBody]) -> list[str]:
     """Name every task body over the ceiling.
 
@@ -360,8 +391,9 @@ def task_ceiling(files: list[str]) -> int:
     """Run the task-shell lint.
 
     Red on a config that cannot be decoded, each on its own file (#2500),
-    shell in a `run`, a `file` that names nothing, a task that executes
-    `mise run` unanswered (#764), and a body over the ceiling.
+    shell in a `run`, a `file` that names nothing, a task file that opens
+    any other way than the one (#3114), a task that executes `mise run`
+    unanswered (#764), and a body over the ceiling.
 
     Returns:
         The process exit status.
@@ -369,7 +401,7 @@ def task_ceiling(files: list[str]) -> int:
     """
     tasks, refused = mise_config.task_files(files)
     bodies, shaped = task_bodies(tasks)
-    found = [*shaped, *nested(bodies), *oversized(bodies)]
+    found = [*shaped, *unopened(bodies), *nested(bodies), *oversized(bodies)]
     for refusal in refused:
         refusal.write()
     for line in found:
@@ -378,8 +410,9 @@ def task_ceiling(files: list[str]) -> int:
     if count:
         findings.finding(
             "",
-            f"{count} finding(s) — task shell lives in a file of at most "
-            f"{CEILING} lines, and no task runs `mise run` unanswered",
+            f"{count} finding(s) — task shell lives in a file that opens strict"
+            f" and holds at most {CEILING} lines, and no task runs `mise run`"
+            " unanswered",
         )
         return 1
     print(f"task-shell: every task body fits {CEILING} lines")

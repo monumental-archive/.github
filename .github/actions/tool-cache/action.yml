@@ -1,0 +1,94 @@
+# The gate's tool cache, restored one way in every job of ci.yml that
+# installs the whole toolset (#3115): the `gate` job, the coverage job
+# and the mutation jobs. One of them, the `gate` job's test leg, saves
+# it, under the key and the directory this names (#1406).
+#
+# Run it after the caller's checkout and `$/.github/actions/canon`,
+# which exports ORG_PYTHON and ORG_CANON_DIR: inside a composite action
+# `$/` resolves against the caller, so the caller keeps the canon step.
+# Run it before the install, which then finds every tool in place, and
+# after the job has set MISE_RUSTUP_HOME inside the directory the cache
+# holds, or the Rust toolchains in it are fetched again (#1165). The
+# config globs and the fallback's condition are ci.yml's own `env`,
+# which its other caches read too.
+---
+name: tool-cache
+description: >-
+  Name and restore the gate's tool cache
+outputs:
+  key:
+    description: The key the cache was looked up by, and is saved under
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  hit:
+    description: >-
+      'true' where an entry of exactly that key was restored, so there is
+      nothing to save
+    value: ${{ steps.restore.outputs.cache-hit }}
+  dir:
+    description: The directory the cache holds
+    value: ${{ steps.key.outputs.dir }}
+runs:
+  using: composite
+  steps:
+    # The tool cache's name (#1406): the key jdx/mise-action v5.2.7
+    # rendered when it restored and saved this cache itself, reproduced
+    # by belt/gate_cache_key.py and pinned by its test to a key the
+    # action logged, then `-b` and the sha256 of the delivered belt's
+    # mise.lock (#1414), so a belt tool bump names a new cache.
+    #
+    # `mise-v2` is the cache's NAME, moved by hand when its CONTENTS
+    # must change and its key would not (#1165). The key hashes the mise
+    # configs and an exact hit is never re-saved, so a change to WHAT is
+    # cached that touches no config keeps restoring the old copy: the
+    # Rust toolchains moved inside the cached directory in v1.64.2, the
+    # key stayed the same through v1.64.4, and every job went on
+    # restoring a cache without them and fetching them again at about ten
+    # seconds a toolchain. v2 is that change. The pgrx legs name a cache
+    # of their own (#1408), and the coverage upload installs nothing
+    # (#1528). A bump costs each repository one cold install.
+    - name: Name the tool cache
+      id: key
+      shell: bash
+      env:
+        ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+      run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+    # unattested-path: the gate signs and publishes nothing, so the
+    # cold-build rule (#117, docs/release.md) permits caches exactly
+    # there — a human is waiting on a pull request. The rule covers TOOLS
+    # as well as build artifacts (#660). Every signing and publishing
+    # workflow builds cold and carries no cache, and only ci.yml runs
+    # this action (tests/repo/release/test_gate_caches.py).
+    #
+    # The tool cache is not free, and this is the property it spends:
+    # mise verifies every tool against mise.lock's per-platform checksum
+    # and its GitHub attestation at INSTALL time, and a restored cache
+    # skips that verification — so a poisoned entry could hold a lint
+    # open that should have closed. Accepted here because the gate signs
+    # nothing, because its cargo cache already accepts the identical
+    # property, and because writing an Actions cache at all implies an
+    # attacker already inside CI write scope. Same trust class, applied
+    # consistently.
+    #
+    # Staleness is not the exposure: mise installs what mise.lock pins,
+    # and a restored directory only spares it the download, so an older
+    # cache is a slower run, never a different one. The key names what is
+    # installed (belt/gate_cache_key.py): the mise configs mise-action's
+    # globs find at the workspace root — on the canon's own gate,
+    # mise/config.toml then mise.toml — and the delivered belt's
+    # .org-canon/mise/mise.lock (#1414). #660 measured an earlier pin's
+    # glob following the .org-canon tree through its symlink; v5.2.7's
+    # globs stop at the workspace root, so the belt was out of the key
+    # and a belt tool bump was installed on every run and never saved.
+    # The lockfile, not the belt's config.toml: it changes exactly when a
+    # belt tool does, where config.toml changes with every task body. Off
+    # the default branch a missed key restores the nearest earlier entry
+    # by prefix and installs only what changed (#1406).
+    - name: Restore the tool cache
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.dir }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.key.outputs.prefix || '' }}
+...

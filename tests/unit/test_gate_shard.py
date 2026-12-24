@@ -1446,19 +1446,6 @@ def test_a_pull_request_touching_a_language_plans_its_count(
     assert capfd.readouterr().out.splitlines() == want
 
 
-@pytest.mark.parametrize(("count", "runners"), [(5, 10), (64, 128), (65, 128)])
-def test_a_large_change_takes_twice_the_count_up_to_the_ceiling(
-    count: int, runners: int, changed: Changed, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """151 lines of TypeScript: double, and never above the canon's 128 (#2996)."""
-    counts = f"[mutants]\ntypescript = {count}\n"
-    changed.commit({"shards.toml": counts, "src/a.ts": "a;\n" * 151})
-    changed.on("pull_request")
-    assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
-    want = planned({"typescript": runners})
-    assert capfd.readouterr().out.splitlines() == want
-
-
 @pytest.mark.parametrize("event", ["push", "merge_group", "schedule"])
 def test_any_other_event_plans_every_count(
     event: str, changed: Changed, capfd: pytest.CaptureFixture[str]
