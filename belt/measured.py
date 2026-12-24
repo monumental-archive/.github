@@ -69,15 +69,15 @@ command's task set is the repository's:
              the first call in the run removes the workspace's own
              artifacts and the profiles earlier runs left (#1653, #2061).
 
-Then, where vitest is the tree's runner, it READS its own arguments
+Then, where the tree's lockfile pins vitest, it READS its own arguments
 (#2105): vitest's coverage has no environment switch, so the
 measurement is a few flags on the run's own command line.
 
     typescript  in a tree with a tracked root lockfile that pins vitest
              and exactly one coverage provider, the first argument whose
-             basename is `vitest`, with only a package manager's
-             launcher before it, is the run: `run` is inserted where it
-             has no subcommand, and the provider, the json-summary and
+             basename is `vitest`, with only pnpm (`pnpm`, `pnpm exec`)
+             before it, is the run: `run` is inserted where it has no
+             subcommand, and the provider, the json-summary and
              lcov reporters and a reports directory in the run's
              directory are appended (coverage_js_runner.py reads the
              command). A vitest subcommand other than `run`, or no
@@ -103,7 +103,6 @@ nothing (#1666).
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import subprocess
 import sys
@@ -175,15 +174,9 @@ GO_COVER = "-cover -coverpkg=./... -covermode=atomic"
 GO_SPAN_ENDS = frozenset({";", "&&", "||", "|"}) | shard_runner.GO_ARGS
 # What the Rust measurement rests on, in the environment.
 RUST_OWN = ("CARGO_TARGET_DIR", "RUSTC_WRAPPER", "LLVM_PROFILE_FILE")
-# The tree's JavaScript files, the manifest first, then the lockfiles.
-JS_FILES = (
-    "package.json",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-    "yarn.lock",
-    "bun.lock",
-)
-JS_RUNS = frozenset({"vitest v8", "vitest istanbul"})
+# The providers whose run the leg measures; coverage_measure.py refuses
+# the other answers.
+JS_MEASURED = frozenset({"v8", "istanbul"})
 
 
 class GoRefusedError(findings.RefusedError):
@@ -489,7 +482,7 @@ def measure_typescript(
 ) -> list[str]:
     """Hand the run's own vitest the leg's flags (#2105).
 
-    The runner and the provider are the tracked root lockfile's, read by
+    vitest and its provider are the tracked root lockfile's, read by
     coverage_js_runner.py, which also reads the command: the vitest run
     with the leg's flags, or None when the command is not one, and a
     coverage flag of the command's own refused. The reports go to a
@@ -503,24 +496,18 @@ def measure_typescript(
     Returns:
         The command, measured, or as given.
 
-    A tree file that does not read refuses through coverage_js_runner.py,
-    naming it (#2667).
+    A lockfile that does not read refuses through pnpm_lock.py, naming
+    it (#2667).
 
     Raises:
         findings.RefusedError: refused by name.
 
     """
-    js = [name for name in JS_FILES if tracked.has(name, root=Path(root))]
-    if js[:1] != ["package.json"] or not js[1:]:
-        return command
-    with contextlib.chdir(root):
-        line = coverage_js_runner.runner(js)
-    if line not in JS_RUNS:
+    provider = coverage_js_runner.provider(Path(root))
+    if provider not in JS_MEASURED:
         return command
     directory = run / "typescript" / task_directory(task)
-    measured = coverage_js_runner.measured_run(
-        line.removeprefix("vitest "), str(directory), command
-    )
+    measured = coverage_js_runner.measured_run(provider, str(directory), command)
     if measured is None:
         return command
     if not task:

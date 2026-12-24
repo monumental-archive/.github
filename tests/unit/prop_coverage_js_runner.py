@@ -4,9 +4,8 @@ The properties of `test_coverage_js_runner.py`'s fixed rows (#1548),
 over generated lockfile entries and `measured` command lines:
 
 - Invariance (V): `providers` names exactly the vitest coverage
-  providers a lockfile's entries carry, in any of the four lockfile
-  spellings and in any order, and nothing for a package whose name
-  only begins like one.
+  providers a lockfile's entries carry, bare or quoted and in any
+  order, and nothing for a package whose name only begins like one.
 - Invariance (V): `measured_run` keeps every word of a vitest run
   behind any launcher the leg knows, in order, inserts `run` only where
   there is no subcommand, and appends the coverage flags last (#2105).
@@ -24,15 +23,8 @@ from hypothesis import strategies as st
 from belt import coverage_js_runner as cj
 
 VERSION = st.from_regex(r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
-# One entry per lockfile dialect, for a package at a version.
-DIALECTS = (
-    "  {name}@{version}:",
-    "  '{name}@{version}':",
-    "{name}@^{version}:",
-    '"{name}@npm:{version}":',
-    '    "{name}@{version}",',
-    '    "node_modules/{name}": {{',
-)
+# pnpm's two spellings of an entry, for a package at a version.
+SPELLINGS = ("  {name}@{version}:", "  '{name}@{version}':")
 PACKAGE = st.sampled_from([
     "@vitest/coverage-v8",
     "@vitest/coverage-istanbul",
@@ -54,7 +46,7 @@ def draw_lockfile(draw: st.DrawFn) -> tuple[str, set[str]]:
     for _ in range(draw(st.integers(0, 6))):
         name = draw(PACKAGE)
         lines.append(
-            draw(st.sampled_from(DIALECTS)).format(name=name, version=draw(VERSION))
+            draw(st.sampled_from(SPELLINGS)).format(name=name, version=draw(VERSION))
         )
         if name in {"@vitest/coverage-v8", "@vitest/coverage-istanbul"}:
             expected.add(name.rsplit("-", 1)[-1])
@@ -64,9 +56,9 @@ def draw_lockfile(draw: st.DrawFn) -> tuple[str, set[str]]:
 lockfile = st.composite(draw_lockfile)
 
 
-# Every dialect, every order.
+# Either spelling, every order.
 @given(lockfile())
-@example(('"node_modules/@vitest/coverage-v8x": {\n', set()))
+@example(("  '@vitest/coverage-v8x@4.1.12':\n", set()))
 def test_exactly_the_providers_named(drawn: tuple[str, set[str]]) -> None:
     """v8 and istanbul as the entries carry them, nothing else."""
     text, expected = drawn

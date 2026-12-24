@@ -367,7 +367,7 @@ def test_vitest_not_installed_is_red(leg: Leg) -> None:
     assert done.stderr == (
         "test:typescript-properties: vitest is in the lockfile but not installed"
         " — install from the\n"
-        "  lockfile first (pnpm install --frozen-lockfile, or npm ci)\n"
+        "  lockfile first (pnpm install --frozen-lockfile)\n"
     )
 
 
@@ -1279,27 +1279,20 @@ def test_a_malformed_shard_is_the_usage_exit(leg: Leg) -> None:
     assert done.argv is None
 
 
-# The lockfile reader: what the lockfiles carry, each name once.
+# What the lockfile carries, each name once.
 @pytest.mark.parametrize(
-    ("locks", "want"),
+    ("lock", "want"),
     [
-        ([LOCK_BOTH], {"fast-check", "vitest"}),
-        ([LOCK_VITEST], {"vitest"}),
-        ([LOCK_FC_ONLY, LOCK_VITEST], {"fast-check", "vitest"}),
-        (["packages:\n"], set()),
+        (LOCK_BOTH, {"fast-check", "vitest"}),
+        (LOCK_VITEST, {"vitest"}),
+        (LOCK_FC_ONLY, {"fast-check"}),
+        ("packages:\n", set()),
     ],
-    ids=["both", "vitest alone", "two lockfiles read together", "neither"],
+    ids=["both", "vitest alone", "fast-check's vitest binding alone", "neither"],
 )
-def test_the_lockfiles_name_what_they_carry(
-    locks: list[str], want: set[str], tmp_path: Path
-) -> None:
-    """Every lockfile is read together."""
-    paths = []
-    for at, text in enumerate(locks):
-        path = tmp_path / f"lock{at}.yaml"
-        path.write_text(text)
-        paths.append(str(path))
-    assert want == tp.carried(paths)
+def test_the_lockfile_names_what_it_carries(lock: str, want: set[str]) -> None:
+    """fast-check by either package, vitest by its own."""
+    assert tp.carried(lock) == want
 
 
 @pytest.mark.parametrize(

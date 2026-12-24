@@ -116,9 +116,9 @@ from pathlib import Path
 from typing import NoReturn
 
 from belt import (
-    coverage_js_runner,
     decoded,
     findings,
+    pnpm_lock,
     shard,
     tool_run,
     tracked,
@@ -128,12 +128,10 @@ from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
 
-# The lockfile reader is coverage_js_runner.py's, so the TypeScript
-# legs agree on what "the lockfile pins vitest" means (#1357).
-ENTRY: str = coverage_js_runner.ENTRY
-VITEST: re.Pattern[str] = coverage_js_runner.RUNNER
+# What the lockfile pins, as pnpm_lock.py spells an entry.
+VITEST = re.compile(pnpm_lock.ENTRY.format(name="vitest"))
 FAST_CHECK = re.compile(
-    ENTRY.format(name=r"fast-check|@fast-check/[\w.-]+"), re.MULTILINE
+    pnpm_lock.ENTRY.format(name=r"(?:fast-check|@fast-check/[\w.-]+)")
 )
 
 # A property file: `*.prop.test.` and a TypeScript extension. The four
@@ -313,7 +311,6 @@ export default async (env: any) => {{
 
 # The tracked files each part reads, outside vendor/ (the belt's walk
 # rule: vendored code is upstream's).
-LOCKFILES = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock")
 PROPERTY_FILES = (
     "*.prop.test.ts",
     "*.prop.test.tsx",
@@ -512,18 +509,17 @@ def time_bounds(name: str, text: str) -> list[str]:
     ]
 
 
-def carried(lockfiles: list[str]) -> set[str]:
-    """Read what the lockfiles carry of fast-check and vitest.
+def carried(lock: str) -> set[str]:
+    """Read what the lockfile carries of fast-check and vitest.
 
     Returns:
-        `fast-check` and/or `vitest`, for what any lockfile pins.
+        `fast-check` and/or `vitest`, for what it pins.
 
     """
-    texts = [decoded.load_text(Path(f).read_bytes()) for f in lockfiles]
     return {
         name
         for name, pattern in (("fast-check", FAST_CHECK), ("vitest", VITEST))
-        if any(pattern.search(text) for text in texts)
+        if pattern.search(lock)
     }
 
 
@@ -856,7 +852,7 @@ def seed_of(profile: Profile) -> int:
 
 @dataclass(frozen=True)
 class Population:
-    """What a task works on: the lockfiles' pins, and the task's files."""
+    """What a task works on: the lockfile's pins, and the task's files."""
 
     pins: set[str]
     files: list[str]
@@ -867,11 +863,12 @@ def population(name: str) -> Population | Skip:
 
     Returns:
         The pins and the lint's sources, or the pins and the property
-        files; the skip where no lockfile carries fast-check or no such
-        file is tracked.
+        files; the skip where no tracked lockfile carries fast-check or
+        no such file is tracked.
 
     """
-    pins = carried(tracked.tracked(*LOCKFILES))
+    lock = pnpm_lock.read()
+    pins = set() if lock is None else carried(lock)
     if "fast-check" not in pins:
         return Skip("no fast-check in a tracked lockfile")
     if name == "lint":
@@ -925,7 +922,7 @@ def runner(pins: set[str]) -> Path:
     if not os.access(vitest, os.X_OK):
         raise findings.RefusedError(
             "vitest is in the lockfile but not installed — install from the",
-            ["lockfile first (pnpm install --frozen-lockfile, or npm ci)"],
+            ["lockfile first (pnpm install --frozen-lockfile)"],
         )
     return vitest
 

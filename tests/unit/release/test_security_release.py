@@ -728,41 +728,6 @@ def test_a_cargo_lock_that_is_not_toml_is_red(repo: Repo) -> None:
     repo.fails(f"Cargo.lock is not readable: {why}")
 
 
-def test_a_package_lock_is_read_for_npm(repo: Repo) -> None:
-    """The npm tree: install paths dropped, the root package skipped."""
-    npm = report_of(AFFECTED)
-    npm["findings"] = [
-        {
-            "subject": "stele@v0.20.0",
-            "assertion": "GHSA-x:@scope/a@1.0.0",
-            "detail": "GHSA-x affects @scope/a@1.0.0 (npm)",
-        }
-    ]
-    repo.report(dumps(npm), 1)
-    repo.untrack("go.mod")
-    lock = {
-        "packages": {
-            "": {"version": "0.20.1"},
-            "node_modules/b/node_modules/@scope/a": {"version": "1.0.0"},
-            "node_modules/linked": {},
-        }
-    }
-    repo.track("package-lock.json", dumps(lock))
-    repo.declines(NOTHING_REMEDIED)
-    lock["packages"] = {"node_modules/@scope/a": {"version": "1.1.0"}}
-    repo.track("package-lock.json", dumps(lock))
-    repo.run()
-    assert repo.outputs().get("merge") == "true"
-
-
-def test_a_package_lock_with_no_packages_resolves_nothing(repo: Repo) -> None:
-    """A lockfile v1 has no `packages`: nothing npm resolves to compare."""
-    repo.untrack("go.mod")
-    repo.track("package-lock.json", dumps({"lockfileVersion": 1}))
-    _, out, _ = repo.run()
-    assert "a rebuild is the remedy" in out
-
-
 def test_a_module_with_no_toolchain_is_loud(repo: Repo) -> None:
     """Found by the live run.
 
@@ -903,26 +868,17 @@ def test_the_toolchains_stdlib_is_compared(repo: Repo) -> None:
 
 
 def test_every_ecosystem_the_tree_has_is_resolved(repo: Repo) -> None:
-    """A tree with a module, a Cargo.lock and a package-lock: all three read."""
+    """A tree with a module and a Cargo.lock: both read."""
     mixed = report_of(AFFECTED)
-    npm = {
-        "subject": "stele@v0.20.0",
-        "assertion": "GHSA-x:@scope/a@1.0.0",
-        "detail": "GHSA-x affects @scope/a@1.0.0 (npm)",
-    }
     mixed["findings"] = [
         *decoded.as_array(mixed["findings"], "findings"),
         CRATE_FINDING,
-        npm,
     ]
     repo.report(dumps(mixed), 1)
     repo.track("Cargo.lock", CARGO_LOCK.format("1.54.1").encode())
-    lock = {"packages": {"node_modules/@scope/a": {"version": "1.1.0"}}}
-    repo.track("package-lock.json", dumps(lock))
     _, out, _ = repo.run()
-    assert out.count("\n  ") == REMEDIED + 2, out
+    assert out.count("\n  ") == REMEDIED + 1, out
     assert "\n  RUSTSEC-2026-0386:tokio@1.53.1\n" in out
-    assert "\n  GHSA-x:@scope/a@1.0.0\n" in out
 
 
 def test_a_finding_that_cannot_be_compared_is_passed_over(repo: Repo) -> None:
@@ -953,23 +909,6 @@ def test_a_finding_that_cannot_be_compared_is_passed_over(repo: Repo) -> None:
         "  GO-2026-6603:golang.org/x/net@v0.57.0\n"
         "security-release: yes"
     )
-
-
-def test_a_workspace_package_keeps_its_whole_path(repo: Repo) -> None:
-    """A lockfile key with no install path is the package's own name."""
-    npm = report_of(AFFECTED)
-    npm["findings"] = [
-        {
-            "subject": "stele@v0.20.0",
-            "assertion": "GHSA-y:packages/tool@2.0.0",
-            "detail": "GHSA-y affects packages/tool@2.0.0 (npm)",
-        }
-    ]
-    repo.report(dumps(npm), 1)
-    repo.untrack("go.mod")
-    lock = {"packages": {"packages/tool": {"version": "2.0.0"}}}
-    repo.track("package-lock.json", dumps(lock))
-    repo.declines(NOTHING_REMEDIED)
 
 
 def report_with(key: str, value: object) -> bytes:
@@ -1049,22 +988,6 @@ def plant(repo: Repo, name: str, body: bytes) -> None:
             b'[[package]]\nname = "tokio"\n',
             "tokio's version is not a string",
         ),
-        ("package-lock.json", b"[]", "package-lock.json is not an object"),
-        (
-            "package-lock.json",
-            dumps({"packages": "x"}),
-            "its packages is not an object",
-        ),
-        (
-            "package-lock.json",
-            dumps({"packages": {"node_modules/a": 1}}),
-            "node_modules/a is not an object",
-        ),
-        (
-            "package-lock.json",
-            dumps({"packages": {"node_modules/a": {"version": 1}}}),
-            "node_modules/a is not a string",
-        ),
     ],
 )
 def test_a_document_of_the_wrong_shape_is_named(
@@ -1116,7 +1039,6 @@ def test_a_report_of_the_wrong_shape_is_named(
         ("policy", "the policy"),
         ("report", "stele's report"),
         ("issues", "gh issue list"),
-        ("package-lock.json", "package-lock.json"),
     ],
 )
 def test_a_document_that_is_not_json_is_named(

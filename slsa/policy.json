@@ -39,13 +39,7 @@
     "enrichment": {
       "predicateType": "https://monumental-archive.github.io/attestations/build-enrichment/v2",
       "required": ["toolbelt-lock"],
-      "permitted": [
-        "pgrx-base-images",
-        "pgrx-base",
-        "Cargo.lock",
-        "package-lock.json",
-        "mise.toml"
-      ]
+      "permitted": ["pgrx-base-images", "pgrx-base", "Cargo.lock", "mise.toml"]
     }
   },
   "source": {

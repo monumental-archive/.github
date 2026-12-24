@@ -222,8 +222,8 @@ NEEDS = {
         ' "${ORG_CANON_DIR:?}" measured'
     ),
     "typescript": (
-        "the typescript leg needs a root package.json whose lockfile pins "
-        "vitest and a coverage provider, and a `test` task that runs vitest"
+        "the typescript leg needs a root pnpm lockfile that pins vitest "
+        "and a coverage provider, and a `test` task that runs vitest"
     ),
     "plpgsql": (
         "the plpgsql leg needs a test command run through "

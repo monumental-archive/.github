@@ -1,90 +1,53 @@
-"""Name a JavaScript tree's test runner and its coverage provider.
+"""Read a tree's vitest coverage provider, and a command's vitest run.
 
-Org canon (#1357). The `typescript` leg of `belt coverage-measure` runs the
-repository's own runner under that runner's own coverage provider, and
-both are READ, never chosen: the runner and the provider are whatever
-the repository's lockfile pins, and the belt pins neither. A second
-instrumentation of the suite (c8 or nyc beside the runner) is rejected
-in the issue, and so is a provider version the belt would own where the
-repository's lockfile should.
+Org canon (#1357). The `typescript` leg of `belt coverage-measure` reads
+the run of the repository's own vitest under vitest's own coverage
+provider, and both are READ, never chosen: they are whatever the
+repository's lockfile pins (belt/pnpm_lock.py), and the belt pins
+neither. A second instrumentation of the suite (c8 or nyc beside the
+runner) is rejected in the issue, and so is a provider version the belt
+would own where the repository's lockfile should.
 
-Read from the repository root, given the tracked files among
-`package.json` and the lockfiles (the caller asks git, so an untracked
-lockfile is never read), `runner` answers one line, or nothing:
+`provider` answers the first question, which provider the lockfile pins
+beside vitest:
 
-    vitest <provider>     the leg applies; <provider> is `v8`,
-                          `istanbul`, `none` (the lockfile carries no
-                          provider) or `both` (it carries two, and the leg
-                          does not choose)
-    unsupported <runner>  the tree has a test runner the leg does not
-                          support; the caller names it and skips
-    (nothing)             no tracked root package.json, or one that
-                          declares no test runner at all
-
-The leg supports vitest. Any other runner is named, from the root
-package.json's dependencies or its `test` script, so a skip says what
-it skipped rather than reading as a tree with nothing to measure.
+    v8, istanbul  the one it pins
+    none          vitest, and no provider
+    both          vitest and the two, and the leg does not choose
+    None          no vitest: the lockfile is untracked, or pins none
 
 `measured_run` answers the second question, asked by `measured`
 (#2105) in its own process: whether the command it was handed is the
 vitest run the leg measures. vitest's coverage has no
 environment switch, so the measurement rides the test command's own
-line, as Go's `-cover` would were GOFLAGS not there. Where `runner`
-answers `vitest v8` or `vitest istanbul`, and the command
-runs vitest behind nothing but a package manager's launcher, the run
-is answered back, with `run` inserted where vitest was given no
-subcommand and the leg's five coverage flags appended, the reports
-going to the run's directory. Anything else answers nothing, and
-`measured` execs the command unchanged: a tree that is not vitest's,
+line, as Go's `-cover` would were GOFLAGS not there. Where `provider`
+answers `v8` or `istanbul`, and the command runs vitest behind nothing
+but pnpm, the run is answered back, with `run` inserted where vitest
+was given no subcommand and the leg's five coverage flags appended, the
+reports going to the run's directory. Anything else answers nothing,
+and `measured` execs the command unchanged: a tree that is not vitest's,
 a provider the leg reports on (none, or both), a command with no
 vitest in it, or a vitest subcommand other than `run`. A coverage flag
 of the command's own is refused by name before anything runs, because
 the leg sets them. Running the command with a coverage-adding `vitest`
-first on PATH was measured and refused (#1357): `pnpm exec` and `npx`
-put `node_modules/.bin` at the head of PATH, so the repository's own
+first on PATH was measured and refused (#1357): `pnpm exec` puts
+`node_modules/.bin` at the head of PATH, so the repository's own
 binary runs and the shim never does.
 """
 
-import json
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std
+from belt import findings, pnpm_lock, typed_std
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
-# Lockfiles the leg reads, in the order a package manager would prefer.
-LOCKFILES = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock")
-
-# A package's entry in any of the four: pnpm's `  vitest@4.1.12:` and
-# `'@vitest/coverage-v8@4.1.12':`, yarn's `vitest@^4.1.12:` and berry's
-# `"vitest@npm:4.1.12":`, bun's `"vitest@4.1.12"`, and npm's
-# `"node_modules/vitest":`.
-ENTRY = r'(?:(?:^|[\s"\'])({name})@(?:npm:)?[\^~]?\d|"node_modules/({name})")'
-RUNNER = re.compile(ENTRY.format(name="vitest"), re.MULTILINE)
+VITEST = re.compile(pnpm_lock.ENTRY.format(name="vitest"))
 PROVIDER = re.compile(
-    ENTRY.format(name=r"@vitest/coverage-(?:v8|istanbul)"),
-    re.MULTILINE,
+    pnpm_lock.ENTRY.format(name=r"@vitest/coverage-(v8|istanbul)"),
 )
-
-# Runners the leg does not support, by the package that provides them.
-OTHER_RUNNERS = (
-    "jest",
-    "mocha",
-    "ava",
-    "jasmine",
-    "tap",
-    "uvu",
-    "karma",
-    "@playwright/test",
-    "cypress",
-)
-
-# The `test` script npm writes into a new package.json: no runner at all.
-NPM_PLACEHOLDER = "no test specified"
 
 
 def providers(lock: str) -> set[str]:
@@ -94,89 +57,36 @@ def providers(lock: str) -> set[str]:
         `v8` and/or `istanbul`.
 
     """
-    found: set[str] = set()
-    for match in PROVIDER.finditer(lock):
-        # PROVIDER takes one of its two groups in every match.
-        found.update(
-            package.removeprefix("@vitest/coverage-")
-            for package in (typed_std.group(match, 1), typed_std.group(match, 2))
-            if package
-        )
-    return found
+    return {typed_std.required(match, 1) for match in PROVIDER.finditer(lock)}
 
 
-@dataclass(frozen=True)
-class Manifest:
-    """What the leg reads of a root package.json."""
+def provider(root: Path | None = None) -> str | None:
+    """Name the coverage provider the tree's lockfile pins beside vitest.
 
-    # Every package named in `dependencies` and `devDependencies`.
-    declared: frozenset[str]
-    # The `scripts.test` string, if there is one.
-    test_script: str | None
-    # Whether `vitest` appears anywhere in the manifest.
-    mentions_vitest: bool
-
-
-def read_manifest(value: object) -> Manifest:
-    """Decode a package.json for the fields the leg reads.
-
-    npm's own reading is the leg's: a manifest that is not an object, or
-    a section or script of another shape, declares nothing.
+    A lockfile that does not read refuses through pnpm_lock.py.
 
     Returns:
-        The manifest.
+        `v8`, `istanbul`, `none` or `both`; None where the lockfile is
+        untracked or pins no vitest.
 
     """
-    manifest = value if decoded.is_object(value) else {}
-    declared: set[str] = set()
-    for field in ("dependencies", "devDependencies"):
-        section = manifest.get(field)
-        if decoded.is_object(section):
-            declared |= section.keys()
-    scripts = manifest.get("scripts")
-    script = scripts.get("test") if decoded.is_object(scripts) else None
-    return Manifest(
-        declared=frozenset(declared),
-        test_script=script if isinstance(script, str) else None,
-        mentions_vitest="vitest" in json.dumps(manifest),
-    )
+    lock = pnpm_lock.read(root)
+    if lock is None or not VITEST.search(lock):
+        return None
+    found = providers(lock)
+    if len(found) > 1:
+        return "both"
+    return found.pop() if found else "none"
 
 
-def other_runner(manifest: Manifest) -> str | None:
-    """Name a test runner the leg does not support.
-
-    Returns:
-        The runner's package, the first word of the `test` script, or
-        None when the manifest declares no test runner.
-
-    """
-    for runner in OTHER_RUNNERS:
-        if runner in manifest.declared:
-            return runner
-    script = manifest.test_script
-    if script is not None and script.strip() and NPM_PLACEHOLDER not in script:
-        words = script.split()
-        if words[:2] == ["node", "--test"]:
-            return "node --test"
-        return words[0]
-    return None
-
-
-# What may stand before `vitest` on `measured`'s command line: the
-# package managers' ways of running a dependency's binary, or nothing.
+# What may stand before `vitest` on `measured`'s command line: pnpm's
+# ways of running a dependency's binary, or nothing.
 # A path ending in `/vitest` (`node_modules/.bin/vitest`) is the binary
 # itself.
 LAUNCHERS = (
     (),
     ("pnpm",),
     ("pnpm", "exec"),
-    ("npx",),
-    ("npx", "--no-install"),
-    ("npx", "--no"),
-    ("yarn",),
-    ("yarn", "exec"),
-    ("npm", "exec"),
-    ("npm", "exec", "--"),
 )
 
 # vitest subcommands other than `run`; a run given one of them is not
@@ -244,48 +154,3 @@ def measured_run(
         "--coverage.reporter=lcov",
         f"--coverage.reportsDirectory={directory}",
     ]
-
-
-def loaded[T](path: str, decode: Callable[[bytes], T]) -> T:
-    """Read one of the tree's files and decode it.
-
-    Returns:
-        What `decode` makes of its bytes.
-
-    Raises:
-        findings.RefusedError: the file did not read or decode, its
-            subject the path.
-
-    """
-    try:
-        return decode(Path(path).read_bytes())
-    except (OSError, decoded.UndecodableError) as err:
-        raise findings.RefusedError(str(err), subject=path) from err
-
-
-def runner(tracked: Sequence[str]) -> str | None:
-    """Name the tree's runner and provider from its tracked files.
-
-    A file that does not read refuses through `loaded`: the finding's
-    subject is that file (#2667), written once, by the launcher (#2675).
-
-    Returns:
-        The runner line, or None.
-
-    """
-    if "package.json" not in tracked:
-        return None
-    manifest = read_manifest(loaded("package.json", decoded.load_json))
-    lockfile = next((name for name in LOCKFILES if name in tracked), None)
-    lock = loaded(lockfile, decoded.load_text) if lockfile is not None else None
-    if lock is not None and RUNNER.search(lock):
-        found = providers(lock)
-        provider = found.pop() if len(found) == 1 else ("both" if found else "none")
-        return f"vitest {provider}"
-    other = other_runner(manifest)
-    if other == "vitest" or (other is None and manifest.mentions_vitest):
-        # Declared, but the lockfile pins no vitest: nothing the leg may run.
-        return "unsupported vitest-without-a-lockfile-entry"
-    if other is not None:
-        return f"unsupported {other}"
-    return None

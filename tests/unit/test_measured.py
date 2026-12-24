@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING, NoReturn
 import pytest
 
 from belt import (
-    coverage_js_runner,
     coverage_merge,
     coverage_owner,
     coverage_run,
@@ -970,7 +969,7 @@ def vitest_tree(row: Measured) -> Measured:
         The row.
 
     """
-    row.plant({"package.json": "{}", "pnpm-lock.yaml": LOCK})
+    row.plant({"pnpm-lock.yaml": LOCK})
     row.in_run()
     return row
 
@@ -990,10 +989,15 @@ def test_the_run_carries_the_flags_and_the_run_directory(vitest_tree: Measured) 
 
 
 @pytest.mark.parametrize(
-    "argv", [["pnpm", "exec", "vitest", "list"], ["pnpm", "run", "lint"]]
+    "argv",
+    [
+        ["pnpm", "exec", "vitest", "list"],
+        ["pnpm", "run", "lint"],
+        ["npx", "vitest", "run"],
+    ],
 )
 def test_what_is_not_a_run_is_unchanged(vitest_tree: Measured, argv: list[str]) -> None:
-    """`vitest list`, or a command with no vitest argument."""
+    """`vitest list`, no vitest argument, or a launcher that is not pnpm's."""
     assert argv == reached(argv).argv
     assert not (vitest_tree.run_dir / "typescript").exists()
 
@@ -1086,48 +1090,31 @@ def test_a_vitest_run_no_task_names_is_refused(
     assert not (vitest_tree.run_dir / "typescript").exists()
 
 
-def test_an_unreadable_manifest_runs_nothing(
+def test_an_unreadable_lockfile_runs_nothing(
     vitest_tree: Measured, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A package.json that cannot be read is named, and nothing runs."""
-    (vitest_tree.tree / "package.json").write_bytes(b"\xff")
+    """A lockfile that cannot be read is named, and nothing runs (#2667)."""
+    (vitest_tree.tree / "pnpm-lock.yaml").write_bytes(b"\xff")
     assert launcher.ended(lambda: measured.main(VITEST_RUN)) == 1
     assert capsys.readouterr().err == (
-        f"{TASK}: package.json: not UTF-8: byte 0 cannot be decoded\n"
+        f"{TASK}: pnpm-lock.yaml: not UTF-8: byte 0 cannot be decoded\n"
     )
 
 
-def test_a_lockfile_that_does_not_read_is_its_own_finding(
-    row: Measured, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("providers", [[], ["v8", "istanbul"]], ids=["none", "both"])
+def test_a_run_with_no_one_provider_is_unchanged(
+    row: Measured, providers: list[str]
 ) -> None:
-    """The one finding names the lockfile, and the run is refused (#2667)."""
-    tree = row.plant({"package.json": "{}", "package-lock.json": "{}"})
-    (tree / "package-lock.json").unlink()
-    (tree / "package-lock.json").mkdir()
+    """No provider or both: the command as given, for the check to refuse."""
+    pins = "".join(f"  '@vitest/coverage-{name}@4.1.12':\n" for name in providers)
+    row.plant({"pnpm-lock.yaml": f"packages:\n  vitest@4.1.12:\n{pins}"})
     row.in_run()
-    with pytest.raises(findings.RefusedError) as refused:
-        measured.measure_typescript(VITEST_RUN, row.run_dir, str(tree), TASK)
-    refused.value.write()
-    assert capsys.readouterr().err == (
-        f"{TASK}: package-lock.json: [Errno 21] Is a directory: 'package-lock.json'\n"
-    )
-
-
-def test_a_tree_with_no_lockfile_is_not_vitests(
-    row: Measured, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """package.json alone: the runner is never asked."""
-    row.plant({"package.json": "{}"})
-    row.in_run()
-    asked: list[list[str]] = []
-    monkeypatch.setattr(coverage_js_runner, "runner", asked.append)
     assert reached(VITEST_RUN).argv == VITEST_RUN
-    assert asked == []
 
 
-def test_a_lockfile_with_no_manifest_is_not_vitests(row: Measured) -> None:
-    """Lockfiles pinning vitest, no package.json: the command as given."""
-    row.plant({"pnpm-lock.yaml": LOCK, "package-lock.json": "{}"})
+def test_a_tree_with_no_lockfile_is_not_vitests(row: Measured) -> None:
+    """No lockfile tracked: the command as given."""
+    row.plant({"package.json": "{}"})
     row.in_run()
     assert reached(VITEST_RUN).argv == VITEST_RUN
 

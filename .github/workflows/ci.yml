@@ -1444,14 +1444,8 @@ jobs:
       # The caller's own dependencies, StrykerJS among them, from its own
       # tracked lockfile, as repo-mutants.yml installs them.
       - name: Install the caller's JavaScript dependencies
-        if: ${{ hashFiles('pnpm-lock.yaml', 'package-lock.json') != '' }}
-        run: |
-          set -euo pipefail
-          if [[ -f pnpm-lock.yaml ]]; then
-            pnpm install --frozen-lockfile
-          else
-            npm ci
-          fi
+        if: ${{ hashFiles('pnpm-lock.yaml') != '' }}
+        run: pnpm install --frozen-lockfile
 
       # The leg writes its result for the verdict job into the summary
       # directory (it creates it).

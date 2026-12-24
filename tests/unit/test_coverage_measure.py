@@ -96,15 +96,12 @@ class Row:
         self,
         *,
         python_test: bool = False,
-        ts_runner: str = "",
-        ts_test: bool = False,
+        ts_provider: str | None = None,
         recorded: tuple[str, ...] = (),
-        test_task: bool = False,
+        plpgsql: bool = False,
     ) -> None:
-        """Answer the tree's facts: no suite, no runner, no record, unless given."""
-        facts = coverage_measure.Tree(
-            python_test, ts_runner, ts_test, recorded, test_task
-        )
+        """Answer the tree's facts: no suite, no provider, no record, unless given."""
+        facts = coverage_measure.Tree(python_test, ts_provider, recorded, plpgsql)
         self.monkeypatch.setattr(coverage_measure, "tree_facts", Answer(facts))
 
     def main(self, *argv: str) -> tuple[int, str, str]:
@@ -539,7 +536,7 @@ def test_selectors_reading_rust_print_nothing_without_a_crate(row: Row) -> None:
         assert row.main(selector) == (0, "", "")
 
 
-# The probe: every leg that applies, and the runner it skips by name.
+# The probe: every leg that applies.
 
 
 def test_the_probe_names_every_leg_that_applies(row: Row) -> None:
@@ -547,28 +544,22 @@ def test_the_probe_names_every_leg_that_applies(row: Row) -> None:
     row.tracks("go.mod", "Cargo.toml")
     row.facts(
         python_test=True,
-        ts_runner="vitest v8",
-        ts_test=True,
+        ts_provider="v8",
         recorded=("rust", "python-branches"),
-        test_task=True,
+        plpgsql=True,
     )
-    row.monkeypatch.setenv("ORG_COVERAGE_DISCOVER", "1")
     status, out, err = row.main("probe")
     assert status == 0, err
     assert out == "go\nrust\npython\ntypescript\nplpgsql\nrust\npython\n"
 
 
-def test_the_probe_skips_another_runner_by_name(row: Row) -> None:
-    """Jest is named and skipped; no discovery, no plpgsql."""
-    row.tracks()
-    row.facts(ts_runner="unsupported jest", test_task=True)
-    status, out, err = row.main("probe")
-    assert status == 0
-    assert not out
-    assert err == (
-        f"{LABEL}: typescript: jest is not a runner the leg supports (vitest),"
-        " skipped\n"
-    )
+def test_the_probe_names_no_plpgsql_without_discovery(
+    row: Row, track: support.Track
+) -> None:
+    """A `test` task and no discovery: no leg, and nothing said."""
+    track(row.tree)
+    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
+    assert row.main("probe") == (0, "", "")
 
 
 def test_a_git_that_cannot_answer_is_red_by_name(row: Row) -> None:
@@ -582,9 +573,8 @@ def test_a_git_that_cannot_answer_is_red_by_name(row: Row) -> None:
 
 
 def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
-    """Tracked *.py and a test task: python; a package.json naming none: no runner."""
+    """Tracked *.py and a test task: python; no lockfile, no discovery."""
     (row.tree / "a.py").touch()
-    (row.tree / "package.json").write_text("{}")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     (row.tree / ".coverage-floor").write_text(
@@ -593,10 +583,9 @@ def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
     )
     assert coverage_measure.tree_facts() == coverage_measure.Tree(
         python_test=True,
-        ts_runner="",
-        ts_test=False,
+        ts_provider=None,
         recorded=("python",),
-        test_task=True,
+        plpgsql=False,
     )
 
 
@@ -611,7 +600,7 @@ def ts_row(row: Row, provider: str = "v8") -> Path:
 
     """
     row.tracks()
-    row.facts(ts_runner=f"vitest {provider}", ts_test=True)
+    row.facts(ts_provider=provider)
     ts_dir = row.run / "typescript" / "test"
     ts_dir.mkdir(parents=True)
     return ts_dir
@@ -1524,7 +1513,7 @@ def test_a_refused_environment_is_the_python_legs(row: Row) -> None:
 def test_every_leg_measured_is_printed_in_order(row: Row) -> None:
     """Go, Rust, Python and TypeScript together, each leg's lines kept."""
     row.tracks("go.mod", "Cargo.toml")
-    row.facts(python_test=True, ts_runner="vitest v8", ts_test=True)
+    row.facts(python_test=True, ts_provider="v8")
     for name, line in (
         ("go_leg", "go 1"),
         ("rust_leg", "rust 2"),
@@ -1649,20 +1638,18 @@ VITEST_LOCK = (
             "",
             coverage_measure.Tree(
                 python_test=False,
-                ts_runner="vitest v8",
-                ts_test=True,
+                ts_provider="v8",
                 recorded=(),
-                test_task=False,
+                plpgsql=False,
             ),
         ),
         (
             "1",
             coverage_measure.Tree(
                 python_test=False,
-                ts_runner="vitest v8",
-                ts_test=True,
+                ts_provider="v8",
                 recorded=(),
-                test_task=True,
+                plpgsql=True,
             ),
         ),
     ],
@@ -1671,7 +1658,6 @@ def test_a_vitest_tree_with_a_test_task_measures_typescript(
     row: Row, track: support.Track, discover: str, facts: coverage_measure.Tree
 ) -> None:
     """No Python, a vitest lockfile and a `test` task; plpgsql under discovery."""
-    (row.tree / "package.json").write_text("{}")
     (row.tree / "pnpm-lock.yaml").write_text(VITEST_LOCK)
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
@@ -1691,23 +1677,23 @@ def test_a_floor_that_cannot_be_read_records_no_legs(
     assert row.capfd.readouterr() == ("", "")
 
 
-def test_another_runner_measures_no_typescript(row: Row, track: support.Track) -> None:
-    """Jest named, never measured, even with a `test` task."""
-    (row.tree / "package.json").write_text('{"devDependencies": {"jest": "30.0.0"}}')
-    track(row.tree)
-    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
-    facts = coverage_measure.tree_facts()
-    assert (facts.ts_runner, facts.ts_test) == ("unsupported jest", False)
-
-
-def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) -> None:
-    """The root package.json unreadable: the runner's refusal ends the facts."""
-    (row.tree / "package.json").write_text("{")
+def test_a_vitest_tree_with_no_test_task_measures_no_typescript(
+    row: Row, track: support.Track
+) -> None:
+    """A lockfile pinning vitest and no `test` task: no suite the gate runs."""
+    (row.tree / "pnpm-lock.yaml").write_text(VITEST_LOCK)
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
+    assert coverage_measure.tree_facts().ts_provider is None
+
+
+def test_a_lockfile_that_is_not_utf8_is_red(row: Row, track: support.Track) -> None:
+    """The root lockfile unreadable: its refusal ends the facts."""
+    (row.tree / "pnpm-lock.yaml").write_bytes(b"\xff")
+    track(row.tree)
     with pytest.raises(findings.RefusedError) as refused:
         coverage_measure.tree_facts()
-    assert refused.value.subject == "package.json"
+    assert refused.value.subject == "pnpm-lock.yaml"
 
 
 # The command line's defaults.
