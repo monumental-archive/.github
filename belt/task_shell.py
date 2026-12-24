@@ -122,20 +122,21 @@ def task_weight(source: str) -> int:
     return len(lines)
 
 
-def task_bodies(files: list[str]) -> tuple[list[TaskBody], list[str]]:
-    """Read every task's shell from the configs and task files named.
+def task_bodies(
+    tasks: list[mise_config.DeclaredTask],
+) -> tuple[list[TaskBody], list[str]]:
+    """Read each declared task's shell.
 
     A body that does not read is not a config's refusal: it ends the
     command.
 
     Returns:
-        Each body, and the configs' findings: the refusal of each that
-        could not be decoded, then each `run` that holds shell and each
-        `file` that names nothing in the others.
+        Each body, and a finding for each `run` that holds shell and each
+        `file` that names nothing.
 
     """
-    tasks, red = mise_config.task_files(files)
     bodies: list[TaskBody] = []
+    red: list[str] = []
     for task in tasks:
         at = f"{task.config}: task '{task.name}'"
         if shell_in_run(task.definition.get("run")):
@@ -358,21 +359,26 @@ def oversized(bodies: list[TaskBody]) -> list[str]:
 def task_ceiling(files: list[str]) -> int:
     """Run the task-shell lint.
 
-    Red on shell in a `run`, a `file` that names nothing, a task that
-    executes `mise run` unanswered (#764), and a body over the ceiling.
+    Red on a config that cannot be decoded, each on its own file (#2500),
+    shell in a `run`, a `file` that names nothing, a task that executes
+    `mise run` unanswered (#764), and a body over the ceiling.
 
     Returns:
         The process exit status.
 
     """
-    bodies, shaped = task_bodies(files)
+    tasks, refused = mise_config.task_files(files)
+    bodies, shaped = task_bodies(tasks)
     found = [*shaped, *nested(bodies), *oversized(bodies)]
+    for refusal in refused:
+        refusal.write()
     for line in found:
         findings.finding("", line)
-    if found:
+    count = len(refused) + len(found)
+    if count:
         findings.finding(
             "",
-            f"{len(found)} finding(s) — task shell lives in a file of at most "
+            f"{count} finding(s) — task shell lives in a file of at most "
             f"{CEILING} lines, and no task runs `mise run` unanswered",
         )
         return 1

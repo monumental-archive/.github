@@ -640,7 +640,7 @@ def held(leg: str, every: dict[str, Task]) -> list[str]:
 
     """
     live, _, _ = leg_tasks(leg, every)
-    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path.cwd(), BELT))
+    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path(), BELT))
     if live == planned:
         return []
     line = (
@@ -772,7 +772,7 @@ def first_task(leg: str) -> str:
         The first row's task, as the plan laid it out in this tree.
 
     """
-    rows = plan(load(), tracked(), Path.cwd())
+    rows = plan(load(), tracked(), Path())
     return next(str(r["task"]) for r in rows if r["leg"] == leg)
 
 
@@ -828,7 +828,7 @@ def matrix_lines() -> list[str]:
         `test-split`, whether the test leg is.
 
     """
-    rows = plan(load(), tracked(), Path.cwd())
+    rows = plan(load(), tracked(), Path())
     split = {str(r["leg"]) for r in rows if r["task"] != f"ci:{r['leg']}"}
     matrix = {"include": rows}
     return [
@@ -894,7 +894,7 @@ def union(directory: str) -> int:
 
     """
     planned: dict[str, dict[str, int]] = {}
-    for row in plan(load(), tracked(), Path.cwd()):
+    for row in plan(load(), tracked(), Path()):
         if row["leg"] != "lint":
             counts = planned.setdefault(str(row["platform"]), {})
             counts[str(row["task"])] = int(str(row["of"]))

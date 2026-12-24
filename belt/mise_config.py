@@ -12,6 +12,10 @@ file it runs. Two callers ask, and they ask different questions:
   every config and task file it is given, in no order of precedence,
   with the file each runs.
 
+Both read a config through `read`, which decodes it as mise does
+(#3113): a task is a table, or a string or a list that is its `run`, and
+a config mise refuses is refused, by its file.
+
 Mise itself is asked in one place, belt/mise_tasks.py, whose `Task` is
 one task's definition here too. Nothing here starts a process: the plan
 runs before any tool is installed.
@@ -54,6 +58,13 @@ ENV_RE = re.compile(r"\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 CONFIG_DIRS = frozenset({"mise", ".mise", ".config", "conf.d"})
 
 
+class Config(NamedTuple):
+    """One mise config, decoded."""
+
+    tasks: dict[str, Task]
+    env: object  # its `env` as written: a table, an array of them, or None
+
+
 class DeclaredTask(NamedTuple):
     """One task a config or a task file declares."""
 
@@ -61,6 +72,42 @@ class DeclaredTask(NamedTuple):
     name: str
     definition: Task
     file: Path | str | None  # the file it runs, or why its `file` names none
+
+
+def read(path: Path) -> Config:
+    """Decode one mise config: the one reader of its bytes (#3113).
+
+    A task is read as mise reads it: a table is its definition, and a
+    string or a list, whatever its entries, is its `run`. A value that is
+    none of them is refused, as mise refuses the whole config on one.
+
+    Returns:
+        Its tasks by name, in the config's order, and its `env`.
+
+    Raises:
+        UndecodableError: the file is not TOML, its `tasks` is not a
+            table, or a task is not a definition; the subject is the
+            config's path.
+
+    """
+    try:
+        data = decoded.load_toml(path.read_bytes())
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(f"not TOML: {err}", subject=str(path)) from err
+    table = data.get("tasks", {})
+    if not decoded.is_object(table):
+        raise decoded.UndecodableError("tasks is not a table", subject=str(path))
+    tasks: dict[str, Task] = {}
+    for name, value in table.items():
+        if decoded.is_object(value):
+            tasks[name] = value
+        elif isinstance(value, str) or decoded.is_array(value):
+            tasks[name] = {"run": value}
+        else:
+            raise decoded.UndecodableError(
+                f"task '{name}' is not a task definition", subject=str(path)
+            )
+    return Config(tasks, data.get("env"))
 
 
 def task_table(files: list[str], root: Path, belt: Path) -> dict[str, Task]:
@@ -86,22 +133,10 @@ def definitions(path: Path) -> dict[str, Task]:
     """Read the tasks one mise config defines, where it is there.
 
     Returns:
-        Each task by name; none for a config that is not there or holds
-        no task table.
+        Each task by name; none for a config that is not there.
 
     """
-    if not path.is_file():
-        return {}
-    table = decoded.load_toml(path.read_bytes()).get("tasks")
-    if not decoded.is_object(table):
-        return {}
-    found: dict[str, Task] = {}
-    for name, value in table.items():
-        if decoded.is_object(value):
-            found[name] = value
-        elif isinstance(value, str) or decoded.is_strings(value):
-            found[name] = {"run": value}
-    return found
+    return read(path).tasks if path.is_file() else {}
 
 
 def directory_tasks(files: list[str]) -> dict[str, Task]:
@@ -174,7 +209,7 @@ def resolved(raw: str, path: Path, env: Mapping[str, str]) -> Path | str:
     return config_root(path) / text
 
 
-def own_belt(data: dict[str, object], path: Path) -> dict[str, str]:
+def own_belt(env: object, path: Path) -> dict[str, str]:
     """Name the belt a config is, where its own `[env]` says it is one.
 
     ORG_BELT_DIR is the directory of the belt config that defines it, so
@@ -187,7 +222,6 @@ def own_belt(data: dict[str, object], path: Path) -> dict[str, str]:
         ORG_BELT_DIR as this config's own directory, or nothing.
 
     """
-    env = data.get("env")
     tables = env if decoded.is_array(env) else [env]
     if any(decoded.is_object(t) and "ORG_BELT_DIR" in t for t in tables):
         return {"ORG_BELT_DIR": str(path.parent)}
@@ -212,33 +246,24 @@ def file_of(task: Task, path: Path, env: Mapping[str, str]) -> Path | str | None
 
 
 def config_tasks(f: str) -> list[DeclaredTask]:
-    """Read the tasks one mise config's stanzas declare.
+    """Read the tasks one mise config declares.
 
     Returns:
-        Each stanza that is a table, in the config's order.
-
-    Raises:
-        UndecodableError: the file is not TOML, or its `tasks` is not a
-            table; the text names the file.
+        Each task, in the config's order.
 
     """
     path = Path(f)
-    try:
-        data = decoded.load_toml(path.read_bytes())
-    except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(f"{path}: not TOML: {err}") from None
-    tasks = data.get("tasks") or {}
-    if not decoded.is_object(tasks):
-        raise decoded.UndecodableError(f"{path}: tasks is not a table")
-    env = {**os.environ, **own_belt(data, path)}
+    config = read(path)
+    env = {**os.environ, **own_belt(config.env, path)}
     return [
         DeclaredTask(f, name, task, file_of(task, path, env))
-        for name, task in tasks.items()
-        if decoded.is_object(task)
+        for name, task in config.tasks.items()
     ]
 
 
-def task_files(files: list[str]) -> tuple[list[DeclaredTask], list[str]]:
+def task_files(
+    files: list[str],
+) -> tuple[list[DeclaredTask], list[decoded.UndecodableError]]:
     """Read every task the configs and task files named declare.
 
     A task file a config's stanza names is that stanza's; one no stanza
@@ -253,12 +278,12 @@ def task_files(files: list[str]) -> tuple[list[DeclaredTask], list[str]]:
 
     """
     tasks: list[DeclaredTask] = []
-    refused: list[str] = []
+    refused: list[decoded.UndecodableError] = []
     for f in (x for x in files if x.endswith(".toml")):
         try:
             tasks += config_tasks(f)
         except decoded.UndecodableError as err:
-            refused.append(str(err))
+            refused.append(err)
     if refused:
         return tasks, refused
     claimed = {t.file.resolve() for t in tasks if isinstance(t.file, Path)}

@@ -7,10 +7,14 @@ tests/unit/test_task_shell.py's.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mise_config
+from belt import decoded, mise_config
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @pytest.mark.parametrize(
@@ -90,21 +94,122 @@ def test_a_file_resolves_as_mise_resolves_it(
 
 def test_a_belt_may_state_its_env_as_an_array_of_tables() -> None:
     """`[[env]]` names ORG_BELT_DIR as well as `[env]` does."""
-    data: dict[str, object] = {"env": [{"A": "1"}, {"ORG_BELT_DIR": "x"}]}
-    assert mise_config.own_belt(data, Path("r/mise/config.toml")) == {
+    env = [{"A": "1"}, {"ORG_BELT_DIR": "x"}]
+    assert mise_config.own_belt(env, Path("r/mise/config.toml")) == {
         "ORG_BELT_DIR": "r/mise"
     }
 
 
+# One reader decodes a config, and both callers take what it returns
+# (#3113): `definitions` for the plan, `config_tasks` for the lint.
+def linted(path: Path) -> dict[str, object]:
+    """Read a config's tasks as the lint does.
+
+    Returns:
+        Each task's definition by name.
+
+    """
+    return {t.name: t.definition for t in mise_config.config_tasks(str(path))}
+
+
+both_callers = pytest.mark.parametrize(
+    "caller", [mise_config.definitions, linted], ids=["the plan", "the lint"]
+)
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> Path:
+    """Name the config a row writes.
+
+    Returns:
+        Its path.
+
+    """
+    return tmp_path / "mise.toml"
+
+
+@both_callers
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ('"echo hi"', "echo hi"),
+        ('["echo hi", "echo ho"]', ["echo hi", "echo ho"]),
+        ('[{ task = "y" }, "echo arr"]', [{"task": "y"}, "echo arr"]),
+    ],
+    ids=["a string", "a list of strings", "a mixed list"],
+)
+def test_a_short_task_is_its_run(
+    cfg: Path, caller: Callable[[Path], object], text: str, value: object
+) -> None:
+    """A string or a list is the task's `run`, as mise reads it."""
+    cfg.write_text(f"[tasks]\nx = {text}\n")
+    assert caller(cfg) == {"x": {"run": value}}
+
+
+@both_callers
+@pytest.mark.parametrize("value", ["3", "true"])
+def test_a_value_that_is_no_task_is_refused_by_file_and_name(
+    cfg: Path, caller: Callable[[Path], object], value: str
+) -> None:
+    """Mise refuses the whole config on one, so no task in it is read."""
+    cfg.write_text(f'[tasks]\na = "echo a"\nx = {value}\n')
+    with pytest.raises(decoded.UndecodableError) as refused:
+        caller(cfg)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(cfg),
+        "task 'x' is not a task definition",
+    )
+
+
+@both_callers
+@pytest.mark.parametrize("value", ["3", "0", "[]"])
+def test_tasks_that_is_not_a_table_is_refused_for_both_callers(
+    cfg: Path, caller: Callable[[Path], object], value: str
+) -> None:
+    """An empty or a zero `tasks` is no more a table than `3` is."""
+    cfg.write_text(f"tasks = {value}\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        caller(cfg)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(cfg),
+        "tasks is not a table",
+    )
+
+
+@both_callers
+def test_a_config_that_is_not_toml_carries_its_file(
+    cfg: Path, caller: Callable[[Path], object]
+) -> None:
+    """The file is the refusal's subject, and the words are the parser's."""
+    with pytest.raises(decoded.UndecodableError) as parser:
+        decoded.load_toml(b"[tasks")
+    cfg.write_text("[tasks")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        caller(cfg)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(cfg),
+        f"not TOML: {parser.value}",
+    )
+
+
+@both_callers
+def test_a_config_with_no_tasks_defines_none(
+    cfg: Path, caller: Callable[[Path], object]
+) -> None:
+    """An empty config is a config."""
+    cfg.write_text("")
+    assert caller(cfg) == {}
+
+
 # The task table, as the plan reads it.
 def test_the_task_table_reads_every_shape_a_config_holds(tmp_path: Path) -> None:
-    """A table, a run line, a run list; a config with no task table is skipped."""
+    """A table, a run line, a run list; a config with no `tasks` adds none."""
     (tmp_path / "mise.toml").write_text(
-        '[tasks]\nline = "echo a"\nlist = ["echo b", "echo c"]\nnone = 1\n'
+        '[tasks]\nline = "echo a"\nlist = ["echo b", "echo c"]\n'
         '[tasks.table]\nrun = "echo d"\n',
     )
     belt = tmp_path / "belt.toml"
-    belt.write_text("tasks = 1\n")
+    belt.write_text("")
     got = mise_config.task_table(["mise.toml"], tmp_path, belt)
     assert got == {
         "line": {"run": "echo a"},
