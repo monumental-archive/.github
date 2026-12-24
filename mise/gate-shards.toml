@@ -40,7 +40,9 @@ macos-arm64 = "macos-26"
 # run); Python one: mutmut is one run over the package, and a
 # repository names a count in its own shards.toml once a complete run
 # shows it needs one (#1530's rule; #2405);
-# TypeScript eight, StrykerJS given a share of the files (#2153).
+# TypeScript eight, StrykerJS given a share of the source files weekly
+# (#2153) and of the test files in the gate, where a large change takes
+# twice the count (#2996).
 [shards.mutants]
 rust = 4
 go = 4

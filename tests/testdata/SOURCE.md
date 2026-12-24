@@ -50,6 +50,36 @@
   `node_modules/.bin/stryker run stryker.config.json --mutate src/add.js
   --reporters json,progress-append-only`, on node 24.12.0. 8 mutants:
   4 killed, 2 survived (`coveredBy: ["0"]`), 2 with no coverage.
+- `stryker-10.1.1-probe/`, 2026-12-24 (#2996): what StrykerJS 10.1.1
+  and vitest 5.1.2 made of one scratch project, on node 24.12.0 and
+  macOS arm64, unedited beyond the whitespace biome formats JSON to and
+  the project's own directory, written `/probe`.
+  The project: `pnpm add -D @stryker-mutator/core@10.1.1
+  @stryker-mutator/vitest-runner@10.1.1 vitest@5.1.2`;
+  `stryker.config.json`
+  `{"testRunner":"vitest","plugins":["@stryker-mutator/vitest-runner"],"mutate":["src/**/*.ts"]}`;
+  a `vitest.config.ts` of two projects, `unit` (`unit/**/*.test.ts`) and
+  `slow` (`slow/**/*.test.ts`); five sources, `src/grade.ts` (three
+  `if`s), `src/site.ts` (a `// Stryker disable next-line
+  ArithmeticOperator: probe reason`), `src/size.ts` (one `if`),
+  `src/lone.ts` (no test imports it) and `src/types.ts` (an interface);
+  and four test files, whose text the reports hold, but for
+  `unit/none.test.ts`, which imports no source. 36 mutants: 21 killed,
+  8 survived, 6 not covered, 1 ignored.
+  - `exchange.json`: the bytes `stryker serve stdio` read (`sent`) and
+    wrote (`received`), each as one JSON string, since a message's
+    header ends in CRLF: `configure`, then `discover` for
+    `src/grade.ts` lines 5 to 7, `src/site.ts` and `src/types.ts`.
+    `refused` is what it wrote where `configFilePath` was `none.json`.
+  - `vitest-list.json`: `vitest list --filesOnly --json`.
+  - `typescript-<k>-of-4.json`: what `belt mutants-typescript gate` kept
+    for MUTANTS_SHARD `1/4` to `4/4`, every source line added since an
+    empty base: StrykerJS's listing, and its report of a run under one
+    test file, null for the fourth, whose test imports nothing mutated.
+  - `whole-report.json`: the report of one run over the five files and
+    every test, `stryker run stryker.config.json --inPlace --mutate
+    <the five files> --concurrency 2 --reporters
+    json,progress-append-only`.
 - `security-config/`: what `audit:security-config` compares, as
   `tests/support/security_config.py` and
   `tests/unit/test_security_config.py` read it.

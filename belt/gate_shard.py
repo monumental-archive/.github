@@ -64,12 +64,14 @@ nothing runs `true` and owes none.
 names the legs read through belt/shard.py (#2199).
 
 A PULL REQUEST'S MUTATION IS PLANNED FROM ITS CHANGE (#3059). On that
-event `plan mutants` asks each leg the gate judges (RUNNERS) how many of
-its count the change needs, from the change's base (belt/queue_head.py's
-`base`): none where the change touches none of its language, so no
-runner starts to judge nothing. Python is judged weekly only, and is
-never asked. On every other event the counts are the repository's, as
-repo-mutants.yml takes them.
+event `plan mutants` asks each leg the gate judges (RUNNERS) how many
+runners the change needs, given its count and the change's base
+(belt/queue_head.py's `base`): none where the change touches none of its
+language, so no runner starts to judge nothing; and for TypeScript twice
+the count where the change is large (#2996), never above the canon's
+ceiling. Python is judged weekly only, and is never asked. On every
+other event the counts are the repository's, as repo-mutants.yml takes
+them.
 
 The plan can fail a gate, never pass one: the first row of a split leg
 re-reads the closure from mise itself and reds when it differs from the
@@ -971,16 +973,21 @@ def language_lines(leg: str) -> list[str]:
     """Lay out one per-language workflow's outputs.
 
     Every leg names a shard from 1, as belt/shard.py reads it (#2199).
-    A pull request's mutation takes the runners its change needs (#3059).
+    A pull request's mutation takes the runners its change needs (#3059),
+    never more than the ceiling (#2996).
 
     Returns:
         `<language>-shards` and `<language>-of` for each language.
 
     """
-    counts = plan_languages(leg, load(), tracked(), Path.cwd())
+    costs = load()
+    counts = plan_languages(leg, costs, tracked(), Path.cwd())
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
-        counts |= {name: needed(base, counts[name]) for name, needed in RUNNERS.items()}
+        counts |= {
+            name: min(needed(base, counts[name]), costs.ceiling)
+            for name, needed in RUNNERS.items()
+        }
     said: list[str] = []
     for name, n in counts.items():
         shards: list[int] = list(range(1, n + 1))

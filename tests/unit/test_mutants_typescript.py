@@ -11,25 +11,34 @@ schema 1.0: per mutant `mutatorName`, `replacement`, `status`,
 `testdata/stryker-10.1.1-report.json` (`testdata/SOURCE.md` gives its
 recipe, #2638).
 
-The stub logs its arguments, may change a tracked file (as an
+Asked to `serve`, the stub answers with the planted report's own
+mutants as a listing, or the one a row plants, and waits to be ended
+(#2996; tests/unit/test_stryker_discover.py holds the exchange). Asked
+to `run`, it logs its arguments, may change a tracked file (as an
 interrupted in-place run would leave it), copies the planted report to
 `reports/mutation/mutation.json` and exits with the planted status.
 Every row asserts the exact output, so a row cannot pass by stopping
 somewhere else.
+
+The gate's rows read what StrykerJS 10.1.1 and vitest 5.1.2 made of one
+scratch project, recorded in `testdata/stryker-10.1.1-probe/`: vitest's
+own listing of its test files, the result of each of four gate shards,
+and the report of one whole run.
 """
 
 import json
 import re
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import findings, launcher, mutants_typescript
+from belt import decoded, findings, launcher, mutants_typescript
+from belt.mutants_typescript import Outcome
 from belt.skipped import Skip
+from belt.stryker_discover import Mutant
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -60,6 +69,11 @@ RED_TAIL = (
 
 STRYKER_STUB = """#!/usr/bin/env bash
 printf 'stryker %s\\n' "$*" >> "${PLANT_LOG}"
+if [[ $1 == serve ]]; then
+  cat > /dev/null
+  cat "${PLANT_ANSWER}"
+  exec sleep 600
+fi
 [[ -z ${PLANT_DIRTY:-} ]] || printf 'mutated\\n' >> "${PLANT_DIRTY}"
 [[ -z ${PLANT_OUTPUT:-} ]] || printf '%s\\n' "${PLANT_OUTPUT}"
 [[ -z ${PLANT_ERROR:-} ]] || printf '%s\\n' "${PLANT_ERROR}" >&2
@@ -81,10 +95,16 @@ CONFIG: dict[str, object] = {
     "mutate": ["src/**/*.ts"],
 }
 SOURCE = "export const add = (a: number, b: number): number => a + b;\n"
-CALL = (
-    "stryker run stryker.config.json --inPlace --mutate src/add.ts"
-    " --reporters json,progress-append-only"
-)
+# What the leg runs of StrykerJS: the listing, then the run.
+SERVED = "stryker serve stdio"
+BOTH = "--allowEmpty --dryRunTimeoutMinutes 360"
+CALLS = [
+    SERVED,
+    (
+        "stryker run stryker.config.json --inPlace --mutate src/add.ts"
+        f" {BOTH} --reporters json,progress-append-only"
+    ),
+]
 # The share line every run of the planted one-file tree prints first.
 SHARED = f"{LABEL}: shard 1/1: 1 of 1 files"
 # The line under a survivor whose report names no test that ran.
@@ -92,6 +112,7 @@ NONE_RAN = "    tests ran: none recorded"
 # StrykerJS 10.1.1's own report over a recorded project
 # (tests/testdata/SOURCE.md): 8 mutants, two of them survivors.
 RECORDED = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-report.json"
+PROBE = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-probe"
 
 
 def mutant(
@@ -145,6 +166,27 @@ def report(*mutants: dict[str, object]) -> dict[str, object]:
     }
 
 
+def listing_of(*mutants: dict[str, object]) -> dict[str, object]:
+    """List a report's mutants as StrykerJS's `discover` does.
+
+    Returns:
+        The `files` of its answer: a mutant's own fields, and its status
+        only where its site excludes it.
+
+    """
+    shared = ("id", "location", "mutatorName", "replacement")
+    listed = [
+        {name: value for name, value in found.items() if name in shared}
+        | (
+            {name: found[name] for name in ("status", "statusReason") if name in found}
+            if found["status"] == "Ignored"
+            else {}
+        )
+        for found in mutants
+    ]
+    return {"src/add.ts": {"mutants": listed}} if listed else {}
+
+
 KILLED = (mutant("Killed", 1), mutant("Timeout", 2, mutator="BlockStatement"))
 
 
@@ -178,10 +220,13 @@ class Planted:
         self.log.touch()
         self.planted = self.tmp / "report.json"
         self.planted.touch()
+        self.answer = self.tmp / "answer"
+        self.listed()
         self.summary = self.tmp / "summary"
         for name, value in {
             "PLANT_LOG": str(self.log),
             "PLANT_REPORT": str(self.planted),
+            "PLANT_ANSWER": str(self.answer),
             "MUTANTS_SUMMARY_DIR": str(self.summary),
             "CI": "true",
         }.items():
@@ -215,6 +260,18 @@ class Planted:
         self.install()
         self.git("commit", "-q", "-m", "plant")
         self.planted.write_text(json.dumps(report(*mutants)))
+        self.listed(*mutants)
+
+    def listed(self, *mutants: dict[str, object]) -> None:
+        """Plant the mutants the stub's server answers with."""
+        answers: list[dict[str, object]] = [
+            {"id": 1, "result": {"version": "0.4.0"}},
+            {"id": 2, "result": {"files": listing_of(*mutants)}},
+        ]
+        bodies = [json.dumps(answer).encode() for answer in answers]
+        self.answer.write_bytes(
+            b"".join(b"Content-Length: %d\r\n\r\n%b" % (len(b), b) for b in bodies)
+        )
 
     def run_leg(self, *argv: str, **env: str) -> tuple[Done, list[str]]:
         """Run the leg in the planted tree, in this process.
@@ -423,10 +480,11 @@ def test_a_shard_mutates_its_share_and_reports_its_shard(
     ]
     assert done.stdout.splitlines() == want
     want = [
+        SERVED,
         (
             f"stryker run stryker.config.json --inPlace --mutate src/{file}.ts"
-            " --reporters json,progress-append-only"
-        )
+            f" {BOTH} --reporters json,progress-append-only"
+        ),
     ]
     assert log == want
     assert planted_state.counts() == f"{shard}\t2\t2\t0\t0\tshard\n"
@@ -454,17 +512,24 @@ def test_a_shard_of_several_may_hold_no_mutant(planted_state: Planted) -> None:
     assert planted_state.counts() == "1/2\t0\t0\t0\t0\tshard\n"
 
 
-# What a change adds, judged in the gate (#2977): the leg under its gate
-# task, on a change committed on origin/main's tip, the lines git's own.
+# What a change adds, run in the gate (#2977, #2996): the leg under its
+# gate task, on a change committed on origin/main's tip, the lines git's
+# own and the test files a real vitest's.
 GATE = "test:typescript-mutants"
 GATED = f"{GATE}: typescript"
-LIMITS = "--timeoutFactor 0 --timeoutMS 300000"
 FIVE = "".join(f"export const n{n} = {n} + 1;\n" for n in range(1, 6))
+VITEST_STUB = """#!/usr/bin/env bash
+printf 'vitest %s\\n' "$*" >> "${PLANT_LOG}"
+cat "${PLANT_FILES}"
+"""
+LISTED = "vitest list --filesOnly --json"
 
 
 @pytest.fixture
 def gated(planted_state: Planted, as_task: Callable[[str], None]) -> Planted:
     """Plant an adopting tree of two files as origin/main, no event named.
+
+    Its vitest lists the four test files the recorded one did.
 
     Returns:
         The row's Planted.
@@ -475,6 +540,13 @@ def gated(planted_state: Planted, as_task: Callable[[str], None]) -> Planted:
     planted_state.track("src/five.ts", FIVE)
     planted_state.plant(*KILLED)
     planted_state.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    vitest = planted_state.tree / "node_modules" / ".bin" / "vitest"
+    vitest.write_text(VITEST_STUB)
+    vitest.chmod(0o755)
+    files = planted_state.tmp / "files.json"
+    recorded = (PROBE / "vitest-list.json").read_text()
+    files.write_text(recorded.replace("/probe", planted_state.tree.as_posix()))
+    planted_state.monkeypatch.setenv("PLANT_FILES", str(files))
     return planted_state
 
 
@@ -485,63 +557,245 @@ def changing(gated: Planted, files: dict[str, str]) -> None:
     gated.git("commit", "-q", "-m", "change")
 
 
-def mutating(selection: str, limits: str = LIMITS) -> str:
-    """Spell the stub's log of a gate run.
+def mutating(selection: str, tests: str) -> list[str]:
+    """Spell the log of one gate shard's run.
 
     Returns:
-        The call.
+        The calls: vitest's listing, StrykerJS's, and the run.
 
     """
-    return (
-        f"stryker run stryker.config.json --inPlace --mutate {selection} {limits}"
-        " --reporters json,progress-append-only"
-    )
+    return [
+        LISTED,
+        SERVED,
+        (
+            f"stryker run stryker.config.json --inPlace --mutate {selection}"
+            f" --testFiles {tests} {BOTH} --reporters json,progress-append-only"
+        ),
+    ]
+
+
+EVERY_TEST = "slow/size.test.ts,unit/high.test.ts,unit/low.test.ts,unit/none.test.ts"
+
+
+def kept(gated: Planted, shard: str = "1-of-1") -> dict[str, object]:
+    """Read the result a gate shard kept for the verdict.
+
+    Returns:
+        The result, decoded.
+
+    """
+    path = gated.summary / f"typescript-{shard}.json"
+    return decoded.as_object(decoded.load_json(path.read_bytes()), path.name)
 
 
 def test_the_gate_hands_stryker_the_lines_the_change_adds(gated: Planted) -> None:
-    """One range per run of added lines, from a real diff, under the fixed timeout.
+    """One range per run of added lines, from a real diff, and no judgement.
 
     A changed file `mutate` does not name, and an untouched one, are not
-    shared out.
+    mutated. What StrykerJS listed and reported is kept as it wrote it.
     """
     five = FIVE.replace("n2 = 2", "n2 = 20").replace("n4 = 4", "n4 = 40")
     five = five.replace("n5 = 5", "n5 = 50")
     changing(gated, {"src/five.ts": five, "test/five.ts": "x\n"})
     done, log = gated.run_leg("gate")
     assert done.returncode == 0, done.stderr
-    assert log == [mutating("src/five.ts:2-2,src/five.ts:4-5")]
-    first, shared, _ = done.stdout.splitlines()
+    assert log == mutating("src/five.ts:2-2,src/five.ts:4-5", EVERY_TEST)
+    first, *rest = done.stdout.splitlines()
     assert first.startswith(f"{GATED}: judging what changed since ")
-    assert shared == f"{GATED}: shard 1/1: 1 of 1 files"
+    assert rest == [
+        f"{GATED}: shard 1/1: 4 of 4 test files",
+        f"{GATED}: shard 1/1: 2 mutants listed",
+    ]
+    assert kept(gated) == {
+        "listing": listing_of(*KILLED),
+        "report": report(*KILLED),
+        "left": [],
+    }
 
 
-def test_a_gate_shard_takes_its_share_of_the_changed_files(gated: Planted) -> None:
-    """The second of two changed files is the second shard's, its name escaped."""
+@pytest.mark.parametrize(
+    ("shard", "tests"),
+    [
+        ("1/2", "slow/size.test.ts,unit/low.test.ts"),
+        ("2/2", "unit/high.test.ts,unit/none.test.ts"),
+        ("4/4", "unit/none.test.ts"),
+    ],
+)
+def test_every_gate_shard_mutates_the_same_under_its_own_tests(
+    gated: Planted, shard: str, tests: str
+) -> None:
+    """The same `--mutate` in each, and shard k/n's every n-th test file (#2996)."""
     changing(gated, {"src/add.ts": f"{SOURCE}\n", "src/[id].ts": SOURCE})
-    done, log = gated.run_leg("gate", MUTANTS_SHARD="1/2")
+    done, log = gated.run_leg("gate", MUTANTS_SHARD=shard)
     assert done.returncode == 0, done.stderr
-    assert log == [mutating("src/\\[id\\].ts:1-1")]
+    assert log == mutating("src/\\[id\\].ts:1-1,src/add.ts:2-2", tests)
+    assert kept(gated, shard.replace("/", "-of-"))["report"] == report(*KILLED)
+
+
+def test_a_test_file_is_named_literally(gated: Planted) -> None:
+    """`--testFiles` reads globs too, so `[id]` is escaped as in `--mutate`."""
+    listed = [{"file": f"{gated.tree.as_posix()}/unit/[id].test.ts"}]
+    (gated.tmp / "files.json").write_text(json.dumps(listed))
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, log = gated.run_leg("gate")
+    assert done.returncode == 0, done.stderr
+    assert log == mutating("src/add.ts:2-2", "unit/\\[id\\].test.ts")
+
+
+def test_a_gate_shard_with_no_test_file_runs_nothing(gated: Planted) -> None:
+    """More shards than test files: the listing is kept, and no report."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, log = gated.run_leg("gate", MUTANTS_SHARD="5/5")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[1:] == [
+        f"{GATED}: shard 5/5: 0 of 4 test files",
+        f"{GATED}: shard 5/5: 2 mutants listed",
+        f"{GATED}: shard 5/5: nothing to run",
+    ]
+    assert log == [LISTED, SERVED]
+    assert kept(gated, "5-of-5") == {
+        "listing": listing_of(*KILLED),
+        "report": None,
+        "left": [],
+    }
+
+
+def test_a_survivor_is_no_red_in_a_gate_shard(gated: Planted) -> None:
+    """Another shard's tests may kill it, so this one keeps it and says nothing."""
+    gated.planted.write_text(json.dumps(report(mutant("Survived", 7))))
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, _ = gated.run_leg("gate")
+    assert (done.returncode, done.stderr) == (0, "")
+    assert kept(gated)["report"] == report(mutant("Survived", 7))
+
+
+def test_a_gate_run_no_test_reached_keeps_no_report(gated: Planted) -> None:
+    """StrykerJS exits 0 and writes none: null, for the verdict to read (#2996)."""
+    gated.planted.write_text("")
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, _ = gated.run_leg("gate")
+    assert done.returncode == 0, done.stderr
+    assert kept(gated)["report"] is None
+
+
+def test_a_failing_stryker_keeps_no_result(gated: Planted) -> None:
+    """A run that judged nothing is red here, and missing in the verdict."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, _ = gated.run_leg("gate", PLANT_STATUS="1", PLANT_OUTPUT="no tests")
+    assert done.returncode == 1
+    assert done.stderr.splitlines() == [
+        f"{GATED}: StrykerJS exited 1 — nothing judged; its output:",
+        "    no tests",
+    ]
+    assert not gated.summary.exists()
+
+
+def test_a_gate_shard_that_leaves_the_tree_changed_keeps_its_result(
+    gated: Planted,
+) -> None:
+    """Red for the tree, and the verdict still reads what it ran."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, _ = gated.run_leg("gate", PLANT_DIRTY=str(gated.tree / "src/add.ts"))
+    assert done.returncode == 1
+    assert f"{GATED}: left changed after the run:  M src/add.ts" in done.stderr
+    assert kept(gated)["report"] == report(*KILLED)
+
+
+@pytest.mark.parametrize("command", ["vitest", "stryker"])
+def test_a_gate_shard_that_lists_nothing_is_red(gated: Planted, command: str) -> None:
+    """No list of the tests, or none of the mutants: red, and no run."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    stub = gated.tree / "node_modules" / ".bin" / command
+    stub.write_text("#!/usr/bin/env bash\nexit 3\n")
+    done, _ = gated.run_leg("gate")
+    assert done.returncode == 1
+    said = {
+        "vitest": (
+            "`node_modules/.bin/vitest list --filesOnly --json` failed (exit 3),"
+            " so the share cannot be listed"
+        ),
+        "stryker": (
+            "`node_modules/.bin/stryker serve stdio` did not list the mutants:"
+            " it ended before it answered"
+        ),
+    }
+    assert done.stderr == f"{GATED}: {said[command]}\n"
+    assert not gated.summary.exists()
+
+
+def test_a_gate_shard_with_nowhere_to_keep_its_result_is_red(gated: Planted) -> None:
+    """MUTANTS_SUMMARY_DIR empty: refused before anything runs."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, log = gated.run_leg("gate", MUTANTS_SUMMARY_DIR="")
+    assert (done.returncode, log) == (1, [])
+    assert done.stderr == (
+        f"{GATED}: MUTANTS_SUMMARY_DIR names no directory to keep this shard's"
+        " result in\n"
+    )
 
 
 def test_a_change_adding_no_line_to_mutate_runs_nothing(gated: Planted) -> None:
-    """Only a file outside `mutate`: green, StrykerJS never started."""
+    """Only a file outside `mutate`: green, no test run, and an empty result."""
+    gated.listed()
     changing(gated, {"README.md": "words\n"})
     done, log = gated.run_leg("gate")
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines()[1:] == [
-        f"{GATED}: shard 1/1: 0 of 0 files",
-        f"{GATED}: shard 1/1: no file to mutate, nothing run",
+        f"{GATED}: shard 1/1: 4 of 4 test files",
+        f"{GATED}: shard 1/1: 0 mutants listed",
+        f"{GATED}: shard 1/1: nothing to run",
     ]
-    assert log == []
+    assert log == [LISTED, SERVED]
+    assert kept(gated) == {"listing": {}, "report": None, "left": []}
 
 
-def test_a_changed_line_may_hold_no_mutant(gated: Planted) -> None:
-    """A whole run of a comment's line: an empty report is no red."""
-    gated.planted.write_text(json.dumps(report()))
-    changing(gated, {"src/add.ts": f"// why\n{SOURCE}"})
+def test_the_gate_judges_the_first_thousand_added_lines(
+    gated: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """1,001 added lines: 1,000 are handed over and the last is named (#2996).
+
+    The files are cut in path order, and the run that crosses the cap is
+    cut at it.
+    """
+    gated.listed()
+    gated.planted.write_text("")
+    changing(gated, {"src/a.ts": "a;\n" * 600, "src/b.ts": "b;\n" * 401})
     done, log = gated.run_leg("gate")
     assert done.returncode == 0, done.stderr
-    assert log == [mutating("src/add.ts:1-1")]
+    assert log == mutating("src/a.ts:1-600,src/b.ts:1-400", EVERY_TEST)
+    assert kept(gated)["left"] == ["src/b.ts:401-401"]
+    page = gated.tmp / "page"
+    gated.monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
+    assert mutants_typescript.main(["verdict", str(gated.summary)]) == 0
+    said = "left to the weekly run: src/b.ts:401-401"
+    assert capfd.readouterr().out.splitlines()[0] == f"{GATED}: {said}"
+    assert page.read_text() == f"- `{said}`\n"
+
+
+@pytest.mark.parametrize(
+    ("lines", "judged", "left"),
+    [
+        ({"a": [range(1, 1001)]}, {"a": [range(1, 1001)]}, {}),
+        (
+            {"a": [range(1, 1001)], "b": [range(3, 5), range(9, 10)]},
+            {"a": [range(1, 1001)]},
+            {"b": [range(3, 5), range(9, 10)]},
+        ),
+        (
+            {"a": [range(1, 3), range(10, 1100)], "b": [range(1, 2)]},
+            {"a": [range(1, 3), range(10, 1008)]},
+            {"a": [range(1008, 1100)], "b": [range(1, 2)]},
+        ),
+    ],
+    ids=["at-the-cap", "whole-runs-left", "a-run-cut"],
+)
+def test_the_cap_cuts_in_order(
+    lines: dict[str, list[range]],
+    judged: dict[str, list[range]],
+    left: dict[str, list[range]],
+) -> None:
+    """The first 1,000 lines, and every line after them, none twice."""
+    assert mutants_typescript.capped(lines) == (judged, left)
 
 
 @pytest.mark.parametrize(
@@ -555,33 +809,298 @@ def test_a_changed_line_may_hold_no_mutant(gated: Planted) -> None:
 def test_a_change_to_the_leg_itself_mutates_no_file(
     gated: Planted, path: str, text: str
 ) -> None:
-    """Its lines are in no file of `mutate`: StrykerJS is never started (#3059)."""
+    """Its lines are in no file of `mutate`: StrykerJS runs nothing (#3059)."""
+    gated.listed()
     changing(gated, {path: text})
     done, log = gated.run_leg("gate")
     assert done.returncode == 0, done.stderr
-    first, *rest = done.stdout.splitlines()
-    assert first.startswith(f"{GATED}: judging what changed since ")
-    assert rest == [
-        f"{GATED}: shard 1/1: 0 of 0 files",
-        f"{GATED}: shard 1/1: no file to mutate, nothing run",
+    assert done.stdout.splitlines()[-1] == f"{GATED}: shard 1/1: nothing to run"
+    assert log == [LISTED, SERVED]
+
+
+# The verdict over every gate runner (#2996), from the recorded results.
+def probed(tmp_path: Path) -> Path:
+    """Copy the four recorded results, for a row to plant in.
+
+    Returns:
+        Their directory.
+
+    """
+    found = tmp_path / "results"
+    found.mkdir()
+    for path in PROBE.glob("typescript-*.json"):
+        shutil.copy(path, found)
+    return found
+
+
+def edited(path: Path, old: str, new: str) -> None:
+    """Change one place of a recorded result, which holds it."""
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new, 1))
+
+
+def judged(found: Path, capfd: pytest.CaptureFixture[str]) -> Done:
+    """Judge a directory of results, as the gate's verdict job does.
+
+    Returns:
+        The run.
+
+    """
+    status = launcher.ended(lambda: mutants_typescript.main(["verdict", str(found)]))
+    return Done(status, *capfd.readouterr())
+
+
+def test_the_merged_verdict_is_the_whole_runs(tmp_path: Path) -> None:
+    """Four shards of the tests class every mutant as one whole run did."""
+    results = mutants_typescript.gathered(str(probed(tmp_path)))
+    listing = results[0].listing
+    whole = mutants_typescript.read_report(
+        decoded.load_json((PROBE / "whole-report.json").read_bytes()), "whole"
+    )
+    merged = mutants_typescript.classify(
+        listing, [result.report for result in results], whole=False
+    )
+    assert merged == mutants_typescript.classify(listing, [whole], whole=True)
+    assert (merged.total, merged.killed, merged.excluded) == (36, 21, 1)
+    assert (len(merged.survived), len(merged.not_covered)) == (8, 6)
+
+
+def test_the_verdict_names_a_survivor_with_every_shards_tests(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Printed as the weekly run prints one, the tests of both shards under it."""
+    done = judged(probed(tmp_path), capfd)
+    assert done.returncode == 1
+    lines = done.stdout.splitlines()
+    assert lines[:3] == [
+        f"{LABEL}: survived: src/grade.ts:2:7: EqualityOperator: score <= 0",
+        "    tests ran: unit/high.test.ts: a high score",
+        "    tests ran: unit/low.test.ts: a low score",
     ]
-    assert log == []
+    assert f"{LABEL}: not covered: src/lone.ts:1:55: ArithmeticOperator: a - b" in lines
+    assert lines[-1] == (
+        f"{LABEL}: 36 mutants, 21 killed, 8 survived, 6 not covered,"
+        " 0 not viable, 1 excluded"
+    )
+    assert done.stderr == f"{RED_TAIL}\n"
+
+
+PLACE = Mutant("a.ts", 1, 2, 3, 4, "BlockStatement", "{}")
+WHERE = "a.ts:1:2: BlockStatement: {}"
+
+
+@pytest.mark.parametrize(
+    ("reason", "statuses", "want"),
+    [
+        (None, ["Survived", "Killed"], {"killed": 1}),
+        (None, ["Timeout", "NoCoverage"], {"killed": 1}),
+        (None, ["RuntimeError", "Killed"], {"killed": 1}),
+        (
+            None,
+            ["Survived", "RuntimeError"],
+            {"unjudged": [f"RuntimeError: {WHERE}"]},
+        ),
+        ("why", ["Pending", "New"], {"unjudged": [f"New, Pending: {WHERE}"]}),
+        (
+            None,
+            ["NoCoverage", "Survived", "Survived"],
+            {"survived": [mutants_typescript.Survivor(WHERE, ("t1", "t2"))]},
+        ),
+        ("why", ["Ignored", "Ignored"], {"excluded": 1}),
+        ("why", [], {"excluded": 1}),
+        ("why", ["CompileError"], {"excluded": 1}),
+        (" ", ["Ignored"], {"red": [f"excluded without a reason: {WHERE}"]}),
+        (
+            "Ignored using a comment",
+            [],
+            {"red": [f"excluded without a reason: {WHERE}"]},
+        ),
+        (None, ["NoCoverage", "CompileError"], {"not_viable": 1}),
+        (None, ["NoCoverage", "NoCoverage"], {"not_covered": [WHERE]}),
+        (None, [], {"not_covered": [WHERE]}),
+    ],
+)
+def test_the_first_class_that_holds_is_the_mutants(
+    reason: str | None, statuses: list[str], want: dict[str, object]
+) -> None:
+    """One mutant, and what each of several runs made of it, in the order ruled."""
+    reports = [
+        [(PLACE, Outcome(status, (f"t{index}",) if status == "Survived" else ()))]
+        for index, status in enumerate(statuses)
+    ]
+    verdict = mutants_typescript.classify({PLACE: reason}, reports, whole=True)
+    unclassed: dict[str, object] = {
+        "total": 1,
+        "killed": 0,
+        "excluded": 0,
+        "not_viable": 0,
+        "survived": [],
+        "not_covered": [],
+        "unjudged": [],
+        "red": [],
+    }
+    assert vars(verdict) == unclassed | want
+
+
+def test_a_runner_that_could_not_judge_a_mutant_no_other_killed_is_red(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A RuntimeError planted over a recorded survivor: not judged, by name."""
+    found = probed(tmp_path)
+    edited(found / "typescript-1-of-4.json", '"Survived"', '"RuntimeError"')
+    done = judged(found, capfd)
+    assert done.returncode == 1
+    first, *rest = done.stderr.splitlines()
+    assert first.startswith(f"{LABEL}: not judged: RuntimeError: src/size.ts:2:7: ")
+    assert rest == [RED_TAIL]
+
+
+def test_a_missing_runner_is_red_and_nothing_is_judged(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its share of the tests is not there, so no survivor is named."""
+    found = probed(tmp_path)
+    (found / "typescript-2-of-4.json").unlink()
+    done = judged(found, capfd)
+    want = f"{LABEL}: runner 2/4 wrote no result\n"
+    assert done == Done(1, "", want)
+
+
+def test_no_result_at_all_is_red(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every runner died, or nothing came down: red, never a clean verdict."""
+    (tmp_path / "typescript.tsv").touch()
+    for found in (tmp_path, tmp_path / "none"):
+        want = f"{LABEL}: no runner wrote a result in {found}\n"
+        assert judged(found, capfd) == Done(1, "", want)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [('"a - b"', '"a * b"'), ('"left": []', '"left": ["src/a.ts:1-2"]')],
+    ids=["a-mutant", "a-range-left"],
+)
+def test_runners_that_listed_different_mutants_are_red(
+    old: str, new: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """They did not mutate one tree, so no merge of them is a verdict."""
+    found = probed(tmp_path)
+    edited(found / "typescript-3-of-4.json", old, new)
+    want = f"{LABEL}: runner 3/4 did not list the mutants runner 1/4 did\n"
+    assert judged(found, capfd) == Done(1, "", want)
+
+
+def test_every_refusal_of_the_runners_is_said(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A missing runner does not hide a differing one (#2500)."""
+    found = probed(tmp_path)
+    (found / "typescript-1-of-4.json").unlink()
+    edited(found / "typescript-3-of-4.json", '"a - b"', '"a * b"')
+    assert judged(found, capfd).stderr.splitlines() == [
+        f"{LABEL}: runner 1/4 wrote no result",
+        f"{LABEL}: runner 3/4 did not list the mutants runner 2/4 did",
+    ]
+
+
+def test_a_reported_mutant_nobody_listed_is_red_by_name(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The report and the listing are not of one tree: not judged."""
+    found = probed(tmp_path)
+    path = found / "typescript-2-of-4.json"
+    listing, reported = path.read_text().split('"report"', 1)
+    assert '"score > 90"' in reported
+    reported = reported.replace('"score > 90"', '"score > 91"', 1)
+    path.write_text(f'{listing}"report"{reported}')
+    done = judged(found, capfd)
+    assert done.returncode == 1
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: not judged: reported and never listed:"
+            " src/grade.ts:5:7: EqualityOperator: score > 91"
+        ),
+        RED_TAIL,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("result", "why"),
+    [
+        ([], "is not a runner's result: the result is not an object"),
+        ({"left": 1}, "is not a runner's result: left is not a list"),
+        (
+            {"left": [], "listing": []},
+            "is not a runner's result: files is not an object",
+        ),
+        (
+            {"left": [1], "listing": {}},
+            "is not a runner's result: left[0] is not a string",
+        ),
+    ],
+)
+def test_a_result_of_another_shape_is_red_by_its_file(
+    result: object, why: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each field the verdict reads of a result."""
+    write("typescript-1-of-1.json", result, tmp_path=tmp_path)
+    want = f"{LABEL}: typescript-1-of-1.json {why}\n"
+    assert judged(tmp_path, capfd) == Done(1, "", want)
+
+
+def test_a_report_a_result_holds_is_refused_by_the_results_file(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The report's own refusal names the runner's file."""
+    held: dict[str, object] = {"left": [], "listing": {}, "report": []}
+    write("typescript-1-of-1.json", held, tmp_path=tmp_path)
+    want = (
+        f"{LABEL}: no readable report at typescript-1-of-1.json:"
+        " the report is not an object\n"
+    )
+    assert judged(tmp_path, capfd) == Done(1, "", want)
+
+
+def test_a_change_that_holds_no_mutant_is_green(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A comment's line: nothing listed, nothing red, and no page written."""
+    held: dict[str, object] = {"left": [], "listing": {}, "report": None}
+    write("typescript-1-of-1.json", held, tmp_path=tmp_path)
+    want = (
+        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 not covered,"
+        " 0 not viable, 0 excluded\n"
+    )
+    assert judged(tmp_path, capfd) == Done(0, want, "")
 
 
 @pytest.mark.parametrize(
     ("files", "want"),
     [
         ({"src/five.ts": f"{FIVE}\n"}, 8),
+        ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 50}, 8),
+        ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 51}, 16),
+        ({"src/a.ts": "a;\n" * 150, "test/b.ts": "b;\n" * 50}, 8),
         ({"test/five.ts": "x\n"}, 0),
         ({"src/five.ts": FIVE.replace("export const n2 = 2 + 1;\n", "")}, 0),
         ({"stryker.config.json": json.dumps(CONFIG, indent=1)}, 0),
     ],
-    ids=["a-line-to-mutate", "outside-mutate", "a-line-lost", "adoption"],
+    ids=[
+        "a-line-to-mutate",
+        "150-lines",
+        "151-lines",
+        "150-lines-and-others",
+        "outside-mutate",
+        "a-line-lost",
+        "adoption",
+    ],
 )
 def test_the_runners_a_change_needs(
     gated: Planted, files: dict[str, str], want: int
 ) -> None:
-    """The count where a file of `mutate` gained a line, else none (#3059)."""
+    """None, the count up to 150 lines of `mutate` files, else twice (#2996)."""
     changing(gated, files)
     assert mutants_typescript.runners("refs/remotes/origin/main", 8) == want
 
@@ -746,16 +1265,6 @@ def test_a_ranged_entry_is_red_before_the_run(planted_state: Planted) -> None:
     assert log == []
 
 
-def test_a_malformed_shard_is_red(planted_state: Planted) -> None:
-    """Shards count from 1: 0/2 is red before anything runs (#2199)."""
-    planted_state.plant(*KILLED)
-    done, log = planted_state.run_leg(MUTANTS_SHARD="0/2")
-    assert done.returncode == 1
-    want = [f"{LABEL}: MUTANTS_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)"]
-    assert done.stderr.splitlines() == want
-    assert log == []
-
-
 FILES = (
     "src/a.ts",
     "src/b.ts",
@@ -770,7 +1279,10 @@ FILES = (
 
 
 class ShareOut:
-    """`share`: the config's `mutate` list, expanded and cut round-robin."""
+    """`share`: the config's `mutate` list, expanded and cut round-robin.
+
+    `text` is the share as StrykerJS is handed it.
+    """
 
     def __init__(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
@@ -790,8 +1302,8 @@ class ShareOut:
         subprocess.run([*git, "add", "--", *FILES], env=self.make_env(), check=True)
         monkeypatch.chdir(self.tree)
 
-    def sharing(self, mutate: list[str], shard: str) -> int:
-        """Write a config naming `mutate`, and cut the shard's share of it.
+    def sharing(self, mutate: list[str], k: int = 1, n: int = 1) -> int:
+        """Write a config naming `mutate`, and cut shard k/n's share of it.
 
         Returns:
             0 when shared, 1 on a red.
@@ -801,7 +1313,8 @@ class ShareOut:
         config.write_text(json.dumps(CONFIG | {"mutate": mutate}))
 
         def cut() -> int:
-            self.text = mutants_typescript.share(str(config), shard, "")
+            mine = mutants_typescript.share(str(config), k, n, "")
+            self.text = mutants_typescript.argument(dict.fromkeys(mine, ()))
             return 0
 
         return launcher.ended(cut)
@@ -844,7 +1357,7 @@ def test_three_shards_hold_every_file_exactly_once(
     ]
     shards = []
     for k in range(1, 4):
-        status = share_out.sharing(mutate, f"{k}/3")
+        status = share_out.sharing(mutate, k, 3)
         assert status == 0, capfd.readouterr().err
         shards.append(share_out.files())
     want = [every[0::3], every[1::3], every[2::3]]
@@ -857,7 +1370,7 @@ def test_the_whole_share_prints_its_count(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """1/1 takes every file, and says how many of how many."""
-    status = share_out.sharing(["src/*.ts"], "1/1")
+    status = share_out.sharing(["src/*.ts"])
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{LABEL}: shard 1/1: 2 of 2 files\n", "")
     assert share_out.text == "src/a.ts,src/b.ts"
@@ -869,7 +1382,7 @@ def test_entries_apply_in_order(
     """An entry after a `!` adds back what the `!` took, as StrykerJS reads it."""
     mutate = ["src/*.ts", "!src/*.ts", "src/a.ts"]
     want = ["src/a.ts"]
-    status = share_out.sharing(mutate, "1/1")
+    status = share_out.sharing(mutate)
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -878,11 +1391,11 @@ def test_a_dotted_name_is_matched_only_by_a_dotted_part(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Minimatch's `dot: false`: `**` never reaches `.hidden`; `.hidden` does."""
-    status = share_out.sharing(["src/**/*.ts"], "1/1")
+    status = share_out.sharing(["src/**/*.ts"])
     assert status == 0, capfd.readouterr().err
     assert "src/.hidden/h.ts" not in share_out.files()
     want = ["src/.hidden/h.ts"]
-    status = share_out.sharing(["src/.hidden/*.ts"], "1/1")
+    status = share_out.sharing(["src/.hidden/*.ts"])
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -891,7 +1404,7 @@ def test_a_file_name_with_glob_syntax_is_escaped(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`[id]` is named literally, so minimatch matches that file alone."""
-    share_out.sharing(["src/\\[id\\]/*.ts"], "1/1")
+    share_out.sharing(["src/\\[id\\]/*.ts"])
     capfd.readouterr()
     assert share_out.text == r"src/\[id\]/page.ts"
 
@@ -900,7 +1413,7 @@ def test_a_ranged_entry_is_red_by_name(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A range, even under `!`, cannot be shared out by file."""
-    status = share_out.sharing(["src/*.ts", "!src/a.ts:1:2-3:4"], "1/1")
+    status = share_out.sharing(["src/*.ts", "!src/a.ts:1:2-3:4"])
     out, err = capfd.readouterr()
     want = (
         f"{LABEL}: `mutate` entry '!src/a.ts:1:2-3:4' carries a mutation"
@@ -913,7 +1426,7 @@ def test_an_extglob_is_red_by_name(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`full_match` cannot spell an extglob, so it is refused, not misread."""
-    status = share_out.sharing(["src/+(a|b).ts"], "1/1")
+    status = share_out.sharing(["src/+(a|b).ts"])
     out, err = capfd.readouterr()
     want = (
         f"{LABEL}: `mutate` entry 'src/+(a|b).ts' is an extglob, which the"
@@ -926,7 +1439,7 @@ def test_a_list_matching_nothing_is_red(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No tracked file matched: red, never an empty run."""
-    status = share_out.sharing(["untracked.ts"], "1/1")
+    status = share_out.sharing(["untracked.ts"])
     out, err = capfd.readouterr()
     want = f"{LABEL}: `mutate` matches no tracked file\n"
     assert (status, out, err) == (1, "", want)
@@ -938,13 +1451,14 @@ def test_a_name_with_a_comma_is_red(
     """--mutate splits on commas, so such a file cannot be named."""
     (share_out.tree / "src/x,y.ts").write_text(SOURCE)
     subprocess.run(["git", "add", "--", "src/x,y.ts"], env=env(), check=True)
-    status = share_out.sharing(["src/x*.ts"], "1/1")
+    status = share_out.sharing(["src/x*.ts"])
     out, err = capfd.readouterr()
     want = (
-        f"{LABEL}: src/x,y.ts: StrykerJS's --mutate cannot name this file"
+        f"{LABEL}: src/x,y.ts: StrykerJS's command line cannot name this file"
         " (a comma, or a trailing range)\n"
     )
-    assert (status, out, err) == (1, "", want)
+    shared = f"{LABEL}: shard 1/1: 1 of 1 files\n"
+    assert (status, out, err) == (1, shared, want)
 
 
 def test_a_class_negated_with_a_caret_is_read_as_minimatch_reads_it(
@@ -952,7 +1466,7 @@ def test_a_class_negated_with_a_caret_is_read_as_minimatch_reads_it(
 ) -> None:
     """`[^a]` is every one character but `a`, as `[!a]` is."""
     want = ["src/b.ts"]
-    status = share_out.sharing(["src/[^a].ts"], "1/1")
+    status = share_out.sharing(["src/[^a].ts"])
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -968,7 +1482,7 @@ def test_entries_resolve_against_the_tree(
         "../elsewhere/*.ts",
     ]
     want = ["lib/l.ts", "src/a.ts", "src/b.ts"]
-    status = share_out.sharing(mutate, "1/1")
+    status = share_out.sharing(mutate)
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -980,10 +1494,10 @@ def test_a_shard_with_files_writes_no_counts(
     summary = share_out.tree.parent / "summary"
     config = share_out.tree / "stryker.config.json"
     config.write_text(json.dumps(CONFIG))
-    text = mutants_typescript.share(str(config), "1/1", str(summary))
+    mine = mutants_typescript.share(str(config), 1, 1, str(summary))
     err = capfd.readouterr().err
-    want = r"src/\[id\]/page.ts,src/a.ts,src/b.ts,src/deep/d.test.ts,src/deep/d.ts"
-    assert text == want, err
+    want = "src/[id]/page.ts src/a.ts src/b.ts src/deep/d.test.ts src/deep/d.ts"
+    assert mine == want.split(), err
     assert not summary.exists()
 
 
@@ -993,33 +1507,32 @@ def test_a_name_ending_in_a_range_is_red(
     """--mutate would read the name's tail as a range: red, by name."""
     (share_out.tree / "src/x:1-2").write_text(SOURCE)
     subprocess.run(["git", "add", "--", "src/x:1-2"], env=env(), check=True)
-    status = share_out.sharing(["src/x*"], "1/1")
+    status = share_out.sharing(["src/x*"])
     out, err = capfd.readouterr()
     want = (
-        f"{LABEL}: src/x:1-2: StrykerJS's --mutate cannot name this file"
+        f"{LABEL}: src/x:1-2: StrykerJS's command line cannot name this file"
         " (a comma, or a trailing range)\n"
     )
-    assert (status, out, err) == (1, "", want)
+    shared = f"{LABEL}: shard 1/1: 1 of 1 files\n"
+    assert (status, out, err) == (1, shared, want)
 
 
 @pytest.mark.parametrize("shard", ["x", "1/2/3", "0/2", "3/2", "-1/2"])
-def test_each_malformed_shard_is_red(
-    share_out: ShareOut, shard: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Not two whole numbers, or k not from 1 to n: the reader's message."""
-    status = share_out.sharing(["src/*.ts"], shard)
-    out, err = capfd.readouterr()
+def test_each_malformed_shard_is_red(planted_state: Planted, shard: str) -> None:
+    """Not two whole numbers, or k not from 1 to n: red before anything runs."""
+    planted_state.plant(*KILLED)
+    done, log = planted_state.run_leg(MUTANTS_SHARD=shard)
     want = f"{LABEL}: MUTANTS_SHARD='{shard}' is not a shard (k/n, 1 <= k <= n)\n"
-    assert (status, out, err) == (1, "", want)
+    assert (done, log) == (Done(1, "", want), [])
 
 
-def test_a_blank_shard_takes_every_file(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_blank_shard_takes_every_file(planted_state: Planted) -> None:
     """A shard named by blanks alone is no shard: the whole list."""
-    status = share_out.sharing(["src/*.ts"], " ")
-    assert status == 0, capfd.readouterr().err
-    assert share_out.files() == ["src/a.ts", "src/b.ts"]
+    planted_state.plant(*KILLED)
+    done, log = planted_state.run_leg(MUTANTS_SHARD=" ")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[0] == SHARED
+    assert log == CALLS
 
 
 def test_a_config_that_is_no_object_is_red_by_its_path(
@@ -1029,7 +1542,7 @@ def test_a_config_that_is_no_object_is_red_by_its_path(
     config = share_out.tree / "stryker.config.json"
     config.write_text("[]")
     with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.share(str(config), "1/1", "")
+        mutants_typescript.share(str(config), 1, 1, "")
     refusal = raised.value
     assert (str(refusal), refusal.subject, refusal.status) == (
         f"{config} is not an object",
@@ -1047,7 +1560,7 @@ def test_a_config_with_no_mutate_list_is_red(
     bare: dict[str, object] = {"testRunner": "vitest"}
     config.write_text(json.dumps(bare))
     with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.share(str(config), "1/1", "")
+        mutants_typescript.share(str(config), 1, 1, "")
     refusal = raised.value
     assert (str(refusal), refusal.subject, refusal.status) == (
         f"{config} names no `mutate` list",
@@ -1063,7 +1576,7 @@ def test_an_unreadable_config_is_red(
     """No file: red, never an empty share."""
     config = share_out.tree / "none.json"
     with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.share(str(config), "1/1", "")
+        mutants_typescript.share(str(config), 1, 1, "")
     refusal = raised.value
     assert (str(refusal), refusal.subject, refusal.status) == (
         f"[Errno 2] No such file or directory: '{config}'",
@@ -1171,8 +1684,8 @@ def test_each_refused_setting_is_red_by_name(
     assert log == []
 
 
-def test_incremental_is_refused_as_deferred(planted_state: Planted) -> None:
-    """`incremental: true` is red by name, with the reason it is deferred."""
+def test_incremental_is_refused(planted_state: Planted) -> None:
+    """`incremental: true` is red by name, with the reason it is refused."""
     planted_state.plant(*KILLED, config=CONFIG | {"incremental": True})
     done, log = planted_state.run_leg()
     assert done.returncode == 1
@@ -1180,7 +1693,7 @@ def test_incremental_is_refused_as_deferred(planted_state: Planted) -> None:
         (
             f"{LABEL}: stryker.config.json sets `incremental` — a runner has no"
             " earlier results, so it would read as on and do nothing; the leg"
-            " runs every mutant every week (deferred, #1358)"
+            " runs every mutant every week (#1358)"
         )
     ]
     assert done.stderr.splitlines() == want
@@ -1226,7 +1739,7 @@ def test_clean_run_is_green_with_the_summary(planted_state: Planted) -> None:
     ]
     assert done.stdout.splitlines() == want
     assert not done.stderr
-    want = [CALL]
+    want = CALLS
     assert log == want
     assert planted_state.counts() == "1/1\t2\t2\t0\t0\tshard\n"
     assert not (planted_state.tree / "reports/mutation/mutation.json").exists()
@@ -1341,13 +1854,13 @@ def test_a_runtime_error_is_not_judged_and_writes_no_counts(
     assert not (planted_state.summary / "typescript.tsv").exists()
 
 
-def test_an_empty_report_is_not_judged(planted_state: Planted) -> None:
-    """A report of no mutant judged nothing."""
+def test_an_empty_listing_of_the_whole_is_not_judged(planted_state: Planted) -> None:
+    """A whole run of no mutant judged nothing."""
     planted_state.plant()
     done, _ = planted_state.run_leg()
     assert done.returncode == 1
     assert (
-        f"{LABEL}: not judged: the report holds no mutant — nothing was mutated"
+        f"{LABEL}: not judged: the listing holds no mutant — nothing was mutated"
         in done.stderr.splitlines()
     )
 
@@ -1448,30 +1961,39 @@ def test_a_tree_git_cannot_read_after_the_run_ends_the_leg(
     assert "git could not read the tree's state (exit 128): fatal: " in done.stderr
 
 
-def test_an_empty_report_file_is_no_report(planted_state: Planted) -> None:
-    """A report of no bytes is red as none written, never read."""
+def test_an_empty_report_file_does_not_read(planted_state: Planted) -> None:
+    """A report of no bytes is red, never taken as none written; and removed."""
     planted_state.plant(*KILLED)
     planted_state.planted.write_text("")
     done, _ = planted_state.run_leg(PLANT_EMPTY="1")
     assert done.returncode == 1
-    want = [f"{LABEL}: StrykerJS wrote no reports/mutation/mutation.json"]
-    assert done.stderr.splitlines() == want
+    assert done.stderr == (
+        f"{LABEL}: no readable report at reports/mutation/mutation.json:"
+        " Expecting value: line 1 column 1 (char 0)\n"
+    )
+    assert not (planted_state.tree / "reports/mutation/mutation.json").exists()
 
 
 @pytest.mark.usefixtures("planted_state")
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """Not one of the leg's modes: argparse's usage error, and nothing runs."""
     with pytest.raises(SystemExit) as stopped:
-        mutants_typescript.main(["verdict"])
+        mutants_typescript.main(["judge"])
     assert stopped.value.code == support.USAGE
     err = capfd.readouterr().err
     assert err.endswith(
-        "error: argument mode: invalid choice: 'verdict' (choose from 'gate', 'disk')\n"
+        "error: argument mode: invalid choice: 'judge'"
+        " (choose from 'gate', 'verdict', 'disk')\n"
     ), err
 
 
-def test_no_report_is_red(planted_state: Planted) -> None:
-    """A zero exit with no report is red; a stale report is not read."""
+def test_a_run_no_test_reached_leaves_every_mutant_not_covered(
+    planted_state: Planted,
+) -> None:
+    """Exit 0 and no report (#2996): the listing's mutants, by name.
+
+    A stale report is not read.
+    """
     planted_state.plant(*KILLED)
     stale = planted_state.tree / "reports/mutation/mutation.json"
     stale.parent.mkdir(parents=True)
@@ -1479,10 +2001,58 @@ def test_no_report_is_red(planted_state: Planted) -> None:
     planted_state.planted.write_text("")
     done, log = planted_state.run_leg()
     assert done.returncode == 1
-    want = [f"{LABEL}: StrykerJS wrote no reports/mutation/mutation.json"]
-    assert done.stderr.splitlines() == want
-    want = [CALL]
+    assert done.stdout.splitlines() == [
+        SHARED,
+        f"{LABEL}: not covered: src/add.ts:1:54: ArithmeticOperator: a - b",
+        f"{LABEL}: not covered: src/add.ts:2:54: BlockStatement: a - b",
+        (
+            f"{LABEL}: 2 mutants, 0 killed, 0 survived, 2 not covered,"
+            " 0 not viable, 0 excluded"
+        ),
+    ]
+    assert done.stderr.splitlines() == [RED_TAIL]
+    want = CALLS
     assert log == want
+    assert planted_state.counts() == "1/1\t2\t0\t2\t0\tshard\n"
+
+
+def test_a_shard_with_no_mutant_and_no_report_is_green(planted_state: Planted) -> None:
+    """A share of types only (#2996): nothing to judge, zero counted."""
+    planted_state.plant()
+    planted_state.planted.write_text("")
+    done, _ = planted_state.run_leg(MUTANTS_SHARD="1/2")
+    assert done.returncode == 0, done.stderr
+    assert planted_state.counts() == "1/2\t0\t0\t0\t0\tshard\n"
+
+
+def test_a_whole_run_with_no_mutant_and_no_report_is_not_judged(
+    planted_state: Planted,
+) -> None:
+    """The same of the whole population mutated nothing: red, no counts."""
+    planted_state.plant()
+    planted_state.planted.write_text("")
+    done, _ = planted_state.run_leg()
+    assert done.returncode == 1
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: not judged: the listing holds no mutant — nothing was mutated",
+        RED_TAIL,
+    ]
+    assert not planted_state.summary.exists()
+
+
+def test_a_listing_that_does_not_read_ends_the_leg(planted_state: Planted) -> None:
+    """No list of the mutants, no verdict: red, and no run (#2996)."""
+    planted_state.plant(*KILLED)
+    planted_state.answer.write_bytes(b"")
+    (planted_state.tree / "node_modules/.bin/stryker").write_text(
+        "#!/usr/bin/env bash\n"
+    )
+    done, _ = planted_state.run_leg()
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: `node_modules/.bin/stryker serve stdio` did not list the"
+        " mutants: it ended before it answered\n"
+    )
 
 
 def test_a_dirty_tree_is_refused_before_the_run(planted_state: Planted) -> None:
@@ -1514,7 +2084,7 @@ def test_a_tree_left_changed_is_red(planted_state: Planted) -> None:
         ),
     ]
     assert done.stderr.splitlines() == want
-    want = [CALL]
+    want = CALLS
     assert log == want
 
 
@@ -1546,7 +2116,7 @@ def test_a_tree_left_changed_and_a_survivor_are_both_said(
         RED_TAIL,
     ]
     assert done.stderr.splitlines() == want
-    want = [CALL]
+    want = CALLS
     assert log == want
 
 
@@ -1556,7 +2126,7 @@ def test_untracked_files_do_not_block_the_run(planted_state: Planted) -> None:
     (planted_state.tree / ".env").write_text("SECRET=1\n")
     done, log = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
-    want = [CALL]
+    want = CALLS
     assert log == want
 
 
@@ -1578,69 +2148,30 @@ def test_a_tracked_report_is_refused(planted_state: Planted) -> None:
 
 
 FILE = 'files["a.ts"]'
-EACH_FIELD_THE_VERDICT_READS_ROWS: tuple[tuple[object, str], ...] = (
-    ({"files": {"a.ts": 3}}, f"{FILE} is not an object"),
-    ({"files": {"a.ts": {"mutants": {}}}}, f"{FILE}.mutants is not a list"),
-    (
-        {"files": {"a.ts": {"mutants": [1]}}},
-        f"{FILE}.mutants[0] is not an object",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{}]}}},
-        f"{FILE}.mutants[0].status is not a string",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{"status": "Killed", "location": 1}]}}},
-        f"{FILE}.mutants[0].location is not an object",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{"location": {"start": {"line": "1"}}}]}}},
-        f"{FILE}.mutants[0].line is not an integer",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{"location": {"start": 1}}]}}},
-        f"{FILE}.mutants[0].location.start is not an object",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{"location": {"start": {"column": "1"}}}]}}},
-        f"{FILE}.mutants[0].column is not an integer",
-    ),
-    (
-        {
-            "files": {
-                "a.ts": {"mutants": [{"status": "Ignored", "statusReason": False}]}
-            }
-        },
-        f"{FILE}.mutants[0].statusReason is not a string",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{"replacement": 1}]}}},
-        f"{FILE}.mutants[0].replacement is not a string",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{"mutatorName": 1}]}}},
-        f"{FILE}.mutants[0].mutatorName is not a string",
-    ),
-    (
-        {"files": {"a.ts": {"mutants": [{"status": "Ignored", "statusReason": 1}]}}},
-        f"{FILE}.mutants[0].statusReason is not a string",
-    ),
+
+
+# A report field of another shape is refused by name, never a crash. What
+# tells a mutant from another is read as a listing's is, and its rows are
+# tests/unit/test_stryker_discover.py's.
+@pytest.mark.parametrize(
+    ("value", "why"),
+    [
+        ([], "the report is not an object"),
+        ({}, "files is not an object"),
+        ({"files": {"a.ts": {}}}, f"{FILE}.mutants is not a list"),
+        (
+            {"files": {"a.ts": {"mutants": [{}]}}},
+            f"{FILE}.mutants[0].location is not an object",
+        ),
+    ],
 )
-
-
-# A report field of another shape is refused by name, never a crash.
-@pytest.mark.parametrize(("value", "why"), EACH_FIELD_THE_VERDICT_READS_ROWS)
-def test_each_field_the_verdict_reads(
-    value: object, why: str, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_each_field_the_verdict_reads(value: object, why: str) -> None:
     """The refusal names the field, where it is, in the report."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp, "mutation.json")
-        path.write_text(json.dumps(value))
-        status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
-        err = capfd.readouterr().err
-        assert status == 1
-        assert err == f"{LABEL}: no readable report at {path}: {why}\n"
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.read_report(value, "here")
+    refusal = raised.value
+    assert str(refusal) == f"no readable report at here: {why}"
+    assert refusal.subject == "typescript"
 
 
 # The config check and the verdict, on their own, in this process (#1696).
@@ -1685,10 +2216,10 @@ def test_the_check_names_each_refused_setting(
     assert err.splitlines() == want
 
 
-def test_the_check_refuses_incremental_as_deferred(
+def test_the_check_refuses_incremental(
     capfd: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    """`incremental: true`, with the reason it is deferred."""
+    """`incremental: true`, with the reason it is refused."""
     path = write(
         "stryker.config.json", CONFIG | {"incremental": True}, tmp_path=tmp_path
     )
@@ -1698,7 +2229,7 @@ def test_the_check_refuses_incremental_as_deferred(
     assert err == (
         f"{LABEL}: {path} sets `incremental` — a runner has no earlier results,"
         " so it would read as on and do nothing; the leg runs every mutant every"
-        " week (deferred, #1358)\n"
+        " week (#1358)\n"
     )
 
 
@@ -1714,73 +2245,41 @@ def test_the_check_refuses_an_unreadable_config(
     assert err.startswith(f"{LABEL}: {path} is not readable JSON: "), err
 
 
-def test_a_clean_verdict_writes_its_counts(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    """Killed and timed out: exit 0, the summary line, typescript.tsv."""
-    path = write("mutation.json", report(*KILLED), tmp_path=tmp_path)
-    summary = path.parent / "summary"
-    status = launcher.ended(lambda: mutants_typescript.judge(str(path), str(summary)))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        0,
-        (
-            f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered,"
-            " 0 not viable, 0 excluded\n"
-        ),
-        "",
-    )
-    assert (summary / "typescript.tsv").read_text() == "1/1\t2\t2\t0\t0\tshard\n"
+def judging(report_: object, *excluded: str, summary: Path | None = None) -> int:
+    """Judge a report as shard 1/1 does, its every mutant listed.
 
+    `excluded` is the reason of each listed mutant that has one, in turn;
+    the rest have none to give.
 
-def test_a_verdict_writes_the_shard_it_was_given(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    """The row names `--shard`, never a fixed 1/1 (#2153).
+    Returns:
+        The exit status.
 
-    The summary directory is there already, as a rerun leaves it.
     """
-    path = write("mutation.json", report(*KILLED), tmp_path=tmp_path)
-    summary = path.parent / "summary"
-    summary.mkdir()
-    status = launcher.ended(
-        lambda: mutants_typescript.judge(str(path), str(summary), "3/8")
-    )
-    err = capfd.readouterr().err
-    assert status == 0, err
-    assert (summary / "typescript.tsv").read_text() == "3/8\t2\t2\t0\t0\tshard\n"
+    read = mutants_typescript.read_report(report_, "here")
+    reasons = [*excluded, *[None] * len(read)]
+    listing = {
+        mutant: reason for (mutant, _), reason in zip(read, reasons, strict=False)
+    }
+    named = str(summary) if summary else None
 
+    def judge() -> int:
+        mutants_typescript.judge(listing, read, 1, 1, named)
+        return 0
 
-def test_a_survivor_is_red_and_writes_its_counts(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    """A survivor is printed by site, and the red tail follows."""
-    path = write("mutation.json", report(mutant("Survived", 3)), tmp_path=tmp_path)
-    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert (
-        out.splitlines()[0]
-        == f"{LABEL}: survived: src/add.ts:3:54: ArithmeticOperator: a - b"
-    )
-    assert err == RED_TAIL + "\n"
+    return launcher.ended(judge)
 
 
 def test_each_count_is_its_mutants(
     capfd: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     """Two of each: counted, in a summary directory made with its parents."""
-    excluded = mutant("Ignored", 3, reason="either sign")
-    viable = mutant("CompileError", 4)
-    path = write(
-        "mutation.json",
-        report(*KILLED, excluded, excluded, viable, viable),
-        tmp_path=tmp_path,
-    )
-    summary = path.parent / "artifacts" / "summary"
-    status = launcher.ended(lambda: mutants_typescript.judge(str(path), str(summary)))
+    excluded = [mutant("Ignored", line, reason="either sign") for line in (3, 4)]
+    viable = [mutant("CompileError", line) for line in (5, 6)]
+    summary = tmp_path / "artifacts" / "summary"
+    document = report(*excluded, *KILLED, *viable)
+    assert judging(document, "why", "why", summary=summary) == 0
     out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
+    assert not err
     assert out == (
         f"{LABEL}: 6 mutants, 2 killed, 0 survived, 0 not covered,"
         " 2 not viable, 2 excluded\n"
@@ -1788,72 +2287,20 @@ def test_each_count_is_its_mutants(
     assert (summary / "typescript.tsv").read_text() == "1/1\t6\t2\t0\t2\tshard\n"
 
 
-def test_a_report_that_is_no_object_is_not_judged(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
+def test_counts_are_written_where_a_rerun_left_the_directory(
+    tmp_path: Path,
 ) -> None:
-    """A JSON list holds no `files` object: red, named, no counts."""
-    path = write("mutation.json", [], tmp_path=tmp_path)
-    summary = path.parent / "summary"
-    status = launcher.ended(lambda: mutants_typescript.judge(str(path), str(summary)))
-    err = capfd.readouterr().err
-    assert status == 1
-    want = [f"{LABEL}: not judged: the report has no `files` object", RED_TAIL]
-    assert err.splitlines() == want
-    assert not summary.exists()
-
-
-def test_a_file_with_no_mutants_list_holds_none(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    """A file the report gives no `mutants` holds none, never a refusal."""
-    value: dict[str, object] = {"files": {"src/add.ts": {}}}
-    path = write("mutation.json", value, tmp_path=tmp_path)
-    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
-    err = capfd.readouterr().err
-    assert status == 1
-    want = [
-        f"{LABEL}: not judged: the report holds no mutant — nothing was mutated",
-        RED_TAIL,
-    ]
-    assert err.splitlines() == want
-
-
-def test_a_bare_survivor_is_named_with_what_the_report_left_out(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    """No place, mutator or replacement: `?`, `?` and nothing, as said."""
-    bare: dict[str, object] = {"status": "Survived"}
-    value: dict[str, object] = {"files": {"src/add.ts": {"mutants": [bare]}}}
-    path = write("mutation.json", value, tmp_path=tmp_path)
-    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
-    out = capfd.readouterr().out
-    assert status == 1
-    assert out.splitlines()[0] == f"{LABEL}: survived: src/add.ts:?:?: ?: "
-
-
-def test_an_exclusion_with_no_reason_field_is_red(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    """An Ignored mutant the report gives no reason: red, by site."""
-    path = write("mutation.json", report(mutant("Ignored", 4)), tmp_path=tmp_path)
-    status = launcher.ended(lambda: mutants_typescript.judge(str(path), ""))
-    err = capfd.readouterr().err
-    assert status == 1
-    want = [
-        (
-            f"{LABEL}: excluded without a reason: src/add.ts:4:54:"
-            " ArithmeticOperator: a - b"
-        ),
-        RED_TAIL,
-    ]
-    assert err.splitlines() == want
+    """The summary directory is there already: the row replaces the old one."""
+    (tmp_path / "typescript.tsv").write_text("old\n")
+    assert judging(report(*KILLED), summary=tmp_path) == 0
+    assert (tmp_path / "typescript.tsv").read_text() == "1/1\t2\t2\t0\t0\tshard\n"
 
 
 def test_a_survivor_names_the_tests_that_ran(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """StrykerJS's own report: each survivor, then the tests it ran (#2638)."""
-    status = launcher.ended(lambda: mutants_typescript.judge(str(RECORDED), ""))
+    status = judging(decoded.load_json(RECORDED.read_bytes()))
     out, err = capfd.readouterr()
     assert status == 1
     ran = "    tests ran: src/add.test.js: adds two small numbers"
@@ -1873,11 +2320,10 @@ def test_a_survivor_names_the_tests_that_ran(
 
 
 def test_a_survivor_no_test_ran_says_none_recorded(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """An empty `coveredBy`: one line saying so, under the survivor."""
-    path = write("mutation.json", report(mutant("Survived", 3)), tmp_path=tmp_path)
-    assert launcher.ended(lambda: mutants_typescript.judge(str(path), "")) == 1
+    assert judging(report(mutant("Survived", 3))) == 1
     out = capfd.readouterr().out
     assert out.splitlines()[:2] == [
         f"{LABEL}: survived: src/add.ts:3:54: ArithmeticOperator: a - b",
@@ -1886,15 +2332,14 @@ def test_a_survivor_no_test_ran_says_none_recorded(
 
 
 def test_a_test_the_report_does_not_name_is_its_id(
-    capfd: pytest.CaptureFixture[str], tmp_path: Path
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A covering id with no test in `testFiles`: `test <id>`, after the named."""
     survivor = mutant("Survived", 3) | {"coveredBy": ["7", "0"]}
     value = report(survivor) | {
         "testFiles": {"src/add.test.ts": {"tests": [{"id": "0", "name": "adds"}]}}
     }
-    path = write("mutation.json", value, tmp_path=tmp_path)
-    assert launcher.ended(lambda: mutants_typescript.judge(str(path), "")) == 1
+    assert judging(value) == 1
     out = capfd.readouterr().out
     assert out.splitlines()[:3] == [
         f"{LABEL}: survived: src/add.ts:3:54: ArithmeticOperator: a - b",
@@ -1906,6 +2351,11 @@ def test_a_test_the_report_does_not_name_is_its_id(
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
+        (
+            "status",
+            None,
+            'files["src/add.ts"].mutants[0].status is not a string',
+        ),
         (
             "coveredBy",
             "0",
@@ -1940,22 +2390,22 @@ def test_a_test_the_report_does_not_name_is_its_id(
         ),
     ],
 )
-def test_covering_tests_of_another_shape_refuse_the_report(
-    capfd: pytest.CaptureFixture[str],
-    tmp_path: Path,
-    field: str,
-    value: object,
-    message: str,
+def test_an_outcome_of_another_shape_refuses_the_report(
+    field: str, value: object, message: str
 ) -> None:
-    """`coveredBy` and `testFiles` are read through decoded, refused by name."""
+    """`status`, `coveredBy` and `testFiles` are read through decoded, by name."""
     survivor = mutant("Survived", 3)
     document = report(survivor)
-    if field == "coveredBy":
-        survivor[field] = value
-    else:
-        document[field] = value
-    path = write("mutation.json", document, tmp_path=tmp_path)
-    assert launcher.ended(lambda: mutants_typescript.judge(str(path), "")) == 1
-    out, err = capfd.readouterr()
-    assert out == ""
-    assert err == f"{LABEL}: no readable report at {path}: {message}\n"
+    into = document if field == "testFiles" else survivor
+    into[field] = value
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.read_report(document, "here")
+    assert str(raised.value) == f"no readable report at here: {message}"
+
+
+def test_a_test_file_that_names_no_tests_names_none() -> None:
+    """`testFiles` and its `tests` are the schema's to leave out."""
+    bare = report(mutant("Survived", 3) | {"coveredBy": ["0"]})
+    for document in (bare, bare | {"testFiles": {"t.ts": {}}}):
+        ((_, outcome),) = mutants_typescript.read_report(document, "here")
+        assert outcome == Outcome("Survived", ("test 0",))

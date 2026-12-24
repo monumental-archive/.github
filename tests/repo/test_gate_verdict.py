@@ -39,6 +39,10 @@ STEP = "- name: Every part of the gate passed"
 # spell them.
 LANGUAGES = ("rust", "go", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
+# TypeScript's one verdict over its runners (#2996): its job, and its line
+# in the results.
+VERDICT = "typescript-mutants-verdict"
+VERDICT_LINE = "typescript mutants verdict"
 # One language of that step's list, and its expression.
 ENTRY = re.compile(r"(?P<name>\w+)=\$\{\{ (?P<asked>.*?) \}\}")
 
@@ -89,6 +93,7 @@ class Verdict(TypedDict, total=False):
     triage: str
     due: str
     mutants: dict[str, tuple[str, str]]
+    judged: tuple[str, str]
 
 
 def verdict(
@@ -115,6 +120,8 @@ def verdict(
     mutants = dict.fromkeys(LANGUAGES, ("skipped", "false")) | options.get(
         "mutants", {}
     )
+    # TypeScript's verdict job (#2996), the same way.
+    judged, judged_due = options.get("judged", ("skipped", "false"))
     results = "\n".join([
         f"plan={plan}",
         f"gate={gate}",
@@ -122,6 +129,7 @@ def verdict(
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
         *(f"{name} mutants={got}={due_}" for name, (got, due_) in mutants.items()),
+        f"{VERDICT_LINE}={judged}={judged_due}",
     ])
     return subprocess.run(
         ["bash", "-c", step_script()],
@@ -295,6 +303,18 @@ def ci_step(marker: str) -> dict[str, object]:
     return step
 
 
+def asked_by(job: str) -> str:
+    """Read when a job runs, as ci.yml writes it.
+
+    Returns:
+        The expression, on one line.
+
+    """
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    written = decoded.as_str(jobs[job]["if"], "if")
+    return " ".join(written.removeprefix("${{").removesuffix("}}").split())
+
+
 def condition(language: str) -> str:
     """Read when a language's mutation job runs, as ci.yml writes it.
 
@@ -302,9 +322,7 @@ def condition(language: str) -> str:
         The expression, on one line.
 
     """
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    written = decoded.as_str(jobs[f"{language}-mutants"]["if"], "if")
-    return " ".join(written.removeprefix("${{").removesuffix("}}").split())
+    return asked_by(f"{language}-mutants")
 
 
 def unswitched(language: str) -> str:
@@ -402,6 +420,83 @@ def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
     line = f"{language} mutants=${{{{ needs.{name}.result }}}}=${{{{ {asked} }}}}"
     assert line in results
     assert f"{unswitched(language)} && vars.GATE_MUTANTS != 'off'" == asked
+
+
+# TypeScript's one verdict (#2996), a job of its own over every runner's
+# result: a runner's red must not skip it, and it is due where they are.
+@pytest.mark.parametrize("ran", ["success", "failure", "cancelled"])
+def test_a_verdict_job_that_passed_after_its_runners(
+    ran: str, env: support.Env
+) -> None:
+    """Green only where the runners are too: a clean verdict hides no red one."""
+    done = verdict(
+        "success",
+        "success",
+        "success",
+        mutants={"typescript": (ran, "true")},
+        judged=("success", "true"),
+        env=env,
+    )
+    assert done.returncode == (0 if ran == "success" else 1), done.stderr
+
+
+@pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
+def test_a_verdict_job_that_did_not_pass_is_red(result: str, env: support.Env) -> None:
+    """Due and not green, whatever its runners were: red, by name."""
+    done = verdict(
+        "success",
+        "success",
+        "success",
+        mutants={"typescript": ("success", "true")},
+        judged=(result, "true"),
+        env=env,
+    )
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job typescript\\ mutants\\ verdict: {result}\n"
+    )
+
+
+def test_the_verdict_job_is_required_and_due_as_its_runners_are() -> None:
+    """`always()` and the runners' own condition, asked alike by `ci`.
+
+    So it runs after a red or cancelled runner, and is skipped, with them
+    and green, exactly where they were not due (the rows above hold that
+    condition for each event and for the switch).
+    """
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    runners = condition("typescript")
+    assert asked_by(VERDICT) == f"always() && {runners}"
+    assert jobs[VERDICT]["needs"] == ["plan", "typescript-mutants"]
+    assert VERDICT in decoded.as_array(jobs["ci"]["needs"], "needs")
+    env = decoded.as_object(ci_step(STEP)["env"], "env")
+    results = " ".join(decoded.as_str(env["RESULTS"], "RESULTS").split())
+    line = f"{VERDICT_LINE}=${{{{ needs.{VERDICT}.result }}}}=${{{{ {runners} }}}}"
+    assert line in results
+
+
+def test_the_verdict_job_reads_what_every_runner_kept() -> None:
+    """The runners' artifacts, red or not, are what the verdict judges."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    kept = workflow_yaml.steps(jobs["typescript-mutants"])[-2:]
+    ran = decoded.as_object(kept[0]["env"], "env")
+    upload = decoded.as_object(kept[1]["with"], "with")
+    assert ran["MUTANTS_SUMMARY_DIR"] == upload["path"]
+    assert kept[1]["if"] == "${{ !cancelled() }}"
+    assert upload["name"] == "typescript-mutants-${{ matrix.shard }}"
+    _, gathered, judged = workflow_yaml.steps(jobs[VERDICT])
+    download = decoded.as_object(gathered["with"], "with")
+    assert (download["pattern"], download["merge-multiple"]) == (
+        "typescript-mutants-*",
+        True,
+    )
+    results = decoded.as_object(judged["env"], "env")["RESULTS"]
+    assert results == download["path"]
+    assert judged["run"] == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript verdict'
+        ' "${RESULTS}"'
+    )
 
 
 def skipped_by_the_switch(languages: str, summary: Path, *, env: support.Env) -> str:

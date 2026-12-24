@@ -53,52 +53,74 @@ denominator with no reason at any site:
   makes StrykerJS exit non-zero over a run that judged everything.
 
 Each is red by name. So is `incremental: true`, for another reason:
-EVERY MUTANT, EVERY WEEK, incremental mode is deferred (ruling on
-#1358). A runner starts with no earlier results, so it would read as on
-and do nothing, and a tracked incremental file would be rewritten by
-the run and red the clean-tree guard. Reopen when a full weekly run no
-longer fits the job: a restored and saved incremental file outside the
-tree, in its own issue. The weekly run is sharded instead (#2153), which
-answers the fit; incremental would answer re-running. Nothing is
-printed when the config is acceptable.
+EVERY MUTANT, EVERY WEEK, incremental mode is refused. A runner starts
+with no earlier results, so it would read as on and do nothing, and a
+tracked incremental file would be rewritten by the run and red the
+clean-tree guard. Nothing is printed when the config is acceptable.
 
-SHARDED BY FILE (#2153). StrykerJS has no sharding of its own, but its
-`--mutate` takes the files to mutate, so the leg shares them out
-itself. The config's `mutate` list is expanded, in order, against the
-tracked files: an entry adds what it matches and an entry starting
-with `!` subtracts, as StrykerJS reads the list. Matching is
-StrykerJS's minimatch, spelled for `PurePosixPath.full_match`: braces
-expanded, a wildcard never matching a name that starts with `.`, `\x` a
-literal `x`. The result is sorted and shard `k` of MUTANTS_SHARD=k/n
-(1 <= k <= n, read by belt/shard.py, #2199) takes every file whose
-index `i` has `i % n == k - 1`, the round-robin cut the other legs
-make. The share goes to `--mutate` as one argument: comma-separated,
-each file escaped so minimatch reads it literally. Red by name: an
-entry with a mutation range (`file:1-5`), which cannot be shared out by
-file; an extglob, which `full_match` cannot spell; a file whose name
-StrykerJS's `--mutate` cannot carry (a comma, or a trailing range); and
-a list that matches no tracked file. A shard whose share is empty runs
-nothing and counts zero.
+THE MUTANTS ARE LISTED BEFORE ANY TEST RUNS (#2996), by StrykerJS's own
+mutation server (belt/stryker_discover.py), for exactly the files or
+lines the run is handed. A run names its mutants only in its report, and
+a run whose tests reach no mutated file writes none, so the verdict is
+read against the listing. Both uses pass `--allowEmpty`, so that such a
+run is no error, and `--dryRunTimeoutMinutes 360`: before any mutant,
+StrykerJS runs the tests once to learn which reaches which, and its own
+limit on that run, five minutes, ended it unjudged. 360 minutes is
+GitHub's cap on any job, so the job's `timeout-minutes` is the limit.
+Each mutant's timeout is StrykerJS's own, scaled from the time its tests
+took: under a fixed one, a mutant whose tests take longer always reads
+as killed.
 
-TWO USES, ONE VERDICT. `audit:mutants` judges every mutant, weekly. The
-gate (`gate`, `test:typescript-mutants`, #2977) judges the lines a
-change adds or rewrites, by StrykerJS's own line ranges: the files of
-the `mutate` list the change touches are shared out, and each goes to
-`--mutate` as `file:a-b`, one range per run of lines
-(belt/mutation_diff.py's `added`). A survivor there is red whoever wrote
-the line. StrykerJS takes a mutant when the code it replaces lies wholly
-inside a range (10.2.0, `locationIncluded`), so a change of one line of
-an expression over several judges the mutants on that line, and the
-weekly run the expression's own. The gate's plan asks `runners` first,
-and starts none for a change that adds no line to a file of the list
-(#3059).
+THE WEEKLY RUN, `audit:mutants`, judges every mutant, SHARDED BY FILE
+(#2153). StrykerJS has no sharding of its own, but its `--mutate` takes
+the files to mutate, so the leg shares them out itself. The config's
+`mutate` list is expanded, in order, against the tracked files: an entry
+adds what it matches and an entry starting with `!` subtracts, as
+StrykerJS reads the list. Matching is StrykerJS's minimatch, spelled for
+`PurePosixPath.full_match`: braces expanded, a wildcard never matching a
+name that starts with `.`, `\x` a literal `x`. The result is sorted and
+shard `k` of MUTANTS_SHARD=k/n (1 <= k <= n, read by belt/shard.py,
+#2199) takes every file whose index `i` has `i % n == k - 1`, the
+round-robin cut the other legs make. The share goes to `--mutate` as one
+argument: comma-separated, each file escaped so minimatch reads it
+literally. Red by name: an entry with a mutation range (`file:1-5`),
+which cannot be shared out by file; an extglob, which `full_match`
+cannot spell; a file whose name StrykerJS's command line cannot carry (a
+comma, or a trailing range); and a list that matches no tracked file. A
+shard whose share is empty runs nothing and counts zero.
 
-THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
-verdict does not depend on how fast the runner ran the unmutated tests:
-`--timeoutFactor 0` drops the share StrykerJS scales by a test's own
-time. It adds what it measured the runner's start-up to cost, and has no
-option that leaves that out, so a mutant can be given longer than the
-figure and never less.
+THE GATE (`gate`, `test:typescript-mutants`, #2977) judges the lines a
+change adds or rewrites, by StrykerJS's own line ranges: each file of
+the `mutate` list the change touches goes to `--mutate` as `file:a-b`,
+one range per run of lines (belt/mutation_diff.py's `added`). A survivor
+there is red whoever wrote the line. StrykerJS takes a mutant when the
+code it replaces lies wholly inside a range (10.2.0,
+`locationIncluded`), so a change of one line of an expression over
+several judges the mutants on that line, and the weekly run the
+expression's own.
+
+THE GATE SHARES OUT THE TESTS, NOT THE CODE (#2996). StrykerJS's first
+run is every test that imports a mutated file, one file at a time, so
+where most tests reach the code through one entry point that run is
+nearly the whole suite, however few files are mutated. Shares of the
+code repeat it on every runner; shares of the tests divide it. So every
+shard is handed the same lines, and shard `k` of `n` takes every test
+file whose index `i` has `i % n == k - 1` of the sorted `vitest list
+--filesOnly --json`, through StrykerJS's own `--testFiles`. A shard with
+no test file runs nothing. NO SHARD JUDGES: a mutant one shard's tests
+leave alive another's may kill. Each writes `typescript-<k>-of-<n>.json`
+into MUTANTS_SUMMARY_DIR (its listing, its report or null, and what the
+cap left out) and is red only when StrykerJS fails, lists nothing that
+reads, or leaves the tree changed. `verdict` then judges them all, in a
+job of its own, and is red by name where a shard of `n` wrote no result
+or listed other mutants than the first.
+
+HOW MUCH THE GATE JUDGES. The plan asks `runners` first (#3059): none
+for a change that adds no line to a file of the list, the repository's
+count for one that adds up to SMALL lines, and twice it for a larger
+one. The gate judges the first CAP of those lines, in path order, a run
+that crosses the cap cut at it. `verdict` names each range left out in
+its log and the run's summary, and the weekly run judges it.
 
 PROGRESS IN THE JOB LOG. StrykerJS's output, with its
 `progress-append-only` reporter, is copied to the log as it runs, so a
@@ -112,47 +134,55 @@ ended, repo-mutants.yml runs `disk`: the free space, and, where a
 `docker` is on the path, `docker system df -v` and `docker ps --size`,
 each under a heading. What it cannot read it says, and it exits 0.
 
-THE VERDICT. STRYKERJS EXITS 0 WHATEVER SURVIVES (no `thresholds.break`,
-which the config may not set), so the verdict is read from its JSON
-report, never its exit status; a non-zero exit is a run that judged
-nothing, and red. StrykerJS 10's JSON report
-(`reports/mutation/mutation.json`, mutation-testing-report-schema 1.0)
-gives one `status` per mutant:
+THE VERDICT, ONE FUNCTION FOR BOTH USES (`classify`). STRYKERJS EXITS 0
+WHATEVER SURVIVES (no `thresholds.break`, which the config may not set),
+so the verdict is never its exit status; a non-zero exit is a run that
+judged nothing, and red. It is read from the listing and any number of
+JSON reports (`reports/mutation/mutation.json`,
+mutation-testing-report-schema 1.0), the weekly shard's one or every
+gate shard's. A mutant is its file, mutator, place and replacement, and
+the first of these that holds is its class:
 
-- Killed and Timeout are killed (the suite noticed, by failing or by
-  hanging);
-- Survived is a survivor; NoCoverage is a survivor no test reaches,
-  named `not covered`: untested, never equivalent;
-- Ignored is excluded when it carries its reason. StrykerJS's own
-  per-site mechanism puts the reason in `statusReason`; with no reason
-  StrykerJS writes the literal `Ignored using a comment` (measured,
-  10.1.1), which is red as an exclusion without its reason;
-- CompileError is counted on its own as not viable, never as killed: a
-  checker rejected the mutant, so no test was asked anything;
-- RuntimeError, Pending and anything else were not judged, and are red.
+- Killed or Timeout in any report: killed (the suite noticed, by failing
+  or by hanging);
+- a status that judges nothing in any report (RuntimeError, Pending,
+  anything unknown): not judged, and red;
+- Survived in any report: a survivor, with every test that ran on it;
+- Ignored in the listing: excluded when it carries its reason.
+  StrykerJS's own per-site mechanism puts the reason in `statusReason`;
+  with no reason StrykerJS writes the literal `Ignored using a comment`
+  (measured, 10.1.1), which is red as an exclusion without its reason;
+- CompileError in any report: counted on its own as not viable, never as
+  killed: a checker rejected the mutant, so no test was asked anything;
+- no test reached it (NoCoverage, or in no report): `not covered`,
+  untested and never equivalent, and red as a survivor is.
 
-A whole run (shard `k/1`) that holds no mutant mutated nothing and is
-not judged; one shard of several may hold none, when its files give no
-mutant. The report is read, then removed from the tree.
+A mutant in a report and not in the listing was not judged, and is red.
+A whole weekly run (shard `1/1`) whose listing is empty mutated nothing
+and is not judged; one shard of several, or a change, may hold no mutant.
+Each report is read, then removed from the tree.
 
 Prints each survivor (file:line:column, the mutator, the change) and,
-under it, each test StrykerJS ran against it, as the report's
+under it, each test StrykerJS ran against it, as the reports'
 `coveredBy` and `testFiles` name it: `tests ran: <test file>: <test
 name>`, `test <id>` for an id the report does not name, or `none
-recorded` (#2638). Then one summary line; given MUTANTS_SUMMARY_DIR,
-writes `typescript.tsv` there for the job that states the totals, when
-everything was judged:
+recorded` (#2638). Then one summary line. Given MUTANTS_SUMMARY_DIR, a
+weekly shard writes `typescript.tsv` there for the job that states the
+totals, when everything was judged:
 `k/n`, the counts, and `shard`, since the excluded count is this
 shard's own files'. Every red is a `findings.RefusedError`, raised
 together after the last check that can run (#2500, #2706); exit 1.
 
-    belt mutants-typescript          judge every mutant of this shard
-    belt mutants-typescript gate     judge this shard of what a change adds
-    belt mutants-typescript disk     say what is on the disk
+    belt mutants-typescript                judge every mutant of this shard
+    belt mutants-typescript gate           run this shard's tests on what a
+                                           change adds, and keep the result
+    belt mutants-typescript verdict <dir>  judge every gate shard's result
+    belt mutants-typescript disk           say what is on the disk
 """
 
 import argparse
 import contextlib
+import json
 import os
 import posixpath
 import re
@@ -164,19 +194,31 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, mutation_diff, tracked, workflow_command
+from belt import (
+    decoded,
+    findings,
+    mutation_diff,
+    shard_runner,
+    stryker_discover,
+    tracked,
+    workflow_command,
+)
 from belt import shard as shard_
-from belt.mutation_diff import TIMEOUT, label
+from belt.mutation_diff import label
 from belt.skipped import Skip, skipped
+from belt.stryker_discover import Listing, Mutant, Selection, literal
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator, Iterable
 
 KILLED = frozenset({"Killed", "Timeout"})
+# Every status a judged mutant's report gives it; any other judged nothing.
+JUDGED = KILLED | {"Survived", "NoCoverage", "Ignored", "CompileError"}
 NO_REASON = "Ignored using a comment"
 # The leg's language: the subject of its findings.
 LANGUAGE = "typescript"
-# The variable the leg reads its shard from, and where it writes counts.
+# The variable the leg reads its shard from, and where it writes its counts,
+# or in the gate its result.
 SHARD = "MUTANTS_SHARD"
 SUMMARY = "MUTANTS_SUMMARY_DIR"
 # The repository's adoption, its StrykerJS, and what StrykerJS writes.
@@ -184,6 +226,19 @@ ADOPTION = "stryker.config.json"
 OTHER_CONFIGS = ("stryker.conf.*", "stryker.config.*", ".stryker.conf.*")
 STRYKER = "node_modules/.bin/stryker"
 REPORT = "reports/mutation/mutation.json"
+# What both uses pass. A run whose tests reach no mutated file is no error:
+# the listing judges it. The limit on a first run is GitHub's own cap on
+# any job, so the job's `timeout-minutes` is what ends a slow one.
+ALWAYS = ("--allowEmpty", "--dryRunTimeoutMinutes", "360")
+# The repository's own vitest, asked for its test files.
+VITEST = ("node_modules/.bin/vitest", "list", "--filesOnly", "--json")
+# One gate runner's result, by its shard.
+RESULT = re.compile(r"typescript-(\d+)-of-(\d+)\.json")
+# The most added lines the plan's count of runners is for; a change that
+# adds more takes twice the count.
+SMALL = 150
+# The most added lines the gate judges; the weekly run judges the rest.
+CAP = 1000
 # How a line of its `progress-append-only` reporter starts (10.2.0).
 PROGRESS = "Mutation testing "
 # How much of StrykerJS's output a run that judged nothing shows again.
@@ -329,7 +384,7 @@ def check_config(path: str) -> None:
             findings.RefusedError(
                 f"{path} sets `incremental` — a runner has no earlier"
                 " results, so it would read as on and do nothing; the leg runs every"
-                " mutant every week (deferred, #1358)",
+                " mutant every week (#1358)",
                 subject=LANGUAGE,
             )
         )
@@ -341,8 +396,6 @@ def check_config(path: str) -> None:
 # 10.1.1): `file:startLine[:startColumn]-endLine[:endColumn]`.
 RANGE = re.compile(r"(.*?):((\d+)(?::(\d+))?-(\d+)(?::(\d+))?)$")
 EXTGLOB = re.compile(r"[?*+@!]\(")
-# What minimatch reads as syntax; each is escaped to name a file literally.
-SYNTAX = re.compile(r"[\\*?\[\]{}()!]")
 # One character of a pattern, or a backslash and the character it escapes.
 TOKEN = re.compile(r"\\.|.", re.DOTALL)
 # What `full_match` spells another way: an escape, and a class's `[^`.
@@ -509,55 +562,59 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
 type Lines = dict[str, list[range]]
 
 
-@dataclass(frozen=True)
-class Judging:
-    """What a use of the leg judges, and StrykerJS's flags for it.
-
-    Neither is given in the weekly run: every mutant, under the tool's
-    own timeout.
-    """
-
-    # None for every mutant.
-    lines: Lines | None = None
-    limits: tuple[str, ...] = ()
-
-
-def touched() -> Judging:
-    """Find what the gate judges: the lines the change adds.
+def ranges(path: str, runs: Iterable[range]) -> list[str]:
+    """Spell runs of a file's lines, as StrykerJS spells a range.
 
     Returns:
-        The lines, and the gate's timeout.
+        One `<path>:<first>-<last>` per run.
 
     """
-    limits = ("--timeoutFactor", "0", "--timeoutMS", str(TIMEOUT * 1000))
-    return Judging(mutation_diff.added(mutation_diff.measured(LANGUAGE)), limits)
+    return [f"{path}:{run.start}-{run.stop - 1}" for run in runs]
 
 
-def argument(files: list[str], lines: Lines | None = None) -> str:
-    """Spell files as one `--mutate` argument, each read literally.
+def argument(selection: Selection) -> str:
+    """Spell files as one argument of StrykerJS's, each read literally.
 
     Returns:
-        The files, escaped, joined by commas; given `lines`, each file
-        once per run of its lines, as StrykerJS spells a range.
+        The files, escaped, joined by commas; one selected by its lines
+        is named once per run of them.
 
     Raises:
         findings.RefusedError: a file's name cannot be carried.
 
     """
-    for path in files:
+    for path in selection:
         if "," in path or RANGE.match(path):
             raise findings.RefusedError(
-                f"{path}: StrykerJS's --mutate cannot name this file (a comma,"
-                " or a trailing range)"
+                f"{path}: StrykerJS's command line cannot name this file (a comma,"
+                " or a trailing range)",
+                subject=LANGUAGE,
             )
-    named = {path: SYNTAX.sub(r"\\\g<0>", path) for path in files}
-    if lines is None:
-        return ",".join(named.values())
     return ",".join(
-        f"{name}:{run.start}-{run.stop - 1}"
-        for path, name in named.items()
-        for run in lines[path]
+        name
+        for path, runs in selection.items()
+        for name in (ranges(literal(path), runs) or [literal(path)])
     )
+
+
+def capped(lines: Lines) -> tuple[Lines, Lines]:
+    """Cut what the gate judges at CAP lines, in the order given.
+
+    Returns:
+        The lines judged, and those left to the weekly run; a run that
+        crosses the cap is cut at it.
+
+    """
+    judged: Lines = {}
+    left: Lines = {}
+    room = CAP
+    for path, runs in lines.items():
+        for run in runs:
+            for into, part in ((judged, run[:room]), (left, run[room:])):
+                if part:
+                    into.setdefault(path, []).append(part)
+            room -= len(run[:room])
+    return judged, left
 
 
 def population(path: str, lines: Lines | None = None) -> list[str]:
@@ -596,61 +653,47 @@ def refusing() -> Generator[None]:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
 
 
+def written(directory: str, name: str, text: str) -> None:
+    """Write one file into a directory a job hands on, made where it is not."""
+    Path(directory).mkdir(parents=True, exist_ok=True)
+    Path(directory, name).write_text(text)
+
+
 def summary(summary_dir: str | None, row: str) -> None:
     """Write the shard's counts for the totals job, where it reads them."""
-    if not summary_dir:
-        return
-    Path(summary_dir).mkdir(parents=True, exist_ok=True)
-    Path(summary_dir, "typescript.tsv").write_text(f"{row}\n")
+    if summary_dir:
+        written(summary_dir, "typescript.tsv", f"{row}\n")
 
 
-def share(
-    path: str, shard: str, summary_dir: str | None, lines: Lines | None = None
-) -> str:
+def share(path: str, k: int, n: int, summary_dir: str | None) -> list[str]:
     """Cut this shard's share of the files to mutate.
 
-    A config that cannot be read, or a shard, a list or a file's name
-    that cannot be shared out, is `refusing`'s refusal.
+    A config that cannot be read, or a list that cannot be shared out, is
+    `refusing`'s refusal.
 
     Returns:
-        The share as one `--mutate` argument, "" when it is empty.
+        The share; an empty one has its zero counts written.
 
     """
     with refusing():
-        k, n = shard_.parse(shard, SHARD) or (1, 1)
-        every = population(path, lines)
-        mine = every[k - 1 :: n]
-        text = argument(mine, lines)
-    print(f"{label(LANGUAGE)}: shard {shard}: {len(mine)} of {len(every)} files")
+        every = population(path)
+    mine = every[k - 1 :: n]
+    print(f"{label(LANGUAGE)}: shard {k}/{n}: {len(mine)} of {len(every)} files")
     if not mine:
-        summary(summary_dir, f"{shard}\t0\t0\t0\t0\tshard")
-    return text
+        summary(summary_dir, f"{k}/{n}\t0\t0\t0\t0\tshard")
+    return mine
 
 
-@dataclass(frozen=True)
-class Mutant:
-    """One mutant of StrykerJS's JSON report, as the verdict reads it."""
+class Outcome(NamedTuple):
+    """What one run of StrykerJS made of one mutant."""
 
-    # Where it starts, as printed: "?" when the report leaves it out.
-    line: str
-    column: str
-    mutator: str
-    replacement: str
     status: str
-    # Why it is ignored; "" when the report gives no reason.
-    reason: str
-    # The ids of the tests StrykerJS ran against it; none when it names none.
-    covered_by: tuple[str, ...]
+    # Each test it ran against the mutant, `<test file>: <test name>`.
+    tests: tuple[str, ...]
 
 
-@dataclass(frozen=True)
-class Report:
-    """StrykerJS's JSON report, as the verdict reads it."""
-
-    # Each file's mutants, by path.
-    files: dict[str, tuple[Mutant, ...]]
-    # Each test's id to `<test file>: <test name>`.
-    tests: dict[str, str]
+# A run's report, as the verdict reads it: each mutant and its outcome.
+type Report = list[tuple[Mutant, Outcome]]
 
 
 def optional_object(value: object, where: str) -> dict[str, object]:
@@ -673,44 +716,6 @@ def optional_array(value: object, where: str) -> list[object]:
     return [] if value is None else decoded.as_array(value, where)
 
 
-def read_mutant(value: object, where: str) -> Mutant:
-    """Decode one mutant of the report.
-
-    Returns:
-        The mutant; a place, mutator or replacement left out reads as
-        `?`, `?` and "", and no `coveredBy` as no test.
-
-    """
-    mutant = decoded.as_object(value, where)
-    location = optional_object(mutant.get("location"), f"{where}.location")
-    start = optional_object(location.get("start"), f"{where}.location.start")
-    line, column = start.get("line"), start.get("column")
-    mutator = mutant.get("mutatorName")
-    replacement = mutant.get("replacement")
-    reason = mutant.get("statusReason")
-    covered = optional_array(mutant.get("coveredBy"), f"{where}.coveredBy")
-    return Mutant(
-        line="?" if line is None else str(decoded.as_int(line, f"{where}.line")),
-        column="?"
-        if column is None
-        else str(decoded.as_int(column, f"{where}.column")),
-        mutator="?"
-        if mutator is None
-        else decoded.as_str(mutator, f"{where}.mutatorName"),
-        replacement=""
-        if replacement is None
-        else decoded.as_str(replacement, f"{where}.replacement"),
-        status=decoded.as_str(mutant.get("status"), f"{where}.status"),
-        reason=""
-        if reason is None
-        else decoded.as_str(reason, f"{where}.statusReason"),
-        covered_by=tuple(
-            decoded.as_str(item, f"{where}.coveredBy[{index}]")
-            for index, item in enumerate(covered)
-        ),
-    )
-
-
 def read_tests(report: dict[str, object]) -> dict[str, str]:
     """Name each test of the report's `testFiles` by its id.
 
@@ -731,33 +736,54 @@ def read_tests(report: dict[str, object]) -> dict[str, str]:
     return names
 
 
-def read_report(report: object) -> Report | None:
-    """Decode StrykerJS's JSON report: each file's mutants, and its tests.
-
-    A field of another shape is refused by name, through `decoded`'s
-    readers.
+def read_outcome(
+    mutant: dict[str, object], where: str, tests: dict[str, str]
+) -> Outcome:
+    """Decode what a run made of one mutant of its report.
 
     Returns:
-        The report; None when it has no `files` object.
+        Its status, and each test of its `coveredBy` by name from
+        `tests`, or `test <id>` where the report names no such test.
 
     """
-    if not decoded.is_object(report):
-        return None
-    files = report.get("files")
-    if not decoded.is_object(files):
-        return None
-    out: dict[str, tuple[Mutant, ...]] = {}
-    for path, entry in files.items():
-        where = f'files["{path}"]'
-        mutants = optional_object(entry, where).get("mutants")
-        out[path] = tuple(
-            read_mutant(item, f"{where}.mutants[{index}]")
-            for index, item in enumerate(optional_array(mutants, f"{where}.mutants"))
-        )
-    return Report(files=out, tests=read_tests(report))
+    covered = optional_array(mutant.get("coveredBy"), f"{where}.coveredBy")
+    ids = [
+        decoded.as_str(item, f"{where}.coveredBy[{index}]")
+        for index, item in enumerate(covered)
+    ]
+    return Outcome(
+        decoded.as_str(mutant.get("status"), f"{where}.status"),
+        tuple(tests.get(test, f"test {test}") for test in ids),
+    )
 
 
-def site(path: str, mutant: Mutant) -> str:
+def read_report(report: object, source: str) -> Report:
+    """Decode StrykerJS's JSON report, or the none of a run no test reached.
+
+    Returns:
+        Each mutant of it and its outcome; none for no report.
+
+    Raises:
+        findings.RefusedError: it has another shape, naming `source` and
+            the field.
+
+    """
+    if report is None:
+        return []
+    try:
+        document = decoded.as_object(report, "the report")
+        tests = read_tests(document)
+        return [
+            (mutant, read_outcome(value, where, tests))
+            for mutant, value, where in stryker_discover.mutants(document.get("files"))
+        ]
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"no readable report at {source}: {err}", subject=LANGUAGE
+        ) from err
+
+
+def site(mutant: Mutant) -> str:
     """Spell a mutant's place and change for a reader.
 
     Returns:
@@ -767,121 +793,119 @@ def site(path: str, mutant: Mutant) -> str:
     """
     replacement = mutant.replacement.splitlines() or [""]
     return (
-        f"{path}:{mutant.line}:{mutant.column}:"
+        f"{mutant.path}:{mutant.line}:{mutant.column}:"
         f" {mutant.mutator}: {replacement[0].strip()}"
     )
 
 
 def class_mutant(
-    verdict: Verdict, mutant: Mutant, where: str, tests: dict[str, str]
+    verdict: Verdict, where: str, reason: str | None, outcomes: list[Outcome]
 ) -> None:
-    """Class one mutant by its status into the verdict.
+    """Class one listed mutant into the verdict, by every run's outcome.
 
-    A survivor keeps the tests that ran against it, each named from
-    `tests`, or `test <id>` where the report names no such test.
+    One run that killed it is enough, since each run holds a share of the
+    tests; a survivor keeps the tests of every run that ran against it.
+    `reason` is the listing's: None where the site excludes nothing.
     """
-    status = mutant.status
-    if status in KILLED:
+    statuses = {outcome.status for outcome in outcomes}
+    unjudged = sorted(statuses - JUDGED)
+    if statuses & KILLED:
         verdict.killed += 1
-    elif status == "Survived":
-        ran = sorted(tests.get(test, f"test {test}") for test in mutant.covered_by)
-        verdict.survived.append(Survivor(where, tuple(ran)))
-    elif status == "NoCoverage":
-        verdict.not_covered.append(where)
-    elif status == "Ignored":
-        reason = mutant.reason.strip()
-        if reason and reason != NO_REASON:
-            verdict.excluded += 1
-        else:
+    elif unjudged:
+        verdict.unjudged.append(f"{', '.join(unjudged)}: {where}")
+    elif "Survived" in statuses:
+        ran = {test for outcome in outcomes for test in outcome.tests}
+        verdict.survived.append(Survivor(where, tuple(sorted(ran))))
+    elif reason is not None:
+        if reason.strip() in {"", NO_REASON}:
             verdict.red.append(f"excluded without a reason: {where}")
-    elif status == "CompileError":
+        else:
+            verdict.excluded += 1
+    elif "CompileError" in statuses:
         verdict.not_viable += 1
     else:
-        verdict.unjudged.append(f"{status}: {where}")
+        verdict.not_covered.append(where)
 
 
-def classify(report: Report | None, *, whole: bool) -> Verdict:
-    """Class every mutant of every file in the report.
+def classify(listing: Listing, reports: list[Report], *, whole: bool) -> Verdict:
+    """Class every mutant StrykerJS listed by what any number of runs made of it.
 
-    A whole run that holds no mutant mutated nothing, and is not
-    judged; one shard of several may hold none, when its files have no
-    mutant to give (#2153).
+    A whole run that lists no mutant mutated nothing, and is not judged;
+    a share or a change may hold none (#2153). A mutant a report holds and
+    the listing does not is not judged either: one of the two is not of
+    the tree.
 
     Returns:
         The verdict.
 
     """
-    verdict = Verdict()
-    if report is None:
-        verdict.unjudged.append("the report has no `files` object")
-        return verdict
-    for path in sorted(report.files):
-        for mutant in report.files[path]:
-            verdict.total += 1
-            class_mutant(verdict, mutant, site(path, mutant), report.tests)
-    if verdict.total == 0 and whole:
-        verdict.unjudged.append("the report holds no mutant — nothing was mutated")
+    verdict = Verdict(total=len(listing))
+    outcomes: dict[Mutant, list[Outcome]] = {mutant: [] for mutant in listing}
+    for mutant, outcome in (pair for report in reports for pair in report):
+        if mutant in outcomes:
+            outcomes[mutant].append(outcome)
+        else:
+            verdict.unjudged.append(f"reported and never listed: {site(mutant)}")
+    for mutant in sorted(listing):
+        class_mutant(verdict, site(mutant), listing[mutant], outcomes[mutant])
+    if whole and not listing:
+        verdict.unjudged.append("the listing holds no mutant — nothing was mutated")
     return verdict
 
 
-def judge(
-    path: str, summary_dir: str | None, shard: str = "1/1", *, whole: bool = True
-) -> None:
-    """Read the report, print the verdict, write the counts.
-
-    `whole` is false where only a change's lines were mutated, which may
-    hold no mutant.
+def conclude(verdict: Verdict) -> None:
+    """Print the verdict, and refuse whatever is unexplained.
 
     Raises:
-        findings.RefusedError: the report cannot be read.
         ExceptionGroup: each mutant not judged, each red, then the
             remedy, each a `findings.RefusedError`; whenever anything is
             unexplained.
 
     """
-    try:
-        report = read_report(decoded.load_json(Path(path).read_bytes()))
-    except (OSError, decoded.UndecodableError) as err:
-        raise findings.RefusedError(
-            f"no readable report at {path}: {err}", subject=LANGUAGE
-        ) from err
-    verdict = classify(report, whole=whole and shard.endswith("/1"))
     for survivor in verdict.survived:
         print(f"{label(LANGUAGE)}: survived: {survivor.where}")
         for test in survivor.tests or ("none recorded",):
             print(f"    tests ran: {test}")
     for where in verdict.not_covered:
         print(f"{label(LANGUAGE)}: not covered: {where}")
-    refused = [
-        *(
-            findings.RefusedError(f"not judged: {line}", subject=LANGUAGE)
-            for line in verdict.unjudged
-        ),
-        *(findings.RefusedError(line, subject=LANGUAGE) for line in verdict.red),
-    ]
     print(
         f"{label(LANGUAGE)}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {verdict.excluded} excluded"
     )
+    if verdict.green:
+        return
+    refused = [
+        *(f"not judged: {line}" for line in verdict.unjudged),
+        *verdict.red,
+        (
+            "red — delete code a survivor proves redundant, kill each survivor"
+            " with an assertion, add a test for each mutant no test reaches, or"
+            f" record an equivalent mutant at its site: {MARK}"
+        ),
+    ]
+    raise ExceptionGroup(
+        label(LANGUAGE),
+        [findings.RefusedError(line, subject=LANGUAGE) for line in refused],
+    )
+
+
+def judge(
+    listing: Listing, report: Report, k: int, n: int, summary_dir: str | None
+) -> None:
+    """Judge a weekly shard's one run, its counts written where all was judged.
+
+    What is unexplained is `conclude`'s refusal.
+    """
+    verdict = classify(listing, [report], whole=n == 1)
     if not verdict.unjudged:
         red = len(verdict.survived) + len(verdict.not_covered)
         summary(
             summary_dir,
-            f"{shard}\t{verdict.total}\t{verdict.killed}\t{red}"
+            f"{k}/{n}\t{verdict.total}\t{verdict.killed}\t{red}"
             f"\t{verdict.excluded}\tshard",
         )
-    if not verdict.green:
-        refused.append(
-            findings.RefusedError(
-                "red — delete code a survivor proves redundant, kill each survivor"
-                " with an assertion, add a test for each mutant no test reaches, or"
-                " record an equivalent mutant at its"
-                f" site: {MARK}",
-                subject=LANGUAGE,
-            )
-        )
-        raise ExceptionGroup(path, refused)
+    conclude(verdict)
 
 
 def changed() -> list[str]:
@@ -932,19 +956,23 @@ def disk() -> None:
             subprocess.run(asked, check=True)
 
 
-def stryker(mutate: str, limits: tuple[str, ...]) -> tuple[int, list[str]]:
-    """Run StrykerJS in place on the share, its output copied as it runs.
+def stryker(mutate: str, tests: str) -> tuple[int, list[str]]:
+    """Run StrykerJS in place on a selection, its output copied as it runs.
 
-    Each progress line is copied with the free disk beside it (#2994).
+    `tests` is the test files it may run, "" for every one. Each progress
+    line is copied with the free disk beside it (#2994).
 
     Returns:
         Its exit status and the last lines copied.
 
     """
     tail: deque[str] = deque(maxlen=TAIL)
+    limited = ["--testFiles", tests] if tests else []
     command = [
         STRYKER,
-        *("run", ADOPTION, "--inPlace", "--mutate", mutate, *limits),
+        *("run", ADOPTION, "--inPlace", "--mutate", mutate),
+        *limited,
+        *ALWAYS,
         *("--reporters", "json,progress-append-only"),
     ]
     with subprocess.Popen(
@@ -1024,18 +1052,43 @@ def held() -> None:
         raise ExceptionGroup(ADOPTION, refused)
 
 
-def mutated(mutate: str, shard: str, summary_dir: str | None, judging: Judging) -> None:
-    """Run StrykerJS on the share and judge its report.
+def taken() -> object:
+    """Read the report StrykerJS left, and remove it from the tree.
+
+    Returns:
+        The report, or None where it wrote none.
 
     Raises:
-        ExceptionGroup: each tracked file StrykerJS left changed, then a
-            run that judged nothing, or the verdict's refusals; each a
-            `findings.RefusedError`.
+        findings.RefusedError: it is not readable JSON.
 
     """
     report = Path(REPORT)
-    report.unlink(missing_ok=True)
-    status, tail = stryker(mutate, judging.limits)
+    if not report.is_file():
+        return None
+    try:
+        return decoded.load_json(report.read_bytes())
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(
+            f"no readable report at {REPORT}: {err}", subject=LANGUAGE
+        ) from err
+    finally:
+        report.unlink()
+
+
+def mutated(mutate: str, tests: str, judging: Callable[[object], None]) -> None:
+    """Run StrykerJS on a selection, and hand its report to `judging`.
+
+    `judging` is given None for a run no test reached, which writes no
+    report.
+
+    Raises:
+        ExceptionGroup: each tracked file StrykerJS left changed, then a
+            run that judged nothing, or what `judging` refused; each a
+            `findings.RefusedError`.
+
+    """
+    Path(REPORT).unlink(missing_ok=True)
+    status, tail = stryker(mutate, tests)
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
         findings.RefusedError(
             f"left changed after the run: {item}",
@@ -1057,17 +1110,11 @@ def mutated(mutate: str, shard: str, summary_dir: str | None, judging: Judging) 
                 subject=LANGUAGE,
             )
         )
-    elif not report.is_file() or report.stat().st_size == 0:
-        refused.append(
-            findings.RefusedError(f"StrykerJS wrote no {REPORT}", subject=LANGUAGE)
-        )
     else:
         try:
-            judge(REPORT, summary_dir, shard, whole=judging.lines is None)
+            judging(taken())
         except* findings.RefusedError as group:
             refused.append(group)
-        finally:
-            report.unlink()
     if refused:
         raise ExceptionGroup(label(LANGUAGE), refused)
 
@@ -1111,13 +1158,14 @@ def adoption() -> str | Skip:
 
 
 def runners(base: str, count: int) -> int:
-    """Say how many of the leg's runners a change needs (#3059).
+    """Say how many of the leg's runners a change needs (#3059, #2996).
 
     A list that cannot be shared out is `refusing`'s refusal.
 
     Returns:
-        `count`, or 0 where the leg would skip or the change adds no
-        line to a file of the `mutate` list.
+        `count`, twice it where the change adds more than SMALL lines to
+        files of the `mutate` list, or 0 where it adds none or the leg
+        would skip.
 
     """
     if isinstance(adoption(), Skip):
@@ -1125,25 +1173,194 @@ def runners(base: str, count: int) -> int:
     lines = mutation_diff.added(base)
     with refusing():
         touching = population(ADOPTION, lines)
-    return count if touching else 0
+    adding = sum(len(run) for path in touching for run in lines[path])
+    if not adding:
+        return 0
+    return count if adding <= SMALL else 2 * count
+
+
+def weekly(k: int, n: int, summary_dir: str | None) -> None:
+    """Judge every mutant of this shard's files, under every test."""
+    mine = dict.fromkeys(share(ADOPTION, k, n, summary_dir), ())
+    if not mine:
+        print(f"{label(LANGUAGE)}: shard {k}/{n}: no file to mutate, nothing run")
+        return
+    mutate = argument(mine)
+    with refusing():
+        files = stryker_discover.discover(STRYKER, ADOPTION, mine)
+        listing = stryker_discover.read_listing(files)
+    mutated(
+        mutate,
+        "",
+        lambda report: judge(listing, read_report(report, REPORT), k, n, summary_dir),
+    )
+
+
+def result(files: object, report: object, left: Lines) -> str:
+    """Spell one gate runner's result: what `read_result` reads back.
+
+    `files` and `report` are kept as StrykerJS wrote them, the report
+    None for a run that wrote none, or that never started.
+
+    Returns:
+        The result, as JSON.
+
+    """
+    kept: dict[str, object] = {
+        "listing": files,
+        "report": report,
+        "left": [name for file, runs in left.items() for name in ranges(file, runs)],
+    }
+    return json.dumps(kept)
+
+
+def gate(k: int, n: int, results: str) -> None:
+    """Run this shard of the tests on what the change adds, and keep the result.
+
+    Every shard is handed the same lines and lists their mutants; each
+    runs its own test files, and none of them judges (#2996).
+    """
+    lines = mutation_diff.added(mutation_diff.measured(LANGUAGE))
+    shard = f"{label(LANGUAGE)}: shard {k}/{n}"
+    with refusing():
+        judged, left = capped({
+            path: lines[path] for path in population(ADOPTION, lines)
+        })
+        every = shard_runner.vitest_files(shard_runner.run_out([*VITEST]))
+        mine = every[k - 1 :: n]
+        print(f"{shard}: {len(mine)} of {len(every)} test files")
+        files = stryker_discover.discover(STRYKER, ADOPTION, judged)
+        print(f"{shard}: {len(stryker_discover.read_listing(files))} mutants listed")
+
+    def keep(report: object) -> None:
+        written(results, f"typescript-{k}-of-{n}.json", result(files, report, left))
+
+    if judged and mine:
+        mutated(argument(judged), argument(dict.fromkeys(mine, ())), keep)
+    else:
+        print(f"{shard}: nothing to run")
+        keep(None)
+
+
+@dataclass(frozen=True)
+class Result:
+    """What one runner of the gate kept: its listing, its run and the cap's rest."""
+
+    listing: Listing
+    report: Report
+    # Each range the cap left out, as printed.
+    left: list[str]
+
+
+def read_result(path: Path) -> Result:
+    """Decode one runner's result.
+
+    Returns:
+        The result.
+
+    Raises:
+        findings.RefusedError: it does not read, naming its file.
+
+    """
+    try:
+        kept = decoded.as_object(decoded.load_json(path.read_bytes()), "the result")
+        left = decoded.as_array(kept.get("left"), "left")
+        return Result(
+            stryker_discover.read_listing(kept.get("listing")),
+            read_report(kept.get("report"), path.name),
+            [decoded.as_str(item, f"left[{index}]") for index, item in enumerate(left)],
+        )
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(
+            f"{path.name} is not a runner's result: {err}", subject=LANGUAGE
+        ) from err
+
+
+def leave(left: list[str]) -> None:
+    """Name each range the cap left out, in the log and the run's summary."""
+    said = [f"left to the weekly run: {item}" for item in left]
+    for line in said:
+        print(f"{label(LANGUAGE)}: {line}")
+    page = os.environ.get("GITHUB_STEP_SUMMARY")
+    if page:
+        with Path(page).open("a") as out:
+            out.writelines(f"- `{line}`\n" for line in said)
+
+
+def gathered(directory: str) -> list[Result]:
+    """Read every runner's result, and hold them to one whole run.
+
+    Returns:
+        The results, in the runners' order, at least one.
+
+    Raises:
+        findings.RefusedError: no runner wrote one.
+        ExceptionGroup: each runner that wrote no result, and each whose
+            listing is not the first's; each a `findings.RefusedError`.
+
+    """
+    names = [RESULT.fullmatch(path.name) for path in Path(directory).glob("*")]
+    found = {(int(name[1]), int(name[2])): name[0] for name in names if name}
+    if not found:
+        raise findings.RefusedError(
+            f"no runner wrote a result in {directory}", subject=LANGUAGE
+        )
+    every = [(k, n) for n in sorted({n for _, n in found}) for k in range(1, n + 1)]
+    refused = [
+        f"runner {k}/{n} wrote no result" for k, n in every if (k, n) not in found
+    ]
+    results = {
+        f"{k}/{n}": read_result(Path(directory, found[k, n]))
+        for k, n in every
+        if (k, n) in found
+    }
+    (named, first), *others = results.items()
+    refused += [
+        f"runner {other} did not list the mutants runner {named} did"
+        for other, result in others
+        if (result.listing, result.left) != (first.listing, first.left)
+    ]
+    if refused:
+        raise ExceptionGroup(
+            label(LANGUAGE),
+            [findings.RefusedError(line, subject=LANGUAGE) for line in refused],
+        )
+    return [*results.values()]
+
+
+def judge_gate(directory: str) -> None:
+    """Judge what the change adds, over every runner's result (#2996).
+
+    What is unexplained is `conclude`'s refusal, and a runner's result
+    that is missing or of another listing `gathered`'s: a share of the
+    tests that is not there would read as survivors.
+    """
+    results = gathered(directory)
+    leave(results[0].left)
+    reports = [result.report for result in results]
+    conclude(classify(results[0].listing, reports, whole=False))
 
 
 def run(*, gating: bool) -> int:
     """Run the leg on this shard, whole or in the gate.
 
     Returns:
-        0 when every mutant of the shard is explained or the leg skips.
+        0 when every mutant of a weekly shard is explained, a gate
+        shard's result is kept, or the leg skips.
 
     Raises:
+        findings.RefusedError: the shard is malformed, or a gate shard is
+            given nowhere to keep its result.
         ExceptionGroup: each StrykerJS config the leg cannot read, then
             the tree's refusals, each a `findings.RefusedError`.
 
     """
-    shard = os.environ.get(SHARD) or "1/1"
+    with refusing():
+        k, n = shard_.parse(os.environ.get(SHARD, ""), SHARD) or (1, 1)
     summary_dir = os.environ.get(SUMMARY)
     adopted = adoption()
     if isinstance(adopted, Skip):
-        summary(summary_dir, f"{shard}\tskipped")
+        summary(summary_dir, f"{k}/{n}\tskipped")
         return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
         *strays()
@@ -1154,12 +1371,15 @@ def run(*, gating: bool) -> int:
         refused.append(group)
     if refused:
         raise ExceptionGroup(label(LANGUAGE), refused)
-    judging = touched() if gating else Judging()
-    mutate = share(ADOPTION, shard, summary_dir, judging.lines)
-    if not mutate:
-        print(f"{label(LANGUAGE)}: shard {shard}: no file to mutate, nothing run")
-        return 0
-    mutated(mutate, shard, summary_dir, judging)
+    if not gating:
+        weekly(k, n, summary_dir)
+    elif summary_dir:
+        gate(k, n, summary_dir)
+    else:
+        raise findings.RefusedError(
+            f"{SUMMARY} names no directory to keep this shard's result in",
+            subject=LANGUAGE,
+        )
     return 0
 
 
@@ -1167,20 +1387,24 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     mode: str | None
+    directory: str
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg, or say what is on the disk.
+    """Run the leg, judge the gate's results, or say what is on the disk.
 
     Returns:
-        The leg's status, 0 for the disk; 2 for a usage error.
+        The leg's status, 0 for the disk and for a verdict that refuses
+        nothing; 2 for a usage error.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt mutants-typescript", description=__doc__.splitlines()[0]
     )
     modes = parser.add_subparsers(dest="mode")
-    modes.add_parser("gate", help="judge the lines the change adds")
+    modes.add_parser("gate", help="run this shard's tests on what the change adds")
+    verdict = modes.add_parser("verdict", help="judge every gate runner's result")
+    verdict.add_argument("directory", help="where the runners' results are")
     modes.add_parser("disk", help="say what is on the disk")
     args = parser.parse_args(
         argv,
@@ -1188,5 +1412,8 @@ def main(argv: list[str]) -> int:
     )
     if args.mode == "disk":
         disk()
+        return 0
+    if args.mode == "verdict":
+        judge_gate(args.directory)
         return 0
     return run(gating=args.mode == "gate")
