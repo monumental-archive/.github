@@ -2998,9 +2998,13 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   places are the profile's (go1.27.5, `set` mode): the block that holds
   the `if` ends at the brace, for an `else if` and a condition over two
   lines too, and the body is the block that starts next. Red by name
-  when the body ran, when the condition holds a call, which `false`
-  removes as well, and on a second record of a mutant it explains. No Go
-  is parsed, and no error guard is skipped by its shape: a guard a test
+  when the body ran, when the condition holds a call or a receive, which
+  `false` removes as well, and on a second record of a mutant it
+  explains. go ends the block at the brace of a function literal in the
+  init (`if err := walk(func() error {`), and the block after it is the
+  literal's body, so a guard is red by name, too, when the source from
+  the `if` to its block's end is more than an init and the condition. No
+  Go is parsed, and no error guard is skipped by its shape: a guard a test
   can provoke and none does keeps its survivors.
 - **Nothing less than all four fields names a mutant** (probed on
   v0.3.0, 2026-12-24). In `a + b - c` gomu gives both operators' mutants

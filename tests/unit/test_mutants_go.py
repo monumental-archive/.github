@@ -1156,9 +1156,16 @@ CLAIM = f"{LABEL}: a/a.go:8: //mutants:unreachable branch_condition"
 EXPLAINED_TWICE = "is stale: another record explains"
 
 
-def guarded(records: Records, *blocks: str, above: tuple[str, ...] = ()) -> None:
-    """Record the guard on line 9, over a profile given block by block."""
-    recorded(records, [*above, f"{ERR_GUARD} {NEVER}"])
+def guarded(
+    records: Records,
+    *blocks: str,
+    code: str = "\tif err != nil {",
+    above: tuple[str, ...] = (f"{ERR_GUARD} {NEVER}",),
+) -> None:
+    """Record a guard over its source, and a profile given block by block."""
+    recorded(records, list(above))
+    text = (records.tree / "a/a.go").read_text()
+    records.write("a/a.go", text.replace(IF_LINE, code))
     records.cover.write_text(
         "mode: set\n" + "".join(f"{MODULE}/a/a.go:{block}\n" for block in blocks)
     )
@@ -1196,28 +1203,112 @@ def test_a_guard_record_over_a_branch_a_test_takes_is_red(records: Records) -> N
     )
 
 
-def test_a_guard_record_on_a_condition_with_a_call_is_red(records: Records) -> None:
-    """`false` removes the call, which an untaken branch does not explain."""
-    recorded(
+@pytest.mark.parametrize("does", ["f()", "<-c"], ids=["call", "receive"])
+def test_a_guard_record_on_a_condition_that_acts_is_red(
+    records: Records, does: str
+) -> None:
+    """`false` removes a call or a receive, which no untaken branch explains."""
+    guarded(
         records,
-        [f"//mutants:unreachable branch_condition 2 f()\\s!=\\snil false {NEVER}"],
+        GUARD_RAN,
+        "10.3,11.1 1 0",
+        code=f"\tif {does} != nil {{",
+        above=(ERR_GUARD.replace("err", does) + f" {NEVER}",),
     )
-    records.cover.write_text(
-        f"{MODULE}/a/a.go:{GUARD_RAN}\n{MODULE}/a/a.go:10.3,11.1 1 0\n"
-    )
-    records.report("a", FORCED._replace(original="f() != nil"), EMPTIED)
+    records.report("a", FORCED._replace(original=f"{does} != nil"), EMPTIED)
     got = records.run_leg()
     assert got.returncode == 1
     assert got.stdout == (
         measuring()
-        + FORCED_LINE.replace("err", "f()")
+        + FORCED_LINE.replace("err", does)
         + EMPTIED_LINE
         + summary_line((3, 1, 2, 0, 0, 1))
     )
     assert got.stderr == (
-        f"{CLAIM} claims a branch whose condition holds a call, and `false`"
-        " removes the call too — kill the mutant with an assertion, or where"
-        " no input can tell, record it //mutants:equivalent\n" + RED_TAIL
+        f"{CLAIM} claims a branch whose condition holds a call or a receive,"
+        " which `false` removes too — kill the mutant with an assertion, or"
+        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
+    )
+
+
+@pytest.mark.parametrize("ran", [1, 0], ids=["literal-ran", "literal-did-not"])
+@pytest.mark.parametrize(
+    ("code", "condition", "blocks"),
+    [
+        (
+            "\tif err := walk(func() error {\n\t\treturn nil\n\t}); err != nil {",
+            "err != nil",
+            ["9.2,9.30 1 1", "10.3,11.1 1 {}", "12.3,13.1 1 1"],
+        ),
+        (
+            "\tif err := walk(func() error { return nil }); err != nil {",
+            "err != nil",
+            ["9.2,9.30 1 1", "9.32,9.44 1 {}", "10.3,11.1 1 1"],
+        ),
+        (
+            "\tif r := walk(func() error {\n\t\treturn nil\n\t}) != nil; r {",
+            "r",
+            ["9.2,9.28 1 1", "10.3,11.1 1 {}", "12.3,13.1 1 1"],
+        ),
+    ],
+    ids=["several-lines", "one-line", "a-suffix-of-the-result-type"],
+)
+def test_a_guard_record_over_a_literal_in_its_init_is_red(
+    records: Records, code: str, condition: str, blocks: list[str], ran: int
+) -> None:
+    """The block that starts next is the literal's, and says nothing of the branch.
+
+    The profiles are go1.27.5's; a test takes each of these branches.
+    """
+    name = f"branch_condition 2 {mutants_go.word(condition)} false"
+    guarded(
+        records,
+        *(block.format(ran) for block in blocks),
+        code=code,
+        above=(f"//mutants:unreachable {name} {NEVER}",),
+    )
+    records.report("a", FORCED._replace(original=condition))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout.endswith(" -> false\n" + summary_line((2, 1, 1, 0, 0, 1)))
+    assert got.stderr == (
+        f"{CLAIM} claims a branch the coverage profile does not place: more than"
+        " the condition stands between the `if` and the end of its block, a"
+        " function literal or a comment — kill the mutant with an assertion, or"
+        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
+    )
+
+
+@pytest.mark.parametrize(
+    "code",
+    ['\tif err := f("x"); err != nil {', '\tif err := f("é\u2028"); err != nil {'],
+    ids=["ascii", "bytes-are-not-characters"],
+)
+def test_a_guard_record_after_an_init_explains_its_branch(
+    records: Records, code: str
+) -> None:
+    """The condition is what follows the init, by go's columns: bytes."""
+    brace = len(code.encode())
+    guarded(records, f"7.2,9.{brace} 2 1", "10.3,11.1 1 0", code=code)
+    records.report("a", FORCED, EMPTIED._replace(column=brace), RETURNED)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 1))
+
+
+def test_a_guard_record_whose_mutant_does_not_compile_is_red(
+    records: Records,
+) -> None:
+    """Forced to `false`, a condition alone in reading a variable: NOT_VIABLE."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
+    records.errors["a", 9] = COMPILE_ERROR
+    records.report("a", FORCED._replace(status="NOT_VIABLE"), EMPTIED)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == measuring() + EMPTIED_LINE + summary_line((3, 1, 1, 0, 1, 1))
+    assert got.stderr == (
+        rf"{CLAIM} names branch_condition 2 err\s!=\snil false,"
+        " but what survives here is empty_block 16 {...} {}\n" + RED_TAIL
     )
 
 
@@ -1261,10 +1352,8 @@ def test_a_second_record_on_a_recorded_guard_is_red(
     records: Records, again: str, names: str
 ) -> None:
     """A guard's own two mutants are explained once, too."""
-    recorded(records, [f"{ERR_GUARD} {NEVER}", again])
-    records.cover.write_text(
-        f"{MODULE}/a/a.go:7.2,10.16 2 1\n{MODULE}/a/a.go:11.3,12.1 1 0\n"
-    )
+    first = f"{ERR_GUARD} {NEVER}"
+    guarded(records, "7.2,10.16 2 1", "11.3,12.1 1 0", above=(first, again))
     records.report("a", FORCED._replace(line=10), EMPTIED._replace(line=10))
     got = records.run_leg()
     assert got.returncode == 1
@@ -1311,14 +1400,16 @@ def test_a_guard_record_leaves_a_later_block_of_the_body_not_covered(
 
 
 @pytest.mark.parametrize(
-    ("blocks", "guard", "brace"),
+    ("code", "blocks", "guard", "brace"),
     [
         (
+            "\t} else if err != nil {",
             ["7.2,7.12 1 1", "8.3,9.1 1 1", "9.9,9.23 1 1", "10.3,11.1 1 0"],
             Row("SURVIVED", 9, "branch_condition", 9, "err != nil", "false"),
             (9, 23),
         ),
         (
+            "\tif err !=\n\t\tnil {",
             ["7.2,10.7 2 1", "11.3,12.1 1 0"],
             Row("SURVIVED", 9, "branch_condition", 2, "err != nil", "false"),
             (10, 7),
@@ -1327,10 +1418,14 @@ def test_a_guard_record_leaves_a_later_block_of_the_body_not_covered(
     ids=["else-if", "two-lines"],
 )
 def test_a_guard_record_explains_an_else_if_and_a_long_condition(
-    records: Records, blocks: list[str], guard: Row, brace: tuple[int, int]
+    records: Records,
+    code: str,
+    blocks: list[str],
+    guard: Row,
+    brace: tuple[int, int],
 ) -> None:
     """Each `if` has its own block, which ends at its own brace."""
-    guarded(records, *blocks)
+    guarded(records, *blocks, code=code)
     text = (records.tree / "a/a.go").read_text()
     records.write(
         "a/a.go",

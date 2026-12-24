@@ -66,8 +66,12 @@ by line alone, since `} else {` ends one body and opens another. Where
 the body branches, what stands past its first block takes its own
 record, on its own line, as does a line behind no such guard (a
 `default:` arm). It is refused where the body ran, so a test takes the
-branch, and where the condition holds a call, a `(`: `false` removes the
-call as well, which an untaken branch does not explain. On an `if` that
+branch, and where the condition holds a call or a receive, a `(` or a
+`<-`: `false` removes that as well, which an untaken branch does not
+explain. It is refused, too, where the source from the `if` to the end
+of its block is more than an init and the condition: go ends the block
+at the brace of a function literal in the init (measured on go1.27.5),
+so the block that starts next is the literal's body. On an `if` that
 did not itself run, the record explains its one mutant, like any other.
 
 A record is red, by name, when it gives no type, when the fields after
@@ -76,7 +80,8 @@ no reason, when it is in no mutated file, and (in the shard that mutated
 its file) when the mutant it names takes the other mark (untested is not
 equivalent, and a mutant the leg does not report NOT COVERED is not
 unreachable, save a guard's), when it names a guard whose branch a test
-takes or whose condition holds a call, when only other mutants survive
+takes, whose condition holds a call or a receive, or whose body the
+profile does not place, when only other mutants survive
 at its site, each of which the message names, when another record
 already explains its mutant, one in a guard's body included, or
 when nothing survives there at all (stale: the mutant is now killed, or
@@ -275,9 +280,15 @@ REFUSED = {
 NEVER_TAKEN = ("branch_condition", "false")
 # Why a record of a guard is refused where the `if` itself ran.
 HOLDS_A_CALL = (
-    "claims a branch whose condition holds a call, and `false` removes the"
-    " call too — kill the mutant with an assertion, or where no input can"
+    "claims a branch whose condition holds a call or a receive, which `false`"
+    " removes too — kill the mutant with an assertion, or where no input can"
     f" tell, record it {Mark.EQUIVALENT}"
+)
+UNPLACED = (
+    "claims a branch the coverage profile does not place: more than the"
+    " condition stands between the `if` and the end of its block, a function"
+    " literal or a comment — kill the mutant with an assertion, or where no"
+    f" input can tell, record it {Mark.EQUIVALENT}"
 )
 TAKEN = (
     "claims a branch no test can take, and a test takes the branch — kill the"
@@ -460,6 +471,8 @@ class Guard(NamedTuple):
     """An `if`, as the profile places it."""
 
     condition: str
+    # The source from the `if` to the brace.
+    source: bytes
     # Its body's opening brace, where the block that holds the `if` ends.
     brace: Place
     # The body, up to where it branches.
@@ -468,8 +481,14 @@ class Guard(NamedTuple):
     @property
     def refusal(self) -> str:
         """Why no record can claim its branch is never taken; "" where one can."""
-        if "(" in self.condition:
+        if "(" in self.condition or "<-" in self.condition:
             return HOLDS_A_CALL
+        # go ends the block at the brace of a function literal in the init,
+        # and the block after it is then the literal's.
+        text = b"".join(self.source.split()).removeprefix(b"if")
+        condition = b"".join(self.condition.encode().split())
+        if text != condition and not text.endswith(b";" + condition):
+            return UNPLACED
         return TAKEN if self.body.ran else ""
 
     def explains(self, survivor: Survivor) -> bool:
@@ -1015,6 +1034,21 @@ def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -
         runs.failed.append(f"{name}: gomu wrote no report")
 
 
+def between(source: bytes, start: Place, end: Place) -> bytes:
+    """Cut a file's source from one place up to another.
+
+    Go's columns count bytes, so the source is cut as bytes.
+
+    Returns:
+        The source, `end` left out.
+
+    """
+    lines = source.split(b"\n")[start.line - 1 : end.line]
+    lines[-1] = lines[-1][: end.column - 1]
+    lines[0] = lines[0][start.column - 1 :]
+    return b"\n".join(lines)
+
+
 def survivor(shard: Shard, path: str, mutant: Mutant) -> Survivor:
     """Class one SURVIVED mutant by what the profile says of its line.
 
@@ -1052,7 +1086,9 @@ def guard_named(shard: Shard, record: Record, named: Survivor) -> Guard | None:
     if not follow:
         return None
     body, brace = min(follow)
-    return Guard(mutant.original, brace, body)
+    text = decoded.text_file(Path(shard.root, record.path)).encode()
+    source = between(text, mutant.place, brace)
+    return Guard(mutant.original, source, brace, body)
 
 
 def explain(shard: Shard, verdict: Verdict) -> None:
