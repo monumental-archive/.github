@@ -235,26 +235,26 @@ def platforms_of(value: object, images: dict[str, str], red: list[str]) -> list[
     """Read the test leg's platforms from the repository's file.
 
     Returns:
-        The platforms, in the file's order; none after naming why the
-        value is not a list of ones `images` serves.
+        The platforms, in the file's order; none where the value is no
+        list of them. Each defect is added to `red`, and the caller
+        refuses a file that has one.
 
     """
     if not decoded.is_strings(value) or not value:
         red.append(f"{FILE}: platforms = {value!r} is not a list of platforms")
         return []
     known = ", ".join(images)
-    defects = [
+    red += [
         f"{FILE}: platforms: {name}: not a platform the gate has ({known})"
         for name in value
         if name not in images
     ]
-    defects += [
+    red += [
         f"{FILE}: platforms: {name}: named {n} times"
         for name, n in collections.Counter(value).items()
         if n > 1
     ]
-    red += defects
-    return [] if defects else value
+    return value
 
 
 def count(value: object, where: str, ceiling: int, red: list[str]) -> int | None:

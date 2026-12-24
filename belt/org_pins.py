@@ -161,14 +161,8 @@ class Walk:
                 ],
             )
 
-    def report(self, repos: int) -> int:
-        """Say what the walk found.
-
-        Returns:
-            0 when every reference is at the latest tag, or inside the
-            grace; 1 when a finding was written.
-
-        """
+    def report(self, repos: int) -> None:
+        """Say what the walk found: its findings, or one line for none."""
         before = findings.written()
         if self.unreadable:
             findings.finding(
@@ -200,7 +194,6 @@ class Walk:
                 f"{TASK}: {self.total} canon references across {repos} repos,"
                 f" all at {self.latest}"
             )
-        return 1 if findings.written() > before else 0
 
 
 def tagged(canon: str, env: Mapping[str, str]) -> list[str]:
@@ -305,8 +298,9 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when every reference is current or inside the grace, the canon
-        has no tags, or the tree is not the canon; 1 on a finding; 2 when
-        the roster is refused.
+        has no tags, or the tree is not the canon; 2 when the roster is
+        refused. What the walk finds is a finding, which the launcher
+        ends 1.
 
     Raises:
         ExceptionGroup: what the walk needs is missing (`setting`), or the
@@ -344,4 +338,5 @@ def main(argv: list[str]) -> int:
     walk = Walk(given.canon, tags, env)
     for repo in repos:
         walk.visit(given.owner, repo)
-    return walk.report(len(repos))
+    walk.report(len(repos))
+    return 0

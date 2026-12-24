@@ -760,7 +760,10 @@ def touched(scratch: Path) -> Judging:
     base = mutation_diff.measured(LANGUAGE, ADOPTION, locks)
     if base is None:
         return Judging(limits=limits)
-    diff = scratch / "change.diff"
+    diff = Path(
+        scratch,
+        "change.diff",  # pragma: no mutate -- only cargo-mutants, handed the path, reads the name
+    )
     diff.write_bytes(mutation_diff.patch(base))
     return Judging(["--in-diff", str(diff)], limits)
 

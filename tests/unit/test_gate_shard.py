@@ -374,6 +374,22 @@ def test_one_task_on_two_platforms_is_a_split_leg(plan_state: Plan) -> None:
     ]
 
 
+def test_as_many_shards_as_platforms_is_a_split_leg(plan_state: Plan) -> None:
+    """Two tasks on two platforms: four rows, none of them `ci:test`."""
+    tasks = (
+        '[tasks.test]\ndepends = ["test:a", "test:b"]\n'
+        '[tasks."test:a"]\nrun = "echo a"\n[tasks."test:b"]\nrun = "echo b"\n'
+    )
+    files = plan_state.plant(tasks, BOTH)
+    rows = gate_shard.plan(COSTS, files, plan_state.tree)
+    assert [(r["task"], r["platform"]) for r in rows if r["leg"] == "test"] == [
+        ("test:a", X64),
+        ("test:b", X64),
+        ("test:a", ARM),
+        ("test:b", ARM),
+    ]
+
+
 def test_the_one_platform_named_runs_ci_test(plan_state: Plan) -> None:
     """Arm alone: one row, whole, there; lint and properties stay on x64."""
     files = plan_state.plant('[tasks.test]\nrun = "echo t"\n', f'platforms = ["{ARM}"]')

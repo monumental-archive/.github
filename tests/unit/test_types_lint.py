@@ -324,10 +324,12 @@ def test_a_reason_is_written_before_the_comment_ends(
 
 def test_dependencies_not_installed_are_refused(
     planted: Callable[[dict[str, str]], Path],
+    stand_in: Callable[[dict[str, int]], Path],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A manifest and no node_modules: nothing would be resolved."""
+    """A manifest and no node_modules: nothing would be resolved, so no tsc."""
     tree = planted(CLEAN)
+    asked = stand_in({})
     (tree / "node_modules").rmdir()
     status = command()
     out, err = capfd.readouterr()
@@ -340,6 +342,7 @@ def test_dependencies_not_installed_are_refused(
         ),
         "  is not a weaker check, it is a green one that resolved nothing)",
     ]
+    assert not asked.exists()
 
 
 def test_no_manifest_needs_no_node_modules(

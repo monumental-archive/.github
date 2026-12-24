@@ -12,7 +12,6 @@ its --output, the reference it was given stamped as the document name.
 A row can make it fail, or write a document with no name.
 """
 
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -175,15 +174,14 @@ def test_a_dist_an_earlier_step_left_is_written_into(
 
 
 @pytest.mark.parametrize("name", ["GITHUB_REPOSITORY", "GITHUB_ACTOR", "GH_TOKEN"])
-def test_an_input_not_set_is_refused(name: str, lay: Lay) -> None:
-    """A name the mapping lacks is refused before any tool runs.
-
-    The environment holds it: the mapping handed over is the one read.
-    """
+def test_an_input_not_set_is_refused(
+    name: str, lay: Lay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name the step does not set is refused before any tool runs."""
     space = lay({"amd64": SHA, "arm64": SHA})
-    given = {k: v for k, v in os.environ.items() if k != name}
+    monkeypatch.delenv(name)
     with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
-        inventory_digests.inventory(given)
+        inventory_digests.inventory()
     assert space.calls() == []
 
 

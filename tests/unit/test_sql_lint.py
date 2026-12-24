@@ -592,6 +592,24 @@ def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> N
     assert planted.handed() == []
 
 
+@pytest.mark.parametrize("unread", ["snapshots", "columns"])
+def test_either_input_unread_stops_the_lint(
+    unread: str, planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One alone is enough, raised under what it stops."""
+    planted.sql("db/up.sql", CLEAN_SQL)
+    if unread == "snapshots":
+        planted.member("crates/ext", pgrx=True)
+        (planted.shims / "cargo").unlink()
+        planted.env["PATH"] = support.git_only(planted.shims)
+    else:
+        planted.env[sql_lint.INPUT] = 'year"'
+    planted.enter(monkeypatch, "lint:sql")
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        sql_lint.main(["lint"])
+    assert raised.value.message == "lint:sql cannot read what it lints by"
+
+
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_a_bad_input_is_red_where_only_belt_sql_is_tracked(
     mode: str, planted: Planted, run: Run

@@ -1038,6 +1038,7 @@ def test_a_template_s_code_is_code_and_its_close_closes_it() -> None:
         ("`ab${c}` + x", "`  ${c}` + x"),
         ("a(`t\\`${b({ c: 1 })}u`)", "a(`   ${b({ c: 1 })} `)"),
         ("`a${'x'}b`", "` ${' '} `"),
+        ("`a${bc}d` + e", "` ${bc} ` + e"),
     )
     for text, want in rows:
         assert tp.masked(text) == want
@@ -1387,6 +1388,11 @@ def test_a_curried_test_with_no_second_call_is_read_as_one() -> None:
     """`test.prop(...)` with no call after it: its own arguments, no more."""
     code = tp.masked("test.prop([fc.nat()]);\n")
     assert tp.test_calls(code) == [[(10, 20)]]
+
+
+def test_a_chain_is_one_test_call_with_its_last_arguments() -> None:
+    """`test.prop(a)(b, c)`: the property's arguments are not the test's."""
+    assert tp.test_calls("test.prop(a)(b, c);\n") == [[(13, 14), (15, 17)]]
 
 
 def test_a_name_that_is_not_called_is_no_test_call() -> None:

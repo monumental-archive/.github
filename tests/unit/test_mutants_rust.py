@@ -1366,6 +1366,7 @@ def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
         "+    43",
         " }",
     ]
+    assert not (gated.tree / "change.diff").exists()
 
 
 def test_a_gate_shard_takes_its_share_of_the_change(gated: Gated) -> None:

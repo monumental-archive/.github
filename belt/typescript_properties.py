@@ -346,7 +346,7 @@ PROFILES = {
 }
 
 
-def _template_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
+def _template_step(text: str, i: int, stack: list[int]) -> tuple[int, int, int]:
     """Take one step inside a template literal.
 
     Returns:
@@ -357,13 +357,13 @@ def _template_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
     if part := TEMPLATE_TEXT.match(text, i):
         return part.end(), *part.span()
     if text.startswith("${", i):
-        stack.append("}")
+        stack[-1] = 1
         return i + 2, i, i
     stack.pop()  # the closing backtick
     return i + 1, i, i
 
 
-def _code_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
+def _code_step(text: str, i: int, stack: list[int]) -> tuple[int, int, int]:
     """Take one step in code: a comment, a string, or one character.
 
     Returns:
@@ -376,11 +376,11 @@ def _code_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
     if string := STRING.match(text, i):
         return string.end(), *string.span(2)
     if text[i] == "`":
-        stack.append("`")
+        stack.append(0)
     elif text[i] == "{" and stack:
-        stack.append("}")
+        stack[-1] += 1
     elif text[i] == "}" and stack:
-        stack.pop()
+        stack[-1] -= 1
     return i + 1, i, i
 
 
@@ -396,13 +396,12 @@ def masked(text: str) -> str:
 
     """
     out = list(text)
-    # One entry per open level, the character that closes it: a backtick
-    # for a template's text, `}` for the code of a `${` (or a brace
-    # within it). Empty is plain code.
-    stack: list[str] = []
+    # One entry per open template: how many braces are open inside its
+    # current `${`, 0 in the template's own text. Empty is plain code.
+    stack: list[int] = []
     i = 0
     while i < len(text):
-        step = _template_step if stack and stack[-1] == "`" else _code_step
+        step = _template_step if stack and stack[-1] == 0 else _code_step
         i, start, end = step(text, i, stack)
         for k in range(start, end):
             if out[k] != "\n":

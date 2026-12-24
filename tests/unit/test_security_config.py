@@ -912,6 +912,36 @@ def test_main_without_gh_is_red(
 
 
 @pytest.mark.usefixtures("canon")
+def test_an_input_unread_beside_an_owner_is_the_same_group(
+    canon: Path, live: Live
+) -> None:
+    """The group is named alike whether or not the owner was read."""
+    (canon / sc.RECORD).unlink()
+    with pytest.RaisesGroup(findings.RefusedError) as caught:
+        sc.main([], live)
+    assert caught.value.message == "an input cannot be read"
+
+
+@pytest.mark.usefixtures("canon")
+def test_a_live_answer_that_does_not_decode_is_refused_in_its_words(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The reader's words for the answer are the finding's."""
+
+    def torn(endpoint: str, *, paginate: bool) -> tuple[int, object]:
+        del paginate
+        said = f"{endpoint}: not JSON"
+        raise decoded.UndecodableError(said)
+
+    assert launcher.ended(lambda: sc.main([], torn)) == 1
+    err = capfd.readouterr().err
+    assert err == (
+        f"{TASK}: cannot read an input:"
+        " orgs/monumental-archive/repos?per_page=100: not JSON\n"
+    )
+
+
+@pytest.mark.usefixtures("canon")
 def test_main_reads_live_through_gh(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -37,7 +37,6 @@ import argparse
 import base64
 import hashlib
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -108,8 +107,11 @@ class Args(argparse.Namespace):
 class Registry:
     """The registry's HTTP API and the `docker` that talks to it."""
 
-    def __init__(self, env: Mapping[str, str], origin: str = ORIGIN) -> None:
-        """Take the step's env for credentials; the origin never comes from it."""
+    def __init__(self, env: Mapping[str, str] | None, origin: str = ORIGIN) -> None:
+        """Take the step's env for credentials, None the process's own.
+
+        The origin never comes from it.
+        """
         self.env = env
         self.origin = origin
 
@@ -738,5 +740,5 @@ def main(
     )
     if args.command == "push" and args.pg is not None and not args.tag:
         p.error("push --pg needs --tag")
-    reg = Registry(os.environ if env is None else env, origin)
+    reg = Registry(env, origin)
     return args.run(reg, args)

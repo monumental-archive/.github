@@ -530,10 +530,10 @@ def parse(argv: list[str] | None) -> Args:
     )
 
 
-def write_outputs(env: dict[str, str], out: dict[str, str]) -> None:
+def write_outputs(out: dict[str, str]) -> None:
     """Append a step's outputs to GITHUB_OUTPUT, which the runner names."""
     lines = "".join(f"{k}={v}\n" for k, v in out.items())
-    with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as fh:
+    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
         fh.write(lines)
 
 
@@ -553,7 +553,7 @@ def cargo(env: dict[str, str], canon_ref: str | None) -> int:
         contents = cargo_inputs(Path.cwd(), env, canon_ref)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
-    write_outputs(env, {"digest": digest, "inputs": contents})
+    write_outputs({"digest": digest, "inputs": contents})
     print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {contents}")
     return 0
 
@@ -599,6 +599,6 @@ def main(argv: list[str], now: float | None = None) -> int:
         raise findings.RefusedError(str(err)) from err
     clock = time.time() if now is None else now
     out = names(args.name, env, Facts(version, plat, clock, belt), args.install)
-    write_outputs(env, out)
+    write_outputs(out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, path {out['dir']})")
     return 0

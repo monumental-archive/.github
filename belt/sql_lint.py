@@ -174,8 +174,8 @@ def main(argv: list[str]) -> int:
         return skipped("no SQL tracked")
     # Neither input needs the other, so each one refused is said (#2500).
     refused: list[findings.RefusedError] = []
-    owned: list[pg_snapshots.Snapshot] = []
-    columns: list[str] = []
+    owned: list[pg_snapshots.Snapshot] | None = None
+    columns: list[str] | None = None
     try:
         owned = pg_snapshots.derive()
     except findings.RefusedError as err:
@@ -184,7 +184,8 @@ def main(argv: list[str]) -> int:
         columns = keyword_columns()
     except findings.RefusedError as err:
         refused.append(err)
-    if refused:
+    # Each input left unread added its refusal.
+    if owned is None or columns is None:
         raise ExceptionGroup("lint:sql cannot read what it lints by", refused)
     chosen = linted(files, owned)
     left = len(files) - len(chosen)

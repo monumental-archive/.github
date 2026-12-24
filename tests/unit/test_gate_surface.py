@@ -426,6 +426,14 @@ def test_a_stub_claiming_fewer_majors_than_the_crate_is_a_finding(
     ]
 
 
+def test_an_extension_the_stub_does_not_build_is_not_held_to_it(
+    invariant_test: InvariantTest,
+) -> None:
+    """The stub names one extension's directory: another's majors are its own."""
+    beside = [*invariant_test.surface, crate("other", (15,))]
+    assert gate_surface.invariant(invariant_test.stub, beside) == []
+
+
 @pytest.mark.usefixtures("invariant_test")
 def test_spaces_in_the_stub_major_list_are_not_a_disagreement() -> None:
     """`15, 17` and `15,17` are the same claim."""

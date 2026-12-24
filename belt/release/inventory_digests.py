@@ -22,13 +22,9 @@ import argparse
 import os
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from belt import decoded, findings, inputs
 from belt.release import registry
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 ARCHES = ("amd64", "arm64")
 
@@ -77,7 +73,7 @@ def subject(document: str) -> str:
         raise findings.RefusedError(str(e), annotate=True) from e
 
 
-def inventory(env: Mapping[str, str]) -> str:
+def inventory() -> str:
     """Inventory both arches and judge them.
 
     An input not set is the reader's refusal.
@@ -86,11 +82,11 @@ def inventory(env: Mapping[str, str]) -> str:
         The `subjects` value.
 
     """
-    image = f"ghcr.io/{inputs.required('GITHUB_REPOSITORY', env=env).lower()}"
-    actor = inputs.required("GITHUB_ACTOR", env=env)
+    image = f"ghcr.io/{inputs.required('GITHUB_REPOSITORY').lower()}"
+    actor = inputs.required("GITHUB_ACTOR")
     subprocess.run(
         ["docker", "login", "ghcr.io", "-u", actor, "--password-stdin"],
-        input=inputs.required("GH_TOKEN", env=env),
+        input=inputs.required("GH_TOKEN"),
         text=True,
         check=True,
     )
@@ -138,7 +134,7 @@ def main(argv: list[str]) -> int:
         description="Inventory each pushed digest from the registry",
     ).parse_args(argv)
     try:
-        subjects = inventory(os.environ)
+        subjects = inventory()
     except subprocess.CalledProcessError as e:
         return e.returncode
     with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:

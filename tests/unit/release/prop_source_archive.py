@@ -104,8 +104,9 @@ def test_one_leading_dot_stripped(owner: str, name: str, version: str) -> None:
     ):
         patched.setattr(tracked, "answer", git)
         patched.chdir(tmp)
-        env = {"VERSION": version, "GITHUB_REPOSITORY": f"{owner}/{name}"}
-        notice = source.build(env)
+        patched.setenv("VERSION", version)
+        patched.setenv("GITHUB_REPOSITORY", f"{owner}/{name}")
+        notice = source.build()
         dist = sorted(p.name for p in (Path(tmp) / "dist").iterdir())
     assert dist == [f"{base}.tar.gz"]
     assert notice.startswith(f"{base}.tar.gz: "), notice

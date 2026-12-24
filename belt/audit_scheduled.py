@@ -44,11 +44,11 @@ CONFIG = Path("mise/config.toml")
 NAME = "lint:audit-scheduled"
 
 
-def read(path: Path) -> list[str]:
+def read(path: Path) -> str:
     """Read a file as UTF-8, strictly.
 
     Returns:
-        Its lines, a CRLF or a lone CR read as a newline.
+        Its text, a CRLF or a lone CR read as a newline.
 
     Raises:
         findings.RefusedError: it cannot be read or is not UTF-8, the
@@ -56,27 +56,27 @@ def read(path: Path) -> list[str]:
 
     """
     try:
-        return decoded.load_text(path.read_bytes()).split("\n")
+        return decoded.load_text(path.read_bytes())
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
             str(err), subject=str(path), status=EXIT_ERROR
         ) from err
 
 
-def runs(lines: list[str], task: str) -> bool:
-    """Say whether a workflow line runs a task.
+def runs(workflows: list[str], task: str) -> bool:
+    """Say whether a workflow runs a task.
 
     Returns:
-        True when some line holds `mise run <task>` with no `[a-z-]` after.
+        True when some text holds `mise run <task>` with no `[a-z-]` after.
 
     """
     run = re.compile(rf"mise run {re.escape(task)}([^a-z-]|$)")
-    return any(run.search(line) for line in lines)
+    return any(run.search(text) for text in workflows)
 
 
-def belt_half(audits: list[str], lines: list[str]) -> None:
+def belt_half(audits: list[str], workflows: list[str]) -> None:
     """Hold the belt's audit tasks to a scheduling workflow."""
-    bad = "".join(f" {t}" for t in audits if not runs(lines, t))
+    bad = "".join(f" {t}" for t in audits if not runs(workflows, t))
     if bad:
         findings.finding(
             "",
@@ -97,7 +97,7 @@ def belt_half(audits: list[str], lines: list[str]) -> None:
     print(f"{NAME}: {len(audits)} belt audit task(s), every one scheduled", flush=True)
 
 
-def own_half(own: list[str], lines: list[str], canon: str | None) -> None:
+def own_half(own: list[str], workflows: list[str], canon: str | None) -> None:
     """Hold this repository's own audit tasks to a workflow.
 
     `canon` is the canon's OWNER/REPO, None when no workflow is named:
@@ -119,14 +119,14 @@ def own_half(own: list[str], lines: list[str], canon: str | None) -> None:
         rf"uses:[ \t\r\f\v]*({re.escape(canon)}/|\./)"
         r"\.github/workflows/repo-own-audits\.ya?ml"
     )
-    if any(collector.search(line) for line in lines):
+    if any(collector.search(text) for text in workflows):
         print(
             f"{NAME}: {len(own)} repo-defined audit task(s), collected by"
             " repo-own-audits.yml",
             flush=True,
         )
         return
-    missing = "".join(f" {t}" for t in own if not runs(lines, t))
+    missing = "".join(f" {t}" for t in own if not runs(workflows, t))
     if missing:
         findings.finding(
             "",
@@ -164,15 +164,15 @@ def main(argv: list[str]) -> int:
         prog="belt audit-scheduled", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    workflows = selections.selected("workflows", root=Path.cwd())
+    names = selections.selected("workflows", root=Path.cwd())
     own = own_audits.tasks()
-    canon = identity.repository() if own and workflows else None
-    lines = [line for name in workflows for line in read(Path(name))]
+    canon = identity.repository() if own and names else None
+    workflows = [read(Path(name)) for name in names]
     # The belt half applies where git tracks a belt config (#2013).
     if tracked.has(str(CONFIG), root=Path.cwd()):
-        belt_half(sorted(own_audits.belt_audits(CONFIG)), lines)
+        belt_half(sorted(own_audits.belt_audits(CONFIG)), workflows)
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
     else:
-        own_half(own, lines, canon)
+        own_half(own, workflows, canon)
     return 0

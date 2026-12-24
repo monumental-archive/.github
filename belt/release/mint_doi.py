@@ -29,7 +29,6 @@ import base64
 import contextlib
 import itertools
 import json
-import os
 import re
 import subprocess
 import sys
@@ -578,8 +577,8 @@ class Zenodo:
         return self._retrying(Ask("GET", url), transient_only=True).status
 
 
-def gh(env: Mapping[str, str], *args: str) -> subprocess.CompletedProcess[bytes]:
-    """Run the `gh` CLI with the step's environment.
+def gh(env: Mapping[str, str] | None, *args: str) -> subprocess.CompletedProcess[bytes]:
+    """Run the `gh` CLI with the step's environment, None the process's own.
 
     Returns:
         The finished process, stdout and stderr captured.
@@ -590,9 +589,9 @@ def gh(env: Mapping[str, str], *args: str) -> subprocess.CompletedProcess[bytes]
 
 @dataclass
 class Mint:
-    """One run of the step."""
+    """One run of the step; `env` None is the process's own."""
 
-    env: Mapping[str, str]
+    env: Mapping[str, str] | None
     zenodo: Zenodo
     version: str
     tag: str
@@ -1134,7 +1133,6 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    env = os.environ if env is None else env
     mint = Mint(
         env=env,
         zenodo=Zenodo(

@@ -900,13 +900,12 @@ def test_no_globs_is_red(
 
 
 def test_no_output_file_is_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No GITHUB_OUTPUT in the mapping handed in, whatever the process has."""
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    """The step's outputs have nowhere to go: refused by name."""
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     with pytest.raises(findings.RefusedError, match=r"^GITHUB_OUTPUT must be set$"):
-        gate_cache_key.write_outputs({}, {"key": "k"})
-    assert not (tmp_path / "out").exists()
+        gate_cache_key.write_outputs({"key": "k"})
 
 
 @pytest.mark.parametrize(
