@@ -109,7 +109,6 @@ stdlib only.
 import argparse
 import collections
 import fnmatch
-import functools
 import json
 import os
 import re
@@ -163,9 +162,7 @@ STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
 # that returns a `Skip`, as the task would skip clean there.
 APPLIES: dict[str, Callable[[], object]] = {
     "test:python-properties": python_properties.property_files,
-    "test:typescript-properties": functools.partial(
-        typescript_properties.population, "gate"
-    ),
+    "test:typescript-properties": typescript_properties.population,
 }
 # Each leg the gate mutates on a pull request, and its answer to how many
 # runners a change needs, given the change's base and the count (#3059).
