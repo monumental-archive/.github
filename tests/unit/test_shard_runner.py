@@ -27,10 +27,10 @@ measurements recorded there):
              absolute; without, one line a file, each led by
              `[<project>] ` where STUB_PROJECTS names projects, a file
              listed once per project.
-    pytest   no shard of its own; `--collect-only -q` prints one
-             `file::test` line per test, and a run runs the files its
-             paths name, all of them where it names none, less each
-             `--deselect=<file>::`.
+    pytest   no shard of its own; `--collect-only --verbosity=-1
+             -o verbosity_test_cases=-1` prints one `file::test` line
+             per test, and a run runs the files its paths name, all of
+             them where it names none, less each `--deselect=<file>::`.
     go       no shard of its own; `go list` prints import paths sorted,
              and `go test` runs the packages it is given.
 
@@ -755,6 +755,67 @@ def test_the_real_pytest_runs_each_file_on_one_shard(
     assert ran == [["suite/test_a.py", "test_named.py"], ["suite/test_b.py"]]
 
 
+@pytest.mark.parametrize(
+    "verbosity",
+    [
+        "-v",
+        "-vv",
+        "-q",
+        "-qq",
+        "--verbosity=2",
+        "--override-ini=verbosity_test_cases=2",
+    ],
+)
+def test_a_commands_verbosity_leaves_its_listing_whole(
+    verbosity: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The belt's pytest lists each file whatever the command prints (#3074)."""
+    (tmp_path / "tests").mkdir()
+    files = ["tests/test_a.py", "tests/test_b.py"]
+    for name in files:
+        (tmp_path / name).write_text("def test_it():\n    pass\n")
+    reports = tmp_path / "reports"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ORG_SHARD_REPORTS", str(reports))
+    command = [sys.executable, "-m", "pytest", verbosity, "tests"]
+    handed: list[list[str]] = []
+    for k in (1, 2):
+        monkeypatch.setenv("ORG_SHARD", f"{k}/2")
+        handed.append(shard_runner.share(command, k, 2).command)
+    assert [argv[-1] for argv in handed] == [
+        "--deselect=tests/test_b.py::",
+        "--deselect=tests/test_a.py::",
+    ]
+    assert [(doc["ran"], doc["population"]) for doc in shard.load(reports)] == [
+        (["tests/test_a.py"], files),
+        (["tests/test_b.py"], files),
+    ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(["vitest", "run"], id="vitest"),
+        pytest.param(["pytest", "tests"], id="pytest"),
+        pytest.param(["go", "test", "./..."], id="go"),
+    ],
+)
+def test_a_listing_that_names_no_unit_is_refused(
+    command: list[str],
+    runner: Runner,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The listing exits 0 and names nothing: red, no report, nothing to run."""
+    runner.enter(monkeypatch, "1/2", {"STUB_FILES": "", "STUB_PACKAGES": ""})
+    as_task("test:suite")
+    status = launcher.ended(lambda: shard_runner.main(["--", *command]))
+    said = "test:suite: the runner listed no unit to deal over 2 shards\n"
+    assert (status, capfd.readouterr()) == (1, ("", said))
+    assert not runner.reports.exists()
+
+
 def test_the_pytest_listing_carries_every_belt_runs_arguments(
     runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -768,7 +829,8 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
         "-q",
         "tests",
         "--collect-only",
-        "-q",
+        "--verbosity=-1",
+        *("-o", "verbosity_test_cases=-1"),
         *("-c", str(MISE / "pytest.toml")),
         *("--rootdir", str(runner.base)),
     ]
@@ -1072,14 +1134,13 @@ def test_usage(argv: list[str], error: str, capfd: pytest.CaptureFixture[str]) -
     ("line", "file"),
     [
         pytest.param("suite/test_a.py::test_it", "suite/test_a.py", id="per-test"),
-        pytest.param("suite/test_b.py: 2", "suite/test_b.py", id="per-file"),
         pytest.param("  <Function test_it>", "", id="indented"),
         pytest.param("3 tests collected in 0.12s", "", id="summary"),
         pytest.param("", "", id="blank"),
     ],
 )
 def test_each_listing_line_names_its_file(line: str, file: str) -> None:
-    """Pytest's listing names a file per test, or per file under `-qq`."""
+    """Pytest's listing names a file per test, and no file on any other line."""
     assert shard_runner.listed(line) == file
 
 

@@ -37,10 +37,16 @@ time, in the report the runner is designed to write
               --no-tests=auto is exit 4.
     pytest    no shard of its own (#2177): a run is `pytest …` or
               `<python> -m pytest …`. The population is the test files
-              its own arguments collect (`--collect-only -q`, with the
-              arguments every belt pytest run carries, belt/pytest_run.py,
-              so rooted at the working directory and a file is named as
-              the command names it), sorted. The command is never
+              its own arguments collect (`--collect-only
+              --verbosity=-1 -o verbosity_test_cases=-1`, with the
+              arguments every belt pytest run carries,
+              belt/pytest_run.py, so rooted at the working directory and
+              a file is named as the command names it), sorted. Two
+              settings shape the listing: the number `--verbosity` sets
+              and `-v` and `-q` count on, and `verbosity_test_cases`,
+              which outranks it for the test lines. The listing's own
+              come last, so it prints `<file>::<test>` whatever the
+              command sets either to (#3074). The command is never
               re-read (#3066): the run is the command as given, with an
               xunit1 JUnit report (`--junitxml … -o
               junit_family=xunit1`) and one `--deselect=<file>::` per
@@ -186,8 +192,6 @@ GO_BUILD = frozenset({
     "-toolexec",
 })
 
-# A file's line in pytest's `-qq` collection listing: `<file>: <count>`.
-COUNTED = re.compile(r"(.+\.py): [0-9]+")
 # The interpreters a `<python> -m pytest` run may start with.
 PYTHONS = re.compile(r"python(3(\.[0-9]+)?)?")
 # The vitest protocol's variables (the module's docstring).
@@ -470,8 +474,7 @@ def go_parted(words: Sequence[str]) -> tuple[list[list[str]], list[str]]:
 def listed(line: str) -> str:
     """Read the test file one line of pytest's `--collect-only` listing names.
 
-    The listing is `<file>::<test>` per test, or `<file>: <count>` per
-    file once the run's own `-q` makes it `-qq` (pytest 9.2.0).
+    The listing is `<file>::<test>` per test (pytest 9.2.0).
 
     Returns:
         The file, or "" for a line that names none.
@@ -480,10 +483,7 @@ def listed(line: str) -> str:
     if line.startswith(" "):
         return ""
     file, sep, _ = line.partition("::")
-    if sep:
-        return file
-    counted = COUNTED.fullmatch(line)
-    return counted.group(1) if counted else ""
+    return file if sep else ""
 
 
 def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
@@ -503,7 +503,13 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
         given = words[3:]
     else:
         return None
-    listing = [*words, "--collect-only", "-q", *pytest_run.arguments()]
+    listing = [
+        *words,
+        "--collect-only",
+        "--verbosity=-1",
+        *("-o", "verbosity_test_cases=-1"),
+        *pytest_run.arguments(),
+    ]
     files = {listed(line) for line in run_out(listing).decode().splitlines()} - {""}
     every = sorted(files)
     mine = shard.dealt(every, k, n)
