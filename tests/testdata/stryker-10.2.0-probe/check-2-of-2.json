@@ -461,7 +461,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 14.234875000000102,
+          "duration": 2.417417000000114,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -476,6 +476,48 @@
           }
         },
         {
+          "id": "7",
+          "mutatorName": "BlockStatement",
+          "replacement": "{}",
+          "statusReason": "expected [Function] to throw an error",
+          "status": "Killed",
+          "static": false,
+          "testsCompleted": 1,
+          "duration": 3.6159580000000915,
+          "killedBy": ["0"],
+          "coveredBy": ["0"],
+          "location": {
+            "end": {
+              "column": 4,
+              "line": 6
+            },
+            "start": {
+              "column": 14,
+              "line": 4
+            }
+          }
+        },
+        {
+          "id": "23",
+          "mutatorName": "ArrowFunction",
+          "replacement": "() => undefined",
+          "status": "Survived",
+          "static": false,
+          "testsCompleted": 1,
+          "duration": 3.39650000000006,
+          "coveredBy": ["0"],
+          "location": {
+            "end": {
+              "column": 38,
+              "line": 14
+            },
+            "start": {
+              "column": 16,
+              "line": 14
+            }
+          }
+        },
+        {
           "id": "16",
           "mutatorName": "ArrayDeclaration",
           "replacement": "[]",
@@ -483,7 +525,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 12.012416999999914,
+          "duration": 3.892959000000019,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -505,7 +547,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 2.6065840000001117,
+          "duration": 4.612333000000035,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -520,70 +562,6 @@
           }
         },
         {
-          "id": "7",
-          "mutatorName": "BlockStatement",
-          "replacement": "{}",
-          "statusReason": "expected [Function] to throw an error",
-          "status": "Killed",
-          "static": false,
-          "testsCompleted": 1,
-          "duration": 2.9352920000001177,
-          "killedBy": ["0"],
-          "coveredBy": ["0"],
-          "location": {
-            "end": {
-              "column": 4,
-              "line": 6
-            },
-            "start": {
-              "column": 14,
-              "line": 4
-            }
-          }
-        },
-        {
-          "id": "23",
-          "mutatorName": "ArrowFunction",
-          "replacement": "() => undefined",
-          "status": "Survived",
-          "static": false,
-          "testsCompleted": 1,
-          "duration": 1.7558749999998327,
-          "coveredBy": ["0"],
-          "location": {
-            "end": {
-              "column": 38,
-              "line": 14
-            },
-            "start": {
-              "column": 16,
-              "line": 14
-            }
-          }
-        },
-        {
-          "id": "33",
-          "mutatorName": "StringLiteral",
-          "replacement": "``",
-          "statusReason": "expected '' to be 'big 9' // Object.is equality",
-          "status": "Killed",
-          "static": false,
-          "testsCompleted": 1,
-          "duration": 4.15099999999984,
-          "killedBy": ["0"],
-          "coveredBy": ["0"],
-          "location": {
-            "end": {
-              "column": 47,
-              "line": 15
-            },
-            "start": {
-              "column": 37,
-              "line": 15
-            }
-          }
-        },
-        {
           "id": "0",
           "mutatorName": "ObjectLiteral",
           "replacement": "{}",
@@ -591,7 +569,7 @@
           "status": "Killed",
           "static": true,
           "testsCompleted": 1,
-          "duration": 14.257125000000087,
+          "duration": 2.324000000000069,
           "killedBy": ["0"],
           "coveredBy": [],
           "location": {
@@ -606,13 +584,35 @@
           }
         },
         {
+          "id": "33",
+          "mutatorName": "StringLiteral",
+          "replacement": "``",
+          "statusReason": "expected '' to be 'big 9' // Object.is equality",
+          "status": "Killed",
+          "static": false,
+          "testsCompleted": 1,
+          "duration": 8.783625000000029,
+          "killedBy": ["0"],
+          "coveredBy": ["0"],
+          "location": {
+            "end": {
+              "column": 47,
+              "line": 15
+            },
+            "start": {
+              "column": 37,
+              "line": 15
+            }
+          }
+        },
+        {
           "id": "1",
           "mutatorName": "StringLiteral",
           "replacement": "\"\"",
           "status": "Survived",
           "static": true,
           "testsCompleted": 1,
-          "duration": 1.8713339999994787,
+          "duration": 3.5553339999999025,
           "coveredBy": [],
           "location": {
             "end": {
@@ -667,6 +667,90 @@
     ],
     "appendPlugins": ["/canon/belt/stryker_dealt.mjs"],
     "ignorers": ["dealt"],
+    "dealt": {
+      "/probe/src/check.ts": [
+        {
+          "start": {
+            "line": 1,
+            "column": 29
+          },
+          "end": {
+            "line": 1,
+            "column": 51
+          }
+        },
+        {
+          "start": {
+            "line": 1,
+            "column": 44
+          },
+          "end": {
+            "line": 1,
+            "column": 49
+          }
+        },
+        {
+          "start": {
+            "line": 3,
+            "column": 41
+          },
+          "end": {
+            "line": 16,
+            "column": 1
+          }
+        },
+        {
+          "start": {
+            "line": 4,
+            "column": 13
+          },
+          "end": {
+            "line": 6,
+            "column": 3
+          }
+        },
+        {
+          "start": {
+            "line": 5,
+            "column": 20
+          },
+          "end": {
+            "line": 5,
+            "column": 30
+          }
+        },
+        {
+          "start": {
+            "line": 10,
+            "column": 15
+          },
+          "end": {
+            "line": 10,
+            "column": 40
+          }
+        },
+        {
+          "start": {
+            "line": 14,
+            "column": 15
+          },
+          "end": {
+            "line": 14,
+            "column": 37
+          }
+        },
+        {
+          "start": {
+            "line": 15,
+            "column": 36
+          },
+          "end": {
+            "line": 15,
+            "column": 46
+          }
+        }
+      ]
+    },
     "inPlace": true,
     "allowEmpty": true,
     "dryRunTimeoutMinutes": 360,

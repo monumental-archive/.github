@@ -65,7 +65,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 1.8109170000000177,
+          "duration": 1.8050419999999576,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -87,29 +87,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 2.889750000000049,
-          "killedBy": ["0"],
-          "coveredBy": ["0"],
-          "location": {
-            "end": {
-              "column": 12,
-              "line": 4
-            },
-            "start": {
-              "column": 7,
-              "line": 4
-            }
-          }
-        },
-        {
-          "id": "8",
-          "mutatorName": "EqualityOperator",
-          "replacement": "n >= 0",
-          "statusReason": "expected [Function] to throw an error",
-          "status": "Killed",
-          "static": false,
-          "testsCompleted": 1,
-          "duration": 3.2040829999999687,
+          "duration": 9.798792000000049,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -131,7 +109,29 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 1.969791999999984,
+          "duration": 1.8255420000000413,
+          "killedBy": ["0"],
+          "coveredBy": ["0"],
+          "location": {
+            "end": {
+              "column": 12,
+              "line": 4
+            },
+            "start": {
+              "column": 7,
+              "line": 4
+            }
+          }
+        },
+        {
+          "id": "8",
+          "mutatorName": "EqualityOperator",
+          "replacement": "n >= 0",
+          "statusReason": "expected [Function] to throw an error",
+          "status": "Killed",
+          "static": false,
+          "testsCompleted": 1,
+          "duration": 2.859375,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -152,7 +152,7 @@
           "status": "Survived",
           "static": false,
           "testsCompleted": 1,
-          "duration": 35.367500000000064,
+          "duration": 17.1232500000001,
           "coveredBy": ["0"],
           "location": {
             "end": {
@@ -166,33 +166,13 @@
           }
         },
         {
-          "id": "10",
-          "mutatorName": "ArrayDeclaration",
-          "replacement": "[]",
-          "status": "Survived",
-          "static": false,
-          "testsCompleted": 1,
-          "duration": 2.0290829999999005,
-          "coveredBy": ["0"],
-          "location": {
-            "end": {
-              "column": 33,
-              "line": 9
-            },
-            "start": {
-              "column": 23,
-              "line": 9
-            }
-          }
-        },
-        {
           "id": "12",
           "mutatorName": "BlockStatement",
           "replacement": "{}",
           "status": "Survived",
           "static": false,
           "testsCompleted": 1,
-          "duration": 8.608499999999935,
+          "duration": 2.6010420000000067,
           "coveredBy": ["0"],
           "location": {
             "end": {
@@ -206,13 +186,53 @@
           }
         },
         {
+          "id": "10",
+          "mutatorName": "ArrayDeclaration",
+          "replacement": "[]",
+          "status": "Survived",
+          "static": false,
+          "testsCompleted": 1,
+          "duration": 3.576042000000143,
+          "coveredBy": ["0"],
+          "location": {
+            "end": {
+              "column": 33,
+              "line": 9
+            },
+            "start": {
+              "column": 23,
+              "line": 9
+            }
+          }
+        },
+        {
+          "id": "15",
+          "mutatorName": "StringLiteral",
+          "replacement": "\"\"",
+          "status": "Survived",
+          "static": false,
+          "testsCompleted": 1,
+          "duration": 1.928583000000117,
+          "coveredBy": ["0"],
+          "location": {
+            "end": {
+              "column": 35,
+              "line": 11
+            },
+            "start": {
+              "column": 32,
+              "line": 11
+            }
+          }
+        },
+        {
           "id": "14",
           "mutatorName": "StringLiteral",
           "replacement": "``",
           "status": "Survived",
           "static": false,
           "testsCompleted": 1,
-          "duration": 3.183875000000171,
+          "duration": 14.829625000000078,
           "coveredBy": ["0"],
           "location": {
             "end": {
@@ -232,7 +252,7 @@
           "status": "Survived",
           "static": false,
           "testsCompleted": 1,
-          "duration": 4.020999999999958,
+          "duration": 1.962374999999838,
           "coveredBy": ["0"],
           "location": {
             "end": {
@@ -246,26 +266,6 @@
           }
         },
         {
-          "id": "15",
-          "mutatorName": "StringLiteral",
-          "replacement": "\"\"",
-          "status": "Survived",
-          "static": false,
-          "testsCompleted": 1,
-          "duration": 1.9304160000001502,
-          "coveredBy": ["0"],
-          "location": {
-            "end": {
-              "column": 35,
-              "line": 11
-            },
-            "start": {
-              "column": 32,
-              "line": 11
-            }
-          }
-        },
-        {
           "id": "17",
           "mutatorName": "ConditionalExpression",
           "replacement": "true",
@@ -273,7 +273,29 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 7.063791999999921,
+          "duration": 3.577792000000045,
+          "killedBy": ["0"],
+          "coveredBy": ["0"],
+          "location": {
+            "end": {
+              "column": 34,
+              "line": 15
+            },
+            "start": {
+              "column": 10,
+              "line": 15
+            }
+          }
+        },
+        {
+          "id": "19",
+          "mutatorName": "LogicalOperator",
+          "replacement": "n > 5 || said.length > 1",
+          "statusReason": "expected 'big 0' to be 'small' // Object.is equality",
+          "status": "Killed",
+          "static": false,
+          "testsCompleted": 1,
+          "duration": 3.791584000000057,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -295,34 +317,12 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 21.414916999999832,
+          "duration": 3.8902499999999236,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
             "end": {
               "column": 34,
-              "line": 15
-            },
-            "start": {
-              "column": 10,
-              "line": 15
-            }
-          }
-        },
-        {
-          "id": "22",
-          "mutatorName": "EqualityOperator",
-          "replacement": "n <= 5",
-          "statusReason": "expected 'big 0' to be 'small' // Object.is equality",
-          "status": "Killed",
-          "static": false,
-          "testsCompleted": 1,
-          "duration": 3.673416999999972,
-          "killedBy": ["0"],
-          "coveredBy": ["0"],
-          "location": {
-            "end": {
-              "column": 15,
               "line": 15
             },
             "start": {
@@ -339,7 +339,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 3.94724999999994,
+          "duration": 5.519542000000001,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -360,7 +360,7 @@
           "status": "Survived",
           "static": false,
           "testsCompleted": 1,
-          "duration": 1.900666000000001,
+          "duration": 5.46875,
           "coveredBy": ["0"],
           "location": {
             "end": {
@@ -374,19 +374,19 @@
           }
         },
         {
-          "id": "19",
-          "mutatorName": "LogicalOperator",
-          "replacement": "n > 5 || said.length > 1",
+          "id": "22",
+          "mutatorName": "EqualityOperator",
+          "replacement": "n <= 5",
           "statusReason": "expected 'big 0' to be 'small' // Object.is equality",
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 3.5765420000000177,
+          "duration": 4.905207999999902,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
             "end": {
-              "column": 34,
+              "column": 15,
               "line": 15
             },
             "start": {
@@ -402,7 +402,7 @@
           "status": "Survived",
           "static": false,
           "testsCompleted": 1,
-          "duration": 2.928458000000319,
+          "duration": 2.137832999999773,
           "coveredBy": ["0"],
           "location": {
             "end": {
@@ -423,7 +423,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 3.8751669999999194,
+          "duration": 3.9544159999999238,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -444,7 +444,7 @@
           "status": "Survived",
           "static": false,
           "testsCompleted": 1,
-          "duration": 15.670666999999867,
+          "duration": 9.005624999999895,
           "coveredBy": ["0"],
           "location": {
             "end": {
@@ -465,7 +465,7 @@
           "status": "Killed",
           "static": false,
           "testsCompleted": 1,
-          "duration": 3.171291999999994,
+          "duration": 4.018458999999893,
           "killedBy": ["0"],
           "coveredBy": ["0"],
           "location": {
@@ -487,7 +487,7 @@
           "status": "Killed",
           "static": true,
           "testsCompleted": 1,
-          "duration": 2.6305419999998776,
+          "duration": 2.409125000000131,
           "killedBy": ["0"],
           "coveredBy": [],
           "location": {
@@ -509,7 +509,7 @@
           "status": "Killed",
           "static": true,
           "testsCompleted": 1,
-          "duration": 4.622250000000349,
+          "duration": 7.120457999999871,
           "killedBy": ["0"],
           "coveredBy": [],
           "location": {
@@ -530,7 +530,7 @@
           "status": "Survived",
           "static": true,
           "testsCompleted": 1,
-          "duration": 2.1921669999999267,
+          "duration": 10.669000000000096,
           "coveredBy": [],
           "location": {
             "end": {
@@ -586,6 +586,150 @@
     ],
     "appendPlugins": ["/canon/belt/stryker_dealt.mjs"],
     "ignorers": ["dealt"],
+    "dealt": {
+      "/probe/src/check.ts": [
+        {
+          "start": {
+            "line": 1,
+            "column": 22
+          },
+          "end": {
+            "line": 1,
+            "column": 84
+          }
+        },
+        {
+          "start": {
+            "line": 1,
+            "column": 59
+          },
+          "end": {
+            "line": 1,
+            "column": 82
+          }
+        },
+        {
+          "start": {
+            "line": 1,
+            "column": 74
+          },
+          "end": {
+            "line": 1,
+            "column": 80
+          }
+        },
+        {
+          "start": {
+            "line": 4,
+            "column": 6
+          },
+          "end": {
+            "line": 4,
+            "column": 11
+          }
+        },
+        {
+          "start": {
+            "line": 7,
+            "column": 15
+          },
+          "end": {
+            "line": 7,
+            "column": 24
+          }
+        },
+        {
+          "start": {
+            "line": 9,
+            "column": 22
+          },
+          "end": {
+            "line": 9,
+            "column": 32
+          }
+        },
+        {
+          "start": {
+            "line": 10,
+            "column": 52
+          },
+          "end": {
+            "line": 13,
+            "column": 3
+          }
+        },
+        {
+          "start": {
+            "line": 11,
+            "column": 17
+          },
+          "end": {
+            "line": 11,
+            "column": 29
+          }
+        },
+        {
+          "start": {
+            "line": 11,
+            "column": 31
+          },
+          "end": {
+            "line": 11,
+            "column": 34
+          }
+        },
+        {
+          "start": {
+            "line": 12,
+            "column": 11
+          },
+          "end": {
+            "line": 12,
+            "column": 24
+          }
+        },
+        {
+          "start": {
+            "line": 15,
+            "column": 9
+          },
+          "end": {
+            "line": 15,
+            "column": 14
+          }
+        },
+        {
+          "start": {
+            "line": 15,
+            "column": 9
+          },
+          "end": {
+            "line": 15,
+            "column": 33
+          }
+        },
+        {
+          "start": {
+            "line": 15,
+            "column": 18
+          },
+          "end": {
+            "line": 15,
+            "column": 33
+          }
+        },
+        {
+          "start": {
+            "line": 15,
+            "column": 49
+          },
+          "end": {
+            "line": 15,
+            "column": 56
+          }
+        }
+      ]
+    },
     "inPlace": true,
     "allowEmpty": true,
     "dryRunTimeoutMinutes": 360,

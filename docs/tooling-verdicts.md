@@ -4009,15 +4009,17 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   pieces' ranges (columns from 0, the listing's are from 1) and the
   belt's Ignore plugin, `belt/stryker_dealt.mjs`, in `appendPlugins` and
   `ignorers`. The plugin ignores a node that holds none of the shard's
-  own live mutants. Told instead which nodes to skip, 10.2.0 reported
-  mutants no listing holds: its `CallExpression` mutant (`f("a");` to
-  `;`) stays only where it is the one mutant in its subtree, and ignored
-  ones are not counted. On a scratch file of 33 mutants in 15 pieces,
-  shards of 1 to 5 judged each mutant once, as the whole run did. The
-  plugin is a plain object: under pnpm it cannot import StrykerJS's API.
-  `ignorers` stays refused in a repository's config, where it would
-  exclude with no reason at any site; the leg's excludes nothing, and
-  one of a shard's own that is left out is red by name.
+  own live mutants, whose places are the config's `dealt` key: StrykerJS
+  injects its options into a plugin declared with a `factory`. Told
+  instead which nodes to skip, 10.2.0 reported mutants no listing holds:
+  its `CallExpression` mutant (`f("a");` to `;`) stays only where it is
+  the one mutant in its subtree, and ignored ones are not counted. On a
+  scratch file of 33 mutants in 15 pieces, shards of 1 to 5 judged each
+  mutant once, as the whole run did. The plugin is a plain object: under
+  pnpm it cannot import StrykerJS's API. `ignorers` stays refused in a
+  repository's config, where it would exclude with no reason at any
+  site; the leg's excludes nothing, and one of a shard's own that is
+  left out is red by name.
 - **Progress in the job log.** The leg adds the built-in
   `progress-append-only` reporter and copies StrykerJS's output to the
   log as it runs, so a shard stopped by its timeout shows how far it

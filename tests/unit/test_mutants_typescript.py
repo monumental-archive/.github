@@ -11,16 +11,15 @@ schema 1.0: per mutant `mutatorName`, `replacement`, `status`,
 `testdata/stryker-10.1.1-report.json` (`testdata/SOURCE.md` gives its
 recipe, #2638).
 
-Asked to `serve`, the stub answers with the planted report's own
-mutants as a listing, or the one a row plants, and waits to be ended
-(#2996; tests/unit/test_stryker_discover.py holds the exchange). Asked
-to `run`, it logs its arguments, may change a tracked file (as an
-interrupted in-place run would leave it), copies the planted report to
-`reports/mutation/mutation.json` and exits with the planted status.
-A weekly run's two files, its config and the shard's live places, are
-kept beside its log for a row to read, and their directory is `SCRATCH`
-in it. Every row asserts the exact output, so a row cannot pass by stopping
-somewhere else.
+Asked to `serve`, the stub answers with the planted report's own mutants
+as a listing, or the one a row plants, and waits to be ended (#2996;
+tests/unit/test_stryker_discover.py holds the exchange). Asked to `run`,
+it logs its arguments, may change a tracked file (as an interrupted
+in-place run would leave it), copies the planted report to
+`reports/mutation/mutation.json` and exits with the planted status. The
+config a weekly run is given is kept beside its log for a row to read,
+and its directory is `SCRATCH` in it. Every row asserts the exact
+output, so a row cannot pass by stopping somewhere else.
 
 The gate's rows read what StrykerJS 10.1.1 and vitest 5.1.2 made of one
 scratch project, recorded in `testdata/stryker-10.1.1-probe/`: vitest's
@@ -73,8 +72,8 @@ RED_TAIL = (
 
 STRYKER_STUB = """#!/usr/bin/env bash
 said="$*"
-if [[ -n ${MUTANTS_LIVE:-} ]]; then
-  scratch="${MUTANTS_LIVE%/*}"
+if [[ $1 == run && $2 == */* ]]; then
+  scratch="${2%/*}"
   said="${said/"${scratch}"/SCRATCH}"
   printf '%s' "${scratch}" > "${PLANT_SCRATCH}"
   cp "${scratch}"/* "${PLANT_SCRATCH%/*}"
@@ -242,7 +241,7 @@ class Planted:
         self.planted = self.tmp / "report.json"
         self.planted.touch()
         self.answer = self.tmp / "answer"
-        # A copy of the two files a weekly run is given, and where they were.
+        # A copy of the config a weekly run is given, and where it was.
         self.given = self.tmp / "given"
         self.given.mkdir()
         self.scratch = self.given / "scratch"
@@ -585,11 +584,14 @@ def test_the_run_keeps_every_key_of_the_config_but_mutate(
         "mutate": ["src/add.ts:1:53-1:58", "src/add.ts:2:53-2:58"],
         "appendPlugins": ["./own.js", str(plugin)],
         "ignorers": ["dealt"],
+        "dealt": {
+            str(Path.cwd() / "src/add.ts"): [loc(1, 53, 1, 58), loc(2, 53, 2, 58)]
+        },
     }
 
 
 @pytest.mark.parametrize("status", ["0", "3"])
-def test_the_runs_files_are_out_of_the_tree_and_go_after_it(
+def test_the_runs_config_is_out_of_the_tree_and_goes_after_it(
     planted_state: Planted, status: str
 ) -> None:
     """However StrykerJS ends, what the leg wrote for it is gone (#3121)."""
@@ -736,8 +738,7 @@ def test_each_shard_of_the_table_is_given_its_ranges_and_its_own_places(
     assert planted_state.given_config()["mutate"] == [
         f"{TABLE}:{run}" for run in ranges
     ]
-    given = decoded.load_json((planted_state.given / "live.json").read_bytes())
-    assert given == {
+    assert planted_state.given_config()["dealt"] == {
         str(Path.cwd() / TABLE): list(starmap(loc, live)),
     }
 

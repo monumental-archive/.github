@@ -101,7 +101,8 @@ holds a nest's outermost node holds everything inside it. So the shard's
 run reads a config the leg writes, outside the tree: the repository's,
 with `mutate` the places of its pieces, and the belt's Ignore plugin
 (belt/stryker_dealt.mjs) in `appendPlugins` and `ignorers`. THE PLUGIN IS
-TOLD WHAT IS THE SHARD'S OWN, NOT WHAT TO SKIP: it ignores a node that
+TOLD WHAT IS THE SHARD'S OWN, NOT WHAT TO SKIP, by the config's `dealt`
+key: it ignores a node that
 holds none of the shard's own live mutants, those no site excludes.
 Skipping the others' nodes by name brings back mutants no listing holds:
 StrykerJS drops the mutant that removes a call (`f("a");`) where another
@@ -252,7 +253,7 @@ from belt.skipped import Skip, skipped
 from belt.stryker_discover import Listing, Mutant, Selection, literal
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable, Mapping
+    from collections.abc import Callable, Generator, Iterable
 
 KILLED = frozenset({"Killed", "Timeout"})
 # Every status a judged mutant's report gives it; any other judged nothing.
@@ -273,12 +274,10 @@ REPORT = "reports/mutation/mutation.json"
 # the listing judges it. The limit on a first run is GitHub's own cap on
 # any job, so the job's `timeout-minutes` is what ends a slow one.
 ALWAYS = ("--allowEmpty", "--dryRunTimeoutMinutes", "360")
-# The plugin that leaves out what is dealt to another shard, the name it
-# goes by, and the variable and the file that tell it the shard's own.
+# The plugin that leaves out what is dealt to another shard, and the name
+# it goes by, which is the config's key for what is the shard's own.
 PLUGIN = Path(__file__).with_name("stryker_dealt.mjs")
 DEALT = "dealt"
-LIVE = "MUTANTS_LIVE"
-LIVE_FILE = "live.json"
 # The repository's own vitest, asked for its test files.
 VITEST = ("node_modules/.bin/vitest", "list", "--filesOnly", "--json")
 # One gate runner's result, by its shard.
@@ -819,7 +818,13 @@ def spelled(place: Place) -> str:
     return f"{literal(path)}:{line}:{column}-{end_line}:{end_column}"
 
 
-def dealt_config(config: dict[str, object], dealt: list[Piece]) -> dict[str, object]:
+# Each file, by its absolute path, and the places of it a shard judges.
+type Live = dict[str, list[dict[str, object]]]
+
+
+def dealt_config(
+    config: dict[str, object], dealt: list[Piece], live: Live
+) -> dict[str, object]:
     """Write the config of a shard's run: the repository's, on what is dealt.
 
     Returns:
@@ -831,18 +836,19 @@ def dealt_config(config: dict[str, object], dealt: list[Piece]) -> dict[str, obj
         "mutate": [spelled(piece.place) for piece in dealt],
         "appendPlugins": [*appended, str(PLUGIN)],
         "ignorers": [DEALT],
+        DEALT: live,
     }
 
 
-def live_places(listing: Listing) -> dict[str, list[dict[str, object]]]:
+def live_places(listing: Listing) -> Live:
     """Name where each mutant to judge is, as the plugin reads it.
 
     Returns:
-        Each file, by its absolute path, and its places, each spelled as
-        Babel spells a node's `loc`; no place of a mutant its site excludes.
+        The places, each spelled as Babel spells a node's `loc`; none of
+        a mutant its site excludes.
 
     """
-    live: dict[str, list[dict[str, object]]] = {}
+    live: Live = {}
     for one in sorted({place(m) for m, reason in listing.items() if reason is None}):
         path, line, column, end_line, end_column = one.from_0()
         live.setdefault(str(Path.cwd() / path), []).append({
@@ -1135,14 +1141,11 @@ def disk() -> None:
             subprocess.run(asked, check=True)
 
 
-def stryker(
-    config: str, selecting: Iterable[str], env: Mapping[str, str] | None
-) -> tuple[int, list[str]]:
+def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str]]:
     """Run StrykerJS in place under a config, its output copied as it runs.
 
-    `selecting` is what narrows the config's own selection, and `env` the
-    run's environment, None for this process's. Each progress line is
-    copied with the free disk beside it (#2994).
+    `selecting` is what narrows the config's own selection. Each progress
+    line is copied with the free disk beside it (#2994).
 
     Returns:
         Its exit status and the last lines copied.
@@ -1161,7 +1164,6 @@ def stryker(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         errors="replace",
-        env=env,
     ) as running:
         for line in running.stdout or ():
             copied = line
@@ -1261,7 +1263,6 @@ def mutated(
     judging: Callable[[object], None],
     config: str,
     selecting: Iterable[str] = (),
-    env: Mapping[str, str] | None = None,
 ) -> None:
     """Run StrykerJS as `stryker` does, and hand its report to `judging`.
 
@@ -1275,7 +1276,7 @@ def mutated(
 
     """
     Path(REPORT).unlink(missing_ok=True)
-    status, tail = stryker(config, selecting, env)
+    status, tail = stryker(config, selecting)
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
         findings.RefusedError(
             f"left changed after the run: {item}",
@@ -1365,8 +1366,8 @@ def runners(base: str, count: int) -> int:
 def weekly(k: int, n: int, summary_dir: str | None) -> None:
     """Judge every mutant dealt to this shard, under every test.
 
-    A shard with none to judge runs nothing. The run's two files are kept
-    out of the tree, and go however it ends.
+    A shard with none to judge runs nothing. The run's config is kept out
+    of the tree, and goes however the run ends.
     """
     with refusing():
         config = settings(ADOPTION)
@@ -1374,9 +1375,9 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
         files = stryker_discover.discover(STRYKER, ADOPTION, every)
         listing = stryker_discover.read_listing(files)
         dealt = pieces(listing)[k - 1 :: n]
-        running = dealt_config(config, dealt)
-    mine = {mutant: listing[mutant] for piece in dealt for mutant in piece.mutants}
-    live = live_places(mine)
+        mine = {mutant: listing[mutant] for piece in dealt for mutant in piece.mutants}
+        live = live_places(mine)
+        running = dealt_config(config, dealt, live)
     shard = f"{label(LANGUAGE)}: shard {k}/{n}"
     print(f"{shard}: {len(mine)} of {len(listing)} mutants")
 
@@ -1389,9 +1390,7 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
         return
     with tempfile.TemporaryDirectory() as scratch:
         written(scratch, ADOPTION, json.dumps(running))
-        written(scratch, LIVE_FILE, json.dumps(live))
-        env = os.environ | {LIVE: str(Path(scratch, LIVE_FILE))}
-        mutated(judging, str(Path(scratch, ADOPTION)), env=env)
+        mutated(judging, str(Path(scratch, ADOPTION)))
 
 
 def result(files: object, report: object, left: list[str]) -> str:
