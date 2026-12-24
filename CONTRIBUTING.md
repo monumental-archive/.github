@@ -348,6 +348,7 @@ red on any identifier a `REUSE.toml` names without its
 [#1987]: https://github.com/monumental-archive/.github/issues/1987
 [#3130]: https://github.com/monumental-archive/.github/issues/3130
 [#3134]: https://github.com/monumental-archive/.github/issues/3134
+[#3155]: https://github.com/monumental-archive/.github/issues/3155
 
 ### No number can be bought
 
@@ -377,22 +378,26 @@ red on any identifier a `REUSE.toml` names without its
      TypeScript: `// Stryker disable next-line <Mutator>: <reason>`,
      [#1358]), never a line and column in a separate file. A Go record
      names the one mutant it explains, as the leg prints it with the
-     arrow left out, and leaves every other on its line a survivor;
-     records for several mutants of one line stack above it.
+     arrow left out, and leaves every other on its line a survivor, a
+     guard's record below aside; records for several mutants of one
+     line stack above it.
      A line no test can run is an error return after a call that cannot
      fail for the inputs it is given. In Go its mutants are recorded as
      unreachable, in the same form ([#3134]):
      `//mutants:unreachable <type> <column> <original> <written> <reason>`,
-     the reason saying which call cannot fail and why. A guard that a
-     seam, a failing writer or a bad input can provoke takes a test.
-     A record is the last resort, for a site already in its best form,
-     and an equivalent one's reason says why no input can tell the two
-     apart. A mutant that only makes a loop never end is killed in every
-     leg, as a timeout, so it takes no pragma. There are no org-level
-     exclusions. Where a formatter would rewrap a Python statement and
-     move the pragma off the mutant's line, the mutated argument goes on
-     its own line with a trailing comma; no `# fmt: skip` and no other
-     hand layout.
+     the reason saying which call cannot fail and why. An error guard
+     after a call that cannot fail is recorded once, on the guard
+     ([#3155]): an `unreachable` record of its `branch_condition`
+     written `false`, above the `if`, explains the emptied body and the
+     body's own mutants too. A guard that a seam, a failing writer or a
+     bad input can provoke takes a test. A record is the last resort,
+     for a site already in its best form, and an equivalent one's reason
+     says why no input can tell the two apart. A mutant that only makes
+     a loop never end is killed in every leg, as a timeout, so it takes
+     no pragma. There are no org-level exclusions. Where a formatter
+     would rewrap a Python statement and move the pragma off the
+     mutant's line, the mutated argument goes on its own line with a
+     trailing comma; no `# fmt: skip` and no other hand layout.
 - A rewrite meets the [code standard](#code-standard): it is the
   code a reviewer would choose with no tool in the room. Moving a
   value into a constant, adding an indirection or rewriting an

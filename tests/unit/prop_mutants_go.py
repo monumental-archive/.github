@@ -11,9 +11,9 @@ generated Go files, coverage profiles and gomu results:
 - Round trip (T): the word that spells a mutant's text holds no
   whitespace and decodes back to the text, for any text, so no two
   texts share one.
-- Round trip (T): a `set`-mode profile's blocks read back as line
-  ranges, each with whether it ran, under the file's path from the
-  root; a block in a package outside the shard is dropped.
+- Round trip (T): a `set`-mode profile's blocks read back as their
+  first and last places, each with whether it ran, under the file's path
+  from the root; a block in a package outside the shard is dropped.
 - Invariance (V): a path relative to the root and back is the path.
 - Invariance (V): the profile says a line did not run where blocks hold
   it and none of them ran, and not where any of them ran or where none
@@ -119,6 +119,16 @@ def test_records_read_back(path: str, lines: list[Line]) -> None:
     ]
 
 
+def lines_of(lines: range, *, ran: bool) -> mg.Block:
+    """Make a block that holds some whole lines.
+
+    Returns:
+        The block, from its first line's first column.
+
+    """
+    return mg.Block(mg.Place(lines.start, 1), mg.Place(lines.stop - 1, 99), ran)
+
+
 def draw_profile(draw: st.DrawFn) -> Profile:
     """Write a coverage profile over some packages.
 
@@ -145,15 +155,17 @@ def draw_profile(draw: st.DrawFn) -> Profile:
         base = draw(SEGMENT) + ".go"
         start = draw(st.integers(1, 500))
         end = start + draw(st.integers(0, 40))
+        first, last = draw(COLUMN), draw(COLUMN)
         count = draw(st.integers(0, 3))
         lines.append(
-            f"{package}/{base}:{start}.2,{end}.9 {draw(st.integers(1, 9))} {count}"
+            f"{package}/{base}:{start}.{first},{end}.{last}"
+            f" {draw(st.integers(1, 9))} {count}"
         )
         directory = packages.get(package)
         if directory is not None:
             path = f"{directory}/{base}" if directory else base
             expected.setdefault(path, []).append(
-                mg.Block(range(start, end + 1), count > 0)
+                mg.Block(mg.Place(start, first), mg.Place(end, last), count > 0)
             )
     return "\n".join(lines) + "\n", packages, expected
 
@@ -164,7 +176,7 @@ profile = st.composite(draw_profile)
 # Every block, under the path from the root.
 @given(profile())
 def test_profile_reads_back(drawn: Profile) -> None:
-    """Foreign blocks dropped; the rest as ranges, run or not."""
+    """Foreign blocks dropped; the rest with their places, run or not."""
     text, packages, expected = drawn
     assert mg.read_coverage(text, packages) == expected
 
@@ -210,10 +222,10 @@ def test_a_line_is_read_from_the_blocks_that_hold_it(
     data: st.DataObject, line: int, holding: list[bool]
 ) -> None:
     """Not run: held, and by no block that ran. Silence does not say so."""
-    below = st.builds(mg.Block, st.just(range(line)), st.booleans())
-    above = st.builds(mg.Block, st.just(range(line + 1, line + 9)), st.booleans())
+    below = st.builds(lines_of, st.just(range(line)), ran=st.booleans())
+    above = st.builds(lines_of, st.just(range(line + 1, line + 9)), ran=st.booleans())
     others = data.draw(st.lists(st.one_of(below, above), max_size=4))
-    held = [mg.Block(range(line, line + 1), ran) for ran in holding]
+    held = [lines_of(range(line, line + 1), ran=ran) for ran in holding]
     blocks = data.draw(st.permutations([*held, *others]))
     assert mg.not_run(blocks, line) is (bool(holding) and True not in holding)
 
@@ -239,9 +251,9 @@ def test_three_classes(
     line, mark, name = placed
     unrun = mark is mg.Mark.UNREACHABLE
     # The line below is in a block that ran, whatever this one is in.
-    blocks = [mg.Block(range(line + 1, line + 2), ran=True)]
+    blocks = [lines_of(range(line + 1, line + 2), ran=True)]
     if unrun or data.draw(st.booleans()):
-        blocks.append(mg.Block(range(line, line + 1), not unrun))
+        blocks.append(lines_of(range(line, line + 1), ran=not unrun))
     shard = mg.Shard("/r", {path}, {path}, {path: blocks}, records)
     verdict = mg.Verdict()
     mutant = mg.Mutant(
@@ -252,8 +264,9 @@ def test_three_classes(
         text_of(name.original),
         text_of(name.written),
     )
-    mg.class_survivor(shard, verdict, mutant, "site")
-    red = ["site"] if how == "red" else []
+    verdict.survivors.append(mg.survivor(shard, path, mutant))
+    mg.explain(shard, verdict)
+    red = [f"{path}:{mutant.spelled}"] if how == "red" else []
     assert (verdict.survived, verdict.not_covered) == (
         ([], red) if unrun else (red, [])
     )
