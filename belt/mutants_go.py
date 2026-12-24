@@ -130,6 +130,20 @@ package every killed mutant paid for them all. No verdict moves: `go
 test` exits non-zero on the first failure as on the last, and a survivor
 fails nothing and runs the whole suite.
 
+WHAT A TOOL STARTED ENDS WITH IT (#3143). The baseline `go test` and
+each `gomu run` lead a session of their own (`in_session`), and what the
+leg ends is the session, not the process: a terminate signal to its
+group when the tool returns, or when the leg itself is told to stop by a
+terminate signal or an interrupt, and a kill to whatever is still there
+after the grace. Nothing less holds the tree: when a mutant's timeout
+ends, gomu kills the one `go` it started (v0.3.0,
+`internal/execution/engine.go`, `exec.CommandContext`), and the test
+binary `go` started, with whatever that started, lives on. The output is
+read from a file once the session is over, never from a pipe: a process
+the tool left behind holds a pipe open, and the leg would wait for that
+process instead of ending it. A stopped leg exits 128 and the signal's
+number, as a shell gives it.
+
 THE REAL TOOLCHAIN, NEVER A SHIM: `$(go env GOROOT)/bin` goes first on
 the PATH every child is given, and the leg refuses to run if `go`
 resolves anywhere else. A shim that fails `go test` for a reason of its
@@ -185,12 +199,15 @@ import argparse
 import enum
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import decoded, findings, go_toolchain, mutation_diff, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
@@ -198,6 +215,9 @@ from belt.mutation_diff import TIMEOUT, label
 from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
 from belt.typed_std import group, required
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "go"
@@ -265,6 +285,14 @@ FLOOR = 30
 FACTOR = 10
 # The lines of a failed gomu run's output shown once.
 SHOWN = 40
+# What tells the leg to stop.
+STOPS = (signal.SIGTERM, signal.SIGINT)
+# How often a session is looked at, in seconds, and how many looks it is
+# given to end after a signal: two seconds, well inside the seven and a
+# half a cancelled job's runner leaves between its interrupt and its
+# terminate signal.
+TICK = 0.05
+GRACE = 40
 
 
 def word(text: str) -> str:
@@ -671,6 +699,91 @@ def timeout(baseline: str, package: str) -> int:
     return FLOOR
 
 
+@contextmanager
+def stops_held() -> Generator[list[int]]:
+    """Hold a stop back until the body is done, then exit for it.
+
+    A handler that only takes note cannot cut into the body, so there is
+    no moment at which a tool is started and nothing knows of it.
+
+    Yields:
+        The stops so far, each its signal's number.
+
+    Raises:
+        SystemExit: the leg was told to stop, with the status a shell
+            gives a process the first signal ended.
+
+    """
+    stops: list[int] = []
+    before = {
+        number: signal.signal(number, lambda stop, _frame: stops.append(stop))
+        for number in STOPS
+    }
+    try:
+        yield stops
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+    if stops:
+        raise SystemExit(128 + stops[0])
+
+
+def signalled(session: int, number: int) -> bool:
+    """Send a signal to every process of a session's group; 0 only asks.
+
+    Returns:
+        Whether the group still holds a process.
+
+    """
+    try:
+        os.killpg(session, number)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS's answer where all that is left has exited and is not
+        # reaped yet; Linux takes the signal.
+        return True
+    return True
+
+
+def end(tool: subprocess.Popen[bytes]) -> None:
+    """End a tool's session: a terminate signal, and a kill after the grace."""
+    for number in (signal.SIGTERM, signal.SIGKILL):
+        signalled(tool.pid, number)
+        for _ in range(GRACE):
+            # The tool is the leg's own to reap; what it left is init's.
+            tool.poll()
+            if not signalled(tool.pid, 0):
+                return
+            time.sleep(TICK)
+
+
+def in_session(argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str]:
+    """Run a tool as the leader of a new session, and end the session.
+
+    It is ended when the tool returns, or when the leg is told to stop.
+
+    Returns:
+        The tool's exit status, and all its session wrote.
+
+    """
+    with tempfile.TemporaryFile("w+") as output:
+        with stops_held() as stops:
+            tool = subprocess.Popen(
+                argv,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                env=env,
+                cwd=cwd,
+                start_new_session=True,
+            )
+            while not stops and tool.poll() is None:
+                time.sleep(TICK)
+            end(tool)
+        output.seek(0)
+        return tool.returncode, output.read()
+
+
 def baseline(
     tools: Toolchain, root: Path, scratch: Path, packages: list[str]
 ) -> Baseline:
@@ -687,7 +800,7 @@ def baseline(
 
     """
     cover = scratch / "cover.out"
-    done = subprocess.run(
+    status, output = in_session(
         [
             tools.go,
             "test",
@@ -696,20 +809,17 @@ def baseline(
             f"-coverprofile={cover}",
             *packages,
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=tools.env,
-        cwd=root,
+        tools.env,
+        root,
     )
-    if done.returncode != 0:
-        sys.stderr.write(done.stdout)
+    if status != 0:
+        sys.stderr.write(output)
         raise GoRefusedError(
-            f"the suite fails before any mutant (go test exited {done.returncode})"
+            f"the suite fails before any mutant (go test exited {status})"
         )
     if not cover.is_file():
         raise GoRefusedError("go test passed and wrote no coverage profile")
-    return Baseline(done.stdout, decoded.text_file(cover))
+    return Baseline(output, decoded.text_file(cover))
 
 
 def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, str]:
@@ -719,7 +829,7 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
         gomu's exit status and its output.
 
     """
-    done = subprocess.run(
+    return in_session(
         [
             tools.binary,
             "run",
@@ -735,13 +845,9 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
             "--",
             "-failfast",
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=tools.env,
-        cwd=run,
+        tools.env,
+        run,
     )
-    return done.returncode, done.stdout
 
 
 def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -> None:

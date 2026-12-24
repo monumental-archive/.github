@@ -22,6 +22,10 @@ writes, read from its source — and writes `.gomu_history.json` there,
 as the real one does whatever `--incremental` says. Every row asserts
 the exact output, so a row cannot pass by stopping somewhere else.
 
+The rows on how a tool is started and ended (#3143) plant a shell in the
+tool's place that leaves real processes behind, each one's id written
+down so that a row which fails leaves none either.
+
 GIT ENVIRONMENT IS SCRUBBED (#857): git exports GIT_DIR to hooks run in
 a linked worktree, and a fixture that inherited it would write into the
 caller's index when this suite runs from the pre-push hook.
@@ -30,6 +34,7 @@ caller's index when this suite runs from the pre-push hook.
 import json
 import os
 import re
+import signal
 import subprocess
 from dataclasses import dataclass
 from itertools import starmap
@@ -43,7 +48,7 @@ from belt.skipped import Skip
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 
 # The task that runs the helper, whose name its findings carry (#1934).
@@ -2099,3 +2104,213 @@ def test_a_tree_without_go_mutation_needs_no_runner(gated: Planted) -> None:
     gated.git("rm", "-q", ".gomuignore")
     gated.monkeypatch.chdir(gated.tree)
     assert mutants_go.runners("refs/remotes/origin/main", 3) == 0
+
+
+# How the leg starts a tool and ends all it started (#3143): the tool is a
+# shell that leaves processes behind, each noting its id before it goes on.
+# `ready` is a FIFO, so a tool returns only once its child has set its
+# traps, whatever the machine's load.
+TREE = """#!/usr/bin/env bash
+note() { printf '%s\\n' "$1" >> "${TREE_PIDS}"; }
+note "$$"
+"""
+TWO_SLEEPS = """
+sleep 600 > /dev/null 2>&1 & note "$!"
+sleep 600 > /dev/null 2>&1 & note "$!"
+echo started
+"""
+HOLDS_THE_OUTPUT = """
+(sleep 20; echo late) & note "$!"
+echo started
+"""
+CLOSES_ON_TERM = """
+(trap 'echo closed; exit' TERM
+  sleep 600 & note "$!"; echo > "${TREE_READY}"; wait) & note "$!"
+read -r < "${TREE_READY}"
+echo started
+"""
+IGNORES_TERM = """
+(trap '' TERM; trap 'echo hung up' HUP
+  sleep 600 & note "$!"; echo > "${TREE_READY}"; wait; wait) & note "$!"
+read -r < "${TREE_READY}"
+echo started
+"""
+STOPS_THE_LEG = """
+sleep 600 & note "$!"
+kill "-${TREE_STOP}" "${PPID}"
+exec sleep 600
+"""
+STOPS_THE_LEG_AS_IT_ENDS = """
+(trap 'kill "-${TREE_STOP}" "${PPID}"; exit' TERM
+  sleep 600 & note "$!"; echo > "${TREE_READY}"; wait) & note "$!"
+read -r < "${TREE_READY}"
+"""
+
+
+class Tree:
+    """A tool that starts processes, and which of them are left."""
+
+    def __init__(self, folder: Path, env: support.Env) -> None:
+        """Plant the pipe its children answer on, and its scratch."""
+        self.folder = folder
+        self.pids = folder / "pids"
+        self.pids.touch()
+        ready = folder / "ready"
+        os.mkfifo(ready)
+        # What the baseline run leaves beside its output.
+        (folder / "cover.out").write_text("mode: set\n")
+        self.env = env(TREE_PIDS=str(self.pids), TREE_READY=str(ready))
+
+    def tools(self, body: str) -> go_toolchain.Toolchain:
+        """Plant the shell as go and as gomu.
+
+        Returns:
+            The toolchain that names it.
+
+        """
+        tool = self.folder / "tool"
+        tool.write_text(TREE + body)
+        tool.chmod(0o755)
+        return go_toolchain.Toolchain(str(tool), str(tool), self.env)
+
+    def mutate(self, body: str) -> tuple[int, str]:
+        """Run the shell as the leg runs gomu.
+
+        Returns:
+            What the leg reads of it.
+
+        """
+        return mutants_go.mutate(self.tools(body), self.folder, "a.go", 1)
+
+    def left(self) -> list[int]:
+        """Read which of the tree's processes are still there.
+
+        Returns:
+            Their ids.
+
+        """
+        return [pid for pid in map(int, self.pids.read_text().split()) if there(pid)]
+
+
+def there(pid: int) -> bool:
+    """Whether a process exists.
+
+    Returns:
+        True until it is reaped.
+
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.fixture
+def tree(tmp_path: Path, env: support.Env) -> Iterator[Tree]:
+    """Give a row its tree, and end by id whatever a failing row leaves.
+
+    Yields:
+        The row's Tree.
+
+    """
+    planted_tree = Tree(tmp_path, env)
+    yield planted_tree
+    for pid in planted_tree.left():
+        os.kill(pid, signal.SIGKILL)
+
+
+@pytest.fixture
+def outer() -> Iterator[Callable[[int, object], None]]:
+    """Stand in for what a stop does outside a session.
+
+    A stop the leg does not hold is this row's failure, never the end of
+    the process that runs the tests.
+
+    Yields:
+        The handler.
+
+    """
+
+    def reached(number: int, _frame: object) -> None:
+        raise AssertionError(f"signal {number} was not the leg's to hold")
+
+    before = {number: signal.signal(number, reached) for number in mutants_go.STOPS}
+    yield reached
+    for number, handler in before.items():
+        signal.signal(number, handler)
+
+
+def test_nothing_gomu_started_outlives_it(tree: Tree) -> None:
+    """Gomu returned: the two sleeps it left are ended, and its status kept."""
+    assert tree.mutate(f"{TWO_SLEEPS}exit 3\n") == (3, "started\n")
+    assert tree.left() == []
+
+
+def test_nothing_the_baseline_started_outlives_it(tree: Tree) -> None:
+    """The baseline `go test` is started and ended the same way."""
+    mutants_go.baseline(tree.tools(TWO_SLEEPS), tree.folder, tree.folder, ["./..."])
+    assert tree.left() == []
+
+
+def test_a_child_holding_the_output_is_ended_not_waited_for(tree: Tree) -> None:
+    """The tool's return is what ends the run, never its output's end."""
+    assert tree.mutate(HOLDS_THE_OUTPUT) == (0, "started\n")
+    assert tree.left() == []
+
+
+def test_a_child_is_given_the_grace_to_close(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The terminate signal comes first, and what a child says then is read."""
+    # As long as a loaded machine needs: the child's end ends the wait.
+    monkeypatch.setattr(mutants_go, "GRACE", 1200)
+    assert tree.mutate(CLOSES_ON_TERM) == (0, "started\nclosed\n")
+    assert tree.left() == []
+
+
+def test_a_child_that_ignores_the_terminate_signal_is_killed(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the grace a kill ends it, and no other signal was sent."""
+    monkeypatch.setattr(mutants_go, "GRACE", 10)
+    assert tree.mutate(IGNORES_TERM) == (0, "started\n")
+    assert tree.left() == []
+
+
+@pytest.mark.parametrize(
+    ("stop", "status"),
+    [pytest.param("TERM", 143, id="terminate"), pytest.param("INT", 130, id="int")],
+)
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(STOPS_THE_LEG, id="while the tool runs"),
+        pytest.param(STOPS_THE_LEG_AS_IT_ENDS, id="while its session is ended"),
+    ],
+)
+def test_a_stopped_leg_ends_the_session_before_it_exits(
+    tree: Tree, outer: Callable[[int, object], None], body: str, stop: str, status: int
+) -> None:
+    """Told to stop, the leg leaves nothing, and exits as the signal does.
+
+    What a stop did before the session it does again after it.
+    """
+    tree.env["TREE_STOP"] = stop
+    with pytest.raises(SystemExit) as ended:
+        tree.mutate(body)
+    assert ended.value.code == status
+    assert tree.left() == []
+    assert [signal.getsignal(number) for number in mutants_go.STOPS] == [outer, outer]
+
+
+def test_a_group_of_exited_processes_is_still_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MacOS refuses a signal to a group none of which is reaped yet."""
+
+    def refused(_group: int, _number: int) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(os, "killpg", refused)
+    assert mutants_go.signalled(1, 0)
