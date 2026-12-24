@@ -1,8 +1,8 @@
 r"""Table tests for lint:bash-portability, belt/bash_portability.py (#1911, #2706).
 
-Each row plants workflows and shell files (a mise task file among them,
-#2189) in a tree it tracks, calls the command's `main` there, ended as
-the launcher ends it, and asserts the exit status and every line of the
+Each row plants workflows, actions and shell files (a mise task file
+among them, #2189) in a tree it tracks, calls the command's `main` there,
+ended as the launcher ends it, and asserts the exit status and every line of the
 bash 4+ message: each forbidden form, the near misses that are not one,
 comment lines (dropped before numbering), several hits in one file and
 across files, a tracked path that is not a regular file, the `printf %b`
@@ -64,7 +64,7 @@ def clean(count: int) -> str:
 
 
 class Planted:
-    """A tree of workflows and shell files, the command run in it."""
+    """A tree of workflows, actions and shell files, the command run in it."""
 
     def __init__(self, tree: Path, track: support.Track) -> None:
         """Make the row's tree a repository, with nothing tracked yet."""
@@ -121,7 +121,7 @@ def planted(
 def test_nothing_to_check_is_skipped(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No workflow or shell file: the task's own skip line, and 0."""
+    """No workflow, action or shell file: the task's own skip line, and 0."""
     planted.plant("README.md", "hi\n")
     assert (planted.run(), capfd.readouterr()) == (0, SKIPPED)
 
@@ -172,6 +172,21 @@ def test_hits_workflows_first(
         "  .github/workflows/ci.yml: 1:run: echo ${x^^}",
         "  b.sh: 2:declare -A m",
     )
+
+
+def test_an_actions_run_block_is_read(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A step in an action runs in its caller's job, a Mac's included (#3124)."""
+    action = planted.plant(
+        ".github/actions/x/action.yml",
+        "runs:\n  using: composite\n  steps:\n    - shell: bash\n"
+        "      run: |\n        echo ${v,,}\n",
+    )
+    status = planted.run()
+    out, err = capfd.readouterr()
+    assert (status, out.splitlines()) == (bash_portability.EXIT_RED, [NO_SCRIPT])
+    assert err.splitlines() == red(f"  {action}: 6:        echo ${{v,,}}")
 
 
 def test_a_vendored_script_is_never_read(

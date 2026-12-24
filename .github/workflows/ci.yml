@@ -345,13 +345,72 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
-      # The tool cache every job of the gate that installs the whole
-      # toolset restores, on its unsigned standing (#3115):
-      # .github/actions/tool-cache says how it is named and what
-      # restoring it spends.
+      # The tool cache's name (#1406): the key jdx/mise-action v5.2.7
+      # rendered when it restored and saved this cache itself, reproduced
+      # by belt/gate_cache_key.py and pinned by its test to a key the
+      # action logged, then `-b` and the sha256 of the delivered belt's
+      # mise.lock (#1414), so a belt tool bump names a new cache. Every
+      # job of the gate that installs the whole toolset names it so, and
+      # restores the one entry (#3115).
+      #
+      # `mise-v2` is the cache's NAME, moved by hand when its CONTENTS
+      # must change and its key would not (#1165). The key hashes the
+      # mise configs and an exact hit is never re-saved, so a change to
+      # WHAT is cached that touches no config keeps restoring the old
+      # copy: the Rust toolchains moved inside the cached directory in
+      # v1.64.2, the key stayed the same through v1.64.4, and every job
+      # went on restoring a cache without them and fetching them again
+      # at about ten seconds a toolchain. v2 is that change. The pgrx
+      # legs name a cache of their own (#1408), and the coverage upload
+      # installs nothing (#1528). A bump costs each repository one cold
+      # install.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+      # unattested-path: this gate signs and publishes nothing, so the
+      # cold-build rule (#117, docs/release.md) permits caches exactly
+      # here — a human is waiting on a pull request. The rule covers
+      # TOOLS as well as build artifacts (#660): the toolchain
+      # installed below restores from cache, and so do the Go and
+      # cargo caches under it. Every signing and publishing workflow
+      # builds cold and carries no cache.
+      #
+      # The tool cache is not free, and this is the property it
+      # spends: mise verifies every tool against mise.lock's
+      # per-platform checksum and its GitHub attestation at INSTALL
+      # time, and a restored cache skips that verification — so a
+      # poisoned entry could hold a lint open that should have closed.
+      # Accepted here because this gate signs nothing, because the
+      # cargo cache below already accepts the identical property, and
+      # because writing an Actions cache at all implies an attacker
+      # already inside CI write scope. Same trust class, applied
+      # consistently.
+      #
+      # Staleness is not the exposure: mise installs what mise.lock
+      # pins, and a restored directory only spares it the download, so
+      # an older cache is a slower run, never a different one. The key
+      # names what is installed (belt/gate_cache_key.py): the mise
+      # configs mise-action's globs find at the workspace root — on the
+      # canon's own gate, mise/config.toml then mise.toml — and the
+      # delivered belt's .org-canon/mise/mise.lock (#1414). #660
+      # measured an earlier pin's glob following the .org-canon tree
+      # through its symlink; v5.2.7's globs stop at the workspace root,
+      # so the belt was out of the key and a belt tool bump was
+      # installed on every run and never saved. The lockfile, not the
+      # belt's config.toml: it changes exactly when a belt tool does,
+      # where config.toml changes with every task body. Off the default
+      # branch a missed key restores the nearest earlier entry by
+      # prefix and installs only what changed (#1406).
       - name: Restore the tool cache (unsigned gate only)
         id: tool-cache
-        uses: $/.github/actions/tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       # `cache: false` (#1406): the action restores by exact key only —
       # its restoreMiseCache passes no restore keys — and saves from
@@ -371,11 +430,11 @@ jobs:
       - name: Save the tool cache (default branch only)
         if: >-
           ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.leg == 'test'
-          && matrix.shard == 1 && steps.tool-cache.outputs.hit != 'true' }}
+          && matrix.shard == 1 && steps.tool-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-cache.outputs.dir }}
-          key: ${{ steps.tool-cache.outputs.key }}
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       # unattested-path: this gate signs and publishes nothing, so
       # the cold-build rule (#117, docs/release.md) permits the Go
@@ -957,9 +1016,23 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
-      # The entry the gate's test leg saved (#1406).
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
       - name: Restore the tool cache (unsigned gate only)
-        uses: $/.github/actions/tool-cache
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -1174,8 +1247,23 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
       - name: Restore the tool cache (unsigned gate only)
-        uses: $/.github/actions/tool-cache
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -1228,8 +1316,23 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
       - name: Restore the tool cache (unsigned gate only)
-        uses: $/.github/actions/tool-cache
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -1283,8 +1386,23 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
       - name: Restore the tool cache (unsigned gate only)
-        uses: $/.github/actions/tool-cache
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       # The bare install puts uv and the belt's pinned Python in place;
       # the leg builds the pytest environment, mutmut in it, from its
@@ -1336,8 +1454,23 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
       - name: Restore the tool cache (unsigned gate only)
-        uses: $/.github/actions/tool-cache
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -1404,8 +1537,23 @@ jobs:
       - name: Keep the Rust toolchains inside the tool cache
         run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
 
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
       - name: Restore the tool cache (unsigned gate only)
-        uses: $/.github/actions/tool-cache
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2

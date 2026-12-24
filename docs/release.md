@@ -694,7 +694,9 @@ enforces the rule mechanically: every cache declaration carries its own
 the gate. The marker is a comment line whose first token is the marker,
 first in its block, sitting directly above the step it authorises — and
 it authorises that step alone (#676), so prose about the convention
-cannot read as an exemption and one marker cannot carry a file. Base
+cannot read as an exemption and one marker cannot carry a file. An
+action holds no cache, under any marker: it has no path of its own
+(#3124). Base
 images are digest-pinned (`lint:from-digests`) and approved before use,
 by the mechanism that fits whose bytes they are (tabulated in
 [`build-track.md`](build-track.md)), and the verifier is stele

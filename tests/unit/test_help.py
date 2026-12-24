@@ -37,7 +37,7 @@ RULES = {
         "lint:audit-scheduled: every audit:* task has a workflow that runs it."
     ),
     "bash-portability": (
-        "Check the tracked workflows and shell files, then their EXIT traps"
+        "Check the tracked workflows, actions and shell files, then their EXIT traps"
     ),
     "belt-link": (
         "lint:belt-link: nothing is tracked under .config/mise/ but the canon's\n"
@@ -61,7 +61,7 @@ RULES = {
     "citation-check": "Check the tree's citation against its sources",
     "citations": "Resolve docs/'s citations",
     "codecov-yml": "lint:codecov-yml: no repository tracks a Codecov config.",
-    "cold-attested": "Check every tracked workflow",
+    "cold-attested": "Check every tracked workflow and action",
     "coverage-branches": (
         "Hold the Rust branch-coverage floor in the deep tests (#1359)."
     ),
