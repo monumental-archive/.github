@@ -155,7 +155,7 @@ def test_a_file_with_no_shebang_is_not_judged(
     tree.track("comment", mode=0o644, opening=b"# /bin/sh\n")
     tree.track("next-line", mode=0o644, opening=b"#!\n/bin/sh\n")
     tree.track("form-feed", mode=0o644, opening=b"#!\f/bin/sh\n")
-    tree.track("relative", mode=0o644, opening=b"#!X11/bin/sh\n")
+    tree.track("relative", mode=0o644, opening=b"#!X/bin/sh\n")
     tree.track("empty", mode=0o644, opening=b"")
     assert judged(capfd) == (0, "lint:exec-bits: 1 scripts executable\n", "")
 
