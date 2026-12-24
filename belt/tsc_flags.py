@@ -39,7 +39,7 @@ def ruled(path: Path) -> set[str]:
         Each flag the file passes, and each `--<name>` it adjudicates.
 
     """
-    text = decoded.load_text(path.read_bytes())
+    text = decoded.text_file(path)
     passed = {word for word in types_lint.flag_words(text) if word.startswith("--")}
     names = (typed_std.required(found, 1) for found in ADJUDICATED.finditer(text))
     return passed | {f"--{name}" for name in names}

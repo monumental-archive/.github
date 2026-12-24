@@ -76,10 +76,10 @@ def build_subjects(path: pathlib.Path) -> list[str]:
     if not path.is_file() or path.stat().st_size == 0:
         return []
     try:
-        doc = decoded.load_json(path.read_bytes())
+        doc = decoded.json_file(path)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"{path} is not JSON: {err}", annotate=True
+            str(err), subject=err.subject, annotate=True
         ) from err
     if not decoded.is_object(doc):
         raise findings.RefusedError(f"{path} is not a JSON object", annotate=True)
@@ -110,7 +110,7 @@ def digests(path: pathlib.Path, name: str) -> list[str]:
     """
     return [
         fields[0]
-        for fields in map(str.split, decoded.load_text(path.read_bytes()).splitlines())
+        for fields in map(str.split, decoded.text_file(path).splitlines())
         if fields[1:2] == [name]
     ]
 

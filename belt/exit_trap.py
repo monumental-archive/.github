@@ -175,7 +175,7 @@ def main(argv: list[str]) -> int:
 
     found: list[str] = []
     for name in args.files:
-        source = decoded.load_text(Path(name).read_bytes())
+        source = decoded.text_file(Path(name))
         bash = bool(BASH_SHEBANG_RE.match(source.partition("\n")[0]))
         found.extend(judged(name, source, bash=bash))
     if found:

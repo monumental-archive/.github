@@ -191,22 +191,22 @@ def test_a_config_pinning_nothing_reds(
     [
         pytest.param(
             {"mise.toml": "[tools\n", "mise.lock": LOCK},
-            "cannot read mise.toml — ",
+            "mise.toml: cannot be read — ",
             id="config-not-toml",
         ),
         pytest.param(
             {"mise.toml": "tools = 1\n", "mise.lock": LOCK},
-            "cannot read mise.toml — tools is not an object",
+            "mise.toml: cannot be read — tools is not an object",
             id="config-tools-not-a-table",
         ),
         pytest.param(
             {"mise.toml": CONFIG, "mise.lock": "[[tools\n"},
-            "cannot read mise.lock — ",
+            "mise.lock: cannot be read — ",
             id="lock-not-toml",
         ),
         pytest.param(
             {"mise.toml": CONFIG, "mise.lock": "tools = 1\n"},
-            "cannot read mise.lock — tools is not an object",
+            "mise.lock: cannot be read — tools is not an object",
             id="lock-tools-not-a-table",
         ),
     ],
@@ -230,9 +230,9 @@ def test_a_config_and_a_lock_it_cannot_read_are_both_named(
         2,
         [],
         [
-            f"{TASK}: cannot read mise.toml — tools is not an object",
+            f"{TASK}: mise.toml: cannot be read — tools is not an object",
             UNREADABLE,
-            f"{TASK}: cannot read mise.lock — tools is not an object",
+            f"{TASK}: mise.lock: cannot be read — tools is not an object",
             UNREADABLE,
         ],
     )
@@ -245,7 +245,7 @@ def test_a_tracked_file_gone_from_the_disk_is_refused_by_name(
     """A config or lock git tracks and the tree lacks: refused, exit 2."""
     tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
     (tree.root / gone).unlink()
-    said = f"cannot read {gone} — [Errno 2] No such file or directory: '{gone}'"
+    said = f"{gone}: cannot be read — [Errno 2] No such file or directory: '{gone}'"
     assert lint(capfd) == (2, [], [f"{TASK}: {said}", UNREADABLE])
 
 
@@ -259,7 +259,7 @@ def test_a_lock_that_is_not_utf8_is_refused_by_name(
         2,
         [],
         [
-            f"{TASK}: cannot read mise.lock — not UTF-8: byte 0 cannot be decoded",
+            f"{TASK}: mise.lock: cannot be read — not UTF-8: byte 0 cannot be decoded",
             UNREADABLE,
         ],
     )
@@ -271,13 +271,13 @@ def test_files_it_cannot_read_are_one_group_of_refusals(tree: Tree) -> None:
     with pytest.RaisesGroup(
         pytest.RaisesExc(
             findings.RefusedError,
-            match=r"^cannot read mise\.toml — ",
-            check=lambda error: error.status == 2,
+            match=r"^cannot be read — ",
+            check=lambda error: (error.subject, error.status) == ("mise.toml", 2),
         ),
         pytest.RaisesExc(
             findings.RefusedError,
-            match=r"^cannot read mise\.lock — ",
-            check=lambda error: error.status == 2,
+            match=r"^cannot be read — ",
+            check=lambda error: (error.subject, error.status) == ("mise.lock", 2),
         ),
         match=r"^the config or the lock cannot be read$",
     ):

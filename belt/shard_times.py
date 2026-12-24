@@ -86,14 +86,14 @@ def lint_report(directory: str, k: int, n: int) -> Path:
     return out / f"lint-{k}-of-{n}.json"
 
 
-def mise_report(source: bytes) -> Times:
+def mise_report(path: Path) -> Times:
     """Read the lints a mise `--report-file` timed.
 
     Returns:
         Each task that ran, its seconds.
 
     """
-    doc = decoded.as_object(decoded.load_json(source), "mise report")
+    doc = decoded.as_object(decoded.json_file(path), "mise report")
     out: Times = {}
     for entry in decoded.as_array(doc.get("tasks"), "tasks"):
         task = decoded.as_object(entry, "task")
@@ -104,14 +104,14 @@ def mise_report(source: bytes) -> Times:
     return out
 
 
-def testcases(source: bytes) -> list[dict[str, str]]:
+def testcases(path: Path) -> list[dict[str, str]]:
     """Read a JUnit report's testcases.
 
     Returns:
         Each testcase's attributes, in document order.
 
     """
-    return [attrs for name, attrs in decoded.load_xml(source) if name == "testcase"]
+    return [attrs for name, attrs in decoded.xml_file(path) if name == "testcase"]
 
 
 def seconds(case: dict[str, str], key: str) -> float:
@@ -131,7 +131,7 @@ def seconds(case: dict[str, str], key: str) -> float:
         raise decoded.UndecodableError(msg) from None
 
 
-def pytest_report(source: bytes) -> Times:
+def pytest_report(path: Path) -> Times:
     """Read a pytest xunit1 JUnit report, per test file.
 
     Returns:
@@ -143,7 +143,7 @@ def pytest_report(source: bytes) -> Times:
 
     """
     out: Times = {}
-    for case in testcases(source):
+    for case in testcases(path):
         file = case.get("file")
         if file is None:
             msg = "a testcase has no file: the report is not xunit1"
@@ -152,7 +152,7 @@ def pytest_report(source: bytes) -> Times:
     return out
 
 
-def nextest_report(source: bytes) -> Times:
+def nextest_report(path: Path) -> Times:
     """Read a nextest JUnit report, per test.
 
     Returns:
@@ -165,7 +165,7 @@ def nextest_report(source: bytes) -> Times:
 
     """
     out: Times = {}
-    for case in testcases(source):
+    for case in testcases(path):
         if not case.keys() >= {"classname", "name"}:
             msg = "a testcase has no classname and name: the report is not nextest's"
             raise decoded.UndecodableError(msg)
@@ -174,27 +174,27 @@ def nextest_report(source: bytes) -> Times:
     return out
 
 
-def vitest_report(source: bytes) -> Times:
+def vitest_report(path: Path) -> Times:
     """Read the vitest durations report (belt/shard_runner.py's protocol).
 
     Returns:
         Each file's seconds.
 
     """
-    doc = decoded.as_object(decoded.load_json(source), "vitest durations")
+    doc = decoded.as_object(decoded.json_file(path), "vitest durations")
     return {
         file: decoded.as_number(ms, file) / MILLISECONDS for file, ms in doc.items()
     }
 
 
-def go_report(source: bytes) -> Times:
+def go_report(path: Path) -> Times:
     """Read the go reader's report.
 
     Returns:
         Each package go timed, its seconds; a cached one is left out.
 
     """
-    doc = decoded.as_object(decoded.load_json(source), "go durations")
+    doc = decoded.as_object(decoded.json_file(path), "go durations")
     return {
         package: decoded.as_number(taken, package)
         for package, taken in doc.items()
@@ -203,7 +203,7 @@ def go_report(source: bytes) -> Times:
 
 
 # Each runner's report beside its shard's, and its reader.
-FORMATS: dict[str, tuple[str, Callable[[bytes], Times]]] = {
+FORMATS: dict[str, tuple[str, Callable[[Path], Times]]] = {
     "pytest": (".pytest.xml", pytest_report),
     "nextest": (".nextest.xml", nextest_report),
     "vitest": (".vitest.json", vitest_report),
@@ -221,7 +221,7 @@ def collect(directory: Path) -> dict[str, Times]:
     """
     out: dict[str, Times] = {}
     for path in sorted(directory.rglob(f"*{shard.RAN}")):
-        doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+        doc = decoded.as_object(decoded.json_file(path), str(path))
         runner = decoded.as_str(doc.get("runner"), f"{path}: runner")
         if runner not in FORMATS:
             continue
@@ -229,10 +229,10 @@ def collect(directory: Path) -> dict[str, Times]:
         recorded = path.with_name(path.name.removesuffix(shard.RAN) + suffix)
         if recorded.is_file():
             task = decoded.as_str(doc.get("task"), f"{path}: task")
-            out.setdefault(task, {}).update(read(recorded.read_bytes()))
+            out.setdefault(task, {}).update(read(recorded))
     for path in sorted(directory.rglob("lint-*.json")):
         if LINT_REPORT.fullmatch(path.name):
-            out.setdefault(LINTS, {}).update(mise_report(path.read_bytes()))
+            out.setdefault(LINTS, {}).update(mise_report(path))
     return out
 
 

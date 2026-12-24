@@ -30,6 +30,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.rekor_monitor import verdict
+from tests.support import shared as support
 
 # Past the JSON parser's depth: a RecursionError, not a ValueError.
 DEEP = b"[" * 100_000
@@ -176,7 +177,7 @@ CLEAN_EXIT: Reported = {
 @example(b'{"target": "assert signer-certificates", "facts": [1]}')
 def test_never_raises(content: bytes) -> None:
     """A Report comes back, or why it could not be read, by name."""
-    report = verdict.report_of(content)
+    report = support.from_file(verdict.read_report, content)
     if isinstance(report, str):
         named = (
             verdict.NO_REPORT,
@@ -221,6 +222,6 @@ def test_finding_is_red(leg: Reported) -> None:
         "findings": leg["findings"],
         "facts": leg["facts"],
     }
-    report = verdict.report_of(json.dumps(doc).encode())
+    report = support.from_file(verdict.read_report, json.dumps(doc).encode())
     red, _ = verdict.judge(leg["code"], report, saved=leg["saved"])
     assert red

@@ -677,7 +677,7 @@ def test_an_event_file_that_cannot_be_read_is_refused(
     unread(
         monkeypatch,
         capfd,
-        f"the event file {path} cannot be read, so the merge group is unknown"
+        f"{path}: the event file cannot be read, so the merge group is unknown"
         " and unverified: No such file or directory",
     )
 
@@ -703,7 +703,7 @@ def test_an_event_file_that_cannot_be_decoded_is_refused(
     unread(
         monkeypatch,
         capfd,
-        f"the event file {path} cannot be decoded, so the merge group is"
+        f"{path}: the event file cannot be decoded, so the merge group is"
         f" unknown and unverified: {why}",
     )
 

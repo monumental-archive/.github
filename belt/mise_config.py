@@ -85,15 +85,11 @@ def read(path: Path) -> Config:
         Its tasks by name, in the config's order, and its `env`.
 
     Raises:
-        UndecodableError: the file is not TOML, its `tasks` is not a
-            table, or a task is not a definition; the subject is the
-            config's path.
+        UndecodableError: its `tasks` is not a table, or a task is not a
+            definition; the subject is the config's path.
 
     """
-    try:
-        data = decoded.load_toml(path.read_bytes())
-    except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(f"not TOML: {err}", subject=str(path)) from err
+    data = decoded.toml_file(path)
     table = data.get("tasks", {})
     if not decoded.is_object(table):
         raise decoded.UndecodableError("tasks is not a table", subject=str(path))

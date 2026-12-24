@@ -195,7 +195,7 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
                 "the release is done, or the tag was minted outside this job.",
             ],
         )
-    return decoded.as_object(decoded.load_json(plan.read_bytes()), "the release plan")
+    return decoded.as_object(decoded.json_file(plan), "the release plan")
 
 
 def field(document: dict[str, object], *path: str) -> str:

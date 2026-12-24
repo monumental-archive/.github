@@ -31,7 +31,7 @@ import subprocess
 from typing import NamedTuple
 
 from belt import findings, selections
-from belt.decoded import UndecodableError, as_object, is_object, load_toml
+from belt.decoded import UndecodableError, as_object, is_object, toml_file
 from belt.skipped import Skip, skipped
 
 # Architecture tokens as they appear in release asset names, longest
@@ -219,12 +219,13 @@ def candidates(lock_path: pathlib.Path) -> list[Candidate]:
 
     """
     try:
-        data = load_toml(lock_path.read_bytes())
+        data = toml_file(lock_path)
         tools = as_object(data.get("tools", {}), "tools")
     except (OSError, UndecodableError) as exc:
         raise findings.RefusedError(
-            f"CANNOT_JUDGE {lock_path} — the lock did not read",
+            "CANNOT_JUDGE — the lock did not read",
             [str(exc), "Not judged, not passed."],
+            subject=str(lock_path),
         ) from exc
     found: list[Candidate] = []
     for tool, entries in sorted(tools.items()):

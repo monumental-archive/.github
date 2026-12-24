@@ -852,7 +852,7 @@ def test_a_reached_declaration_that_is_not_a_version_is_refused() -> None:
 # (two rows red, two more in RuleTest).
 def test_debian_stables_rustc_is_its_major_minor() -> None:
     """Debian 13's package: the revision and repack say nothing."""
-    got = msrv_plan.read_floor(floor_file(TRIXIE).read_bytes())
+    got = msrv_plan.read_floor(decoded.toml_file(floor_file(TRIXIE)))
     assert got == msrv_plan.Floor((1, 85, 0), TRIXIE)
 
 
@@ -869,7 +869,7 @@ def test_the_forms_debian_writes_are_read(
 ) -> None:
     """An epoch, a tilde, a bare upstream: all name one compiler."""
     text = f'debian_stable_rustc = "{debian}"'
-    assert msrv_plan.read_floor(text.encode()).version == want
+    assert msrv_plan.read_floor(decoded.load_toml(text.encode())).version == want
 
 
 @pytest.mark.parametrize(
@@ -879,19 +879,18 @@ def test_the_forms_debian_writes_are_read(
         ('debian_stable_rustc = "rustc-1.85.1"', "not a Debian rustc"),
         ('debian_stable_rustc = "1.85.1 trixie"', "not a Debian rustc"),
         ("rustc = 1", "debian_stable_rustc is not a string"),
-        ("debian_stable_rustc = ", "Invalid value"),
     ],
 )
 def test_what_is_not_a_rustc_package_version_is_refused(text: str, said: str) -> None:
     """A floor this cannot read must not become a floor of zero."""
     with pytest.raises(decoded.UndecodableError, match=said):
-        msrv_plan.read_floor(text.encode())
+        msrv_plan.read_floor(decoded.load_toml(text.encode()))
 
 
 def test_the_canon_floor_file_reads() -> None:
     """The tracked file itself, so a Renovate bump cannot break it."""
-    text = (MISE / "rust-floor.toml").read_bytes()
-    assert msrv_plan.read_floor(text).version >= (1, 85, 0)
+    table = decoded.toml_file(MISE / "rust-floor.toml")
+    assert msrv_plan.read_floor(table).version >= (1, 85, 0)
 
 
 def converted(promise: str, *deps: dict[str, object]) -> dict[str, object]:
@@ -1159,7 +1158,7 @@ def test_an_unreadable_floor_file_is_red_and_named(
         plan(converted("1.85"), [pin("1.85.0")], floor="1.85")
     refused.value.write()
     err = capfd.readouterr().err
-    assert "the floor file" in err
+    assert re.search(r": /\S+: debian_stable_rustc = .* is not a Debian", err), err
 
 
 @pytest.mark.parametrize(
@@ -1363,7 +1362,7 @@ def test_the_rule_names_what_it_could_not_read(
         msrv_plan.rule(doc, msrv_plan.members(doc), floor, "w")
     refused.value.write()
     said = (
-        f'{TASK}: the floor file {floor}: debian_stable_rustc = "1.85" is not'
+        f'{TASK}: {floor}: debian_stable_rustc = "1.85" is not'
         " a Debian rustc package version\n"
     )
     assert capfd.readouterr() == ("", said)

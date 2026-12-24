@@ -432,10 +432,7 @@ def test_not_utf8_is_the_one_refusal(pins: Pins) -> None:
     pins.plant(STUB, b"jobs: \xff\n")
     with pytest.raises(findings.RefusedError) as refused:
         template_pins.main([])
-    assert str(refused.value) == (
-        "cannot be read as UTF-8: 'utf-8' codec can't decode byte 0xff in"
-        " position 6: invalid start byte"
-    )
+    assert str(refused.value) == "not UTF-8: byte 6 cannot be decoded"
     assert (refused.value.subject, refused.value.status) == (STUB, 2)
 
 
@@ -446,7 +443,7 @@ def test_not_utf8_is_the_launchers_finding(
     pins.plant(STUB, b"jobs: \xff\n")
     assert launcher.ended(lambda: template_pins.main([])) == 2
     err = capfd.readouterr().err
-    assert err.startswith(f"lint:template-pins: {STUB}: cannot be read as UTF-8:"), err
+    assert err == f"lint:template-pins: {STUB}: not UTF-8: byte 6 cannot be decoded\n"
 
 
 def test_no_identity_is_the_launchers_finding(

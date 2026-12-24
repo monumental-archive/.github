@@ -128,9 +128,7 @@ def _rows(path: Path) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, raw in enumerate(
-            decoded.load_text(path.read_bytes()).splitlines(), start=1
-        )
+        for number, raw in enumerate(decoded.text_file(path).splitlines(), start=1)
         if (line := raw.partition("#")[0].strip())
     ]
 
@@ -361,7 +359,7 @@ def drift(config: Path, table: list[Nursery]) -> list[str]:
         it maps without enforcing.
 
     """
-    doc = decoded.as_object(decoded.load_json(config.read_bytes()), str(config))
+    doc = decoded.as_object(decoded.json_file(config), str(config))
     named = Counter(list(nursery_block(doc)))
     recorded = Counter(row.rule for row in table)
     return [

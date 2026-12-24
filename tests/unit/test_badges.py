@@ -380,7 +380,7 @@ def test_a_reuse_that_does_not_parse_is_refused(render: Render) -> None:
     """REUSE.toml that is not TOML: the reader's refusal."""
     done = render({"REUSE.toml": "version = \n"})
     assert done.status == 1
-    assert done.err.startswith(f"{FIX}: REUSE.toml does not parse: "), done.err
+    assert done.err.startswith(f"{FIX}: REUSE.toml: "), done.err
 
 
 def test_no_download_location_says_so(render: Render) -> None:
@@ -1114,22 +1114,24 @@ def test_a_policy_without_the_predicate_refuses(
 
 
 @pytest.mark.parametrize(
-    "files",
+    ("files", "why"),
     [
-        pytest.param({"slsa/policy.json": "{"}, id="not JSON"),
-        pytest.param({}, id="no file"),
+        pytest.param(
+            {"slsa/policy.json": "{"},
+            "Expecting property name enclosed in double quotes",
+            id="not JSON",
+        ),
+        pytest.param({}, "[Errno 2] No such file or directory", id="no file"),
     ],
 )
 def test_a_policy_that_does_not_parse_refuses(
-    files: dict[str, str], render: Render, canon: Canon
+    files: dict[str, str], why: str, render: Render, canon: Canon
 ) -> None:
     """A policy that cannot be read is refused, never read as empty."""
     root = canon(files)
     done = render({})
     assert (done.status, done.err) == (0, "")
-    assert done.out.startswith(f"{FIX}: {root}/slsa/policy.json does not parse: "), (
-        done.out
-    )
+    assert done.out.startswith(f"{FIX}: {root}/slsa/policy.json: {why}"), done.out
 
 
 def test_an_image_with_no_identity_refuses(render: Render, canon: Canon) -> None:
@@ -1139,6 +1141,21 @@ def test_an_image_with_no_identity_refuses(render: Render, canon: Canon) -> None
         render({PUBLISH: publish("oci-image")}),
         f"{FIX}: {root}/security/identity.toml missing — a tree carrying the"
         " belt owes the identity declaration (#579)",
+    )
+
+
+def test_an_identity_that_does_not_decode_is_named(
+    render: Render, canon: Canon
+) -> None:
+    """The declaration is the finding's subject, by its path (#3116)."""
+    root = canon({
+        "slsa/policy.json": json.dumps(POLICY),
+        "security/identity.toml": "[",
+    })
+    refused(
+        render({PUBLISH: publish("oci-image")}),
+        f"{FIX}: {root}/security/identity.toml: Invalid initial character for a"
+        " key part (at end of document)",
     )
 
 

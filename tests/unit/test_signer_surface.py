@@ -300,7 +300,10 @@ def test_a_malformed_declaration_does_not_hide_the_signer(
     [
         (
             "[[surface]\n",
-            "Expected ']]' at the end of an array declaration (at line 1, column 10)",
+            (
+                "security/signing-surface.toml: Expected ']]' at the end of an array"
+                " declaration (at line 1, column 10)"
+            ),
         ),
         ("surface = 1\n", "surface is not a list"),
         ("surface = [1]\n", "surface[0] is not an object"),

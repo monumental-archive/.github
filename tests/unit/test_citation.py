@@ -140,7 +140,7 @@ def test_a_reuse_that_does_not_parse_is_named(
     repo.plant({"REUSE.toml": "x = \n"})
     status, out, err = run(capfd)
     assert (status, out) == (1, [])
-    assert err[0].startswith(f"{TASK}: REUSE.toml does not parse: "), err
+    assert err[0].startswith(f"{TASK}: REUSE.toml: Invalid value "), err
 
 
 def test_no_licence_expression_is_named(

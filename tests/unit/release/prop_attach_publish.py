@@ -125,7 +125,7 @@ def read_manifest(text: str) -> None:
     try:
         names = attach.build_subjects(path)
     except findings.RefusedError as refused:
-        said = str(refused)
+        said = refused.said()
     else:
         assert isinstance(names, list)
         for name in names:
@@ -133,4 +133,6 @@ def read_manifest(text: str) -> None:
         return
     finally:
         path.unlink()
-    assert said.startswith(f"{path} is not "), said
+    # The path is the subject of a file that is not JSON, and in the words
+    # of a document that is not a manifest.
+    assert f": {path}: " in said or f": {path} is not " in said, said

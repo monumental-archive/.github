@@ -143,7 +143,12 @@ def test_a_belt_config_not_toml_is_refused(
     planted.mise(support.listing("audit:custom"))
     status, out, err = run(capfd)
     assert (status, out, len(err)) == (1, [], 1)
-    assert err[0].startswith(f"audit: {planted.config} is not TOML: "), err
+    assert err == [
+        (
+            f"audit: {planted.config}: Expected ']' at the end of a table"
+            " declaration (at line 1, column 7)"
+        )
+    ]
     assert planted.ran() == []
 
 

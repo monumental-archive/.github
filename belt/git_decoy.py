@@ -121,7 +121,7 @@ def state(decoy: pathlib.Path) -> State:
     """
     gitdir = decoy / ".git"
     return State(
-        head=decoded.load_text((gitdir / "HEAD").read_bytes()).strip(),
+        head=decoded.text_file(gitdir / "HEAD").strip(),
         commit=git(decoy, "rev-parse", "HEAD").strip(),
         refs=frozenset(
             git(decoy, "for-each-ref", "--format=%(objectname) %(refname)").splitlines()

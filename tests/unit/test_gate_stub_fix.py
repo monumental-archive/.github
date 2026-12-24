@@ -281,7 +281,10 @@ def test_a_workflow_not_utf8_is_the_launchers_finding(
     assert launcher.ended(lambda: gate_stub_fix.main([])) == 1
     assert capfd.readouterr() == (
         "",
-        "fix:gate-stub: not UTF-8: byte 4 cannot be decoded\n",
+        (
+            "fix:gate-stub: .github/workflows/gate.yml: not UTF-8: byte 4 cannot"
+            " be decoded\n"
+        ),
     )
 
 

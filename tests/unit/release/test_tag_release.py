@@ -511,6 +511,21 @@ def test_a_plan_that_is_not_an_object_ends_the_step(
     assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
 
 
+def test_a_plan_that_does_not_decode_carries_its_file(
+    mint: Mint, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The plan stele wrote is the subject, by its path (#3116)."""
+    mint.stub("stele", STELE_STUB)
+    monkeypatch.setenv("STUB_PLAN", '{"a": ')
+    plan = tmp_path / "tag-plan.json"
+    with pytest.raises(decoded.UndecodableError) as caught:
+        tag_release.derive(plan, "o/r")
+    assert (caught.value.subject, str(caught.value)) == (
+        str(plan),
+        "Expecting value: line 1 column 7 (char 6)",
+    )
+
+
 def test_stele_and_gh_are_handed_the_repository_and_the_plan(
     mint: Mint, monkeypatch: pytest.MonkeyPatch
 ) -> None:

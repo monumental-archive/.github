@@ -477,7 +477,7 @@ def test_an_unreadable_policy_is_this_checks_own_input(planted: Tree) -> None:
     status, out, err = planted.judged()
     assert (status, out) == (1, "")
     assert err == (
-        f"{TASK}: {POLICY} does not read as JSON\n"
+        f"{TASK}: {POLICY}: does not read as JSON\n"
         f"  [Errno 2] No such file or directory: '{POLICY}'\n"
     )
 
@@ -571,7 +571,7 @@ def test_main_refuses_a_duplicate_key_as_json(planted: Tree) -> None:
     assert planted.judged() == (
         1,
         "",
-        f'{TASK}: {POLICY} does not read as JSON\n  duplicate key "evidence"\n',
+        f'{TASK}: {POLICY}: does not read as JSON\n  duplicate key "evidence"\n',
     )
 
 
@@ -587,9 +587,9 @@ def test_every_unreadable_input_is_said(planted: Tree) -> None:
         "",
         (
             f"{TASK}: {POLICY}: evidence.classes is not an object\n"
-            f"{TASK}: {first} does not read\n"
+            f"{TASK}: {first}: does not read\n"
             f"  [Errno 2] No such file or directory: '{first}'\n"
-            f"{TASK}: {second} does not read\n"
+            f"{TASK}: {second}: does not read\n"
             f"  [Errno 2] No such file or directory: '{second}'\n"
         ),
     )
@@ -639,7 +639,7 @@ def test_main_with_a_readable_policy_is_red_on_an_unreadable_workflow(
         1,
         "",
         (
-            f"{TASK}: {missing} does not read\n"
+            f"{TASK}: {missing}: does not read\n"
             f"  [Errno 2] No such file or directory: '{missing}'\n"
         ),
     )
@@ -655,7 +655,8 @@ def test_an_unreadable_workflow_raises_its_refusal(planted: Tree) -> None:
         pp.main([])
     assert raised.value.message == "the join's inputs"
     [refused] = raised.value.exceptions
-    assert str(refused) == f"{missing} does not read"
+    assert isinstance(refused, findings.RefusedError)
+    assert (refused.subject, str(refused)) == (missing, "does not read")
 
 
 def test_main_says_every_broken_join_once(planted: Tree) -> None:

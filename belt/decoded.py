@@ -14,12 +14,18 @@ pure-Python reader, whose limit is the same everywhere; its `nan` and
 `inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, the
 same bytes refused, and its lines read as `Path.read_text()` reads a
 file, with universal newlines: a CRLF and a lone CR each read as LF.
-Every file the belt reads as text is read through `load_text`, so a
+Every file the belt reads as text is read through `text_file`, so a
 file that is not UTF-8 is refused in one wording wherever it is met,
 and a CRLF file reads as it did before (#2638). JSON and TOML are
 parsed from the decoded bytes with their line breaks untouched: each
 parser judges its own, so the lone CR TOML refuses stays refused, and
 a refusal's position counts the document's own characters.
+
+Each loader has a reader that takes a path, `json_file`, `toml_file`,
+`text_file` and `xml_file`, whose refusal carries the file as its
+subject (#3116). The loaders take bytes, for what is not a file the
+caller reads: a tool's output, a request's answer, a member of an
+archive.
 
 XML is read for its elements alone (#2664): each element's name and
 attributes, in document order, which is all a test runner's JUnit
@@ -47,7 +53,8 @@ from xml.parsers import expat
 from belt import findings
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
+    from pathlib import Path
 
 # The deepest JSON nesting load_json reads. The deepest document the
 # canon reads today, a CycloneDX SBOM's nested components, is under 40.
@@ -55,13 +62,14 @@ MAX_DEPTH = 512
 
 
 class UndecodableError(findings.RefusedError, ValueError):
-    """A document refused: the text says what was wrong, never where.
+    """A document refused: the words say what was wrong.
 
-    A refusal (#2706): a command that lets it go is ended by the
-    launcher with its words as one finding, never a traceback. A
-    catcher that knows the file raises its own refusal with that
-    subject, `from` this one. It is a `ValueError` too, as it was
-    first: a catcher that names `ValueError` catches it still.
+    The subject is the file where one was read (`json_file` and its
+    siblings), and empty where the bytes were handed in (#3116). A
+    refusal (#2706): a command that lets it go is ended by the
+    launcher with its words as one finding, never a traceback. It is a
+    `ValueError` too, as it was first: a catcher that names
+    `ValueError` catches it still.
     """
 
 
@@ -228,6 +236,56 @@ def load_toml(source: bytes) -> dict[str, object]:
     )
 
 
+def _file[T](path: Path, load: Callable[[bytes], T]) -> T:
+    """Decode a file's bytes with `load`, a refusal carrying the file.
+
+    Returns:
+        What `load` returns.
+
+    Raises:
+        UndecodableError: `load` refused the bytes, in its words; the
+            subject is the path.
+
+    """
+    try:
+        return load(path.read_bytes())
+    except UndecodableError as err:
+        raise UndecodableError(str(err), subject=str(path)) from None
+
+
+def json_file(path: Path) -> object:
+    """Read a file that is one strict JSON document (#3116).
+
+    A file that cannot be read is the system's `OSError`, which names
+    it: whether the file is there is the caller's question.
+
+    Returns:
+        The value, to be narrowed by the caller.
+
+    """
+    return _file(path, load_json)
+
+
+def toml_file(path: Path) -> dict[str, object]:
+    """Read a file that is one TOML document, as `json_file` reads JSON.
+
+    Returns:
+        The top-level table.
+
+    """
+    return _file(path, load_toml)
+
+
+def text_file(path: Path) -> str:
+    """Read a file that is UTF-8 text, as `json_file` reads JSON.
+
+    Returns:
+        The text, its line breaks as `load_text` reads them.
+
+    """
+    return _file(path, load_text)
+
+
 type Element = tuple[str, dict[str, str]]
 
 
@@ -265,6 +323,16 @@ def load_xml(source: bytes) -> list[Element]:
     except expat.ExpatError as exc:
         raise UndecodableError(str(exc)) from None
     return elements
+
+
+def xml_file(path: Path) -> list[Element]:
+    """Read a file that is one XML document, as `json_file` reads JSON.
+
+    Returns:
+        Each element's name and attributes, in document order.
+
+    """
+    return _file(path, load_xml)
 
 
 def is_object(value: object) -> TypeIs[dict[str, object]]:

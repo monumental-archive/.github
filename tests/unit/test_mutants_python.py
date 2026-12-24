@@ -417,7 +417,7 @@ def test_a_setup_cfg_that_does_not_parse_is_red_by_name(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        "audit:mutants: python: setup.cfg does not parse: While reading from"
+        "audit:mutants: setup.cfg: does not parse: While reading from"
         " '<string>' [line  2]: section 'mutmut' already exists\n"
     )
 

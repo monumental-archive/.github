@@ -184,22 +184,6 @@ def spliced(text: str, marker: str, table: list[str]) -> str:
     return "".join(f"{line}\n" for line in out)
 
 
-def read(path: str) -> bytes:
-    """Read one input's bytes.
-
-    Returns:
-        Its bytes.
-
-    Raises:
-        RenderError: it cannot be read.
-
-    """
-    try:
-        return Path(path).read_bytes()
-    except OSError as error:
-        raise RenderError(str(error), subject=path) from error
-
-
 def document(path: str) -> str:
     """Read one document the tables are rendered into.
 
@@ -211,8 +195,8 @@ def document(path: str) -> str:
 
     """
     try:
-        return decoded.load_text(read(path))
-    except decoded.UndecodableError as error:
+        return decoded.text_file(Path(path))
+    except (OSError, decoded.UndecodableError) as error:
         raise RenderError(str(error), subject=path) from error
 
 
@@ -229,8 +213,8 @@ def render() -> dict[str, str]:
     data: dict[str, dict[str, object]] = {}
     for source in (LEVELS, REQUIREMENTS):
         try:
-            data[source] = decoded.load_toml(read(source))
-        except decoded.UndecodableError as error:
+            data[source] = decoded.toml_file(Path(source))
+        except (OSError, decoded.UndecodableError) as error:
             raise RenderError(str(error), subject=source) from error
     out: dict[str, str] = {}
     for table in TABLES:

@@ -325,8 +325,8 @@ def rejudged(found: Graph) -> list[str]:
 def orchestrator(name: str) -> Graph | None:
     """Read one tracked workflow as an orchestrator.
 
-    A workflow yq cannot read, or one not of a workflow's shape, is a
-    ValueError.
+    A workflow yq cannot read, or one not of a workflow's shape, is an
+    UndecodableError.
 
     Returns:
         Its graph, or None when it declares no workflow_call.
@@ -373,8 +373,10 @@ def main(argv: list[str]) -> int:
     for name in tracked.tracked(*ORCHESTRATORS):
         try:
             found = orchestrator(name)
-        except ValueError as err:
-            refused.append(findings.RefusedError(str(err), status=EXIT_ERROR))
+        except decoded.UndecodableError as err:
+            refused.append(
+                findings.RefusedError(str(err), subject=name, status=EXIT_ERROR)
+            )
             break
         if found is None:
             continue

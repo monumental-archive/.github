@@ -218,7 +218,7 @@ def load(path: Path = TABLE) -> Costs:
             must be.
 
     """
-    doc = decoded.load_toml(path.read_bytes())
+    doc = decoded.toml_file(path)
     shards = decoded.as_object(doc.get("shards"), "shards")
     named = decoded.as_array(shards.get("platforms"), "shards.platforms")
     platforms = [decoded.as_str(p, "shards.platforms") for p in named]
@@ -363,7 +363,7 @@ def read_counts(files: list[str], root: Path, costs: Costs) -> Counts:
     if FILE not in files:
         return Counts()
     try:
-        doc = decoded.load_toml((root / FILE).read_bytes())
+        doc = decoded.toml_file(root / FILE)
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(str(err), subject=FILE) from err
     return counts_of(doc, costs)
@@ -803,7 +803,7 @@ def language_lines(leg: str) -> list[str]:
         `<language>-shards` and `<language>-of` for each language.
 
     """
-    counts = plan_languages(leg, load(), tracked(), Path.cwd())
+    counts = plan_languages(leg, load(), tracked(), Path())
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
         counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
@@ -854,7 +854,7 @@ def untimed(directory: Path) -> list[str]:
     """
     red: list[str] = []
     for path in sorted(directory.rglob(f"*{shard.RAN}")):
-        doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+        doc = decoded.as_object(decoded.json_file(path), str(path))
         runner = decoded.as_str(doc.get("runner"), f"{path}: runner")
         ran = decoded.as_array(doc.get("ran"), f"{path}: ran")
         if runner not in shard_times.FORMATS or not ran:

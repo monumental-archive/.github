@@ -16,6 +16,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hypothesis import example, given
@@ -23,6 +24,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings
 from belt.release import repro_resolve as resolve
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     import random
@@ -88,7 +90,7 @@ def read(doc: object) -> bool:
         The answer.
 
     """
-    return resolve.types_its_entries(json.dumps(doc).encode())
+    return resolve.types_its_entries(doc)
 
 
 # V: the first entry decides; the rest, in any order, do not.
@@ -109,22 +111,23 @@ def test_the_rest_never_moves_it(
 @example(ENTRIES_OBJECT)
 def test_any_json(doc: object) -> None:
     """Any JSON document: an answer, or the step's own refusal."""
-    read_bytes(json.dumps(doc).encode())
-
-
-@given(st.binary())
-def test_any_bytes(manifest: bytes) -> None:
-    """Any bytes: an answer, or the step's own refusal."""
-    read_bytes(manifest)
-
-
-def read_bytes(manifest: bytes) -> None:
-    """Hold one manifest's reading to a bool or the refusal."""
     try:
-        typed = resolve.types_its_entries(manifest)
+        typed = resolve.types_its_entries(doc)
     except findings.RefusedError as refused:
         said = str(refused)
     else:
         assert isinstance(typed, bool)
         return
     assert said.startswith(f"{resolve.MANIFEST} is not "), said
+
+
+@given(st.binary())
+def test_any_bytes(manifest: bytes) -> None:
+    """Any bytes: a document, or the refusal naming the file."""
+    try:
+        support.from_file(resolve.document, manifest)
+    except findings.RefusedError as refused:
+        named = refused.subject
+    else:
+        return
+    assert Path(named).name == "document"

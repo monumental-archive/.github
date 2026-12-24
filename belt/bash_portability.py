@@ -192,8 +192,8 @@ def hits(name: str, text: str) -> str:
 def traps(names: list[str]) -> int:
     """Hold the EXIT traps to the guard, through belt/exit_trap.py.
 
-    exit_trap.py reads each file as UTF-8, strictly, and its error does
-    not name the file, so a file it could not read is named here first.
+    exit_trap.py reads each file as UTF-8, strictly. A file it could not
+    read is refused here first, with this command's status.
 
     Returns:
         exit_trap.py's status, after its report.
@@ -204,7 +204,7 @@ def traps(names: list[str]) -> int:
     """
     for name in names:
         try:
-            decoded.load_text(Path(name).read_bytes())
+            decoded.text_file(Path(name))
         except (OSError, decoded.UndecodableError) as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR

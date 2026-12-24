@@ -107,19 +107,19 @@ def event(subject: str) -> tuple[str, dict[str, object]]:
         annotate=True,
     )
     try:
-        found = decoded.as_object(
-            decoded.load_json(Path(path).read_bytes()), "the event"
-        )
+        found = decoded.as_object(decoded.json_file(Path(path)), "the event")
     except OSError as err:
         raise findings.RefusedError(
-            f"the event file {path} cannot be read, so {subject} is"
+            f"the event file cannot be read, so {subject} is"
             f" unknown and unverified: {err.strerror}",
+            subject=path,
             annotate=True,
         ) from None
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"the event file {path} cannot be decoded, so {subject} is"
+            f"the event file cannot be decoded, so {subject} is"
             f" unknown and unverified: {err}",
+            subject=path,
             annotate=True,
         ) from None
     return path, found

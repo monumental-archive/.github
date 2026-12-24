@@ -98,10 +98,10 @@ def surface(raw: str) -> str:
 
     """
     try:
-        text = decoded.load_text(Path(raw).read_bytes())
+        text = decoded.text_file(Path(raw))
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
-            f"cannot read the generated schema: {raw}: {err}"
+            f"cannot read the generated schema: {err}", subject=raw
         ) from err
     generated = normalise(text)
     if not generated:
@@ -128,9 +128,9 @@ def recorded(snapshot: str) -> str:
             [f"run `mise run {FIX}` to write it, read it, and commit it"],
         )
     try:
-        return decoded.load_text(Path(snapshot).read_bytes())
+        return decoded.text_file(Path(snapshot))
     except (OSError, decoded.UndecodableError) as err:
-        raise findings.RefusedError(f"cannot read {snapshot}: {err}") from err
+        raise findings.RefusedError(f"cannot be read: {err}", subject=snapshot) from err
 
 
 def check(raw: str, snapshot: str) -> list[findings.RefusedError]:

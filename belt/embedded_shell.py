@@ -188,7 +188,7 @@ def rewrite(path: Path) -> int:
     """
     # The values first: `runs` refuses a file that does not read, by name.
     found = list(linted(path))
-    lines = decoded.load_text(path.read_bytes()).split("\n")
+    lines = decoded.text_file(path).split("\n")
     changed, lines = rewritten(lines, found, shfmt)
     if changed:
         path.write_text("\n".join(lines))
@@ -326,18 +326,14 @@ def check(path: Path, source_path: Path) -> list[str]:
 def rewrite_all(files: list[str]) -> int:
     """Format every literal `run:` block in files, in place.
 
+    A file yq cannot parse is `run_values.runs`' refusal, on the file: it
+    is never read as empty.
+
     Returns:
         The process exit status.
 
-    Raises:
-        findings.RefusedError: yq cannot parse a file, by name: it is
-            never read as empty.
-
     """
-    try:
-        total = sum(rewrite(Path(f)) for f in files)
-    except ValueError as err:
-        raise findings.RefusedError(str(err)) from err
+    total = sum(rewrite(Path(f)) for f in files)
     print(f"embedded-shell: reformatted {total} run: block(s)")
     return 0
 
@@ -357,8 +353,8 @@ def lint_all(files: list[str]) -> int:
         for f in files:
             try:
                 red += check(Path(f), source_path)
-            except ValueError as err:
-                red.append(str(err))
+            except decoded.UndecodableError as err:
+                red.append(f"{f}: {err}")
     for line in red:
         findings.finding("", line)
     if red:

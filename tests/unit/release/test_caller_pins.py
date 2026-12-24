@@ -13,7 +13,7 @@ from typing import Protocol
 
 import pytest
 
-from belt import findings, launcher
+from belt import decoded, findings, launcher
 from belt.release import caller_pins
 from tests.support import shared as support
 
@@ -970,4 +970,16 @@ def test_no_config_is_one_refusal(repo: Repo) -> None:
         "",
         1,
         True,
+    )
+
+
+def test_a_config_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """A mise config that is not TOML, named by its path (#3116)."""
+    path = tmp_path / "mise.toml"
+    path.write_text("[tools")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        caller_pins.tools_of(path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expected ']' at the end of a table declaration (at end of document)",
     )

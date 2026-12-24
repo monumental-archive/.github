@@ -679,21 +679,24 @@ def test_no_digest_from_the_push(
 ) -> None:
     """Absent, malformed or missing metadata: each message and why, no record."""
     meta_file = harness.tmp / "meta.json"
+    on_file = f"{meta_file}: "
     rows = [
         (
             dumps({"containerimage.digest": "sha256:abc"}),
+            "",
             "sha256:abc is not sha256:<64 lowercase hex>",
         ),
         (
             dumps({"containerimage.digest": AMD.upper()}),
+            "",
             f"{AMD.upper()} is not sha256:<64 lowercase hex>",
         ),
-        (dumps({"image.name": "x"}), "containerimage.digest is not a string"),
-        (dumps([AMD]), "the metadata is not an object"),
-        ("not json", "Expecting value: line 1 column 1 (char 0)"),
-        (None, f"[Errno 2] No such file or directory: '{meta_file}'"),
+        (dumps({"image.name": "x"}), on_file, "containerimage.digest is not a string"),
+        (dumps([AMD]), on_file, "the metadata is not an object"),
+        ("not json", on_file, "Expecting value: line 1 column 1 (char 0)"),
+        (None, on_file, f"[Errno 2] No such file or directory: '{meta_file}'"),
     ]
-    for meta, why in rows:
+    for meta, subject, why in rows:
         for argv, message in [
             (oci_push(harness.tmp), "no digest from the push"),
             (pgrx_push(harness.tmp), "no index digest from the push"),
@@ -709,7 +712,7 @@ def test_no_digest_from_the_push(
             )
             out = "".join(capfd.readouterr())
             assert code == 1, out
-            assert f"::error::registry: {message}: {why}\n" in out
+            assert f"::error::registry: {subject}{message}: {why}\n" in out
             assert not (harness.tmp / "digests" / "amd64").exists()
             assert not (harness.tmp / "digests" / "pg17.json").exists()
 

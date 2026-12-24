@@ -424,14 +424,14 @@ def reported(report: Path) -> dict[str, int]:
 
     """
     try:
-        return report_runs(decoded.load_json(report.read_bytes()))
+        return report_runs(decoded.json_file(report))
     except OSError as err:
         raise findings.RefusedError(
-            f"no vitest JSON report at {report} ({err.__class__.__name__})"
+            f"no vitest JSON report ({err.__class__.__name__})", subject=str(report)
         ) from err
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"no vitest JSON report at {report} ({err})"
+            f"no vitest JSON report ({err})", subject=str(report)
         ) from err
 
 
@@ -578,7 +578,7 @@ def leaked(listing: Path, files: list[str]) -> list[str]:
         Those files, in the order given.
 
     """
-    found = listed_files(decoded.load_json(listing.read_bytes()))
+    found = listed_files(decoded.json_file(listing))
     return [f for f in files if str(Path(f).resolve()) in found]
 
 
@@ -687,11 +687,12 @@ def collects_none(
         found = leaked(listing, files)
     except OSError as err:
         raise findings.RefusedError(
-            f"no readable vitest file list at {listing} ({err.__class__.__name__})"
+            f"no readable vitest file list ({err.__class__.__name__})",
+            subject=str(listing),
         ) from err
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"no readable vitest file list at {listing} ({err})"
+            f"no readable vitest file list ({err})", subject=str(listing)
         ) from err
     if found:
         raise findings.RefusedError(

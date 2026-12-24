@@ -140,7 +140,7 @@ def emit(*lines: str) -> None:
 
 
 def read_json(source: bytes, where: str) -> object:
-    """Decode a document a tool printed or a file held.
+    """Decode a document a tool printed.
 
     Returns:
         The value.
@@ -249,9 +249,7 @@ def blast_radius(repo: str) -> dict[str, object]:
 
     """
     canonical = ROOT / stele_findings.POLICY
-    policy = decoded.as_object(
-        read_json(canonical.read_bytes(), "the policy"), "the policy"
-    )
+    policy = decoded.as_object(decoded.json_file(canonical), "the policy")
     blast = policy.get("blastRadius")
     if decoded.is_object(blast):
         blast.pop("canary", None)
@@ -382,14 +380,8 @@ def resolved_crates() -> Resolved:
     Returns:
         Each package of the lockfile.
 
-    Raises:
-        findings.RefusedError: the lockfile is not TOML.
-
     """
-    try:
-        lock = decoded.load_toml(Path("Cargo.lock").read_bytes())
-    except decoded.UndecodableError as exc:
-        raise findings.RefusedError(f"Cargo.lock is not readable: {exc}") from None
+    lock = decoded.toml_file(Path("Cargo.lock"))
     out = set()
     for listed in decoded.as_array(lock.get("package") or [], "Cargo.lock's packages"):
         package = decoded.as_object(listed, "a Cargo.lock package")
@@ -552,9 +544,7 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
 
     """
     _, name = repo.split("/")
-    plan = decoded.as_object(
-        read_json(plan_path.read_bytes(), "the release plan"), "the plan"
-    )
+    plan = decoded.as_object(decoded.json_file(plan_path), "the plan")
     subject, branch = releasable(plan)
     number = release_pr(repo, branch, subject)
     report = blast_radius(repo)
@@ -617,6 +607,8 @@ def main(argv: list[str]) -> int:
         emit("merge=false", f"reason={no}")
         return 0
     except decoded.UndecodableError as shape:
-        raise findings.RefusedError(f"cannot decide: {shape}") from shape
+        raise findings.RefusedError(
+            f"cannot decide: {shape}", subject=shape.subject
+        ) from shape
     emit("merge=true", f"pr={number}", f"reason={reason}")
     return 0

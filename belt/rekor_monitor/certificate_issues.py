@@ -98,18 +98,7 @@ def filed_title(index: int) -> re.Pattern[str]:
 def read_report(path: Path) -> Report:
     """Read stele's report file, every finding decoded where it is read.
 
-    No file is no report: `report_of` refuses it as it refuses an empty
-    one.
-
-    Returns:
-        The report's log and findings.
-
-    """
-    return report_of(path.read_bytes() if path.is_file() else b"")
-
-
-def report_of(content: bytes) -> Report:
-    """Decode stele's report from its bytes.
+    No file is no report, and so is an empty one.
 
     Returns:
         The report's log and findings.
@@ -120,15 +109,17 @@ def report_of(content: bytes) -> Report:
             subject is not a CT index.
 
     """
-    if not content:
+    if not path.is_file() or path.stat().st_size == 0:
         raise findings.RefusedError(NO_REPORT, status=EXIT_ERROR)
     # Not UTF-8, past the parser's digit limit or its depth: each was a
     # traceback, exit 1, until prop_certificate_issues.py read bytes (#1557).
     try:
-        report = decoded.load_json(content)
+        report = decoded.json_file(path)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"stele's report is not JSON: {err}", status=EXIT_ERROR
+            f"stele's report is not JSON: {err}",
+            subject=err.subject,
+            status=EXIT_ERROR,
         ) from err
     if not decoded.is_object(report) or report.get("target") != TARGET:
         raise findings.RefusedError(
@@ -371,7 +362,9 @@ def main(argv: list[str]) -> int:
         done = file_all(repo, read_report(args.report), args.run_url)
     except findings.RefusedError as refused:
         raise findings.RefusedError(
-            f"{refused}; the checkpoint is not saved", status=refused.status
+            f"{refused}; the checkpoint is not saved",
+            subject=refused.subject,
+            status=refused.status,
         ) from refused
     for line in done:
         print(f"findings: {line}")

@@ -256,7 +256,7 @@ def check(names: list[str]) -> None:
     for name in names:
         path = Path(name)
         try:
-            text = decoded.load_text(path.read_bytes())
+            text = decoded.text_file(path)
         except FileNotFoundError:
             continue
         except decoded.UndecodableError as err:

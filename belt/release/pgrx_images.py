@@ -210,7 +210,7 @@ def extension_name(tree: Path) -> str:
     return controls[0]
 
 
-def read_object(path: Path, load: Callable[[bytes], object]) -> dict[str, object]:
+def read_object(path: Path, load: Callable[[Path], object]) -> dict[str, object]:
     """Read a file the proof is given, decoded by `load`.
 
     Returns:
@@ -222,7 +222,7 @@ def read_object(path: Path, load: Callable[[bytes], object]) -> dict[str, object
 
     """
     try:
-        return decoded.as_object(load(path.read_bytes()), "the document")
+        return decoded.as_object(load(path), "the document")
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(str(err), subject=str(path), annotate=True) from err
 
@@ -238,7 +238,7 @@ def base_image(table: Path, pg: str) -> str:
             table, it has no row for the major, or the row is not a reference.
 
     """
-    rows = read_object(table, decoded.load_toml).get("build", {})
+    rows = read_object(table, decoded.toml_file).get("build", {})
     # `build` must be a table and its row a reference: `build = false`
     # and a row of `[]` died here as a TypeError, and `build = "x16"`
     # matched pg 16 as a substring (#1556).
@@ -284,7 +284,7 @@ def record_digest(record: Path) -> str:
         reference built from it is refused as unpinned.
 
     """
-    digest = read_object(record, decoded.load_json).get("digest")
+    digest = read_object(record, decoded.json_file).get("digest")
     return digest if isinstance(digest, str) else ""
 
 

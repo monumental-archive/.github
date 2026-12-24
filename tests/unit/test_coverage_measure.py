@@ -12,6 +12,7 @@ just its status.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from typing import TYPE_CHECKING
 
@@ -661,7 +662,10 @@ def test_a_vitest_summary_that_is_not_json_is_refused_by_the_loader(
     (ts_dir / "lcov.info").write_text("TN:\n")
     status, out, err = row.main()
     assert (status, out) == (1, "")
-    assert err == f"{LABEL}: the vitest report could not be read: {NOT_JSON}\n"
+    assert err == (
+        f"{LABEL}: {ts_dir / 'coverage-summary.json'}: the vitest report could not"
+        f" be read: {NOT_JSON}\n"
+    )
 
 
 def test_a_total_over_nothing_is_refused(row: Row) -> None:
@@ -1445,7 +1449,10 @@ def test_a_python_report_that_is_not_json_is_refused_by_the_loader(
     coverage_stub(row, 'echo not json > "${@: -1}"')
     status, out, err = row.main()
     assert (status, out) == (1, "")
-    assert err == f"{LABEL}: the Python report could not be read: {NOT_JSON}\n"
+    assert re.fullmatch(
+        rf"{LABEL}: \S+: the Python report could not be read: {re.escape(NOT_JSON)}\n",
+        err,
+    ), err
 
 
 def test_a_report_coverage_never_wrote_reads_nothing(row: Row) -> None:

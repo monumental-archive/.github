@@ -126,7 +126,7 @@ def _take(target: Path, run: str) -> str | None:
     owner = target / OWNER
     with (target / LOCK).open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        held = decoded.load_text(owner.read_bytes()).strip() if owner.exists() else run
+        held = decoded.text_file(owner).strip() if owner.exists() else run
         if held != run and live(held):
             return held
         tag(target)

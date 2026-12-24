@@ -436,7 +436,7 @@ def open_release() -> int:
     sha = inputs.required("GITHUB_SHA")
     slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
     extra = inputs.stated("EXTRA_FILES", "the files later steps derived, or blank")
-    plan = decoded.as_object(decoded.load_json(plan_path.read_bytes()), "the plan")
+    plan = decoded.as_object(decoded.json_file(plan_path), "the plan")
     release = Release(repo, plan)
     stated = {
         "version": release.version,

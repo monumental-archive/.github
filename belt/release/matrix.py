@@ -175,10 +175,10 @@ def load(mapping: Path) -> BaseImages:
 
     """
     try:
-        doc = decoded.load_toml(mapping.read_bytes())
+        doc = decoded.toml_file(mapping)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"{MAPPING_NAME} is not TOML: {err}", annotate=True
+            str(err), subject=err.subject, annotate=True
         ) from err
     floor = doc.get("floor", {})
     if not decoded.is_object(floor):

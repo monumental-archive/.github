@@ -79,7 +79,7 @@ def versions(path: Path) -> list[str]:
         decoded's UndecodableError, naming the field.
 
     """
-    doc = decoded.load_toml(path.read_bytes())
+    doc = decoded.toml_file(path)
     found: list[str] = []
     packages = decoded.as_array(doc.get("package", []), "[[package]]")
     for i, entry in enumerate(packages, 1):

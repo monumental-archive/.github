@@ -170,7 +170,7 @@ def main(argv: list[str]) -> int:
     canon = identity.repository()
     refused = []
     for path in map(Path, workflows):
-        text = decoded.load_text(path.read_bytes())
+        text = decoded.text_file(path)
         if not caller(text.split("\n"), canon):
             continue
         new = fix(text)

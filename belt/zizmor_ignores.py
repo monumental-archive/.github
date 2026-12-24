@@ -126,7 +126,7 @@ def dead(files: list[str], covered: Spans) -> list[tuple[str, int, str]]:
     """
     found: list[tuple[str, int, str]] = []
     for name in files:
-        text = decoded.load_text(Path(name).read_bytes())
+        text = decoded.text_file(Path(name))
         for line, audit in ignores(text):
             if audit not in covered.get((name, line - 1), set()):
                 found.append((name, line, audit))

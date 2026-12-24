@@ -594,6 +594,30 @@ def test_stored_times_off_their_shape_are_refused_by_name(
     assert str(caught.value) == message.format(path=path)
 
 
+def test_stored_times_that_do_not_decode_carry_their_file(tmp_path: Path) -> None:
+    """A times file that is not JSON is named by its path (#3116)."""
+    path = tmp_path / "shard-times.json"
+    path.write_text('{"a": ')
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard.stored(path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expecting value: line 1 column 7 (char 6)",
+    )
+
+
+def test_a_report_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """A shard's report that is not JSON is named by its path (#3116)."""
+    path = tmp_path / f"x{shard.RAN}"
+    path.write_text('{"a": ')
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard.load(tmp_path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expecting value: line 1 column 7 (char 6)",
+    )
+
+
 @pytest.mark.parametrize(
     "values",
     [

@@ -590,11 +590,9 @@ def main(argv: list[str], now: float | None = None) -> int:
         return digest()
     workflow = args.canon / ".github" / "workflows" / "ci.yml"
     try:
-        version = mise_version(decoded.load_text(workflow.read_bytes()))
+        version = mise_version(decoded.text_file(workflow))
         belt = belt_hash((args.canon / "mise" / "mise.lock").read_bytes())
         plat = target(platform.system(), platform.machine())
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(str(err), subject=str(workflow)) from err
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     clock = time.time() if now is None else now

@@ -425,7 +425,7 @@ def cannot_read(lock: pathlib.Path, said: str) -> str:
 
     """
     return (
-        f"{TASK}: CANNOT_JUDGE {lock} — the lock did not read\n"
+        f"{TASK}: {lock}: CANNOT_JUDGE — the lock did not read\n"
         f"  {said}\n"
         "  Not judged, not passed.\n"
     )
@@ -459,9 +459,9 @@ def test_a_lock_that_does_not_read_is_refused(
         refused.value.subject,
         refused.value.status,
     ) == (
-        f"CANNOT_JUDGE {lock} — the lock did not read",
+        "CANNOT_JUDGE — the lock did not read",
         (said, "Not judged, not passed."),
-        "",
+        str(lock),
         1,
     )
 

@@ -30,7 +30,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import bestpractices_drift, findings, identity, tracked
+from belt import bestpractices_drift, decoded, findings, identity, tracked
 from belt.skipped import skipped
 
 TASK = "lint:bestpractices"
@@ -84,12 +84,12 @@ def judged(path: str, canon_url: str) -> list[findings.RefusedError]:
         A refusal per problem, in rule order; none when it is clean.
 
     """
-    data = Path(path).read_bytes()
+    size = Path(path).stat().st_size
     refused: list[findings.RefusedError] = []
     document: dict[str, object] = {}
     answers: dict[str, str | None] = {}
     try:
-        document = bestpractices_drift.load(data, path)
+        document = bestpractices_drift.an_object(decoded.json_file(Path(path)), path)
         answers = bestpractices_drift.answers(document, path)
     except findings.RefusedError as unread:
         refused.append(unread)
@@ -102,10 +102,10 @@ def judged(path: str, canon_url: str) -> list[findings.RefusedError]:
                 subject=path,
             )
         )
-    if len(data) > MAX_FILE_SIZE:
+    if size > MAX_FILE_SIZE:
         refused.append(
             findings.RefusedError(
-                f"{len(data)} bytes exceeds MAX_FILE_SIZE ({MAX_FILE_SIZE});",
+                f"{size} bytes exceeds MAX_FILE_SIZE ({MAX_FILE_SIZE});",
                 [
                     (
                         "the app checks the size before downloading and skips the file"

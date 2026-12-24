@@ -34,7 +34,7 @@ import pathlib
 import re
 
 from belt import findings, tracked
-from belt.decoded import UndecodableError, load_toml
+from belt.decoded import UndecodableError, toml_file
 from belt.project_licence import expressions
 from belt.skipped import skipped
 from belt.typed_std import required
@@ -79,8 +79,8 @@ def judged(root: pathlib.Path, path: str, texts: set[str]) -> list[str]:
         One message per defect in it; empty when it is whole.
 
     """
-    raw = (root / path).read_bytes()
-    if PLACEHOLDER.encode() in raw:
+    source = root / path
+    if PLACEHOLDER.encode() in source.read_bytes():
         return [
             (
                 f"{path} still carries the scaffold's {PLACEHOLDER} "
@@ -88,7 +88,7 @@ def judged(root: pathlib.Path, path: str, texts: set[str]) -> list[str]:
             )
         ]
     try:
-        config = load_toml(raw)
+        config = toml_file(source)
     except UndecodableError as error:
         return [f"{path} does not parse: {error}"]
     try:

@@ -147,7 +147,7 @@ def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
 
     """
     rows = decoded.as_object(
-        decoded.load_toml(table.read_bytes()).get("build", {}), f"[build] in {table}"
+        decoded.toml_file(table).get("build", {}), f"[build] in {table}"
     )
     images = [
         (pg, decoded.as_str(ref, f"pg{pg} in {table}")) for pg, ref in rows.items()
@@ -514,7 +514,7 @@ def generate(args: Args) -> int:
         return status
     answers = previous_release.write_record(rows, controls, args.version, RECORD)
     say(f"installable set recorded in {RECORD}:")
-    for line in decoded.load_text(Path(RECORD).read_bytes()).splitlines():
+    for line in decoded.text_file(Path(RECORD)).splitlines():
         say(f"  {line}")
     files = [RECORD]
     if args.version in published:

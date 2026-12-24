@@ -4,7 +4,8 @@ The rows: each refusal of `load_json` and `load_toml` by its message
 (a duplicate key, `NaN`, `Infinity`, overflow, depth, bytes that are
 not UTF-8, a syntax error), `load_text`'s universal newlines beside
 each parser judging its own line breaks, each reader narrowing or
-refusing by `where`, and the XML reader. A refusal is
+refusing by `where`, the XML reader, and the four file readers, whose
+refusal carries the path (#3116). A refusal is
 `findings.RefusedError` (#2706): its words, no subject and status 1,
 and a command that lets it go is ended by the launcher as its one
 finding, never a traceback. The law that it alone parses is
@@ -13,6 +14,7 @@ tests/repo/test_decoded.py's.
 
 import json
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +23,8 @@ from belt import decoded, findings, launcher
 DEEP = 100_000
 # A raising reader: a decoded value and where it came from.
 Reader = Callable[[object, str], object]
+# A reader of a file that is one document.
+FileReader = Callable[[Path], object]
 
 
 # Strict JSON: every input is a value or one named refusal.
@@ -332,6 +336,58 @@ def test_load_xml_refuses_by_name(source: bytes, message: str) -> None:
     with pytest.raises(decoded.UndecodableError) as caught:
         decoded.load_xml(source)
     assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    ("read", "load", "source"),
+    [
+        pytest.param(decoded.toml_file, decoded.load_toml, b"[a", id="toml"),
+        pytest.param(decoded.json_file, decoded.load_json, b'{"a": ', id="json"),
+        pytest.param(decoded.text_file, decoded.load_text, b"a\xff", id="text"),
+        pytest.param(decoded.xml_file, decoded.load_xml, b"<a>", id="xml"),
+    ],
+)
+def test_a_file_that_does_not_decode_carries_its_path(
+    read: FileReader, load: Callable[[bytes], object], source: bytes, tmp_path: Path
+) -> None:
+    """The subject is the path, the words the loader's own (#3116)."""
+    path = tmp_path / "document"
+    path.write_bytes(source)
+    with pytest.raises(decoded.UndecodableError) as words:
+        load(source)
+    with pytest.raises(decoded.UndecodableError) as caught:
+        read(path)
+    assert (caught.value.subject, str(caught.value)) == (str(path), str(words.value))
+
+
+@pytest.mark.parametrize(
+    ("read", "source", "document"),
+    [
+        pytest.param(decoded.toml_file, b"a = 1\n", {"a": 1}, id="toml"),
+        pytest.param(decoded.json_file, b'{"a": 1}', {"a": 1}, id="json"),
+        pytest.param(decoded.text_file, b"a\r\nb", "a\nb", id="text"),
+        pytest.param(decoded.xml_file, b'<a b="1"/>', [("a", {"b": "1"})], id="xml"),
+    ],
+)
+def test_a_file_that_decodes_is_its_document(
+    read: FileReader, source: bytes, document: object, tmp_path: Path
+) -> None:
+    """What the file states (#3116)."""
+    path = tmp_path / "document"
+    path.write_bytes(source)
+    assert read(path) == document
+
+
+@pytest.mark.parametrize(
+    "read",
+    [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
+)
+def test_a_missing_file_is_the_system_s_error(read: FileReader, tmp_path: Path) -> None:
+    """Whether the file is there is the caller's question (#3116)."""
+    path = tmp_path / "document"
+    with pytest.raises(FileNotFoundError) as caught:
+        read(path)
+    assert caught.value.filename == str(path)
 
 
 def test_a_document_round_trips_through_the_loader() -> None:

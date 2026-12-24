@@ -64,17 +64,7 @@ UNREADABLE = "the report could not be read"
 
 
 def read_report(path: Path) -> Report | str:
-    """Read stele's report file.
-
-    Returns:
-        Its facts and finding count, or why it could not be read.
-
-    """
-    return report_of(path.read_bytes() if path.is_file() else b"")
-
-
-def report_of(raw: bytes) -> Report | str:
-    """Read stele's report from its file's bytes.
+    """Read stele's report file; an empty one is none.
 
     Every way the file is not stele's report shape is one refusal, named
     by the reader that refused it (#1676): not strict JSON (nested past
@@ -85,10 +75,10 @@ def report_of(raw: bytes) -> Report | str:
         Its facts and finding count, or why it could not be read.
 
     """
-    if not raw:
+    if not path.is_file() or path.stat().st_size == 0:
         return NO_REPORT
     try:
-        doc = decoded.as_object(decoded.load_json(raw), "the report")
+        doc = decoded.as_object(decoded.json_file(path), "the report")
         if doc.get("target") != TARGET:
             return f"the report is not stele's {TARGET} report"
         facts = read_facts(doc.get("facts"))

@@ -43,7 +43,7 @@ from belt import decoded, findings, selections
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
-# awk's [[:space:]] within one line. load_text reads a CRLF or a lone CR
+# awk's [[:space:]] within one line. text_file reads a CRLF or a lone CR
 # as a newline, so a line holds no CR.
 SPACE = r"[ \t\r\f\v]"
 BLANK = re.compile(rf"{SPACE}*")
@@ -194,7 +194,7 @@ def lines(path: Path) -> list[str]:
         Its lines; no final empty record.
 
     """
-    records = decoded.load_text(path.read_bytes()).split("\n")
+    records = decoded.text_file(path).split("\n")
     if not records[-1]:
         records.pop()
     return records

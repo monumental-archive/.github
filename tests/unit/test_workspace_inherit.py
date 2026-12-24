@@ -333,9 +333,9 @@ def test_a_package_table_of_the_wrong_shape_is_a_finding(
     """`[workspace] package = 1` is named, never a crash."""
     (tmp_path / "Cargo.toml").write_text("[workspace]\npackage = 1\n")
     said = refused(lambda: wi.workspace_package(tmp_path))
-    assert (said.subject, said.status) == ("", 1)
+    assert (said.subject, said.status) == (f"{tmp_path}/Cargo.toml", 1)
     assert capfd.readouterr().err == (
-        f"{TASK}: {tmp_path}/Cargo.toml is unreadable"
+        f"{TASK}: {tmp_path}/Cargo.toml: unreadable"
         " (workspace.package is not an object)\n"
     )
 
@@ -346,7 +346,7 @@ def test_an_unreadable_manifest_is_a_finding(
     """A manifest missing where cargo named the root is broken."""
     refused(lambda: wi.workspace_package(tmp_path))
     err = capfd.readouterr().err
-    assert f"{TASK}: {tmp_path}/Cargo.toml is unreadable (" in err
+    assert f"{TASK}: {tmp_path}/Cargo.toml: unreadable (" in err
 
 
 # Each wrong-shaped account, and where its refusal says it is wrong.
@@ -510,7 +510,7 @@ def test_a_manifest_of_the_wrong_shape_is_a_finding(
     refused(lambda: wi.workspace_package(tmp_path))
     err = capfd.readouterr().err
     assert (
-        f"{TASK}: {tmp_path}/Cargo.toml is unreadable (workspace is not an object)\n"
+        f"{TASK}: {tmp_path}/Cargo.toml: unreadable (workspace is not an object)\n"
         == err
     )
 
@@ -715,8 +715,7 @@ def test_an_unreadable_top_manifest_is_red_and_the_rest_judged(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert (
-        f"{TASK}: {planted.tree}/Cargo.toml is unreadable "
-        "(workspace is not an object)\n"
+        f"{TASK}: {planted.tree}/Cargo.toml: unreadable (workspace is not an object)\n"
     ) in err
     assert INERT_IN_FUZZ in err
 

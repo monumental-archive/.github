@@ -88,7 +88,7 @@ def spelled(state: list[str]) -> list[str]:
     return [f"  {line}" for line in state or ["(clean)"]]
 
 
-def entries(text: bytes, where: str) -> dict[str, object]:
+def entries(doc: dict[str, object], where: str) -> dict[str, object]:
     """Key a lock's [[tools.*]] entries by tool and occurrence.
 
     A tool pinned as an array has several entries: `tool#1`, `tool#2`.
@@ -97,7 +97,6 @@ def entries(text: bytes, where: str) -> dict[str, object]:
         Each entry's table under its key.
 
     """
-    doc = decoded.load_toml(text)
     tools = decoded.as_object(doc.get("tools", {}), f"{where}: tools")
     keyed: dict[str, object] = {}
     for tool, listed in tools.items():
@@ -126,16 +125,18 @@ def drift(lock: str, fresh: Path) -> tuple[list[str], list[str]]:
         The lines naming the entries that moved, and the diff's lines.
 
     """
-    old = Path(lock).read_bytes()
-    new = fresh.read_bytes()
-    named = moved(entries(old, lock), entries(new, str(fresh)))
+    old = Path(lock)
+    named = moved(
+        entries(decoded.toml_file(old), lock),
+        entries(decoded.toml_file(fresh), str(fresh)),
+    )
     if named:
         detail = ["entries that moved (tool#occurrence):", *named]
     else:
         detail = ["the difference is outside every [[tools.*]] entry:"]
     diff = difflib.unified_diff(
-        decoded.load_text(old).splitlines(),
-        decoded.load_text(new).splitlines(),
+        decoded.text_file(old).splitlines(),
+        decoded.text_file(fresh).splitlines(),
         lock,
         str(fresh),
         lineterm="",

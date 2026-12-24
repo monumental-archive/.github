@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import (
+    decoded,
     findings,
     gate_surface,
     launcher,
@@ -746,7 +747,7 @@ class Harness(Planted):
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Pin the one toolchain every member's derived minimum names."""
         super().__init__(tmp_path, env=env)
-        floor = msrv_plan.read_floor((MISE / "rust-floor.toml").read_bytes())
+        floor = msrv_plan.read_floor(decoded.toml_file(MISE / "rust-floor.toml"))
         self.toolchain = ".".join(str(part) for part in floor.version)
         self.env["PLANT_PINS"] = json.dumps([
             {"version": self.toolchain, "active": True, "installed": True}

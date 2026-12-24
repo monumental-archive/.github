@@ -384,12 +384,14 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
 
     """
     try:
-        meta = decoded.as_object(decoded.load_json(path.read_bytes()), "the metadata")
+        meta = decoded.as_object(decoded.json_file(path), "the metadata")
         digest = decoded.as_str(
             meta.get("containerimage.digest"), "containerimage.digest"
         )
     except (OSError, decoded.UndecodableError) as e:
-        raise findings.RefusedError(f"{refusal}: {e}", annotate=True) from None
+        raise findings.RefusedError(
+            f"{refusal}: {e}", subject=str(path), annotate=True
+        ) from None
     if not DIGEST.fullmatch(digest):
         raise findings.RefusedError(
             f"{refusal}: {digest} is not sha256:<64 lowercase hex>", annotate=True
@@ -465,7 +467,7 @@ def read_digest(path: Path) -> str | None:
 
     """
     try:
-        text = decoded.load_text(path.read_bytes())
+        text = decoded.text_file(path)
     except OSError, decoded.UndecodableError:
         return None
     digest = text.rstrip("\n")

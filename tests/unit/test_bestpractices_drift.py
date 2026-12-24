@@ -369,10 +369,21 @@ def test_an_unreadable_file_is_named_by_its_path(
     """The file that is not JSON is the one named."""
     site.plant({".bestpractices.json": "{"})
     said = (
-        f"{LABEL}: .bestpractices.json is not JSON: Expecting property name"
+        "audit:bestpractices: .bestpractices.json: Expecting property name"
         " enclosed in double quotes: line 1 column 2 (char 1)\n"
     )
     assert audited(capfd) == (1, "", said)
+
+
+def test_a_file_that_is_no_object_is_named_in_the_words(site: Site) -> None:
+    """JSON of another shape is the entry's refusal, its words naming the file."""
+    site.plant({".bestpractices.json": "[]"})
+    with pytest.raises(findings.RefusedError) as refused:
+        drift.compare(".bestpractices.json", REPO, ID, b"{}")
+    assert (refused.value.subject, str(refused.value)) == (
+        f"{REPO} (bestpractices.dev project {ID})",
+        ".bestpractices.json is not a JSON object",
+    )
 
 
 # The refusals, raised where found (#2706).

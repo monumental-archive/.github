@@ -832,6 +832,18 @@ def test_a_table_off_its_shape_is_refused(
     assert str(caught.value) == error
 
 
+def test_a_table_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """The canon's own table, named by its path (#3116)."""
+    path = tmp_path / "gate-shards.toml"
+    path.write_text("[shards")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        gate_shard.load(path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expected ']' at the end of a table declaration (at end of document)",
+    )
+
+
 @pytest.mark.parametrize(
     "shards",
     ["lint = 9\nceiling = 8", "lint = 0\nceiling = 8", "lint = 2\nceiling = 300"],
@@ -980,7 +992,7 @@ def test_an_undecodable_root_config_is_red_on_its_file(
     with pytest.raises(decoded.UndecodableError) as parser:
         decoded.load_toml(b"[tasks")
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 1
-    said = f"not TOML: {parser.value}"
+    said = str(parser.value)
     assert capfd.readouterr() == ("", f"gate: mise.toml: {said}\n")
     assert decoded.load_json(records.read_bytes()) == {
         "v": findings.VERSION,
@@ -1634,6 +1646,18 @@ def test_a_report_off_its_shape_is_named(text: str, error: str, tmp_path: Path) 
     with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_shard.untimed(tmp_path)
     assert str(caught.value) == f"{path}{error}"
+
+
+def test_a_report_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """A shard's report that is not JSON, named by its path (#3116)."""
+    path = tmp_path / f"x{shard.RAN}"
+    path.write_text('{"a": ')
+    with pytest.raises(decoded.UndecodableError) as caught:
+        gate_shard.untimed(tmp_path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expecting value: line 1 column 7 (char 6)",
+    )
 
 
 TWO = {"mise.toml": THREE, gate_shard.FILE: f'{BOTH}[test]\n"test:py" = 2\n'}

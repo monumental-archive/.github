@@ -64,7 +64,7 @@ def pinned(belt: Path) -> str:
         The version `pipx:mypy` is pinned at, in the belt's config.toml.
 
     """
-    config = decoded.load_toml((belt / "config.toml").read_bytes())
+    config = decoded.toml_file(belt / "config.toml")
     tools = decoded.as_object(config.get("tools"), "[tools]")
     return decoded.as_str(tools.get("pipx:mypy"), '[tools] "pipx:mypy"')
 

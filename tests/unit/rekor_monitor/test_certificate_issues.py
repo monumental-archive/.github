@@ -338,7 +338,7 @@ def test_report_not_json(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
-    prefix = "certificate-issues: stele's report is not JSON: "
+    prefix = f"certificate-issues: {harness.report}: stele's report is not JSON: "
     assert err.startswith(prefix)
 
 
@@ -355,7 +355,9 @@ def test_report_not_utf8(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR, err
-    assert err.startswith("certificate-issues: stele's report is not JSON: ")
+    assert err.startswith(
+        f"certificate-issues: {harness.report}: stele's report is not JSON: "
+    )
 
 
 def test_report_nested_past_the_parser(
@@ -368,7 +370,9 @@ def test_report_nested_past_the_parser(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR, err
-    assert err.startswith("certificate-issues: stele's report is not JSON: ")
+    assert err.startswith(
+        f"certificate-issues: {harness.report}: stele's report is not JSON: "
+    )
 
 
 def test_report_from_another_target(
@@ -387,11 +391,12 @@ def test_report_from_another_target(
     )
 
 
-def test_a_report_from_another_target_raises_the_refusal() -> None:
+def test_a_report_from_another_target_raises_the_refusal(tmp_path: Path) -> None:
     """The reader's refusal: its words, no subject, this tool's status 2."""
-    report = json.dumps({"target": "assert tags"}).encode()
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"target": "assert tags"}))
     with pytest.raises(findings.RefusedError) as refused:
-        certificate_issues.report_of(report)
+        certificate_issues.read_report(report)
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
         "the report is not stele's assert signer-certificates report",
         "",
@@ -508,7 +513,7 @@ def test_report_with_a_key_twice(
     err = capfd.readouterr().err
     assert status == certificate_issues.EXIT_ERROR
     assert err.strip() == (
-        "certificate-issues:"
+        f"certificate-issues: {harness.report}:"
         ' stele\'s report is not JSON: duplicate key "target";'
         " the checkpoint is not saved"
     )

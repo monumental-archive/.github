@@ -242,6 +242,17 @@ def test_a_refused_connection_is_red(
     )
 
 
+def test_a_matrix_that_is_not_utf8_is_refused_by_its_file(planted: Planted) -> None:
+    """The pin's refusal carries the matrix, never a UnicodeDecodeError (#3116)."""
+    (planted.tree / spec_drift.MATRIX).write_bytes(b"\xff\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        spec_drift.compared()
+    assert (refused.value.subject, str(refused.value)) == (
+        spec_drift.MATRIX,
+        "not UTF-8: byte 0 cannot be decoded",
+    )
+
+
 def test_a_page_with_no_rows_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -353,6 +364,12 @@ MALFORMED_MAPPING_ROWS = [
     ),
     pytest.param("declined = 1\n", "declined is not a list", id="declined"),
     pytest.param("declined = [1]\n", "declined[0] is not an object", id="declined-row"),
+    pytest.param(
+        "[[source",
+        f"{spec_drift.REQUIREMENTS}: Expected ']]' at the end of an array"
+        " declaration (at end of document)",
+        id="not-toml",
+    ),
     pytest.param(
         '[[declined]]\nreason = "x"\n',
         "declined[0].spec_id is not a string",

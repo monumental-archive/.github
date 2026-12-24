@@ -1058,9 +1058,8 @@ def test_an_org_config_it_cannot_read_is_refused_by_name(
     err = capfd.readouterr().err
     lines = err.splitlines()
     assert status == 1
-    assert f"{TASK}: {org} cannot be read" == lines[0]
-    assert lines[1].startswith(f"  {said}"), lines[1]
-    assert lines[2] == "  it is the belt's delivered config; restore it from the canon"
+    assert lines[0].startswith(f"{TASK}: {org}: {said}"), lines[0]
+    assert lines[1] == "  it is the belt's delivered config; restore it from the canon"
     assert not args.out.exists()
 
 
@@ -1582,10 +1581,9 @@ def test_a_declaration_that_is_not_json_names_the_fault_and_the_remedy(
     (tmp_path / "biome.json").write_text("{")
     args = arguments(tmp_path, tmp_path / "generated.json")
     assert refusal(args, capfd) == [
-        f"{TASK}: {args.declaration} is not valid JSON",
         (
-            "  Expecting property name enclosed in double quotes:"
-            " line 1 column 2 (char 1)"
+            f"{TASK}: {args.declaration}: Expecting property name enclosed in"
+            " double quotes: line 1 column 2 (char 1)"
         ),
         "  it declares only this repository's biome domains",
     ]

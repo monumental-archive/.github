@@ -538,9 +538,11 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
     loaded: dict[str, object] = {}
     for path in INPUTS:
         try:
-            loaded[path] = decoded.load_json(Path(path).read_bytes())
+            loaded[path] = decoded.json_file(Path(path))
         except (OSError, decoded.UndecodableError) as err:
-            unread.append(findings.RefusedError(f"cannot read an input: {err}"))
+            unread.append(
+                findings.RefusedError(f"cannot read an input: {err}", subject=path)
+            )
     try:
         owner = identity.field("owner")
     except identity.IdentityError as err:

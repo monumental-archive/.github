@@ -88,53 +88,46 @@ class Outcome:
 
 
 def read_checkpoint(path: Path) -> Checkpoint | str:
-    """Read stele's checkpoint file.
-
-    Returns:
-        The checkpoint, or why it could not be read.
-
-    """
-    return checkpoint_of(path.read_bytes() if path.is_file() else b"")
-
-
-def checkpoint_of(raw: bytes) -> Checkpoint | str:
-    """Read a checkpoint from its file's bytes, refusing by name.
+    """Read stele's checkpoint file, refusing by name; an empty one is none.
 
     Not strict JSON (a `next` of Infinity, JSON nested past the parser's
     depth), a field that is not an integer, or a timestamp past the
-    platform's range (overflow, OS and value errors): each was a
-    traceback until prop_gain.py (#1557), and each is one refusal,
-    named by the reader that refused it (#1676).
-    decoded.UndecodableError is a ValueError.
+    platform's range: each was a traceback until prop_gain.py (#1557),
+    and each is one refusal, named by the reader that refused it (#1676).
 
     Returns:
         The checkpoint, or why it could not be read.
 
     """
-    if not raw:
+    if not path.is_file() or path.stat().st_size == 0:
         return "no checkpoint file"
     try:
-        return decode_checkpoint(raw)
-    except (ValueError, OverflowError, OSError) as error:
+        return decode_checkpoint(decoded.json_file(path))
+    except decoded.UndecodableError as error:
         return f"the checkpoint file could not be read: {error}"
 
 
-def decode_checkpoint(raw: bytes) -> Checkpoint:
+def decode_checkpoint(value: object) -> Checkpoint:
     """Decode a checkpoint's next index, tree size and head time.
-
-    Not strict JSON, or a field that is not an integer, is refused by
-    decoded's readers; a time past the platform's range by datetime.
 
     Returns:
         The checkpoint, read.
 
+    Raises:
+        UndecodableError: a field is not an integer, or the time is past
+            the platform's range (overflow, OS and value errors).
+
     """
-    doc = decoded.as_object(decoded.load_json(raw), "the checkpoint")
+    doc = decoded.as_object(value, "the checkpoint")
     head = decoded.as_object(doc.get("treeHead"), "treeHead")
     nxt = decoded.as_int(doc.get("next"), "next")
     size = decoded.as_int(head.get("treeSize"), "treeHead.treeSize")
     millis = decoded.as_int(head.get("timestamp"), "treeHead.timestamp")
-    return Checkpoint(nxt, size, dt.datetime.fromtimestamp(millis / 1000, dt.UTC))
+    try:
+        when = dt.datetime.fromtimestamp(millis / 1000, dt.UTC)
+    except (ValueError, OverflowError, OSError) as error:
+        raise decoded.UndecodableError(str(error)) from error
+    return Checkpoint(nxt, size, when)
 
 
 def judge(start: Checkpoint | str, kept: str, end: Checkpoint | str) -> Outcome:

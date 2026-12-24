@@ -96,7 +96,7 @@ def test_a_config_that_is_not_toml_is_refused_by_name(
     out, err = capfd.readouterr()
     assert (rc, out) == (1, "")
     refusal, tally = err.splitlines()
-    assert refusal == f"lint:task-shell: {tasks_state.cfg}: not TOML: {why}"
+    assert refusal == f"lint:task-shell: {tasks_state.cfg}: {why}"
     assert tally.startswith("lint:task-shell: 1 finding(s) — ")
 
 
@@ -140,7 +140,7 @@ def test_an_undecodable_config_does_not_hide_the_rest(
     out, err = capfd.readouterr()
     assert (rc, out) == (1, "")
     assert err.splitlines() == [
-        f"lint:task-shell: {tasks_state.cfg}: not TOML: {why}",
+        f"lint:task-shell: {tasks_state.cfg}: {why}",
         (
             f"lint:task-shell: {second}: task 'lint:a' holds a body of 16 lines, "
             "over the 15-line ceiling — move the logic out (CONTRIBUTING.md)"

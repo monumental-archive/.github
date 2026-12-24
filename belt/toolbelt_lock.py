@@ -34,7 +34,7 @@ import argparse
 from typing import TYPE_CHECKING
 
 from belt import findings
-from belt.decoded import as_object, load_toml
+from belt.decoded import as_object, toml_file
 from belt.lock_platforms import located, readable
 
 if TYPE_CHECKING:
@@ -51,7 +51,7 @@ def tools_of(path: pathlib.Path) -> list[str]:
         TOML, or whose `tools` is not a table, is refused by `decoded`.
 
     """
-    doc = load_toml(path.read_bytes())
+    doc = toml_file(path)
     return list(as_object(doc.get("tools", {}), "tools"))
 
 

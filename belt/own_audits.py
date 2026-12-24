@@ -71,12 +71,12 @@ def belt_audits(config: Path) -> set[str]:
         The names.
 
     Raises:
-        findings.RefusedError: the config cannot be read, is not TOML,
-            or defines none.
+        findings.RefusedError: the config cannot be read, or defines
+            none.
 
     """
     try:
-        table = decoded.load_toml(config.read_bytes())
+        table = decoded.toml_file(config)
     except OSError as err:
         raise findings.RefusedError(
             f"{config} missing — the belt's own task list is what",
@@ -85,8 +85,6 @@ def belt_audits(config: Path) -> set[str]:
                 "called this repository's own",
             ],
         ) from err
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(f"{config} is not TOML: {err}") from err
     tasks = table.get("tasks")
     names = (
         {t for t in tasks if t.startswith(PREFIX)}

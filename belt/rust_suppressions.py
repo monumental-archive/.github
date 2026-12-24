@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import findings
-from belt.decoded import UndecodableError, is_object, load_text, load_toml
+from belt.decoded import UndecodableError, is_object, text_file, toml_file
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -216,12 +216,12 @@ def unseen(path: Path) -> list[str]:
 
     """
     try:
-        raw = path.read_bytes()
+        if path.name == MANIFEST:
+            return [f"{path}: {key}" for key in manifest_allows(toml_file(path))]
+        found = inner_allows(text_file(path))
     except FileNotFoundError:
         return []
-    if path.name == MANIFEST:
-        return [f"{path}: {key}" for key in manifest_allows(load_toml(raw))]
-    return [f"{path}:{line}: {attr}" for line, attr in inner_allows(load_text(raw))]
+    return [f"{path}:{line}: {attr}" for line, attr in found]
 
 
 def group_suppressed(path: Path) -> bool:

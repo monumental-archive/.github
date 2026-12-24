@@ -60,11 +60,9 @@ def subject(document: str) -> str:
 
     """
     try:
-        loaded = decoded.load_json(Path(document).read_bytes())
+        loaded = decoded.json_file(Path(document))
     except decoded.UndecodableError as e:
-        raise findings.RefusedError(
-            f"{document} is not JSON: {e}", annotate=True
-        ) from e
+        raise findings.RefusedError(str(e), subject=e.subject, annotate=True) from e
     try:
         spdx = decoded.as_object(loaded, document)
         return decoded.as_str(spdx.get("name"), f"{document} .name")

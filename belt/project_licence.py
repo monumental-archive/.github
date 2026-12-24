@@ -32,8 +32,8 @@ from belt.decoded import (
     as_array,
     as_object,
     is_strings,
-    load_text,
-    load_toml,
+    text_file,
+    toml_file,
 )
 
 DECLARE = "say which is the project's in .badge-states: 'licence <SPDX expression>'"
@@ -123,14 +123,8 @@ def reuse() -> dict[str, object]:
     Returns:
         Its top-level table.
 
-    Raises:
-        findings.RefusedError: it does not parse, in the loader's words.
-
     """
-    try:
-        return load_toml(pathlib.Path("REUSE.toml").read_bytes())
-    except UndecodableError as error:
-        raise findings.RefusedError(f"REUSE.toml does not parse: {error}") from error
+    return toml_file(pathlib.Path("REUSE.toml"))
 
 
 def licence(config: dict[str, object]) -> str:
@@ -154,5 +148,5 @@ def licence(config: dict[str, object]) -> str:
     # tree is the working directory's, whatever GIT_DIR a hook carries.
     states = pathlib.Path(".badge-states")
     tracked_states = tracked.has(str(states), root=pathlib.Path.cwd())
-    declaration = declared(load_text(states.read_bytes())) if tracked_states else ""
+    declaration = declared(text_file(states)) if tracked_states else ""
     return decide(names, declaration)

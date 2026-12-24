@@ -386,7 +386,7 @@ def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list
             "surface cannot be checked against a stub that is not there"
         )
         return [missing]
-    inputs, refused = stub_inputs(decoded.load_text(stub.read_bytes()))
+    inputs, refused = stub_inputs(decoded.text_file(stub))
     if refused:
         return [f"{stub}: {line}" for line in refused]
     built = published(inputs, surface)
@@ -428,9 +428,11 @@ def served(crate: Crate, want: str, mapping: Path) -> list[str]:
     try:
         matrix.pgrx_extension(mapping, want)
     except findings.RefusedError as refusal:
+        # A mapping that does not decode carries its file as the subject.
+        said = f"{refusal.subject}: {refusal}" if refusal.subject else str(refusal)
         refused = (
             f"{crate.spec} declares features for {want}, and the release "
-            f"would refuse it: {refusal} — drop the feature, or pin the "
+            f"would refuse it: {said} — drop the feature, or pin the "
             "canon at a release that still serves that major"
         )
         return [refused]

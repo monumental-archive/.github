@@ -29,6 +29,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt.rekor_monitor import gain, verdict
+from tests.support import shared as support
 
 # Past the JSON parser's depth: a RecursionError, not a ValueError.
 DEEP = b"[" * 100_000
@@ -152,8 +153,8 @@ def doc(point: tuple[int, int, int]) -> bytes:
 )
 def test_never_raises(start: bytes, end: bytes, kept: str) -> None:
     """Read, judged and written; unreadable names why."""
-    first = gain.checkpoint_of(start)
-    last = gain.checkpoint_of(end)
+    first = support.from_file(gain.read_checkpoint, start)
+    last = support.from_file(gain.read_checkpoint, end)
     for point in (first, last):
         if isinstance(point, str):
             unreadable = point.startswith("the checkpoint file could not be read: ")
@@ -175,8 +176,8 @@ def test_gained_exactly_when_advanced(
 ) -> None:
     """Green exactly when advanced and the count fell."""
     (start_next, start_size, _), (end_next, end_size, end_ms) = start, end
-    first = gain.checkpoint_of(doc(start))
-    last = gain.checkpoint_of(doc(end))
+    first = support.from_file(gain.read_checkpoint, doc(start))
+    last = support.from_file(gain.read_checkpoint, doc(end))
     outcome = gain.judge(first, "true", last)
     if end_size == end_next:
         assert outcome == gain.Outcome(red=False, why=gain.AT_HEAD)
@@ -185,15 +186,17 @@ def test_gained_exactly_when_advanced(
     fell = (end_size - end_next) < (start_size - start_next)
     assert outcome.red == (not (advanced and fell)), outcome.why
     # The head's time is not a position: moving it changes nothing.
-    moved = gain.checkpoint_of(doc((end_next, end_size, end_ms // 2)))
+    moved = support.from_file(
+        gain.read_checkpoint, doc((end_next, end_size, end_ms // 2))
+    )
     assert gain.judge(first, "true", moved) == outcome
 
 
 @given(CONTENT, KEPT, POSITION, MILLIS)
 def test_head_is_caught_up(start: bytes, kept: str, size: int, millis: int) -> None:
     """At the head: green, whatever the start."""
-    first = gain.checkpoint_of(start)
-    last = gain.checkpoint_of(doc((size, size, millis)))
+    first = support.from_file(gain.read_checkpoint, start)
+    last = support.from_file(gain.read_checkpoint, doc((size, size, millis)))
     outcome = gain.judge(first, kept, last)
     assert outcome == gain.Outcome(red=False, why=gain.AT_HEAD)
 
@@ -201,8 +204,8 @@ def test_head_is_caught_up(start: bytes, kept: str, size: int, millis: int) -> N
 @given(CONTENT, POINT)
 def test_founding_run_is_green(start: bytes, end: tuple[int, int, int]) -> None:
     """No checkpoint kept at the start: green."""
-    first = gain.checkpoint_of(start)
-    last = gain.checkpoint_of(doc(end))
+    first = support.from_file(gain.read_checkpoint, start)
+    last = support.from_file(gain.read_checkpoint, doc(end))
     assert not gain.judge(first, "false", last).red
 
 

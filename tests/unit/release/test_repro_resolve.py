@@ -279,7 +279,9 @@ def test_the_first_entry_s_name_is_the_typing(
     assert f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n" in written
 
 
+@pytest.mark.parametrize("manifest", [None, ""], ids=["absent", "empty"])
 def test_no_manifest_judges_the_whole_release(
+    manifest: str | None,
     read_the_latest_release: ReadTheLatestRelease,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -287,8 +289,9 @@ def test_no_manifest_judges_the_whole_release(
     """A release older than the manifest keeps the whole-set comparison.
 
     The manifest's download is best-effort: gh's complaint is dropped.
+    An empty one is none.
     """
-    read_the_latest_release.enter(monkeypatch)
+    read_the_latest_release.enter(monkeypatch, manifest=manifest)
     status = launcher.ended(lambda: repro_resolve.main([]))
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
@@ -377,7 +380,7 @@ def test_manifest_that_is_not_json(
     written = read_the_latest_release.written()
     assert status == 1, out + err
     assert err.startswith(
-        "::error::repro-resolve: evidence-manifest.json is not JSON:"
+        "::error::repro-resolve: evidence-manifest.json: Expecting"
     ), err
     assert not written
 
@@ -426,7 +429,7 @@ def test_manifest_whose_entries_are_not_a_list(
 def test_a_manifest_that_is_not_an_object_raises_the_refusal() -> None:
     """The reader raises the one refusal: its words, annotated, and 1."""
     with pytest.raises(findings.RefusedError) as refused:
-        repro_resolve.types_its_entries(b"[]")
+        repro_resolve.types_its_entries([])
     assert (
         str(refused.value),
         refused.value.subject,

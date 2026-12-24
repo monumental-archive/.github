@@ -81,16 +81,15 @@ def allowlist(signer: str) -> set[str]:
     return {typed_std.required(m, 1) for m in ARM.finditer(signer)}
 
 
-def declared(text: bytes) -> list[tuple[str, str]]:
+def declared(table: dict[str, object]) -> list[tuple[str, str]]:
     """Read the declaration's rows.
 
     Returns:
-        (type, caller) for each `[[surface]]` row, in file order. A file
-        that is not TOML, or a row that is not a table with a string type
-        and caller, is decoded's refusal naming the row.
+        (type, caller) for each `[[surface]]` row, in file order. A row
+        that is not a table with a string type and caller is decoded's
+        refusal naming the row.
 
     """
-    table = decoded.load_toml(text)
     rows: list[tuple[str, str]] = []
     for i, raw in enumerate(decoded.as_array(table.get("surface", []), "surface")):
         where = f"surface[{i}]"
@@ -118,7 +117,7 @@ def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
     for t, caller in rows:
         if not tracked.has(caller):
             fail.append(f"declared caller does not exist: {caller} (for {t})")
-        elif f"predicate-type: {t}" not in decoded.load_text(Path(caller).read_bytes()):
+        elif f"predicate-type: {t}" not in decoded.text_file(Path(caller)):
             fail.append(
                 f"declared caller {caller} does not request {t} — dead capability"
             )
@@ -151,7 +150,7 @@ def declaration() -> list[tuple[str, str]]:
                 "reds on a missing input, never skips (#738).",
             ),
         )
-    return declared(Path(SURFACE).read_bytes())
+    return declared(decoded.toml_file(Path(SURFACE)))
 
 
 def judge() -> int:

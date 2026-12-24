@@ -43,9 +43,9 @@ def package_name(crate_dir: Path) -> str:
     """
     manifest = crate_dir / "Cargo.toml"
     try:
-        parsed = decoded.load_toml(manifest.read_bytes())
+        parsed = decoded.toml_file(manifest)
     except (OSError, decoded.UndecodableError) as e:
-        raise findings.RefusedError(f"{manifest}: {e}", annotate=True) from e
+        raise findings.RefusedError(str(e), subject=str(manifest), annotate=True) from e
     package = parsed.get("package")
     # `package = false` died here as an AttributeError (#1556).
     name = package.get("name") if decoded.is_object(package) else None

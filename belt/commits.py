@@ -201,9 +201,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     message = message_file() if args.mode == "message" else None
-    config = composed(
-        decoded.load_text(RULES.read_bytes()), os.environ.get("ORG_COMMIT_SCOPES")
-    )
+    config = composed(decoded.text_file(RULES), os.environ.get("ORG_COMMIT_SCOPES"))
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
         path.write_text(config)

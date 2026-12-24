@@ -380,10 +380,10 @@ def loaded(policy: str) -> Policy:
 
     """
     try:
-        document = decoded.load_json(Path(policy).read_bytes())
+        document = decoded.json_file(Path(policy))
     except (OSError, decoded.UndecodableError) as bad:
         raise findings.RefusedError(
-            f"{policy} does not read as JSON", [str(bad)]
+            "does not read as JSON", [str(bad)], subject=policy
         ) from bad
     try:
         return read_policy(document)
@@ -410,9 +410,11 @@ def read(policy: str, workflows: list[str]) -> tuple[Policy, dict[str, str]]:
     files: dict[str, str] = {}
     for path in workflows:
         try:
-            files[path] = decoded.load_text(Path(path).read_bytes())
+            files[path] = decoded.text_file(Path(path))
         except OSError as bad:
-            unread.append(findings.RefusedError(f"{path} does not read", [str(bad)]))
+            unread.append(
+                findings.RefusedError("does not read", [str(bad)], subject=path)
+            )
     try:
         decoded_policy = loaded(policy)
     except findings.RefusedError as refused:

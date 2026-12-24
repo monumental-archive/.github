@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 from belt import decoded
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 # Every step holding a scalar `run` value: a workflow job's step, a
@@ -85,35 +86,39 @@ class Run:
     alias: bool
 
 
-def _yq(expression: str, path: Path | str) -> object:
-    """Evaluate one yq expression over one file, as JSON.
+def _yq[T](expression: str, path: Path | str, narrow: Callable[[object], T]) -> T:
+    """Evaluate one yq expression over one file, and narrow its answer.
 
     Returns:
-        The decoded result.
+        What `narrow` reads of the answer.
 
     Raises:
-        ValueError: yq could not read the file, with yq's own message.
+        UndecodableError: yq could not read the file, in yq's own words,
+            or the answer is not of `narrow`'s shape; the subject is the
+            file.
 
     """
     done = subprocess.run(["yq", "-o=json", expression, str(path)], capture_output=True)
     if done.returncode != 0:
         message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
-        msg = f"{path}: {message}"
-        raise ValueError(msg)
-    return decoded.load_json(done.stdout)
+        raise decoded.UndecodableError(message, subject=str(path))
+    try:
+        return narrow(decoded.load_json(done.stdout))
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from None
 
 
 def document(path: Path | str) -> dict[str, object]:
     """Read a workflow or an action file.
 
-    A file yq cannot parse, or one holding no mapping, is a ValueError
-    carrying the reason, never an empty document.
+    A file yq cannot parse, or one holding no mapping, is an
+    UndecodableError on the file, never an empty document.
 
     Returns:
         The file's top-level mapping, keys in file order.
 
     """
-    return decoded.as_object(_yq(".", path), f"{path}")
+    return _yq(".", path, lambda value: decoded.as_object(value, "the document"))
 
 
 def jobs(document: dict[str, object]) -> dict[str, dict[str, object]]:
@@ -153,13 +158,13 @@ def _optional(value: object, where: str) -> str | None:
 def runs(path: Path | str) -> list[Run]:
     """Read every `run:` value in a workflow or an action file.
 
-    A file yq cannot parse is a ValueError, as `document()` refuses it.
+    A file yq cannot parse is refused as `document()` refuses it.
 
     Returns:
         One record per value, in file order.
 
     """
-    return records(_yq(RUNS, path))
+    return _yq(RUNS, path, records)
 
 
 def records(answer: object) -> list[Run]:
@@ -167,8 +172,7 @@ def records(answer: object) -> list[Run]:
 
     Returns:
         One Run per record, in the answer's order. An answer not of
-        RUNS's shape is refused with the ValueError `decoded` raises,
-        naming where.
+        RUNS's shape is `decoded`'s refusal, naming where.
 
     """
     out = []
@@ -201,14 +205,24 @@ def _lines(comment: str) -> list[str]:
 def comments(path: Path | str) -> list[Comments]:
     """Read each job id's comments in a workflow.
 
-    A file yq cannot parse is a ValueError, as `document()` refuses it.
+    A file yq cannot parse is refused as `document()` refuses it.
 
     Returns:
         One record per job, in file order.
 
     """
+    return _yq(COMMENTS, path, _comments)
+
+
+def _comments(answer: object) -> list[Comments]:
+    """Read yq's answer to COMMENTS, one record per job.
+
+    Returns:
+        One Comments per record, in the answer's order.
+
+    """
     out = []
-    for i, raw in enumerate(decoded.as_array(_yq(COMMENTS, path), "comments")):
+    for i, raw in enumerate(decoded.as_array(answer, "comments")):
         record = decoded.as_object(raw, f"comments[{i}]")
         out.append(
             Comments(
