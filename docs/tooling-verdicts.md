@@ -3009,13 +3009,20 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   survivor silently. gomu holds the types, so the mutant is gomu's to
   stop writing; a release that does leaves each record stale, and the
   leg names it.
-- **NOT COVERED is the leg's own verdict.** gomu takes no coverage, so
-  the leg takes each package's own coverage profile first and reports a
-  survivor on a line no test executes as NOT COVERED, which only an
-  `unreachable` record explains. A line runs or does not as a whole, so
-  every survivor on it takes the same mark. NOT_VIABLE is its own count, never
-  killed; TIMED_OUT is killed, with the timeout ten times the package's
-  own measured test time and never under 30 s.
+- **NOT COVERED is the leg's own verdict, given only where the profile
+  says a block did not run** (#3135). gomu takes no coverage, so the leg
+  takes each package's own coverage profile first and classes a
+  survivor's line three ways. In a block that ran it is covered. In no
+  block that ran and in one that did not it is NOT COVERED, which only an
+  `unreachable` record explains. In no block at all the profile is
+  silent, and the mutant is judged as gomu judged it: a survivor, with
+  the three outcomes open to it, an `equivalent` record among them;
+  whether a test runs that line is held at review, as the record's
+  reason is. The class is the line's, so every survivor on it takes the
+  same mark. A baseline that passes and leaves no profile ends the run.
+- **NOT_VIABLE is its own count**, never killed; TIMED_OUT is killed,
+  with the timeout ten times the package's own measured test time and
+  never under 30 s.
 - **gomu exits 0 whatever happened**, outside `--ci-mode`, and skips a
   file silently when generating or executing its mutants fails ("(error:
   …)", "(execution error: …)"). The verdict is read from the JSON, and
@@ -3067,6 +3074,38 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   parallel `-overlay` workers ran on stele beside other lanes' gates;
   the runner's memory is measured by the first audit runs before this is
   raised.
+
+*Where Go's profile is silent* (#3135; probed on go1.27.5, 2026-12-24,
+`go test -covermode=set -coverprofile=c.out`, under a test that takes
+every branch, 100.0% of statements). Go writes a block for statements,
+and none for a `case` expression or a declaration: lines 6, 11 and 13
+are in no block, executed or not.
+
+```text
+ 5 type Doc struct {
+ 6     Name *string `json:"name"`
+ 7 }
+ 9 func Check(envs []string) error {
+10     switch {
+11     case envs == nil:
+12         return errors.New("absent")
+13     case len(envs) == 0:
+14         return errors.New("empty")
+15     }
+17     return nil
+
+mode: set
+covprobe/p.go:10.2,10.9 1 1
+covprobe/p.go:12.3,12.30 1 1
+covprobe/p.go:14.3,14.29 1 1
+covprobe/p.go:17.2,17.12 1 1
+```
+
+Read as "no test runs it", that silence called 48 struct tags and two
+`case` guards of stele NOT COVERED (stele#647). Tests reach the guards,
+and the tags were real survivors: `encoding/json` matches a key to a
+field ignoring case, so a field whose tag is emptied still decodes its
+key by its own name.
 
 *Pin: built from source, never the release binary.*
 `go:github.com/sivchari/gomu/cmd/gomu` at v0.3.0, released 2026-10-17,

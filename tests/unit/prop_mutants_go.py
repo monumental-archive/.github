@@ -11,16 +11,20 @@ generated Go files, coverage profiles and gomu results:
 - Round trip (T): the word that spells a mutant's text holds no
   whitespace and decodes back to the text, for any text, so no two
   texts share one.
-- Round trip (T): a `set`-mode profile's executed blocks read back as
-  line ranges under the file's path from the root; a block never
-  executed, or in a package outside the shard, is dropped.
+- Round trip (T): a `set`-mode profile's blocks read back as line
+  ranges, each with whether it ran, under the file's path from the
+  root; a block in a package outside the shard is dropped.
 - Invariance (V): a path relative to the root and back is the path.
+- Invariance (V): the profile says a line did not run where blocks hold
+  it and none of them ran, and not where any of them ran or where none
+  holds it, whatever other blocks the file has and in whatever order.
 - Invariance (V): a surviving mutant with a sound record that names it
-  at its site is explained, under `equivalent` where a test runs its
-  line and under `unreachable` where none does; without one it survives
-  on the first line and is not covered on the second, however near
-  another record comes (its line, mark, mutator, column, original or
-  written text alone may differ), whatever order the records come in.
+  at its site is explained, under `unreachable` where its line's block
+  did not run and under `equivalent` where it ran or the profile is
+  silent; without one it is not covered on the first line and survives
+  on the others, however near another record comes (its line, mark,
+  mutator, column, original or written text alone may differ), whatever
+  order the records come in.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -51,7 +55,7 @@ MARK = st.sampled_from(mg.Mark)
 PLACED = st.tuples(st.integers(1, 200), MARK, NAME)
 Placed = tuple[int, mg.Mark, mg.Name]
 Line = tuple[str, mg.Mark, mg.Name, str] | None
-Profile = tuple[str, dict[str, str], dict[str, list[range]]]
+Profile = tuple[str, dict[str, str], dict[str, list[mg.Block]]]
 
 
 WORDED = re.compile(r"\\(?:u(?P<code>[0-9a-f]{4})|(?P<sign>.))")
@@ -119,7 +123,7 @@ def draw_profile(draw: st.DrawFn) -> Profile:
     """Write a coverage profile over some packages.
 
     Returns:
-        The profile, the import path to directory map, and the ranges
+        The profile, the import path to directory map, and the blocks
         it should read back as.
 
     """
@@ -135,7 +139,7 @@ def draw_profile(draw: st.DrawFn) -> Profile:
     )
     known = sorted(packages)
     lines = ["mode: set"]
-    expected: dict[str, list[range]] = {}
+    expected: dict[str, list[mg.Block]] = {}
     for _ in range(draw(st.integers(0, 8))):
         package = draw(st.sampled_from([*known, "example.com/other"]))
         base = draw(SEGMENT) + ".go"
@@ -146,19 +150,21 @@ def draw_profile(draw: st.DrawFn) -> Profile:
             f"{package}/{base}:{start}.2,{end}.9 {draw(st.integers(1, 9))} {count}"
         )
         directory = packages.get(package)
-        if count and directory is not None:
+        if directory is not None:
             path = f"{directory}/{base}" if directory else base
-            expected.setdefault(path, []).append(range(start, end + 1))
+            expected.setdefault(path, []).append(
+                mg.Block(range(start, end + 1), count > 0)
+            )
     return "\n".join(lines) + "\n", packages, expected
 
 
 profile = st.composite(draw_profile)
 
 
-# Executed blocks, under the path from the root.
+# Every block, under the path from the root.
 @given(profile())
 def test_profile_reads_back(drawn: Profile) -> None:
-    """Count-zero and foreign blocks dropped; the rest as ranges."""
+    """Foreign blocks dropped; the rest as ranges, run or not."""
     text, packages, expected = drawn
     assert mg.read_coverage(text, packages) == expected
 
@@ -198,7 +204,21 @@ def draw_near(draw: st.DrawFn) -> tuple[Placed, list[Placed]]:
 near_records = st.composite(draw_near)
 
 
-# Explained, or a survivor or not covered by whether a test runs the line.
+# What the blocks that hold a line say, among others that do not.
+@given(st.data(), st.integers(1, 200), st.lists(st.booleans(), max_size=4))
+def test_a_line_is_read_from_the_blocks_that_hold_it(
+    data: st.DataObject, line: int, holding: list[bool]
+) -> None:
+    """Not run: held, and by no block that ran. Silence does not say so."""
+    below = st.builds(mg.Block, st.just(range(line)), st.booleans())
+    above = st.builds(mg.Block, st.just(range(line + 1, line + 9)), st.booleans())
+    others = data.draw(st.lists(st.one_of(below, above), max_size=4))
+    held = [mg.Block(range(line, line + 1), ran) for ran in holding]
+    blocks = data.draw(st.permutations([*held, *others]))
+    assert mg.not_run(blocks, line) is (bool(holding) and True not in holding)
+
+
+# Explained, or a survivor or not covered by what the profile says of the line.
 @given(st.data(), PATH, near_records(), st.sampled_from(["explained", "red"]))
 def test_three_classes(
     data: st.DataObject,
@@ -217,9 +237,12 @@ def test_three_classes(
         ])
     )
     line, mark, name = placed
-    runs = mark is mg.Mark.EQUIVALENT
-    covered = {path: [range(line, line + 1)]} if runs else {}
-    shard = mg.Shard("/r", {path}, {path}, covered, records)
+    unrun = mark is mg.Mark.UNREACHABLE
+    # The line below is in a block that ran, whatever this one is in.
+    blocks = [mg.Block(range(line + 1, line + 2), ran=True)]
+    if unrun or data.draw(st.booleans()):
+        blocks.append(mg.Block(range(line, line + 1), not unrun))
+    shard = mg.Shard("/r", {path}, {path}, {path: blocks}, records)
     verdict = mg.Verdict()
     mutant = mg.Mutant(
         f"/r/{path}",
@@ -231,4 +254,6 @@ def test_three_classes(
     )
     mg.class_survivor(shard, verdict, mutant, "site")
     red = ["site"] if how == "red" else []
-    assert (verdict.survived, verdict.not_covered) == ((red, []) if runs else ([], red))
+    assert (verdict.survived, verdict.not_covered) == (
+        ([], red) if unrun else (red, [])
+    )
