@@ -42,9 +42,8 @@ Measurable, per leg: `go.mod` (go), `Cargo.toml` (rust), and tracked
 `*.py` plus a `test` task (python, #1331). Python carries no manifest
 that says "there is a suite", so the repository's own `test` task is
 that statement: a tree that tracks a helper script and tests nothing
-has no corpus to hold a floor over. A tracked root `package.json` whose
-lockfile pins vitest measures the typescript leg (#1357); any other
-runner is named and skipped, never guessed at.
+has no corpus to hold a floor over. A tracked root `pnpm-lock.yaml` that
+pins vitest, with a `test` task, measures the typescript leg (#1357).
 
 The python, plpgsql and typescript legs run no suite (#1667, #2105).
 The repository's own `test` task runs once, through mise, and its test
@@ -141,13 +140,6 @@ FORMATLESS = ("plpgsql", "plpgsql-branches")
 FIGURES = "coverage-figures.txt"
 # A run's one Rust report: the rows' merge, or a row's own export (#2160).
 MERGED = "rust-lcov.info"
-JS_FILES = (
-    "package.json",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-    "yarn.lock",
-    "bun.lock",
-)
 # The second line of every refusal of a measurement that read nothing.
 READS_NOTHING = "measurement that reads nothing must not become a floor"
 NO_TEST = "no suite ran under mise"
@@ -306,11 +298,12 @@ def json_file(path: Path, name: str) -> object:
 
 @dataclass
 class Tree:
-    """What the legs read of the tree: its tests, its runner, its record."""
+    """What the legs read of the tree: its tests, its provider, its record."""
 
     python_test: bool
-    ts_runner: str
-    ts_test: bool
+    # coverage_js_runner.provider's answer where the typescript leg
+    # applies, None where it does not.
+    ts_provider: str | None
     recorded: tuple[str, ...]
     test_task: bool
 
@@ -321,15 +314,16 @@ def tree_facts() -> Tree:
     Returns:
         The facts the legs and the probe decide by.
 
-    A tree file that does not read refuses through coverage_js_runner.py.
+    A lockfile that does not read refuses through pnpm_lock.py.
 
     """
     python_test = bool(tracked.tracked("*.py")) and test_task()
-    ts_runner = coverage_js_runner.runner(tracked.tracked(*JS_FILES)) or ""
+    ts_provider = coverage_js_runner.provider()
     # The leg measures the repository's own `test` task (#1357 item 2),
     # so a vitest tree with no `test` task has no suite the gate runs: it
     # skips clean, as a Python tree with no `test` task does.
-    ts_test = ts_runner.startswith("vitest ") and (python_test or test_task())
+    if ts_provider is not None and not (python_test or test_task()):
+        ts_provider = None
     # The legs the floor's record names (#1666). A floor that cannot be
     # read names none, and its refusal is coverage:check's to say.
     try:
@@ -342,10 +336,10 @@ def tree_facts() -> Tree:
     any_test = python_test or (
         bool(os.environ.get("ORG_COVERAGE_DISCOVER")) and test_task()
     )
-    return Tree(python_test, ts_runner, ts_test, recorded, any_test)
+    return Tree(python_test, ts_provider, recorded, any_test)
 
 
-def probe(label: str) -> list[str]:
+def probe() -> list[str]:
     """Name the legs that apply, measuring nothing.
 
     A leg the record names is probed whether or not the tree still shows
@@ -364,14 +358,8 @@ def probe(label: str) -> list[str]:
     ]
     if facts.python_test:
         legs.append("python")
-    if facts.ts_test:
+    if facts.ts_provider is not None:
         legs.append("typescript")
-    elif facts.ts_runner.startswith("unsupported "):
-        runner = facts.ts_runner.removeprefix("unsupported ")
-        say(
-            f"{label}: typescript: {runner} is not a runner the leg supports"
-            " (vitest), skipped"
-        )
     if os.environ.get("ORG_COVERAGE_DISCOVER") and facts.test_task:
         legs.append("plpgsql")
     legs.extend(leg.removesuffix("-branches") for leg in facts.recorded)
@@ -983,7 +971,7 @@ def python_leg(leg: Leg) -> list[str]:
     return [f"python {lines}", f"python-branches {branches}"]
 
 
-def typescript_leg(leg: Leg, runner: str) -> list[str]:
+def typescript_leg(leg: Leg, provider: str) -> list[str]:
     """Read the run `measured` made of the repository's own vitest (#1357, #2105).
 
     The provider is the one its lockfile pins. The belt pins neither,
@@ -1001,7 +989,6 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
             lcov.info.
 
     """
-    provider = runner.removeprefix("vitest ")
     if provider == "none":
         raise findings.RefusedError(
             "vitest runs the suite but the lockfile pins no coverage provider —",
@@ -1102,8 +1089,8 @@ def measure(leg: Leg) -> list[str]:
         lines += rust_leg(leg)
     if facts.python_test:
         lines += python_leg(leg)
-    if facts.ts_test:
-        lines += typescript_leg(leg, facts.ts_runner)
+    if facts.ts_provider is not None:
+        lines += typescript_leg(leg, facts.ts_provider)
     reports = None if leg.run is None else leg.run / "plpgsql-coverage"
     if reports is not None and reports.is_dir():
         lines += plpgsql_leg(leg.label, reports)
@@ -1203,7 +1190,7 @@ def selected(label: str, selector: str) -> list[str]:
 
     """
     if selector == "probe":
-        return probe(label)
+        return probe()
     if selector == "pgrx-majors":
         return pgrx_surface().majors if tracked.has("Cargo.toml") else []
     if selector in {"all", "reports"}:

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 # One refusal: the first leg heads it, the second follows as detail.
 LOST_TYPESCRIPT = "".join(
     f"{head}the floor was derived with {leg} and this run measured"
-    " none\n  the typescript leg needs a root package.json whose lockfile"
+    " none\n  the typescript leg needs a root pnpm lockfile that"
     " pins vitest and a coverage provider, and a `test` task that runs"
     f" vitest; or record the leg's removal on purpose: `# dropped: {leg}"
     " <reason>` in .coverage-floor\n"
@@ -154,17 +154,19 @@ def test_no_floor_skips_clean(
     assert vitest_runs(tree) == ["run"]
 
 
-def test_an_unsupported_runner_reds_its_recorded_legs(
+def test_a_tree_that_pins_no_vitest_reds_its_recorded_legs(
     env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
-    """A jest tree's recorded typescript legs are red, never skipped.
+    """Recorded typescript legs with no lockfile are red, never skipped (#2143).
 
-    Every floor records its legs (#2143), so each is red by name with
-    the remedy naming vitest; `coverage:adopt`'s probe names the
-    runner itself.
+    Each is red by name with the remedy naming vitest.
     """
     done, _ = run_in_tree(
-        "coverage:check", python=False, typescript="jest", env=env, task_run=task_run
+        "coverage:check",
+        python=False,
+        legs="typescript typescript-branches",
+        env=env,
+        task_run=task_run,
     )
     assert (done.returncode, done.stdout, done.stderr) == (1, "", LOST_TYPESCRIPT)
 

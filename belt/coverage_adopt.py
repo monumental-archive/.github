@@ -50,7 +50,7 @@ REMEDY = (
 )
 NOTHING = (
     f"{LABEL}: no measurable language (go.mod, Cargo.toml, tracked *.py with a"
-    " test task, package.json with vitest, or a floor recording its legs),"
+    " test task, a pnpm lockfile with vitest, or a floor recording its legs),"
     " nothing to measure"
 )
 NO_NIGHTLY = (

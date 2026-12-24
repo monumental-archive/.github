@@ -185,7 +185,7 @@ LANGUAGES: dict[str, tuple[str, str, str, str, dict[str, str]]] = {
         "export const f = (): number => 1;\n",
         "src/app.test.ts",
         "test('f', () => {});\n",
-        {"package-lock.json": '{"lockfileVersion": 3}\n'},
+        {"pnpm-lock.yaml": "lockfileVersion: '9.0'\n"},
     ),
     "javascript": (
         "lib/app.js",

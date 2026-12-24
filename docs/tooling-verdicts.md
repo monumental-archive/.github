@@ -4814,17 +4814,16 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   base commit in the gate, and documenting delete-and-adopt.
 - **TypeScript coverage (#1357)** — measured with the runner the
   repository already has, never a tool the belt pins. The `typescript`
-  leg of `mise/coverage-measure.sh` applies where a tracked root
-  `package.json`'s lockfile pins vitest, and runs that vitest from the
-  repository's `node_modules` under the coverage provider the same
-  lockfile pins (`@vitest/coverage-v8` or `-istanbul`), printing
-  `typescript <lines>` and `typescript-branches <branches>`; the floor
-  holds both. `belt/coverage_js_runner.py` reads the runner and the
-  provider from the lockfile (pnpm, npm, yarn or bun), so the version
-  is the repository's. A lockfile with vitest and no provider reds with
-  the remedy (add the provider at vitest's version), two providers red
-  rather than being chosen between, and any other runner (jest, mocha,
-  `node --test`, …) is named and skipped. The leg passes only the
+  leg of `belt coverage-measure` applies where a tracked root
+  `pnpm-lock.yaml` pins vitest, and reads that vitest's run under the
+  coverage provider the same lockfile pins (`@vitest/coverage-v8` or
+  `-istanbul`), printing `typescript <lines>` and
+  `typescript-branches <branches>`; the floor holds both.
+  `belt/coverage_js_runner.py` reads the provider from the lockfile, so
+  the version is the repository's. A lockfile with vitest and no
+  provider reds with the remedy (add the provider at vitest's version),
+  and two providers red rather than being chosen between. The leg
+  passes only the
   provider, the `json-summary` and `lcov` reporters and a report
   directory of its own; what the suite includes is the repository's
   vitest config. One consequence, measured from vitest 4's own CLI:
@@ -4851,7 +4850,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   that run, so the suite runs once per gate, not twice. vitest's
   coverage has no environment switch, so `measured` reads its own
   arguments: the first whose basename is `vitest`, behind nothing but
-  a package manager's launcher, is the run (`run` inserted where it has
+  `pnpm` or `pnpm exec`, is the run (`run` inserted where it has
   no subcommand), and the reports go to the run's `typescript`
   directory, which the leg reads. A coverage flag of the command's own,
   and a second vitest run in one test run, are refused by name (the
@@ -4862,8 +4861,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   `vitest.config.ts` switch read from the environment (every repository
   would carry the belt's mechanism), keeping the second run and caching
   the first (two runs can differ), a `vitest` shim first on PATH
-  (`pnpm exec` and `npx` put `node_modules/.bin` first, so the shim
-  never runs), and merging several vitest runs' reports (vitest's own
+  (`pnpm exec` puts `node_modules/.bin` first, so the shim never
+  runs), and merging several vitest runs' reports (vitest's own
   answer to several suites is projects, in one run with one report).
   **Amended 2026-12-05 (#2407): one reports directory per vitest
   task.** A repository may split its suite into tasks of its own
@@ -4877,6 +4876,16 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   so it is not re-proposed:** lifting the refusal with no per-task
   directory (two runs would overwrite one report, and the figure would
   be the last suite's).
+  **Amended 2026-12-24 (#3084): pnpm's lockfile alone.** pnpm is the
+  org's JavaScript package manager and vitest its test runner, so
+  `belt/pnpm_lock.py` reads the root `pnpm-lock.yaml` for every leg
+  that asks, and no other lockfile and no `package.json` is read. A
+  tree that pins no vitest there has no typescript leg; another runner
+  is no longer named and skipped. **Rejected, so it is not
+  re-proposed:** one shared list of four lockfiles (it keeps three
+  package managers nobody uses), and refusing another manager's
+  tracked lockfile (a check on what the org writes itself guards
+  nothing).
 - **PL/pgSQL coverage (#1547)** — measured with plpgsql_check, which
   the repository's test stack loads and the belt does not. The
   published image carries the extension's files and loads nothing

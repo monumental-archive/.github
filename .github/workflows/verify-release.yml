@@ -519,8 +519,8 @@ jobs:
       # pinned tree, that table's rows for exactly the majors the CALLER
       # declares its build instantiated (build and smoke both; empty
       # claims none, and not the table either — #290, #310, #316 finding
-      # 3), and the released repository's lockfiles at the attested
-      # revision, an absent one simply not claimed.
+      # 3), and the released repository's Cargo.lock and mise.toml at the
+      # attested revision, an absent one simply not claimed.
       - name: Compute the enrichment facts (control plane only)
         id: enrich
         if: inputs.mode == 'verdict'
@@ -544,8 +544,8 @@ jobs:
             --rows pgrx-base=policy:docker/pgrx-base-images.toml --rows-tables pgrx-base=build,smoke \
             --rows-prefix pgrx-base=oci://docker.io/library/ --rows-file pgrx-base=pgrx-base-images \
             --rows-keys "pgrx-base=${UNTRUSTED_BASE_MAJORS}" \
-            --file Cargo.lock=source:Cargo.lock --file package-lock.json=source:package-lock.json \
-            --file mise.toml=source:mise.toml --out "${RUNNER_TEMP}/enrichment-predicate.json"
+            --file Cargo.lock=source:Cargo.lock --file mise.toml=source:mise.toml \
+            --out "${RUNNER_TEMP}/enrichment-predicate.json"
       - name: Sign the enrichment under this workflow's own identity
         if: inputs.mode == 'verdict'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

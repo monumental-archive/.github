@@ -91,31 +91,24 @@ PNPM_V8 = "  '@vitest/coverage-v8@4.1.12':\n    resolution: {integrity: stub}\n"
 
 
 def plant_typescript(tree: Path, runner: str) -> list[str]:
-    """Plant a JavaScript tree whose runner is `runner`.
+    """Plant a pnpm tree pinning vitest, installed.
 
     `vitest` pins the v8 provider beside it; `vitest-bare` pins vitest
-    alone; any other name is declared in package.json with no vitest.
+    alone.
 
     Returns:
         The paths to track.
 
     """
-    if runner.startswith("vitest"):
-        manifest = {"devDependencies": {"vitest": "4.1.12"}}
-        lock = "lockfileVersion: '9.0'\npackages:\n" + PNPM_VITEST
-        if runner == "vitest":
-            lock += PNPM_V8
-        (tree / "pnpm-lock.yaml").write_text(lock)
-        bin_dir = tree / "node_modules" / ".bin"
-        bin_dir.mkdir(parents=True)
-        (bin_dir / "vitest").write_text(VITEST)
-        (bin_dir / "vitest").chmod(0o755)
-        tracked = ["package.json", "pnpm-lock.yaml"]
-    else:
-        manifest = {"devDependencies": {runner: "1.0.0"}}
-        tracked = ["package.json"]
-    (tree / "package.json").write_text(json.dumps(manifest))
-    return tracked
+    lock = "lockfileVersion: '9.0'\npackages:\n" + PNPM_VITEST
+    if runner == "vitest":
+        lock += PNPM_V8
+    (tree / "pnpm-lock.yaml").write_text(lock)
+    bin_dir = tree / "node_modules" / ".bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "vitest").write_text(VITEST)
+    (bin_dir / "vitest").chmod(0o755)
+    return ["pnpm-lock.yaml"]
 
 
 def upload_line(tree: Path, *names: str, label: str = "coverage:check") -> str:
@@ -786,7 +779,7 @@ def test_adopt_without_a_measurable_language_measures_nothing(
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         "coverage:adopt: no measurable language (go.mod, Cargo.toml,"
-        " tracked *.py with a test task, package.json with vitest, or"
+        " tracked *.py with a test task, a pnpm lockfile with vitest, or"
         " a floor recording its legs),"
         " nothing to measure\n"
     )

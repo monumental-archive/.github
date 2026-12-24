@@ -298,7 +298,7 @@ def test_write_with_nothing_measurable_says_so_and_writes_nothing(
         0,
         (
             "coverage:adopt: no measurable language (go.mod, Cargo.toml, tracked"
-            " *.py with a test task, package.json with vitest, or a floor recording"
+            " *.py with a test task, a pnpm lockfile with vitest, or a floor recording"
             " its legs), nothing to measure\n"
         ),
         "",

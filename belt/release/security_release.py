@@ -118,7 +118,7 @@ advisory` no longer names
 class Package(NamedTuple):
     """A package the tree being released resolves."""
 
-    # In the words a finding's detail closes with: `Go`, `crates.io`, `npm`.
+    # In the words a finding's detail closes with: `Go`, `crates.io`.
     ecosystem: str
     # `<name>@<version>`, as a finding's assertion names it.
     package: str
@@ -399,27 +399,6 @@ def resolved_crates() -> Resolved:
     return out
 
 
-def resolved_npm() -> Resolved:
-    """Name every package package-lock.json resolves.
-
-    Returns:
-        Each installed package, its name less its install path.
-
-    """
-    source = Path("package-lock.json").read_bytes()
-    lock = decoded.as_object(
-        read_json(source, "package-lock.json"), "package-lock.json"
-    )
-    packages = decoded.as_object(lock.get("packages") or {}, "its packages")
-    out = set()
-    for key, value in packages.items():
-        version = decoded.as_object(value, key).get("version")
-        if key and version is not None:
-            name = key.rpartition("node_modules/")[2]
-            out.add(Package("npm", f"{name}@{decoded.as_str(version, key)}"))
-    return out
-
-
 def resolved() -> Resolved:
     """Name what the tree being released resolves, in every ecosystem it has.
 
@@ -430,7 +409,6 @@ def resolved() -> Resolved:
     readers = (
         ("go.mod", resolved_go),
         ("Cargo.lock", resolved_crates),
-        ("package-lock.json", resolved_npm),
     )
     return {each for marker, read in readers if tracked.has(marker) for each in read()}
 
