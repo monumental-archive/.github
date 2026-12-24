@@ -501,6 +501,35 @@ def test_another_config_form_and_a_refusal_are_both_said(
     assert log == []
 
 
+def asking(planted: Planted) -> list[tuple[str, Selection]]:
+    """Record what each listing is asked of StrykerJS, and still ask it.
+
+    Returns:
+        The config and the selection of each, as they come.
+
+    """
+    asked: list[tuple[str, Selection]] = []
+    discover = stryker_discover.discover
+
+    def spy(stryker: str, config: str, selection: Selection) -> object:
+        asked.append((config, selection))
+        return discover(stryker, config, selection)
+
+    planted.monkeypatch.setattr(stryker_discover, "discover", spy)
+    return asked
+
+
+def test_every_shard_lists_the_whole_population(planted_state: Planted) -> None:
+    """Each asks for every file, whole, under the repository's config (#3121)."""
+    planted_state.track("src/sub.ts", SOURCE)
+    planted_state.plant(*KILLED)
+    asked = asking(planted_state)
+    for shard in ("1/2", "2/2"):
+        planted_state.run_leg(MUTANTS_SHARD=shard)
+    every = {"src/add.ts": (), "src/sub.ts": ()}
+    assert asked == [("stryker.config.json", every)] * 2
+
+
 def others(*mutants: dict[str, object]) -> list[dict[str, object]]:
     """Report mutants as a run does those dealt to another shard.
 
@@ -692,6 +721,14 @@ def test_no_nest_is_cut_below_its_first_level() -> None:
         [apart],
         [elsewhere],
     ]
+
+
+def test_a_node_that_starts_where_another_does_is_inside_the_longer() -> None:
+    """`f(...).g` over lines: the call begins where the whole does, and ends first."""
+    whole = Mutant("a.ts", 1, 1, 3, 9, "MethodExpression", "f()")
+    call = Mutant("a.ts", 1, 1, 2, 5, "CallExpression", ";")
+    cut = mutants_typescript.pieces([call, whole])
+    assert [piece.mutants for piece in cut] == [[whole], [call]]
 
 
 def loc(line: int, column: int, end_line: int, end_column: int) -> dict[str, object]:
@@ -1168,14 +1205,7 @@ def test_a_listing_of_none_names_what_the_cap_left_out(gated: Planted) -> None:
 def test_the_listing_and_the_gate_ask_for_the_same_lines(gated: Planted) -> None:
     """Both hand StrykerJS the config and the first 1,000 added lines, no more."""
     changing(gated, {"src/a.ts": "a;\n" * 600, "src/b.ts": "b;\n" * 401})
-    asked: list[tuple[str, Selection]] = []
-    discover = stryker_discover.discover
-
-    def spy(stryker: str, config: str, selection: Selection) -> object:
-        asked.append((config, selection))
-        return discover(stryker, config, selection)
-
-    gated.monkeypatch.setattr(stryker_discover, "discover", spy)
+    asked = asking(gated)
     counting(gated)
     gated.run_leg("gate")
     lines = {"src/a.ts": [range(1, 601)], "src/b.ts": [range(1, 401)]}
@@ -2333,6 +2363,18 @@ def test_an_empty_report_file_does_not_read(planted_state: Planted) -> None:
         " Expecting value: line 1 column 1 (char 0)\n"
     )
     assert not (planted_state.tree / "reports/mutation/mutation.json").exists()
+
+
+def test_a_report_of_another_shape_is_red_by_its_file(planted_state: Planted) -> None:
+    """JSON that is no report: refused by the name of the file it was in."""
+    planted_state.plant(*KILLED)
+    planted_state.planted.write_text("[]")
+    done, _ = planted_state.run_leg()
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: no readable report at reports/mutation/mutation.json:"
+        " the report is not an object\n"
+    )
 
 
 @pytest.mark.usefixtures("planted_state")
