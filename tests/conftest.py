@@ -39,6 +39,9 @@ And these are asked for by name, in both suites:
   writer, with nothing recorded;
 - `flushed`: a `support.Flushed` stood in for standard output, so a row
   can hold a line to being flushed as it is printed (#1872);
+- `mutants_leg` and `mutants_gate`: the Python mutation leg's two
+  tasks, each stepping into a planted repository, the second with its
+  change's base committed (#2698);
 - `alive`: a child process, sleeping, for a row that needs a live pid
   other than the runner's own (#1872).
 
@@ -216,6 +219,44 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
         monkeypatch.setenv("ORG_FINDINGS", "")
 
     return name
+
+
+@pytest.fixture
+def mutants_leg(
+    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> Callable[[Path], None]:
+    """Name the task audit:mutants, to step into a planted repository.
+
+    Returns:
+        The stepper.
+
+    """
+    as_task("audit:mutants")
+    return monkeypatch.chdir
+
+
+@pytest.fixture
+def mutants_gate(
+    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> Callable[[Path], None]:
+    """Name the gate's task, to step into a tree with its change's base.
+
+    Returns:
+        A function that commits what the tree tracks as origin/main's
+        tip and steps in.
+
+    """
+    as_task("test:python-mutants")
+
+    def enter(root: Path) -> None:
+        monkeypatch.chdir(root)
+        for args in (
+            ("commit", "-q", "-m", "base"),
+            ("update-ref", "refs/remotes/origin/main", "HEAD"),
+        ):
+            subprocess.run(["git", *args], env=support.environment(), check=True)
+
+    return enter
 
 
 @pytest.fixture

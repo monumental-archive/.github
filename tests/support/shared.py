@@ -83,7 +83,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, override
@@ -522,12 +521,3 @@ def chain_tree(root: Path, tests: str, track: Track) -> Path:
     (root / "pkg" / "__main__.py").write_text(MAIN)
     track(root)
     return root
-
-
-def commit_on_main(root: Path) -> None:
-    """Commit what a tree tracks as origin/main's tip, its change's base."""
-    for args in (
-        ("commit", "-q", "-m", "base"),
-        ("update-ref", "refs/remotes/origin/main", "HEAD"),
-    ):
-        subprocess.run(["git", *args], cwd=root, env=environment(), check=True)

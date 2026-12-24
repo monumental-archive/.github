@@ -64,48 +64,14 @@ def test_add() -> None:
 BELT_SETUP = support.MUTMUT_SETUP.replace("pkg/", "belt/")
 
 
-@pytest.fixture
-def leg(
-    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
-) -> Callable[[Path], None]:
-    """Name the task audit:mutants, to step into a planted repository.
-
-    Returns:
-        The stepper.
-
-    """
-    as_task("audit:mutants")
-    return monkeypatch.chdir
-
-
-@pytest.fixture
-def gate(
-    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
-) -> Callable[[Path], None]:
-    """Name the gate's task, to step into a tree with its change's base.
-
-    Returns:
-        A function that commits what the tree tracks as origin/main's
-        tip and steps in.
-
-    """
-    as_task("test:python-mutants")
-
-    def enter(root: Path) -> None:
-        support.commit_on_main(root)
-        monkeypatch.chdir(root)
-
-    return enter
-
-
 def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    mutants_leg: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The real mutmut: `weak`'s survivors and `untested`'s mutants, named."""
-    leg(
+    mutants_leg(
         support.package_tree(
             tmp_path, "calc", support.CALC, support.CALC_TESTS, track=track
         )
@@ -142,12 +108,14 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
 
 def test_a_timeout_is_green_and_counted_killed(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    mutants_leg: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`i += 1` made `i -= 1` or `i = 1` never ends: the suite noticed, killed."""
-    leg(support.package_tree(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track))
+    mutants_leg(
+        support.package_tree(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track)
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -175,7 +143,7 @@ def test_red_at_the_baseline() -> None:
 def test_the_gate_judges_the_touched_module_alone(
     row: tuple[str, str],
     tmp_path: Path,
-    gate: Callable[[Path], None],
+    mutants_gate: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -191,7 +159,7 @@ def test_the_gate_judges_the_touched_module_alone(
     root = support.chain_tree(tmp_path / "repo", tests, track)
     (root / "pkg" / "weak.py").write_text(WEAK)
     track(root)
-    gate(root)
+    mutants_gate(root)
     with (root / path).open("a") as file:
         file.write("# touched\n")
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
@@ -202,12 +170,12 @@ def test_the_gate_judges_the_touched_module_alone(
 
 def test_a_failed_run_with_mutants_listed_is_red(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    mutants_leg: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A test fails at the baseline: the run's exit."""
-    leg(support.chain_tree(tmp_path / "repo", BASELINE_RED, track))
+    mutants_leg(support.chain_tree(tmp_path / "repo", BASELINE_RED, track))
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == 1
@@ -216,13 +184,13 @@ def test_a_failed_run_with_mutants_listed_is_red(
 
 def test_a_package_with_no_mutant_is_red(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    mutants_leg: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every module function-free: mutmut lists nothing, so nothing holds one."""
     tests = "import pkg\n\n\ndef test_imports() -> None:\n    assert pkg\n"
-    leg(
+    mutants_leg(
         support.package_tree(
             tmp_path, "__main__", "import sys\n\nsys.exit(0)\n", tests, track=track
         )
@@ -235,7 +203,7 @@ def test_a_package_with_no_mutant_is_red(
 
 def test_a_mutated_package_named_belt_is_imported_from_the_copy(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    mutants_leg: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -254,7 +222,7 @@ def test_a_mutated_package_named_belt_is_imported_from_the_copy(
         setup=BELT_SETUP,
         package="belt",
     )
-    leg(planted)
+    mutants_leg(planted)
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -327,12 +295,12 @@ def suites(root: Path, setup: str, track: support.Track) -> Path:
 
 def test_the_canon_s_section_judges_only_the_unit_suite(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    mutants_leg: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Its passes under xdist, filtered: the unit row kills, the other is not run."""
-    leg(suites(tmp_path / "repo", canon_section(filtered=True), track))
+    mutants_leg(suites(tmp_path / "repo", canon_section(filtered=True), track))
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -341,12 +309,12 @@ def test_the_canon_s_section_judges_only_the_unit_suite(
 
 def test_the_xdist_passes_with_no_filter_are_stopped_by_the_warning(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    mutants_leg: Callable[[Path], None],
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The plugin mutmut loads after importing it warns: every warning an error."""
-    leg(suites(tmp_path / "repo", canon_section(filtered=False), track))
+    mutants_leg(suites(tmp_path / "repo", canon_section(filtered=False), track))
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 1
