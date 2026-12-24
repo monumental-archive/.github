@@ -346,6 +346,7 @@ red on any identifier a `REUSE.toml` names without its
 [#1589]: https://github.com/monumental-archive/.github/issues/1589
 [#1981]: https://github.com/monumental-archive/.github/issues/1981
 [#1987]: https://github.com/monumental-archive/.github/issues/1987
+[#3130]: https://github.com/monumental-archive/.github/issues/3130
 
 ### No number can be bought
 
@@ -368,10 +369,13 @@ red on any identifier a `REUSE.toml` names without its
      equivalent, with a reason, at its site in the repository: a
      comment that moves with the code (Rust:
      `// mutants:equivalent <mutation>: <reason>`, [#1987]; Go:
-     `//mutants:equivalent <type> <reason>`; Python:
+     `//mutants:equivalent <type> <column> <written> <reason>`,
+     [#3130]; Python:
      `# pragma: no mutate -- <reason>` on the mutant's line, [#2177];
      TypeScript: `// Stryker disable next-line <Mutator>: <reason>`,
-     [#1358]), never a line and column in a separate file.
+     [#1358]), never a line and column in a separate file. A Go record
+     names the one mutant it explains, by the column and the text the
+     leg prints for it, and leaves every other on its line a survivor.
      This is the last resort, for a site already in its best form,
      and its reason says why no input can tell the two apart. A
      mutant that only makes a loop never end is killed in every leg,

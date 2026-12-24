@@ -4,17 +4,18 @@ The properties of `test_mutants_go.py`'s fixed rows (#1555), over
 generated Go files, coverage profiles and gomu results:
 
 - Round trip (T): a `//mutants:equivalent` comment in a file's text
-  reads back as its path, line, mutator and reason, and names its own
-  line as the site when code precedes it, the next line when it stands
-  alone; a line without one reads as nothing.
+  reads back as its path, line, mutator, column, written text and
+  reason, and names its own line as the site when code precedes it, the
+  next line when it stands alone; a line without one reads as nothing.
 - Round trip (T): a `set`-mode profile's executed blocks read back as
   line ranges under the file's path from the root; a block never
   executed, or in a package outside the shard, is dropped.
 - Invariance (V): a path relative to the root and back is the path.
 - Invariance (V): a surviving mutant on a covered line with a sound
-  record of its mutator at its site is explained, without one it
-  survives, and on an uncovered line it is not covered, whatever
-  order the records come in.
+  record that names it at its site is explained, without one it
+  survives, however near another record comes (its line, mutator,
+  column or written text alone may differ), and on an uncovered line it
+  is not covered, whatever order the records come in.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -31,26 +32,37 @@ PATH = st.lists(SEGMENT, min_size=1, max_size=3).map(lambda p: "/".join(p) + ".g
 KIND = st.from_regex(r"[A-Z][A-Za-z]{2,10}", fullmatch=True)
 REASON = st.from_regex(r"[a-z][a-z ,.]{0,30}", fullmatch=True).map(str.strip)
 CODE = st.sampled_from(["", "\t", "\tx := a + b ", "\treturn n "])
-Line = tuple[str, str, str] | None
+COLUMN = st.integers(1, 200)
+# What a mutant wrote, as a record spells it: one word, `-` for nothing.
+WRITTEN = st.sampled_from(["<=", "!=", "-", '""', "<removed>", "0", "true"])
+# What tells one mutant of a file from another: line, type, column, text.
+NAME = st.tuples(st.integers(1, 200), KIND, COLUMN, WRITTEN)
+Name = tuple[int, str, int, str]
+Line = tuple[str, str, int, str, str] | None
 Profile = tuple[str, dict[str, str], dict[str, list[range]]]
 
 
 # A record in a file reads back as the comment written.
-@given(PATH, st.lists(st.one_of(st.none(), st.tuples(CODE, KIND, REASON)), max_size=8))
+@given(
+    PATH,
+    st.lists(
+        st.one_of(st.none(), st.tuples(CODE, KIND, COLUMN, WRITTEN, REASON)),
+        max_size=8,
+    ),
+)
 def test_records_read_back(path: str, lines: list[Line]) -> None:
-    """Path, line, site, mutator and reason; a plain line is no record."""
+    """Every field and its site; a plain line is no record."""
     text = "".join(
-        "\tx++\n" if line is None else f"{line[0]}{mg.MARK} {line[1]} {line[2]}\n"
+        "\tx++\n"
+        if line is None
+        else f"{line[0]}{mg.MARK} {line[1]} {line[2]} {line[3]} {line[4]}\n"
         for line in lines
     )
-    got = mg.records_in(path, text)
-    read = [(r.path, r.line, r.site, r.kind, r.reason) for r in got]
-    written = [
-        (path, n, n if line[0].strip() else n + 1, line[1], line[2])
+    assert mg.records_in(path, text) == [
+        mg.Record(path, n, n if line[0].strip() else n + 1, *line[1:])
         for n, line in enumerate(lines, 1)
         if line is not None
     ]
-    assert read == written
 
 
 def draw_profile(draw: st.DrawFn) -> Profile:
@@ -110,35 +122,50 @@ def test_relative_strips_the_root(path: str, root: list[str]) -> None:
     assert not mg.relative(top, top)
 
 
+def draw_near(draw: st.DrawFn) -> tuple[Name, list[Name]]:
+    """Draw a mutant's name, and others that differ from it, some in one field.
+
+    Returns:
+        The name, and the others.
+
+    """
+    name = draw(NAME)
+    line, kind, column, written = name
+    near = st.one_of(
+        NAME,
+        st.integers(1, 200).map(lambda other: (other, kind, column, written)),
+        KIND.map(lambda other: (line, other, column, written)),
+        COLUMN.map(lambda other: (line, kind, other, written)),
+        WRITTEN.map(lambda other: (line, kind, column, other)),
+    )
+    return name, draw(st.lists(near.filter(lambda other: other != name), max_size=4))
+
+
+names = st.composite(draw_near)
+
+
 # Not covered, explained, or a survivor.
 @given(
-    st.data(),
-    st.tuples(PATH, st.integers(1, 200), KIND),
-    st.sampled_from(["uncovered", "explained", "survived"]),
-    st.lists(st.tuples(st.integers(1, 200), KIND), max_size=4),
+    st.data(), PATH, names(), st.sampled_from(["uncovered", "explained", "survived"])
 )
 def test_three_classes(
-    data: st.DataObject,
-    site: tuple[str, int, str],
-    how: str,
-    others: list[tuple[int, str]],
+    data: st.DataObject, path: str, drawn: tuple[Name, list[Name]], how: str
 ) -> None:
-    """The class follows coverage and a matching sound record."""
-    path, line, kind = site
-    records = [
-        mg.Record(path=path, line=n, site=n, kind=k, reason="why")
-        for n, k in others
-        if (n, k) != (line, kind)
-    ]
-    if how == "explained":
-        records.append(
-            mg.Record(path=path, line=line, site=line, kind=kind, reason="why")
-        )
-    records = data.draw(st.permutations(records))
+    """The class follows coverage and a sound record that names the mutant."""
+    name, others = drawn
+    recorded = [*others, name] if how == "explained" else others
+    records = data.draw(
+        st.permutations([
+            mg.Record(path, line, line, kind, column, written, "why")
+            for line, kind, column, written in recorded
+        ])
+    )
+    line, kind, column, written = name
     covered = {} if how == "uncovered" else {path: [range(line, line + 1)]}
     shard = mg.Shard("/r", {path}, {path}, covered, records)
     verdict = mg.Verdict()
-    mutant = mg.Mutant(file=f"/r/{path}", line=line, column=1, kind=kind)
+    mutated = "" if written == "-" else written
+    mutant = mg.Mutant(f"/r/{path}", line, column, kind, "was", mutated)
     mg.class_survivor(shard, verdict, mutant, "site")
     assert verdict.not_covered == (["site"] if how == "uncovered" else [])
     assert verdict.survived == (["site"] if how == "survived" else [])

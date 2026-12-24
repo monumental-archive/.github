@@ -2918,11 +2918,41 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   red by name: it drops whole files from the run and the count, a
   denominator bought.
 - **An equivalent mutant is recorded at its site**:
-  `//mutants:equivalent <type> <reason>`, trailing the line or alone on
-  the line above. Red by name with no reason, with a type that is not
-  the survivor's, on a mutant no test runs, or matching nothing (stale).
-  "Excluded" is the number of sound records in the tree, the same in
-  every shard, because the totals across shards take it once.
+  `//mutants:equivalent <type> <column> <written> <reason>` (#3130),
+  trailing the line or alone on the line above. The leg reads `type`,
+  `column`, `original` and `mutated` from the report, does not judge a
+  report without them, and names each mutant as `path:line:column type
+  original -> mutated`; `<written>` is `mutated` with its whitespace
+  removed, `-` when it is empty. A record explains the one survivor it
+  names: gomu writes up to five mutants of one type on one comparison,
+  and a record matched by type and line alone hid the rest. Red by name
+  with no reason, with no column and written text (the form before
+  #3130), when what survives at its site is another mutant, which the
+  message names, on a mutant no test runs, beside another record of the
+  same mutant, or matching nothing (stale). "Excluded" is the number of
+  sound records in the tree, the same in every shard, because the totals
+  across shards take it once.
+- **Type, column and written text do not always name one mutant**
+  (probed on v0.3.0, 2026-12-24, on a module of five functions). In
+  `return "x", "y"` gomu gives both `return_zero_value` mutants the
+  statement's column, and in `a + b - c` it gives both operators'
+  mutants the column of `a`: two mutants, told apart only by `original`,
+  and each takes a record of its own. In `a && b && c` it reports `&&`
+  to `||` twice at `a`, and applies each to the first operator it finds
+  there: one mutant run twice, which one record explains.
+- **A comparison's equivalent mutant is recorded, not classified by the
+  leg** (#3130). A length is never negative and no string sorts before
+  the empty one, so `len(x) == 0` to `<=`, `len(x) > 0` to `!=`,
+  `s == ""` to `<=` and `s != ""` to `>` are mutants no input can tell
+  from the code, one on each such comparison. Measured 2026-12-24 on
+  stele: seven survivors in one file, all of this kind, and 883 lines of
+  those forms in its non-test Go. To drop them itself the leg would have
+  to find the comparison in the source, and know that its left side is
+  the builtin `len` or a string and its right the constant: a Go parser
+  and type checker written in Python, where a wrong answer hides a real
+  survivor silently. gomu holds the types, so the mutant is gomu's to
+  stop writing; a release that does leaves each record stale, and the
+  leg names it.
 - **NOT COVERED is the leg's own verdict.** gomu takes no coverage, so
   the leg takes each package's own coverage profile first and reports a
   survivor on a line no test executes as NOT COVERED, never as a
