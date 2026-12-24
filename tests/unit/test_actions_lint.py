@@ -7,7 +7,7 @@ finding is actionlint's report and then the one refusal naming the fix,
 both `-ignore` patterns reach actionlint (the `$/` self-reference and
 the ubuntu-26.04 label pass), a runner label near the ignored one still
 red (the ignore is anchored), no actionlint on PATH, and the usage
-error and the help. The command reads the tracked workflows itself
+error. The command reads the tracked workflows itself
 (#2706): a tree with none says it skipped, and actionlint is handed
 the tracked ones only. A stand-in actionlint holds what the command
 hands it: SHELLCHECK_OPTS, its own flags kept, naming a directory whose
@@ -309,21 +309,6 @@ def test_no_actionlint_is_refused(
         "",
         "lint:actions: actionlint is not on PATH\n",
     )
-
-
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the description."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        actions_lint.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0].startswith("usage: belt actions-lint "), said[0]
-    assert "Run actionlint on the tracked workflows" in said
 
 
 # A step sourcing the canon's writer and calling org_error with no

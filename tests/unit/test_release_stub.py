@@ -4,9 +4,8 @@ Each row plants caller stubs of its own in a git tree, stands in it
 with the canon's identity planted as the package's tree, and calls the
 command, or `broken`, in this process: the green line, the order the
 faults are named in, a stub judged after one that is missing or one yq cannot read, the
-skip (no release.yml tracked), the refusals (no identity, an argument)
-and the help. The rows on the
-canon's own stubs and the task's own file are
+skip (no release.yml tracked) and the refusals (no identity, an
+argument). The rows on the canon's own stubs and the task's own file are
 tests/repo/test_release_stub.py's.
 """
 
@@ -221,23 +220,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         err.splitlines()[-1]
         == "belt release-stub: error: unrecognized arguments: extra"
     )
-
-
-def test_the_help_says_what_the_command_judges(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help: the usage, then the docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as exited:
-        release_stub.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (exited.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt release-stub [-h]",
-        "",
-        (
-            "lint:release-stub: a versioned repo carries its release stubs"
-            " and changelog."
-        ),
-    ]

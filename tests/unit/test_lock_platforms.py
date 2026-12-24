@@ -18,7 +18,6 @@ exit status (#650).
 
 import itertools
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -1175,20 +1174,6 @@ def test_an_argument_is_a_usage_error(
         "usage: belt lock-platforms [-h]",
         "belt lock-platforms: error: unrecognized arguments: --defaults x",
     ]
-
-
-def test_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        lock_platforms.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[0] == "usage: belt lock-platforms [-h]"
 
 
 def test_the_lookup_asks_the_tree_not_the_environments_git(

@@ -60,8 +60,8 @@ def main(argv: list[str]) -> int:
 
     """
     parser = argparse.ArgumentParser(
-        prog="levels-publish",
-        description="Publish the measured levels to the levels branch",
+        prog="belt levels-publish",
+        description=__doc__.splitlines()[0],
     )
     parser.add_argument(
         "--investigate",

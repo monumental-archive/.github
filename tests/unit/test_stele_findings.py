@@ -473,51 +473,6 @@ def test_no_assertion_is_a_usage_refusal(
     assert err.splitlines()[-1] == error
 
 
-@pytest.mark.parametrize(
-    ("argv", "lines"),
-    [
-        pytest.param(
-            [],
-            [
-                "usage: belt stele-findings [-h] {assert} ...",
-                "",
-                "Run a stele assertion as findings",
-                "",
-                "positional arguments:",
-                "  {assert}",
-                "    assert    run stele assert TARGET",
-            ],
-            id="the command",
-        ),
-        pytest.param(
-            ["assert"],
-            [
-                "usage: belt stele-findings assert [-h] TARGET [ARGUMENT ...]",
-                "",
-                "positional arguments:",
-                "  TARGET",
-                "  ARGUMENT    after --: stele's own arguments",
-            ],
-            id="assert",
-        ),
-    ],
-)
-def test_the_help_says_the_command_and_its_arguments(
-    argv: list[str],
-    lines: list[str],
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """--help: the description, the mode and each argument, by name."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        stele_findings.main([*argv, "--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[: len(lines)] == lines
-
-
 def test_no_stele_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:

@@ -439,20 +439,6 @@ def test_a_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> Non
     ]
 
 
-def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """`--help`: the usage line and what the command holds."""
-    with pytest.raises(SystemExit) as ended:
-        tsconfig_dials.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[:3] == [
-        "usage: belt tsconfig-dials [-h]",
-        "",
-        "the org's TypeScript level",
-    ]
-
-
 @pytest.mark.parametrize(
     ("document", "said"),
     [

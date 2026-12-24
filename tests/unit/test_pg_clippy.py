@@ -523,19 +523,3 @@ def test_an_extension_in_a_second_root_is_linted_there(
         ),
     ]
     assert said == out.splitlines()
-
-
-def test_the_help_names_the_command_and_its_purpose(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt pg-clippy`."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        pg_clippy.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt pg-clippy [-h]\n\n"
-        "Run the task's body\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

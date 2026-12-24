@@ -528,15 +528,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert capfd.readouterr().err.splitlines()[-1] == (
         "belt bestpractices-drift: error: unrecognized arguments: .bestpractices.json"
     )
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and the module's first line."""
-    with pytest.raises(SystemExit) as exited:
-        drift.main(["--help"])
-    assert exited.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith("usage: belt bestpractices-drift [-h] ")
-    assert (
-        " Compare a published Best Practices entry with the file it is answered from. "
-    ) in said

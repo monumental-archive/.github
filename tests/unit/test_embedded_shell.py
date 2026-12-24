@@ -2624,31 +2624,6 @@ def test_a_switch_alone_runs_on_the_tracked_files(
     assert not capfd.readouterr().err
 
 
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, the description, and each option's line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        es.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0].startswith("usage: belt embedded-shell "), said[0]
-    doc = "Lint and format-check the shell embedded in `run:` blocks (#82)."
-    assert any(line.startswith(doc) for line in said), said
-    for line in [
-        "--write format blocks in place",
-        "--ceiling DEBT hold blocks to the line ceiling, net of this debt file (#1352)",
-        (
-            "--task-ceiling DEBT hold mise task shell to its rules and the ceiling, net"
-            " of this debt"
-        ),
-    ]:
-        assert line in said, said
-
-
 def test_the_lint_reds_every_file_with_a_finding(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

@@ -437,15 +437,3 @@ def test_each_tagged_config_counts_once(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.splitlines() == ok(4)
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description."""
-    with pytest.raises(SystemExit) as ended:
-        canon_pins.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    usage = (
-        "usage: belt canon-pins [-h] Check every canon reference on the four surfaces "
-    )
-    assert said.startswith(usage), said

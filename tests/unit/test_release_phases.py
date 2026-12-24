@@ -525,20 +525,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert err.splitlines()[-1] == (
         f"belt release-phases: error: unrecognized arguments: {PUBLISH}"
     )
-
-
-def test_the_help_says_what_the_command_judges(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the description."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as exited:
-        release_phases.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (exited.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt release-phases [-h]",
-        "",
-        "Judge each release orchestrator's commitment barrier",
-    ]

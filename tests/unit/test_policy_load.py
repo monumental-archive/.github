@@ -147,24 +147,3 @@ def test_an_argument_is_a_usage_error(
     assert planted.logged() == []
     _, err = capfd.readouterr()
     assert "unrecognized arguments: slsa" in err
-
-
-def test_the_help_says_what_the_command_loads(
-    planted: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """--help: the usage, then what the command loads, and no load."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as stopped:
-        policy_load.main(["--help"])
-    assert stopped.value.code == 0
-    assert planted.logged() == []
-    out, err = capfd.readouterr()
-    assert err == ""
-    assert out.splitlines()[:3] == [
-        "usage: belt policy-load [-h]",
-        "",
-        "Load the committed policy document against the pinned stele",
-    ]

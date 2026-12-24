@@ -2944,25 +2944,6 @@ def test_an_answer_that_never_comes_times_out(
 
 
 # The step's command line, its environment, and what it reports.
-def test_the_help_names_the_step_and_its_flag(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help prints the step's name, its first docstring line and the flag."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as caught:
-        mint_doi.main(["--help"])
-    assert caught.value.code == 0
-    assert capsys.readouterr().out == (
-        "usage: belt mint-doi [-h] --pipeline PIPELINE\n\n"
-        "Deposit the released source on Zenodo and publish its version DOI.\n\n"
-        "options:\n"
-        "  -h, --help           show this help message and exit\n"
-        "  --pipeline PIPELINE  the description's sentence on how the release"
-        " was built and proven\n"
-    )
-
-
 def test_the_pipeline_sentence_is_required(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

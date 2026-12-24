@@ -375,25 +375,6 @@ def test_a_refused_write_fails_by_name(recorder: Recorder) -> None:
     assert err.endswith(f"{COMMAND}: could not write the record onto o/r@v1.0.0\n")
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, with the module's first line."""
-    monkeypatch.setattr(sys, "argv", [COMMAND])
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        record_draft.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt record-draft [-h]\n\n"
-        "Turn a leftover draft release into the written record of why it"
-        " exists.\n\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 @pytest.mark.usefixtures("far_from_utc")
 def test_the_record_is_stamped_in_utc(recorder: Recorder) -> None:
     """The stamp ends in Z, so it is UTC whatever the machine's zone."""

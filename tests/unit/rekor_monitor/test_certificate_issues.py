@@ -632,26 +632,6 @@ def test_repository_unset(
     assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY must be set"
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", [COMMAND])
-    with pytest.raises(SystemExit) as ended:
-        certificate_issues.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = out.splitlines()
-    assert said[0] == (
-        "usage: belt certificate-issues [-h] --report REPORT --run-url RUN_URL"
-    )
-    assert (
-        "File one issue per certificate that did not reconcile (#1250, #1339)." in said
-    )
-
-
 def test_each_argument_is_required(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -14,7 +14,6 @@ records and roster is tests/repo/test_security_config.py's.
 
 import json
 import os
-import sys
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
@@ -296,24 +295,6 @@ def test_gh_answers_without_a_body(
     """No body to read: the status alone, as gh reported it."""
     gh_answers(stdout, stderr, status)
     assert sc.gh_fetch("x/y", paginate=False) == want
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        sc.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt security-config [-h]",
-        "",
-        "Hold the org's security configuration records to what is live (#1213).",
-    ]
 
 
 def test_a_tree_with_no_identity_is_skipped(

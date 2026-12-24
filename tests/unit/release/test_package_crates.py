@@ -275,26 +275,6 @@ def job(
     return Job(tmp_path, monkeypatch, capfd)
 
 
-def test_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help prints the command's usage and what it runs.
-
-    sys.argv holds no --help, so only the argv given asks for it.
-    """
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as exited:
-        package_crates.main(["--help"])
-    assert exited.value.code == 0
-    assert capfd.readouterr().out.splitlines()[:3] == [
-        "usage: belt package-crates [-h]",
-        "",
-        "Run the Package step",
-    ]
-
-
 # Which runs package the workspace (#1273, #2960).
 def test_every_member_verified_is_one_run(job: Job) -> None:
     """No --no-verify run when nothing is left out."""

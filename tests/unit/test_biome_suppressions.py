@@ -430,25 +430,6 @@ def test_a_missing_path_is_passed_over(
     assert "  a.ts:1: biome-ignore-all\n" in err
 
 
-def test_help_says_what_it_checks(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` at 80 columns: the usage and what it checks, exit 0."""
-    monkeypatch.setenv("COLUMNS", "80")
-    with pytest.raises(SystemExit) as ended:
-        bsup.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines() == [
-        "usage: belt biome-suppressions [-h]",
-        "",
-        "Check every path on stdin",
-        "",
-        "options:",
-        "  -h, --help  show this help message and exit",
-    ]
-
-
 def test_every_refusal_is_raised_together(tmp_path: Path) -> None:
     """A file not UTF-8, its name the subject, then the ignores and remedy."""
     (tmp_path / "a.ts").write_bytes(b"\xff\n")

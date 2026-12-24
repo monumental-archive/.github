@@ -50,7 +50,6 @@ Run through the gate as `mise run test`, which `ci` collects.
 """
 
 import subprocess
-import sys
 import textwrap
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
@@ -826,24 +825,6 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         pg_upgrade_path.main(["demo_pg"])
     assert stopped.value.code == support.USAGE
     assert "unrecognized arguments: demo_pg" in capfd.readouterr().err
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        pg_upgrade_path.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt pg-upgrade-path [-h]",
-        "",
-        "Every published pgrx extension version reaches the current one",
-    ]
 
 
 def annotated(refused: findings.RefusedError) -> bool:

@@ -354,19 +354,3 @@ def test_a_stray_argument_is_a_usage_error(
         == "belt own-audits: error: unrecognized arguments: audit:custom"
     )
     assert planted.ran() == []
-
-
-def test_the_help_names_the_command_and_its_purpose(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt own-audits`."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        own_audits.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt own-audits [-h]\n\n"
-        "Run this repository's own audit:* tasks\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

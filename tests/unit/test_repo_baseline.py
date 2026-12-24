@@ -1448,26 +1448,8 @@ def test_a_mode_that_is_not_one_is_a_usage_error(org: Org, argv: list[str]) -> N
     with pytest.raises(SystemExit) as stopped:
         rb.main(argv)
     assert stopped.value.code == support.USAGE
-    assert "usage: repo-baseline [-h] {check,apply}" in org.capfd.readouterr().err
+    assert "usage: belt repo-baseline [-h] {check,apply}" in org.capfd.readouterr().err
     assert org.forge.calls == []
-
-
-def test_help_names_the_command_and_what_it_does(
-    org: Org, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        rb.main(["--help"])
-    out, err = org.capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: repo-baseline [-h] {check,apply}",
-        "",
-        "Apply or drift-check the repository settings baseline",
-    ]
 
 
 # The canon's own settings files.

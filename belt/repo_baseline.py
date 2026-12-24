@@ -1076,8 +1076,8 @@ def main(argv: list[str]) -> int:
 
     """
     parser = argparse.ArgumentParser(
-        prog="repo-baseline",
-        description="Apply or drift-check the repository settings baseline",
+        prog="belt repo-baseline",
+        description=__doc__.splitlines()[0],
     )
     parser.add_argument("mode", choices=("check", "apply"))
     mode = parser.parse_args(

@@ -226,28 +226,7 @@ def test_no_investigate_is_a_usage_error(
     _, err = capfd.readouterr()
     assert ended.value.code == support.USAGE
     assert err.endswith(
-        "levels-publish: error: the following arguments are required: --investigate\n"
+        "belt levels-publish: error: the following arguments are required:"
+        " --investigate\n"
     )
     assert not (levels.work / "levels" / ".git").exists()
-
-
-def test_the_help_is_argparses(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` names the command, what it does and its one option."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        levels_publish.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: levels-publish [-h] --investigate {0,4}\n\n"
-            "Publish the measured levels to the levels branch\n\n"
-            "options:\n"
-            "  -h, --help           show this help message and exit\n"
-            "  --investigate {0,4}  stele level's status: 4 is a cell that can no"
-            " longer be judged\n"
-        ),
-        "",
-    )

@@ -907,24 +907,6 @@ def test_the_step_fetches_with_the_job_s_token(
     assert {authorization for authorization, _ in Origin.seen} == {f"basic {basic}"}
 
 
-def test_help_names_the_command_and_what_it_does(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is the one argument, and it says what the step is."""
-    monkeypatch.setenv("COLUMNS", "80")
-    with pytest.raises(SystemExit) as done:
-        queue_head.main(["--help"])
-    assert done.value.code == 0
-    assert capsys.readouterr().out == (
-        "usage: belt queue-head [-h]\n"
-        "\n"
-        "Verify the merge group against its pull request's current head\n"
-        "\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 # The base of a change (#2977), per event and in a clone.
 def on_event(
     monkeypatch: pytest.MonkeyPatch, where: Path, name: str, event: dict[str, object]

@@ -274,7 +274,9 @@ def main(argv: list[str]) -> int:
         ends the command at the launcher.
 
     """
-    parser = argparse.ArgumentParser(prog="belt audit-legs")
+    parser = argparse.ArgumentParser(
+        prog="belt audit-legs", description=__doc__.splitlines()[0]
+    )
     workflows = sorted(ASKS)
     parser.add_argument("workflow", choices=workflows)
     args = parser.parse_args(

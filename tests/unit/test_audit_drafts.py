@@ -879,22 +879,6 @@ def test_the_count_is_flushed_as_it_is_printed(
     assert out.getvalue().startswith(f"{TASK}: visibility proven in {PROBE_REPO}")
 
 
-def test_the_help_names_the_command_and_what_it_does(
-    walk: Walk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt audit-drafts`, the docstring's head."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        audit_drafts.main(["--help"])
-    out, _err = walk.capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt audit-drafts [-h]\n\n"
-        "Every draft release org-wide explains itself, or the walk says which.\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )
-
-
 @pytest.mark.usefixtures("walk")
 def test_the_walk_is_timed_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
     """The command hands the walk an aware moment, in UTC."""

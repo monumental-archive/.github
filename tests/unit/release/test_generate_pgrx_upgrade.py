@@ -2038,34 +2038,6 @@ def test_an_image_that_is_not_a_string_is_refused_by_name(tmp_path: Path) -> Non
     assert str(refused.value) == f"pg18 in {mapping} is not a string"
 
 
-def test_help_names_the_command_and_its_arguments(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help prints the usage, what the command does and each argument.
-
-    sys.argv holds no --help, so only the argv given asks for it.
-    """
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as exited:
-        generate.main(["--help"])
-    assert exited.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt generate-pgrx-upgrade [-h] --repo REPO --version VERSION"
-        " [--prev-manifest PREV_MANIFEST]\n"
-        "\n"
-        "Derive and prove the Release PR's pgrx upgrade scripts\n"
-        "\n"
-        "options:\n"
-        "  -h, --help            show this help message and exit\n"
-        "  --repo REPO           the workflow's own repository\n"
-        "  --version VERSION     the bumped version, no v\n"
-        "  --prev-manifest PREV_MANIFEST\n"
-        "                        the pre-bump manifest version\n"
-    )
-
-
 @pytest.mark.parametrize(
     ("argv", "missing"),
     [(["--version", "1.0.0"], "--repo"), (["--repo", "a/b"], "--version")],

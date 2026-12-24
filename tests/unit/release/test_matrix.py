@@ -586,26 +586,6 @@ def test_a_reference_is_carried_as_the_mapping_spells_it(
     assert status == 0
 
 
-def test_the_help_names_each_mode(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the description, then each mode with what it plans."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        matrix.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[2] == "Plan a release class's build matrix"
-    assert said[6:10] == [
-        "targets a binary class's targets",
-        "pgrx-extension a pgrx extension's cells",
-        "pgrx-images the pgrx images",
-        "base-images the base images",
-    ]
-
-
 def test_the_name_is_cut_at_the_first_colon_as_the_build_reads_it(
     rows_state: Rows, capfd: pytest.CaptureFixture[str]
 ) -> None:

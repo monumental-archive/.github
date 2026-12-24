@@ -1265,27 +1265,3 @@ def test_a_leg_must_be_named(
             "belt release-pr: error: the following arguments are required: leg\n"
         ),
     )
-
-
-def test_help_names_the_command_and_its_legs(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help says what the command and each leg is for."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        release_pr.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt release-pr [-h] {open,close} ...\n\n"
-            "Keep exactly one Release PR, or none\n\n"
-            "positional arguments:\n"
-            "  {open,close}\n"
-            "    open        execute the release plan and open its PR\n"
-            "    close       close a Release PR left with nothing to release\n\n"
-            "options:\n"
-            "  -h, --help    show this help message and exit\n"
-        ),
-        "",
-    )

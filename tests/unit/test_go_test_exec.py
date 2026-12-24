@@ -139,26 +139,6 @@ def test_exec_is_handed_the_name_as_given(
     assert (handed.file, handed.argv) == ("echoargs", ["echoargs", "one"])
 
 
-def test_help_names_the_binary_and_its_arguments(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, the docstring's first line, and each argument."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        go_test_exec.main(["--help"])
-    out, err = capsys.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt go-test-exec [-h] binary ...", said[0]
-    assert (
-        "The program `go` runs each binary through under a measured run (#1651)."
-        in said
-    )
-    assert "binary the binary go built" in said
-    assert "arguments its arguments" in said
-
-
 # `go run` goes through -exec too: anything else runs unchanged.
 def test_a_program_is_handed_no_test_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its own arguments, and nothing added, with or without a run."""

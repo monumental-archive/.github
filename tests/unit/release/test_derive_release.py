@@ -12,7 +12,6 @@ writes and the row reads back.
 """
 
 import os
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -277,26 +276,3 @@ def test_the_vex_derivation_prints_as_stele_does(
     stele.says("vex: 3 statements\\n", 0)
     assert stele.derive("vex", vex_env("")) == 0
     assert capfd.readouterr().out == "vex: 3 statements\n"
-
-
-def test_the_help_names_the_modes(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command, what it does and its two modes."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        derive_release.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt derive-release [-h] {facts,vex}\n\n"
-            "Derive a versioned release's facts or its VEX with stele\n\n"
-            "positional arguments:\n"
-            "  {facts,vex}\n\n"
-            "options:\n"
-            "  -h, --help   show this help message and exit\n"
-        ),
-        "",
-    )

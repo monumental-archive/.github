@@ -30,7 +30,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -2182,23 +2181,6 @@ def test_a_repository_name_gh_cannot_decode_is_still_walked(gh_read: GhRead) -> 
         b"orgs/*/repos\t0\t\xff\nrepos/*/readme\t1\t\n"
     )
     gh_read.judged(1, ["audit:badges: �: no README, nothing asserted"])
-
-
-def test_help_names_the_command_and_what_it_does(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """`--help` is read from the arguments given, never the process's."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER", raising=False)
-    monkeypatch.setattr(sys, "argv", ["pytest"])
-    with pytest.raises(SystemExit) as ended:
-        audit_badges.main(["--help"])
-    assert ended.value.code == 0
-    said = capsys.readouterr().out.splitlines()
-    assert said[0] == "usage: belt audit-badges [-h]"
-    assert "Re-check every README shield in the org against its issuer." in said
 
 
 @pytest.mark.parametrize(

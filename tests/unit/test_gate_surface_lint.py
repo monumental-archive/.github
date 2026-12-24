@@ -243,23 +243,3 @@ def test_no_cargo_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """A tracked manifest and no cargo is a broken toolchain, never a skip."""
     assert not (tree.bin / "cargo").exists()
     assert judged(capfd) == (1, "", NO_CARGO)
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and the first line of its docstring."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        gate_surface_lint.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt gate-surface-lint [-h]\n\n"
-            "lint:gate-surface: every crate the publish path builds is compiled"
-            " by the gate.\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

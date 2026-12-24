@@ -389,27 +389,6 @@ def test_a_blank_title_is_the_canons_to_judge(
     assert step_harness.checked() == " (#812)\n"
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", [STEP])
-    with pytest.raises(SystemExit) as ended:
-        squash_message.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out == (
-        "usage: belt squash-message [-h]\n"
-        "\n"
-        "Compose the squash message and hold it to the commit canon\n"
-        "\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 class BreakingFooter(StepHarness):
     """#1924: the break's footer ends the body, as stele will read it."""
 

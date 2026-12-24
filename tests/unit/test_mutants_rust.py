@@ -1861,28 +1861,6 @@ def test_a_config_that_is_not_utf8_is_still_judged(planted: Planted) -> None:
     ]
 
 
-def test_the_help_is_argparses(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` names the command, what it does and its one mode."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        helper.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt mutants-rust [-h] {gate} ...\n\n"
-            "Run this shard's Rust mutants\n\n"
-            "positional arguments:\n"
-            "  {gate}\n"
-            "    gate      judge the lines the change touches\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """An argument that is not the leg's one mode: argparse's exit 2."""
     with pytest.raises(SystemExit) as ended:

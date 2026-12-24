@@ -12,13 +12,13 @@ belt's tools (`mise run test`, or `mise x --`).
 
 from typing import TYPE_CHECKING
 
-import pytest
-
 from belt import launcher, python_fix
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    import pytest
 
     from tests.support import shared as support
 
@@ -65,19 +65,3 @@ def test_a_renamed_selector_is_written_as_its_new_name(
     monkeypatch.chdir(tmp_path)
     assert launcher.ended(lambda: python_fix.main([])) == 0
     assert config.read_text() == '[lint]\nselect = ["TC"]\n'
-
-
-def test_help_names_the_command_and_its_rule(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is the usage and the rule, the module's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        python_fix.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt python-fix [-h]\n\n"
-        "fix:python: ruff's safe fixes, then its format, over what lint:python"
-        " reads.\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

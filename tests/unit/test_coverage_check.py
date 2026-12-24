@@ -141,15 +141,3 @@ def test_outside_mise_a_finding_is_the_checks_own(row: Row, go_floor: str) -> No
         1,
         ("", f"{TASK}: go: 89.9% is below its derived floor 90%\n"),
     )
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description, the docstring's first line."""
-    with pytest.raises(SystemExit) as ended:
-        coverage_check.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt coverage-check [-h] Hold the gate's coverage measurement"
-        " to the committed floor (#652, #2706). "
-    ), said

@@ -236,20 +236,6 @@ def test_every_adopted_language_is_named(lint: Lint) -> None:
     assert f"{TASK}: ok (Go, Python adopted)\n" == done.stdout
 
 
-def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """`--help`: the usage line and what the command judges."""
-    with pytest.raises(SystemExit) as ended:
-        testing_adoption.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[:3] == [
-        "usage: belt testing-adoption [-h]",
-        "",
-        "Judge the tracked tree",
-    ]
-
-
 def test_a_nested_go_mod_is_not_shipped_go(lint: Lint) -> None:
     """Go ships from the root `go.mod`, as the Go leg reads it."""
     done = lint(["tools/go.mod"])

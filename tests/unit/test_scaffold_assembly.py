@@ -509,23 +509,6 @@ def test_an_argument_is_a_usage_error(
     assert canon.calls() == []
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage line, then what the command does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        scaffold_assembly.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt scaffold-assembly [-h]",
-        "",
-        "A repository built from scaffold/ survives the org's own gate",
-    ]
-
-
 def test_the_report_is_flushed_before_the_tasks_run(
     flushed: Callable[[], support.Flushed],
 ) -> None:

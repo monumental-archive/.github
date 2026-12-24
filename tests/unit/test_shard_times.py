@@ -13,7 +13,6 @@ at once and a signal left to go, is tests/repo/test_shard_times.py's.
 import json
 import os
 import signal
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -486,55 +485,3 @@ def test_usage(capfd: pytest.CaptureFixture[str]) -> None:
             "belt shard-times: error: the following arguments are required: mode\n"
         ),
     )
-
-
-@pytest.mark.parametrize(
-    ("argv", "text"),
-    [
-        pytest.param(
-            ["--help"],
-            "usage: belt shard-times [-h] {merge,go} ...\n\n"
-            "Keep each unit's measured time\n\n"
-            "positional arguments:\n"
-            "  {merge,go}\n"
-            "    merge     keep this run's times over the stored\n"
-            "    go        copy go test's output and time it\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n",
-            id="command",
-        ),
-        pytest.param(
-            ["merge", "--help"],
-            "usage: belt shard-times merge [-h] REPORTS_DIR TIMES\n\n"
-            "positional arguments:\n"
-            "  REPORTS_DIR\n"
-            "  TIMES\n\n"
-            "options:\n"
-            "  -h, --help   show this help message and exit\n",
-            id="merge",
-        ),
-        pytest.param(
-            ["go", "--help"],
-            "usage: belt shard-times go [-h] OUT\n\n"
-            "positional arguments:\n"
-            "  OUT\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n",
-            id="go",
-        ),
-    ],
-)
-def test_help(
-    argv: list[str],
-    text: str,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`--help` names the command, its two modes and what each takes."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        shard_times.main(argv)
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (text, "")

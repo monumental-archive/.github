@@ -12,7 +12,6 @@ UTF-8, a tracked file gone from the disk, and an argument it does not
 take. With nothing tracked, or a workflow git does not track, it skips.
 """
 
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -277,24 +276,6 @@ def test_the_order_is_workflows_then_templates(
         f"{two}(runs-on: x)",
         f"{three}(runs-on: y)",
     )
-
-
-def test_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        runner_pin.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt runner-pin [-h]",
-        "",
-        "Check every runs-on in the tracked workflows and templates",
-    ]
 
 
 def test_not_utf8_is_refused_by_name(

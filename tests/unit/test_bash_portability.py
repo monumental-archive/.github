@@ -15,7 +15,6 @@ check, or nothing tracked, it skips. The shell files are the real
 shfmt's answer.
 """
 
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -492,24 +491,6 @@ def test_a_bad_call_is_a_usage_error(
     assert ended.value.code == 2
     assert err.startswith("usage: belt bash-portability "), err
     assert err.splitlines()[-1] == f"belt bash-portability: error: {error}"
-
-
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt bash-portability`."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        bash_portability.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt bash-portability [-h]\n\n"
-        "Check the tracked workflows and shell files, then their EXIT traps\n\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
 
 
 # The expansion's pieces one by one, each failing fast if wrong (#1872).

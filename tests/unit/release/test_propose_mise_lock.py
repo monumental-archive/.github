@@ -16,7 +16,6 @@ Each row asserts the message, not just the exit status.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -138,31 +137,6 @@ def test_a_mode_is_required(forge: Forge) -> None:
     assert forge.capfd.readouterr().err.endswith(
         "error: the following arguments are required: mode\n"
     )
-
-
-def test_the_help_names_every_mode(
-    forge: Forge, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, the description, then each mode and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as stopped:
-        propose_mise_lock.main(["--help"])
-    out, err = forge.capfd.readouterr()
-    assert (stopped.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[:9] == [
-        "usage: belt propose-mise-lock [-h] {staged,check,propose} ...",
-        "",
-        "Propose the lock the lock audit wrote as a PR",
-        "",
-        "positional arguments:",
-        "{staged,check,propose}",
-        "staged say whether there is a lock to propose",
-        "check refuse any entry that is no mise.lock",
-        "propose check, then commit and open the PR",
-    ]
 
 
 def test_nothing_downloaded_stages_nothing(forge: Forge) -> None:

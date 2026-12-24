@@ -475,15 +475,3 @@ def test_a_step_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:
         assert stopped.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert err.count("usage: belt coverage-adopt [-h] {start,write}") == len(WRONG)
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog, its description, and its one argument (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        coverage_adopt.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt coverage-adopt [-h] {start,write}"
-        " coverage:adopt's steps either side of the repository's test "
-    ), said

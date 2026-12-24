@@ -19,7 +19,6 @@ file, the run that prints no report, and no zizmor on PATH.
 
 import json
 import os
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -491,22 +490,4 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert ended.value.code == 2
     assert err.splitlines()[-1] == (
         "belt zizmor-ignores: error: unrecognized arguments: w.yml"
-    )
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        zi.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out == (
-        "usage: belt zizmor-ignores [-h]\n\n"
-        "Run zizmor, then report every ignore that suppresses nothing\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
     )

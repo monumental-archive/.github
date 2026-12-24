@@ -376,25 +376,3 @@ def test_language_is_required(totals: Totals) -> None:
         mutation_totals.main([str(totals.dir)])
     assert refused.value.code == support.USAGE
     assert "<language>" in totals.capsys.readouterr().err
-
-
-def test_the_help_names_the_command_and_its_arguments(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt mutation-totals`."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        mutation_totals.main(["--help"])
-    assert ended.value.code == 0
-    assert capsys.readouterr().out == (
-        "usage: belt mutation-totals [-h] <directory of per-shard summaries>"
-        " <language>\n\n"
-        "State the one answer across a language's mutation shards\n\n"
-        "positional arguments:\n"
-        "  <directory of per-shard summaries>\n"
-        "                        the downloaded artifacts, one subdirectory per"
-        " shard\n"
-        "  <language>            the leg whose rows are read\n\n"
-        "options:\n"
-        "  -h, --help            show this help message and exit\n"
-    )

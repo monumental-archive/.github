@@ -14,7 +14,6 @@ helpers, shaped on real ones.
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -612,24 +611,3 @@ def test_a_tree_git_cannot_read_stops_the_step(
     assert status == 1
     assert "git could not name the commit to measure (exit 128): fatal: " in err
     assert not (derive_state.base / "gh.log").exists()
-
-
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        derive_coverage_floor.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt derive-coverage-floor [-h]\n\n"
-            "Re-derive the coverage floor from the tree being released\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

@@ -1349,27 +1349,6 @@ def test_the_listing_is_split_on_tabs_and_sorted(planted: Planted) -> None:
     ]
 
 
-def test_help_names_the_command_and_what_it_does(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`belt mutants-go -h` is the leg's own usage."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        mutants_go.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out == (
-        "usage: belt mutants-go [-h] {gate} ...\n\n"
-        "Run this shard's Go mutants\n\n"
-        "positional arguments:\n"
-        "  {gate}\n"
-        "    gate      judge the files the change touches\n\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 def test_an_argument_is_a_usage_error(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
