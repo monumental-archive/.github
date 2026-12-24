@@ -448,9 +448,11 @@ jobs:
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): `[mutants] typescript`, else the
     # canon's eight. No fail-fast: every shard reports its own
-    # survivors. StrykerJS has no sharding of its own, so the leg shares
-    # the files out (#2153): monumental-archive's first whole run, one
-    # job, was lost to its runner at 4 h 29 min. Eight is the first
+    # survivors. StrykerJS has no sharding of its own, so every shard
+    # lists the mutants and the leg deals them out (#3121): a file's
+    # static ones can be more than one runner's work.
+    # monumental-archive's first whole run, one job, was lost to its
+    # runner at 4 h 29 min (#2153). Eight is the first
     # count; the count and the timeout are set from the first sharded
     # run, by #1530's rule (slowest shard under 60 minutes, timeout
     # about three times it), on monumental-archive#351. No timeout of
