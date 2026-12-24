@@ -4,8 +4,9 @@ belt/shard_runner.py lists each runner's population, deals it by the
 times the default branch kept (belt/shard.py, #2664), and hands the
 runner this shard's share: vitest through the repository's own
 sequencer, which the adapter holds to the share it dealt, nextest
-one exact filterset per test, pytest a share of its test files (#2177)
-and `go test` a share of its packages. Where the row records, each is
+one exact filterset per test, pytest its own command with every other
+shard's test files deselected (#2177, #3066) and `go test` a share of
+its packages. Where the row records, each is
 asked for its own report of each unit's time.
 
 nextest's rows run the belt's pinned nextest (#2666) on a planted
@@ -27,8 +28,9 @@ measurements recorded there):
              `[<project>] ` where STUB_PROJECTS names projects, a file
              listed once per project.
     pytest   no shard of its own; `--collect-only -q` prints one
-             `file::test` line per test, and a run runs the files it
-             is given.
+             `file::test` line per test, and a run runs the files its
+             paths name, all of them where it names none, less each
+             `--deselect=<file>::`.
     go       no shard of its own; `go list` prints import paths sorted,
              and `go test` runs the packages it is given.
 
@@ -44,7 +46,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,7 +53,15 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, launcher, shard, shard_runner, shard_times
+from belt import (
+    decoded,
+    findings,
+    launcher,
+    pytest_run,
+    shard,
+    shard_runner,
+    shard_times,
+)
 from belt.tree import MISE
 from tests.support import shared as support
 
@@ -117,21 +126,23 @@ PYTEST = r"""
 import os, sys
 files = os.environ["STUB_FILES"].split()
 args = sys.argv[1:]
-given = [a for a in args if not a.startswith("-") and (a in files or a == "tests")]
+given = [a for a in args if a in files or a == "tests"]
+chosen = [
+    f
+    for f in files
+    if not given or any(f == g or f.startswith(g + "/") for g in given)
+]
 if "--collect-only" in args:
     if "STUB_LISTED" in os.environ:
         with open(os.environ["STUB_LISTED"], "w") as listed:
             listed.write("\0".join(args))
-    chosen = [
-        f
-        for f in files
-        if not given or any(f == g or f.startswith(g + "/") for g in given)
-    ]
     print("".join(f"{f}::test_one\n{f}::test_two\n" for f in chosen), end="")
     print(f"\n{2 * len(chosen)} tests collected in 0.01s")
 else:
     with open(os.environ["STUB_RAN"], "a") as out:
-        out.write("".join(f"{f}\n" for f in given))
+        out.write(
+            "".join(f"{f}\n" for f in chosen if f"--deselect={f}::" not in args)
+        )
         out.write("argv " + " ".join(args) + "\n")
 """
 
@@ -681,40 +692,67 @@ def test_the_share_is_this_shards_files_and_the_union_the_population(
         assert status == 0, err
         shares.append(runner.share(words(out), fixture))
     runner.whole(n, shares, TEST_FILES)
-    assert shares[0] == sorted(TEST_FILES)[::n]
+    assert sorted(shares[0]) == sorted(TEST_FILES)[::n]
 
 
-def test_options_stay_and_paths_become_files(
+def test_the_command_stays_and_the_other_files_are_deselected(
     runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A valued option's value is not a path; the paths become the share."""
+    """The command as given, then the report and the deselected files.
+
+    `--stub-option` is no option pytest has: the adapter reads none, so
+    the word after it stays its value, though it names a listed file.
+    """
     runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(TEST_FILES)})
-    status = launcher.ended(
-        lambda: shard_runner.main([
-            "--",
-            "python3",
-            "-m",
-            "pytest",
-            "-c",
-            "cfg.toml",
-            "--durations=10",
-            "tests",
-        ])
-    )
+    command = ["python3", "-m", "pytest", "-c", "cfg.toml", "--durations=10"]
+    command += ["tests", "--stub-option", "tests/test_a.py"]
+    status = launcher.ended(lambda: shard_runner.main(["--", *command]))
     out, err = capfd.readouterr()
     assert status == 0, err
     report = shard.recording("pytest", ".pytest.xml")
     assert [
-        "python3",
-        "-m",
-        "pytest",
-        "-c",
-        "cfg.toml",
-        "--durations=10",
+        *command,
         *("--junitxml", str(report), "-o", "junit_family=xunit1"),
-        "tests/sub/test_c.py",
-        "tests/test_b.py",
+        "--deselect=tests/test_a.py::",
+        "--deselect=tests/test_d.py::",
     ] == words(out)
+
+
+def test_the_real_pytest_runs_each_file_on_one_shard(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The belt's pytest, a valued option before the paths, a test named.
+
+    Each shard's own JUnit report names what it ran: the file the
+    command names and the directory's are deselected alike. The command
+    names one test of its file, so the file's other test, which fails,
+    runs on no shard.
+    """
+    passing = "def test_one():\n    pass\n"
+    (tmp_path / "suite").mkdir()
+    for name in ("test_named.py", "suite/test_a.py", "suite/test_b.py"):
+        (tmp_path / name).write_text(passing)
+    with (tmp_path / "test_named.py").open("a") as named:
+        named.write("def test_two():\n    assert not 1\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ORG_SHARD_REPORTS", str(tmp_path / "reports"))
+    command = [sys.executable, "-m", "pytest", "-r", "fE"]
+    command += ["test_named.py::test_one", "suite"]
+    ran: list[list[str]] = []
+    for k in (1, 2):
+        monkeypatch.setenv("ORG_SHARD", f"{k}/2")
+        handed = shard_runner.share(command, k, 2)
+        done = subprocess.run(
+            [*handed.command, *pytest_run.arguments()],
+            env=env(),
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stdout
+        report = shard.recording("pytest", ".pytest.xml")
+        assert report is not None
+        ran.append(sorted(shard_times.pytest_report(report.read_bytes())))
+    assert ran == [["suite/test_a.py", "test_named.py"], ["suite/test_b.py"]]
 
 
 def test_the_pytest_listing_carries_every_belt_runs_arguments(
@@ -739,11 +777,15 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
 def test_pytest_records_nothing_where_the_row_does_not(
     runner: Runner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No reports directory: the share alone, no JUnit report."""
+    """No reports directory: the other files deselected, no JUnit report."""
     runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(TEST_FILES)})
     monkeypatch.delenv(shard.REPORTS)
     handed = shard_runner.share(["pytest", "tests"], 1, 2)
-    assert handed.command == ["pytest", "tests/sub/test_c.py", "tests/test_b.py"]
+    assert handed.command == [
+        *("pytest", "tests"),
+        "--deselect=tests/test_a.py::",
+        "--deselect=tests/test_d.py::",
+    ]
 
 
 # Each adapter's share is the timed deal's (#2664): `tests/test_d.py`
@@ -769,7 +811,12 @@ STORED = {
         pytest.param(
             ["pytest", "tests"],
             {"STUB_FILES": " ".join(TEST_FILES)},
-            ["pytest", "tests/test_d.py"],
+            [
+                *("pytest", "tests"),
+                "--deselect=tests/sub/test_c.py::",
+                "--deselect=tests/test_a.py::",
+                "--deselect=tests/test_b.py::",
+            ],
             id="pytest",
         ),
         pytest.param(
@@ -967,32 +1014,6 @@ def test_a_profile_rates_value_is_no_package(
     assert handed.command == want
 
 
-def test_every_pytest_option_that_takes_a_value_is_valued(
-    env: support.Env, tmp_path: Path
-) -> None:
-    """As the belt's pytest names each in its help, its plugins' too.
-
-    `-k EXPRESSION` and `--maxfail=num` take one; `--cache-show=[GLOB]`
-    takes one only after its `=`.
-    """
-    said = subprocess.run(
-        [sys.executable, "-m", "pytest", "--help"],
-        cwd=tmp_path,
-        env=env(COLUMNS="200"),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    options = re.findall(r"^  (-.*?)(?:  |$)", said.stdout, re.MULTILINE)
-    named = {
-        found
-        for line in options
-        for found in re.findall(r"(?:^|, )(--?[\w-]+)[ =][^\[]", line)
-    }
-    assert {"-k", "--maxfail", "--dist"} <= named
-    assert named - shard_runner.PYTEST_VALUED == set()
-
-
 def test_go_test_a_shard_dealt_nothing_runs_true(
     runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -1112,9 +1133,41 @@ REPORTED_ROWS = [
         Handed(
             ["go", "test", "-tags", "pg", "--tags=x", "-v", "example.com/m/a"],
             ("go test", "./a ./b"),
-            [["list", "-tags", "pg", "--tags=x", "./a", "./b"]],
+            [["list", "-tags", "pg", "--tags=x", "-v", "./a", "./b"]],
         ),
         id="go-tags",
+    ),
+    # -C stays first, where go takes it; a package may exist only under
+    # -race.
+    pytest.param(
+        ["go", "test", "-C", "sub", "-race", "./..."],
+        Handed(
+            ["go", "test", "-C", "sub", "-race", "example.com/m/a"],
+            ("go test", "./..."),
+            [["list", "-C", "sub", "-race", "./..."]],
+        ),
+        id="go-build-flags",
+    ),
+    # `go list` reads -json as its own output format.
+    pytest.param(
+        ["go", "test", "-json", "./..."],
+        Handed(
+            ["go", "test", "-json", "example.com/m/a"],
+            ("go test", "./..."),
+            [["list", "./..."]],
+        ),
+        id="go-json",
+    ),
+    # Two dashes and one; a value after `=`, itself holding one, is part
+    # of its word; -run is the test's, which `go list` refuses.
+    pytest.param(
+        ["go", "test", "--ldflags=-X=m.v=1", "./a", "-run=X", "./b"],
+        Handed(
+            ["go", "test", "--ldflags=-X=m.v=1", "-run=X", "example.com/m/a"],
+            ("go test", "./a ./b"),
+            [["list", "--ldflags=-X=m.v=1", "./a", "./b"]],
+        ),
+        id="go-flag-spellings",
     ),
     pytest.param(
         ["go", "test"],
@@ -1127,7 +1180,8 @@ REPORTED_ROWS = [
             [
                 *("python3", "-m", "pytest"),
                 *JUNIT,
-                *("tests/sub/test_c.py", "tests/test_b.py"),
+                "--deselect=tests/test_a.py::",
+                "--deselect=tests/test_d.py::",
             ],
             ("pytest", ""),
             [],
@@ -1137,8 +1191,12 @@ REPORTED_ROWS = [
     pytest.param(
         ["pytest", "-k", "x", "tests/test_a.py", "tests/test_b.py"],
         Handed(
-            ["pytest", "-k", "x", *JUNIT, "tests/test_a.py"],
-            ("pytest", "tests/test_a.py tests/test_b.py"),
+            [
+                *("pytest", "-k", "x", "tests/test_a.py", "tests/test_b.py"),
+                *JUNIT,
+                "--deselect=tests/test_b.py::",
+            ],
+            ("pytest", "-k x tests/test_a.py tests/test_b.py"),
             [],
         ),
         id="pytest-paths",

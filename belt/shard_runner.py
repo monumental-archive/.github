@@ -40,18 +40,22 @@ time, in the report the runner is designed to write
               its own arguments collect (`--collect-only -q`, with the
               arguments every belt pytest run carries, belt/pytest_run.py,
               so rooted at the working directory and a file is named as
-              the command names it), sorted; the share is passed as the
-              run's paths in place of the ones it named, with an xunit1
-              JUnit report (`--junitxml … -o junit_family=xunit1`). A
-              shard holding none runs `true`: pytest's exit for nothing
-              collected is 5.
-    go test   no shard of its own: the command's packages (`go list`
-              over its patterns, `.` where it names none; import paths,
-              sorted); the patterns are replaced by this shard's
-              packages, and `measured` starts the reader that times each
-              package from go's own summary lines (`belt shard-times
-              go`). A shard holding none runs `true` (a bare `go test`
-              would test `.`).
+              the command names it), sorted. The command is never
+              re-read (#3066): the run is the command as given, with an
+              xunit1 JUnit report (`--junitxml … -o
+              junit_family=xunit1`) and one `--deselect=<file>::` per
+              listed file outside the share, which holds for a file the
+              command names too. A shard holding none runs `true`:
+              pytest's exit for nothing collected is 5.
+    go test   no shard of its own, and no way to deselect: the command's
+              packages (`go list` over its patterns, `.` where it names
+              none; import paths, sorted), listed under every build flag
+              the command carries (GO_BUILD), since a build flag decides
+              which packages there are (#3066); the patterns are
+              replaced by this shard's packages, and `measured` starts
+              the reader that times each package from go's own summary
+              lines (`belt shard-times go`). A shard holding none runs
+              `true` (a bare `go test` would test `.`).
 
 THE VITEST PROTOCOL, here and nowhere else:
 
@@ -89,7 +93,7 @@ from belt import decoded, findings, pytest_run, shard
 from belt.coverage_js_runner import LAUNCHERS, SUBCOMMANDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
 # go test's flags that take a value as the next argument (`go help
 # test`, `go help testflag`, `go help build`): the word after one is not
@@ -145,82 +149,45 @@ GO_VALUED = frozenset({
 # it is the test binary's (cmd/go's testFlags).
 GO_ARGS = frozenset({"-args", "--args"})
 
-# pytest's options that take a value as the next argument (`pytest
-# --help`, 9.2.0, with the belt's pytest-xdist and Hypothesis): the word
-# after one is not a path.
-PYTEST_VALUED = frozenset({
-    "-c",
-    "-k",
-    "-m",
+# go's build flags, which `go list` takes as `go test` does (`go help
+# build`, go 1.27.5), less `-json`, which `go list` reads as its own
+# output format.
+GO_BUILD = frozenset({
+    "-C",
+    "-a",
     "-n",
-    "-o",
     "-p",
-    "-r",
-    "-W",
-    "--assert",
-    "--basetemp",
-    "--capture",
-    "--code-highlight",
-    "--color",
-    "--confcutdir",
-    "--config-file",
-    "--deselect",
-    "--dist",
-    "--doctest-glob",
-    "--doctest-report",
-    "--durations",
-    "--durations-min",
-    "--hypothesis-profile",
-    "--hypothesis-seed",
-    "--hypothesis-verbosity",
-    "--ignore",
-    "--ignore-glob",
-    "--import-mode",
-    "--junit-prefix",
-    "--junit-xml",
-    "--junitprefix",
-    "--junitxml",
-    "--last-failed-no-failures",
-    "--lfnf",
-    "--log-auto-indent",
-    "--log-cli-date-format",
-    "--log-cli-format",
-    "--log-cli-level",
-    "--log-date-format",
-    "--log-disable",
-    "--log-file",
-    "--log-file-date-format",
-    "--log-file-format",
-    "--log-file-level",
-    "--log-file-mode",
-    "--log-format",
-    "--log-level",
-    "--max-warnings",
-    "--max-worker-restart",
-    "--maxfail",
-    "--maxprocesses",
-    "--maxschedchunk",
-    "--numprocesses",
-    "--override-ini",
-    "--pastebin",
-    "--pdbcls",
-    "--px",
-    "--pythonwarnings",
-    "--ramp",
-    "--report-chars",
-    "--rootdir",
-    "--rsyncdir",
-    "--rsyncignore",
-    "--show-capture",
-    "--tb",
-    "--testrunuid",
-    "--tx",
-    "--verbosity",
+    "-race",
+    "-msan",
+    "-asan",
+    "-cover",
+    "-covermode",
+    "-coverpkg",
+    "-v",
+    "-work",
+    "-x",
+    "-asmflags",
+    "-buildmode",
+    "-buildvcs",
+    "-compiler",
+    "-gccgoflags",
+    "-gcflags",
+    "-installsuffix",
+    "-ldflags",
+    "-linkshared",
+    "-mod",
+    "-modcacherw",
+    "-modfile",
+    "-overlay",
+    "-pgo",
+    "-pkgdir",
+    "-tags",
+    "-trimpath",
+    "-toolexec",
 })
+
 # A file's line in pytest's `-qq` collection listing: `<file>: <count>`.
 COUNTED = re.compile(r"(.+\.py): [0-9]+")
-# `<python> -m pytest`: the interpreter, the flag and the module.
-PYTHON_M_PYTEST = 3
 # The interpreters a `<python> -m pytest` run may start with.
 PYTHONS = re.compile(r"python(3(\.[0-9]+)?)?")
 # The vitest protocol's variables (the module's docstring).
@@ -452,15 +419,10 @@ def go_test(command: Sequence[str], k: int, n: int) -> Handed | None:
         return None
     rest = words[at + 2 :]
     end = next((i for i, w in enumerate(rest) if w in GO_ARGS), len(rest))
-    flags, patterns = parted(rest[:end], go_valued)
-    tags = [
-        w for flag in flags if flag[0].startswith(("-tags", "--tags")) for w in flag
-    ]
-    every = sorted(
-        run_out([*words[: at + 1], "list", *tags, *(patterns or ["."])])
-        .decode()
-        .split()
-    )
+    flags, patterns = go_parted(rest[:end])
+    build = [w for flag in flags if go_name(flag[0]) in GO_BUILD for w in flag]
+    listing = [*words[: at + 1], "list", *build, *(patterns or ["."])]
+    every = sorted(run_out(listing).decode().split())
     mine = shard.dealt(every, k, n)
     shard.report("go test", " ".join(patterns or ["."]), every, mine)
     if not mine:
@@ -471,40 +433,38 @@ def go_test(command: Sequence[str], k: int, n: int) -> Handed | None:
     )
 
 
-def go_valued(flag: str) -> bool:
-    """Say whether a go test flag takes the next word as its value.
+def go_name(flag: str) -> str:
+    """Name a flag as go's help does.
 
     Returns:
-        True for a flag GO_VALUED names, by one dash or two.
+        The flag by one dash, though go takes two, without its `=value`.
 
     """
-    return flag in GO_VALUED or flag[1:] in GO_VALUED
+    return "-" + flag.lstrip("-").partition("=")[0]
 
 
-def parted(
-    words: Sequence[str], valued: Callable[[str], bool]
-) -> tuple[list[list[str]], list[str]]:
-    """Split a command's words into its options and the rest.
+def go_parted(words: Sequence[str]) -> tuple[list[list[str]], list[str]]:
+    """Split `go test`'s words into its flags and its package patterns.
 
-    An option `valued` names takes the next word as its value; one
-    written `-o=value` is one word, which `valued` does not name.
+    A flag GO_VALUED names takes the next word as its value, unless it
+    is written `-flag=value`, one word.
 
     Returns:
-        Each option with its value, if it takes one, and the other
-        words, each in order.
+        Each flag with its value, if it takes one, and the patterns,
+        each in order.
 
     """
-    options: list[list[str]] = []
-    operands: list[str] = []
+    flags: list[list[str]] = []
+    patterns: list[str] = []
     rest = iter(words)
     for word in rest:
         if not word.startswith("-"):
-            operands.append(word)
-        elif valued(word):
-            options.append([word, *itertools.islice(rest, 1)])
+            patterns.append(word)
+        elif "=" not in word and go_name(word) in GO_VALUED:
+            flags.append([word, *itertools.islice(rest, 1)])
         else:
-            options.append([word])
-    return options, operands
+            flags.append([word])
+    return flags, patterns
 
 
 def listed(line: str) -> str:
@@ -530,30 +490,24 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
     """Give a pytest run its share of its test files.
 
     Returns:
-        The command with its paths replaced by this shard's files, and
-        an xunit1 JUnit report where the row records; `true` for a shard
-        that holds none; None when it is not one.
+        The command as given, with an xunit1 JUnit report where the row
+        records and every file outside this shard's share deselected;
+        `true` for a shard that holds none; None when it is not one.
 
     """
     words = list(command)
-    if words and Path(words[0]).name == "pytest":
-        head, rest = words[:1], words[1:]
-    elif (
-        len(words) >= PYTHON_M_PYTEST
-        and PYTHONS.fullmatch(Path(words[0]).name)
-        and words[1:3] == ["-m", "pytest"]
-    ):
-        head, rest = words[:3], words[3:]
+    first = Path(words[0]).name
+    if first == "pytest":
+        given = words[1:]
+    elif PYTHONS.fullmatch(first) and words[1:3] == ["-m", "pytest"]:
+        given = words[3:]
     else:
         return None
-    parts, paths = parted(rest, PYTEST_VALUED.__contains__)
-    options = list(itertools.chain(*parts))
-    belt = pytest_run.arguments()
-    listing = [*head, *options, *paths, "--collect-only", "-q", *belt]
+    listing = [*words, "--collect-only", "-q", *pytest_run.arguments()]
     files = {listed(line) for line in run_out(listing).decode().splitlines()} - {""}
     every = sorted(files)
     mine = shard.dealt(every, k, n)
-    shard.report("pytest", " ".join(paths), every, mine)
+    shard.report("pytest", " ".join(given), every, mine)
     if not mine:
         return Handed(["true"])
     report = shard.recording("pytest", ".pytest.xml")
@@ -562,7 +516,8 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
         if report is None
         else ["--junitxml", str(report), "-o", "junit_family=xunit1"]
     )
-    return Handed([*head, *options, *recorded, *mine])
+    others = [f"--deselect={file}::" for file in every if file not in mine]
+    return Handed([*words, *recorded, *others])
 
 
 def share(command: Sequence[str], k: int, n: int) -> Handed:
