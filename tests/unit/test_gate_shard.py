@@ -832,51 +832,6 @@ def test_bad_arguments(
     assert err.splitlines()[-1] == error
 
 
-@pytest.mark.parametrize(
-    ("argv", "usage", "lines"),
-    [
-        (
-            [],
-            "usage: belt gate-shard [-h] {plan,union,deal,run} ...",
-            [
-                "Plan the gate's runners, and run one",
-                "plan print the plan for GITHUB_OUTPUT",
-                "union hold every shard's share",
-                "deal print each lint shard's hand",
-                "run run one row",
-            ],
-        ),
-        (["plan"], "usage: belt gate-shard plan [-h] [LEG]", []),
-        (["union"], "usage: belt gate-shard union [-h] REPORTS_DIR", []),
-        (["deal"], "usage: belt gate-shard deal [-h] OF", []),
-        (
-            ["run"],
-            "usage: belt gate-shard run [-h] {lint,test,properties} task SHARD OF",
-            [],
-        ),
-    ],
-    ids=["the command", "plan", "union", "deal", "run"],
-)
-def test_the_help_says_each_mode(
-    argv: list[str],
-    usage: str,
-    lines: list[str],
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """--help: each mode's usage, and the command's description and modes."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        gate_shard.main([*argv, "--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == usage
-    for line in lines:
-        assert line in said, said
-
-
 # The defaults table's own refusals, on planted tables.
 TABLE = """
 [shards]

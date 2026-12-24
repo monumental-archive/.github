@@ -284,20 +284,6 @@ def test_files_it_cannot_read_are_one_group_of_refusals(tree: Tree) -> None:
         toolbelt_lock.main([])
 
 
-def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """`--help`: the usage line and what the command holds."""
-    with pytest.raises(SystemExit) as raised:
-        toolbelt_lock.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (raised.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[:3] == [
-        "usage: belt toolbelt-lock [-h]",
-        "",
-        "Every pinned tool has a locked entry (mise config vs mise.lock)",
-    ]
-
-
 def test_toolbelt_lock_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     """An argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:

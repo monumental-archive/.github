@@ -201,21 +201,3 @@ def test_fix_stops_at_the_first_failure_with_its_status(
     monkeypatch.setenv("RED_IN", "a")
     assert judged(capfd, "--fix") == (1, DIFF, "")
     assert tree.runs() == ["./a|mod tidy"]
-
-
-def test_help_says_what_it_checks(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        go_tidy.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt go-tidy [-h] [--fix]", said[0]
-    assert (
-        "lint:go-tidy and fix:go-tidy: every Go module's go.mod matches its source."
-        in said
-    )

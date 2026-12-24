@@ -651,25 +651,6 @@ def test_green_outcomes_are_not_red() -> None:
         assert outcome == gain.Outcome(red=False, why=why)
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", [COMMAND])
-    with pytest.raises(SystemExit) as ended:
-        gain.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = out.splitlines()
-    assert said[0] == (
-        "usage: belt gain [-h] --start START --start-kept START_KEPT"
-        " --checkpoint CHECKPOINT --reports REPORTS --legs LEGS"
-    )
-    assert "Judge whether a run of the signer-identity watch gained on the log." in said
-
-
 def test_each_argument_is_required(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

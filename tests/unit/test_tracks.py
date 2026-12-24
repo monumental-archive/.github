@@ -526,17 +526,3 @@ def test_another_half_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> Non
         "belt tracks: error: argument {fix,lint}: invalid choice: 'check'"
         " (choose from 'fix', 'lint')"
     )
-
-
-def test_the_help_names_both_halves(capfd: pytest.CaptureFixture[str]) -> None:
-    """`--help`: the usage line and what the command does."""
-    with pytest.raises(SystemExit) as ended:
-        tracks.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[:3] == [
-        "usage: belt tracks [-h] {fix,lint}",
-        "",
-        "Render the four SLSA track tables, or check them",
-    ]

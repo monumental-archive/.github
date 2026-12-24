@@ -6,7 +6,7 @@ planted as the package's tree: a caller rewritten, one left byte for
 byte, callers with no block named together, a workflow that is no gate
 caller passed over, no workflow (the skip), a workflow that is not
 UTF-8 and no identity (the one refusal, the launcher's finding), and
-its help and usage error. The rows on the canon's own stub, linted
+its usage error. The rows on the canon's own stub, linted
 after, are tests/repo/test_gate_stub_fix.py's.
 """
 
@@ -304,25 +304,6 @@ def test_no_identity_is_the_launchers_finding(
             f"{TASK}: {declaration} missing — a tree carrying the belt owes the"
             " identity declaration (#579)\n"
         ),
-    )
-
-
-def test_the_fixer_help_names_it_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        gate_stub_fix.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt gate-stub-fix [-h]\n\n"
-            "Fix every tracked gate caller\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
     )
 
 

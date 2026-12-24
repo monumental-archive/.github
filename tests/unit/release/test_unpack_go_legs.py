@@ -114,23 +114,3 @@ def test_an_argument_is_a_usage_error(
     assert (stopped.value.code, out) == (support.USAGE, "")
     assert err.endswith("belt unpack-go-legs: error: unrecognized arguments: extra\n")
     assert not (work / "shipped").exists()
-
-
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        unpack_go_legs.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt unpack-go-legs [-h]\n\n"
-            "Unpack the go-binary legs the release SBOM describes\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

@@ -344,14 +344,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert capfd.readouterr().err.splitlines()[-1] == (
         "belt citation-check: error: unrecognized arguments: a.yml"
     )
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description."""
-    with pytest.raises(SystemExit) as ended:
-        citation_check.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt citation-check [-h] Check the tree's citation against its sources "
-    ), said

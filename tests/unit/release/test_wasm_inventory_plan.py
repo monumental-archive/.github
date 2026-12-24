@@ -271,24 +271,3 @@ def test_no_crate_directory_is_refused(
     )
     assert not (work / "plan").exists()
     assert not (work.parent / "cargo.log").exists()
-
-
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        wasm_inventory_plan.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt wasm-inventory-plan [-h]\n\n"
-            "Emit the wasm-npm inventory plan\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

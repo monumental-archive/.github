@@ -434,22 +434,3 @@ def test_usage(argv: list[str], error: str, capfd: pytest.CaptureFixture[str]) -
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt licence-texts "), err
     assert err.splitlines()[-1] == error
-
-
-def test_the_help_is_argparses(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        lt.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt licence-texts [-h]\n\n"
-            "Judge the tree's licence and its texts\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

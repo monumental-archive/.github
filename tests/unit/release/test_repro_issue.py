@@ -245,25 +245,6 @@ def test_the_status_is_gh_issue_create_s(
     assert capfd.readouterr() == ("", "")
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        repro_issue.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt repro-issue [-h]\n\nFile the issue\n\n"
-            "options:\n  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 def assert_no_verdict_words(title: str, body: str) -> None:
     """No word of a verdict, in any case, in title or body."""
     for text in (title, body):

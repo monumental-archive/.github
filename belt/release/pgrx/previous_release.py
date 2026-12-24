@@ -465,7 +465,9 @@ def main(argv: list[str]) -> int:
         The mode's exit status.
 
     """
-    parser = argparse.ArgumentParser(prog="belt previous-release")
+    parser = argparse.ArgumentParser(
+        prog="belt previous-release", description=__doc__.splitlines()[0]
+    )
     sub = parser.add_subparsers(dest="mode", required=True)
     fetching = sub.add_parser("fetch")
     for mode in (sub.add_parser("guard"), fetching):

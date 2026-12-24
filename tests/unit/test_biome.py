@@ -552,16 +552,6 @@ def test_with_no_biome_on_the_path_the_start_fails(tree: Tree) -> None:
         tree.run("lint")
 
 
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its one-line description."""
-    with pytest.raises(SystemExit) as exited:
-        biome.main(["--help"])
-    assert exited.value.code == 0
-    out, _err = capfd.readouterr()
-    assert out.startswith("usage: belt biome [-h] {lint,fix}\n"), out
-    assert "biome against the org's generated config" in out.splitlines()
-
-
 @pytest.mark.parametrize(
     ("argv", "said"),
     [

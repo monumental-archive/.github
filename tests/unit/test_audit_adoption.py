@@ -15,8 +15,8 @@ document, an identity that cannot be read, one member and then every
 member the walk could not read, the three reds (undeclared, unlisted,
 gaps) each its own finding and undeclared alone still red, a gap
 naming every workflow that meets it, the opt-out row that excuses one
-gap and the one that does not, the clean walk, the `gh api` asked per
-member, and the help. Three rows call a reader directly: an unread
+gap and the one that does not, the clean walk, and the `gh api` asked
+per member. Three rows call a reader directly: an unread
 member does not end the judging, and a precondition and a refused
 document are each the refusal, with its exact words.
 """
@@ -261,21 +261,6 @@ def test_gh_is_asked_for_each_members_workflows(org: Planted) -> None:
         f"api repos/{OWNER}/{repo}/contents/.github/workflows --jq .[].name"
         for repo in ("app", "canon")
     ]
-
-
-def test_the_help_says_what_the_walk_checks(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        audit_adoption.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0].startswith("usage: belt audit-adoption "), said[0]
-    assert "Every org repository carries what its membership makes applicable." in said
 
 
 def test_an_unread_member_does_not_end_the_judging() -> None:

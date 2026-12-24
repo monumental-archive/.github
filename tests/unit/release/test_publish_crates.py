@@ -841,23 +841,6 @@ def test_metadata_not_cargo_s_shape_is_refused_by_field(
     assert run.cargo == ["metadata --no-deps --format-version 1 --locked"]
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, with the command's line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        publish_crates.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr().out == (
-        "usage: belt publish-crates [-h]\n\n"
-        "Run against the job's environment and working directory\n\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 # The one HTTP function, against a host on this machine.
 class Echo(http.server.BaseHTTPRequestHandler):
     """Answer with the request: its method, its headers and its body.

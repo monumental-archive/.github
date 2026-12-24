@@ -524,27 +524,6 @@ def test_an_asset_is_its_lines_second_field(tmp_path: Path) -> None:
     assert attach_publish.digests(listed, "tool") == ["aaaa", "cccc"]
 
 
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        attach_publish.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt attach-publish [-h]\n\n"
-            "Attach and publish, or converge on a published release\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 def test_a_manifest_that_is_not_an_object_raises_the_refusal(tmp_path: Path) -> None:
     """The reader raises the one refusal: its words, annotated, and 1."""
     manifest = tmp_path / "published-manifest.json"

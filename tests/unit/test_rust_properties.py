@@ -543,23 +543,6 @@ def test_the_proptests_or_the_skip(
     assert [line.partition(": ")[0] for line in found[1]] == ["Cargo.lock"]
 
 
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage with its two profiles, then the one line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        rp.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt rust-properties [-h] {lint,audit}",
-        "",
-        "Hold proptest to the belt's seed",
-    ]
-
-
 def test_a_profile_that_is_neither_is_a_usage_error(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

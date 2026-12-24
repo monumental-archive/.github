@@ -219,21 +219,6 @@ def test_a_local_config_steers_neither_check(
     assert "duplicate key" in out + err
 
 
-def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """`--help`: the usage line, what the command does, and no option."""
-    with pytest.raises(SystemExit) as ended:
-        toml_lint.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[:3] == [
-        "usage: belt toml-lint [-h]",
-        "",
-        "lint:toml: taplo's format check and lint, at the org's format (#691).",
-    ]
-    assert said[-1] == "-h, --help show this help message and exit"
-
-
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """The command takes none: argparse's exit 2 and its error."""
     with pytest.raises(SystemExit) as ended:

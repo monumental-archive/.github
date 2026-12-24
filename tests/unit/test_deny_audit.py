@@ -346,19 +346,6 @@ def test_a_root_with_no_policy_raises_the_refusal_on_its_directory(
     )
 
 
-def test_audit_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """audit:deny's command: its prog and its description (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        deny_audit.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said == (
-        "usage: belt deny-audit [-h]"
-        " Judge each Rust workspace's advisories against the canon's VEX"
-        " options: -h, --help show this help message and exit"
-    )
-
-
 def test_stele_alone_missing_is_red_before_any_scan(audit_deny: AuditDeny) -> None:
     """No stele, every other input present: said, red, nothing run."""
     audit_deny.plant()

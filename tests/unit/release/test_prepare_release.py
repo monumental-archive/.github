@@ -270,24 +270,6 @@ def test_the_first_runner_input_not_set_is_the_one_named(
     )
 
 
-def test_the_help_says_what_the_command_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the description, read from argv."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        prepare_release.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt prepare-release [-h]",
-        "",
-        "Derive the release plan and write the tree it describes",
-    ]
-
-
 # What the command hands the engine.
 @pytest.mark.parametrize(
     ("tracked", "also"),

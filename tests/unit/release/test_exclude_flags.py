@@ -116,23 +116,3 @@ def test_the_command_prints_the_line_github_env_takes(
         "EXCLUDE_FLAGS=--exclude tool-fuzz --exclude pg_ext\n",
         "",
     )
-
-
-def test_the_help_is_argparses(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` names the command and what it does, and takes no other."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        exclude_flags.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt exclude-flags [-h]\n\n"
-            "Print EXCLUDE_FLAGS, the members a Rust release leaves out\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

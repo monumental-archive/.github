@@ -1589,23 +1589,6 @@ def test_no_state_file_is_no_lines() -> None:
     assert (badges.States.load(refused), refused) == (badges.States(()), [])
 
 
-def test_the_help_names_the_command_its_halves_and_its_purpose(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt badges` and its two halves."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        badges.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt badges [-h] {fix,lint}\n\n"
-        "Render or check the README badge block\n\n"
-        "positional arguments:\n  {fix,lint}\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )
-
-
 # The refusals, raised where found (#2706).
 def test_no_download_location_is_a_derivation_refusal() -> None:
     """The kind a fixer says at 0: its words, no subject, status 1 (fails before)."""

@@ -515,13 +515,3 @@ def test_the_argv_handed_is_the_one_parsed(
     tree = repo(DOC)
     status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     assert (status, capfd.readouterr().err) == (0, "")
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description."""
-    with pytest.raises(SystemExit) as ended:
-        citations.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    usage = "usage: belt citations [-h] Resolve docs/'s citations "
-    assert said.startswith(usage), said

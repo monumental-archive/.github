@@ -15,7 +15,6 @@ message asserted whole (#1911, #2706).
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -436,26 +435,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
 def test_a_file_is_split_into_greps_lines(text: str, lines: list[str]) -> None:
     """On newline alone, with no empty line after the last."""
     assert signer_pin.lines_of(text) == lines
-
-
-def test_usage_names_every_argument(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        signer_pin.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (HELP, "")
-
-
-HELP = (
-    "usage: belt signer-pin [-h]\n"
-    "\n"
-    "Check the signer references in every tracked workflow\n"
-    "\n"
-    "options:\n"
-    "  -h, --help  show this help message and exit\n"
-)

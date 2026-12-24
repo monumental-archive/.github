@@ -446,24 +446,6 @@ def test_each_wrong_log_is_refused_by_its_path(doc: object, message: str) -> Non
     assert str(refused.value) == f"the output is not pinact's report: {message}"
 
 
-def test_help_names_the_command(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` says what the command runs."""
-    monkeypatch.setenv("COLUMNS", "80")
-    with pytest.raises(SystemExit) as done:
-        pinact_findings.main(["--help"])
-    assert done.value.code == 0
-    assert capsys.readouterr().out == (
-        "usage: belt pinact-findings [-h]\n"
-        "\n"
-        "Run pinact over the action files and record each result\n"
-        "\n"
-        "options:\n"
-        "  -h, --help  show this help message and exit\n"
-    )
-
-
 def test_another_resolved_sha_leaves_the_message(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:

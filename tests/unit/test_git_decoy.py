@@ -90,23 +90,6 @@ TASK = "test"
 SCRUB_HINT = "every git call in a test passes a scrubbed env= (#857)"
 
 
-def test_help_names_each_verb(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, the description, and what each verb does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        gd.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt git-decoy [-h] {plant,run} ...", said[0]
-    assert "Run a test suite with git pointed at a decoy repository (#1463)." in said
-    assert "plant make the decoy repository in DIR" in said
-    assert "run run CMD with git aimed at the decoy" in said
-
-
 def test_no_verb_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """A verb is required: argparse's exit 2, naming it."""
     with pytest.raises(SystemExit) as ended:

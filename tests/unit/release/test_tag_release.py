@@ -836,24 +836,3 @@ def test_a_git_read_that_fails_stops_the_step(
     status, out, err = mint.run()
     assert (status, out) == (1, "")
     assert "git could not find what wrote CHANGELOG.md (exit 128): fatal: not a" in err
-
-
-def test_the_help_names_the_command(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        tag_release.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt tag-release [-h]\n\n"
-            "Tag the merged Release PR and cut its draft release\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

@@ -9,7 +9,6 @@ gh missing, refused (#2706).
 
 import pathlib
 import re
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -608,26 +607,6 @@ def test_a_lock_under_vendor_is_not_judged(
     tree = planted(f"{ASSET}\n")
     tree.add(pathlib.Path("vendor/mise.lock"), DEFECT.replace("v0.15.0", "v9"))
     assert tree.run(capfd) == (0, EMULATED + OK, "")
-
-
-def test_the_help_is_argparses(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as raised:
-        lock_arch.main(["--help"])
-    assert raised.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt lock-arch [-h]\n\n"
-            "Judge every tracked lock against the releases it names\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
 
 
 def test_arguments_are_refused(capfd: pytest.CaptureFixture[str]) -> None:

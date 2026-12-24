@@ -160,7 +160,9 @@ def main(argv: list[str]) -> int:
         ends 1.
 
     """
-    parser = argparse.ArgumentParser(prog="belt audit-scheduled")
+    parser = argparse.ArgumentParser(
+        prog="belt audit-scheduled", description=__doc__.splitlines()[0]
+    )
     parser.parse_args(argv)
     workflows = selections.selected("workflows", root=Path.cwd())
     own = own_audits.tasks()

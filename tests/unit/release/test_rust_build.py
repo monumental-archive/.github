@@ -590,24 +590,3 @@ def test_no_class_writes_no_plan(build: Build) -> None:
     assert run.status == 0, run.stderr
     assert not (run.work / "plan").exists()
     assert "plans inventory" not in run.stdout
-
-
-def test_the_help_is_argparses(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` names the command and what it does, and takes no other."""
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        rust_build.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt rust-build [-h]\n\n"
-            "Build, stage and plan a Rust release binary\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )

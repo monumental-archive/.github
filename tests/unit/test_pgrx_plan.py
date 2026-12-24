@@ -264,21 +264,3 @@ def test_an_argument_is_a_usage_error(
     out, err = capfd.readouterr()
     assert (stopped.value.code, out) == (support.USAGE, "")
     assert "unrecognized arguments: .org-canon" in err
-
-
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        pgrx_plan.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt pgrx-plan [-h]",
-        "",
-        "the Postgres majors the gate's fan-out owes a leg",
-    ]

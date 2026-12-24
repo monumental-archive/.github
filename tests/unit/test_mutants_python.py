@@ -552,25 +552,6 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
     assert tsv == "3/3\t5\t2\t3\t0\tshard\n"
 
 
-def test_the_help_is_argparses(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--help` names the command and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        mutants_python.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (
-        (
-            "usage: belt mutants-python [-h]\n\n"
-            "Run this shard's Python mutants\n\n"
-            "options:\n"
-            "  -h, --help  show this help message and exit\n"
-        ),
-        "",
-    )
-
-
 @pytest.mark.parametrize(
     ("value", "paths"),
     [

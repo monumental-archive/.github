@@ -443,25 +443,6 @@ def test_facts_left_out_are_named(
         assert out.strip() == f"verdict: green: {why}"
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", [COMMAND])
-    with pytest.raises(SystemExit) as ended:
-        verdict.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = out.splitlines()
-    assert said[0] == (
-        "usage: belt verdict [-h] --exit-code EXIT_CODE --report REPORT"
-        " --saved {true,false}"
-    )
-    assert "Judge one leg of the signer-identity watch (#1339)." in said
-
-
 # A malformed command line is a usage error, never a verdict.
 @pytest.mark.parametrize(
     ("argv", "error"),

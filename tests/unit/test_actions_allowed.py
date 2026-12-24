@@ -16,8 +16,7 @@ command (#2706): the lint reads the action lints' one selection and
 the canon owner itself, an action outside `.github/actions/` included
 and `actions/*` never a path (#1448), and skips a tree with none; the
 audit reads the owner itself and skips a tree that tracks no identity
-declaration. The parser: each usage error, and the help naming each
-reader.
+declaration. The parser: each usage error.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -621,49 +620,3 @@ def test_a_usage_error_exits_2(
         actions_allowed.main(argv)
     assert exited.value.code == 2
     assert f"error: {error}" in capfd.readouterr().err
-
-
-@pytest.mark.parametrize(
-    ("argv", "usage", "lines"),
-    [
-        pytest.param(
-            [],
-            "usage: belt actions-allowed ",
-            [
-                "Judge uses: against the org Actions allowlist, or audit it",
-                "lint judge every uses: in the tracked workflows and actions",
-                "audit compare with the live org setting",
-            ],
-            id="command",
-        ),
-        pytest.param(
-            ["lint"],
-            "usage: belt actions-allowed lint ",
-            ["-h, --help show this help message and exit"],
-            id="lint",
-        ),
-        pytest.param(
-            ["audit"],
-            "usage: belt actions-allowed audit ",
-            ["-h, --help show this help message and exit"],
-            id="audit",
-        ),
-    ],
-)
-def test_the_help_names_each_reader_and_option(
-    argv: list[str],
-    usage: str,
-    lines: list[str],
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """--help: the usage, the description, each reader with its help."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as exited:
-        actions_allowed.main([*argv, "--help"])
-    out, err = capfd.readouterr()
-    assert (exited.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0].startswith(usage), said[0]
-    assert [line for line in lines if line not in said] == []

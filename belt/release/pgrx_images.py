@@ -393,7 +393,9 @@ def main(argv: list[str]) -> int:
         0 on success, else a failing docker call's status.
 
     """
-    parser = argparse.ArgumentParser(prog="belt pgrx-images")
+    parser = argparse.ArgumentParser(
+        prog="belt pgrx-images", description=__doc__.splitlines()[0]
+    )
     verbs = parser.add_subparsers(dest="verb", required=True)
     staging = verbs.add_parser("stage")
     staging.add_argument("--version", required=True)

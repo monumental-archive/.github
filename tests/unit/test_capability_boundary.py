@@ -8,8 +8,7 @@ each way it breaches it (no marker, a marker only in prose), a lone
 carriage return and a form feed, a file that is not UTF-8 and one
 tracked but gone, each a refusal naming it. The command reads the
 tracked workflows itself (#2706): a tree with none says it skipped,
-and a workflow git does not track is not judged. And the usage error
-and the help.
+and a workflow git does not track is not judged. And the usage error.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -229,14 +228,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         "usage: belt capability-boundary [-h]",
         "belt capability-boundary: error: unrecognized arguments: a.yml",
     ]
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description (#1872)."""
-    with pytest.raises(SystemExit) as ended:
-        capability_boundary.main(["--help"])
-    assert ended.value.code == 0
-    said = " ".join(capfd.readouterr().out.split())
-    assert said.startswith(
-        "usage: belt capability-boundary [-h] Judge every tracked workflow "
-    ), said

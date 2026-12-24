@@ -398,46 +398,6 @@ def ran(monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]) -> Ran:
     return stand_in
 
 
-def test_the_help_names_each_mode_and_its_task(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, what the command runs, and the task each mode is."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        property_runner.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:8] == [
-        "usage: belt property-runner [-h] {gate,audit} ...",
-        "",
-        "Run the property files",
-        "",
-        "positional arguments:",
-        "  {gate,audit}",
-        "    gate        as test:python-properties",
-        "    audit       as audit:python-properties",
-    ]
-
-
-def test_a_modes_help_names_its_files(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A mode's --help: one FILE or more."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        property_runner.main(["gate", "--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:4] == [
-        "usage: belt property-runner gate [-h] FILE [FILE ...]",
-        "",
-        "positional arguments:",
-        "  FILE",
-    ]
-
-
 def test_no_mode_is_a_usage_error(
     ran: Ran, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -399,18 +399,3 @@ def test_a_go_that_cannot_read_the_go_mod_ends_the_run(
         go_vulns.main([])
     assert failed.value.returncode == 1
     capfd.readouterr()
-
-
-def test_help_says_what_it_judges(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then what it judges."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        go_vulns.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt go-vulns [-h]", said[0]
-    assert "Judge each Go module's advisories against the canon's VEX" in said

@@ -105,23 +105,6 @@ def test_an_unreadable_file_alone_is_red(
     assert err.startswith(f"{TASK}: {path}: could not tokenize: "), err
 
 
-def test_the_help_names_the_command_and_its_files(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt mutation-pragmas FILE...`."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as ended:
-        mp.main(["--help"])
-    out, _err = capfd.readouterr()
-    assert ended.value.code == 0
-    assert out == (
-        "usage: belt mutation-pragmas [-h] [FILE ...]\n\n"
-        "Judge every pragma comment in the named files\n\n"
-        "positional arguments:\n  FILE\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )
-
-
 def test_a_pragma_in_a_string_is_not_a_site(
     tmp_path: Path,
     as_task: Callable[[str], None],

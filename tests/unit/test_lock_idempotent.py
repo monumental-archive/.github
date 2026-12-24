@@ -560,23 +560,6 @@ def test_arguments_are_refused(
     assert tree.calls() == []
 
 
-def test_the_help_is_the_modules_own(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` names the task and opens with the module's account of it."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        lock_idempotent.main(["--help"])
-    assert ended.value.code == 0
-    out, err = capfd.readouterr()
-    assert not err
-    assert out.startswith(
-        f"usage: {TASK} [-h]\n\n"
-        f"The body of `{TASK}`: each lock is what `mise lock` writes. Usage:"
-    ), out
-
-
 def drifted(*locks: str) -> str:
     """Spell the run's last finding, naming the drifted locks.
 

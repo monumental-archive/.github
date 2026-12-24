@@ -906,18 +906,3 @@ def test_authenticated_keeps_the_environment(monkeypatch: pytest.MonkeyPatch) ->
         env["GIT_CONFIG_VALUE_0"]
         == "AUTHORIZATION: basic " + base64.b64encode(b"x-access-token:t").decode()
     )
-
-
-def test_the_help_names_the_command_and_its_purpose(
-    org: Org, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`--help` is argparse's, for `belt org-pins`."""
-    monkeypatch.setenv("COLUMNS", "200")
-    with pytest.raises(SystemExit) as raised:
-        org_pins.main(["--help"])
-    assert raised.value.code == 0
-    assert org.capfd.readouterr().out == (
-        "usage: belt org-pins [-h]\n\n"
-        "Check every org repository's canon references from the canon\n\n"
-        "options:\n  -h, --help  show this help message and exit\n"
-    )

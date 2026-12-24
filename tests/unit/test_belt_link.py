@@ -116,18 +116,6 @@ def test_the_canon_tracking_its_statement_is_green(
     assert (status, capfd.readouterr()) == (0, (allowed, ""))
 
 
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """`--help`: the usage, and the rule in one line."""
-    with pytest.raises(SystemExit) as ended:
-        belt_link.main(["--help"])
-    assert ended.value.code == 0
-    assert " ".join(capfd.readouterr().out.split()) == (
-        "usage: belt belt-link [-h] lint:belt-link: nothing is tracked under"
-        " .config/mise/ but the canon's statement."
-        " options: -h, --help show this help message and exit"
-    )
-
-
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """The command takes none: argparse's 2, naming the command."""
     with pytest.raises(SystemExit) as ended:

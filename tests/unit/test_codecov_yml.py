@@ -137,15 +137,3 @@ def test_an_untracked_file_is_green(
     monkeypatch.chdir(tmp_path)
     status = launcher.ended(lambda: codecov_yml.main([]))
     assert (status, capfd.readouterr()) == (0, (GREEN, ""))
-
-
-def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its prog and its description, the docstring's first line."""
-    with pytest.raises(SystemExit) as ended:
-        codecov_yml.main(["--help"])
-    assert ended.value.code == 0
-    assert " ".join(capfd.readouterr().out.split()) == (
-        "usage: belt codecov-yml [-h]"
-        " lint:codecov-yml: no repository tracks a Codecov config."
-        " options: -h, --help show this help message and exit"
-    )

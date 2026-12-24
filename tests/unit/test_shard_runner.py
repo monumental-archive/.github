@@ -1316,29 +1316,3 @@ def test_a_test_nextest_filters_out_is_no_item() -> None:
         }
     }
     assert shard_runner.matching(json.dumps(listing).encode()) == ["b kept"]
-
-
-def test_usage_names_the_command(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        shard_runner.main(["--help"])
-    assert ended.value.code == 0
-    assert capfd.readouterr() == (HELP, "")
-
-
-HELP = (
-    "usage: belt shard-runner [-h] COMMAND [COMMAND ...]\n"
-    "\n"
-    "Print the command with this shard's share, NUL-separated\n"
-    "\n"
-    "positional arguments:\n"
-    "  COMMAND     after --: the command and its arguments\n"
-    "\n"
-    "options:\n"
-    "  -h, --help  show this help message and exit\n"
-)

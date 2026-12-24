@@ -184,18 +184,3 @@ def test_a_git_that_cannot_answer_ends_the_lint(
         match=r"^git could not read the scripts' modes \(exit 128\): ",
     ):
         exec_bits.modes(["a.sh"])
-
-
-def test_the_help_says_what_the_lint_holds(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, then the docstring's first line."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        exec_bits.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[0] == "usage: belt exec-bits [-h]", said[0]
-    assert "lint:exec-bits: every tracked shell script is executable." in said

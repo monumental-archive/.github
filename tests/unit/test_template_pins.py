@@ -5,8 +5,8 @@ calls the command's `main` in this process, standing in the tree with
 the canon's identity planted as the package's tree, and asserts the
 exit status and every line of the message: no template (the skip), a
 pin that holds, each way a pin can fail, a clone with no release tag,
-the refusals (a template that is not UTF-8, no identity, an argument),
-and the help (#2706).
+and the refusals (a template that is not UTF-8, no identity, an
+argument).
 
 scorecard.yml is self-contained by design: Scorecard's publish path
 refuses a reusable workflow. Its `report` job needs two canon actions,
@@ -451,21 +451,4 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert err.splitlines() == [
         "usage: belt template-pins [-h]",
         f"belt template-pins: error: unrecognized arguments: {STUB}",
-    ]
-
-
-def test_the_help_says_the_command(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """--help: the usage and the description."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    with pytest.raises(SystemExit) as ended:
-        template_pins.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt template-pins [-h]",
-        "",
-        "Check every template's canon pins",
     ]

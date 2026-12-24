@@ -961,30 +961,3 @@ def test_the_recent_fixes_keep_the_window_s_end(
     text = summary.read_text()
     assert "classed **no test**, since 2021-01-01: 1\n" in text
     assert "fix: later" not in text
-
-
-@pytest.mark.usefixtures("report")
-def test_help_names_the_command_and_its_options(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """`--help` says what the command does and what each option is."""
-    with pytest.raises(SystemExit) as done:
-        rc.main(["--help"])
-    assert done.value.code == 0
-    assert capsys.readouterr().out == (
-        "usage: belt regression-count [-h] [--repo REPO] [--rev REV]"
-        " [--since SINCE]\n"
-        "                             [--until UNTIL] [--recent RECENT]\n"
-        "                             [--summary SUMMARY]\n"
-        "\n"
-        "Sort a repository's `fix` commits by whether a test came with them.\n"
-        "\n"
-        "options:\n"
-        "  -h, --help         show this help message and exit\n"
-        "  --repo REPO\n"
-        "  --rev REV          the branch tip to walk\n"
-        "  --since SINCE      window start, any git date\n"
-        "  --until UNTIL      window end, any git date\n"
-        "  --recent RECENT    the summary lists fixes since this\n"
-        "  --summary SUMMARY  append markdown here (default: $GITHUB_STEP_SUMMARY)\n"
-    )

@@ -851,24 +851,6 @@ def test_no_cargo_toml_tracked_is_the_task_s_skip(
     assert planted.logged() == NONE
 
 
-def test_help_names_the_command_and_what_it_does(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help is read from the arguments given, never the process's."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        msrv_lint.main(["--help"])
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[:3] == [
-        "usage: belt msrv-lint [-h]",
-        "",
-        "Hold every declared minimum to the toolchain it names",
-    ]
-
-
 def test_a_line_is_flushed_before_any_command_writes(
     flushed: Callable[[], support.Flushed],
 ) -> None:

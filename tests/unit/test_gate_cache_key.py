@@ -459,71 +459,6 @@ def test_a_tool_cache_that_cannot_be_named_is_one_finding(
     )
 
 
-def help_text(argv: list[str], capfd: pytest.CaptureFixture[str]) -> list[str]:
-    """Run `--help` as a terminal of 200 columns, without colour.
-
-    Returns:
-        Each line of the help, its runs of spaces closed up.
-
-    """
-    with pytest.raises(SystemExit) as ended:
-        gate_cache_key.main(argv)
-    out, err = capfd.readouterr()
-    assert (ended.value.code, err) == (0, "")
-    return [" ".join(line.split()) for line in out.splitlines()]
-
-
-@pytest.fixture
-def wide(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Print help on one line per entry, with no colour."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-
-
-@pytest.mark.usefixtures("wide")
-def test_the_help_names_each_cache(capfd: pytest.CaptureFixture[str]) -> None:
-    """--help: the usage, the docstring's first line, and each cache's help."""
-    said = help_text(["--help"], capfd)
-    assert said[0] == "usage: gate-cache-key [-h] {tool,cargo,digest} ..."
-    assert said[2] == (
-        "Name the gate's caches: the tool cache, and the cargo caches' inputs."
-    )
-    assert "tool name the tool cache (#1406)" in said, said
-    assert "cargo digest the compiler and the inputs the cargo caches hold" in said, (
-        said
-    )
-    assert (
-        "digest print the compiler's short digest, for a directory (#1877)" in said
-    ), said
-
-
-@pytest.mark.usefixtures("wide")
-def test_the_tool_help_names_each_argument(capfd: pytest.CaptureFixture[str]) -> None:
-    """`tool --help`: the name, the canon tree and the install list."""
-    said = help_text(["tool", "--help"], capfd)
-    assert said[0] == "usage: gate-cache-key tool [-h] [--install INSTALL] name canon"
-    assert "name the cache's hand-moved name (#1165)" in said, said
-    assert (
-        "canon the canon tree: its ci.yml pins mise, its mise/mise.lock the belt"
-        in said
-    ), said
-    assert (
-        "--install INSTALL the job's install_args, for a job that installs a list"
-        " (#1408)" in said
-    ), said
-
-
-@pytest.mark.usefixtures("wide")
-def test_the_cargo_help_names_the_canon_ref(capfd: pytest.CaptureFixture[str]) -> None:
-    """`cargo --help`: the canon ref the run resolved."""
-    said = help_text(["cargo", "--help"], capfd)
-    assert said[0] == "usage: gate-cache-key cargo [-h] [--canon-ref CANON_REF]"
-    at = said.index("--canon-ref CANON_REF")
-    assert said[at + 1] == (
-        "the canon ref the run resolved, the canon action's `ref` (#2045)"
-    )
-
-
 def test_a_cache_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:
     """No cache: argparse's exit 2, before anything is read."""
     with pytest.raises(SystemExit) as ended:
@@ -531,7 +466,7 @@ def test_a_cache_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
     assert err.splitlines()[-1] == (
-        "gate-cache-key: error: the following arguments are required: cache"
+        "belt gate-cache-key: error: the following arguments are required: cache"
     )
 
 

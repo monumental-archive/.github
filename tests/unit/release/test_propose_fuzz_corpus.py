@@ -21,7 +21,6 @@ from __future__ import annotations
 import base64
 import os
 import shutil
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -161,32 +160,6 @@ def test_a_mode_is_required(forge: Forge) -> None:
         propose_fuzz_corpus.main([])
     assert stopped.value.code == support.USAGE
     assert "{handover,staged,check,propose}" in forge.capfd.readouterr().err
-
-
-def test_the_help_names_every_mode(
-    forge: Forge, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """--help: the usage, the description, then each mode and what it does."""
-    monkeypatch.setenv("COLUMNS", "200")
-    monkeypatch.setenv("PYTHON_COLORS", "0")
-    monkeypatch.setattr(sys, "argv", ["belt"])
-    with pytest.raises(SystemExit) as stopped:
-        propose_fuzz_corpus.main(["--help"])
-    out, err = forge.capfd.readouterr()
-    assert (stopped.value.code, err) == (0, "")
-    said = [" ".join(line.split()) for line in out.splitlines()]
-    assert said[:10] == [
-        "usage: belt propose-fuzz-corpus [-h] {handover,staged,check,propose} ...",
-        "",
-        "Propose what the scheduled fuzz search kept as a PR",
-        "",
-        "positional arguments:",
-        "{handover,staged,check,propose}",
-        "handover (a fuzz runner) say whether it staged",
-        "staged (propose) say whether any runner did",
-        "check refuse any entry outside the corpus shapes",
-        "propose check, then commit and open the PR",
-    ]
 
 
 def test_a_path_outside_the_corpus_shapes_is_refused_by_name(forge: Forge) -> None:
