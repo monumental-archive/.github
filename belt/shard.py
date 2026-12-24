@@ -34,10 +34,12 @@ own report (belt/shard_times.py reads each; #2664).
 EACH SHARD DEALS BY MEASURED TIME (#2664). `deal(units, n, times)` is
 the one deal: longest first, each unit to the least-loaded shard, the
 lowest shard number on a tie. A unit with no time costs the mean of the
-known ones; with none known every unit costs 1, a count deal.
-ORG_SHARD_TIMES names the file the default branch's last push kept,
-`{task: {unit: seconds}}` (`times`); every row of a run reads the same
-file, so every shard computes the same deal.
+known ones; with none known every unit costs 1, a count deal. A
+runner deals its own population through `dealt`, which refuses an empty
+one: a listing that names no unit is not a suite with nothing in it
+(#3074). ORG_SHARD_TIMES names the file the default branch's last push
+kept, `{task: {unit: seconds}}` (`times`); every row of a run reads the
+same file, so every shard computes the same deal.
 
 THE UNION IS THE POPULATION. `belt shard union <dir> <task>=<n> …` reads
 every report the rows kept and is red, by name, unless for every task
@@ -229,7 +231,14 @@ def dealt(units: list[str], k: int, n: int) -> list[str]:
     Returns:
         Shard k's units, sorted.
 
+    Raises:
+        findings.RefusedError: there is no unit to deal.
+
     """
+    if not units:
+        raise findings.RefusedError(
+            f"the runner listed no unit to deal over {n} shards"
+        )
     return deal(units, n, times(os.environ.get(TASK, "")))[k - 1]
 
 

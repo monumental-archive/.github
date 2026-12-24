@@ -545,6 +545,14 @@ def test_a_row_with_no_task_deals_the_times_kept_for_none(
     assert shard.dealt(["w", "x", "y"], 2, 2) == ["w", "y"]
 
 
+def test_no_unit_to_deal_is_refused(reported: Reported) -> None:
+    """A listing that named nothing is no suite with nothing in it (#3074)."""
+    reported.set(ORG_SHARD_TASK="t")
+    with pytest.raises(findings.RefusedError) as caught:
+        shard.dealt([], 1, 2)
+    assert str(caught.value) == "the runner listed no unit to deal over 2 shards"
+
+
 @pytest.mark.parametrize(
     "values",
     [
@@ -701,12 +709,7 @@ def guarded(tmp_path: Path, env: support.Env) -> Guarded:
 def test_two_shards_run_the_whole_suite_once(
     guarded: Guarded, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """1/2 and 2/2 between them run every file, none twice.
-
-    The run's own `-q` makes pytest's listing `-qq`, a count per
-    file: before the share read that form, every shard held nothing
-    and ran `true`.
-    """
+    """1/2 and 2/2 between them run every file, none twice."""
     for spec in ("1/2", "2/2"):
         guarded.enter(monkeypatch, spec)
         status = shard_runner.main(PYTEST_SHARE)
