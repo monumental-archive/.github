@@ -62,17 +62,18 @@ the mutant it names, the `empty_block` at the body's opening brace, and
 every NOT COVERED mutant inside the body's first block. The profile
 gives both places: the block that holds the `if` ends at that brace, and
 the body is the block that starts next. The match is by place and never
-by line alone, since `} else {` ends one body and opens another. A
-blank line or a branch in the body ends its first block, and what stands
-past it takes its own record, on its own line, as does a line behind no such guard (a
-`default:` arm). It is refused where the body ran, so a test takes the
-branch, and where the condition holds a call or a receive, a `(` or a
-`<-`: `false` removes that as well, which an untaken branch does not
-explain. It is refused, too, where the source from the `if` to the end
-of its block is more than an init and the condition: go ends the block
-at the brace of a function literal in the init (measured on go1.27.5),
-so the block that starts next is the literal's body. On an `if` that
-did not itself run, the record explains its one mutant, like any other.
+by line alone, since `} else {` ends one body and opens another. A blank
+line or a branch in the body ends its first block, and what stands past
+it takes its own record, on its own line, as does a line behind no such
+guard (a `default:` arm). It is refused where the body ran, so a test
+takes the branch, and where the condition holds a call or a receive, a
+`(` or a `<-`: `false` removes that as well, which an untaken branch
+does not explain. It is refused, too, where the source from the `if` to
+the end of its block is more than an init and the condition: go ends the
+block at the brace of a function literal in the init (measured on
+go1.27.5), so the block that starts next is the literal's body. On an
+`if` that did not itself run, the record explains its one mutant, like
+any other.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
@@ -81,14 +82,13 @@ its file) when the mutant it names takes the other mark (untested is not
 equivalent, and a mutant the leg does not report NOT COVERED is not
 unreachable, save a guard's), when it names a guard whose branch a test
 takes, whose condition holds a call or a receive, or whose body the
-profile does not place, when only other mutants survive
-at its site, each of which the message names, when another record
-already explains its mutant, one in a guard's body included, or
-when nothing survives there at all (stale: the mutant is now killed, or
-gone, or the line below the records is blank or a comment, which holds
-no mutant). An edit earlier in the line moves the column, and the record
-is red until its reason is read again. The belt delivers the reader,
-never a record.
+profile does not place, when only other mutants survive at its site,
+each of which the message names, when another record already explains
+its mutant, one in a guard's body included, or when nothing survives
+there at all (stale: the mutant is now killed, or gone, or the line
+below the records is blank or a comment, which holds no mutant). An edit
+earlier in the line moves the column, and the record is red until its
+reason is read again. The belt delivers the reader, never a record.
 
 NOT COVERED IS ITS OWN VERDICT. gomu takes no coverage, so it runs a
 mutant on a line no test executes and calls it SURVIVED. This leg takes
@@ -130,8 +130,8 @@ Each mutant is classed by its result's `status`:
   any other failure of the check (a shim, a missing toolchain) was not a
   judgement of the mutant, and is red as not judged;
 - SURVIVED is explained by a record that names it under the mark its
-  line takes, or by its guard's, or is NOT COVERED on a line whose block no test ran, or
-  is a survivor;
+  line takes, or by its guard's, or is NOT COVERED on a line whose block
+  no test ran, or is a survivor;
 - ERROR, or any other status, was not judged, and is red.
 
 GOMU EXITS 0 WHATEVER HAPPENED (v0.3.0, outside --ci-mode), and it
@@ -285,10 +285,10 @@ HOLDS_A_CALL = (
     f" tell, record it {Mark.EQUIVALENT}"
 )
 UNPLACED = (
-    "claims a branch the coverage profile does not place: more than the"
-    " condition stands between the `if` and the end of its block, a function"
-    " literal or a comment — kill the mutant with an assertion, or where no"
-    f" input can tell, record it {Mark.EQUIVALENT}"
+    "claims a branch the coverage profile does not place: more than an"
+    " init and the condition stands between the `if` and the end of its block,"
+    " a function literal or a comment — kill the mutant with an assertion, or"
+    f" where no input can tell, record it {Mark.EQUIVALENT}"
 )
 TAKEN = (
     "claims a branch no test can take, and a test takes the branch — kill the"

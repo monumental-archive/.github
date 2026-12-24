@@ -1155,10 +1155,10 @@ RETURNED_LINE = f"{LABEL}: not covered: a/a.go:10:14 error_nilify err -> nil\n"
 CLAIM = f"{LABEL}: a/a.go:8: //mutants:unreachable branch_condition"
 EXPLAINED_TWICE = "is stale: another record explains"
 NOT_PLACED = (
-    "claims a branch the coverage profile does not place: more than the"
-    " condition stands between the `if` and the end of its block, a function"
-    " literal or a comment — kill the mutant with an assertion, or where no"
-    " input can tell, record it //mutants:equivalent"
+    "claims a branch the coverage profile does not place: more than an"
+    " init and the condition stands between the `if` and the end of its block,"
+    " a function literal or a comment — kill the mutant with an assertion, or"
+    " where no input can tell, record it //mutants:equivalent"
 )
 
 
