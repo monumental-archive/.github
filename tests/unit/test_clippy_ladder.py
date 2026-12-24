@@ -90,6 +90,14 @@ def test_the_ladder_allows_both_lints() -> None:
     assert "clippy::tests_outside_test_module" in allowed()
 
 
-def test_the_count_is_thirteen() -> None:
-    """Thirteen named contradictions, the count every task prints."""
-    assert len(clippy_ladder.CONTRADICTIONS) == 13
+# Each of these two lints reports the other's remedy, so with both on a
+# `match` that borrows from a reference has no accepted form (#3133).
+def test_a_borrowing_match_has_an_accepted_form() -> None:
+    """`pattern_type_mismatch` is off and `ref_patterns` stays on."""
+    assert "clippy::pattern_type_mismatch" in allowed()
+    assert "clippy::ref_patterns" not in allowed()
+
+
+def test_the_count_is_fourteen() -> None:
+    """Fourteen named contradictions, the count every task prints."""
+    assert len(clippy_ladder.CONTRADICTIONS) == 14

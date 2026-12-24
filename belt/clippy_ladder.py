@@ -49,6 +49,7 @@ CONTRADICTIONS = (
     "unneeded_field_pattern",
     "single_call_fn",
     "tests_outside_test_module",
+    "pattern_type_mismatch",
 )
 
 # `-D warnings` also denies rustc's own warn-by-default lints, which is
