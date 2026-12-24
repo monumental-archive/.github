@@ -18,8 +18,7 @@ designed to write, beside the shard's report of what it ran
              (the binary id) and `name`, as `<binary> <test>`.
     vitest   the repository's own reporter, at ORG_SHARD_DURATIONS
              (belt/shard_runner.py's protocol): each file's
-             milliseconds; the TypeScript property runner's
-             (`typescript-properties`) is the same reporter's.
+             milliseconds.
     go test  this module's reader: each package's summary line, `ok`
              or `FAIL`, and its seconds; `(cached)` records nothing.
 
@@ -210,7 +209,6 @@ FORMATS: dict[str, tuple[str, Callable[[bytes], Times]]] = {
     "vitest": (".vitest.json", vitest_report),
     "go test": (".go.json", go_report),
     "python-properties": (".pytest.xml", pytest_report),
-    "typescript-properties": (".vitest.json", vitest_report),
 }
 
 

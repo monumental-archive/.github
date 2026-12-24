@@ -34,7 +34,7 @@ honestly blocked on.
 | vitest's own coverage provider (the repository's, not the belt's) | The `typescript` and `typescript-branches` legs of the same ratchet (#1357): the repository's vitest under the provider its lockfile pins, lines and branches; the belt pins neither |
 | plpgsql_check (present in the org's database image, loaded only where a consumer's tests start the image with it preloaded; the belt pins nothing) | The `plpgsql` and `plpgsql-branches` legs of the same ratchet (#1547): `belt/plpgsql_coverage.py` reads the profiler's statement and branch coverage in each test database's teardown, through the repository's own `psql` or the client the call names, and merges every database's report (#2163) |
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
-| fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
+| fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds |
 | reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
@@ -4381,14 +4381,13 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     has `include` narrowed to the tracked property files. With projects,
     the file filters put each property file in the project whose
     `include` matches it; one no project includes does not run, and
-    `verify` reds it by name. Measured on vitest 5.1.1 and
+    `unproven` reds it by name. Measured on vitest 5.1.1 and
     `@fast-check/vitest` 0.5.0, two inline projects (one with a
     `globalSetup`) and a `"packages/*"` entry: each project's property
     printed `seed 1336`, the `globalSetup` ran, the orphan was red.
     `onInit` changing a project's config is not a contract vitest
-    documents, so the setup file also appends its test file's path to
-    a list (`ORG_PROPERTY_SEEDED`), and a file in the report and not
-    in the list is red, `ran without the belt's seed`. A Vite plugin's
+    documents, so a file in the report that left no record of a
+    property (below) is red by name. A Vite plugin's
     `configureVitest` reaches the root project only, and is refused.
   - The setup file must import what the repository locks: a bare
     `import "fast-check"` from it fails in that tree (`Cannot find
@@ -4401,11 +4400,36 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     seed 7 gave `-897639049, 922382085, 1907858427`. The global
     configuration reached all four forms the org writes —
     `test.prop` with a tuple and with a record, `fc.assert` on a
-    property and on an async property — so the belt's reporter prints
-    one line per property (test, runs, seed, a digest of every
-    generated example) and two gate runs of one commit print the same
-    lines. A failing property still throws fast-check's own report:
-    counterexample `[10]` for `n < 10`, shrunk, with its replay path.
+    property and on an async property. A failing property still throws
+    fast-check's own report: counterexample `[10]` for `n < 10`,
+    shrunk, with its replay path.
+  - **The run is proven from what fast-check reports** (#3057,
+    2026-12-24). At first the belt set a `reporter` that printed a line
+    per property and `verbose: 2`, which keeps every example; fast-check
+    5 has no `reporter`, so the lines went and the leg stayed green, and
+    at 10,000 runs the kept examples held 122 MiB of heap against 28.
+    Now the setup file installs one plugin (`fc.installGlobalPlugin`,
+    fast-check's own mechanism since 4.10.0, kept in 5): it digests each
+    example as it runs and keeps none, and appends one record per
+    property to the file `ORG_PROPERTY_RECORDS` names (file, test, runs,
+    seed, interrupted, digest, failed, replay path). The belt reds a
+    record at another seed or run count than it dealt, an interrupted
+    one, and a file with none, and prints each record as one line
+    (`fast-check: <test>: <n> runs, seed <s>, examples <digest>`), so
+    two gate runs of one commit print the same lines. A record is
+    written before fast-check throws, so a counterexample outlives a
+    vitest that dies later: the belt prints its replay parameters, and a
+    vitest that left no JSON report is `the run did not finish`, not a
+    counterexample. Measured through the leg on fast-check 5.0.1 and
+    4.10.3, `@fast-check/vitest` 0.6.0, vitest 5.1.2: the same digests
+    on both; a property under `fc.interruptAfterTimeLimit(100)` recorded
+    21 of 200 runs, interrupted.
+  - **A shard is a share of the runs, not of the files** (#3057): a file
+    cannot be split and its runs can. `ORG_SHARD=k/n` runs every
+    property file at its share of the 200 or the 10,000, at the seed
+    `k - 1` above the run's, in the gate and on the cron. A shorter run
+    at one seed is the start of a longer one, so a shard's failure
+    replays unsharded at the seed it printed.
   - A `*.prop.test.ts` file also matches vitest's default
     `*.test.ts` include, so a repository's own `vitest run` would
     run its properties a second time, unseeded, in the same gate.
@@ -4424,8 +4448,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     test, and an audit red on a timeout alone showed no
     counterexample. The wrapper's `onInit` sets each project's
     `testTimeout` to 0, beside the seed, so the job's
-    `timeout-minutes` is the only bound, as `deadline=None` is for
-    Python. Measured on vitest 4.1.12, fast-check 4.9.0,
+    `timeout-minutes` (60 on the cron, #3057) is the only bound, as
+    `deadline=None` is for Python. Measured on vitest 4.1.12, fast-check 4.9.0,
     `@fast-check/vitest` 0.2.4: `testTimeout: 0` is no limit (a
     6000 ms test passed; unset, it failed at 5005 ms); `hookTimeout`
     still fired (`Hook timed out in 100ms`); a root `test.testTimeout`
@@ -4441,8 +4465,12 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   as a restated bound is for Python, and so is a time a property sets
   itself: a vitest per-test timeout (`test()`'s third argument or a
   `timeout` option), `vi.setConfig`, and fast-check's `timeout`,
-  `interruptAfterTimeLimit` and `skipAllAfterTimeLimit` (#2144); so is
-  a fast-check import outside a `*.prop.test.*` file. A second
+  `interruptAfterTimeLimit` and `skipAllAfterTimeLimit` (#2144). In
+  fast-check 5 the first two are plugins and the third is gone, so
+  `fc.timeout(...)` and `interruptAfterTimeLimit(...)` are refused too,
+  with `installGlobalPlugin(...)`, `noGlobalPlugins` and
+  `noDefaultPlugins` (#3057); so is a fast-check import outside a
+  `*.prop.test.*` file. A second
   property library pinned by the belt, an unseeded gate, and a
   coverage-guided TypeScript fuzzer are refused in the issue.
   *Reopen:* vitest accepting `setupFiles` on its command line (the

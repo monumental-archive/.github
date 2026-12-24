@@ -263,33 +263,23 @@ def test_a_run_s_reports_are_collected_by_task(tmp_path: Path) -> None:
     assert sorted(got["test:ts"]) == ["t/b.test.js", "t/merge.test.js"]
 
 
-@pytest.mark.parametrize(
-    ("runner", "suffix", "source", "units"),
-    [
-        (
-            "python-properties",
-            ".pytest.xml",
-            "pytest-9.2.0-xunit1.xml",
-            ["tests/test_arguments.py", "tests/test_findings.py"],
-        ),
-        (
-            "typescript-properties",
-            ".vitest.json",
-            "vitest-5.1.2-durations.json",
-            ["t/b.test.js", "t/merge.test.js"],
-        ),
-    ],
-)
-def test_a_property_runner_s_times_are_collected(
-    runner: str, suffix: str, source: str, units: list[str], tmp_path: Path
-) -> None:
-    """Each property runner's report beside its shard's: its files' times."""
-    stem = f"test_p.1-of-2.{runner}.7"
-    plant(tmp_path, stem, runner, "test:p")
-    (tmp_path / f"{stem}{suffix}").write_bytes(recorded(source))
+def test_the_python_property_runner_s_times_are_collected(tmp_path: Path) -> None:
+    """Its report beside its shard's: its files' times."""
+    stem = "test_p.1-of-2.python-properties.7"
+    plant(tmp_path, stem, "python-properties", "test:p")
+    source = recorded("pytest-9.2.0-xunit1.xml")
+    (tmp_path / f"{stem}.pytest.xml").write_bytes(source)
     got = shard_times.collect(tmp_path)
     assert sorted(got) == ["test:p"]
-    assert sorted(got["test:p"]) == units
+    assert sorted(got["test:p"]) == [
+        "tests/test_arguments.py",
+        "tests/test_findings.py",
+    ]
+
+
+def test_the_typescript_properties_owe_no_times() -> None:
+    """Dealt by runs, which take no time to deal by (#3057)."""
+    assert "typescript-properties" not in shard_times.FORMATS
 
 
 def test_the_shards_of_one_task_are_collected_together(tmp_path: Path) -> None:

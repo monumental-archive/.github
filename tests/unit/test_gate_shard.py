@@ -624,12 +624,10 @@ def test_a_task_that_does_not_exist(planted_state: Planted) -> None:
 
 
 def test_a_language_with_no_shard_support(planted_state: Planted) -> None:
-    """Deep-test TypeScript properties run as one job: a count above 1 is red."""
-    got = planted_state.red(THREE, "[deep-tests]\ntypescript = 2\n")
+    """Deep-test Rust properties run as one job: a count above 1 is red."""
+    got = planted_state.red(THREE, "[deep-tests]\nrust = 2\n")
     assert len(got) == 1, got
-    assert (
-        "[deep-tests] typescript = 2: typescript has no way to take a share" in got[0]
-    )
+    assert "[deep-tests] rust = 2: rust has no way to take a share" in got[0]
 
 
 def test_a_dependency_nothing_defines(planted_state: Planted) -> None:
@@ -1408,6 +1406,20 @@ def test_a_per_language_plan_counts_from_one(
     gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 2\n"}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", leg])) == 0
     assert capfd.readouterr().out.splitlines() == want
+
+
+def test_the_deep_typescript_properties_take_a_count(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`[deep-tests] typescript = 4`: four legs, each a share of the runs (#3057)."""
+    counts = "[deep-tests]\ntypescript = 4\n"
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: counts}, track)
+    assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
+    out = capfd.readouterr().out.splitlines()
+    assert [line for line in out if line.startswith("typescript-")] == [
+        "typescript-shards=[1, 2, 3, 4]",
+        "typescript-of=4",
+    ]
 
 
 def test_a_repository_naming_no_python_count_gets_one_mutation_shard(

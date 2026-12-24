@@ -74,11 +74,12 @@ THE VITEST PROTOCOL, here and nowhere else:
 
 A command with none of the four goes unchanged: `measured` also runs
 a task's setup lines, and the belt's property runners take their share
-from the same deal themselves (`shard.dealt`). The plan refuses a
-count above 1 on a task whose command names no adapter before any
-runner starts, and the gate's union check reds a sharded task none of
-whose shards reported a share, so a whole suite run on every shard is
-red either way.
+themselves: the Python one from the same deal (`shard.dealt`), the
+TypeScript one as a share of the runs. The plan refuses a count above 1
+on a task whose command names no adapter before any runner starts, and
+the gate's union check reds a sharded task none of whose shards
+reported a share, so a whole suite run on every shard is red either
+way.
 
 stdlib only.
 """
@@ -214,7 +215,7 @@ class Handed:
     reader: Path | None = None
 
 
-def handing(runner: str, files: Sequence[str]) -> dict[str, str]:
+def handing(files: Sequence[str]) -> dict[str, str]:
     """Write a vitest run's share in the protocol's form, for its sequencer.
 
     One file to a line, no trailing newline, beside the shard's report
@@ -225,7 +226,7 @@ def handing(runner: str, files: Sequence[str]) -> dict[str, str]:
 
     """
     share = (
-        shard.recording(runner, ".share")
+        shard.recording("vitest", ".share")
         or Path(
             tempfile.mkdtemp(),
             "share",  # pragma: no mutate -- a scratch file's name; the sequencer reads the path from SHARE
@@ -282,7 +283,7 @@ def vitest(command: Sequence[str], k: int, n: int) -> Handed | None:
     listing = [*head, "list", "--filesOnly", "--json", *rest]
     every = vitest_files(run_out(listing))
     mine = shard.dealt(every, k, n)
-    env = handing("vitest", mine)
+    env = handing(mine)
     durations = shard.recording("vitest", ".vitest.json")
     if durations is not None:
         env[DURATIONS] = str(durations)

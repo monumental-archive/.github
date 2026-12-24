@@ -342,6 +342,21 @@ def as_str(value: object, where: str) -> str:
     return value
 
 
+def as_bool(value: object, where: str) -> bool:
+    """Narrow a decoded value to a boolean.
+
+    Returns:
+        The boolean.
+
+    Raises:
+        UndecodableError: it is not one, naming `where`.
+
+    """
+    if not isinstance(value, bool):
+        raise UndecodableError(f"{where} is not a boolean")
+    return value
+
+
 def as_int(value: object, where: str) -> int:
     """Narrow a decoded value to an integer; a bool is not one.
 
