@@ -69,7 +69,9 @@ Go writes no block for a `case` expression or a declaration. Probed on
 go1.27.5 (2026-12-24), a tagless `switch` of guards and a tagged struct
 under a test that takes every branch, 100.0% of statements: the blocks
 are the `switch` line and each statement under a `case`, and neither a
-`case` line nor the field's is in any, executed or not.
+`case` line nor the field's is in any, executed or not. Go writes a
+profile whenever the tests pass, blocks or none, so a baseline that
+leaves none ends the run: its want is not silence.
 
 RESULTS ALIKE IN EVERY FIELD ARE ONE MUTANT. For `a && b && c` gomu
 reports `&&` to `||` twice where `a` stands, and applies both to the
@@ -380,6 +382,16 @@ class Runs:
     log: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     shown: bool = False
+    # The baseline's coverage profile; empty where the shard has no
+    # package, so no baseline ran and no mutant is judged.
+    profile: str = ""
+
+
+class Baseline(NamedTuple):
+    """What the unmutated tests left: their output and coverage profile."""
+
+    output: str
+    profile: str
 
 
 def read_result(item: object, where: str) -> Result:
@@ -625,23 +637,29 @@ def timeout(baseline: str, package: str) -> int:
     return FLOOR
 
 
-def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -> str:
+def baseline(
+    tools: Toolchain, root: Path, scratch: Path, packages: list[str]
+) -> Baseline:
     """Run the shard's packages' own tests once, for coverage and time.
 
     Returns:
-        The run's output.
+        The run's output and its profile.
 
     Raises:
-        GoRefusedError: the suite fails before any mutant, its output shown.
+        GoRefusedError: the suite fails before any mutant, its output
+            shown, or passes and leaves no profile, which go always
+            writes: a line's silence is read from a profile, never from
+            the want of one.
 
     """
+    cover = scratch / "cover.out"
     done = subprocess.run(
         [
             tools.go,
             "test",
             "-vet=off",
             "-covermode=set",
-            f"-coverprofile={scratch / 'cover.out'}",
+            f"-coverprofile={cover}",
             *packages,
         ],
         stdout=subprocess.PIPE,
@@ -655,7 +673,9 @@ def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -
         raise GoRefusedError(
             f"the suite fails before any mutant (go test exited {done.returncode})"
         )
-    return done.stdout
+    if not cover.is_file():
+        raise GoRefusedError("go test passed and wrote no coverage profile")
+    return Baseline(done.stdout, decoded.text_file(cover))
 
 
 def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, str]:
@@ -992,8 +1012,9 @@ def mutate_shard(tools: Toolchain, root: Path, scratch: Path, work: Work) -> Run
     if not work.mine:
         return runs
     seen = baseline(tools, root, scratch, [p.path for p in work.mine])
+    runs.profile = seen.profile
     for owner, file in work.files:
-        seconds = work.fixed or timeout(seen, owner)
+        seconds = work.fixed or timeout(seen.output, owner)
         run = Path(tempfile.mkdtemp(dir=scratch))
         done = mutate(tools, run, file, seconds)
         gather(runs, tools.binary, run, relative(file, str(root)), done)
@@ -1018,16 +1039,13 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path, *, gating: bool) 
             f" package(s){where}"
         )
     runs = mutate_shard(tools, root, scratch, work)
-    cover = scratch / "cover.out"
     top = str(root)
     packages = {p.path: relative(p.directory, top) for p in every}
     shard_ = Shard(
         root=top,
         population=work.population,
         mine={relative(file, top) for _, file in work.files},
-        blocks=(
-            read_coverage(decoded.text_file(cover), packages) if cover.is_file() else {}
-        ),
+        blocks=read_coverage(runs.profile, packages),
         records=read_records(root),
     )
     return judge(shard_, runs, named)

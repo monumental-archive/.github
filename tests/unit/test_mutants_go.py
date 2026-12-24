@@ -87,7 +87,8 @@ case "$*" in
     printf 'test sees %s from %s\n' "$(command -v go)" "$(pwd -P)" >> "${PLANT_LOG}"
     [[ -z ${PLANT_TEST_NOISE:-} ]] || printf '%s\n' "${PLANT_TEST_NOISE}" >&2
     for a in "$@"; do
-      [[ ${a} != -coverprofile=* ]] || cp "${PLANT_COVER}" "${a#-coverprofile=}"
+      [[ ${a} != -coverprofile=* || ! -f ${PLANT_COVER} ]] \\
+        || cp "${PLANT_COVER}" "${a#-coverprofile=}"
     done
     cat "${PLANT_BASELINE}"
     exit "${PLANT_TEST_STATUS:-0}"
@@ -719,6 +720,20 @@ def test_a_red_baseline_is_red_before_any_mutant(planted: Planted) -> None:
         "FAIL\texample.com/p/a\n"
         f"{LABEL}: the suite fails before any mutant (go test exited 1)\n"
     )
+    assert planted.calls("gomu") == []
+
+
+def test_a_baseline_with_no_profile_is_red_before_any_mutant(
+    planted: Planted,
+) -> None:
+    """No profile is not a silent one: nothing is judged without it."""
+    planted.adopt()
+    planted.cover.unlink()
+    planted.report("a", ("SURVIVED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == measuring()
+    assert got.stderr == (f"{LABEL}: go test passed and wrote no coverage profile\n")
     assert planted.calls("gomu") == []
 
 
@@ -1542,12 +1557,12 @@ def test_a_not_viable_mutant_with_no_error_says_so(planted: Planted) -> None:
     )
 
 
-def test_a_survivor_in_a_file_no_block_covers_is_not_covered(
+def test_a_survivor_in_a_file_no_test_runs_is_not_covered(
     planted: Planted,
 ) -> None:
-    """A file the profile never names ran no test at all."""
+    """A file no test runs: go names its blocks, each with count 0."""
     planted.adopt()
-    planted.cover_lines(b=[(3, 5, 1)])
+    planted.cover_lines(a=[(3, 5, 0), (7, 12, 0)], b=[(3, 5, 1)])
     planted.report("a", ("SURVIVED", 4, "arithmetic"))
     planted.report("b", ("KILLED", 4, "arithmetic"))
     got = planted.run_leg()

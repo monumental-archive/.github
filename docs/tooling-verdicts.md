@@ -2965,7 +2965,8 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   survivor a record could explain. In no block at all the profile is
   silent, and the mutant is judged as gomu judged it: a survivor, with
   the three outcomes open to it, a record among them; whether a test
-  runs that line is held at review, as the record's reason is.
+  runs that line is held at review, as the record's reason is. A
+  baseline that passes and leaves no profile ends the run.
 - **NOT_VIABLE is its own count**, never killed; TIMED_OUT is killed,
   with the timeout ten times the package's own measured test time and
   never under 30 s.
