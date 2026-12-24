@@ -563,8 +563,8 @@ def test_no_file_holds_no_count() -> None:
 
 def test_a_count_of_one_needs_no_share() -> None:
     """A language with no shard support may still be counted once."""
-    got = gate_shard.counts_of({"deep-tests": {"typescript": 1}}, COSTS)
-    assert got == gate_shard.Counts(languages={"deep-tests": {"typescript": 1}})
+    got = gate_shard.counts_of({"deep-tests": {"rust": 1}}, COSTS)
+    assert got == gate_shard.Counts(languages={"deep-tests": {"rust": 1}})
 
 
 def test_every_unknown_language_is_named(planted_state: Planted) -> None:
@@ -625,9 +625,12 @@ def test_a_task_that_does_not_exist(planted_state: Planted) -> None:
 
 def test_a_language_with_no_shard_support(planted_state: Planted) -> None:
     """Deep-test Rust properties run as one job: a count above 1 is red."""
-    got = planted_state.red(THREE, "[deep-tests]\nrust = 2\n")
-    assert len(got) == 1, got
-    assert "[deep-tests] rust = 2: rust has no way to take a share" in got[0]
+    assert planted_state.red(THREE, "[deep-tests]\nrust = 2\n") == [
+        (
+            "shards.toml: [deep-tests] rust = 2: rust has no way to take a share"
+            " there, so every shard would run all of it"
+        )
+    ]
 
 
 def test_a_dependency_nothing_defines(planted_state: Planted) -> None:
@@ -1461,18 +1464,20 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
         assert sorted(item for share in shares for item in share) == sorted(every)
 
 
-# A tree that adopts the three languages the gate mutates, each with a
-# count of its own (#3059).
-COUNTED = {"rust": 2, "go": 3, "typescript": 5}
+# A tree that adopts every language the gate mutates, each with a count
+# of its own (#3059, #2698).
+COUNTED = {"rust": 2, "go": 3, "python": 2, "typescript": 5}
 ADOPTING = {
     "mise.toml": THREE,
-    gate_shard.FILE: "[mutants]\nrust = 2\ngo = 3\npython = 7\ntypescript = 5\n",
+    gate_shard.FILE: "[mutants]\nrust = 2\ngo = 3\npython = 2\ntypescript = 5\n",
     ".cargo/mutants.toml": "",
     ".gomuignore": "",
+    "setup.cfg": "[mutmut]\nsource_paths = src/\n",
     "stryker.config.json": '{"mutate": ["src/*.ts"]}',
     "README.md": "words\n",
     "src/lib.rs": "one\n",
     "src/a.go": "one\n",
+    "src/a.py": "one\n",
     "src/a.ts": "one\n",
 }
 
@@ -1524,8 +1529,7 @@ def planned(counts: dict[str, int]) -> list[str]:
         The lines for GITHUB_OUTPUT.
 
     """
-    every = {name: counts.get(name, 0) for name in ("rust", "go")}
-    every |= {"python": 7, "typescript": counts.get("typescript", 0)}
+    every = {name: counts.get(name, 0) for name in COUNTED}
     return [
         line
         for name, n in every.items()
@@ -1550,12 +1554,17 @@ def test_a_pull_request_touching_none_of_a_language_plans_no_runner(
 
 @pytest.mark.parametrize(
     ("path", "language"),
-    [("src/lib.rs", "rust"), ("src/a.go", "go"), ("src/a.ts", "typescript")],
+    [
+        ("src/lib.rs", "rust"),
+        ("src/a.go", "go"),
+        ("src/a.py", "python"),
+        ("src/a.ts", "typescript"),
+    ],
 )
 def test_a_pull_request_touching_a_language_plans_its_count(
     path: str, language: str, changed: Changed, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The repository's own count, the other languages none, Python never asked."""
+    """The language's own count, and the other languages none."""
     changed.commit({path: "one\ntwo\n"})
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
@@ -1568,7 +1577,7 @@ def test_a_large_change_takes_twice_the_count_up_to_the_ceiling(
     count: int, runners: int, changed: Changed, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """151 lines of TypeScript: double, and never above the canon's 128 (#2996)."""
-    counts = f"[mutants]\npython = 7\ntypescript = {count}\n"
+    counts = f"[mutants]\ntypescript = {count}\n"
     changed.commit({"shards.toml": counts, "src/a.ts": "a;\n" * 151})
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0

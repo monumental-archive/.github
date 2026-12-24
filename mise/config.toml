@@ -2435,6 +2435,16 @@ dir = "{{cwd}}"
 # root `.gomuignore`, nothing runs.
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/go-mutants"
 
+[tasks."test:python-mutants"]
+description = "Mutate the Python files a change touches: no unexplained surviving mutant in one"
+dir = "{{cwd}}"
+# `test:rust-mutants`' pair for Python (#2698): `audit:mutants`' Python
+# leg on the files the change touches, since mutmut selects by module
+# and function and not by line (belt/mutants_python.py). Run by ci.yml's
+# `gate (python mutants)`, under the one switch, and not in the `ci`
+# sum. Guarded and skip-clean: no `setup.cfg` `[mutmut]`, nothing runs.
+file = "{{ env.ORG_BELT_DIR }}/tasks/test/python-mutants"
+
 [tasks."test:typescript-mutants"]
 description = "Mutate the TypeScript a change adds, under this shard's tests, and keep the result for the verdict"
 dir = "{{cwd}}"
@@ -4336,8 +4346,8 @@ dir = "{{cwd}}"
 # `belt mutants`, the task's command (#2191).
 #
 # NEVER IN `ci`: a mutation run repeats the suite once per mutant. What
-# a pull request touches in Rust, Go and TypeScript is judged in the gate,
-# by `test:<language>-mutants` (#2977). repo-mutants.yml runs this
+# a pull request touches is judged in the gate, by
+# `test:<language>-mutants` (#2977). repo-mutants.yml runs this
 # weekly: per language a shard matrix (`mutants-<language>`,
 # MUTANTS_SHARD=k/n) and a totals job stating the one answer across
 # shards (`belt mutation-totals`).

@@ -9,9 +9,9 @@ THE DIFF IS OF THE TREE THE TOOL MUTATES, the tracked files as they
 stand, against the change's base (belt/queue_head.py's `base`): in the
 gate that is the head commit, in a clone it holds an uncommitted edit
 too. So the lines it names are the lines the tool reads. It is read
-three ways, one per tool: the diff itself (`patch`, cargo-mutants), the
-lines it adds (`added`, StrykerJS) and the files it changes (`changed`,
-gomu).
+three ways, as each tool selects: the diff itself (`patch`,
+cargo-mutants), the lines it adds (`added`, StrykerJS) and the files it
+changes (`changed`, gomu and mutmut).
 
 A SETTING OUTSIDE THE TREE CHANGES NOTHING (PINNED). `diff.noprefix`,
 `diff.mnemonicPrefix` and `color.diff` in a user's config change what a
@@ -23,8 +23,8 @@ adopts a language's leg, and the leg's tool in a lockfile, can change
 the verdict on a line nobody touched. They are judged as any other file
 is, by what of them changed, and the weekly run, which judges every
 mutant, judges what they moved. A tool the belt pins (cargo-mutants,
-gomu) moves with the repository's canon pin, and is the weekly run's
-the same way.
+gomu, mutmut) moves with the repository's canon pin, and is the weekly
+run's the same way.
 
 What else every leg shares in the gate is here too: how it names itself
 (`label`), where it is measured from (`measured`) and, for Rust and Go,
@@ -42,6 +42,8 @@ from belt import findings, queue_head, tracked, typed_std
 # cargo-mutants' own figure for a run with nothing to scale from.
 # StrykerJS keeps its own timeout, scaled from each mutant's tests: under
 # a fixed one, a mutant whose tests take longer reads as killed (#2996).
+# mutmut keeps its own too, in CPU time, which a loaded runner does not
+# move (#2698).
 TIMEOUT = 300
 # What pins the diff git prints, where a user's config could change it.
 PINNED = (

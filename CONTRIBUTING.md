@@ -44,11 +44,12 @@ executable form:
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes
    on your machine, it passes in CI. Two exceptions are jobs of the
    workflow's that `ci` the task never reaches. On a pull request's
-   run, the Rust, Go and TypeScript it touches is mutated (#2977): in a
-   clone, `mise run test:rust-mutants` and `mise run test:go-mutants`
-   run the first two, and TypeScript's runs on a runner only. On a release
-   commit in the merge queue the gate also triages the lock against the
-   advisory feed (#2727).
+   run, the Rust, Go, Python and TypeScript it touches is mutated
+   (#2977, #2698): in a clone, `mise run test:rust-mutants`, `mise run
+   test:go-mutants` and `mise run test:python-mutants` run the first
+   three, and TypeScript's runs on a runner only. On a release commit in
+   the merge queue the gate also triages the lock against the advisory
+   feed (#2727).
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
@@ -237,7 +238,7 @@ own work and adds the task that runs it to its row.
 
 | # | Property | What breaks without it | Mechanism | Issue |
 |---|---|---|---|---|
-| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; on what a change touches, in the gate too, for Rust, Go and TypeScript | Python: `audit:mutants` (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706], Rust: `audit:mutants` weekly and `test:rust-mutants` in the gate (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355] [#2977], Go: `audit:mutants` weekly and `test:go-mutants` in the gate (gomu; adopt with an empty root `.gomuignore`) [#1356] [#2977], TypeScript: `audit:mutants` weekly and `test:typescript-mutants` in the gate (StrykerJS; adopt with a root `stryker.config.json`) [#1358] [#2977] |
+| 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; on what a change touches, in the gate too | Python: `audit:mutants` weekly and `test:python-mutants` in the gate (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706] [#2698], Rust: `audit:mutants` weekly and `test:rust-mutants` in the gate (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355] [#2977], Go: `audit:mutants` weekly and `test:go-mutants` in the gate (gomu; adopt with an empty root `.gomuignore`) [#1356] [#2977], TypeScript: `audit:mutants` weekly and `test:typescript-mutants` in the gate (StrykerJS; adopt with a root `stryker.config.json`) [#1358] [#2977] |
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
 | 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]) |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
@@ -298,7 +299,7 @@ through calls in the row's own process. Both suites run in the gate.
 Coverage and mutation see only what runs in the test's process:
 mutmut's map is one baseline run's, over the unit suite, and a
 function that only a child process or only a repository row reaches
-is a `no tests` mutant, which `audit:mutants` holds red. An in-process
+is a `no tests` mutant, which the mutation leg holds red. An in-process
 row also skips an interpreter start, 0.06 s on the runner ([#1766]),
 and its failure names the function.
 
@@ -312,9 +313,10 @@ error: the gate's shard listing (`pytest --collect-only`) refuses
 on it, so no row of the suite runs in any shard; and in the unit
 suite a mutant that breaks an import-time call breaks the import
 of the test file, pytest ends with status 4, and mutmut reports
-the mutant `suspicious`, which `audit:mutants` holds red.
+the mutant `suspicious`, which the mutation leg holds red.
 
 [#1766]: https://github.com/monumental-archive/.github/issues/1766
+[#2698]: https://github.com/monumental-archive/.github/issues/2698
 [#2706]: https://github.com/monumental-archive/.github/issues/2706
 [#2803]: https://github.com/monumental-archive/.github/issues/2803
 [#2807]: https://github.com/monumental-archive/.github/issues/2807
@@ -452,13 +454,15 @@ touch it, you kill it. In a repository that adopts a language's
 mutation, a job of the gate's own mutates what the change touches, on
 the runners its `[mutants]` count names, and a survivor there is red
 whether the change made it or it was already there. Each tool selects
-in its own way: cargo-mutants and StrykerJS by line, gomu by file, so
-every mutant of a Go file the change touches is judged. The verdict and
-the explanations at the site are the weekly run's. Each mutant's timeout
-is fixed for Rust and Go, so the verdict does not depend on how fast the
-runner is; for TypeScript it is StrykerJS's own, scaled from the time
-that mutant's tests took, because under a fixed one a mutant whose tests
-take longer reads as killed. Python is judged weekly only.
+in its own way: cargo-mutants and StrykerJS by line, gomu and mutmut by
+file, so every mutant of a Go or Python file the change touches is
+judged ([#2698]). The verdict and the explanations at the site are the
+weekly run's. Each mutant's timeout is fixed for Rust and Go, so the
+verdict does not depend on how fast the runner is; for Python it is
+mutmut's own, in CPU time, which a loaded runner does not move; for
+TypeScript it is StrykerJS's own, scaled from the time that mutant's
+tests took, because under a fixed one a mutant whose tests take longer
+reads as killed.
 
 TypeScript's runners share out the tests, not the code (#2996).
 StrykerJS first runs every test that imports a mutated file, so shares

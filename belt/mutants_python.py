@@ -1,4 +1,4 @@
-"""The Python leg of `audit:mutants`: would the suite fail? (#1354, #2177).
+"""The Python mutation leg: would the suite fail? (#1354, #2177, #2698).
 
 mutmut mutates a copy of the repository's package in `mutants/`, keeps
 its own map of which tests reach which function from one baseline run,
@@ -61,8 +61,9 @@ SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's modules, sorted, from the
 k-th, and runs mutmut on those modules' mutants; each shard pays the
 baseline run once. Unset is 1/1, every module, and so is the canon's
-default count (mise/gate-shards.toml, #2405). It is not ORG_SHARD: the
-repository's tests, which mutmut runs, read that for their own share.
+default count (mise/gate-shards.toml, #2405), which a repository raises
+in its own shards.toml. It is not ORG_SHARD: the repository's tests,
+which mutmut runs, read that for their own share.
 
 A SHARD'S POPULATION IS ITS MUTANTS, read from mutmut's own list
 (`mutmut results --all true`) whatever the run's exit (#2405). A module
@@ -74,7 +75,21 @@ shard that holds no module is. A list naming one of this shard's is
 judged by the run's exit and then the verdict; a list naming no mutant
 at all is red. The totals job holds that the population is not empty.
 
-    belt mutants-python      run the leg on this shard
+TWO USES, ONE VERDICT. `audit:mutants` judges every module, weekly. The
+gate (`gate`, `test:python-mutants`, #2698) judges what a change touches,
+BY FILE AND NOT BY LINE: mutmut takes patterns of mutants' names, which
+hold a module and a function and no line, so every mutant of a file the
+change touches is judged, and a survivor anywhere in it is red whoever
+wrote it. Only the population differs: the modules of the adopted files
+belt/mutation_diff.py's `changed` names, in place of every module. A
+change can touch fewer modules than there are shards, or none that holds
+a mutant: such a shard is green, as above. The gate's plan asks
+`runners` first, and starts none for a change that touches no adopted
+file (#3059). mutmut's limit on a mutant stands in the gate too: it is
+CPU time, so it does not depend on how loaded the runner is.
+
+    belt mutants-python      judge every module of this shard
+    belt mutants-python gate judge this shard of the modules a change touches
 """
 
 from __future__ import annotations
@@ -93,18 +108,19 @@ from pathlib import Path
 from belt import (
     decoded,
     findings,
+    mutation_diff,
     mutation_pragmas,
     pytest_env,
     pytest_run,
     shard,
     typed_std,
 )
+from belt.mutation_diff import label
 from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
 
-LABEL = "audit:mutants: python"
-# The subject of the leg's own findings.
-LEG = "python"
+# The leg's language: the subject of its findings, as its label names it.
+LANGUAGE = "python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
@@ -136,7 +152,7 @@ def configuration() -> dict[str, str] | Skip:
             parser.read_string(decoded.load_text(Path(SETUP).read_bytes()))
         except (OSError, configparser.Error) as bad:
             raise findings.RefusedError(
-                f"{SETUP} does not parse: {bad}", subject=LEG
+                f"{SETUP} does not parse: {bad}", subject=LANGUAGE
             ) from bad
     if not parser.has_section("mutmut"):
         return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
@@ -285,6 +301,7 @@ def mutate(venv: str, modules: list[str]) -> int:
 
     """
     argv = [venv, "-m", "mutmut", "run", *patterns(modules)]
+    sys.stdout.flush()
     return subprocess.run(argv, env=environment()).returncode
 
 
@@ -311,7 +328,7 @@ def show(venv: str, name: str) -> None:
     status = subprocess.run(argv, stdout=sys.stderr).returncode
     if status != 0:
         raise findings.RefusedError(
-            f"mutmut show {name} exited {status}; see above", subject=LEG
+            f"mutmut show {name} exited {status}; see above", subject=LANGUAGE
         )
 
 
@@ -355,7 +372,7 @@ def adoption() -> list[str] | Skip:
     sources = source_paths(keys)
     if not sources:
         raise findings.RefusedError(
-            f"{SETUP} [mutmut] names no source_paths", subject=LEG
+            f"{SETUP} [mutmut] names no source_paths", subject=LANGUAGE
         )
     return tracked(*(str(Path(s) / "*.py") for s in sources))
 
@@ -386,22 +403,23 @@ def prepare() -> list[str] | Skip:
         if mutation_pragmas.main(files) != 0:
             refused.append(
                 findings.RefusedError(
-                    "a pragma above is refused; nothing was mutated", subject=LEG
+                    "a pragma above is refused; nothing was mutated", subject=LANGUAGE
                 )
             )
         if tracked(f"{COPY}/"):
             refused.append(
                 findings.RefusedError(
-                    f"{COPY}/ is tracked; mutmut writes its copy there", subject=LEG
+                    f"{COPY}/ is tracked; mutmut writes its copy there",
+                    subject=LANGUAGE,
                 )
             )
         if not refused:
             return files
     try:
-        pytest_env.python(subject=findings.leg(LABEL))
+        pytest_env.python(subject=LANGUAGE)
     except findings.RefusedError as missing:
         refused.append(missing)
-    raise ExceptionGroup(LABEL, refused)
+    raise ExceptionGroup(label(LANGUAGE), refused)
 
 
 def judge(venv: str, mine: list[str], where: str) -> int:
@@ -428,24 +446,51 @@ def judge(venv: str, mine: list[str], where: str) -> int:
     every = listed(listing(venv))
     judged = results(every, mine)
     if every and not judged:
-        print(f"{LABEL}: shard {where} holds none of the {len(every)} mutant(s)")
+        print(
+            f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} mutant(s)"
+        )
         summary(where, "0\t0\t0\t0\tshard")
         return 0
     if status != 0:
         raise findings.RefusedError(
-            f"mutmut run exited {status}; see above", subject=LEG
+            f"mutmut run exited {status}; see above", subject=LANGUAGE
         )
     if not every:
-        raise findings.RefusedError("mutmut generated no mutant", subject=LEG)
+        raise findings.RefusedError("mutmut generated no mutant", subject=LANGUAGE)
     killed = sum(1 for s in judged.values() if s in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = report(venv, judged)
-    print(f"{LABEL}: {len(judged)} mutant(s), {killed} killed, shard {where}")
+    print(f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed, shard {where}")
     return EXIT_RED if red else 0
 
 
-def run(k: int, n: int) -> int:
-    """Run the leg on shard k of n.
+def touched(files: list[str], base: str) -> list[str]:
+    """Keep the adopted files a change touches.
+
+    Returns:
+        Those that differ from the base.
+
+    """
+    changed = set(mutation_diff.changed(base))
+    return [f for f in files if f in changed]
+
+
+def runners(base: str, count: int) -> int:
+    """Say how many of the leg's runners a change needs (#3059).
+
+    Returns:
+        `count`, or 0 where the leg would skip or no adopted file
+        changed.
+
+    """
+    files = adoption()
+    if isinstance(files, Skip):
+        return 0
+    return count if touched(files, base) else 0
+
+
+def run(k: int, n: int, *, gating: bool) -> int:
+    """Run the leg on shard k of n, whole or in the gate.
 
     Returns:
         0 when every mutant of the shard was killed or the leg skips, 1
@@ -456,15 +501,24 @@ def run(k: int, n: int) -> int:
     files = prepare()
     if isinstance(files, Skip):
         summary(where, "skipped")
-        return skipped(files.why, subject=findings.leg(LABEL))
-    venv = pytest_env.python(subject=findings.leg(LABEL))
+        return skipped(files.why, subject=LANGUAGE)
+    if gating:
+        files = touched(files, mutation_diff.measured(LANGUAGE))
     every = sorted({module_of(f) for f in files})
     mine = every[k - 1 :: n]
     if not mine:
-        print(f"{LABEL}: shard {where} holds none of the {len(every)} module(s)")
+        print(
+            f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} module(s)"
+        )
         summary(where, "0\t0\t0\t0\tshard")
         return 0
-    return judge(venv, mine, where)
+    return judge(pytest_env.python(subject=LANGUAGE), mine, where)
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    mode: str | None
 
 
 def main(argv: list[str]) -> int:
@@ -478,14 +532,21 @@ def main(argv: list[str]) -> int:
             error's status.
 
     """
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="belt mutants-python", description="Run this shard's Python mutants"
-    ).parse_args(argv)
+    )
+    parser.add_subparsers(dest="mode").add_parser(
+        "gate", help="judge the files the change touches"
+    )
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except findings.RefusedError as bad:
         raise findings.RefusedError(
-            str(bad), bad.detail, subject=LEG, status=EXIT_USAGE
+            str(bad), bad.detail, subject=LANGUAGE, status=EXIT_USAGE
         ) from bad
     k, n = named or (1, 1)
-    return run(k, n)
+    return run(k, n, gating=args.mode == "gate")

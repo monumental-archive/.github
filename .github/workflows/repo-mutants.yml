@@ -16,8 +16,8 @@
 # means.
 #
 # A mutation run repeats the suite once per mutant, which is why the
-# whole population is a cron. What a pull request touches in Rust, Go
-# and TypeScript is judged in the gate, by ci.yml's
+# whole population is a cron. What a pull request touches is judged in
+# the gate, by ci.yml's
 # `gate (<language> mutants)` jobs (#2977), under the same measure; a
 # repository's Actions variable GATE_MUTANTS, at `off`, skips those jobs
 # and never this workflow, which is what still

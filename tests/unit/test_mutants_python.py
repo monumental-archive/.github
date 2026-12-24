@@ -1,4 +1,4 @@
-"""`audit:mutants`' Python leg, called in process with mutmut stood in (#2177, #2706).
+"""The Python mutation leg, called in process with mutmut stood in (#2177, #2698).
 
 The leg's own decisions, each row asserting its exact words: a pragma
 with no reason or a region form red before anything runs, every
@@ -7,6 +7,8 @@ shard, a configuration that does not parse or names nothing to
 mutate, the first step's files or its skip, a shard that holds no
 module or no mutant, a run that failed, a run whose list names no
 mutant, and the findings, survivors' diffs and counts of a red shard.
+What the gate judges of a change: this shard's share of the touched
+modules, and the runners its plan is told.
 How the leg starts mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
 its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
 belt's `-c` after a caller's value; only the list's output read; a
@@ -40,19 +42,6 @@ if TYPE_CHECKING:
 NO_SECTION = Skip("no mutmut configuration tracked (setup.cfg [mutmut])")
 # The pytest environment's interpreter, which every mutmut run is given.
 VENV = str(MISE / "pytest" / ".venv" / "bin" / "python")
-
-
-@pytest.fixture
-def leg(
-    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
-) -> support.Enter:
-    """Step into a planted repository, as audit:mutants runs the leg.
-
-    Returns:
-        `support.mutants_leg`'s stepper.
-
-    """
-    return support.mutants_leg(as_task, monkeypatch)
 
 
 def stand_in(
@@ -134,7 +123,7 @@ def stand_in(
 def test_a_pragma_that_is_not_the_reasoned_line_form_is_red(
     row: tuple[str, str],
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -143,7 +132,9 @@ def test_a_pragma_that_is_not_the_reasoned_line_form_is_red(
     source = support.CALC.replace(
         "    return a + b\n", f"    return a + b  {comment}\n"
     )
-    leg(support.package_tree(tmp_path, "calc", source, support.CALC_TESTS, track=track))
+    mutants_leg(
+        support.package_tree(tmp_path, "calc", source, support.CALC_TESTS, track=track)
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == 1
@@ -156,7 +147,7 @@ def test_a_pragma_that_is_not_the_reasoned_line_form_is_red(
 
 def test_a_refused_pragma_and_a_tracked_copy_are_both_said(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -166,7 +157,9 @@ def test_a_refused_pragma_and_a_tracked_copy_are_both_said(
     source = support.CALC.replace(
         "    return a + b\n", "    return a + b  # pragma: no mutate\n"
     )
-    leg(support.package_tree(tmp_path, "calc", source, support.CALC_TESTS, track=track))
+    mutants_leg(
+        support.package_tree(tmp_path, "calc", source, support.CALC_TESTS, track=track)
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == 1
@@ -176,9 +169,29 @@ def test_a_refused_pragma_and_a_tracked_copy_are_both_said(
     )
 
 
+def test_the_refusals_are_raised_as_one_group_named_for_the_leg(
+    tmp_path: Path, mutants_leg: support.Enter, track: support.Track
+) -> None:
+    """`belt mutants` reads each refusal out of the group (#2706)."""
+    (tmp_path / "mutants").mkdir()
+    (tmp_path / "mutants" / "stale.txt").write_text("a copy\n")
+    mutants_leg(
+        support.package_tree(
+            tmp_path, "calc", support.CALC, support.CALC_TESTS, track=track
+        )
+    )
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_python.prepare()
+    group = raised.value
+    assert group.message == "audit:mutants: python"
+    assert [str(refusal) for refusal in group.exceptions] == [
+        "mutants/ is tracked; mutmut writes its copy there"
+    ]
+
+
 def test_a_refusal_and_a_missing_pytest_are_both_said(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -188,7 +201,7 @@ def test_a_refusal_and_a_missing_pytest_are_both_said(
     repo.mkdir()
     (repo / "mutants").mkdir()
     (repo / "mutants" / "stale.txt").write_text("a copy\n")
-    leg(
+    mutants_leg(
         support.package_tree(
             repo, "calc", support.CALC, support.CALC_TESTS, track=track
         )
@@ -209,7 +222,7 @@ def test_a_refusal_and_a_missing_pytest_are_both_said(
 
 def test_a_clean_run_that_lists_no_mutant_is_red(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -219,7 +232,7 @@ def test_a_clean_run_that_lists_no_mutant_is_red(
     Real mutmut refuses a run with no mutant, so the run is stood in.
     """
     stand_in(monkeypatch, 0, "")
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
+    mutants_leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == 1
@@ -230,12 +243,12 @@ def test_a_clean_run_that_lists_no_mutant_is_red(
 def test_a_malformed_shard_is_red_with_the_readers_message(
     shard: str,
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """0/n, k past n, not k/n: refused by belt/shard.py, nothing run."""
-    leg(
+    mutants_leg(
         support.package_tree(
             tmp_path / "repo", "calc", support.CALC, support.CALC_TESTS, track=track
         ),
@@ -280,7 +293,7 @@ def test_a_shard_refusals_detail_is_carried(
 
 def test_no_configuration_skips_clean_by_name(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     flushed: Callable[[], support.Flushed],
 ) -> None:
@@ -293,7 +306,7 @@ def test_no_configuration_skips_clean_by_name(
         setup="",
         track=track,
     )
-    leg(root, "1/2")
+    mutants_leg(root, "1/2")
     out = flushed()
     status = launcher.ended(lambda: mutants_python.main([]))
     assert status == 0
@@ -321,11 +334,11 @@ def test_the_adopted_files_or_the_skip(
     setup: str,
     want: list[str] | Skip,
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
 ) -> None:
     """The first step (#2895): the files the section mutates, or its skip."""
-    leg(
+    mutants_leg(
         support.package_tree(
             tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
         )
@@ -360,13 +373,13 @@ def test_a_modules_pattern_reaches_none_of_a_submodules_mutants() -> None:
 
 def test_a_setup_cfg_that_does_not_parse_is_red_by_name(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The file named, then configparser's own words."""
     setup = "[mutmut]\n[mutmut]\n"
-    leg(
+    mutants_leg(
         support.package_tree(
             tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
         )
@@ -382,13 +395,13 @@ def test_a_setup_cfg_that_does_not_parse_is_red_by_name(
 
 def test_a_section_naming_no_source_paths_is_red(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Nothing to mutate is refused by name, never a run of nothing."""
     setup = "[mutmut]\npytest_add_cli_args_test_selection = tests/\n"
-    leg(
+    mutants_leg(
         support.package_tree(
             tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
         )
@@ -402,7 +415,7 @@ def test_a_section_naming_no_source_paths_is_red(
 
 def test_an_adopted_tree_with_no_pytest_is_red_by_name(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -410,7 +423,7 @@ def test_an_adopted_tree_with_no_pytest_is_red_by_name(
     """Nothing refused, and no pytest to run mutmut under: its remedy."""
     repo = tmp_path / "repo"
     repo.mkdir()
-    leg(
+    mutants_leg(
         support.package_tree(
             repo, "calc", support.CALC, support.CALC_TESTS, track=track
         )
@@ -430,12 +443,14 @@ def test_an_adopted_tree_with_no_pytest_is_red_by_name(
 
 def test_a_shard_that_holds_no_module_is_green_by_name(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """pkg, pkg.__main__ and pkg.chain: 4/4 holds none, and nothing runs."""
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "4/4")
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "4/4"
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     assert (status, capfd.readouterr()) == (
         0,
@@ -448,7 +463,7 @@ def test_a_shard_that_holds_no_module_is_green_by_name(
 
 def test_mutmut_runs_the_shards_modules_alone(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -460,7 +475,7 @@ def test_mutmut_runs_the_shards_modules_alone(
     )
     (root / "pkg" / "sub.py").write_text(support.SUB)
     track(root)
-    leg(root, "2/2")
+    mutants_leg(root, "2/2")
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -470,14 +485,14 @@ def test_mutmut_runs_the_shards_modules_alone(
 
 def test_with_no_shard_named_every_module_runs_as_1_of_1(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """MUTANTS_SHARD unset: one shard, holding pkg, pkg.__main__ and pkg.chain."""
     ran = stand_in(monkeypatch, 0, "    pkg.chain.x_total__mutmut_1: killed\n")
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
+    mutants_leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track))
     status = launcher.ended(lambda: mutants_python.main([]))
     assert (status, capfd.readouterr()) == (
         0,
@@ -488,7 +503,7 @@ def test_with_no_shard_named_every_module_runs_as_1_of_1(
 
 def test_a_shard_whose_modules_hold_no_mutant_is_green_whatever_the_exit(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -498,7 +513,9 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_whatever_the_exit(
     mutmut exits 1 when no mutant matches its patterns.
     """
     stand_in(monkeypatch, 1, "    pkg.chain.x_total__mutmut_1: not checked\n")
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "1/3")
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "1/3"
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     assert (status, capfd.readouterr()) == (
         0,
@@ -510,14 +527,16 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_whatever_the_exit(
 
 def test_a_failed_run_that_lists_the_shards_mutants_is_red_by_its_exit(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The run's status is said, and no count is written for the totals."""
     stand_in(monkeypatch, 3, "    pkg.chain.x_total__mutmut_1: not checked\n")
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3"
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     assert (status, capfd.readouterr()) == (
         1,
@@ -590,7 +609,7 @@ def finished(
 
 def test_a_red_shard_names_its_mutants_and_writes_its_counts(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     finished: Callable[[str, list[str]], Path],
     capfd: pytest.CaptureFixture[str],
@@ -608,7 +627,9 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
         "    pkg.chain.x_untested__mutmut_2: no tests\n",
         [survivor],
     )
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3"
+    )
     # The leg's own status: `belt mutants` reads it in process.
     status = mutants_python.main([])
     out, err = capfd.readouterr()
@@ -636,14 +657,16 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
 
 def test_a_shard_with_no_survivor_starts_no_show(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     finished: Callable[[str, list[str]], Path],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Red by a mutant no test reaches: its name, and mutmut asked for no diff."""
     log = finished("    pkg.chain.x_untested__mutmut_1: no tests\n", [])
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3"
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     assert status == 1
     assert capfd.readouterr().err == (
@@ -655,7 +678,7 @@ def test_a_shard_with_no_survivor_starts_no_show(
 
 def test_a_diff_mutmut_cannot_show_is_refused_and_hides_no_finding(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     finished: Callable[[str, list[str]], Path],
     capfd: pytest.CaptureFixture[str],
@@ -666,7 +689,9 @@ def test_a_diff_mutmut_cannot_show_is_refused_and_hides_no_finding(
         "    pkg.chain.x_total__mutmut_2: survived\n",
         ["pkg.chain.x_total__mutmut_2"],
     )
-    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3"
+    )
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 1
@@ -785,6 +810,16 @@ def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
     assert capfd.readouterr() == (f"-m mutmut run pkg.x* pkg.add.x*\n{options}\n", "")
 
 
+def test_what_the_leg_said_is_flushed_before_mutmut_starts(
+    interpreter: str, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The job's log reads in order: mutmut writes to it itself."""
+    out = flushed()
+    print("said")
+    mutants_python.mutate(interpreter, ["pkg"])
+    assert out.at == ["said\n"]
+
+
 def test_the_list_is_every_mutants_read_whatever_the_exit(
     interpreter: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -814,7 +849,7 @@ def test_a_diff_is_asked_of_mutmut_as_a_module_and_refused_by_its_exit(
 
 def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     tmp_path: Path,
-    leg: support.Enter,
+    mutants_leg: support.Enter,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -833,7 +868,244 @@ def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     )
     (root / "mutants").mkdir()
     (root / "mutants" / "stale").write_text("")
-    leg(root)
+    mutants_leg(root)
     status = launcher.ended(lambda: mutants_python.main([]))
     assert status == 0, capfd.readouterr().err
     assert seen == [False]
+
+
+# What a change touches, judged in the gate (#2698): a change to a tree
+# of two modules with a function each and one of a constant, on
+# origin/main's tip.
+GATED = "test:python-mutants: python"
+CONSTS = '"""A constant."""\n\nLIMIT = 3\n'
+LISTED = (
+    "    pkg.add.x_add__mutmut_1: {add}\n"
+    "    pkg.sub.x_sub__mutmut_1: {sub}\n"
+    "    pkg.sub.x_sub__mutmut_2: {sub}\n"
+)
+
+
+@pytest.fixture
+def gated(
+    tmp_path: Path, mutants_gate: Callable[[Path], None], track: support.Track
+) -> Callable[[list[str]], None]:
+    """Plant the tree, commit it as the base, and step in.
+
+    Returns:
+        A function that touches each file it is given.
+
+    """
+    root = support.package_tree(
+        tmp_path / "repo", "add", support.ADD, support.SHARED_TESTS, track=track
+    )
+    (root / "pkg" / "sub.py").write_text(support.SUB)
+    (root / "pkg" / "consts.py").write_text(CONSTS)
+    (root / "tools").mkdir()
+    (root / "tools" / "x.py").write_text(support.ADD)
+    track(root)
+    mutants_gate(root)
+
+    def touch(files: list[str]) -> None:
+        for name in files:
+            with (root / name).open("a") as file:
+                file.write("# touched\n")
+
+    return touch
+
+
+def judged_since(out: str) -> list[str]:
+    """Read a gate run's log, past the line that names the base.
+
+    Returns:
+        The lines after it.
+
+    """
+    first, *rest = out.splitlines()
+    assert first.startswith(f"{GATED}: judging what changed since ")
+    return rest
+
+
+def test_a_survivor_in_a_touched_module_is_red(
+    gated: Callable[[list[str]], None],
+    finished: Callable[[str, list[str]], Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """By its module and function, its diff under it; mutmut given that module."""
+    survivor = "pkg.add.x_add__mutmut_1"
+    log = finished(LISTED.format(add="survived", sub="not checked"), [survivor])
+    gated(["pkg/add.py"])
+    status = mutants_python.main(["gate"])
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert err == (
+        "test:python-mutants: pkg.add.add: 1 mutant(s) survived\n"
+        f"  {survivor}\n" + DIFF.format(name=survivor)
+    )
+    assert judged_since(out) == [
+        f"{GATED}: 1 mutant(s), 0 killed, shard 1/1",
+    ]
+    assert log.read_text() == f"run pkg.add.x*\nresults --all\nshow {survivor}\n"
+
+
+def test_a_survivor_in_an_untouched_module_is_not_judged(
+    gated: Callable[[list[str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The touched modules' mutants alone are run and counted: green."""
+    ran = stand_in(monkeypatch, 0, LISTED.format(add="survived", sub="killed"))
+    gated(["pkg/sub.py", "pkg/consts.py", "tests/test_add.py"])
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert judged_since(out) == [
+        f"{GATED}: 2 mutant(s), 2 killed, shard 1/1",
+    ]
+    assert ran == [(VENV, ["pkg.consts", "pkg.sub"])]
+
+
+def test_touched_modules_that_hold_no_mutant_are_green_by_name(
+    gated: Callable[[list[str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Mutmut exits 1 when no mutant matches its patterns (#2405)."""
+    stand_in(monkeypatch, 1, LISTED.format(add="not checked", sub="not checked"))
+    gated(["pkg/__init__.py", "pkg/consts.py"])
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert judged_since(out) == [
+        f"{GATED}: shard 1/1 holds none of the 3 mutant(s)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param(
+            (
+                3,
+                LISTED.format(add="not checked", sub="not checked"),
+                "mutmut run exited 3; see above",
+            ),
+            id="a touched mutant listed",
+        ),
+        pytest.param((1, "", "mutmut run exited 1; see above"), id="nothing listed"),
+        pytest.param((0, "", "mutmut generated no mutant"), id="a clean run"),
+    ],
+)
+def test_a_gate_run_that_judged_nothing_it_should_is_red(
+    row: tuple[int, str, str],
+    gated: Callable[[list[str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Only a list of other modules' mutants alone excuses the exit."""
+    status, text, why = row
+    stand_in(monkeypatch, status, text)
+    gated(["pkg/add.py"])
+    assert launcher.ended(lambda: mutants_python.main(["gate"])) == 1
+    assert capfd.readouterr().err == f"{GATED}: {why}\n"
+
+
+@pytest.mark.parametrize("change", ["tools/x.py", "deleted"])
+def test_a_change_that_names_no_module_starts_no_mutmut(
+    change: str,
+    gated: Callable[[list[str]], None],
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A file outside `source_paths`, and a source file that is gone."""
+    ran = stand_in(monkeypatch, 0, LISTED.format(add="survived", sub="survived"))
+    if change == "deleted":
+        Path("pkg/sub.py").unlink()
+        track(Path.cwd())
+    else:
+        gated([change])
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert judged_since(out) == [f"{GATED}: shard 1/1 holds none of the 0 module(s)"]
+    assert ran == []
+
+
+@pytest.mark.parametrize(
+    ("shard", "mine"),
+    [("1/2", ["pkg.add"]), ("2/2", ["pkg.sub"])],
+    ids=["first", "last"],
+)
+def test_two_shards_share_the_touched_modules(
+    shard: str,
+    mine: list[str],
+    gated: Callable[[list[str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each touched module in one shard, and no untouched one in either."""
+    ran = stand_in(monkeypatch, 0, LISTED.format(add="killed", sub="killed"))
+    gated(["pkg/add.py", "pkg/sub.py"])
+    monkeypatch.setenv("MUTANTS_SHARD", shard)
+    assert launcher.ended(lambda: mutants_python.main(["gate"])) == 0
+    assert ran == [(VENV, mine)]
+
+
+def test_a_shard_past_the_last_touched_module_starts_no_mutmut(
+    gated: Callable[[list[str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One module touched, and the second of two shards: green, by name."""
+    ran = stand_in(monkeypatch, 0, LISTED.format(add="survived", sub="survived"))
+    gated(["pkg/add.py"])
+    monkeypatch.setenv("MUTANTS_SHARD", "2/2")
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert judged_since(out) == [f"{GATED}: shard 2/2 holds none of the 1 module(s)"]
+    assert ran == []
+
+
+def test_the_gate_skips_a_tree_that_adopts_nothing(
+    gated: Callable[[list[str]], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No section: skipped by name, and no base asked for."""
+    gated(["pkg/add.py"])
+    Path("setup.cfg").write_text("")
+    assert launcher.ended(lambda: mutants_python.main(["gate"])) == 0
+    assert capfd.readouterr() == (f"{GATED}: {NO_SECTION.why}, skipped\n", "")
+
+
+@pytest.mark.parametrize(
+    ("path", "want"),
+    [("pkg/add.py", 3), ("tests/test_add.py", 0), ("setup.cfg", 0)],
+    ids=["source", "test", "adoption"],
+)
+def test_the_runners_a_change_needs(
+    path: str, want: int, gated: Callable[[list[str]], None]
+) -> None:
+    """The count where an adopted file changed, else none (#3059)."""
+    gated([path])
+    assert mutants_python.runners("refs/remotes/origin/main", 3) == want
+
+
+def test_a_tree_without_python_mutation_needs_no_runner(
+    gated: Callable[[list[str]], None],
+) -> None:
+    """Not adopted: none, whatever the change touches."""
+    gated(["pkg/add.py"])
+    Path("setup.cfg").write_text("")
+    assert mutants_python.runners("refs/remotes/origin/main", 3) == 0
+
+
+@pytest.mark.parametrize("mode", ["", "weekly"])
+def test_a_mode_the_leg_does_not_have_is_a_usage_error(
+    mode: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Argparse's own refusal, before the tree is read."""
+    with pytest.raises(SystemExit) as raised:
+        mutants_python.main([mode])
+    assert raised.value.code == support.USAGE
+    said = f"argument mode: invalid choice: {mode!r} (choose from 'gate')"
+    assert said in capfd.readouterr().err

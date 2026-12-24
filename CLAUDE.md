@@ -106,9 +106,9 @@ shared lives here and nowhere else. Five layers:
    (#1549). `test` belongs to the repo, so
    the belt cannot define it without colliding; and naming a test
    `lint:` to reach the wildcard is the accident that put `pg:lint`
-   outside the gate for forty releases. Three more,
-   `test:rust-mutants`, `test:go-mutants` and
-   `test:typescript-mutants` (#2977), are the ones a job runs and no
+   outside the gate for forty releases. Four more,
+   `test:rust-mutants`, `test:go-mutants`, `test:python-mutants` (#2698)
+   and `test:typescript-mutants` (#2977), are the ones a job runs and no
    leg collects: on every pull-request run, ci.yml's
    `gate (<language> mutants)` jobs mutate what the change touches, none
    starting where it touches nothing of the language (#3059);
@@ -242,10 +242,10 @@ extension's suite on one machine per Postgres major (#1148); locally
 script runs those majors side by side. Two exceptions are the
 workflow's, jobs `ci` the task never reaches: the gate's release
 triage (#2727), which runs `audit:deny` and `audit:go-vulns` on a
-release commit in the merge queue, and the mutation of the Rust, Go
-and TypeScript a change touches, `test:<language>-mutants` (#2977), on
-every pull-request run that touches a language the repository adopts,
-where its `GATE_MUTANTS` variable is not `off`.
+release commit in the merge queue, and the mutation of the Rust, Go,
+Python and TypeScript a change touches, `test:<language>-mutants`
+(#2977, #2698), on every pull-request run that touches a language the
+repository adopts, where its `GATE_MUTANTS` variable is not `off`.
 Shared-workflow changes are
 exercised by this repo's own `gate.yml` on every PR, and the release
 half by the canon releasing itself. That is the proof for most

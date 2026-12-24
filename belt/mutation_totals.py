@@ -21,9 +21,9 @@ one subdirectory per shard and, in each, `<language>.tsv`:
 
 The sixth column says what the excluded count covers (#2153). `whole`:
 the whole population's figure, which every shard repeats, so it is
-taken once and the shards must agree (Rust, Go, Python). `shard`: the
-shard's own files' figure, so the shards' counts are summed
-(TypeScript, shared out by file).
+taken once and the shards must agree (Rust, Go). `shard`: the shard's
+own files' figure, so the shards' counts are summed (Python and
+TypeScript, shared out by file).
 
 Red, by name, when a shard of n is missing (a shard that died, or whose
 run judged nothing, writes no file), when shards disagree about n,

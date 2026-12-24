@@ -37,7 +37,7 @@ WORKFLOW = repo_support.CANON / ".github/workflows/ci.yml"
 STEP = "- name: Every part of the gate passed"
 # The languages whose mutation the gate judges (#2977), as the job names
 # spell them.
-LANGUAGES = ("rust", "go", "typescript")
+LANGUAGES = ("rust", "go", "python", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
 # TypeScript's one verdict over its runners (#2996): its job, and its line
 # in the results.
@@ -267,7 +267,7 @@ def test_a_release_triage_skipped_when_not_due(env: support.Env) -> None:
 
 # Each language's mutation gate (#2977): due on a pull request that
 # touches a language the tree adopts, where GATE_MUTANTS is not off
-# (#3059); every row above plants all three skipped, not due.
+# (#3059); every row above plants each skipped, not due.
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_mutants_judged(language: str, env: support.Env) -> None:
     """A due mutation gate that passed is green."""

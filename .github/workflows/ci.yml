@@ -136,6 +136,9 @@ jobs:
       go-mutants: ${{ steps.mutants.outputs.go }}
       go-mutants-shards: ${{ steps.mutants-shards.outputs.go-shards }}
       go-mutants-of: ${{ steps.mutants-shards.outputs.go-of }}
+      python-mutants: ${{ steps.mutants.outputs.python }}
+      python-mutants-shards: ${{ steps.mutants-shards.outputs.python-shards }}
+      python-mutants-of: ${{ steps.mutants-shards.outputs.python-of }}
       typescript-mutants: ${{ steps.mutants.outputs.typescript }}
       typescript-mutants-shards: ${{ steps.mutants-shards.outputs.typescript-shards }}
       typescript-mutants-of: ${{ steps.mutants-shards.outputs.typescript-of }}
@@ -1352,6 +1355,51 @@ jobs:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.go-mutants-of }}
         run: mise run test:go-mutants
 
+  # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
+  # above: the same switch, base, measure and shard counts. mutmut
+  # selects by module and function and not by line, so every mutant of a
+  # touched file is judged (belt/mutants_python.py).
+  python-mutants:
+    name: gate (python mutants ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }})
+    needs: plan
+    if: >-
+      ${{ github.event_name == 'pull_request' && needs.plan.outputs.python-mutants != 'false'
+      && needs.plan.outputs.python-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.python-mutants-shards) }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # The bare install puts uv and the belt's pinned Python in place;
+      # the leg builds the pytest environment, mutmut in it, from its
+      # lock, as in repo-mutants.yml.
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.10
+          cache: false
+
+      - name: Mutate this shard of what the change touched, and name every unexplained survivor
+        env:
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }}
+        run: mise run test:python-mutants
+
   # MUTATION OF THE TYPESCRIPT A CHANGE TOUCHES (#2977), as the Rust job
   # above: the same switch, base and measure. StrykerJS takes the lines
   # the change adds as ranges, and is the repository's own, from its
@@ -1471,6 +1519,7 @@ jobs:
       - release-triage
       - rust-mutants
       - go-mutants
+      - python-mutants
       - typescript-mutants
       - typescript-mutants-verdict
     if: ${{ always() }}
@@ -1492,6 +1541,8 @@ jobs:
               && needs.plan.outputs.rust-mutants != 'false' && needs.plan.outputs.rust-mutants-of != '0' }}
             Go=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0' }}
+            Python=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0' }}
             TypeScript=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0' }}
         run: |
@@ -1522,6 +1573,9 @@ jobs:
               && vars.GATE_MUTANTS != 'off' }}
             go mutants=${{ needs.go-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
+              && vars.GATE_MUTANTS != 'off' }}
+            python mutants=${{ needs.python-mutants.result }}=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
             typescript mutants=${{ needs.typescript-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0'
