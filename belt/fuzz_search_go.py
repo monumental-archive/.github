@@ -21,13 +21,17 @@ the passes that failed with no input staged. The measurement writes to
 a file beside the target's logs, printing its last 40 lines only when
 it fails: it prints per seed.
 
-Go replays a target's seeds from its package's testdata alone, so a
-proposed seed and each candidate are placed there while it is measured
-and removed after: the tree is left as found, but for a failing input,
-which is moved to the stage.
+Go replays a target's seeds from its package's testdata alone, and
+writes a failing input there, so each target is searched in a copy of
+its own (#3085): every tracked file as it stands on disk, in a scratch
+directory that goes when the target ends. The proposed seeds, the
+candidates and Go's failing inputs are written in the copy, never in the
+repository, and nothing is put back. The run's Go cache is its own too,
+in its scratch, so the machine's is neither read nor emptied.
 """
 
 import argparse
+import contextlib
 import os
 import posixpath
 import shutil
@@ -117,71 +121,49 @@ class Target:
 class Search:
     """One run over a tree's Go targets, and what it found."""
 
-    def __init__(self, stage: Path, work: Path, unplaced: list[str]) -> None:
+    def __init__(
+        self, stage: Path, work: Path, cache: Path, unplaced: list[str]
+    ) -> None:
         """Start a run with nothing crashed, failed by the targets unplaced."""
         self.stage = stage
         self.work = work
+        self.cache = cache
         self.half = fuzz_search.budget() // 2
         self.failed = unplaced
         self.crashed = False
         self.ran = 0
 
-    def prepared(self, target: Target) -> tuple[list[str], list[str]] | None:
-        """Empty the cache, and place an unmerged proposal among the seeds.
+    def target(self, target: Target) -> None:
+        """Search one target in a copy of its own, which goes when it ends.
 
-        The cache is the finds, so it starts empty for each target. What
-        a proposal holds for the target is then placed among its seeds
-        for the run, so a second run builds on the first; nothing is
-        placed when a step before it fails.
-
-        Returns:
-            The untracked files already among the seeds, and the seeds
-            placed, by their paths from the repository root; None when
-            a step failed, which is named.
-
-        """
-        before = tracked.untracked(f"{target.seeds}/")
-        if subprocess.run(["go", "clean", "-fuzzcache"], cwd=target.module).returncode:
-            self.failed.append(f"{target.where}(cache)")
-            return None
-        try:
-            proposal = fuzz_search.proposed(target.seeds, Path(target.seeds))
-        except findings.RefusedError as refused:
-            refused.write()
-            self.failed.append(f"{target.where}(corpus)")
-            return None
-        return before, [f"{target.seeds}/{name}" for name in proposal]
-
-    def target(self, target: Target) -> bool:
-        """Search one target, stage what it keeps, and say what it kept.
-
-        The seeds placed for it are removed however the search ends.
-
-        Returns:
-            False when go could not name its fuzz cache, which ends the
-            run; else True.
-
+        What an unmerged proposal holds for it is placed among the
+        copy's seeds first, so a second run builds on the first. A step
+        that fails before the passes is named, and nothing is run.
         """
         self.ran += 1
-        seeds = self.prepared(target)
-        if seeds is None:
-            return True
-        before, placed = seeds
-        try:
-            return self.searched(target, before + placed)
-        finally:
-            for seed in placed:
-                Path(seed).unlink()
+        with tempfile.TemporaryDirectory() as scratch:
+            copy = Path(scratch)
+            try:
+                copied(copy)
+            except findings.RefusedError as refused:
+                refused.write()
+                self.failed.append(f"{target.where}(copy)")
+                return
+            try:
+                fuzz_search.proposed(target.seeds, copy / target.seeds)
+            except findings.RefusedError as refused:
+                refused.write()
+                self.failed.append(f"{target.where}(corpus)")
+                return
+            with contextlib.chdir(copy):
+                self.searched(target)
 
-    def searched(self, target: Target, known: list[str]) -> bool:
-        """Run both passes over a prepared target, and keep what raises it.
+    def searched(self, target: Target) -> None:
+        """Run both passes over a target, and keep what raises its figure.
 
-        `known` are the files among the seeds before the passes ran.
-
-        Returns:
-            False when go could not name its fuzz cache; else True.
-
+        Run from the target's copy.
         """
+        known = set(Path(target.seeds).glob("*"))
         # Each pass, and the measurement, writes to a log named after it.
         logs = {step: self.work / step for step in ("plain", "race", "measure")}
         passes = [
@@ -193,9 +175,6 @@ class Search:
         # A failed pass that staged no input is named by the closing finding.
         if not crashes:
             self.failed += passes
-        candidates = cached(target)
-        if candidates is None:
-            return False
         # Every module's targets are measured (#1899), each in the module
         # it was listed under (#2462).
         try:
@@ -206,16 +185,16 @@ class Search:
                     target.leg, target.module, target.rel, target.name, logs["measure"]
                 ),
                 lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
-                candidates,
+                self.cached(target),
             )
         except findings.RefusedError as refused:
             refused.write()
             self.failed.append(f"{target.where}(measure)")
-            return True
+            return
         except subprocess.CalledProcessError:
             # Go's own words are above; the closing finding names it.
             self.failed.append(f"{target.where}(measure)")
-            return True
+            return
         plain_says, race_says = (
             fuzz_search.timing(
                 fuzz_search.last_new_go(decoded.load_text(log.read_bytes())),
@@ -228,12 +207,21 @@ class Search:
             f" to {end}%, {n} input(s) kept, {crashes} crash(es);"
             f" plain: {plain_says}; race: {race_says}"
         )
-        return True
 
-    def crashes(self, target: Target, known: list[str], plain: Path, race: Path) -> int:
+    def cached(self, target: Target) -> list[Path]:
+        """List what the search left in the run's fuzz cache: the candidates.
+
+        Returns:
+            Each file, in name order.
+
+        """
+        finds = self.cache / "fuzz" / target.package / target.name
+        return sorted(finds.glob("*"))
+
+    def crashes(self, target: Target, known: set[Path], plain: Path, race: Path) -> int:
         """Stage each failing input Go wrote among the seeds, each a finding.
 
-        Staged as crash-<name> and moved out of the tree, where it would
+        Staged as crash-<name> and taken out of the seeds, where it would
         fail the measurement; each finding quotes the pass that wrote it
         (#2120). A file in `known` was there before the passes.
 
@@ -241,30 +229,28 @@ class Search:
             How many were staged.
 
         """
-        others = tracked.untracked(f"{target.seeds}/")
         staged = 0
         where = f" (from {target.module})" if target.module != "." else ""
-        for file in others:
-            if file in known:
-                continue
-            name = posixpath.basename(file)
-            path = f"{target.seeds}/crash-{name}"
+        for file in sorted(set(Path(target.seeds).glob("*")) - known):
+            path = f"{target.seeds}/crash-{file.name}"
             try:
-                fuzz_search.stage(Path(file), self.stage, path)
+                fuzz_search.stage(file, self.stage, path)
             except findings.RefusedError as refused:
                 refused.write()
                 self.failed.append(f"{target.where}(stage)")
                 continue
-            Path(file).unlink()
+            file.unlink()
             staged += 1
-            wrote = plain if name in decoded.load_text(plain.read_bytes()) else race
+            wrote = (
+                plain if file.name in decoded.load_text(plain.read_bytes()) else race
+            )
             fuzz_search.crash(
                 fuzz_search.failure_lines_go(decoded.load_text(wrote.read_bytes())),
                 LACKING,
                 path,
                 f"{target.name} in {target.package} failed; its input is staged at"
                 f" {path} for repo-deep-tests.yml to propose; replay it, once"
-                f" proposed, with: go test -run={target.name}/crash-{name}"
+                f" proposed, with: go test -run={target.name}/crash-{file.name}"
                 f" {target.package}{where}",
             )
         self.crashed |= staged > 0
@@ -296,23 +282,26 @@ class Search:
         return 0
 
 
-def cached(target: Target) -> list[Path] | None:
-    """List what the search left in the fuzz cache: the candidates.
+def copied(dest: Path) -> None:
+    """Copy every tracked file into `dest`, as it stands on disk.
 
-    Returns:
-        Each file, in name order; None when go cannot name its cache.
+    Uncommitted edits are in the copy, and a link is copied as a link. A
+    tracked file missing from disk is left out.
+
+    Raises:
+        findings.RefusedError: a file cannot be copied.
 
     """
-    cache = subprocess.run(
-        ["go", "env", "GOCACHE"],
-        cwd=target.module,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    if cache.returncode != 0:
-        return None
-    finds = Path(cache.stdout.strip()) / "fuzz" / target.package / target.name
-    return sorted(finds.iterdir()) if finds.is_dir() else []
+    for name in tracked.tracked():
+        file = Path(name)
+        if not file.exists(follow_symlinks=False):
+            continue
+        to = dest / file
+        try:
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file, to, follow_symlinks=False)
+        except OSError as err:
+            raise findings.RefusedError(f"could not copy {file} to search it") from err
 
 
 def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
@@ -360,20 +349,28 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
 def run(stage: Path, work: Path, modules: list[str]) -> int:
     """Search each target in turn, and close the run.
 
+    Every go command the run starts takes its cache from `work`, empty
+    until the first, through the environment. A path the environment
+    names is made absolute first: a target is searched from its copy.
+
     Returns:
         0 when there was nothing to search (no target ran and none
-        failed `go list`), or every target ran clean; 1 when a step
-        ends the run, or from the closing verdict, which a target `go
-        list` could not place reaches whether or not another ran
-        (#2279). FUZZ_TARGET naming no target, and the closing
-        finding, are refusals.
+        failed `go list`), or every target ran clean; 1 from the closing
+        verdict, which a target `go list` could not place reaches
+        whether or not another ran (#2279). FUZZ_TARGET naming no
+        target, and the closing finding, are refusals.
 
     """
+    cache = Path(tempfile.mkdtemp(dir=work))
+    os.environ["GOCACHE"] = str(cache)
+    for name in ("ORG_FINDINGS", "ORG_FUZZ_SUMMARY"):
+        if named := os.environ.get(name):
+            os.environ[name] = str(Path(named).absolute())
     one = os.environ.get("FUZZ_TARGET")
     found, unplaced = targets(modules, Path.cwd().resolve())
-    search = Search(stage, work, unplaced)
-    if not all(search.target(target) for target in found):
-        return 1
+    search = Search(stage, work, cache, unplaced)
+    for target in found:
+        search.target(target)
     if not search.ran and one:
         fuzz_search.unknown(one, "of this tree's Go packages")
     if not (search.ran or search.failed):
@@ -387,8 +384,8 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when every target ran clean, the tree's packages hold none, or
-        the tree tracks no go.mod and no target is named; 1 when a step
-        ends the run or an input was staged.
+        the tree tracks no go.mod and no target is named; 1 when an
+        input was staged.
 
     Raises:
         findings.RefusedError: go missing; a target named on a tree with

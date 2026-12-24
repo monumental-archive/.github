@@ -99,15 +99,16 @@ def stage_dir() -> Path:
     """Find, or make, the stage.
 
     Returns:
-        ORG_FUZZ_CANDIDATES, made if absent; a new scratch directory
-        when it is unset or empty.
+        ORG_FUZZ_CANDIDATES by its absolute path, made if absent; a new
+        scratch directory when it is unset or empty.
 
     """
     named = os.environ.get("ORG_FUZZ_CANDIDATES")
     if not named:
         return Path(tempfile.mkdtemp())
-    Path(named).mkdir(parents=True, exist_ok=True)
-    return Path(named)
+    stage = Path(named).absolute()
+    stage.mkdir(parents=True, exist_ok=True)
+    return stage
 
 
 def staged_under(task: str, stage: Path) -> None:
@@ -367,14 +368,13 @@ def select(
 ) -> tuple[str, str, int]:
     """Keep the candidates that raise the figure (#1897 item 2).
 
-    `measure` takes the figure of `corpus` as it is. The candidates
-    are files of one directory, the search's finds. Measured once as
-    found, then with each candidate added in name order: a candidate
-    whose figure is strictly higher is kept, handed to `keep` (which
-    stages it), and stays in `corpus` for the next one's measurement;
-    any other is taken out again. A candidate whose name `corpus`
-    already holds is the same input and is skipped. Every candidate
-    added is removed before it returns, so `corpus` is left as found.
+    `corpus` is the caller's scratch, and `measure` takes its figure as
+    it is. The candidates are files of one directory, the search's
+    finds. Measured once as found, then with each candidate added in
+    name order: a candidate whose figure is strictly higher is kept,
+    handed to `keep` (which stages it), and stays in `corpus` for the
+    next one's measurement; any other is taken out again. A candidate
+    whose name `corpus` already holds is the same input and is skipped.
 
     The first figure is printed on stderr, once per target, as `<leg>:
     corpus reaches <percent>% of the lines it links` (#2090):
@@ -385,7 +385,7 @@ def select(
 
     Raises:
         findings.RefusedError: a candidate cannot be added; and what
-            `measure` or `keep` raises, the corpus left as found.
+            `measure` or `keep` raises.
 
     """
     corpus.mkdir(parents=True, exist_ok=True)
@@ -393,27 +393,19 @@ def select(
     print(f"{leg}: corpus reaches {before}% of the lines it links", file=sys.stderr)
     current = before
     kept = 0
-    added: list[Path] = []
-    try:
-        for file in sorted(candidates):
-            into = corpus / file.name
-            if into.exists():
-                continue
-            try:
-                shutil.copyfile(file, into)
-            except OSError as err:
-                raise findings.RefusedError(
-                    f"could not add {file} to {corpus}"
-                ) from err
-            added.append(into)
-            figure = measure()
-            if float(figure) <= float(current):
-                into.unlink()
-                continue
-            keep(file)
-            current = figure
-            kept += 1
-    finally:
-        for into in added:
-            into.unlink(missing_ok=True)
+    for file in sorted(candidates):
+        into = corpus / file.name
+        if into.exists():
+            continue
+        try:
+            shutil.copyfile(file, into)
+        except OSError as err:
+            raise findings.RefusedError(f"could not add {file} to {corpus}") from err
+        figure = measure()
+        if float(figure) <= float(current):
+            into.unlink()
+            continue
+        keep(file)
+        current = figure
+        kept += 1
     return before, current, kept

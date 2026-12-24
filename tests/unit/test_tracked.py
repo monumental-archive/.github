@@ -1,10 +1,9 @@
 """Rows for the Python producer of the tracked-file list (#1986).
 
-`belt/tracked.py` lists exactly what git tracks (`tracked`), what it
-does not (`untracked`, #2706), whether it tracks one path (`has`,
-#2013), whether its branch has no commit (`unborn`, #2803), whether
-a ref exists (`ref`, #2803) and any other question git answers no to
-with a status of its own (`asked`, #3063),
+`belt/tracked.py` lists exactly what git tracks (`tracked`), whether
+it tracks one path (`has`, #2013), whether its branch has no commit
+(`unborn`, #2803), whether a ref exists (`ref`, #2803) and any other
+question git answers no to with a status of its own (`asked`, #3063),
 NUL-separated and unquoted: a name with a space or a non-ASCII
 letter is one entry, spelled as on disk. A git that cannot answer
 raises the one error, with git's status and its own words (#2453).
@@ -117,33 +116,6 @@ def test_tracked_lists_the_working_directory_by_pathspec(
     every = sorted(tracked.tracked())
     assert narrowed == ["é.md"]
     assert every == ["a b.md", "plain.md", "é.md"]
-
-
-def test_untracked_lists_what_git_does_not_track(names: Path) -> None:
-    """The log beside the three names, and nothing tracked (#2706)."""
-    assert tracked.untracked(root=names) == ["mutants.out/log.txt"]
-
-
-def test_untracked_under_a_dashed_directory_is_a_path(names: Path) -> None:
-    """A directory starting `-` is a path to git, never an option."""
-    (names / "-x").mkdir()
-    (names / "-x" / "new").write_text("")
-    assert tracked.untracked("-x/", root=names) == ["-x/new"]
-
-
-def test_an_untracked_listing_git_cannot_make_raises_the_one_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A git that fails: its status and its words, never an empty list."""
-    fail_git(tmp_path / "stubs", monkeypatch)
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=(
-            r"^git could not list the untracked files \(exit 128\):"
-            r" git: planted failure$"
-        ),
-    ):
-        tracked.untracked(root=tmp_path)
 
 
 def test_an_answer_is_gits_standard_output(names: Path) -> None:
