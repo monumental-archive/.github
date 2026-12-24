@@ -1189,6 +1189,52 @@ def test_a_guard_record_explains_what_follows_from_it(records: Records) -> None:
     assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 1))
 
 
+def test_a_guard_record_after_another_record_explains_its_branch(
+    records: Records,
+) -> None:
+    """A record that claims no guard does not end the reading."""
+    guarded(records, "3.1,5.2 1 1", GUARD_RAN, "10.3,11.1 1 0")
+    text = (records.tree / "a/a.go").read_text()
+    sum_ = "return x + y"
+    records.write(
+        "a/a.go",
+        text.replace(sum_, f"{sum_} //mutants:equivalent arithmetic 9 < <= the same"),
+    )
+    records.report("a", Row("SURVIVED", 4, "arithmetic"), FORCED, EMPTIED, RETURNED)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((5, 1, 0, 0, 0, 2))
+
+
+def test_a_guard_is_read_in_the_tree_the_leg_is_handed(records: Records) -> None:
+    """Its source is found from the root, whatever the working directory."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
+    records.report("a", FORCED, EMPTIED, RETURNED)
+    for name, value in records.env.items():
+        records.monkeypatch.setenv(name, value)
+    records.monkeypatch.chdir(records.tmp)
+    assert mutants_go.run(records.root, (1, 1), gating=False) == 0
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "want"),
+    [
+        ((2, 2), (2, 10), b"if a &&"),
+        ((2, 5), (3, 4), b"a &&\n\tb "),
+        ((1, 4), (3, 4), "é;\n\tif a &&\n\tb ".encode()),
+        ((1, 6), (1, 7), b";"),
+    ],
+    ids=["one-line", "two-lines", "three-lines", "after-two-bytes"],
+)
+def test_source_is_cut_at_gos_places(
+    start: tuple[int, int], end: tuple[int, int], want: bytes
+) -> None:
+    """From the first place up to the last, which is left out, by bytes."""
+    source = "a, é;\n\tif a &&\n\tb {\n".encode()
+    first, last = mutants_go.Place(*start), mutants_go.Place(*end)
+    assert mutants_go.between(source, first, last) == want
+
+
 def test_a_guard_record_over_a_branch_a_test_takes_is_red(records: Records) -> None:
     """The body ran, so it can be reached, and nothing is explained."""
     guarded(records, GUARD_RAN, "10.3,11.1 1 1")
@@ -1548,8 +1594,8 @@ def test_a_guard_record_explains_nothing_in_another_file(records: Records) -> No
 
 @pytest.mark.parametrize(
     "blocks",
-    [["1.1,2.1 1 1"], [GUARD_RAN]],
-    ids=["no-block-holds-it", "no-block-follows"],
+    [[], ["1.1,2.1 1 1"], [GUARD_RAN]],
+    ids=["file-not-named", "no-block-holds-it", "no-block-follows"],
 )
 def test_a_guard_record_the_profile_is_silent_about_is_red(
     records: Records, blocks: list[str]

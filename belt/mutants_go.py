@@ -1075,13 +1075,13 @@ def guard_named(shard: Shard, record: Record, named: Survivor) -> Guard | None:
     if (mutant.kind, mutant.mutated) != NEVER_TAKEN:
         return None
     blocks = shard.blocks.get(record.path, [])
-    # The body is the first block from the brace on.
+    # Blocks never overlap, so the body is the one that starts next.
     follow = [
         (body, own.end)
         for own in blocks
         if own.holds(mutant.place)
         for body in blocks
-        if body.start >= own.end
+        if body > own
     ]
     if not follow:
         return None
