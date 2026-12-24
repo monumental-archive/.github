@@ -289,21 +289,6 @@ def test_a_readme_with_no_begin_marker_is_a_skip(
     assert planted.read("README.md") == text
 
 
-def test_a_begin_marker_with_no_end_is_said_and_left(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No end to splice to: said, nothing written, 0 (#2496)."""
-    text = f"# x\n{badges.BEGIN}\n"
-    planted.write("README.md", text)
-    assert badges.main(["fix"]) == 0
-    want = (
-        f"{FIX}: README.md carries badges:begin and no badges:end — add it where"
-        " the block ends; nothing written\n"
-    )
-    assert capfd.readouterr() == (want, "")
-    assert planted.read("README.md") == text
-
-
 # Each malformed layout, and the lines its begin and end markers are on (#3068).
 MALFORMED = pytest.mark.parametrize(
     ("text", "begins", "ends"),
@@ -1600,10 +1585,7 @@ def test_fix_flushes_what_it_says_and_leaves(
     out = flushed()
     planted.write("README.md", f"# x\n{badges.BEGIN}\n")
     assert badges.main(["fix"]) == 0
-    no_end = (
-        f"{FIX}: README.md carries badges:begin and no badges:end — add it where"
-        " the block ends; nothing written\n"
-    )
+    no_end = layout_refusal(FIX, "2", "none")
     assert out.at[-1:] == [no_end]
     planted.write("README.md", README)
     planted.write("REUSE.toml", reuse_with())
