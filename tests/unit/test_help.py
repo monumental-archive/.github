@@ -797,17 +797,18 @@ options:
   -h, --help  show this help message and exit
 """,
     "mutants-typescript": """\
-usage: belt mutants-typescript [-h] {gate,disk} ...
+usage: belt mutants-typescript [-h] {gate,verdict,disk} ...
 
 The TypeScript mutation leg: would the suite fail? (#1358, #2977).
 
 positional arguments:
-  {gate,disk}
-    gate       judge the lines the change adds
-    disk       say what is on the disk
+  {gate,verdict,disk}
+    gate               run this shard's tests on what the change adds
+    verdict            judge every gate runner's result
+    disk               say what is on the disk
 
 options:
-  -h, --help   show this help message and exit
+  -h, --help           show this help message and exit
 """,
     "mutants-typescript disk": """\
 usage: belt mutants-typescript disk [-h]
@@ -817,6 +818,15 @@ options:
 """,
     "mutants-typescript gate": """\
 usage: belt mutants-typescript gate [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "mutants-typescript verdict": """\
+usage: belt mutants-typescript verdict [-h] directory
+
+positional arguments:
+  directory   where the runners' results are
 
 options:
   -h, --help  show this help message and exit

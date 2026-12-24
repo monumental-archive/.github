@@ -1,0 +1,18 @@
+[
+  {
+    "file": "/probe/unit/high.test.ts",
+    "projectName": "unit"
+  },
+  {
+    "file": "/probe/unit/low.test.ts",
+    "projectName": "unit"
+  },
+  {
+    "file": "/probe/unit/none.test.ts",
+    "projectName": "unit"
+  },
+  {
+    "file": "/probe/slow/size.test.ts",
+    "projectName": "slow"
+  }
+]

@@ -2436,12 +2436,14 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/go-mutants"
 
 [tasks."test:typescript-mutants"]
-description = "Mutate the TypeScript a change adds: no unexplained surviving mutant on a line it holds"
+description = "Mutate the TypeScript a change adds, under this shard's tests, and keep the result for the verdict"
 dir = "{{cwd}}"
 # `test:rust-mutants`' pair for TypeScript (#2977): `audit:mutants`'
 # TypeScript leg on the lines the change adds, by StrykerJS's own line
-# ranges (belt/mutants_typescript.py). Run by ci.yml's
-# `gate (typescript mutants)`, under the one switch, and not in the `ci`
+# ranges (belt/mutants_typescript.py). It runs this shard's test files on
+# them and keeps the result, and `belt mutants-typescript verdict` judges
+# every shard's (#2996). Run by ci.yml's `gate (typescript mutants k/n)`,
+# under the one switch, and not in the `ci`
 # sum. A runner only, as that leg is: it mutates the tree in place.
 # Guarded and skip-clean: no `stryker.config.json`, nothing runs.
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/typescript-mutants"

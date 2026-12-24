@@ -3894,12 +3894,29 @@ the leg runs `node_modules/.bin/stryker`.
 **On what a change adds, in the gate** (#2977): ci.yml's
 `typescript-mutants` job hands StrykerJS its own line ranges,
 `--mutate file:a-b`. Read in 10.2.0's source, 2026-12-23: a range takes
-a mutant whose code lies wholly inside it (`locationIncluded`), and a
-mutant's timeout is `netTime * timeoutFactor + timeoutMS + overhead`
-(`mutant-test-planner.ts`), so `--timeoutFactor 0 --timeoutMS 300000`
-drops the part scaled by a test's time and no option drops the
-measured overhead. On monumental-archive's run 51105484758 the whole
-suite took 138 to 187 s net and the overhead 50 to 76 s.
+a mutant whose code lies wholly inside it (`locationIncluded`).
+
+**The tests are shared out there, and the mutants listed first**
+(#2996, measured on 10.1.1 with vitest 5.1.2, 2026-12-24). Before any
+mutant StrykerJS runs every test that imports a mutated file, one file
+at a time, and stops that run after `dryRunTimeoutMinutes`, default 5:
+eight shares of monumental-archive's source each ran 1330 to 1659 tests
+first, in 6 to 9 minutes. So every runner is handed the same ranges and,
+through `--testFiles`, its own share of `vitest list --filesOnly --json`,
+and one job merges their reports. Lines that hold no mutant start no
+run. Where the tests reach no mutated file a run exits 1, or with
+`--allowEmpty` 0 and no report, so the mutants are taken from `stryker
+serve stdio`'s `discover`, which runs no test and leaves the tree
+unchanged. On a scratch project of five source files and four test
+files, 36 mutants, the merge of one run per test file and one whole run
+gave no difference. Both uses pass `--dryRunTimeoutMinutes 360`,
+GitHub's cap on a job; 0 is not "no limit" but an immediate timeout.
+
+A mutant's timeout is `netTime * timeoutFactor + timeoutMS + overhead`
+(`mutant-test-planner.js`), and StrykerJS's own values stay. The gate
+passed `--timeoutFactor 0 --timeoutMS 300000` until #2996: under a fixed
+figure, a mutant whose own tests take longer always times out, which
+reads as killed.
 
 What the leg does, each measured on 10.1.1 and held by a stub row
 (`tests/unit/test_mutants_typescript.py`; no row runs StrykerJS):
@@ -3932,19 +3949,20 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   comment's reason lands in `statusReason`, and with none StrykerJS
   writes `Ignored using a comment`, which is red. CompileError is
   counted as not viable, never as killed. RuntimeError, Pending and
-  anything else are not judged, and red.
+  anything else are not judged, and red. A mutant the listing holds and
+  no report does is `not covered` (#2996).
 - **StrykerJS exits 0 whatever survives**, so the verdict is read
   from the report. A non-zero exit judged nothing, and is red with
   its output.
-- **Every mutant, every week: incremental mode is deferred**
-  (orchestrator's ruling on #1358). A runner starts with no earlier
+- **Every mutant, every week: incremental mode is refused**
+  (#1358, #2996). A runner starts with no earlier
   results, so `incremental: true` would read as on and do nothing, and
   the config check refuses it by name. Tracking the incremental file
   was rejected: the run rewrites it, which the clean-tree guard reds.
-  The reopen fired (#2153): monumental-archive's first whole run,
-  one job, was lost to its runner at 4 h 29 min with no log. Sharding
-  answered the fit; incremental would answer re-running, and stays
-  deferred.
+  monumental-archive's first whole run, one job, was lost to its
+  runner at 4 h 29 min with no log, and sharding answered that (#2153):
+  incremental mode reuses mutant results and still makes the whole
+  first run.
 - **Sharded by file** (#2153). StrykerJS has no sharding of its own,
   but its `--mutate` (10.1.1) names "the subset of files or just one
   specific file to be mutated", and it replaces the config's list. So

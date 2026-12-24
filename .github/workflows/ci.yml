@@ -1353,9 +1353,12 @@ jobs:
         run: mise run test:go-mutants
 
   # MUTATION OF THE TYPESCRIPT A CHANGE TOUCHES (#2977), as the Rust job
-  # above: the same switch, base, measure and shard counts. StrykerJS
-  # takes the lines the change adds as ranges, and is the repository's
-  # own, from its lockfile (belt/mutants_typescript.py).
+  # above: the same switch, base and measure. StrykerJS takes the lines
+  # the change adds as ranges, and is the repository's own, from its
+  # lockfile (belt/mutants_typescript.py). Every runner mutates the same
+  # lines under its own share of the test files and judges none of them:
+  # it keeps its result for the verdict job below (#2996). The count is
+  # the repository's, and twice it for a large change.
   typescript-mutants:
     name: gate (typescript mutants ${{ matrix.shard }}/${{ needs.plan.outputs.typescript-mutants-of }})
     needs: plan
@@ -1401,10 +1404,57 @@ jobs:
             npm ci
           fi
 
-      - name: Mutate this shard of what the change touched, and name every unexplained survivor
+      # The leg writes its result for the verdict job into the summary
+      # directory (it creates it).
+      - name: Run this shard of the tests on what the change touched
         env:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.typescript-mutants-of }}
+          MUTANTS_SUMMARY_DIR: ${{ runner.temp }}/mutants-result
         run: mise run test:typescript-mutants
+
+      # Red or not: a run that left the tree changed still has a result.
+      # A runner that kept none uploads none, and the verdict names it.
+      - name: Keep this shard's result for the verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typescript-mutants-${{ matrix.shard }}
+          path: ${{ runner.temp }}/mutants-result
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # ONE VERDICT OVER EVERY RUNNER ABOVE (#2996). A mutant one runner's
+  # tests leave alive another's may kill, so no runner judges and this job
+  # does. `always()` is load-bearing: a red or cancelled runner must not
+  # skip it. It is due exactly where the runners are, and a runner that
+  # left no result is red here by name, never a survivor or a pass. It
+  # runs no caller code and installs nothing.
+  typescript-mutants-verdict:
+    name: gate (typescript mutants)
+    needs:
+      - plan
+      - typescript-mutants
+    if: >-
+      ${{ always() && github.event_name == 'pull_request' && needs.plan.outputs.typescript-mutants != 'false'
+      && needs.plan.outputs.typescript-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # Merged flat: each result is named for its runner.
+      - name: Gather every runner's result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: typescript-mutants-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mutants-results
+
+      - name: Judge what the change touched, and name every unexplained survivor
+        env:
+          RESULTS: ${{ runner.temp }}/mutants-results
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript verdict "${RESULTS}"'
 
   # THE REQUIRED CHECK. `ci / ci` is the one context the org ruleset
   # names, so it must be red unless every part of the gate was green.
@@ -1422,6 +1472,7 @@ jobs:
       - rust-mutants
       - go-mutants
       - typescript-mutants
+      - typescript-mutants-verdict
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -1473,6 +1524,9 @@ jobs:
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
             typescript mutants=${{ needs.typescript-mutants.result }}=${{ github.event_name == 'pull_request'
+              && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0'
+              && vars.GATE_MUTANTS != 'off' }}
+            typescript mutants verdict=${{ needs.typescript-mutants-verdict.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
           MAJORS: ${{ needs.plan.outputs.majors }}

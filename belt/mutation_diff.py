@@ -27,8 +27,8 @@ gomu) moves with the repository's canon pin, and is the weekly run's
 the same way.
 
 What else every leg shares in the gate is here too: how it names itself
-(`label`), where it is measured from (`measured`) and how long one
-mutant's tests get (TIMEOUT).
+(`label`), where it is measured from (`measured`) and, for Rust and Go,
+how long one mutant's tests get (TIMEOUT).
 
 Imported, never run; stdlib only.
 """
@@ -37,11 +37,11 @@ import re
 
 from belt import findings, queue_head, tracked, typed_std
 
-# The seconds one mutant's tests get in the gate, whatever the language
-# and however fast the runner ran the unmutated ones (#2977). It is
-# cargo-mutants' own figure for a run with nothing to scale from, and
-# past the slowest suites measured on 2026-12-23: stele's slowest Go
-# package takes 32 s, monumental-archive's whole suite 187 s.
+# The seconds one mutant's tests get in the gate, in Rust and in Go,
+# however fast the runner ran the unmutated ones (#2977). It is
+# cargo-mutants' own figure for a run with nothing to scale from.
+# StrykerJS keeps its own timeout, scaled from each mutant's tests: under
+# a fixed one, a mutant whose tests take longer reads as killed (#2996).
 TIMEOUT = 300
 # What pins the diff git prints, where a user's config could change it.
 PINNED = (
