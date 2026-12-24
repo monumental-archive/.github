@@ -398,6 +398,16 @@ def refused_settings(config: StrykerConfig | None) -> list[str]:
     return found
 
 
+def refusals(lines: Iterable[str]) -> list[findings.RefusedError]:
+    """Refuse each line as a finding of the leg's own.
+
+    Returns:
+        One refusal per line, in order.
+
+    """
+    return [findings.RefusedError(line, subject=LANGUAGE) for line in lines]
+
+
 def check_config(path: str) -> None:
     """Refuse a config that excludes without a reason at the site.
 
@@ -412,9 +422,7 @@ def check_config(path: str) -> None:
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(f"not readable JSON: {err}", subject=path) from err
     found = refused_settings(config)
-    refused = [
-        findings.RefusedError(f"{path} {line}", subject=LANGUAGE) for line in found
-    ]
+    refused = refusals(f"{path} {line}" for line in found)
     if found:
         refused.append(
             findings.RefusedError(
@@ -967,10 +975,10 @@ def site(mutant: Mutant) -> str:
         first line only.
 
     """
-    replacement = mutant.replacement.splitlines() or [""]
+    first, _, _ = mutant.replacement.partition("\n")
     return (
         f"{mutant.path}:{mutant.line}:{mutant.column}:"
-        f" {mutant.mutator}: {replacement[0].strip()}"
+        f" {mutant.mutator}: {first.strip()}"
     )
 
 
@@ -1005,13 +1013,11 @@ def class_mutant(
         verdict.not_covered.append(where)
 
 
-def classify(listing: Listing, reports: list[Report], *, whole: bool) -> Verdict:
+def classify(listing: Listing, reports: list[Report]) -> Verdict:
     """Class every mutant StrykerJS listed by what any number of runs made of it.
 
-    A whole run that lists no mutant mutated nothing, and is not judged;
-    a share or a change may hold none (#2153). A mutant a report holds and
-    the listing does not is not judged either: one of the two is not of
-    the tree.
+    A mutant a report holds and the listing does not is not judged: one
+    of the two is not of the tree.
 
     Returns:
         The verdict.
@@ -1026,8 +1032,6 @@ def classify(listing: Listing, reports: list[Report], *, whole: bool) -> Verdict
             verdict.unjudged.append(f"reported and never listed: {site(mutant)}")
     for mutant in sorted(listing):
         class_mutant(verdict, site(mutant), listing[mutant], outcomes[mutant])
-    if whole and not listing:
-        verdict.unjudged.append("the listing holds no mutant — nothing was mutated")
     return verdict
 
 
@@ -1062,10 +1066,7 @@ def conclude(verdict: Verdict) -> None:
             f" record an equivalent mutant at its site: {MARK}"
         ),
     ]
-    raise ExceptionGroup(
-        label(LANGUAGE),
-        [findings.RefusedError(line, subject=LANGUAGE) for line in refused],
-    )
+    raise ExceptionGroup(label(LANGUAGE), refusals(refused))
 
 
 def judge(
@@ -1073,13 +1074,16 @@ def judge(
 ) -> None:
     """Judge a weekly shard's one run, its counts written where all was judged.
 
-    `listing` is what the shard was dealt. Another mutant its report
-    holds is another shard's to judge where no test ran on it here, and
-    is not judged where one did. What is unexplained is `conclude`'s
-    refusal.
+    `listing` is what the shard was dealt. The whole of the weekly run
+    that lists no mutant mutated nothing, and is not judged; one shard of
+    several may hold none (#2153). Another mutant its report holds is
+    another shard's to judge where no test ran on it here, and is not
+    judged where one did. What is unexplained is `conclude`'s refusal.
     """
     own = [(mutant, outcome) for mutant, outcome in report if mutant in listing]
-    verdict = classify(listing, [own], whole=n == 1)
+    verdict = classify(listing, [own])
+    if n == 1 and not listing:
+        verdict.unjudged.append("the listing holds no mutant — nothing was mutated")
     verdict.unjudged.extend(
         f"{outcome.status}, and not dealt to this shard: {site(mutant)}"
         for mutant, outcome in report
@@ -1545,10 +1549,7 @@ def gathered(directory: str) -> list[Result]:
         if (result.listing, result.left) != (first.listing, first.left)
     ]
     if refused:
-        raise ExceptionGroup(
-            label(LANGUAGE),
-            [findings.RefusedError(line, subject=LANGUAGE) for line in refused],
-        )
+        raise ExceptionGroup(label(LANGUAGE), refusals(refused))
     return [*results.values()]
 
 
@@ -1562,7 +1563,7 @@ def judge_gate(directory: str) -> None:
     results = gathered(directory)
     leave(results[0].left)
     reports = [result.report for result in results]
-    conclude(classify(results[0].listing, reports, whole=False))
+    conclude(classify(results[0].listing, reports))
 
 
 def ready() -> Skip | None:
