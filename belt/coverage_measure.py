@@ -486,8 +486,8 @@ def rust_surface(toolchain: str | None = None) -> Surface:
                     " the command"
                 ),
                 (
-                    "says what it leaves out (cargo test --workspace --exclude"
-                    " <member>); delete"
+                    "says what it leaves out (cargo nextest run --workspace"
+                    " --exclude <member>); delete"
                 ),
                 (
                     "the variable from mise.toml's [env] (a pgrx extension needs no"
@@ -702,12 +702,13 @@ def rust_run(label: str, run: Path | None) -> RustRun:
 def rust_export(label: str, run: Path | None) -> None:
     """Render this row's own report into the run directory it keeps (#2160).
 
-    A SPLIT TEST LEG measures Rust on every row that ran a cargo, and a
+    A SPLIT TEST LEG measures Rust on every row that ran nextest, and a
     row's profiles need that row's own instrumented binaries to be read.
     So each such row renders its own report into its run directory
-    (`rust-lcov.info`; a row that built no Rust writes none and says
-    so), and the coverage job's merge (coverage_merge.py) adds the rows'
-    reports into one, which the rust leg then reads.
+    (`rust-lcov.info`; a row that ran no nextest, a doc-test row say,
+    writes none and says so), and the coverage job's merge
+    (coverage_merge.py) adds the rows' reports into one, which the rust
+    leg then reads.
 
     """
     rust = rust_run(label, run)
@@ -721,12 +722,12 @@ def rust_export(label: str, run: Path | None) -> None:
 def rust_leg(leg: Leg) -> list[str]:
     """Report the repository's own `test` run, measured where it ran (#1653).
 
-    Its test command ran through `measured`, which instrumented every
-    cargo it started into the directory coverage_run.py derives, so the
-    figure is the build the gate tests, its features and doctests
-    counted, and the suite runs once. This leg builds and runs nothing:
-    under the same environment, `cargo llvm-cov report` renders what
-    that run wrote. coverage:check depends on `test`, so a suite that
+    Its test command ran through `measured`, which instrumented its
+    nextest run into the directory coverage_run.py derives, so the
+    figure is the build the gate tests, its features counted, and the
+    suite runs once. This leg builds and runs nothing: under the same
+    environment, `cargo llvm-cov report` renders what that run wrote.
+    coverage:check depends on `test`, so a suite that
     failed never reaches here: `report` itself exits 0 after a failed run
     (probed), and a lower figure from a failed suite could become a
     floor. Where the rows' exports were merged (`rust_export`, #2160),
@@ -750,7 +751,12 @@ def rust_leg(leg: Leg) -> list[str]:
     else:
         raise findings.RefusedError(
             "the test task ran no measured Rust — its test command runs",
-            [f"through {MEASURED_START} measured (#1653), or {NO_TEST}"],
+            [
+                (
+                    f"`cargo nextest run` through {MEASURED_START} measured"
+                    f" (#1653), or {NO_TEST}"
+                )
+            ],
         )
     # The number is read out of lcov.info, the report Codecov receives
     # (#1528): one run is both the floor's measurement and the badge's

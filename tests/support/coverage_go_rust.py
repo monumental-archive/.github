@@ -15,11 +15,11 @@ echo "llvm-tools-stub"
 # workspace root and target (STUB_METADATA, a file, replaces the
 # packages, `<root>` read as the root); `llvm-cov show-env` as
 # cargo-llvm-cov 0.9.1 does, the profile path under the CARGO_TARGET_DIR
-# it is given; `test` writes one
-# profile there when instrumented, or fails with STUB_CARGO_FAIL; and
-# `llvm-cov report` writes lcov for each `file:found:hit` in STUB_FILES
-# whose absolute path no `--ignore-filename-regex` matches, as the real
-# report leaves such a file out.
+# it is given; `nextest run` and `test` write one profile there when
+# instrumented, or fail with STUB_CARGO_FAIL; and `llvm-cov report`
+# writes lcov for each `file:found:hit` in STUB_FILES whose absolute path
+# no `--ignore-filename-regex` matches, as the real report leaves such a
+# file out.
 CARGO = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/cargo.log"
@@ -60,7 +60,7 @@ case "$1 ${2:-}" in
         "${PWD}/${file}" "${found}" "${hit}" >> "${out}"
     done
     ;;
-  "test "*)
+  "nextest run" | "test "*)
     [[ -z ${STUB_CARGO_FAIL:-} ]] || exit 101
     if [[ -n ${LLVM_PROFILE_FILE:-} ]]; then
       mkdir -p "$(dirname "${LLVM_PROFILE_FILE}")"

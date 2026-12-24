@@ -1097,8 +1097,8 @@ def test_a_report_outside_the_run_is_not_read(row: Row) -> None:
     assert (status, out) == (1, "")
     assert err == (
         f"{LABEL}: the test task ran no measured Rust — its test command runs\n"
-        f"  through {coverage_measure.MEASURED_START} measured (#1653), or no"
-        " suite ran under mise\n"
+        f"  `cargo nextest run` through {coverage_measure.MEASURED_START}"
+        " measured (#1653), or no suite ran under mise\n"
     )
 
 
@@ -1156,7 +1156,7 @@ def test_coverage_exclude_is_refused_by_name(row: Row) -> None:
         f"{LABEL}: COVERAGE_EXCLUDE is set (crate-a) — it is removed (#1653):\n"
         "  the rust leg measures what the test task's own command builds, so the"
         " command\n"
-        "  says what it leaves out (cargo test --workspace --exclude <member>);"
+        "  says what it leaves out (cargo nextest run --workspace --exclude <member>);"
         " delete\n"
         "  the variable from mise.toml's [env] (a pgrx extension needs no line:"
         " test:pgrx\n"

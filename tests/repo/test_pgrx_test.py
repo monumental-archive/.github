@@ -97,7 +97,7 @@ class CoverageTasks:
         return {"MISE_TASK_NAME": task, "BASH_ENV": str(self.belt / "findings.sh")}
 
     def measured_run(self) -> dict[str, str]:
-        """Leave what the test task's measured `cargo test` leaves (#1653).
+        """Leave what the test task's measured nextest run leaves (#1653).
 
         Returns:
             The run's directory, as the belt's `[env]` names it.

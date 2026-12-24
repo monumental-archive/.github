@@ -56,7 +56,7 @@ honestly blocked on.
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
-| cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own. Defaults, no retries |
+| cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
 | pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own job on every mutant of the Python files a pull request touches (#2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
@@ -3185,16 +3185,15 @@ its features. Measured cold on 2026-11-19: release-lab's `test` took
 25 s, 89 s and 27 to 29 s. Apart from the pgrx crate every file's
 covered lines were identical between the two forms.
 
-`measured` instruments the command where it runs. In a tree with
-`Cargo.toml` it exports CARGO_TARGET_DIR as
-`<target_directory>/llvm-cov-target-<digest>` (#1877: `<digest>` is
-the first 16 hex of the sha256 of `rustc -vV`, `gate_cache_key.py
-digest`) and then what `cargo llvm-cov show-env --sh` prints for it,
-so every cargo the command starts builds instrumented there; the rust
-leg runs `cargo llvm-cov report` under the same environment and
-builds nothing. The two share one derivation,
-`belt/coverage_run.py`. Measured with cargo-llvm-cov 0.9.1 on
-release-lab:
+`measured` instruments the command's nextest run where it runs, and no
+other command (#3145). In a tree with `Cargo.toml` it exports
+CARGO_TARGET_DIR as `<target_directory>/llvm-cov-target-<digest>`
+(#1877: `<digest>` is the first 16 hex of the sha256 of `rustc -vV`,
+`gate_cache_key.py digest`) and then what `cargo llvm-cov show-env --sh`
+prints for it, so the nextest run builds instrumented there; the rust
+leg runs `cargo llvm-cov report` under the same environment and builds
+nothing. The two share one derivation, `belt/coverage_run.py`. Measured
+with cargo-llvm-cov 0.9.1 on release-lab:
 
 - The order is the mechanism. With CARGO_TARGET_DIR exported first,
   LLVM_PROFILE_FILE is under it: the task's command wrote 3 profiles
@@ -3224,41 +3223,67 @@ release-lab:
   one: the stable and nightly legs run side by side in one tree, and
   `cargo clean` removes it.
 
-The first `measured` call in a run cleans the workspace (`cargo
-llvm-cov clean --workspace`, #2061) through `belt/once.py`, under an
-exclusive lock on its marker, a directory in the run's directory: a
-second call in the same run keeps the first one's work, and a call
-starting beside the first waits for the clean to finish. Each pgrx
-major runs the same clean in its own directory before `pgrx test`. The leg
-reads profiles only beside that marker: no profile, or none from this
-run, is red by name, naming the `measured` prefix (#1666). Before any
-clean, every call (and each pgrx major's run) claims the build
-directory for its run with `coverage_owner.py`: the directory is the
-checkout's and the run a process's, so a second run measuring in the
-same checkout while the first is live is refused by name instead of
-cleaning and reading the first one's directory (#2062). The claim
-makes the directory before cargo first builds there, and cargo writes
-`CACHEDIR.TAG` only into a directory it creates and refuses to clean
-one without it, so the claim writes cargo's tag (#2070). The clean
-runs through `coverage_owner.clean`, red by name when cargo did
-not clean: cargo-llvm-cov reports a failed `cargo clean` as a
-warning and exits 0, and the skipped clean put edtf's 2.0.0 release at
-72% against its 90% floor. A pgrx
-extension the command builds leaves the report by path
-(`--ignore-filename-regex` over the extension's directory): its
+The first nextest run `measured` starts in a run cleans the workspace
+(`cargo llvm-cov clean --workspace`, #2061) through `belt/once.py`,
+under an exclusive lock on its marker, a directory in the run's
+directory: a second one in the same run keeps the first one's work, and
+one starting beside the first waits for the clean to finish. Each pgrx
+major runs the same clean in its own directory before `pgrx test`. The
+leg reads profiles only beside that marker: no profile, or none from
+this run, is red by name, naming `cargo nextest run` and the `measured`
+prefix (#1666). Before any clean, every such run (and each pgrx major's
+run) claims the build directory for its run with `coverage_owner.py`:
+the directory is the checkout's and the run a process's, so a second run
+measuring in the same checkout while the first is live is refused by
+name instead of cleaning and reading the first one's directory (#2062).
+The claim makes the directory before cargo first builds there, and cargo
+writes `CACHEDIR.TAG` only into a directory it creates and refuses to
+clean one without it, so the claim writes cargo's tag (#2070). The clean
+runs through `coverage_owner.clean`, red by name when cargo did not
+clean: cargo-llvm-cov reports a failed `cargo clean` as a warning and
+exits 0, and the skipped clean put edtf's 2.0.0 release at 72% against
+its 90% floor. A pgrx extension the command builds leaves the report by
+path (`--ignore-filename-regex` over the extension's directory): its
 functions run in the Postgres backend and `test:pgrx` measures them.
 COVERAGE_EXCLUDE is removed: the command says what it leaves out, and
-the variable set is refused by name in both Rust legs. A CARGO_TARGET_DIR,
-RUSTC_WRAPPER or LLVM_PROFILE_FILE already set in the command's
-environment, or `cargo llvm-cov` in the command, is refused by
-`measured` by name, before anything runs. The `rust-branches` leg keeps
-a build and a command of its own: an instrumented nightly build cannot
-share the stable run. Rejected, so they are not re-proposed: adding
-`--all-features` to the belt's command (#1623), sharing `target/` with
-the plain build, a per-repository coverage-command variable (#1357),
-keeping the belt's own command where `test` does not use `measured`,
-reading the report whatever the suite's exit status, and a front for
-`cargo` on PATH (measured and withdrawn on #1667).
+the variable set is refused by name in both Rust legs. A
+CARGO_TARGET_DIR, RUSTC_WRAPPER or LLVM_PROFILE_FILE already set in a
+nextest run's environment is refused by `measured` by name, before
+anything runs. The `rust-branches` leg keeps a build and a command of
+its own: an instrumented nightly build cannot share the stable run.
+Rejected, so they are not re-proposed: adding `--all-features` to the
+belt's command (#1623), sharing `target/` with the plain build, a
+per-repository coverage-command variable (#1357), keeping the belt's own
+command where `test` does not use `measured`, reading the report
+whatever the suite's exit status, and a front for `cargo` on PATH
+(measured and withdrawn on #1667).
+
+**A doc-test run is not measured** (#3145). `measured` once
+instrumented every cargo the command started, a doc-test run included,
+and no report can read what one leaves: rustdoc builds its binaries and
+keeps none. Measured 2026-12-24 on macOS arm64, rustc 1.100.1,
+cargo-llvm-cov 0.9.4, on one crate with a unit test, an integration test
+(`tests/it.rs`) and a doc test that is the only caller of `doc_only`,
+each run in a fresh directory under `measured`'s environment:
+
+| Run | Profiles | `cargo llvm-cov report --lcov` | `doc_only`'s line |
+|---|---|---|---|
+| `cargo test --doc` | 2 | exit 1, `not found object files` | none |
+| `cargo test --lib`, then `--doc` | 3 | exit 0 | 0 hits |
+| `cargo test --test it`, then `--doc` | 3 | exit 0 | 1 hit |
+| `cargo test` | 4 | exit 0 | 1 hit |
+| `cargo test --doc`, no coverage environment | 0 | not run | none |
+
+On macOS a doc-test binary's profiles count only where another binary in
+the directory links the same build of the library, and on Linux the same
+run writes none (the gate rows of monumental-archive/iiif-server#387).
+So a line only a doc test runs counts as not run, on every platform.
+`cargo llvm-cov test --doctests` would measure it, and needs a nightly:
+rustdoc on stable refuses `--persist-doctests`. Rejected, so they are
+not re-proposed: `test:doc` without `measured`, which loses the shard
+refusal (#3094); an exception for `--doc` alone, which leaves plain
+`cargo test` instrumenting its doc tests; and a rust leg that also asks
+for an object file, which leaves the run instrumented for nothing.
 
 **cargo-nextest, the Rust test runner** (#2666). `cargo test` runs a
 workspace's test binaries one after another, so only one binary's tests
@@ -3278,23 +3303,25 @@ warm build, 4 test threads, the gate runner's core count:
 | `cargo nextest run -j 4` | 9 s | 443 |
 | `cargo test --doc` | 3 s | 10 |
 
-Coverage through `measured`'s `cargo llvm-cov show-env` environment is
-identical: `cargo test`, and nextest plus the doctests, both give
-97.95% of lines, 98.60% of functions and 99.25% of regions.
+Coverage through `measured`'s `cargo llvm-cov show-env` environment was
+identical that day: `cargo test`, and nextest plus the doctests, both
+gave 97.95% of lines, 98.60% of functions and 99.25% of regions. The
+nextest run alone is what is measured since #3145.
 
 Its one gap is doctests, which nextest does not run. A Rust repository
 runs `measured cargo test --doc`, with its suite's arguments, as a task
 of its own, `test:doc`, a dependency of `test`, so it gets its own gate
-row (#2160). Enforcement is nextest's defaults with no retries: a flaky
-test stays red. Not in the aqua registry (mise: "no aqua-registry found
-for nextest-rs/nextest"), and its release tags carry the
-`cargo-nextest-` prefix, so it is pinned through `github:` with
-`version_prefix`, where Renovate reads the prefix (#2491). Rejected, so
-they are not re-proposed: deleting the adapter instead of pinning the
-tool, which keeps Rust suites at half speed and unshardable; a `cargo
-test` adapter that shards by test name, which libtest's substring
-filters, `--exact` per binary and names repeated across binaries make a
-re-implementation of nextest's listing; and retries.
+row (#2160). It runs through `measured` for the refusal of a sharded run
+(#3094), and measures no Rust (#3145). Enforcement is nextest's defaults
+with no retries: a flaky test stays red. Not in the aqua registry (mise:
+"no aqua-registry found for nextest-rs/nextest"), and its release tags
+carry the `cargo-nextest-` prefix, so it is pinned through `github:`
+with `version_prefix`, where Renovate reads the prefix (#2491).
+Rejected, so they are not re-proposed: deleting the adapter instead of
+pinning the tool, which keeps Rust suites at half speed and unshardable;
+a `cargo test` adapter that shards by test name, which libtest's
+substring filters, `--exact` per binary and names repeated across
+binaries make a re-implementation of nextest's listing; and retries.
 
 **gobco, the Go branch figure, chosen against gocoverageplus** (#1546,
 under #1336's property 2, "takes every decision both ways"). Go's own

@@ -160,7 +160,7 @@ def run_task(
     if facts["cargo_toml"]:
         (tree / "Cargo.toml").write_text("[workspace]\n")
         tracked.append("Cargo.toml")
-        # What the test task's measured `cargo test` left (#1653): this
+        # What the test task's measured nextest run left (#1653): this
         # run's marker and one profile.
         (tmp / "run" / "rust").mkdir(parents=True)
         profiles = tree / "target" / f"llvm-cov-target-{support.stand_in_digest()}"

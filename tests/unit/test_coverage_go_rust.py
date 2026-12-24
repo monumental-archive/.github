@@ -42,7 +42,7 @@ head -c 200000 /dev/zero | tr '\\0' '\\n'
 
 
 def profiles_dir(tree: Path) -> Path:
-    """Name the directory a measured cargo test leaves its profiles in.
+    """Name the directory a measured nextest run leaves its profiles in.
 
     Returns:
         The tree's target directory for the stand-in `rustc` the Rust
@@ -53,7 +53,7 @@ def profiles_dir(tree: Path) -> Path:
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:
-    """Leave what a measured cargo test leaves: the run's marker, one profile."""
+    """Leave what a measured nextest run leaves: the run's marker, one profile."""
     (run / "rust").mkdir(parents=True)
     profiles = profiles_dir(tree)
     profiles.mkdir(parents=True)
@@ -191,7 +191,7 @@ def test_a_go_and_rust_tree_measures_both_legs(
 # The rust leg's own guards, each by its message (#1653).
 NO_RUN = (
     "coverage:check: the test task ran no measured Rust — its test command"
-    ' runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+    ' runs\n  `cargo nextest run` through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
     ' "${ORG_CANON_DIR:?}" measured (#1653), or no suite ran'
     " under mise\n"
 )

@@ -59,12 +59,14 @@ command's task set is the repository's:
              `-exec=<the belt's Python> -I <tree> go-test-exec`, and
              GOCOVERDIR names the run's directory, so every test binary
              writes its counters there (#1651).
-    rust     in a tree with Cargo.toml, CARGO_TARGET_DIR names a
-             directory of the measurement's own and what `cargo
-             llvm-cov show-env` prints for it is added (coverage_run.py),
-             so every cargo the command starts is instrumented there;
-             the first call in the run removes the workspace's own
-             artifacts and the profiles earlier runs left (#1653, #2061).
+    rust     in a tree with Cargo.toml, a nextest run (`cargo nextest
+             run …`) has CARGO_TARGET_DIR name a directory of the
+             measurement's own, and what `cargo llvm-cov show-env`
+             prints for it is added (coverage_run.py), so the run is
+             instrumented there; the first one in the run removes the
+             workspace's own artifacts and the profiles earlier runs
+             left (#1653, #2061). Any other command measures no Rust, a
+             doc-test run included (#3145).
 
 Then, where the tree's lockfile pins vitest, it READS its own arguments
 (#2105): vitest's coverage has no environment switch, so the
@@ -198,8 +200,8 @@ class RustRefusedError(findings.RefusedError):
             " measurement's own (#1653)",
             [
                 (
-                    "drop it: the rust leg measures every cargo the test command"
-                    " starts, instrumented into a target directory of its own"
+                    "drop it: the rust leg measures the command's nextest run,"
+                    " instrumented into a target directory of its own"
                 )
             ],
         )
@@ -339,21 +341,24 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
 
 
 def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
-    """Instrument the repository's own command (#1653).
+    """Instrument the command's nextest run (#1653).
+
+    Any other command measures no Rust, and its environment is left as
+    it is. A doc-test run is one: rustdoc builds its binaries and keeps
+    none, so no report can read the profiles they write (#3145).
 
     CARGO_TARGET_DIR names `<target_directory>/llvm-cov-target-<digest
     of rustc -vV>` (#1877) and what `cargo llvm-cov show-env` prints for
     it is added, in that order (coverage_run.py, shared with the rust
-    leg, says why): every cargo the command starts builds instrumented
-    into that directory and writes its profiles there, from any number
-    of cargo runs, features, doctests and all. The rust leg renders them
-    with `cargo llvm-cov report` and builds nothing.
+    leg, says why): the run builds instrumented into that directory,
+    with its own features, and writes its profiles there, beside those
+    of any other nextest run of the same `mise run`. The rust leg
+    renders them with `cargo llvm-cov report` and builds nothing.
 
     The instrumentation rides RUSTC_WRAPPER and LLVM_PROFILE_FILE, in a
-    target directory of its own. A test command that sets any of the
-    three would replace what this rests on, and one that runs `cargo
-    llvm-cov` measures itself a second way: each is refused here by
-    name, before anything runs.
+    target directory of its own. An environment that already sets any
+    of the three would replace what this rests on, so each is refused
+    here by name, before anything runs.
 
     The build directory is the checkout's, the run is this process's:
     two runs measuring at once in one checkout would clean and read each
@@ -375,24 +380,15 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     helper (coverage_run.py, coverage_owner.py), named (#2675).
 
     Raises:
-        RustRefusedError: the command measures Rust itself.
+        RustRefusedError: the environment sets one of RUST_OWN.
 
     """
+    if run_of("nextest", command) is None:
+        return
     for name in RUST_OWN:
         if env.get(name):
             what = f"the environment's {name} is set ({name}={env[name]})"
             raise RustRefusedError(what)
-    after_cargo = False  # pragma: no mutate -- None is false in the `and` reading it
-    for word in words(command):
-        base = Path(word).name
-        if base == "cargo-llvm-cov":
-            what = f"{word} is in the test command"
-            raise RustRefusedError(what)
-        if base == "llvm-cov" and after_cargo:
-            what = "cargo llvm-cov is in the test command"
-            raise RustRefusedError(what)
-        if not word.startswith("+"):
-            after_cargo = base == "cargo"
     env.update(coverage_run.rust_env())
     target = inputs.required("CARGO_TARGET_DIR", env=env)
     coverage_owner.claim(Path(target), str(run))

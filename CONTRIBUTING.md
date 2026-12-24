@@ -436,9 +436,13 @@ to the command's own environment, merging and never replacing, and
 `coverage:check` reads what the run measured after it ends. Python is
 measured in a pytest run (`pytest …`, its one spelling), which
 `measured` runs under coverage from the belt's pytest venv (#2177);
-any other Python command measures no Python. Without a floor nothing is
-measured. A suite that does not run through `measured` measures nothing,
-and a floor whose record names that leg is red by name.
+any other Python command measures no Python. Rust is measured in a
+nextest run (`cargo nextest run …`); any other cargo command measures no
+Rust, a doc-test run included: stable Rust keeps no doc-test binary for
+a report to read, so a line only a doc test runs counts as not run.
+Without a floor nothing is measured. A suite that does not run through
+`measured` measures nothing, and a floor whose record names that leg is
+red by name.
 
 A Go suite runs the same way, with the repository's own flags:
 
