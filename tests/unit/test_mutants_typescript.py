@@ -896,20 +896,20 @@ def test_a_listing_of_none_names_what_the_cap_left_out(gated: Planted) -> None:
 
 
 def test_the_listing_and_the_gate_ask_for_the_same_lines(gated: Planted) -> None:
-    """Both hand StrykerJS the first 1,000 added lines, and none past them."""
+    """Both hand StrykerJS the config and the first 1,000 added lines, no more."""
     changing(gated, {"src/a.ts": "a;\n" * 600, "src/b.ts": "b;\n" * 401})
-    asked: list[object] = []
+    asked: list[tuple[str, Selection]] = []
     discover = stryker_discover.discover
 
     def spy(stryker: str, config: str, selection: Selection) -> object:
-        asked.append(selection)
+        asked.append((config, selection))
         return discover(stryker, config, selection)
 
     gated.monkeypatch.setattr(stryker_discover, "discover", spy)
     counting(gated)
     gated.run_leg("gate")
     lines = {"src/a.ts": [range(1, 601)], "src/b.ts": [range(1, 401)]}
-    assert asked == [lines, lines]
+    assert asked == [("stryker.config.json", lines)] * 2
 
 
 def test_a_listing_stryker_does_not_give_is_red(gated: Planted) -> None:
