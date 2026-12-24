@@ -181,6 +181,10 @@ holds, in every repository, for every change.
   one failure has already needed a fix, the next step is not a second
   fix: name the cause, and replace or remove the mechanism that
   allows it. Removing the possibility always beats managing it.
+- **A module is cut where its parts have different users.** A part
+  becomes a module of its own when another module needs it, or when it
+  is a command of its own. Length is not a reason, either way, and no
+  check counts it.
 - **The shape before a guard.** A class is removed by changing the
   shape that produces it. A rule or a test that detects instances is
   a guard: it manages the class, and is named as one. A change that

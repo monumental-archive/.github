@@ -23,6 +23,7 @@ from belt import (
     findings,
     gate_shard,
     launcher,
+    mise_config,
     shard,
     shard_times,
 )
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from belt.mise_tasks import Task
     from tests.support import shared as support
 
 
@@ -947,56 +949,12 @@ def test_a_leg_that_is_no_table_is_refused(planted_state: Planted) -> None:
     assert planted_state.red(THREE, "test = 4\n") == want
 
 
-# The task table, as the plan reads it.
-def test_the_task_table_reads_every_shape_a_config_holds(tmp_path: Path) -> None:
-    """A table, a run line, a run list; a config with no task table is skipped."""
-    (tmp_path / "mise.toml").write_text(
-        '[tasks]\nline = "echo a"\nlist = ["echo b", "echo c"]\nnone = 1\n'
-        '[tasks.table]\nrun = "echo d"\n',
-    )
-    (tmp_path / ".mise.toml").write_text("tasks = 1\n")
-    files = ["mise.toml", ".mise.toml", ".config/mise.toml"]
-    belt = tmp_path / "no-belt.toml"
-    got = gate_shard.task_table(files, tmp_path, belt)
-    assert got == {
-        "line": {"run": "echo a"},
-        "list": {"run": ["echo b", "echo c"]},
-        "table": {"run": "echo d"},
-    }
-
-
-def test_a_task_directory_at_the_root_holds_file_tasks(tmp_path: Path) -> None:
-    """Each tracked file there is a task by its path; one below the root is none."""
-    files = ["mise-tasks/test/unit", "sub/mise-tasks/test/deep"]
-    got = gate_shard.task_table(files, tmp_path, tmp_path / "no-belt.toml")
-    assert got == {"test:unit": {"file": "mise-tasks/test/unit"}}
-
-
-def test_a_root_definition_wins(tmp_path: Path) -> None:
-    """A root config over a task directory, a task directory over the belt."""
-    (tmp_path / "mise.toml").write_text('[tasks."lint:a"]\nrun = "repo"\n')
-    belt = tmp_path / "belt.toml"
-    belt.write_text(
-        '[tasks."lint:a"]\nrun = "belt"\n[tasks."lint:b"]\nrun = "belt"\n'
-        '[tasks."lint:c"]\nrun = "belt"\n'
-    )
-    files = ["mise.toml", "mise-tasks/lint_a", "mise-tasks/lint_b"]
-    got = gate_shard.task_table(files, tmp_path, belt)
-    assert got == {
-        "lint:a": {"run": "repo"},
-        "lint_a": {"file": "mise-tasks/lint_a"},
-        "lint_b": {"file": "mise-tasks/lint_b"},
-        "lint:b": {"run": "belt"},
-        "lint:c": {"run": "belt"},
-    }
-
-
 @pytest.mark.parametrize(
     "task",
     [{"run": "a"}, {"file": "x.sh"}, {"run_windows": "a.cmd"}],
     ids=["a run", "a file", "a Windows run"],
 )
-def test_a_task_with_a_command_runs(task: gate_shard.Task) -> None:
+def test_a_task_with_a_command_runs(task: Task) -> None:
     """A run, a file or a Windows run is a command of the task's own."""
     assert gate_shard.runs(task)
 
@@ -1004,7 +962,7 @@ def test_a_task_with_a_command_runs(task: gate_shard.Task) -> None:
 @pytest.mark.parametrize(
     "task", [{"run": ""}, {"depends": ["a"]}], ids=["an empty run", "depends alone"]
 )
-def test_a_task_without_a_command_does_not_run(task: gate_shard.Task) -> None:
+def test_a_task_without_a_command_does_not_run(task: Task) -> None:
     """An empty run, or depends alone, is no command."""
     assert not gate_shard.runs(task)
 
@@ -1031,7 +989,7 @@ run = "echo late"
 depends = [{ task = "test:gone", optional = true }]
 """
     (tmp_path / "mise.toml").write_text(config)
-    tasks = gate_shard.task_table(["mise.toml"], tmp_path, tmp_path / "no-belt.toml")
+    tasks = mise_config.task_table(["mise.toml"], tmp_path, tmp_path / "no-belt.toml")
     reached, red = gate_shard.closure("test", tasks.get, sorted(tasks))
     assert reached == ["test", "test:a", "test:b", "test:late"]
     # A blank task name is a dependency nothing defines; the bad and
@@ -1043,13 +1001,13 @@ depends = [{ task = "test:gone", optional = true }]
 
 def test_a_start_nothing_defines_reaches_nothing() -> None:
     """A closure from a task nothing defines is empty, with no defect."""
-    none: dict[str, gate_shard.Task] = {}
+    none: dict[str, Task] = {}
     assert gate_shard.closure("test", none.get, []) == ([], [])
 
 
 def test_a_dependency_is_its_first_word() -> None:
     """`test:b --fast` depends on test:b, in either shape."""
-    task: gate_shard.Task = {
+    task: Task = {
         "depends": ["test:a --fast"],
         "depends_post": [{"task": "test:b --fast", "optional": True}],
     }
@@ -1058,7 +1016,7 @@ def test_a_dependency_is_its_first_word() -> None:
 
 def test_a_pattern_keeps_what_was_reached_before_it() -> None:
     """A plain dependency, then a pattern: both are walked."""
-    tasks: dict[str, gate_shard.Task] = {
+    tasks: dict[str, Task] = {
         "test": {"depends": ["lint:a", "test:*"]},
         "lint:a": {"run": "a"},
         "test:b": {"run": "b"},
@@ -1069,7 +1027,7 @@ def test_a_pattern_keeps_what_was_reached_before_it() -> None:
 
 def test_the_closure_walks_past_a_task_met_twice() -> None:
     """A diamond, and an optional dependency nothing defines before one that is."""
-    tasks: dict[str, gate_shard.Task] = {
+    tasks: dict[str, Task] = {
         "test": {"depends": ["test:a", "test:b"]},
         "test:a": {"depends": ["test:c"]},
         "test:b": {
@@ -1128,10 +1086,10 @@ class Gate:
             path.write_text(text)
         track(self.tree)
         listed = tracked(root=self.tree)
-        tasks = gate_shard.task_table(listed, self.tree, self.tree / "no-belt.toml")
+        tasks = mise_config.task_table(listed, self.tree, self.tree / "no-belt.toml")
         self.tell(tasks)
 
-    def tell(self, tasks: dict[str, gate_shard.Task]) -> None:
+    def tell(self, tasks: dict[str, Task]) -> None:
         """Answer `mise tasks ls --hidden --json` with these tasks."""
         listing = [{**tasks[name], "name": name} for name in sorted(tasks)]
         (self.bin / "tasks.json").write_text(json.dumps(listing))
@@ -1857,7 +1815,7 @@ def test_mise_agrees_on_a_pattern_dependency(gate: Gate, track: support.Track) -
     tasks = '[tasks."test:a"]\nrun = "a"\n[tasks."test:b"]\nrun = "b"\n'
     gate.plant({"mise.toml": config + tasks}, track)
     # mise lists the belt's tasks too: test:pgrx matches the pattern.
-    every = gate_shard.task_table(["mise.toml"], gate.tree)
+    every = mise_config.task_table(["mise.toml"], gate.tree, gate_shard.BELT)
     assert gate_shard.held("test", every) == []
 
 
@@ -1866,7 +1824,7 @@ def test_mise_agrees_on_a_task_that_does_not_apply(
 ) -> None:
     """No prop_*.py tracked: the property task is in neither list."""
     gate.plant({"mise.toml": PROPERTIES}, track)
-    every = gate_shard.task_table(["mise.toml"], gate.tree, gate.tree / "none.toml")
+    every = mise_config.task_table(["mise.toml"], gate.tree, gate.tree / "none.toml")
     assert gate_shard.held("properties", every) == []
 
 
@@ -1888,7 +1846,7 @@ def test_mise_agrees_on_a_task_that_does_not_apply(
     ids=["the plan reads none", "mise reads none"],
 )
 def test_a_side_that_reads_no_task_says_none(
-    listed: dict[str, gate_shard.Task],
+    listed: dict[str, Task],
     line: str,
     gate: Gate,
     track: support.Track,
@@ -1897,10 +1855,36 @@ def test_a_side_that_reads_no_task_says_none(
     files = {"mise.toml": THREE} if not listed else {"README.md": ""}
     gate.plant(files, track)
     rest = (
-        ": a task defined where the plan cannot read it (a file task, an untracked"
-        " config) cannot be split"
+        ": the plan reads a repository's tasks from mise.toml and mise-tasks/ alone,"
+        " so define the task there"
     )
     assert gate_shard.held("test", listed) == [line + rest]
+
+
+def test_a_task_the_plan_did_not_read_is_said_whole(
+    gate: Gate, track: support.Track
+) -> None:
+    """Mise lists a test:x of a config the plan does not read: where it reads."""
+    gate.plant(
+        {
+            "mise.toml": '[tasks.test]\ndepends = ["test:a", "test:x"]\n'
+            '[tasks."test:a"]\nrun = "a"\n',
+            "mise/config.toml": '[tasks."test:x"]\nrun = "x"\n',
+        },
+        track,
+    )
+    listed: dict[str, Task] = {
+        "test": {"depends": ["test:a", "test:x"]},
+        "test:a": {"run": "a"},
+        "test:x": {"run": "x"},
+    }
+    assert gate_shard.held("test", listed) == [
+        (
+            "the plan read the test leg's tasks as test:a, and mise reads them as"
+            " test:a, test:x: the plan reads a repository's tasks from mise.toml and"
+            " mise-tasks/ alone, so define the task there"
+        )
+    ]
 
 
 def test_the_first_test_row_runs_test_pgrx_beside_its_task(
@@ -1934,7 +1918,7 @@ def test_a_first_row_mise_disagrees_with_is_red(
     """Mise lists no test:ts: the plan's closure and mise's differ, nothing run."""
     as_task("gate")
     gate.plant({"mise.toml": THREE}, track)
-    tasks = gate_shard.task_table(["mise.toml"], gate.tree, gate.tree / "none.toml")
+    tasks = mise_config.task_table(["mise.toml"], gate.tree, gate.tree / "none.toml")
     del tasks["test:ts"]
     gate.tell(tasks)
     assert (
@@ -1943,8 +1927,9 @@ def test_a_first_row_mise_disagrees_with_is_red(
     )
     assert capfd.readouterr().err == (
         "gate: the plan read the test leg's tasks as test:py, test:rs, test:ts,"
-        " and mise reads them as test:py, test:rs: a task defined where the"
-        " plan cannot read it (a file task, an untracked config) cannot be split\n"
+        " and mise reads them as test:py, test:rs: the plan reads a"
+        " repository's tasks from mise.toml and mise-tasks/ alone, so define the"
+        " task there\n"
     )
     with pytest.RaisesGroup(findings.RefusedError) as caught:
         gate_shard.run_row("test", "test:py", 1, 1)

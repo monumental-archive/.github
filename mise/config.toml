@@ -1771,12 +1771,12 @@ dir = "{{cwd}}"
 # would hide it from zizmor, whose github-env and template-injection
 # audits read run: content and cannot follow a script call.
 #
-# The values are read by the parser, belt/workflow_yaml.py on the
-# belt's yq (#1846): every run: value, however the YAML spells it — a
-# block, a single line, anchored, in a flow mapping, under a quoted
-# key. A literal block and a single-line value get shfmt and
-# shellcheck; a folded block gets shellcheck on its folded text; an
-# alias is linted where its anchor is.
+# The values are read by belt/run_values.py, through the parser,
+# belt/workflow_yaml.py on the belt's yq (#1846): every run: value,
+# however the YAML spells it — a block, a single line, anchored, in a
+# flow mapping, under a quoted key. A literal block and a single-line
+# value get shfmt and shellcheck; a folded block gets shellcheck on its
+# folded text; an alias is linted where its anchor is.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/shell-embedded"
 
 [tasks."fix:shell-embedded"]
@@ -1812,14 +1812,14 @@ dir = "{{cwd}}"
 # reads: no task writes it. There is no per-block ignore: the debt file
 # is the one exception. Where the logic goes is CONTRIBUTING.md's rule.
 #
-# The counter is belt/embedded_shell.py's reader, the one that hands
-# values to shfmt and shellcheck in lint:shell-embedded: the parser
-# (#1846), so the ceiling sees every run: value however it is written,
-# and a folded block weighs the lines the file holds, not the one line
-# folding makes of them — either gap would be an opt-out by
-# punctuation. An alias is weighed where its anchor is. Universal: a
-# repository with a block over the ceiling carries its own debt file,
-# and one that tracks no workflow skips clean.
+# The values are read by belt/run_values.py, which hands them to shfmt
+# and shellcheck in lint:shell-embedded too: the parser (#1846), so the
+# ceiling sees every run: value however it is written, and a folded
+# block weighs the lines the file holds, not the one line folding makes
+# of them — either gap would be an opt-out by punctuation. An alias is
+# weighed where its anchor is. Universal: a repository with a block over
+# the ceiling carries its own debt file, and one that tracks no workflow
+# skips clean.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/workflow-shell"
 
 [tasks."lint:task-shell"]
@@ -1829,9 +1829,9 @@ dir = "{{cwd}}"
 # Task shell is the largest body of logic in the org that no coverage
 # or mutation figure can reach. Measured 2026-11-19: 136 bodies, 4,483
 # lines, 85 of them over 15 lines holding 4,167. One number for shell,
-# wherever it lives, counted by the same reader: non-blank, non-comment
-# lines, less a task file's leading `set -euo pipefail` (#2189), which
-# is the old task-shell pin's flags moved into the file.
+# wherever it lives, counted by belt/shell_ceiling.py: non-blank,
+# non-comment lines, less a task file's leading `set -euo pipefail`
+# (#2189), which is the old task-shell pin's flags moved into the file.
 #
 # Task shell lives in files (#2189). Red on a `run` that holds shell —
 # a string, or a list holding one; a list of task references is mise's
@@ -1846,9 +1846,9 @@ dir = "{{cwd}}"
 #
 # Red on a body over the ceiling. No list excuses one (#3097), and there
 # is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.
-# The selection is every mise config by name and every file in a task
-# directory, tracked only. Universal: a repository with no mise config
-# skips clean.
+# The selection is every mise config by name, `conf.d` files included
+# (#3098), and every file in a task directory, tracked only. Universal:
+# a repository with no mise config skips clean.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/task-shell"
 
 [tasks."fix:shell"]
