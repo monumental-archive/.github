@@ -1138,6 +1138,321 @@ def test_records_of_both_marks_stacked_are_each_held_to_their_own_mutant(
     assert got.stderr == f"{LABEL}: a/a.go:{refused}\n" + RED_TAIL
 
 
+# An error guard no test can take, and what gomu v0.3.0 and go1.27.5's
+# profile say of it (#3155): the `if` and its brace on line 9, the return
+# on line 10, the body's end on line 11.
+ERR_GUARD = r"//mutants:unreachable branch_condition 2 err\s!=\snil false"
+NEVER = "Executable cannot fail in a running test binary"
+FORCED = Row("SURVIVED", 9, "branch_condition", 2, "err != nil", "false")
+EMPTIED = Row("SURVIVED", 9, "empty_block", 16, "{...}", "{}")
+RETURNED = Row("SURVIVED", 10, "error_nilify", 14, "err", "nil")
+GUARD_RAN = "7.2,9.16 2 1"
+FORCED_LINE = (
+    f"{LABEL}: survived: a/a.go:9:2 branch_condition err\\s!=\\snil -> false\n"
+)
+EMPTIED_LINE = f"{LABEL}: survived: a/a.go:9:16 empty_block {{...}} -> {{}}\n"
+RETURNED_LINE = f"{LABEL}: not covered: a/a.go:10:14 error_nilify err -> nil\n"
+CLAIM = f"{LABEL}: a/a.go:8: //mutants:unreachable branch_condition"
+EXPLAINED_TWICE = "is stale: another record explains"
+
+
+def guarded(records: Records, *blocks: str, above: tuple[str, ...] = ()) -> None:
+    """Record the guard on line 9, over a profile given block by block."""
+    recorded(records, [*above, f"{ERR_GUARD} {NEVER}"])
+    records.cover.write_text(
+        "mode: set\n" + "".join(f"{MODULE}/a/a.go:{block}\n" for block in blocks)
+    )
+
+
+def test_a_guard_record_explains_what_follows_from_it(records: Records) -> None:
+    """The condition, the emptied body and what is in it: one record (#3155).
+
+    Whatever order the report and the profile give them in.
+    """
+    guarded(records, "12.2,14.1 1 1", "10.3,11.1 1 0", GUARD_RAN)
+    records.report("a", RETURNED, EMPTIED, FORCED)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 1))
+
+
+def test_a_guard_record_over_a_branch_a_test_takes_is_red(records: Records) -> None:
+    """The body ran, so it can be reached, and nothing is explained."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 1")
+    records.report("a", FORCED, EMPTIED, RETURNED)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + FORCED_LINE
+        + EMPTIED_LINE
+        + f"{AT.replace(':9', ':10')}:14 error_nilify err -> nil\n"
+        + summary_line((4, 1, 3, 0, 0, 1))
+    )
+    assert got.stderr == (
+        f"{CLAIM} claims a branch no test can take, and a test takes the branch"
+        " — kill the mutant with an assertion, or where no input can tell,"
+        " record it //mutants:equivalent\n" + RED_TAIL
+    )
+
+
+def test_a_guard_record_on_a_condition_with_a_call_is_red(records: Records) -> None:
+    """`false` removes the call, which an untaken branch does not explain."""
+    recorded(
+        records,
+        [f"//mutants:unreachable branch_condition 2 f()\\s!=\\snil false {NEVER}"],
+    )
+    records.cover.write_text(
+        f"{MODULE}/a/a.go:{GUARD_RAN}\n{MODULE}/a/a.go:10.3,11.1 1 0\n"
+    )
+    records.report("a", FORCED._replace(original="f() != nil"), EMPTIED)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + FORCED_LINE.replace("err", "f()")
+        + EMPTIED_LINE
+        + summary_line((3, 1, 2, 0, 0, 1))
+    )
+    assert got.stderr == (
+        f"{CLAIM} claims a branch whose condition holds a call, and `false`"
+        " removes the call too — kill the mutant with an assertion, or where"
+        " no input can tell, record it //mutants:equivalent\n" + RED_TAIL
+    )
+
+
+@pytest.mark.parametrize("mark", ["unreachable", "equivalent"])
+def test_a_record_of_what_a_guard_record_explains_is_red(
+    records: Records, mark: str
+) -> None:
+    """One claim, one place, under whichever mark it is written again."""
+    guarded(records, GUARD_RAN, "11.3,12.1 1 0")
+    records.write(
+        "a/a.go",
+        (records.tree / "a/a.go")
+        .read_text()
+        .replace(
+            "\t\treturn -1",
+            f"\t\t//mutants:{mark} error_nilify 14 err nil {NEVER}\n\t\treturn -1",
+        ),
+    )
+    records.report("a", FORCED, EMPTIED, RETURNED._replace(line=11))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 2))
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:10: //mutants:{mark} error_nilify {EXPLAINED_TWICE}"
+        " error_nilify 14 err nil at line 11 — delete it\n" + RED_TAIL
+    )
+
+
+@pytest.mark.parametrize(
+    ("again", "names"),
+    [
+        (f"{ERR_GUARD} {NEVER}", r"branch_condition 2 err\s!=\snil false"),
+        (
+            f"//mutants:equivalent empty_block 16 {{...}} {{}} {NEVER}",
+            "empty_block 16 {...} {}",
+        ),
+    ],
+    ids=["the-guard", "its-body-emptied"],
+)
+def test_a_second_record_on_a_recorded_guard_is_red(
+    records: Records, again: str, names: str
+) -> None:
+    """A guard's own two mutants are explained once, too."""
+    recorded(records, [f"{ERR_GUARD} {NEVER}", again])
+    records.cover.write_text(
+        f"{MODULE}/a/a.go:7.2,10.16 2 1\n{MODULE}/a/a.go:11.3,12.1 1 0\n"
+    )
+    records.report("a", FORCED._replace(line=10), EMPTIED._replace(line=10))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == measuring() + summary_line((3, 1, 0, 0, 0, 2))
+    mark, kind = again.split()[:2]
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:9: {mark} {kind} {EXPLAINED_TWICE} {names}"
+        " at line 10 — delete it\n" + RED_TAIL
+    )
+
+
+def test_a_guard_record_leaves_the_else_body_a_survivor(records: Records) -> None:
+    """`} else {` ends the body and opens another, on one line."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 0", "12.3,13.1 1 1")
+    records.report("a", FORCED, EMPTIED, EMPTIED._replace(line=11, column=9))
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (1, RED_TAIL)
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: not covered: a/a.go:11:9 empty_block {{...}} -> {{}}\n"
+        + summary_line((4, 1, 0, 1, 0, 1))
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "column"),
+    [(10, 13), (11, 4), (12, 3)],
+    ids=["the-brace-that-ends-it", "a-nested-body", "after-the-nested-body"],
+)
+def test_a_guard_record_leaves_a_later_block_of_the_body_not_covered(
+    records: Records, line: int, column: int
+) -> None:
+    """The body branches: what stands past its first block has its own record."""
+    guarded(records, GUARD_RAN, "10.3,10.13 1 0", "11.4,12.1 1 0", "12.3,13.1 1 0")
+    later = RETURNED._replace(line=line, column=column)
+    records.report("a", FORCED, EMPTIED, RETURNED._replace(column=3), later)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (1, RED_TAIL)
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: not covered: a/a.go:{line}:{column} error_nilify err -> nil\n"
+        + summary_line((5, 1, 0, 1, 0, 1))
+    )
+
+
+@pytest.mark.parametrize(
+    ("blocks", "guard", "brace"),
+    [
+        (
+            ["7.2,7.12 1 1", "8.3,9.1 1 1", "9.9,9.23 1 1", "10.3,11.1 1 0"],
+            Row("SURVIVED", 9, "branch_condition", 9, "err != nil", "false"),
+            (9, 23),
+        ),
+        (
+            ["7.2,10.7 2 1", "11.3,12.1 1 0"],
+            Row("SURVIVED", 9, "branch_condition", 2, "err != nil", "false"),
+            (10, 7),
+        ),
+    ],
+    ids=["else-if", "two-lines"],
+)
+def test_a_guard_record_explains_an_else_if_and_a_long_condition(
+    records: Records, blocks: list[str], guard: Row, brace: tuple[int, int]
+) -> None:
+    """Each `if` has its own block, which ends at its own brace."""
+    guarded(records, *blocks)
+    text = (records.tree / "a/a.go").read_text()
+    records.write(
+        "a/a.go",
+        text.replace("branch_condition 2", f"branch_condition {guard.column}"),
+    )
+    line, column = brace
+    records.report(
+        "a",
+        guard,
+        EMPTIED._replace(line=line, column=column),
+        RETURNED._replace(line=line + 1),
+    )
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 1))
+
+
+def test_a_guard_record_over_a_body_with_no_mutant_is_not_stale(
+    records: Records,
+) -> None:
+    """`return err` has none: the guard's own two are explained."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
+    records.report("a", FORCED, EMPTIED)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((3, 1, 0, 0, 0, 1))
+
+
+@pytest.mark.parametrize(
+    ("kind", "written"),
+    [("branch_condition", "true"), ("return_bool", "false")],
+    ids=["forced-true", "another-type"],
+)
+def test_an_unreachable_record_of_another_covered_mutant_is_red(
+    records: Records, kind: str, written: str
+) -> None:
+    """Only the condition forced to `false` is a guard's claim."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
+    text = (records.tree / "a/a.go").read_text()
+    records.write(
+        "a/a.go",
+        text.replace("branch_condition", kind).replace("nil false", f"nil {written}"),
+    )
+    records.report("a", FORCED._replace(kind=kind, mutated=written), EMPTIED)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout.endswith(EMPTIED_LINE + summary_line((3, 1, 2, 0, 0, 1)))
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:8: //mutants:unreachable {kind} records a mutant the"
+        " leg does not report NOT COVERED — kill it with an assertion, or"
+        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
+    )
+
+
+def test_an_equivalent_record_of_a_guard_explains_its_one_mutant(
+    records: Records,
+) -> None:
+    """The claim is the mark's: the emptied body and the return still stand."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
+    text = (records.tree / "a/a.go").read_text()
+    records.write("a/a.go", text.replace("unreachable", "equivalent"))
+    records.report("a", FORCED, EMPTIED, RETURNED)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (1, RED_TAIL)
+    assert got.stdout == (
+        measuring() + EMPTIED_LINE + RETURNED_LINE + summary_line((4, 1, 1, 1, 0, 1))
+    )
+
+
+def test_a_record_of_a_guard_no_test_reaches_is_its_one_mutants(
+    records: Records,
+) -> None:
+    """The `if` did not run: the record explains what it did at v3.0.0."""
+    guarded(records, GUARD_RAN.replace("2 1", "2 0"), "10.3,11.1 1 0")
+    records.report("a", FORCED, EMPTIED, RETURNED)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (1, RED_TAIL)
+    assert got.stdout == (
+        measuring()
+        + EMPTIED_LINE.replace("survived", "not covered")
+        + RETURNED_LINE
+        + summary_line((4, 1, 0, 2, 0, 1))
+    )
+
+
+def test_a_guard_record_explains_nothing_in_another_file(records: Records) -> None:
+    """The same places in b/b.go are another guard's."""
+    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
+    with records.cover.open("a") as profile:
+        profile.write(f"{MODULE}/b/b.go:{GUARD_RAN}\n{MODULE}/b/b.go:10.3,11.1 1 0\n")
+    records.report("a", FORCED, EMPTIED, RETURNED)
+    records.report("b", EMPTIED, RETURNED)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (1, RED_TAIL)
+    assert got.stdout == (
+        measuring()
+        + (EMPTIED_LINE + RETURNED_LINE).replace("a/a.go", "b/b.go")
+        + summary_line((5, 0, 1, 1, 0, 1))
+    )
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [["1.1,2.1 1 1"], [GUARD_RAN]],
+    ids=["no-block-holds-it", "no-block-follows"],
+)
+def test_a_guard_record_the_profile_is_silent_about_is_red(
+    records: Records, blocks: list[str]
+) -> None:
+    """No body to read, so no word that the branch never ran."""
+    guarded(records, *blocks)
+    records.report("a", FORCED)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == measuring() + FORCED_LINE + summary_line((2, 1, 1, 0, 0, 1))
+    assert got.stderr == (
+        f"{CLAIM} records a mutant the leg does not report NOT COVERED — kill"
+        " it with an assertion, or where no input can tell, record it"
+        " //mutants:equivalent\n" + RED_TAIL
+    )
+
+
 # The three equivalent mutants of a line of three guards.
 GUARDS = [EQUIVALENT._replace(column=column) for column in (5, 20, 35)]
 STACK = [
@@ -1914,30 +2229,36 @@ def test_a_stack_of_records_has_the_line_below_it_as_its_site() -> None:
     [
         (
             f"mode: set\n{MODULE}/a/a.go:3.14,5.2 1 1\n{MODULE}/a/a.go:7.2,12.16 3 0\n",
-            {"a/a.go": [(range(3, 6), True), (range(7, 13), False)]},
+            {"a/a.go": [((3, 14), (5, 2), True), ((7, 2), (12, 16), False)]},
         ),
         (
             f"{MODULE}/a/a.go:7.2,12.16 3 0\n{MODULE}/a/a.go:3.14,5.2 1 2\n",
-            {"a/a.go": [(range(7, 13), False), (range(3, 6), True)]},
+            {"a/a.go": [((7, 2), (12, 16), False), ((3, 14), (5, 2), True)]},
         ),
-        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [(range(1, 3), True)]}),
-        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [(range(4, 5), True)]}),
+        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [((1, 1), (2, 2), True)]}),
+        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [((4, 1), (4, 9), True)]}),
         (
             f"example.org/other/o.go:1.1,9.1 1 1\n{MODULE}/a/a.go:2.1,3.1 1 1\n",
-            {"a/a.go": [(range(2, 4), True)]},
+            {"a/a.go": [((2, 1), (3, 1), True)]},
         ),
     ],
 )
 def test_the_profile_is_read_as_blocks_run_and_not(
-    profile: str, want: dict[str, list[tuple[range, bool]]]
+    profile: str, want: dict[str, list[tuple[tuple[int, int], tuple[int, int], bool]]]
 ) -> None:
-    """Each block's first to last line and whether it ran, by file.
+    """Each block's start, its end and whether it ran, by file.
 
     A block of a package not in the tree is dropped, and the next is
     read; the module's own package lives at the root.
     """
     packages = {MODULE: "", f"{MODULE}/a": "a"}
-    assert mutants_go.read_coverage(profile, packages) == want
+    assert mutants_go.read_coverage(profile, packages) == {
+        path: [
+            mutants_go.Block(mutants_go.Place(*start), mutants_go.Place(*end), ran)
+            for start, end, ran in blocks
+        ]
+        for path, blocks in want.items()
+    }
 
 
 def test_the_listing_is_split_on_tabs_and_sorted(planted: Planted) -> None:

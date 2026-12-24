@@ -35,9 +35,10 @@ text is printed as one word that no other text shares, and the record
 repeats it as it stands: a backslash is doubled, whitespace is its
 escape (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), and an
 empty text is `\0`. A record explains ONE survivor, the one it names,
-and leaves every other on its line red: gomu writes up to five mutants
-of one type on one comparison, and one equivalent is no excuse for the
-rest. Nothing less names one: in `a + b - c` both operators' mutants
+and leaves every other on its line red (a guard's record, below, is the
+one that explains more): gomu writes up to five mutants of one type on
+one comparison, and one equivalent is no excuse for the rest. Nothing
+less names one: in `a + b - c` both operators' mutants
 stand where `a` does, and both write `*`.
 
 THE MARK IS THE CLAIM (#3134). `equivalent` says no input can tell the
@@ -47,17 +48,37 @@ after a call that cannot fail for the inputs this code gives it, the
 reason saying which call and why. A guard that a seam, a failing writer
 or a bad input can provoke takes a test. Records of both marks stack
 together, and as a line is classed as a whole, every survivor on it
-takes the same one. The mark is no coverage exclusion: the coverage leg
-still counts the line as not run, and a test that reaches it turns the
-record red.
+takes the same one, a guard's record aside. The mark is no coverage
+exclusion: the coverage leg still counts the line as not run, and a test
+that reaches it turns the record red.
+
+A GUARD'S CLAIM IS WRITTEN ONCE, ON THE GUARD (#3155). The `if` over an
+error return no test can run does run, so its condition forced to
+`false` and its body emptied are survivors, and both follow from the one
+fact that the branch is never taken. An `unreachable` record of that
+condition's mutant (type `branch_condition`, written `false`, above the
+`if`) states the fact and explains what follows from it, and only that:
+the mutant it names, the `empty_block` at the body's opening brace, and
+every NOT COVERED mutant inside the body's first block. The profile
+gives both places: the block that holds the `if` ends at that brace, and
+the body is the block that starts next. The match is by place and never
+by line alone, since `} else {` ends one body and opens another. Where
+the body branches, what stands past its first block takes its own
+record, on its own line, as does a line behind no such guard (a
+`default:` arm). It is refused where the body ran, so a test takes the
+branch, and where the condition holds a call, a `(`: `false` removes the
+call as well, which an untaken branch does not explain. On an `if` that
+did not itself run, the record explains its one mutant, like any other.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
 no reason, when it is in no mutated file, and (in the shard that mutated
 its file) when the mutant it names takes the other mark (untested is not
 equivalent, and a mutant the leg does not report NOT COVERED is not
-unreachable), when only other mutants survive at its site, each of which
-the message names, when another record already explains its mutant, or
+unreachable, save a guard's), when it names a guard whose branch a test
+takes or whose condition holds a call, when only other mutants survive
+at its site, each of which the message names, when another record
+already explains its mutant, one in a guard's body included, or
 when nothing survives there at all (stale: the mutant is now killed, or
 gone, or the line below the records is blank or a comment, which holds
 no mutant). An edit earlier in the line moves the column, and the record
@@ -74,7 +95,7 @@ statements ran and which did not, and a survivor's line is one of three
 
 - in a block that ran: covered;
 - in no block that ran and in one that did not: NOT COVERED, unless an
-  `unreachable` record names it;
+  `unreachable` record names it or claims the guard over it;
 - in no block at all: the profile is silent, and the mutant is judged
   as gomu judged it, a survivor an `equivalent` record can explain.
   Whether a test runs the line is then held at review, with the
@@ -104,7 +125,7 @@ Each mutant is classed by its result's `status`:
   any other failure of the check (a shim, a missing toolchain) was not a
   judgement of the mutant, and is red as not judged;
 - SURVIVED is explained by a record that names it under the mark its
-  line takes, or is NOT COVERED on a line whose block no test ran, or
+  line takes, or by its guard's, or is NOT COVERED on a line whose block no test ran, or
   is a survivor;
 - ERROR, or any other status, was not judged, and is red.
 
@@ -249,6 +270,20 @@ REFUSED = {
         f" an assertion, or where no input can tell, record it {Mark.EQUIVALENT}"
     ),
 }
+# The mutant that names a guard, by its type and what it wrote: the
+# condition of an `if` that is never true.
+NEVER_TAKEN = ("branch_condition", "false")
+# Why a record of a guard is refused where the `if` itself ran.
+HOLDS_A_CALL = (
+    "claims a branch whose condition holds a call, and `false` removes the"
+    " call too — kill the mutant with an assertion, or where no input can"
+    f" tell, record it {Mark.EQUIVALENT}"
+)
+TAKEN = (
+    "claims a branch no test can take, and a test takes the branch — kill the"
+    " mutant with an assertion, or where no input can tell, record it"
+    f" {Mark.EQUIVALENT}"
+)
 FORM = (
     "//mutants:<equivalent|unreachable> <type> <column> <original> <written> <reason>"
 )
@@ -269,7 +304,8 @@ GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 # One block of a coverage profile: `file:start.col,end.col statements count`.
 # The `mode:` line, and any other, is no block.
 BLOCK = re.compile(
-    r"(?P<file>.+):(?P<start>\d+)\.\d+,(?P<end>\d+)\.\d+ \d+ (?P<count>\d+)"
+    r"(?P<file>.+):(?P<line>\d+)\.(?P<column>\d+)"
+    r",(?P<end_line>\d+)\.(?P<end_column>\d+) \d+ (?P<count>\d+)"
 )
 # Every package: its import path, its directory, its files, tab-separated.
 LISTING = (
@@ -325,6 +361,13 @@ class Name(NamedTuple):
         return f"{self.kind} {self.column} {self.original} {self.written}"
 
 
+class Place(NamedTuple):
+    """One place in a file; places compare in the order they are read."""
+
+    line: int
+    column: int
+
+
 @dataclass(frozen=True)
 class Mutant:
     """One mutant as gomu's report names it."""
@@ -336,6 +379,11 @@ class Mutant:
     kind: str
     original: str
     mutated: str
+
+    @property
+    def place(self) -> Place:
+        """Where it stands in its file."""
+        return Place(self.line, self.column)
 
     @property
     def name(self) -> Name:
@@ -375,10 +423,66 @@ class Record:
 
 
 class Block(NamedTuple):
-    """One block of the coverage profile: its lines, and whether it ran."""
+    """One block of the coverage profile: its extent, and whether it ran."""
 
-    lines: range
+    start: Place
+    # The first place after it.
+    end: Place
     ran: bool
+
+    @property
+    def lines(self) -> range:
+        """Every line it holds a part of."""
+        return range(self.start.line, self.end.line + 1)
+
+    def holds(self, place: Place) -> bool:
+        """Whether a place is in it.
+
+        Returns:
+            True from its start up to its end, the end left out.
+
+        """
+        return self.start <= place < self.end
+
+
+@dataclass
+class Survivor:
+    """One mutant no test noticed, and whether a record explains it."""
+
+    path: str
+    mutant: Mutant
+    # The mark a record that names it takes.
+    takes: Mark
+    explained: bool = False
+
+
+class Guard(NamedTuple):
+    """An `if`, as the profile places it."""
+
+    condition: str
+    # Its body's opening brace, where the block that holds the `if` ends.
+    brace: Place
+    # The body, up to where it branches.
+    body: Block
+
+    @property
+    def refusal(self) -> str:
+        """Why no record can claim its branch is never taken; "" where one can."""
+        if "(" in self.condition:
+            return HOLDS_A_CALL
+        return TAKEN if self.body.ran else ""
+
+    def explains(self, survivor: Survivor) -> bool:
+        """Whether a survivor in its file follows from a branch never taken.
+
+        Returns:
+            True for the body emptied, and for what no test runs in it.
+
+        """
+        place = survivor.mutant.place
+        if survivor.takes is Mark.UNREACHABLE and self.body.holds(place):
+            return True
+        return survivor.mutant.kind == "empty_block" and place == self.brace
 
 
 @dataclass
@@ -388,17 +492,50 @@ class Verdict:
     killed: int = 0
     not_viable: int = 0
     total: int = 0
-    survived: list[str] = field(default_factory=list)
-    not_covered: list[str] = field(default_factory=list)
+    survivors: list[Survivor] = field(default_factory=list)
     red: list[str] = field(default_factory=list)
     unjudged: list[str] = field(default_factory=list)
-    # (file, line) to each survivor there, and the mark its record takes.
-    at_site: dict[tuple[str, int], dict[Name, Mark]] = field(default_factory=dict)
+
+    def unexplained(self, mark: Mark) -> list[str]:
+        """List the survivors no record explains, of those that take a mark.
+
+        Returns:
+            Each one's file, place and change, in the order reported.
+
+        """
+        return [
+            f"{s.path}:{s.mutant.spelled}"
+            for s in self.survivors
+            if s.takes is mark and not s.explained
+        ]
+
+    @property
+    def survived(self) -> list[str]:
+        """The unexplained survivors on lines not known to be unrun."""
+        return self.unexplained(Mark.EQUIVALENT)
+
+    @property
+    def not_covered(self) -> list[str]:
+        """The unexplained survivors on lines no test runs."""
+        return self.unexplained(Mark.UNREACHABLE)
 
     @property
     def green(self) -> bool:
         """Whether nothing is unexplained."""
         return not (self.survived or self.not_covered or self.red or self.unjudged)
+
+    def at_site(self, record: Record) -> dict[Name, Survivor]:
+        """Find what survives at a record's site.
+
+        Returns:
+            Each survivor there, by the name a record gives it.
+
+        """
+        return {
+            s.mutant.name: s
+            for s in self.survivors
+            if (s.path, s.mutant.line) == (record.path, record.site)
+        }
 
 
 @dataclass(frozen=True)
@@ -600,9 +737,12 @@ def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[Block]]
         if directory is None:
             continue
         path = f"{directory}/{base}" if directory else base
-        lines = range(int(required(block, "start")), int(required(block, "end")) + 1)
+        start = Place(int(required(block, "line")), int(required(block, "column")))
+        end = Place(
+            int(required(block, "end_line")), int(required(block, "end_column"))
+        )
         ran = int(required(block, "count")) > 0
-        blocks.setdefault(path, []).append(Block(lines, ran))
+        blocks.setdefault(path, []).append(Block(start, end, ran))
     return blocks
 
 
@@ -875,23 +1015,70 @@ def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -
         runs.failed.append(f"{name}: gomu wrote no report")
 
 
-def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) -> None:
-    """Class one SURVIVED mutant: explained, a survivor, or not covered."""
-    path = relative(mutant.file, shard.root)
-    line = mutant.line
-    unrun = not_run(shard.blocks.get(path, []), line)
-    takes = Mark.UNREACHABLE if unrun else Mark.EQUIVALENT
-    verdict.at_site.setdefault((path, line), {})[mutant.name] = takes
-    for r in shard.records:
-        if r.sound and (r.path, r.site, r.mark, r.name) == (
-            path,
-            line,
-            takes,
-            mutant.name,
-        ):
-            r.used = True
-            return
-    (verdict.not_covered if unrun else verdict.survived).append(site)
+def survivor(shard: Shard, path: str, mutant: Mutant) -> Survivor:
+    """Class one SURVIVED mutant by what the profile says of its line.
+
+    Returns:
+        The survivor, which no record explains yet.
+
+    """
+    unrun = not_run(shard.blocks.get(path, []), mutant.line)
+    return Survivor(path, mutant, Mark.UNREACHABLE if unrun else Mark.EQUIVALENT)
+
+
+def guard_named(shard: Shard, record: Record, named: Survivor) -> Guard | None:
+    """Find the guard an unreachable record claims is never taken.
+
+    Returns:
+        The guard; None where the record names no guard's mutant, where
+        the `if` itself is not run, so the record is its one mutant's
+        like any other, and where the profile is silent.
+
+    """
+    mutant = named.mutant
+    if (record.mark, named.takes) != (Mark.UNREACHABLE, Mark.EQUIVALENT):
+        return None
+    if (mutant.kind, mutant.mutated) != NEVER_TAKEN:
+        return None
+    blocks = shard.blocks.get(record.path, [])
+    # The body is the first block from the brace on.
+    follow = [
+        (body, own.end)
+        for own in blocks
+        if own.holds(mutant.place)
+        for body in blocks
+        if body.start >= own.end
+    ]
+    if not follow:
+        return None
+    body, brace = min(follow)
+    return Guard(mutant.original, brace, body)
+
+
+def explain(shard: Shard, verdict: Verdict) -> None:
+    """Let each sound record explain its survivors, the guards' first.
+
+    A guard's record explains what follows from its claim; every other
+    explains the one mutant it names, under the mark that mutant takes.
+    """
+    named = [
+        (r, s)
+        for r in shard.records
+        if r.sound
+        for name, s in verdict.at_site(r).items()
+        if name == r.name
+    ]
+    for r, s in named:
+        guard = guard_named(shard, r, s)
+        if guard is None or guard.refusal or s.explained:
+            continue
+        r.used = s.explained = True
+        for other in verdict.survivors:
+            if other.path == r.path and guard.explains(other):
+                other.explained = True
+    for r, s in named:
+        if s.takes is r.mark and not s.explained:
+            r.used = s.explained = True
 
 
 def distinct(results: tuple[Result, ...]) -> list[Result]:
@@ -940,7 +1127,7 @@ def class_report(shard: Shard, verdict: Verdict, name: str, source: bytes) -> No
             reason = (result.error or "no error given").splitlines()[0]
             verdict.unjudged.append(f"NOT_VIABLE: {site} — not the compiler: {reason}")
         elif status == "SURVIVED":
-            class_survivor(shard, verdict, mutant, site)
+            verdict.survivors.append(survivor(shard, path, mutant))
         else:
             verdict.unjudged.append(f"{status}: {site} — gomu did not judge it")
 
@@ -979,16 +1166,17 @@ def unmatched(shard: Shard, verdict: Verdict) -> list[str]:
     for r in shard.records:
         if r.used or r.name is None or not r.reason or r.path not in shard.mine:
             continue
-        here = verdict.at_site.get((r.path, r.site), {})
-        takes = here.get(r.name)
+        here = verdict.at_site(r)
+        held = here.get(r.name)
         named = f"{r.spelled} {r.kind}"
-        if takes is r.mark:
+        if held is not None and held.explained:
             found.append(
                 f"{named} is stale: another record explains {r.name.spelled}"
                 f" at line {r.site} — delete it"
             )
-        elif takes is not None:
-            found.append(f"{named} {REFUSED[r.mark]}")
+        elif held is not None:
+            guard = guard_named(shard, r, held)
+            found.append(f"{named} {guard.refusal if guard else REFUSED[r.mark]}")
         elif here:
             others = ", ".join(name.spelled for name in sorted(here))
             found.append(
@@ -1058,6 +1246,7 @@ def judge(shard_: Shard, runs: Runs, named: tuple[int, int]) -> int:
     verdict.red.extend(malformed(shard_))
     for name, source in runs.reports:
         class_report(shard_, verdict, name, source)
+    explain(shard_, verdict)
     verdict.red.extend(unmatched(shard_, verdict))
     excluded = sum(1 for r in shard_.records if r.sound and r.path in shard_.population)
     report(named, verdict, excluded)

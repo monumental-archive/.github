@@ -2963,9 +2963,10 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   with the arrow left out. One function spells each text as a word no
   other text shares: a backslash doubled, whitespace as its escape
   (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), an empty
-  text `\0`. A record explains the one survivor it names: gomu writes
-  up to five mutants of one type on one comparison, and a record matched
-  by type and line alone hid the rest. Red by name with no reason, in
+  text `\0`. A record explains the one survivor it names (a guard's,
+  below, explains more): gomu writes up to five mutants of one type on
+  one comparison, and a record matched by type and line alone hid the
+  rest. Red by name with no reason, in
   the form before #3130, when only other mutants survive at its site,
   each of which the message names, on a mutant no test runs, beside
   another record of the same mutant, or matching nothing (stale).
@@ -2987,6 +2988,20 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   repository's floor, the mutation leg alone reads the mark, and a test
   that reaches the line turns it red, where a `no cover` pragma outlives
   its claim.
+- **An unreachable branch is recorded once, on its guard** (#3155). The
+  `if` over such a return runs, so gomu's two mutants of it, the
+  condition forced to `false` and the body emptied, are survivors: three
+  records for one reason (measured 2026-12-24 on stele: nine on three
+  guards). An `unreachable` record of the `branch_condition` mutant
+  written `false` explains that mutant, the `empty_block` at the body's
+  brace, and every NOT COVERED mutant in the body's first block. Both
+  places are the profile's (go1.27.5, `set` mode): the block that holds
+  the `if` ends at the brace, for an `else if` and a condition over two
+  lines too, and the body is the block that starts next. Red by name
+  when the body ran, when the condition holds a call, which `false`
+  removes as well, and on a second record of a mutant it explains. No Go
+  is parsed, and no error guard is skipped by its shape: a guard a test
+  can provoke and none does keeps its survivors.
 - **Nothing less than all four fields names a mutant** (probed on
   v0.3.0, 2026-12-24). In `a + b - c` gomu gives both operators' mutants
   the column of `a`, and in `return "x", "y"` both literals' the
@@ -3019,7 +3034,8 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   the three outcomes open to it, an `equivalent` record among them;
   whether a test runs that line is held at review, as the record's
   reason is. The class is the line's, so every survivor on it takes the
-  same mark. A baseline that passes and leaves no profile ends the run.
+  same mark, a guard's record aside. A baseline that passes and leaves
+  no profile ends the run.
 - **NOT_VIABLE is its own count**, never killed; TIMED_OUT is killed,
   with the timeout ten times the package's own measured test time and
   never under 30 s.
