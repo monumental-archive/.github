@@ -6,8 +6,8 @@ refusal said at once with the missing pytest after them, a malformed
 shard, a configuration that does not parse or names nothing to
 mutate, the first step's files or its skip, a shard that holds no
 module or no mutant, a run that failed, a run whose list names no
-mutant, and the findings and counts of a red shard. How the leg starts
-mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
+mutant, and the findings, survivors' diffs and counts of a red shard.
+How the leg starts mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
 its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
 belt's `-c` after a caller's value; only the list's output read; a
 stale copy removed and nothing written into the copy. The verdict and
@@ -22,7 +22,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, mutants_python, pytest_run, shard
+from belt import (
+    findings,
+    launcher,
+    mutants_python,
+    pytest_env,
+    pytest_run,
+    shard,
+)
 from belt.skipped import Skip
 from belt.tree import MISE
 from tests.support import shared as support
@@ -519,22 +526,87 @@ def test_a_failed_run_that_lists_the_shards_mutants_is_red_by_its_exit(
     assert not (tmp_path / "summary" / "python.tsv").exists()
 
 
+# A finished mutmut as an interpreter: the run is green, the list is the
+# file `results` beside it, and a mutant's diff the file of its name; one
+# with no such file is refused, as mutmut refuses a mutant it cannot find.
+# Each command is logged, a run's patterns aside.
+MUTMUT = """#!/bin/sh
+here="${0%/*}"
+printf '%s\\n' "$3 $4" >> "$here/log"
+case "$3" in
+results) cat "$here/results" ;;
+show)
+    if [ ! -f "$here/$4" ]; then
+        echo "Could not find mutant $4" >&2
+        exit 1
+    fi
+    cat "$here/$4"
+    ;;
+esac
+"""
+# A mutant of `total` as mutmut 3.10.0's `show` lays one out.
+DIFF = """# {name}: survived
+--- pkg/chain.py
++++ pkg/chain.py
+@@ -1,3 +1,3 @@
+ def total(a: int, b: int) -> int:
+     \"\"\"Add.\"\"\"
+-    return a + b
++    return a - b
+"""
+
+
+@pytest.fixture
+def finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[str, list[str]], Path]:
+    """Plant a finished mutmut as the pytest environment's interpreter.
+
+    Returns:
+        A function given its list and the mutants it can show, which
+        returns the log of the commands it was given.
+
+    """
+
+    def plant(listing: str, shown: list[str]) -> Path:
+        here = tmp_path / "mutmut"
+        here.mkdir()
+        (here / "results").write_text(listing)
+        for name in shown:
+            (here / name).write_text(DIFF.format(name=name))
+        python = here / "python"
+        python.write_text(MUTMUT)
+        python.chmod(0o755)
+
+        def interpreter(*, subject: str) -> str:
+            assert subject == "python"
+            return str(python)
+
+        monkeypatch.setattr(pytest_env, "python", interpreter)
+        return here / "log"
+
+    return plant
+
+
 def test_a_red_shard_names_its_mutants_and_writes_its_counts(
     tmp_path: Path,
     leg: support.Enter,
     track: support.Track,
-    monkeypatch: pytest.MonkeyPatch,
+    finished: Callable[[str, list[str]], Path],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Every refused outcome a finding with its mutants; a timeout is killed."""
-    stand_in(
-        monkeypatch,
-        0,
+    """Every refused outcome a finding; a survivor's diff under its own (#3067).
+
+    A timeout is killed. Only the survivor is shown.
+    """
+    survivor = "pkg.chain.x_total__mutmut_3"
+    log = finished(
         "    pkg.chain.x_total__mutmut_1: killed\n"
         "    pkg.chain.x_total__mutmut_2: timeout\n"
-        "    pkg.chain.x_total__mutmut_3: survived\n"
+        f"    {survivor}: survived\n"
         "    pkg.chain.x_untested__mutmut_1: no tests\n"
         "    pkg.chain.x_untested__mutmut_2: no tests\n",
+        [survivor],
     )
     leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
     # The leg's own status: `belt mutants` reads it in process.
@@ -544,6 +616,14 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
     assert err == (
         "audit:mutants: pkg.chain.total: 1 mutant(s) survived\n"
         "  pkg.chain.x_total__mutmut_3\n"
+        "# pkg.chain.x_total__mutmut_3: survived\n"
+        "--- pkg/chain.py\n"
+        "+++ pkg/chain.py\n"
+        "@@ -1,3 +1,3 @@\n"
+        " def total(a: int, b: int) -> int:\n"
+        '     """Add."""\n'
+        "-    return a + b\n"
+        "+    return a - b\n"
         "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
         "  pkg.chain.x_untested__mutmut_1\n"
         "  pkg.chain.x_untested__mutmut_2\n"
@@ -551,6 +631,54 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
     assert out == "audit:mutants: python: 5 mutant(s), 2 killed, shard 3/3\n"
     tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == "3/3\t5\t2\t3\t0\tshard\n"
+    assert log.read_text() == f"run pkg.chain.x*\nresults --all\nshow {survivor}\n"
+
+
+def test_a_shard_with_no_survivor_starts_no_show(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    finished: Callable[[str, list[str]], Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Red by a mutant no test reaches: its name, and mutmut asked for no diff."""
+    log = finished("    pkg.chain.x_untested__mutmut_1: no tests\n", [])
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    status = launcher.ended(lambda: mutants_python.main([]))
+    assert status == 1
+    assert capfd.readouterr().err == (
+        "audit:mutants: 1 mutant(s) no tests: no test reaches them in process\n"
+        "  pkg.chain.x_untested__mutmut_1\n"
+    )
+    assert log.read_text() == "run pkg.chain.x*\nresults --all\n"
+
+
+def test_a_diff_mutmut_cannot_show_is_refused_and_hides_no_finding(
+    tmp_path: Path,
+    leg: support.Enter,
+    track: support.Track,
+    finished: Callable[[str, list[str]], Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The first survivor's diff is refused by name; the second's is printed."""
+    finished(
+        "    pkg.chain.x_total__mutmut_1: survived\n"
+        "    pkg.chain.x_total__mutmut_2: survived\n",
+        ["pkg.chain.x_total__mutmut_2"],
+    )
+    leg(support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3")
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert err == (
+        "audit:mutants: pkg.chain.total: 2 mutant(s) survived\n"
+        "  pkg.chain.x_total__mutmut_1\n"
+        "  pkg.chain.x_total__mutmut_2\n"
+        "Could not find mutant pkg.chain.x_total__mutmut_1\n"
+        "audit:mutants: python: mutmut show pkg.chain.x_total__mutmut_1"
+        " exited 1; see above\n" + DIFF.format(name="pkg.chain.x_total__mutmut_2")
+    )
+    assert out == "audit:mutants: python: 2 mutant(s), 0 killed, shard 3/3\n"
 
 
 @pytest.mark.parametrize(
@@ -658,13 +786,30 @@ def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
 
 
 def test_the_list_is_every_mutants_read_whatever_the_exit(
-    interpreter: str, capfd: pytest.CaptureFixture[str]
+    interpreter: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`-m mutmut results --all true`, returned and never printed."""
-    options = shlex.join(["-c", str(pytest_run.CONFIG)])
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     said = mutants_python.listing(interpreter)
-    assert said == f"-m mutmut results --all true\n{options}\n"
+    assert said == "-m mutmut results --all true\n\n"
     assert capfd.readouterr() == ("", "")
+
+
+def test_a_diff_is_asked_of_mutmut_as_a_module_and_refused_by_its_exit(
+    interpreter: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`-m mutmut show <name>` on stderr, and its exit the refusal, raised whole."""
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.show(interpreter, "pkg.x_add__mutmut_1")
+    refused = raised.value
+    assert str(refused) == "mutmut show pkg.x_add__mutmut_1 exited 3; see above"
+    assert (refused.subject, refused.status) == ("python", 1)
+    assert capfd.readouterr() == ("", "-m mutmut show pkg.x_add__mutmut_1\n\n")
 
 
 def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
