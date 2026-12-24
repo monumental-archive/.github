@@ -321,6 +321,7 @@ the mutant `suspicious`, which the mutation leg holds red.
 [#2803]: https://github.com/monumental-archive/.github/issues/2803
 [#2807]: https://github.com/monumental-archive/.github/issues/2807
 [#2809]: https://github.com/monumental-archive/.github/issues/2809
+[#3089]: https://github.com/monumental-archive/.github/issues/3089
 
 ### A copied fixture keeps its source's licence
 
@@ -454,9 +455,12 @@ touch it, you kill it. In a repository that adopts a language's
 mutation, a job of the gate's own mutates what the change touches, on
 the runners its `[mutants]` count names, and a survivor there is red
 whether the change made it or it was already there. Each tool selects
-in its own way: cargo-mutants and StrykerJS by line, gomu and mutmut by
-file, so every mutant of a Go or Python file the change touches is
-judged ([#2698]). The verdict and the explanations at the site are the
+in its own way: cargo-mutants and StrykerJS by line, mutmut by function
+([#3089]) and gomu by file, so every mutant of a Python function or a Go
+file the change touches is judged ([#2698]). A Python function is
+touched when its text, from its first decorator to its last line,
+differs from the base's; a change to a module's constants, imports or
+docstring touches none. The verdict and the explanations at the site are the
 weekly run's. Each mutant's timeout is fixed for Rust and Go, so the
 verdict does not depend on how fast the runner is; for Python it is
 mutmut's own, in CPU time, which a loaded runner does not move; for
