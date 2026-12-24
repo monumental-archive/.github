@@ -47,7 +47,8 @@ at its root, `shards.toml` (FILE):
                                       the gate (#2977)
     [deep-tests]
     python = 8                        repo-deep-tests.yml's properties,
-                                      python and typescript
+                                      per language; rust's are one job,
+                                      so its count is never above 1
 
 Anything the file does not name gets the canon's default from
 mise/gate-shards.toml: its platform, one job per task, and its lint and
@@ -177,15 +178,17 @@ RUNNERS: dict[str, Callable[[str, int], int]] = {
 }
 # GitHub refuses a matrix of more than 256 jobs.
 MATRIX_LIMIT = 256
-# The languages each per-language count is for; a count above 1 needs
-# the leg's shard support, ADAPTED below.
+# The languages each per-language count is for.
 LANGUAGES = {
     "mutants": ("rust", "go", "python", "typescript"),
     "deep-tests": ("python", "typescript", "rust"),
 }
-ADAPTED = {
-    "mutants": ("rust", "go", "python", "typescript"),
-    "deep-tests": ("python", "typescript"),
+# Each leg's language that cannot take a share, so its count is never
+# above 1.
+UNSHARED = {
+    # repo-deep-tests.yml runs the repository's whole `test` task at a
+    # random proptest seed, as one job.
+    ("deep-tests", "rust"),
 }
 
 
@@ -351,7 +354,7 @@ def counts_of(doc: dict[str, object], costs: Costs) -> Counts:
             red.append(f"{FILE}: {key}: not a key the file holds ({known})")
     for leg, table in languages.items():
         for name, got in sorted(table.items()):
-            if got > 1 and name not in ADAPTED[leg]:
+            if got > 1 and (leg, name) in UNSHARED:
                 red.append(
                     f"{FILE}: [{leg}] {name} = {got}: {name} has no way to take a"
                     " share there, so every shard would run all of it"
