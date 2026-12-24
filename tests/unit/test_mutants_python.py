@@ -8,7 +8,7 @@ mutate, the first step's files or its skip, a shard that holds no
 module or no mutant, a run that failed, a run whose list names no
 mutant, and the findings, survivors' diffs and counts of a red shard.
 What the gate judges of a change: this shard's share of the touched
-modules, and the runners its plan is told.
+functions (#3089), and the runners its plan is told.
 How the leg starts mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
 its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
 belt's `-c` after a caller's value; only the list's output read; a
@@ -369,6 +369,35 @@ def test_a_modules_pattern_reaches_none_of_a_submodules_mutants() -> None:
         "belt.release.x*",
         "belt.release.matrix.x*",
     ]
+
+
+@pytest.mark.parametrize(
+    ("unit", "want"),
+    [
+        ("pkg.a:one", "pkg.a.x_one__mutmut_*"),
+        ("pkg.a:_one", "pkg.a.x__one__mutmut_*"),
+        ("pkg.a:Box.size", "pkg.a.xǁBoxǁsize__mutmut_*"),
+        ("pkg.a:Box.__init__", "pkg.a.xǁBoxǁ__init____mutmut_*"),
+    ],
+)
+def test_a_functions_pattern_is_mutmuts_name_for_it(unit: str, want: str) -> None:
+    """The name mutmut mangles, up to the mutant's number, and no other's."""
+    assert mutants_python.pattern(unit) == want
+
+
+def test_a_functions_mutants_are_kept_and_no_other_functions() -> None:
+    """The exact module and function, a method's class in its name."""
+    every = {
+        "pkg.a.x_one__mutmut_1": "killed",
+        "pkg.a.x_one_more__mutmut_1": "killed",
+        "pkg.a.xǁBoxǁone__mutmut_1": "survived",
+        "pkg.a.xǁBoxǁsize__mutmut_1": "killed",
+        "pkg.b.x_one__mutmut_1": "killed",
+    }
+    assert mutants_python.results(every, ["pkg.a:one", "pkg.a:Box.one"]) == {
+        "pkg.a.x_one__mutmut_1": "killed",
+        "pkg.a.xǁBoxǁone__mutmut_1": "survived",
+    }
 
 
 def test_a_setup_cfg_that_does_not_parse_is_red_by_name(
@@ -874,42 +903,56 @@ def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     assert seen == [False]
 
 
-# What a change touches, judged in the gate (#2698): a change to a tree
-# of two modules with a function each and one of a constant, on
+# What a change touches, judged in the gate (#2698, #3089): a change to a
+# tree of a module of one function, one of two and one of a constant, on
 # origin/main's tip.
 GATED = "test:python-mutants: python"
 CONSTS = '"""A constant."""\n\nLIMIT = 3\n'
+DOUBLE = '''
+
+def double(a: int) -> int:
+    """Double."""
+    return a * 2
+'''
 LISTED = (
     "    pkg.add.x_add__mutmut_1: {add}\n"
+    "    pkg.sub.x_double__mutmut_1: {double}\n"
     "    pkg.sub.x_sub__mutmut_1: {sub}\n"
     "    pkg.sub.x_sub__mutmut_2: {sub}\n"
 )
+# What a row rewrites in a file, and what with.
+Edit = tuple[str, str, str]
+ADDED = ("pkg/add.py", '"""Add."""', '"""Add two."""')
+SUBBED = ("pkg/sub.py", "one more", "one less")
+DOUBLED = ("pkg/sub.py", '"""Double."""', '"""Twice."""')
+LIMITED = ("pkg/consts.py", "3", "4")
 
 
 @pytest.fixture
 def gated(
     tmp_path: Path, mutants_gate: Callable[[Path], None], track: support.Track
-) -> Callable[[list[str]], None]:
+) -> Callable[[list[Edit]], None]:
     """Plant the tree, commit it as the base, and step in.
 
     Returns:
-        A function that touches each file it is given.
+        A function that makes each edit it is given.
 
     """
     root = support.package_tree(
         tmp_path / "repo", "add", support.ADD, support.SHARED_TESTS, track=track
     )
-    (root / "pkg" / "sub.py").write_text(support.SUB)
+    (root / "pkg" / "sub.py").write_text(support.SUB + DOUBLE)
     (root / "pkg" / "consts.py").write_text(CONSTS)
     (root / "tools").mkdir()
     (root / "tools" / "x.py").write_text(support.ADD)
     track(root)
     mutants_gate(root)
 
-    def touch(files: list[str]) -> None:
-        for name in files:
-            with (root / name).open("a") as file:
-                file.write("# touched\n")
+    def touch(edits: list[Edit]) -> None:
+        for name, old, new in edits:
+            text = (root / name).read_text()
+            assert old in text
+            (root / name).write_text(text.replace(old, new))
 
     return touch
 
@@ -926,15 +969,18 @@ def judged_since(out: str) -> list[str]:
     return rest
 
 
-def test_a_survivor_in_a_touched_module_is_red(
-    gated: Callable[[list[str]], None],
+def test_a_survivor_in_a_touched_function_is_red(
+    gated: Callable[[list[Edit]], None],
     finished: Callable[[str, list[str]], Path],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """By its module and function, its diff under it; mutmut given that module."""
+    """By its module and function, its diff under it; mutmut given that function."""
     survivor = "pkg.add.x_add__mutmut_1"
-    log = finished(LISTED.format(add="survived", sub="not checked"), [survivor])
-    gated(["pkg/add.py"])
+    log = finished(
+        LISTED.format(add="survived", sub="not checked", double="not checked"),
+        [survivor],
+    )
+    gated([ADDED])
     status = mutants_python.main(["gate"])
     out, err = capfd.readouterr()
     assert status == 1
@@ -943,41 +989,53 @@ def test_a_survivor_in_a_touched_module_is_red(
         f"  {survivor}\n" + DIFF.format(name=survivor)
     )
     assert judged_since(out) == [
+        f"{GATED}: shard 1/1 judges 1 of 1 function(s):",
+        "  pkg.add:add",
         f"{GATED}: 1 mutant(s), 0 killed, shard 1/1",
     ]
-    assert log.read_text() == f"run pkg.add.x*\nresults --all\nshow {survivor}\n"
+    assert log.read_text() == (
+        f"run pkg.add.x_add__mutmut_*\nresults --all\nshow {survivor}\n"
+    )
 
 
-def test_a_survivor_in_an_untouched_module_is_not_judged(
-    gated: Callable[[list[str]], None],
+def test_a_survivor_in_the_other_function_of_the_file_is_not_judged(
+    gated: Callable[[list[Edit]], None],
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The touched modules' mutants alone are run and counted: green."""
-    ran = stand_in(monkeypatch, 0, LISTED.format(add="survived", sub="killed"))
-    gated(["pkg/sub.py", "pkg/consts.py", "tests/test_add.py"])
+    """One of the file's two functions touched: its mutants alone are judged."""
+    ran = stand_in(
+        monkeypatch,
+        0,
+        LISTED.format(add="survived", sub="killed", double="survived"),
+    )
+    gated([SUBBED, LIMITED, ("tests/test_add.py", "== 5", "== 5.0")])
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert judged_since(out) == [
+        f"{GATED}: shard 1/1 judges 1 of 1 function(s):",
+        "  pkg.sub:sub",
         f"{GATED}: 2 mutant(s), 2 killed, shard 1/1",
     ]
-    assert ran == [(VENV, ["pkg.consts", "pkg.sub"])]
+    assert ran == [(VENV, ["pkg.sub:sub"])]
 
 
-def test_touched_modules_that_hold_no_mutant_are_green_by_name(
-    gated: Callable[[list[str]], None],
+def test_touched_functions_that_hold_no_mutant_are_green_by_name(
+    gated: Callable[[list[Edit]], None],
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Mutmut exits 1 when no mutant matches its patterns (#2405)."""
-    stand_in(monkeypatch, 1, LISTED.format(add="not checked", sub="not checked"))
-    gated(["pkg/__init__.py", "pkg/consts.py"])
+    stand_in(monkeypatch, 1, "    pkg.add.x_add__mutmut_1: not checked\n")
+    gated([DOUBLED])
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert judged_since(out) == [
-        f"{GATED}: shard 1/1 holds none of the 3 mutant(s)",
+        f"{GATED}: shard 1/1 judges 1 of 1 function(s):",
+        "  pkg.sub:double",
+        f"{GATED}: shard 1/1 holds none of the 1 mutant(s)",
     ]
 
 
@@ -987,7 +1045,7 @@ def test_touched_modules_that_hold_no_mutant_are_green_by_name(
         pytest.param(
             (
                 3,
-                LISTED.format(add="not checked", sub="not checked"),
+                "    pkg.add.x_add__mutmut_1: not checked\n",
                 "mutmut run exited 3; see above",
             ),
             id="a touched mutant listed",
@@ -998,103 +1056,127 @@ def test_touched_modules_that_hold_no_mutant_are_green_by_name(
 )
 def test_a_gate_run_that_judged_nothing_it_should_is_red(
     row: tuple[int, str, str],
-    gated: Callable[[list[str]], None],
+    gated: Callable[[list[Edit]], None],
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Only a list of other modules' mutants alone excuses the exit."""
+    """Only a list of other functions' mutants alone excuses the exit."""
     status, text, why = row
     stand_in(monkeypatch, status, text)
-    gated(["pkg/add.py"])
+    gated([ADDED])
     assert launcher.ended(lambda: mutants_python.main(["gate"])) == 1
     assert capfd.readouterr().err == f"{GATED}: {why}\n"
 
 
-@pytest.mark.parametrize("change", ["tools/x.py", "deleted"])
-def test_a_change_that_names_no_module_starts_no_mutmut(
-    change: str,
-    gated: Callable[[list[str]], None],
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param([("tools/x.py", "Add.", "Add two.")], id="outside"),
+        pytest.param([LIMITED], id="a constant"),
+        pytest.param([], id="deleted"),
+    ],
+)
+def test_a_change_that_touches_no_function_starts_no_mutmut(
+    change: list[Edit],
+    gated: Callable[[list[Edit]], None],
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A file outside `source_paths`, and a source file that is gone."""
-    ran = stand_in(monkeypatch, 0, LISTED.format(add="survived", sub="survived"))
-    if change == "deleted":
+    """A file outside `source_paths`, a constant, a source file that is gone."""
+    ran = stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: survived\n")
+    gated(change)
+    if not change:
         Path("pkg/sub.py").unlink()
         track(Path.cwd())
-    else:
-        gated([change])
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
-    assert judged_since(out) == [f"{GATED}: shard 1/1 holds none of the 0 module(s)"]
+    assert judged_since(out) == [f"{GATED}: shard 1/1 holds none of the 0 function(s)"]
     assert ran == []
 
 
 @pytest.mark.parametrize(
     ("shard", "mine"),
-    [("1/2", ["pkg.add"]), ("2/2", ["pkg.sub"])],
+    [("1/2", ["pkg.add:add", "pkg.sub:sub"]), ("2/2", ["pkg.sub:double"])],
     ids=["first", "last"],
 )
-def test_two_shards_share_the_touched_modules(
+def test_two_shards_share_the_functions_of_one_module(
     shard: str,
     mine: list[str],
-    gated: Callable[[list[str]], None],
+    gated: Callable[[list[Edit]], None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each touched module in one shard, and no untouched one in either."""
-    ran = stand_in(monkeypatch, 0, LISTED.format(add="killed", sub="killed"))
-    gated(["pkg/add.py", "pkg/sub.py"])
+    """Sorted by module and name, each function in one shard."""
+    ran = stand_in(
+        monkeypatch, 0, LISTED.format(add="killed", sub="killed", double="killed")
+    )
+    gated([SUBBED, DOUBLED, ADDED])
     monkeypatch.setenv("MUTANTS_SHARD", shard)
     assert launcher.ended(lambda: mutants_python.main(["gate"])) == 0
     assert ran == [(VENV, mine)]
 
 
-def test_a_shard_past_the_last_touched_module_starts_no_mutmut(
-    gated: Callable[[list[str]], None],
+def test_a_shard_past_the_last_touched_function_starts_no_mutmut(
+    gated: Callable[[list[Edit]], None],
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """One module touched, and the second of two shards: green, by name."""
-    ran = stand_in(monkeypatch, 0, LISTED.format(add="survived", sub="survived"))
-    gated(["pkg/add.py"])
+    """One function touched, and the second of two shards: green, by name."""
+    ran = stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: survived\n")
+    gated([ADDED])
     monkeypatch.setenv("MUTANTS_SHARD", "2/2")
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
-    assert judged_since(out) == [f"{GATED}: shard 2/2 holds none of the 1 module(s)"]
+    assert judged_since(out) == [f"{GATED}: shard 2/2 holds none of the 1 function(s)"]
     assert ran == []
 
 
 def test_the_gate_skips_a_tree_that_adopts_nothing(
-    gated: Callable[[list[str]], None], capfd: pytest.CaptureFixture[str]
+    gated: Callable[[list[Edit]], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No section: skipped by name, and no base asked for."""
-    gated(["pkg/add.py"])
+    gated([ADDED])
     Path("setup.cfg").write_text("")
     assert launcher.ended(lambda: mutants_python.main(["gate"])) == 0
     assert capfd.readouterr() == (f"{GATED}: {NO_SECTION.why}, skipped\n", "")
 
 
 @pytest.mark.parametrize(
-    ("path", "want"),
-    [("pkg/add.py", 3), ("tests/test_add.py", 0), ("setup.cfg", 0)],
-    ids=["source", "test", "adoption"],
+    "row",
+    [
+        pytest.param(([ADDED], 1), id="a function"),
+        pytest.param(([ADDED, SUBBED, DOUBLED], 3), id="three functions"),
+        pytest.param(([LIMITED], 0), id="a constant"),
+        pytest.param(([("tests/test_add.py", "== 5", "== 5.0")], 0), id="a test"),
+        pytest.param(([("setup.cfg", "tests/", "tests")], 0), id="the adoption"),
+    ],
 )
 def test_the_runners_a_change_needs(
-    path: str, want: int, gated: Callable[[list[str]], None]
+    row: tuple[list[Edit], int], gated: Callable[[list[Edit]], None]
 ) -> None:
-    """The count where an adopted file changed, else none (#3059)."""
-    gated([path])
-    assert mutants_python.runners("refs/remotes/origin/main", 3) == want
+    """One for each function touched, and none for no function (#3059, #3089)."""
+    edits, want = row
+    gated(edits)
+    assert mutants_python.runners("refs/remotes/origin/main", 4) == want
+
+
+def test_five_touched_functions_take_the_count_of_four(
+    gated: Callable[[list[Edit]], None],
+) -> None:
+    """Never more runners than the repository's count."""
+    gated([ADDED, SUBBED, DOUBLED])
+    more = "".join(DOUBLE.replace("def double", f"def {name}") for name in "ab")
+    Path("pkg/consts.py").write_text(CONSTS + more)
+    assert mutants_python.runners("refs/remotes/origin/main", 4) == 4
 
 
 def test_a_tree_without_python_mutation_needs_no_runner(
-    gated: Callable[[list[str]], None],
+    gated: Callable[[list[Edit]], None],
 ) -> None:
     """Not adopted: none, whatever the change touches."""
-    gated(["pkg/add.py"])
+    gated([ADDED])
     Path("setup.cfg").write_text("")
     assert mutants_python.runners("refs/remotes/origin/main", 3) == 0
 

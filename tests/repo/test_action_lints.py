@@ -13,13 +13,13 @@ The allowlist's rows, and the selection's own, are unit rows
 
 Each task's own file runs here in a planted git tree with the belt
 directory as ORG_BELT_DIR, so the selection and pinact's config are the
-real ones: lint:action-pins, lint:zizmor, lint:shell-embedded,
-lint:workflow-shell and fix:workflow-shell, on an action outside
-`.github/actions/`. zizmor is replaced by a stub that records what it
-was given: the row is about which files reach it, and zizmor's verdict
-on an action is zizmor's to prove. pinact runs for real (`--no-api`,
-offline). And the two allowlist tasks' files each start the one
-command, spelling no pattern of their own.
+real ones: lint:action-pins, lint:zizmor, lint:shell-embedded and
+lint:workflow-shell, on an action outside `.github/actions/`. zizmor is
+replaced by a stub that records what it was given: the row is about
+which files reach it, and zizmor's verdict on an action is zizmor's to
+prove. pinact runs for real (`--no-api`, offline). And the two allowlist
+tasks' files each start the one command, spelling no pattern of their
+own.
 
 Mutation-checked: run against `main`'s mise/config.toml, the pins and
 zizmor rows fail because actions/x/action.yml is never read.
@@ -99,7 +99,7 @@ def template(name: str, lines: list[str]) -> str:
 SIXTEEN = [f"echo {i}" for i in range(1, 17)]
 CEILING = (
     "lint:workflow-shell: 1 finding(s) — a run: block holds at most 15 lines,"
-    " and the debt file only shrinks"
+    " or exactly the number its debt entry says"
 )
 
 
@@ -408,9 +408,6 @@ def test_a_source_the_canon_does_not_hold_is_red_by_name(
     assert canon_sources.porcelain() == before
 
 
-DEBT = "security/workflow-shell-debt.txt"
-
-
 def test_an_oversized_block_in_a_top_level_action_is_red(planted: Planted) -> None:
     """Sixteen lines in actions/x/action.yml, unlisted, are over the ceiling."""
     planted.plant({"actions/x/action.yml": run_step("Big", SIXTEEN)})
@@ -438,23 +435,6 @@ def test_the_workflow_templates_are_still_read(planted: Planted) -> None:
         " security/workflow-shell-debt.txt does not list it — move the"
         " logic out (CONTRIBUTING.md)"
     )
-
-
-def test_the_fixer_lowers_a_top_level_action_entry(planted: Planted) -> None:
-    """Read, the entry is lowered; unread, it would be removed as gone."""
-    planted.plant({
-        "actions/x/action.yml": run_step("Big", SIXTEEN),
-        DEBT: "actions/x/action.yml\tBig\t30\t# canon helper: #1\n",
-    })
-    done = planted.run_task("fix:workflow-shell")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (
-        done.stdout
-        == "fix:workflow-shell: 1 entry(ies) lowered, 0 removed; it never adds one\n"
-    )
-    assert (
-        planted.tree / DEBT
-    ).read_text() == "actions/x/action.yml\tBig\t16\t# canon helper: #1\n"
 
 
 @pytest.mark.parametrize(

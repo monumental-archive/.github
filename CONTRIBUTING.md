@@ -84,24 +84,20 @@ executable form:
 7. **Workflow shell**: `lint:workflow-shell` holds every `run:` block
    in a workflow, a composite action or a workflow template to **15**
    non-blank, non-comment lines, heredoc bodies included. A step is the
-   least reusable and least testable place logic can live. The blocks
-   over the ceiling are listed by file and step name in
-   `security/workflow-shell-debt.txt`, which only shrinks:
-   `fix:workflow-shell` lowers a number or removes an entry, and nothing
-   adds one. A repository with no block over the ceiling carries no
-   debt file and passes. There is no per-block ignore.
+   least reusable and least testable place logic can live. A block that
+   has to stay over the ceiling is listed in
+   `security/workflow-shell-debt.txt` by file, step name and exact line
+   count, with an issue. The lint is red when the block and its number
+   differ, whichever way the block moved, and when the block is gone or
+   fits; the number is changed by hand, to the one the lint names. A
+   repository with no block over the ceiling carries no debt file and
+   passes. There is no per-block ignore.
 
    **Task files** are held to the same ceiling by `lint:task-shell`:
    task shell lives in files (#2189), and a mise task's file holds at
    most **15** lines counted the same way, its opening
    `set -euo pipefail` aside; no mise config carries shell in a `run`.
-   A repository's files already over it when it takes the pin are
-   listed by declaring config and task name in its
-   `security/task-shell-debt.txt`, which only shrinks the same way.
-   `fix:task-shell` generates that file where none exists, in the pull
-   request that takes the pin, and from then on only lowers a number
-   or removes an entry. The canon carries none: every body of its own
-   fits (#2191). Where the logic goes, for a
+   No list excuses a task file over it. Where the logic goes, for a
    block or a body:
    - a block that **judges or emits SLSA evidence** moves to stele,
      one stele issue per capability;
@@ -321,6 +317,7 @@ the mutant `suspicious`, which the mutation leg holds red.
 [#2803]: https://github.com/monumental-archive/.github/issues/2803
 [#2807]: https://github.com/monumental-archive/.github/issues/2807
 [#2809]: https://github.com/monumental-archive/.github/issues/2809
+[#3089]: https://github.com/monumental-archive/.github/issues/3089
 
 ### A copied fixture keeps its source's licence
 
@@ -454,9 +451,12 @@ touch it, you kill it. In a repository that adopts a language's
 mutation, a job of the gate's own mutates what the change touches, on
 the runners its `[mutants]` count names, and a survivor there is red
 whether the change made it or it was already there. Each tool selects
-in its own way: cargo-mutants and StrykerJS by line, gomu and mutmut by
-file, so every mutant of a Go or Python file the change touches is
-judged ([#2698]). The verdict and the explanations at the site are the
+in its own way: cargo-mutants and StrykerJS by line, mutmut by function
+([#3089]) and gomu by file, so every mutant of a Python function or a Go
+file the change touches is judged ([#2698]). A Python function is
+touched when its text, from its first decorator to its last line,
+differs from the base's; a change to a module's constants, imports or
+docstring touches none. The verdict and the explanations at the site are the
 weekly run's. Each mutant's timeout is fixed for Rust and Go, so the
 verdict does not depend on how fast the runner is; for Python it is
 mutmut's own, in CPU time, which a loaded runner does not move; for
