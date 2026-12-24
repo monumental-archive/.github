@@ -40,7 +40,10 @@ requirement specified when packaging". So the stub refuses a verified
 run that reaches a member it cannot compile, refuses any run that
 reaches a harness, and writes every member not `--exclude`d - on
 `--no-verify` from STUB_SECOND when a row plants different bytes there,
-which is the one way the equality check can be reached at all.
+which is the one way the equality check can be reached at all. A member
+in STUB_LOST has its crate gone after `--no-verify` (#3069). That is no
+shape of cargo's: 1.97.1 leaves the first run's crate where a second run
+writes none (measured 2026-12-24).
 """
 
 import hashlib
@@ -75,7 +78,8 @@ CARGO_STUB = """#!/usr/bin/env bash
 # reaches STUB_HARNESS fails on its bare path; every member not
 # --exclude'd is written whatever its `publish` key says (cargo package
 # does not read it); --no-verify writes from STUB_SECOND when the row
-# planted bytes there; a member in STUB_UNWRITTEN is never written.
+# planted bytes there; a member in STUB_UNWRITTEN is never written, and
+# one in STUB_LOST has its crate taken away by --no-verify.
 set -euo pipefail
 if [[ $1 == metadata ]]; then cat "${STUB_METADATA}"; exit 0; fi
 printf '%s\\n' "$*" >> "${STUB_LOG}"
@@ -100,6 +104,10 @@ for m in ${STUB_MEMBERS}; do
   if [[ ${verify} -eq 1 && " ${STUB_UNCOMPILABLE} " == *" ${m} "* ]]; then
     echo "error: failed to compile ${m}" >&2
     exit 101
+  fi
+  if [[ ${verify} -eq 0 && " ${STUB_LOST} " == *" ${m} "* ]]; then
+    rm "target/package/${m}-${STUB_VERSION}.crate"
+    continue
   fi
   src="${STUB_FIRST}/${m}-${STUB_VERSION}.crate"
   if [[ ${verify} -eq 0 && -f ${STUB_SECOND}/${m}-${STUB_VERSION}.crate ]]; then
@@ -191,6 +199,7 @@ class Job:
         publish: dict[str, list[str]] | None = None,
         second: dict[str, bytes] | None = None,
         unwritten: str = "",
+        lost: str = "",
     ) -> None:
         """Lay out a workspace of these members.
 
@@ -199,6 +208,8 @@ class Job:
             publish: each member's `publish` key, where the row sets one.
             second: bytes the --no-verify run writes instead, per member.
             unwritten: members cargo writes no crate for, space-separated.
+            lost: members whose crate the --no-verify run takes away,
+                space-separated.
 
         """
         self.answer(json.dumps(metadata(members, publish or {})))
@@ -208,6 +219,7 @@ class Job:
             (self.root / "second" / f"{member}-{VERSION}.crate").write_bytes(data)
         self.monkeypatch.setenv("STUB_MEMBERS", " ".join(members))
         self.monkeypatch.setenv("STUB_UNWRITTEN", unwritten)
+        self.monkeypatch.setenv("STUB_LOST", lost)
 
     def answer(self, document: str) -> None:
         """Have `cargo metadata` print this."""
@@ -346,6 +358,24 @@ def test_each_crate_rewritten_differently_is_named_with_both_digests(
             " packaged again without verifying:"
             f" {hashlib.sha256(crate_bytes(m)).hexdigest()} verified, {now} now\n"
             for m in ("edtf-cli", "edtf-core")
+        ),
+    )
+
+
+def test_a_verified_crate_gone_after_the_second_run_is_named(job: Job) -> None:
+    """Its own line, beside a changed crate's, and no KeyError (#3069)."""
+    planted = b"not the bytes that were verified\n"
+    job.workspace(*MEMBERS, second={"edtf-core": planted}, lost="edtf-cli")
+    assert job.package() == (
+        1,
+        "",
+        (
+            f"::error::package-crates: edtf-cli-{VERSION}.crate was not written"
+            " when packaged again without verifying\n"
+            f"::error::package-crates: edtf-core-{VERSION}.crate changed when"
+            " packaged again without verifying:"
+            f" {hashlib.sha256(crate_bytes('edtf-core')).hexdigest()} verified,"
+            f" {hashlib.sha256(planted).hexdigest()} now\n"
         ),
     )
 
