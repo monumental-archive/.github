@@ -439,20 +439,19 @@ options:
   -h, --help  show this help message and exit
 """,
     "embedded-shell": """\
-usage: belt embedded-shell [-h] [--no-format] [--no-lint] [--write]
-                           [--ceiling DEBT] [--task-ceiling DEBT]
+usage: belt embedded-shell [-h] [--no-format] [--no-lint] [--write |
+                           --ceiling DEBT | --task-ceiling]
 
 Lint and format-check the shell embedded in `run:` blocks (#82).
 
 options:
-  -h, --help           show this help message and exit
+  -h, --help      show this help message and exit
   --no-format
   --no-lint
-  --write              format blocks in place
-  --ceiling DEBT       hold blocks to the line ceiling, net of this debt file
-                       (#1352)
-  --task-ceiling DEBT  hold mise task shell to its rules and the ceiling, net
-                       of this debt
+  --write         format blocks in place
+  --ceiling DEBT  hold blocks to the line ceiling, or to this debt file's
+                  number (#1352)
+  --task-ceiling  hold mise task shell to its rules and the ceiling
 """,
     "exit-trap": """\
 usage: belt exit-trap [-h] [files ...]

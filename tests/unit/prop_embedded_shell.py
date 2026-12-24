@@ -300,15 +300,11 @@ def test_any_line_is_read(raw: str) -> None:
     st.integers(1, 200),
     st.integers(1, 9999),
 )
-@example(".github/workflows/a.yml", "A", 16, 1352)
 def test_an_entry_reads_back(file: str, step: str, count: int, issue: int) -> None:
     """Written as the file spells it, read back as written."""
     note = f"# #{issue}"
     got = es.parse_entry(f"{file}\t{step}\t{count}\t{note}", 1)
-    # The ceiling's own issue is no remover: a note naming it must say
-    # `unassigned` (the rule's own refusal, not a parse failure).
-    umbrella = es.WORKFLOW.umbrella.search(note) is not None
-    if count <= es.CEILING or umbrella:
+    if count <= es.CEILING:
         assert isinstance(got, str)
     else:
         assert got == es.Entry(file, step, count, 1)
