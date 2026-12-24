@@ -4159,6 +4159,12 @@ dir = "{{cwd}}"
 # no sanitizer, while the sanitized run lives here, on the cron, outside
 # the gate, in the repos that actually fuzz. `--careful` comes with it:
 # std rebuilt with debug assertions and extra const-UB and init checks.
+# On Linux the run adds `-Clink-arg=-Wl,-z,nostart-stop-gc` to RUSTFLAGS
+# (#3132): in the link `--careful` makes, the linker's collection of
+# unreferenced `__start_`/`__stop_` sections can drop part of the
+# fuzzer's coverage tables, and libFuzzer then refuses to start. It
+# goes when cargo-fuzz carries it: rust-fuzz/cargo-fuzz issue 197 is
+# that error and issue 422 is `--careful` not working, both open.
 #
 # WHAT THIS IS AND IS NOT. A bounded run from a committed corpus is a
 # smoke test, not a proof — fuzzing is sampling, and no arrangement of

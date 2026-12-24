@@ -36,6 +36,7 @@ scored on exit alone can pass for the wrong reason.
 
 import io
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -90,13 +91,15 @@ CARGO_FUZZ = "#!/usr/bin/env bash\nexit 99\n"
 # cargo: `fuzz list` the targets (STUB_TARGETS, else the one); `fuzz
 # run` the search or the merge; `fuzz coverage` writes a profile naming
 # the corpus it replayed. Each call is also logged with its toolchain,
-# to cargo-toolchain.log. STUB_CRASH crashes the search of every target,
+# to cargo-toolchain.log, and with its RUSTFLAGS, to
+# cargo-rustflags.log. STUB_CRASH crashes the search of every target,
 # or of STUB_CRASH_ONLY's alone; STUB_QUIET_CRASH prints no line saying
 # what crashed.
 CARGO = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/cargo.log"
 echo "${RUSTUP_TOOLCHAIN:-unset} $*" >> "${STUB_DIR}/cargo-toolchain.log"
+echo "$1 $2: ${RUSTFLAGS-unset}" >> "${STUB_DIR}/cargo-rustflags.log"
 case "$1 ${2:-}" in
   "metadata --no-deps")
     case "${STUB_METADATA:-}" in
@@ -697,6 +700,57 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     assert re.search(r"/tree/target/coverage-[0-9a-f]{16} parse_marker ", coverage)
     # A fuzz/coverage the measurement made is gone.
     assert not (search_case.tree / "fuzz/coverage").exists()
+
+
+def fuzz_run_flags(case: SearchCase, system: str, had: str | None) -> list[str]:
+    """Search on `system`, the caller's RUSTFLAGS being `had`, unset at None.
+
+    Returns:
+        What each `cargo fuzz run` had as RUSTFLAGS: the search's, then
+        the merge's.
+
+    """
+
+    def named() -> str:
+        return system
+
+    case.monkeypatch.setattr(platform, "system", named)
+    case.rust()
+    if had is not None:
+        case.env["RUSTFLAGS"] = had
+    result = case.run_task("audit:fuzz")
+    assert result.returncode == 0, result.stderr
+    run = "fuzz run: "
+    lines = case.log("cargo-rustflags")
+    return [line.removeprefix(run) for line in lines if line.startswith(run)]
+
+
+@pytest.mark.parametrize(
+    ("had", "want"),
+    [
+        (None, "-Clink-arg=-Wl,-z,nostart-stop-gc"),
+        ("", "-Clink-arg=-Wl,-z,nostart-stop-gc"),
+        (
+            "-Dwarnings --cfg x",
+            "-Dwarnings --cfg x -Clink-arg=-Wl,-z,nostart-stop-gc",
+        ),
+    ],
+)
+def test_on_linux_every_fuzz_run_keeps_its_coverage_tables(
+    search_case: SearchCase, had: str | None, want: str
+) -> None:
+    """The search and the merge link with it, after the caller's flags (#3132)."""
+    assert fuzz_run_flags(search_case, "Linux", had) == [want, want]
+
+
+@pytest.mark.parametrize(
+    ("had", "want"), [(None, "unset"), ("", ""), ("-Dwarnings", "-Dwarnings")]
+)
+def test_off_linux_a_fuzz_run_has_the_callers_rustflags(
+    search_case: SearchCase, had: str | None, want: str
+) -> None:
+    """The setting is an ELF linker's: elsewhere nothing is added (#3132)."""
+    assert fuzz_run_flags(search_case, "Darwin", had) == [want, want]
 
 
 def test_a_run_that_finds_nothing_stages_nothing(search_case: SearchCase) -> None:

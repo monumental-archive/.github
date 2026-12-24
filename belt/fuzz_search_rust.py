@@ -26,6 +26,7 @@ installed, or lacks rust-src.
 
 import argparse
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -47,6 +48,12 @@ from belt.skipped import skipped
 TASK = "audit:fuzz"
 CRASH = re.compile(r"(crash|timeout|oom)-")
 LACKING = "no 'panicked at' or 'ERROR: ' line"
+
+# --careful rebuilds std, and in that link an ELF linker's collection of
+# unreferenced __start_/__stop_ sections can drop part of libFuzzer's
+# coverage tables and keep their counters: the target then refuses to
+# start (#3132). This turns that collection off.
+KEEP_COVERAGE_TABLES = "-Clink-arg=-Wl,-z,nostart-stop-gc"
 
 UNDECLARED = (
     (
@@ -164,6 +171,25 @@ def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
     return [*run, str(first), str(second), "--", flag]
 
 
+def environment(nightly: str) -> dict[str, str]:
+    """Name the environment every `cargo fuzz run` is given.
+
+    cargo-fuzz puts its own flags before the RUSTFLAGS it finds.
+
+    Returns:
+        The caller's, on the nightly; on Linux, KEEP_COVERAGE_TABLES
+        after whatever RUSTFLAGS the caller set.
+
+    """
+    env = os.environ | {"RUSTUP_TOOLCHAIN": nightly}
+    if platform.system() == "Linux":
+        had = env.get("RUSTFLAGS")
+        env["RUSTFLAGS"] = (
+            f"{had} {KEEP_COVERAGE_TABLES}" if had else KEEP_COVERAGE_TABLES
+        )
+    return env
+
+
 def listed(directory: Path) -> list[str]:
     """List a directory's names.
 
@@ -187,7 +213,7 @@ class Search:
         self.secs = fuzz_search.budget()
         self.failed: list[str] = []
         self.crashed = False
-        self.env = os.environ | {"RUSTUP_TOOLCHAIN": nightly}
+        self.env = environment(nightly)
 
     def scratch(self, target: str, name: str) -> Path:
         """Name one of a target's scratch paths.
