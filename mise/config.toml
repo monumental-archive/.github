@@ -29,7 +29,7 @@
 # workflows' `jdx/mise-action` `version:` (renovate.json), and
 # tests/repo/test_belt_min_version.py holds it to ci.yml's.
 # renovate: mise-min-version
-min_version = "2026.12.10"
+min_version = "2026.12.16"
 
 [settings]
 # mise.lock records resolved versions, per-platform URLs and checksums.
@@ -62,45 +62,6 @@ disable_backends = ["asdf", "ubi"]
 # org build musl statics and Intel macOS binaries. Narrowing the list is a
 # decision that needs evidence about what actually runs where, and getting
 # it wrong drops a platform silently — the lock simply stops carrying it.
-# The org's aqua registry corrections (mise/aqua-registry.yaml), loaded
-# BEFORE the registry baked into mise. A package named there overrides
-# the baked definition; a package absent from it falls through
-# untouched, so this changes only the tools named there and nothing
-# else — measured, with `aqua:rhysd/actionlint` still resolving its
-# native asset from the baked registry in the same run. One package is
-# named today: `committed` (#854).
-#
-# BY URL RATHER THAN BY PATH, and that is measured rather than
-# preferred. `aqua.registries` accepts an absolute `file://` or an
-# `https://` URL, and nothing else here works: a relative entry beside
-# this file resolves to nothing AND SAYS NOTHING (mise's own
-# documentation states it resolves against the config file's directory;
-# on the pinned version it does not), `[settings]` values are not
-# templated so `ORG_BELT_DIR` cannot be interpolated, and setting
-# `MISE_AQUA_REGISTRIES` from `[env]` arrives after registry resolution
-# — it writes a lock with the WRONG architecture and exits 0, which is
-# worse than failing. A file shared across every machine cannot carry a
-# machine-specific absolute path, so the URL is what is left. The commit
-# SHA pins its content exactly as every `uses:` pin does.
-#
-# WHEN TO DELETE AN ENTRY, and it is not when upstream merges the fix.
-# mise does not read aqua-registry HEAD — it reads a snapshot compiled
-# into its own binary (`aqua.baked_registry`, default true), measured on
-# 2026-08-24 to be byte-identical to HEAD at aqua-registry 6291c29d. So
-# a correction is retired by the MISE BUMP carrying a new snapshot, not
-# by the upstream merge. The test is mechanical: drop the entry, run
-# `mise lock`, and keep the deletion only if the lock does not move.
-# The first entry, #811's, left that way on mise 2026.11.4 (#1202).
-# `audit:lock-arch` is the backstop either way — it reds if any lock
-# names an architecture it does not carry.
-#
-# The SHA is an N-1 self-pin: a commit cannot contain its own (#227), so
-# this names the commit that last changed the file (#1217, which
-# retired #811's entry). Renovate does not manage it; a change to
-# mise/aqua-registry.yaml needs this line bumped in the commit after it.
-aqua.registries = [
-  "https://raw.githubusercontent.com/monumental-archive/.github/bd559783136549ab9954f4cf9716540e7ad43605/mise/aqua-registry.yaml",
-]
 
 # Environment the belt exports to every mise-run process, including the
 # subprocesses mise itself spawns to INSTALL tools — verified by setting an
@@ -4636,11 +4597,11 @@ dir = "{{cwd}}"
 # rewrites the lock, so it asserts — not assumes — that `git status`
 # is unchanged when it ends. The scratch run sees only the subject's
 # own config plus a COPY of the delivered belt as its global config
-# (the belt's [settings], including the aqua.registries override, are
-# part of how every lock was resolved); MISE_CONFIG_DIR points at an
-# empty directory so no conf.d fragment on the machine joins in. Where
-# the subject IS the belt (this repository's mise/mise.lock) the
-# global config is empty instead of a second copy of itself.
+# (the belt's [settings] are part of how every lock was resolved);
+# MISE_CONFIG_DIR points at an empty directory so no conf.d fragment on
+# the machine joins in. Where the subject IS the belt (this repository's
+# mise/mise.lock) the global config is empty instead of a second copy of
+# itself.
 # MISE_LOCKED is unset for the scratch run: the audit jobs set it to 1,
 # and `mise lock` under it did not finish in ten minutes on 2026.11.4
 # where the same run without it took 85 seconds (measured for #904).

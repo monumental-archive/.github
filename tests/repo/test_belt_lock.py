@@ -13,8 +13,7 @@ is refused when the root lock lacks it.
 The fixture is the real belt and its real lock, copied into a cache
 tree, with uv moved from the belt to the repository's own `mise.toml`
 so each lock owns one tool. The runs are `mise install --dry-run`,
-offline: the registry is the tree's own aqua-registry.yaml by `file://`,
-so the gate stays deterministic. A resolved tool reads
+offline, so the gate stays deterministic. A resolved tool reads
 `would install`; a refused one names the lockfile.
 """
 
@@ -142,7 +141,6 @@ class LockedFromTheLinkedLock:
             MISE_LOCKED="1",
             MISE_OFFLINE="1",
             MISE_YES="1",
-            MISE_AQUA_REGISTRIES=f"file://{self.tree / 'aqua-registry.yaml'}",
         )
 
     def locks(self, *, belt: str, root: str) -> None:

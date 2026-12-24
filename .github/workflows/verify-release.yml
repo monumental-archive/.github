@@ -259,7 +259,7 @@ jobs:
           MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
           MISE_LOCKED: "1"
         with:
-          version: 2026.12.10
+          version: 2026.12.16
           cache: false
           install_args: github:monumental-archive/stele jq aqua:sigstore/cosign
 

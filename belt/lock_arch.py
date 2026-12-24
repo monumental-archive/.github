@@ -302,8 +302,14 @@ def judge(found: list[Candidate]) -> None:
             "",
             f"lock entries naming an architecture they do not carry: {named}",
             [
-                "a native asset exists for each. Correct the resolution — the belt's",
-                "mise/aqua-registry.yaml is the delivered channel for an aqua package.",
+                (
+                    "a native asset exists for each, so the registry mise reads"
+                    " resolves them"
+                ),
+                (
+                    "wrongly: file each for triage, with the asset the lock names and"
+                    " the one published."
+                ),
             ],
         )
 
