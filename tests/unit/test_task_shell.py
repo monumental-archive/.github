@@ -146,8 +146,8 @@ def test_an_undecodable_config_does_not_hide_the_rest(
             "over the 15-line ceiling — move the logic out (CONTRIBUTING.md)"
         ),
         (
-            "lint:task-shell: 2 finding(s) — task shell lives in a file of at most "
-            "15 lines, and no task runs `mise run` unanswered"
+            "lint:task-shell: 2 finding(s) — task shell lives in a file that opens "
+            "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
         ),
     ]
 
@@ -168,8 +168,8 @@ def test_a_body_over_the_ceiling_is_red_by_name(
             "lines, over the 15-line ceiling — move the logic out (CONTRIBUTING.md)"
         ),
         (
-            "lint:task-shell: 1 finding(s) — task shell lives in a file of at most "
-            "15 lines, and no task runs `mise run` unanswered"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens "
+            "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
         ),
     ]
 
@@ -241,8 +241,9 @@ def test_shell_in_a_short_task_is_red_by_name(
             "lint:task-shell: mise.toml: task 'x' carries shell in `run` — move it"
             " to an executable file and name it with `file =` (a `run` may only list"
             " task references, #2189)\n"
-            "lint:task-shell: 1 finding(s) — task shell lives in a file of at most 15"
-            " lines, and no task runs `mise run` unanswered\n"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
+            " strict and holds at most 15 lines, and no task runs `mise run`"
+            " unanswered\n"
         ),
     )
 
@@ -407,6 +408,99 @@ def planted(
     return Planted(root, track, as_task)
 
 
+# How a task file opens (#3114). With no shebang the file runs under the
+# machine's `sh`, and lint:shell, which finds shell by its shebang, never
+# reads it.
+UNOPENED = (
+    ": a task file opens `#!/usr/bin/env bash` then `set -euo pipefail` (#2189)\n"
+)
+
+
+def opened(planted: Planted, source: str) -> int:
+    """Run the lint over one task file, in a task directory and undeclared.
+
+    Returns:
+        Its status.
+
+    """
+    planted.write("mise-tasks/lint/x", source)
+    return planted.task("lint:task-shell")
+
+
+def test_a_task_file_with_no_shebang_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """#3114: strict mode alone does not say which shell runs the file."""
+    assert opened(planted, "set -euo pipefail\necho hi\n") == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"lint:task-shell: mise-tasks/lint/x{UNOPENED}"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
+            " strict and holds at most 15 lines, and no task runs `mise run`"
+            " unanswered\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "shebang",
+    [
+        pytest.param("#!/bin/sh", id="sh"),
+        pytest.param("#!/bin/bash", id="bash by path"),
+        pytest.param("\n#!/usr/bin/env bash", id="on line two"),
+    ],
+)
+def test_another_shell_s_shebang_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str], shebang: str
+) -> None:
+    """Line 1 is the one spelling, whole: any other is a second way."""
+    assert opened(planted, f"{shebang}\nset -euo pipefail\n") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        pytest.param("echo hi\n", id="never set"),
+        pytest.param("echo hi\nset -euo pipefail\n", id="after a command"),
+        pytest.param("set -eu\n", id="another spelling"),
+        pytest.param("# set -euo pipefail\n", id="in a comment"),
+        pytest.param("", id="nothing"),
+    ],
+)
+def test_a_task_file_without_strict_mode_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str], rest: str
+) -> None:
+    """A command before strict mode fails without ending the task."""
+    assert opened(planted, f"#!/usr/bin/env bash\n{rest}") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
+
+
+def test_a_comment_between_the_two_lines_is_allowed(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A file says what it is for before its first command."""
+    source = "#!/usr/bin/env bash\n# why\n\nset -euo pipefail\necho hi\n"
+    assert (opened(planted, source), capfd.readouterr()) == (
+        0,
+        ("task-shell: every task body fits 15 lines\n", ""),
+    )
+
+
+def test_a_file_stanzas_name_is_held_to_its_opening_once(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The opening is the file's, not the task's: two names, one finding."""
+    planted.write("scripts/x", "echo hi\n")
+    planted.write(
+        "mise.toml",
+        '[tasks."lint:x"]\nfile = "scripts/x"\n[tasks."lint:y"]\nfile = "scripts/x"\n',
+    )
+    assert planted.task("lint:task-shell") == 1
+    assert capfd.readouterr().err.count(f"lint:task-shell: scripts/x{UNOPENED}") == 1
+
+
 def test_a_long_task_file_is_red_though_a_debt_file_lists_it(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -419,8 +513,9 @@ def test_a_long_task_file_is_red_though_a_debt_file_lists_it(
         (
             "lint:task-shell: mise.toml: task 'lint:a' holds a body of 16 lines, over"
             " the 15-line ceiling — move the logic out (CONTRIBUTING.md)\n"
-            "lint:task-shell: 1 finding(s) — task shell lives in a file of at most 15"
-            " lines, and no task runs `mise run` unanswered\n"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
+            " strict and holds at most 15 lines, and no task runs `mise run`"
+            " unanswered\n"
         ),
     )
 

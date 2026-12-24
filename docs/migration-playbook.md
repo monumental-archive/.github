@@ -217,6 +217,7 @@ a fresh session **started in the target repo's checkout**.
   executable file in `mise-tasks/` (mise's own task directory), or one
   a `[tasks.<name>]` stanza names with `file =`; lint:task-shell reds a
   `run` that holds shell. A file runs on its shebang, so each opens
+  this way, and lint:task-shell reds one that does not (#3114):
 
       #!/usr/bin/env bash
       set -euo pipefail
