@@ -626,6 +626,13 @@ def test_the_head_time_is_utc_in_any_zone(
     assert rows_state.detail()[1] == f"{HEAD}448,222,427 at 2026-11-17T18:32:08Z"
 
 
+def test_an_empty_checkpoint_file_is_none(tmp_path: Path) -> None:
+    """No bytes is no checkpoint, not one that could not be read."""
+    path = tmp_path / "checkpoint.json"
+    path.write_text("")
+    assert gain.read_checkpoint(path) == "no checkpoint file"
+
+
 def test_a_checkpoint_the_system_cannot_read_is_its_error(tmp_path: Path) -> None:
     """Never "no checkpoint", which a founding run passes on (#3116)."""
     path = tmp_path / "checkpoint.json"

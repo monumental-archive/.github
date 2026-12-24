@@ -1114,20 +1114,24 @@ def test_a_policy_without_the_predicate_refuses(
 
 
 @pytest.mark.parametrize(
-    "files",
+    ("files", "why"),
     [
-        pytest.param({"slsa/policy.json": "{"}, id="not JSON"),
-        pytest.param({}, id="no file"),
+        pytest.param(
+            {"slsa/policy.json": "{"},
+            "Expecting property name enclosed in double quotes",
+            id="not JSON",
+        ),
+        pytest.param({}, "[Errno 2] No such file or directory", id="no file"),
     ],
 )
 def test_a_policy_that_does_not_parse_refuses(
-    files: dict[str, str], render: Render, canon: Canon
+    files: dict[str, str], why: str, render: Render, canon: Canon
 ) -> None:
     """A policy that cannot be read is refused, never read as empty."""
     root = canon(files)
     done = render({})
     assert (done.status, done.err) == (0, "")
-    assert done.out.startswith(f"{FIX}: {root}/slsa/policy.json: "), done.out
+    assert done.out.startswith(f"{FIX}: {root}/slsa/policy.json: {why}"), done.out
 
 
 def test_an_image_with_no_identity_refuses(render: Render, canon: Canon) -> None:
