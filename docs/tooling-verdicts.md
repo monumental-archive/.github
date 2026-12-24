@@ -3984,25 +3984,42 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   runner at 4 h 29 min with no log, and sharding answered that (#2153):
   incremental mode reuses mutant results and still makes the whole
   first run.
-- **Sharded by file** (#2153). StrykerJS has no sharding of its own,
-  but its `--mutate` (10.1.1) names "the subset of files or just one
-  specific file to be mutated", and it replaces the config's list. So
-  the leg expands `mutate` against the tracked files, in order (a `!`
-  entry subtracts, as StrykerJS reads the list), sorts the result and
-  gives shard `k` of `n` (1 <= k <= n, #2199) every file whose index
-  `i` has `i % n == k - 1`, the round-robin cut of the other legs. The
-  matching is StrykerJS's minimatch, measured on 10.1.1's
-  `FileMatcher` and spelled for `PurePosixPath.full_match`: braces
-  expanded, a wildcard never
-  reaching a name that starts with `.` (`dot: false`), each file passed
-  back escaped so minimatch reads it literally. Red by name: a `mutate`
-  entry with a mutation range (`file:1-5`), which cannot be shared out
-  by file; an extglob; a file name `--mutate` cannot carry (a comma, or
-  a trailing range). A shard whose share is empty runs nothing and
-  counts zero. Eight shards first; the count and the timeout come from
-  the first sharded run, by #1530's rule, on monumental-archive#351.
-  The excluded count is each shard's own files', so its row says
+- **Sharded by mutant** (#3121; by file until then, #2153). StrykerJS
+  has no sharding of its own, and a file is not a share: under a static
+  mutant it runs every test, so one file's table can be more than a
+  runner's whole work. Every shard lists the whole `mutate` list,
+  expanded against the tracked files in order (a `!` entry subtracts, as
+  StrykerJS reads the list), and the listing is cut into pieces: a node
+  mutants change that lies in no other such node is one, and each node
+  directly inside it, with all inside that, is one more. Shard `k` of
+  `n` (1 <= k <= n, #2199) takes every piece whose index `i` has
+  `i % n == k - 1`, the round-robin cut of the other legs. The matching
+  is StrykerJS's minimatch, measured on 10.1.1's `FileMatcher` and
+  spelled for `PurePosixPath.full_match`: braces expanded, a wildcard
+  never reaching a name that starts with `.` (`dot: false`). Red by
+  name: a `mutate` entry with a mutation range (`file:1-5`), since the
+  leg takes whole files, and an extglob. A shard with nothing to judge
+  runs nothing. Eight shards first; the count and the timeout come from
+  the first sharded run, by #1530's rule, on monumental-archive#351. The
+  excluded count is of what each shard was dealt, so its row says
   `shard` and the totals sum it.
+- **A shard's run is told what is its own** (#3121). A `mutate` range
+  takes every mutant wholly inside it, never the outer one alone, so the
+  leg writes the run a config: the repository's, with `mutate` its
+  pieces' ranges (columns from 0, the listing's are from 1) and the
+  belt's Ignore plugin, `belt/stryker_dealt.mjs`, in `appendPlugins` and
+  `ignorers`. The plugin ignores a node that holds none of the shard's
+  own live mutants, whose places are the config's `dealt` key: StrykerJS
+  injects its options into a plugin declared with a `factory`. Told
+  instead which nodes to skip, 10.2.0 reported mutants no listing holds:
+  its `CallExpression` mutant (`f("a");` to `;`) stays only where it is
+  the one mutant in its subtree, and ignored ones are not counted. On a
+  scratch file of 33 mutants in 15 pieces, shards of 1 to 5 judged each
+  mutant once, as the whole run did. The plugin is a plain object: under
+  pnpm it cannot import StrykerJS's API. `ignorers` stays refused in a
+  repository's config, where it would exclude with no reason at any
+  site; the leg's excludes nothing, and one of a shard's own that is
+  left out is red by name.
 - **Progress in the job log.** The leg adds the built-in
   `progress-append-only` reporter and copies StrykerJS's output to the
   log as it runs, so a shard stopped by its timeout shows how far it
@@ -4099,10 +4116,10 @@ it 3/3/3/0 — an empty shard exits 0 and writes no `outcomes.json`, so
 the leg says "no mutants in this shard" and stays green. Excluded is a
 whole-population figure (a shard is cut after exclusion), reported the
 same by every shard and taken once: its row says `whole` (#2153),
-where TypeScript's, cut by file, says `shard` and is summed. The first runner run
-(release-lab, run 44205918375, 2026-11-18) measured shards of 5m02s to
-6m54s, mostly the cold toolchain install (163-221 s) and lab-pg's pgrx
-baseline. The larger consumer's run moved both (edtf #107, run
+where TypeScript's, cut by mutant, says `shard` and is summed. The
+first runner run (release-lab, run 44205918375, 2026-11-18) measured
+shards of 5m02s to 6m54s, mostly the cold toolchain install (163-221 s)
+and lab-pg's pgrx baseline. The larger consumer's run moved both (edtf #107, run
 44840394536, 2026-11-21): 1535 mutants, 1300 killed, 130 survived,
 12 excluded, shard jobs of 12m36s to 22m47s. The spread was the
 default slice sharding: a slice is a run of whole files, so one shard
