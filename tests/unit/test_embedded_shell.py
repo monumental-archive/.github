@@ -3,8 +3,7 @@
 One row per guard branch of lint:workflow-shell, each driven through the
 same reader the lint uses and each asserting the MESSAGE, not just the
 outcome: a red that fires for the wrong reason looks exactly like a red
-that fires for the right one. The fix rows read the debt file back from
-disk after `--write`, never the verdict's own bookkeeping.
+that fires for the right one.
 
 The rows that run a task run the command in process as the task's file
 starts it, its words read from that file (#2706), in a tree the row
@@ -37,6 +36,9 @@ if TYPE_CHECKING:
 FOLDED_LINES = 3
 COUNTED_LINES = 5
 FINDINGS = 2
+
+# signer's sign.yml and its debt file, captured (tests/testdata/SOURCE.md).
+SIGNER = Path(__file__).resolve().parents[1] / "testdata" / "workflow-shell"
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:shell-embedded"
@@ -140,10 +142,10 @@ def test_at_the_ceiling_passes(
 ) -> None:
     """Fifteen counted lines is allowed with no entry."""
     t = ceiling_state.tree(workflow(step("Fits", 15)))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
-    assert "every run: block fits 15 lines or its debt entry" in out
+    assert "every run: block holds at most 15 lines, or exactly" in out
 
 
 def test_over_and_unlisted_is_red_by_file_and_step(
@@ -151,7 +153,7 @@ def test_over_and_unlisted_is_red_by_file_and_step(
 ) -> None:
     """Sixteen lines with no entry names the file, the step and the count."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert err.splitlines() == [
@@ -161,8 +163,8 @@ def test_over_and_unlisted_is_red_by_file_and_step(
             "(CONTRIBUTING.md)"
         ),
         (
-            f"{TASK}: 1 finding(s) — a run: block holds at most 15 lines, and the "
-            "debt file only shrinks"
+            f"{TASK}: 1 finding(s) — a run: block holds at most 15 lines, or "
+            "exactly the number its debt entry says"
         ),
     ]
 
@@ -173,85 +175,37 @@ def test_listed_and_equal_passes(
     """An entry naming the block at its count covers it."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
     t.debt.write_text(t.entry("Big", 16))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
-    out, err = capfd.readouterr()
-    assert (rc, err) == (0, "")
-    assert "lowers the entry" not in out
+    rc = es.ceiling([str(t.wf)], t.debt)
+    assert (rc, capfd.readouterr().err) == (0, "")
 
 
-def test_listed_and_grown_is_red(
+def test_an_entry_whose_block_fits_is_red(
     ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A block past its entry's number is red, naming both numbers."""
-    t = ceiling_state.tree(workflow(step("Big", 17)))
-    t.debt.write_text("# header\n" + t.entry("Big", 16))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
-    err = capfd.readouterr().err
-    assert rc == 1
-    assert (
-        f"step 'Big' holds 17 lines, more than its debt entry's 16 "
-        f"({t.debt}:2) — the debt only shrinks"
-    ) in err
-
-
-def test_shrunk_but_over_passes_and_fix_lowers_it(
-    ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A shrunk block passes; fix writes the new number, nothing else."""
-    t = ceiling_state.tree(workflow(step("Big", 17), step("Other", 20)))
-    before = "# keep me\n" + t.entry("Big", 30) + t.entry("Other", 20)
-    t.debt.write_text(before)
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
-    out, err = capfd.readouterr()
-    assert (rc, err) == (0, "")
-    assert (
-        f"{t.debt}:2: the block now holds 17 lines — "
-        "mise run fix:workflow-shell lowers the entry"
-    ) in out
-    rc = es.ceiling([str(t.wf)], t.debt, write=True)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert "1 entry(ies) lowered, 0 removed" in out
-    assert t.debt.read_text() == "# keep me\n" + t.entry("Big", 17) + t.entry(
-        "Other", 20
-    )
-
-
-def test_entry_whose_block_fits_is_stale_and_fix_removes_it(
-    ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """An entry for a block now at the ceiling is red; fix drops it."""
+    """An entry for a block now at the ceiling excuses nothing."""
     t = ceiling_state.tree(workflow(step("Big", 15)))
     t.debt.write_text(t.entry("Big", 16))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert (
         f"{t.debt}:1: step 'Big' in {t.wf} now fits the ceiling (15 lines) "
-        "— remove the entry (mise run fix:workflow-shell)"
+        "— remove the entry\n"
     ) in err
-    es.ceiling([str(t.wf)], t.debt, write=True)
-    out = capfd.readouterr().out
-    assert "0 entry(ies) lowered, 1 removed" in out
-    assert t.debt.read_text() == "\n"
-    assert es.ceiling([str(t.wf)], t.debt, write=False) == 0
 
 
-def test_entry_naming_nothing_is_stale_and_fix_removes_it(
+def test_an_entry_naming_no_block_is_red(
     ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """An entry for a step that does not exist is red; fix drops it."""
+    """An entry for a step that does not exist is red by its line."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
     t.debt.write_text(t.entry("Big", 16) + t.entry("Gone", 40))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert (
-        f"{t.debt}:2: step 'Gone' in {t.wf} names no run: block "
-        "— remove the entry (mise run fix:workflow-shell)"
+        f"{t.debt}:2: step 'Gone' in {t.wf} names no run: block — remove the entry\n"
     ) in err
-    es.ceiling([str(t.wf)], t.debt, write=True)
-    assert t.debt.read_text() == t.entry("Big", 16)
 
 
 def test_unnamed_oversized_step_is_red(
@@ -259,7 +213,7 @@ def test_unnamed_oversized_step_is_red(
 ) -> None:
     """An oversized block in a step with no name cannot be keyed."""
     t = ceiling_state.tree(workflow(step(None, 16)))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert (
@@ -274,7 +228,7 @@ def test_duplicated_step_name_is_red_even_when_listed(
     """Two blocks sharing a name make the key ambiguous."""
     t = ceiling_state.tree(workflow(step("Twin", 16), step("Twin", 3)))
     t.debt.write_text(t.entry("Twin", 16))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert (
@@ -284,32 +238,15 @@ def test_duplicated_step_name_is_red_even_when_listed(
     ) in err
 
 
-def test_fix_never_adds_an_entry(
-    ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """An unlisted block stays red after fix, the file untouched."""
-    t = ceiling_state.tree(workflow(step("Big", 16)))
-    t.debt.write_text("# only a header\n")
-    rc = es.ceiling([str(t.wf)], t.debt, write=True)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert "0 entry(ies) lowered, 0 removed; it never adds one" in out
-    assert t.debt.read_text() == "# only a header\n"
-    assert es.ceiling([str(t.wf)], t.debt, write=False) == 1
-
-
 def test_no_debt_file_is_an_empty_debt(
     ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A repository without the file is held to the bare ceiling."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert "does not list it" in err
-    assert not t.debt.exists()
-    assert es.ceiling([str(t.wf)], t.debt, write=True) == 0
-    assert not t.debt.exists()
 
 
 def folded(name: str, lines: int, header: str = ">-") -> str:
@@ -372,7 +309,7 @@ def test_folded_over_the_ceiling_and_unlisted_is_red(
 ) -> None:
     """A `>-` block is no opt-out: sixteen lines is red by step."""
     t = headers.tree(workflow(folded("Fold", 16)))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert (
@@ -386,10 +323,10 @@ def test_folded_within_the_ceiling_passes(
 ) -> None:
     """A folded block at fifteen lines passes like a literal one."""
     t = headers.tree(workflow(folded("Fold", 15)))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
-    assert "every run: block fits 15 lines or its debt entry" in out
+    assert "every run: block holds at most 15 lines, or exactly" in out
 
 
 @pytest.mark.usefixtures("headers")
@@ -675,7 +612,7 @@ def test_an_alias_is_not_weighed_again(
     text = t.wf.read_text().replace("run: |", "run: &x |")
     t.wf.write_text(text + "      - name: Again\n        run: *x\n")
     t.debt.write_text(t.entry("Big", 16))
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert (rc, err) == (0, "")
 
@@ -732,17 +669,12 @@ def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_lint(
 def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_ceiling(
     ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """#2500: the readable files are judged; the unread one's entry is not.
-
-    Fix mode settles nothing while a file is unread: the entry it would
-    drop as naming no block is the unread file's.
-    """
+    """#2500: the readable files are judged; the unread one's entry is not."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
     gone = t.wf.parent / "gone.yml"
     gone.write_text("on: [push\n")
-    debt = f"{gone}\tOld\t20{ISSUE}\n"
-    t.debt.write_text(debt)
-    rc = es.ceiling([str(gone), str(t.wf)], t.debt, write=False)
+    t.debt.write_text(f"{gone}\tOld\t20{ISSUE}\n")
+    rc = es.ceiling([str(gone), str(t.wf)], t.debt)
     refusal, *rest = capfd.readouterr().err.splitlines()
     assert rc == 1
     assert refusal.startswith(f"{TASK}: {gone}: ")
@@ -753,16 +685,10 @@ def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_ceiling(
             "(CONTRIBUTING.md)"
         ),
         (
-            f"{TASK}: 2 finding(s) — a run: block holds at most 15 lines, and the "
-            "debt file only shrinks"
+            f"{TASK}: 2 finding(s) — a run: block holds at most 15 lines, or "
+            "exactly the number its debt entry says"
         ),
     ]
-    rc = es.ceiling([str(gone), str(t.wf)], t.debt, write=True)
-    out, err = capfd.readouterr()
-    [refusal] = err.splitlines()
-    assert (rc, out) == (1, "")
-    assert refusal.startswith(f"{TASK}: {gone}: ")
-    assert t.debt.read_text() == debt
 
 
 @pytest.mark.usefixtures("parser")
@@ -1006,7 +932,7 @@ def test_unformatted_shell_before_a_blank_line_stays_red(
 
 FIELDS = "an entry is <file>, <step name>, <lines>, `# <issue>`, tab-separated"
 NOT_A_COUNT = "is not a line count over the 15-line ceiling"
-NOTE = "the note is a `#` comment naming the issue that will remove the block"
+NOTE = "the note is a `#` comment naming an issue"
 MALFORMED_LINES_ROWS = [
     ("w.yml\tBig\t16\n", f"{FIELDS} — this line has 3 field(s)"),
     ("w.yml\t\t16\t# #1\n", f"{FIELDS} — this line has 4 field(s)"),
@@ -1016,13 +942,6 @@ MALFORMED_LINES_ROWS = [
     ("w.yml\tBig\t\u00b2\t# #1\n", f"'\u00b2' {NOT_A_COUNT}"),
     ("w.yml\tBig\t16\tsoon #1\n", NOTE),
     ("w.yml\tBig\t16\t# later\n", NOTE),
-    (
-        "w.yml\tBig\t16\t# canon helper: #1352\n",
-        (
-            "a note naming #1352 says `unassigned`: name the issue that removes "
-            "the block, or mark it unassigned"
-        ),
-    ),
 ]
 
 
@@ -1035,19 +954,6 @@ def test_malformed_lines(tmp_path: Path, line: str, message: str) -> None:
     entries, errors = es.read_debt(debt)
     assert entries == NOTHING
     assert errors == [f"{debt}:3: {message}"]
-
-
-def test_umbrella_with_unassigned_is_an_entry(tmp_path: Path) -> None:
-    """#1352 with `unassigned` reads; a longer number is another issue."""
-    debt = tmp_path / "debt.txt"
-    debt.write_text(
-        "w.yml\tA\t16\t# stele: #1352 unassigned\n"
-        "w.yml\tB\t16\t# canon helper: #13520\n",
-    )
-    entries, errors = es.read_debt(debt)
-    assert errors == NOTHING
-    steps = [e.step for e in entries]
-    assert steps == ["A", "B"]
 
 
 def test_listed_twice(tmp_path: Path) -> None:
@@ -1064,7 +970,7 @@ def test_malformed_line_reds_the_lint(
 ) -> None:
     """A bad line reaches the verdict, not just the parser."""
     t = Tree(tmp_path, workflow(step("Small", 2)), "w.yml\tBig\n")
-    rc = es.ceiling([str(t.wf)], t.debt, write=False)
+    rc = es.ceiling([str(t.wf)], t.debt)
     err = capfd.readouterr().err
     assert rc == 1
     assert "this line has 2 field(s)" in err
@@ -1244,7 +1150,6 @@ def planted(
     [
         ("lint:shell-embedded", "no workflows or actions, skipped"),
         ("lint:workflow-shell", "no workflows, actions or templates, skipped"),
-        ("fix:workflow-shell", "no workflows, actions or templates, skipped"),
         ("fix:shell-embedded", "no workflows or actions, skipped"),
     ],
 )
@@ -1341,27 +1246,15 @@ class Tasks:
     """The Done-when rows of #1544: task bodies under the same ceiling."""
 
     def __init__(self, tmp_path: Path) -> None:
-        """Give each row a scratch directory for the config and the debt."""
+        """Give each row a scratch directory for the config."""
         self.root = tmp_path
         self.cfg = self.root / "mise.toml"
-        self.debt = self.root / "debt.txt"
 
-    def enter(self, monkeypatch: pytest.MonkeyPatch, text: str, *, write: bool) -> None:
-        """Write the config, and run as the task that weighs it in this mode."""
+    def enter(self, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+        """Write the config, and run as the task that weighs it."""
         self.cfg.write_text(text)
-        monkeypatch.setenv(
-            "MISE_TASK_NAME", "fix:task-shell" if write else "lint:task-shell"
-        )
+        monkeypatch.setenv("MISE_TASK_NAME", "lint:task-shell")
         monkeypatch.setenv("ORG_FINDINGS", "")
-
-    def entry(self, name: str, lines: int, note: str = "# #1544 unassigned") -> str:
-        """Return one debt line naming this row's config.
-
-        Returns:
-            The tab-separated entry, newline-terminated.
-
-        """
-        return f"{self.cfg}\t{name}\t{lines}\t{note}\n"
 
 
 @pytest.fixture
@@ -1380,12 +1273,13 @@ def test_tasks_at_the_ceiling_passes(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Fifteen counted lines, comments and blanks free, needs no entry."""
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    out, err = capfd.readouterr()
-    assert (rc, err) == (0, "")
-    assert "every task body fits 15 lines or its debt entry (0 over" in out
+    """Fifteen counted lines pass, comments and blanks free."""
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15))
+    rc = es.task_ceiling([str(tasks_state.cfg)])
+    assert (rc, capfd.readouterr()) == (
+        0,
+        ("task-shell: every task body fits 15 lines\n", ""),
+    )
 
 
 def test_a_config_that_is_not_toml_is_refused_by_name(
@@ -1393,17 +1287,17 @@ def test_a_config_that_is_not_toml_is_refused_by_name(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """An undecodable config is a refusal naming it, in each mode (#1681)."""
+    """An undecodable config is a refusal naming it (#1681)."""
     with pytest.raises(decoded.UndecodableError) as refused:
         decoded.load_toml(b"lint")
     why = str(refused.value)
-    for write, label in ((False, "lint:task-shell"), (True, "fix:task-shell")):
-        tasks_state.enter(monkeypatch, "lint", write=write)
-        rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=write)
-        out, err = capfd.readouterr()
-        assert (rc, out) == (1, "")
-        assert err.splitlines()[0] == f"{label}: {tasks_state.cfg}: not TOML: {why}"
-        assert len(err.splitlines()) == (1 if write else 2)
+    tasks_state.enter(monkeypatch, "lint")
+    rc = es.task_ceiling([str(tasks_state.cfg)])
+    out, err = capfd.readouterr()
+    assert (rc, out) == (1, "")
+    refusal, tally = err.splitlines()
+    assert refusal == f"lint:task-shell: {tasks_state.cfg}: not TOML: {why}"
+    assert tally.startswith("lint:task-shell: 1 finding(s) — ")
 
 
 def test_tasks_that_is_not_a_table_is_refused_by_name(
@@ -1412,8 +1306,8 @@ def test_tasks_that_is_not_a_table_is_refused_by_name(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`tasks = 1` has no bodies to weigh; it is named, not a crash."""
-    tasks_state.enter(monkeypatch, "tasks = 1\n", write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    tasks_state.enter(monkeypatch, "tasks = 1\n")
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     out, err = capfd.readouterr()
     assert (rc, out) == (1, "")
     assert err.splitlines()[0] == (
@@ -1426,11 +1320,10 @@ def test_an_undecodable_config_does_not_hide_the_rest(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """#2500: the decoded config is judged; the unread one's entries are not.
+    """#2500: the decoded config is judged, and no task file on its own.
 
-    With a config unread, a task file is not known to be undeclared, so
-    an entry keyed by one is not judged either; and fix mode writes
-    nothing.
+    With a config unread, a task file is not known to be undeclared: it
+    may be the unread config's.
     """
     with pytest.raises(decoded.UndecodableError) as refused:
         decoded.load_toml(b"lint")
@@ -1439,73 +1332,44 @@ def test_an_undecodable_config_does_not_hide_the_rest(
     other.mkdir()
     second = other / "mise.toml"
     second.write_text(config(other, lint_a=16))
+    config(tasks_state.root, fix_b=16)
     task = tasks_state.root / "mise-tasks" / "fix" / "b"
-    debt = (
-        tasks_state.entry("lint:old", 20) + f"{task}\tfix:b\t20\t# #1544 unassigned\n"
-    )
-    tasks_state.debt.write_text(debt)
-    files = [str(tasks_state.cfg), str(second)]
-    tasks_state.enter(monkeypatch, "lint", write=False)
-    rc = es.task_ceiling(files, tasks_state.debt, write=False)
+    files = [str(tasks_state.cfg), str(second), str(task)]
+    tasks_state.enter(monkeypatch, "lint")
+    rc = es.task_ceiling(files)
     out, err = capfd.readouterr()
     assert (rc, out) == (1, "")
     assert err.splitlines() == [
         f"lint:task-shell: {tasks_state.cfg}: not TOML: {why}",
         (
             f"lint:task-shell: {second}: task 'lint:a' holds a body of 16 lines, "
-            f"over the 15-line ceiling, and {tasks_state.debt} does not list it — "
-            "move the logic out (CONTRIBUTING.md)"
+            "over the 15-line ceiling — move the logic out (CONTRIBUTING.md)"
         ),
         (
             "lint:task-shell: 2 finding(s) — task shell lives in a file of at most "
-            "15 lines, the debt file only shrinks, and no task runs `mise run` "
-            "unanswered"
+            "15 lines, and no task runs `mise run` unanswered"
         ),
     ]
-    tasks_state.enter(monkeypatch, "lint", write=True)
-    rc = es.task_ceiling(files, tasks_state.debt, write=True)
-    out, err = capfd.readouterr()
-    assert (rc, out) == (1, "")
-    assert err == f"fix:task-shell: {tasks_state.cfg}: not TOML: {why}\n"
-    assert tasks_state.debt.read_text() == debt
 
 
-def test_no_debt_file_and_no_long_body_passes(
+def test_a_body_over_the_ceiling_is_red_by_name(
     tasks_state: Tasks,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A repository with nothing over the ceiling carries no file."""
-    tasks_state.enter(
-        monkeypatch, config(tasks_state.root, lint_a=3, fix_a=4), write=False
-    )
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert "task-shell: every task body fits" in out
-    assert not tasks_state.debt.exists()
-
-
-def test_over_the_ceiling_and_unlisted_is_red_by_name(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Sixteen lines with no entry is red, naming the task."""
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=16), write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    """Sixteen lines is red, naming the task."""
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=16))
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     err = capfd.readouterr().err
     assert rc == 1
     assert err.splitlines() == [
         (
             f"lint:task-shell: {tasks_state.cfg}: task 'lint:a' holds a body of 16 "
-            f"lines, over the 15-line ceiling, and {tasks_state.debt} does not list "
-            "it — move the logic out (CONTRIBUTING.md)"
+            "lines, over the 15-line ceiling — move the logic out (CONTRIBUTING.md)"
         ),
         (
             "lint:task-shell: 1 finding(s) — task shell lives in a file of at most "
-            "15 lines, the debt file only shrinks, and no task runs `mise run` "
-            "unanswered"
+            "15 lines, and no task runs `mise run` unanswered"
         ),
     ]
 
@@ -1520,8 +1384,8 @@ def test_a_run_string_is_red_naming_the_file_and_task(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`run = "echo x"` is shell outside a file."""
-    tasks_state.enter(monkeypatch, '[tasks."lint:x"]\nrun = "echo x"\n', write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    tasks_state.enter(monkeypatch, '[tasks."lint:x"]\nrun = "echo x"\n')
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     err = capfd.readouterr().err
     assert rc == 1
     assert (
@@ -1538,8 +1402,8 @@ def test_a_run_list_holding_a_string_is_red(
 ) -> None:
     """A string beside a task reference is shell in a `run`."""
     text = '[tasks."cov:a"]\nrun = [{ task = "test" }, "echo x"]\n'
-    tasks_state.enter(monkeypatch, text, write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    tasks_state.enter(monkeypatch, text)
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     err = capfd.readouterr().err
     assert rc == 1
     assert f"{tasks_state.cfg}: task 'cov:a' carries shell in `run`" in err
@@ -1552,8 +1416,8 @@ def test_a_run_list_of_task_references_is_green(
 ) -> None:
     """coverage:adopt's shape: references alone are mise's sequence."""
     text = '[tasks."cov:a"]\nrun = [{ task = "cov:start" }, { task = "test" }]\n'
-    tasks_state.enter(monkeypatch, text, write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    tasks_state.enter(monkeypatch, text)
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
     assert "every task body fits 15 lines" in out
@@ -1566,8 +1430,8 @@ def test_a_file_that_names_nothing_is_red(
 ) -> None:
     """A stanza's `file` that is not there has no shell to hold."""
     text = '[tasks."lint:x"]\nfile = "mise-tasks/lint/x"\n'
-    tasks_state.enter(monkeypatch, text, write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    tasks_state.enter(monkeypatch, text)
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     err = capfd.readouterr().err
     assert rc == 1
     gone = tasks_state.root / "mise-tasks" / "lint" / "x"
@@ -1583,13 +1447,13 @@ def test_a_file_names_its_env_like_mise(
     text = config(tasks_state.root, lint_a=16).replace(
         '"mise-tasks/', '"{{ env.ORG_PROBE_DIR }}/mise-tasks/'
     )
-    tasks_state.enter(monkeypatch, text, write=False)
+    tasks_state.enter(monkeypatch, text)
     monkeypatch.setenv("ORG_PROBE_DIR", str(tasks_state.root))
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     assert rc == 1
     assert "task 'lint:a' holds a body of 16 lines" in capfd.readouterr().err
     monkeypatch.delenv("ORG_PROBE_DIR")
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    rc = es.task_ceiling([str(tasks_state.cfg)])
     assert rc == 1
     assert (
         f"lint:task-shell: {tasks_state.cfg}: task 'lint:a': `file = "
@@ -1623,9 +1487,9 @@ def test_a_belt_config_weighs_its_own_tracked_files(
         '[env]\nORG_BELT_DIR = "anything"\n'
         '[tasks."lint:a"]\nfile = "{{ env.ORG_BELT_DIR }}/tasks/lint/a"\n',
     )
-    tasks_state.enter(monkeypatch, "", write=False)
+    tasks_state.enter(monkeypatch, "")
     monkeypatch.setenv("ORG_BELT_DIR", str(delivered.parent.parent.parent))
-    rc = es.task_ceiling([str(cfg), str(tracked)], tasks_state.debt, write=False)
+    rc = es.task_ceiling([str(cfg), str(tracked)])
     err = capfd.readouterr().err
     assert rc == 1
     assert f"{cfg}: task 'lint:a' holds a body of 16 lines" in err
@@ -1638,13 +1502,11 @@ def test_an_undeclared_task_file_is_a_task_of_its_own(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A file in mise-tasks/ no stanza names is weighed, keyed by its path."""
+    """A file in mise-tasks/ no stanza names is weighed, named by its path."""
     config(tasks_state.root, lint_a=16)
     path = tasks_state.root / "mise-tasks" / "lint" / "a"
-    tasks_state.enter(monkeypatch, "", write=False)
-    rc = es.task_ceiling(
-        [str(tasks_state.cfg), str(path)], tasks_state.debt, write=False
-    )
+    tasks_state.enter(monkeypatch, "")
+    rc = es.task_ceiling([str(tasks_state.cfg), str(path)])
     err = capfd.readouterr().err
     assert rc == 1
     assert f"{path}: task 'lint:a' holds a body of 16 lines" in err
@@ -1697,224 +1559,38 @@ def test_the_leading_set_line_is_not_counted(source: str, weight: int) -> None:
     assert es.task_weight(source) == weight
 
 
-def test_listed_passes(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A body at or under its entry is green."""
-    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20))
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=20), write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    out, err = capfd.readouterr()
-    assert (rc, err) == (0, "")
-    assert "(1 over the ceiling, all listed)" in out
-
-
-def test_listed_body_that_grew_is_red(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A body past its entry's number is red; the debt only shrinks."""
-    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20))
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=21), write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    err = capfd.readouterr().err
-    assert rc == 1
-    assert (
-        f"{tasks_state.cfg}: task 'lint:a' holds 21 lines, more than its debt "
-        f"entry's 20 ({tasks_state.debt}:1) — the debt only shrinks"
-    ) in err
-
-
-def test_stale_entries_are_red(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """An entry whose body fits, or is gone, is red by its line."""
-    tasks_state.debt.write_text(
-        tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30)
-    )
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    err = capfd.readouterr().err
-    assert rc == 1
-    assert (
-        f"{tasks_state.debt}:1: task 'lint:a' in {tasks_state.cfg} now fits the "
-        "ceiling "
-        "(15 lines) — remove the entry (mise run fix:task-shell)"
-    ) in err
-    assert (
-        f"{tasks_state.debt}:2: task 'lint:gone' in {tasks_state.cfg} names no "
-        "task body "
-        "— remove the entry (mise run fix:task-shell)"
-    ) in err
-
-
-def test_shrunk_entry_is_noted_and_lowered(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A body that shrank is green; fix writes its new number."""
-    tasks_state.debt.write_text("# head\n" + tasks_state.entry("lint:a", 20))
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=18), write=False)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert out == (
-        f"{tasks_state.debt}:2: the body now holds 18 lines — mise run "
-        "fix:task-shell lowers the entry\ntask-shell: every task body fits 15 "
-        "lines or its debt entry (1 over the ceiling, all listed)\n"
-    )
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=18), write=True)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert "1 entry(ies) lowered, 0 removed" in out
-    assert tasks_state.debt.read_text() == "# head\n" + tasks_state.entry("lint:a", 18)
-
-
-def test_fix_removes_stale_and_never_adds_to_a_file(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """With a debt file, fix settles it down and leaves new bodies red."""
-    tasks_state.debt.write_text(
-        tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30)
-    )
-    tasks_state.enter(
-        monkeypatch, config(tasks_state.root, lint_a=20, lint_b=17), write=True
-    )
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert "0 entry(ies) lowered, 1 removed" in out
-    assert tasks_state.debt.read_text() == tasks_state.entry("lint:a", 20)
-    tasks_state.enter(
-        monkeypatch, config(tasks_state.root, lint_a=20, lint_b=17), write=False
-    )
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    err = capfd.readouterr().err
-    assert rc == 1
-    assert "task 'lint:b' holds a body of 17 lines" in err
-
-
-def test_fix_generates_an_absent_file(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """With no debt file, fix writes every body over the ceiling."""
-    tasks_state.enter(
-        monkeypatch, config(tasks_state.root, lint_a=16, lint_b=3, fix_c=40), write=True
-    )
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert f"generated {tasks_state.debt} with 2 entry(ies)" in out
-    text = tasks_state.debt.read_text()
-    assert text.startswith(es.TASK_HEADER)
-    assert text.removeprefix(es.TASK_HEADER) == tasks_state.entry(
-        "lint:a", 16
-    ) + tasks_state.entry("fix:c", 40)
-    tasks_state.enter(
-        monkeypatch,
-        config(tasks_state.root, lint_a=16, lint_b=3, fix_c=40),
-        write=False,
-    )
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    out, err = capfd.readouterr()
-    assert (rc, err) == (0, "")
-    assert "(2 over the ceiling, all listed)" in out
-
-
-def test_fix_with_nothing_over_writes_no_file(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A repository with nothing over the ceiling gets no debt file."""
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=3), write=True)
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
-    out = capfd.readouterr().out
-    assert rc == 0
-    assert out == "fix:task-shell: every task body fits; no debt file needed\n"
-    assert not tasks_state.debt.exists()
-
-
-def test_umbrella_is_1544(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A task note naming #1544 must say `unassigned`; #1352 is any issue."""
-    tasks_state.debt.write_text(
-        tasks_state.entry("lint:a", 20, "# canon helper: #1544")
-        + tasks_state.entry("lint:b", 20, "# #1352"),
-    )
-    tasks_state.enter(
-        monkeypatch, config(tasks_state.root, lint_a=20, lint_b=20), write=False
-    )
-    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    err = capfd.readouterr().err
-    assert rc == 1
-    assert (
-        f"{tasks_state.debt}:1: a note naming #1544 says `unassigned`: name the issue "
-        "that removes the body, or mark it unassigned"
-    ) in err
-    assert "task 'lint:a' holds a body of 20 lines" in err
-    assert "lint:b" not in err
-
-
-def test_listed_twice_names_the_task(tasks_state: Tasks) -> None:
-    """A duplicate entry is named as a task, not a step."""
-    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20) * 2)
-    _, errors = es.read_debt(tasks_state.debt, es.TASKS)
-    assert errors == [
-        f"{tasks_state.debt}:2: task 'lint:a' in {tasks_state.cfg} is listed twice"
-    ]
-
-
 def test_non_tasks_carry_nothing(tasks_state: Tasks) -> None:
     """A non-table task, and one with neither `run` nor `file`, carry nothing."""
     tasks_state.cfg.write_text('[tasks]\nalias = "x"\n[tasks.d]\ndepends = ["alias"]\n')
-    bodies, findings, refused = es.task_files([str(tasks_state.cfg)])
-    assert (bodies, findings, refused) == ([], [], {})
+    assert es.task_files([str(tasks_state.cfg)]) == ([], [])
 
 
-def test_tracked_long_body_is_red_then_generated(
+def test_a_long_task_file_is_red_though_a_debt_file_lists_it(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The lint reaches the helper; fix generates; the lint goes green."""
+    """#3097: a task file has a ceiling and no list that excuses it."""
     planted.write("mise.toml", config(planted.root, lint_a=16))
+    planted.write("security/task-shell-debt.txt", "mise.toml\tlint:a\t16\t# #1\n")
     assert planted.task("lint:task-shell") == 1
-    assert (
-        "mise.toml: task 'lint:a' holds a body of 16 lines, over the 15-line "
-        "ceiling, and security/task-shell-debt.txt does not list it"
-    ) in capfd.readouterr().err
-    assert planted.task("fix:task-shell") == 0
-    out = capfd.readouterr().out
-    assert "generated security/task-shell-debt.txt with 1 entry(ies)" in out
-    assert planted.task("lint:task-shell") == 0
-    assert "(1 over the ceiling, all listed)" in capfd.readouterr().out
+    assert capfd.readouterr() == (
+        "",
+        (
+            "lint:task-shell: mise.toml: task 'lint:a' holds a body of 16 lines, over"
+            " the 15-line ceiling — move the logic out (CONTRIBUTING.md)\n"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file of at most 15"
+            " lines, and no task runs `mise run` unanswered\n"
+        ),
+    )
 
 
-@pytest.mark.parametrize(
-    ("name", "message"),
-    [
-        ("lint:task-shell", "no mise config or task file tracked, skipped"),
-        ("fix:task-shell", "no mise config or task file tracked, skipped"),
-    ],
-)
 def test_no_mise_config_skips_clean(
-    planted: Planted, name: str, message: str, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tree tracking no mise config skips both tasks by name."""
-    assert (planted.task(name), capfd.readouterr()) == (0, (f"{name}: {message}\n", ""))
+    """A tree tracking no mise config skips the task by name."""
+    assert (planted.task("lint:task-shell"), capfd.readouterr()) == (
+        0,
+        ("lint:task-shell: no mise config or task file tracked, skipped\n", ""),
+    )
 
 
 def test_untracked_config_is_not_read(
@@ -1928,8 +1604,8 @@ def test_untracked_config_is_not_read(
     )
 
 
-# `--ceiling` and `--task-ceiling` exit by the verdict, `main(argv)` called
-# in the test process (#1697), as each task's file starts it.
+# `--ceiling` exits by the verdict, `main(argv)` called in the test
+# process (#1697), as the task's file starts it.
 def test_exit_status(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """Red is exit 1 with the finding on stderr; green is exit 0."""
     planted.write(W, workflow(step("Big", 16)))
@@ -1943,21 +1619,46 @@ def test_exit_status(planted: Planted, capfd: pytest.CaptureFixture[str]) -> Non
     assert green == 0, err
 
 
-def test_task_ceiling_exit_status(
+@pytest.mark.parametrize("lines", [17, 19])
+def test_a_listed_block_is_held_to_its_exact_number(
+    planted: Planted, capfd: pytest.CaptureFixture[str], lines: int
+) -> None:
+    """#3097: one line shorter or longer than its entry, still over: red."""
+    planted.write(W, workflow(step("Big", lines)))
+    planted.write("security/workflow-shell-debt.txt", f"# why\n{W}\tBig\t18{ISSUE}\n")
+    assert planted.task("lint:workflow-shell") == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"lint:workflow-shell: {W}:8: step 'Big' holds {lines} lines, and its entry"
+            " (security/workflow-shell-debt.txt:2) says 18: an entry's number is exact,"
+            f" so write {lines} there by hand\n"
+            "lint:workflow-shell: 1 finding(s) — a run: block holds at most 15 lines,"
+            " or exactly the number its debt entry says\n"
+        ),
+    )
+
+
+def test_the_signers_one_entry_is_exact(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`--task-ceiling` red, then green when listed."""
-    planted.write("mise.toml", config(planted.root, lint_a=16))
-    red = planted.task("lint:task-shell")
-    _out, said = capfd.readouterr()
+    """The org's one listed block, captured beside its list, is green."""
     planted.write(
-        "security/task-shell-debt.txt", "mise.toml\tlint:a\t16\t# #1544 unassigned\n"
+        ".github/workflows/sign.yml", (SIGNER / "signer-sign.yml").read_bytes()
     )
-    green = planted.task("lint:task-shell")
-    _out, err = capfd.readouterr()
-    assert red == 1
-    assert "task 'lint:a' holds a body of 16 lines" in said
-    assert green == 0, err
+    planted.write(
+        "security/workflow-shell-debt.txt", (SIGNER / "signer-debt.txt").read_bytes()
+    )
+    assert (planted.task("lint:workflow-shell"), capfd.readouterr()) == (
+        0,
+        (
+            (
+                "workflow-shell: every run: block holds at most 15 lines, or exactly"
+                " the number its debt entry says\n"
+            ),
+            "",
+        ),
+    )
 
 
 # A task never executes `mise run` (#764), held by lint:task-shell over
@@ -1983,7 +1684,7 @@ def nested(body: str) -> list[str]:
         path.write_text(OPENING + body)
         cfg = root / "mise.toml"
         cfg.write_text('[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n')
-        bodies, _, _ = es.task_files([str(cfg)])
+        bodies, _ = es.task_files([str(cfg)])
         return [f.removeprefix(f"{path}") for f in es.nested(bodies)]
 
 
@@ -2374,27 +2075,8 @@ def test_an_over_block_after_a_small_one_is_red(
 ) -> None:
     """The small block first: every block is weighed, not up to one that fits."""
     t = ceiling_state.tree(workflow(step("Small", 2), step("Big", 16)))
-    assert es.ceiling([str(t.wf)], t.debt, write=False) == 1
+    assert es.ceiling([str(t.wf)], t.debt) == 1
     assert "step 'Big' holds a run: block of 16 lines" in capfd.readouterr().err
-
-
-def test_a_stale_entry_ahead_of_a_kept_one_is_dropped_alone() -> None:
-    """Settling drops line 1 and keeps line 2."""
-    verdict = es.Verdict([], {}, {1}, [])
-    assert es.settled("gone\nkept\n", verdict) == "kept\n"
-
-
-def test_fix_writes_a_generated_file_where_its_directories_do_not_exist(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The debt file's directories are made, however deep."""
-    debt = tasks_state.root / "security" / "debt" / "task-shell.txt"
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=16), write=True)
-    assert es.task_ceiling([str(tasks_state.cfg)], debt, write=True) == 0
-    assert f"generated {debt} with 1 entry(ies)" in capfd.readouterr().out
-    assert debt.read_text().endswith(tasks_state.entry("lint:a", 16))
 
 
 @pytest.mark.parametrize(
@@ -2464,7 +2146,7 @@ def test_every_task_of_a_config_is_read_past_one_with_nothing(
         '[tasks."lint:b"]\nfile = "gone"\n[tasks."lint:c"]\nrun = "echo"\n'
         '[tasks."lint:d"]\nfile = "mise-tasks/lint/d"\n',
     )
-    bodies, findings, _ = es.task_files([str(tasks_state.cfg)])
+    bodies, findings = es.task_files([str(tasks_state.cfg)])
     assert [b.name for b in bodies] == ["lint:d"]
     assert findings == [
         f"{tasks_state.cfg}: task 'lint:b': {tasks_state.root / 'gone'} is not a file",
@@ -2493,7 +2175,7 @@ def test_every_config_and_task_file_is_read(tmp_path: Path) -> None:
     toml = one / "mise-tasks" / "fix" / "c.toml"
     toml.write_text("")
     files = [str(one / "mise.toml"), str(two / "mise.toml"), str(other)]
-    bodies, findings, _ = es.task_files([*files, str(toml), str(undeclared)])
+    bodies, findings = es.task_files([*files, str(toml), str(undeclared)])
     assert [(b.config, b.name, b.file) for b in bodies] == [
         (str(one / "mise.toml"), "lint:a", one / "mise-tasks" / "lint" / "a"),
         (str(two / "mise.toml"), "lint:a", two / "mise-tasks" / "lint" / "a"),
@@ -2624,6 +2306,17 @@ def test_a_switch_alone_runs_on_the_tracked_files(
     assert not capfd.readouterr().err
 
 
+@pytest.mark.parametrize("mode", [("--ceiling", "debt.txt"), ("--task-ceiling",)])
+def test_a_ceiling_writes_nothing(
+    planted: Planted, capfd: pytest.CaptureFixture[str], mode: tuple[str, ...]
+) -> None:
+    """`--write` beside a ceiling is a usage error, never read as either."""
+    with pytest.raises(SystemExit) as ended:
+        planted.main("--write", *mode)
+    assert ended.value.code == 2
+    assert "not allowed with argument --write" in capfd.readouterr().err
+
+
 def test_the_lint_reds_every_file_with_a_finding(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -2686,25 +2379,6 @@ def test_write_reformats_and_counts(
     assert [p.read_text() for p in files] == [want, want]
 
 
-def test_write_settles_both_debt_files(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`--ceiling` and `--task-ceiling` with `--write` settle, never lint."""
-    planted.write(W, workflow(step("Big", 16)))
-    debt = planted.write("debt.txt", f"{W}\tBig\t20{ISSUE}\n")
-    assert planted.main("--ceiling", "debt.txt", "--write") == 0
-    assert debt.read_text() == f"{W}\tBig\t16{ISSUE}\n"
-    planted.write("mise.toml", config(planted.root, lint_a=16))
-    monkeypatch.setenv("MISE_TASK_NAME", "fix:task-shell")
-    assert planted.main("--task-ceiling", "task-debt.txt", "--write") == 0
-    assert (
-        (planted.root / "task-debt.txt")
-        .read_text()
-        .endswith("mise.toml\tlint:a\t16\t# #1544 unassigned\n")
-    )
-    assert "fix:task-shell: no debt file; generated" in capfd.readouterr().out
-
-
 def test_a_marker_may_end_the_body() -> None:
     """A last line with no line break still carries its marker."""
     assert es.excused(f"mise run x  {MARKED}", 0) is True
@@ -2724,7 +2398,7 @@ def test_every_file_is_weighed(
     """A block over the ceiling is red though a later file is read after it."""
     big = ceiling_state.tree(workflow(step("Big", 16)))
     small = ceiling_state.tree(workflow(step("Small", 2)))
-    assert es.ceiling([str(big.wf), str(small.wf)], big.debt, write=False) == 1
+    assert es.ceiling([str(big.wf), str(small.wf)], big.debt) == 1
     assert f"{big.wf}:8: step 'Big' holds a run: block of 16 lines" in (
         capfd.readouterr().err
     )
@@ -2734,55 +2408,12 @@ def test_an_entry_after_a_stale_one_is_judged(
     ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An entry naming no block does not end the judging of the next."""
-    t = ceiling_state.tree(workflow(step("Big", 16)))
-    t.debt.write_text(t.entry("Gone", 20) + t.entry("Big", 20))
-    assert es.ceiling([str(t.wf)], t.debt, write=False) == 1
-    out, err = capfd.readouterr()
-    assert out == (
-        f"{t.debt}:2: the block now holds 16 lines — {es.SETTLE} lowers the entry\n"
-    )
-    assert (
-        f"{t.debt}:1: step 'Gone' in {t.wf} names no run: block — remove the entry"
-        in err
-    )
-
-
-def test_an_undeclared_task_files_entry_is_judged(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Every config read: an entry keyed by a task file is held like any."""
-    config(tasks_state.root, lint_a=3)
-    path = tasks_state.root / "mise-tasks" / "lint" / "a"
-    tasks_state.debt.write_text(f"{path}\tlint:a\t20\t# #1544 unassigned\n")
-    tasks_state.enter(monkeypatch, "", write=False)
-    rc = es.task_ceiling(
-        [str(tasks_state.cfg), str(path)], tasks_state.debt, write=False
-    )
-    assert rc == 1
-    assert (
-        f"{tasks_state.debt}:1: task 'lint:a' in {path} now fits the ceiling (3 lines)"
-    ) in capfd.readouterr().err
-
-
-def test_a_read_configs_entry_is_judged_past_an_unread_one(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """One config refused: an entry keyed by another config is still held."""
-    other = tasks_state.root / "other"
-    other.mkdir()
-    second = other / "mise.toml"
-    second.write_text(config(other, lint_a=3))
-    tasks_state.debt.write_text(f"{second}\tlint:gone\t20\t# #1544 unassigned\n")
-    tasks_state.enter(monkeypatch, "lint", write=False)
-    files = [str(tasks_state.cfg), str(second)]
-    assert es.task_ceiling(files, tasks_state.debt, write=False) == 1
-    assert (
-        f"{tasks_state.debt}:1: task 'lint:gone' in {second} names no task body"
-    ) in capfd.readouterr().err
+    t = ceiling_state.tree(workflow(step("Fits", 2)))
+    t.debt.write_text(t.entry("Gone", 20) + t.entry("Fits", 20))
+    assert es.ceiling([str(t.wf)], t.debt) == 1
+    err = capfd.readouterr().err
+    assert f"{t.debt}:1: step 'Gone' in {t.wf} names no run: block" in err
+    assert f"{t.debt}:2: step 'Fits' in {t.wf} now fits the ceiling (2 lines)" in err
 
 
 def test_a_task_file_that_does_not_read_is_not_its_configs_refusal(
@@ -2790,7 +2421,7 @@ def test_a_task_file_that_does_not_read_is_not_its_configs_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The body's own refusal ends the command; the config is not refused."""
-    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=3), write=False)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=3))
     (tasks_state.root / "mise-tasks" / "lint" / "a").write_bytes(
         OPENING.encode() + b"\xff\n"
     )
@@ -2825,7 +2456,7 @@ def test_the_ceiling_names_a_workflow_that_is_not_utf8(
     path = tmp_path / "w.yml"
     path.write_bytes(NOT_UTF8)
     monkeypatch.setenv("MISE_TASK_NAME", "lint:workflow-shell")
-    assert es.ceiling([str(path)], tmp_path / "debt.txt", write=False) == 1
+    assert es.ceiling([str(path)], tmp_path / "debt.txt") == 1
     at = len(NOT_UTF8) - 2
     assert capfd.readouterr().err.splitlines()[0] == (
         f"lint:workflow-shell: {path}: not UTF-8: byte {at} cannot be decoded"

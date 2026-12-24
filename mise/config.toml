@@ -219,7 +219,7 @@ ORG_COVERAGE_RUN = "{% set gate = get_env(name='ORG_GATE_COVERAGE_RUN', default=
 # every bash a task starts can call `org_finding` and
 # `org_finding_annotated` (and `org_tracked`, mise/tracked.sh, #1986)
 # with no source line of its own. A source line
-# per file would grow every body lint:task-shell holds to its debt.
+# per file would grow every body lint:task-shell holds to its ceiling.
 # The file is the belt's own (mise/findings.sh), located through
 # ORG_BELT_DIR like every delivered config, so it holds wherever that
 # is stated: the clone's belt-dir.toml, the canon's tracked one,
@@ -782,13 +782,10 @@ dir = "{{cwd}}"
 #
 # ORDER IS A PREREQUISITE. A fixer that reads what another writes
 # names it in `depends`: fix:go on fix:go-tidy (golangci-lint loads the
-# module), fix:task-shell on fix:shell (it counts the lines of the
-# bodies shfmt rewrites), fix:workflow-shell on fix:shell-embedded (it
-# counts the lines of the run: blocks shfmt rewrites), fix:pg-schema on
-# fix:rust (the snapshot is generated from the source fix:rust
-# rewrites). No other pair has an order. Within a fixer the formatter
-# is the last pass, so no pass after it hands the tree back
-# unformatted.
+# module), fix:pg-schema on fix:rust (the snapshot is generated from
+# the source fix:rust rewrites). No other pair has an order. Within a
+# fixer the formatter is the last pass, so no pass after it hands the
+# tree back unformatted.
 depends = ["fix:*"]
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/_default"
 
@@ -1793,7 +1790,7 @@ lock = "worktree"
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/shell-embedded"
 
 [tasks."lint:workflow-shell"]
-description = "A `run:` block holds at most 15 lines; the blocks over it are a debt file that only shrinks"
+description = "A `run:` block holds at most 15 lines; a block over it is listed in a debt file at its exact count"
 dir = "{{cwd}}"
 # A workflow step is the least reusable place logic can be and the
 # hardest to test: the canon's tests for it cut the shell out of the YAML
@@ -1803,15 +1800,17 @@ dir = "{{cwd}}"
 # lines per block, heredoc bodies included (a config file written inline
 # is a file that should be tracked).
 #
-# The blocks over it are listed in security/workflow-shell-debt.txt by
-# file and step name, each with the issue that moves it. A repository
-# with no block over the ceiling carries no debt file and passes: a
-# missing file is an empty debt. The list only shrinks: red on a block
-# over the ceiling and not listed, on a listed block that grew, on an
+# A block that has to stay over it is listed in
+# security/workflow-shell-debt.txt by file and step name, with its exact
+# line count and an issue (#3097). A repository with no block over the
+# ceiling carries no debt file and passes: a missing file is an empty
+# debt. Red on a block over the ceiling and not listed, on a listed block
+# whose count is not the number written, whichever way it moved, on an
 # entry whose block is gone or now fits, and on an oversized block whose
 # step has no name or shares it (the name is the key; line numbers rot).
-# There is no per-block ignore: the debt file is the one exception.
-# Where the logic goes is CONTRIBUTING.md's rule.
+# So the number is always true, and changing it is a line a reviewer
+# reads: no task writes it. There is no per-block ignore: the debt file
+# is the one exception. Where the logic goes is CONTRIBUTING.md's rule.
 #
 # The counter is belt/embedded_shell.py's reader, the one that hands
 # values to shfmt and shellcheck in lint:shell-embedded: the parser
@@ -1823,20 +1822,8 @@ dir = "{{cwd}}"
 # and one that tracks no workflow skips clean.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/workflow-shell"
 
-[tasks."fix:workflow-shell"]
-description = "Lower shrunk entries in the workflow-shell debt file and remove stale ones"
-dir = "{{cwd}}"
-depends = ["fix:shell-embedded"]
-lock = "worktree"
-# The write-mode sibling of lint:workflow-shell (#1352). It settles the
-# debt down — a listed block that shrank but is still over the ceiling
-# gets its new number, an entry whose block is gone or now fits is
-# removed — and never adds an entry: a block over the ceiling that is not
-# listed stays red until its logic moves out.
-file = "{{ env.ORG_BELT_DIR }}/tasks/fix/workflow-shell"
-
 [tasks."lint:task-shell"]
-description = "Task shell lives in files of at most 15 lines: no `run` holds shell, no task runs `mise run` unanswered, and the files over the ceiling are a debt file that only shrinks"
+description = "Task shell lives in files of at most 15 lines: no `run` holds shell, and no task runs `mise run` unanswered"
 dir = "{{cwd}}"
 # lint:workflow-shell's ceiling on the second place shell lives (#1544).
 # Task shell is the largest body of logic in the org that no coverage
@@ -1857,30 +1844,12 @@ dir = "{{cwd}}"
 # dispatching by name is the job, a `# nested-mise: <why>` comment on or
 # above the line answers for it, and stays lintable.
 #
-# A repository's bodies over the ceiling are listed in its
-# security/task-shell-debt.txt by declaring config and task name, each
-# with the issue that extracts it; the canon carries none, every body of
-# its own fits (#2191). Red on a body over the ceiling and not listed,
-# on a listed body that grew, and on an entry whose body is gone or now
-# fits. No per-task ignore: the debt file is the one exception. Where
-# the logic goes is CONTRIBUTING.md's rule. The selection is every mise
-# config by name and every file in a task directory, tracked only.
-# Universal: a repository with a body over the ceiling carries its own
-# debt file, and one with no mise config skips clean.
+# Red on a body over the ceiling. No list excuses one (#3097), and there
+# is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.
+# The selection is every mise config by name and every file in a task
+# directory, tracked only. Universal: a repository with no mise config
+# skips clean.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/task-shell"
-
-[tasks."fix:task-shell"]
-description = "Generate the task-shell debt file, or lower shrunk entries and remove stale ones"
-dir = "{{cwd}}"
-depends = ["fix:shell"]
-lock = "worktree"
-# The write-mode sibling of lint:task-shell (#1544). With no debt file it
-# generates one listing every body over the ceiling: that is how the file
-# is written, in the pull request that takes the pin, and never by hand.
-# With a debt file it only settles it down, as fix:workflow-shell does: a
-# listed body that shrank gets its new number, an entry whose body is gone
-# or now fits is removed, and nothing is added.
-file = "{{ env.ORG_BELT_DIR }}/tasks/fix/task-shell"
 
 [tasks."fix:shell"]
 description = "Rewrite shell to canonical format (shfmt)"
