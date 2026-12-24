@@ -351,6 +351,83 @@ def plant(old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
+def job_text(text: str, job_id: str) -> str:
+    """Cut one job out of a workflow's text.
+
+    Returns:
+        The job, from its id's line to the last line under it.
+
+    Raises:
+        AssertionError: the workflow has no such job.
+
+    """
+    job = re.search(
+        rf"^  {re.escape(job_id)}:\n(?:(?: {{4}}.*)?\n)+", text, re.MULTILINE
+    )
+    if job is None:
+        raise AssertionError(job_id)
+    return job[0]
+
+
+def blocks(text: str) -> list[str]:
+    """Cut `text` into its runs of lines between blank lines.
+
+    Returns:
+        Each run, with the blank line that ends it.
+
+    """
+    return re.findall(r"(?:.+\n)+\n?", text)
+
+
+def block(text: str, marker: str) -> str:
+    """Cut the one block of `text` that holds `marker`.
+
+    Returns:
+        The block, whole.
+
+    Raises:
+        AssertionError: no block holds `marker`, or more than one does.
+
+    """
+    held = [run for run in blocks(text) if marker in run]
+    if len(held) != 1:
+        raise AssertionError(marker)
+    return held[0]
+
+
+def test_a_block_is_cut_whatever_its_pins() -> None:
+    """A bot moves a step's commit and version, never what cuts it."""
+    commit = "0" * 40
+    restore = (
+        "      # The `gate` job alone saves it (#3115).\n"
+        "      - name: Restore the tool cache (unsigned gate only)\n"
+        f"        uses: actions/cache/restore@{commit} # v9.8.7\n\n"
+    )
+    install = (
+        "      - name: Install mise and the pinned toolchain\n"
+        f"        uses: jdx/mise-action@{commit} # v9.8.7\n"
+        "        with:\n"
+        "          version: 9.8.7\n\n"
+    )
+    coverage = f"  coverage:\n    steps:\n\n{restore}{install}"
+    mutants = f"  rust-mutants:\n    steps:\n\n{restore}{install}"
+    text = f"jobs:\n{coverage}  # What a change touches.\n{mutants}"
+    job = job_text(text, "coverage")
+    assert job == coverage
+    assert block(job, "- name: Restore the tool cache") == restore
+    assert block(job, "- name: Install mise") == install
+    with pytest.raises(AssertionError, match=r"^- name: Install mise$"):
+        block(text, "- name: Install mise")
+    with pytest.raises(AssertionError, match=r"^- name: Save$"):
+        block(text, "- name: Save")
+
+
+def test_a_job_that_is_not_there_is_named() -> None:
+    """Another job's text is never cut in its place."""
+    with pytest.raises(AssertionError, match=r"^coverage$"):
+        job_text("jobs:\n  coverage-upload:\n    steps:\n", "coverage")
+
+
 TOOL_SAVE_IF = (
     "        if: >-\n"
     "          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.leg == 'test'\n"
@@ -412,33 +489,38 @@ NAMES_TOOLS = (
     "          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}\n"
     f"        run: '{TOOL_NAME}'\n\n"
 )
-RESTORES_TOOLS = (
-    "      # unattested-path: same standing as the `gate` job's tool cache,\n"
-    "      # whose marker says what restoring it spends: this job signs and\n"
-    "      # publishes nothing either. The `gate` job alone saves it (#3115).\n"
-    "      - name: Restore the tool cache (unsigned gate only)\n"
-    "        id: tool-cache\n"
-    "        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
-    " # v6.1.0\n"
-    "        with:\n"
-    "          path: ${{ steps.tool-key.outputs.dir }}\n"
-    "          key: ${{ steps.tool-key.outputs.key }}\n"
-    f"{TOOL_KEYS}\n"
-)
-INSTALLS_TOOLS = (
-    "      - name: Install mise and the pinned toolchain\n"
-    "        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01"
-    " # v5.6.2\n"
-    "        with:\n"
-    "          version: 2026.12.10\n"
-    "          cache: false\n\n"
-)
+
+
+def restores_tools() -> str:
+    """Cut the coverage job's restore of the tool cache from ci.yml.
+
+    Returns:
+        The step and its comment, at whatever commit the file pins.
+
+    """
+    return block(
+        job_text(real(), "coverage"),
+        "- name: Restore the tool cache (unsigned gate only)",
+    )
+
+
+def installs_tools() -> str:
+    """Cut the coverage job's install, the step after that restore.
+
+    Returns:
+        The step, at whatever commit and version the file pins.
+
+    """
+    steps = blocks(job_text(real(), "coverage"))
+    step = steps[steps.index(restores_tools()) + 1]
+    assert "- name: Install mise and the pinned toolchain\n" in step
+    return step
 
 
 def test_a_job_that_drops_the_tool_cache_is_named() -> None:
     """Planted: the first job after the gate to restore it does not."""
     assert_named(
-        plant(RESTORES_TOOLS, ""),
+        plant(restores_tools(), ""),
         "coverage: restores the tool cache, or does not, unlisted",
     )
 
@@ -446,7 +528,7 @@ def test_a_job_that_drops_the_tool_cache_is_named() -> None:
 def test_a_tool_cache_restored_before_it_is_named_is_no_restore_of_it() -> None:
     """Planted: the restore's key is a step's that has not run."""
     assert_named(
-        plant(NAMES_TOOLS + RESTORES_TOOLS, RESTORES_TOOLS + NAMES_TOOLS),
+        plant(NAMES_TOOLS + restores_tools(), restores_tools() + NAMES_TOOLS),
         "coverage: restores the tool cache, or does not, unlisted",
     )
 
@@ -454,7 +536,7 @@ def test_a_tool_cache_restored_before_it_is_named_is_no_restore_of_it() -> None:
 def test_a_tool_cache_restored_after_the_install_is_named() -> None:
     """Planted: the install fetched every tool already."""
     assert_named(
-        plant(RESTORES_TOOLS + INSTALLS_TOOLS, INSTALLS_TOOLS + RESTORES_TOOLS),
+        plant(restores_tools() + installs_tools(), installs_tools() + restores_tools()),
         "coverage: restores the tool cache after its install",
     )
 
@@ -478,7 +560,7 @@ def test_a_second_save_of_the_tool_cache_is_named() -> None:
         "          key: ${{ steps.tool-cache.outputs.cache-primary-key }}\n\n"
     )
     assert_named(
-        plant(RESTORES_TOOLS, RESTORES_TOOLS + save),
+        plant(restores_tools(), restores_tools() + save),
         "coverage: saves the tool cache, or does not, unlike the gate",
     )
 
