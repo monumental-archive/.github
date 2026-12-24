@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [3.1.0](https://github.com/monumental-archive/.github/compare/v3.0.0...v3.1.0) - 2026-12-24
+
+### Added
+
+- record an untaken go guard once (#3155) ([#3157](https://github.com/monumental-archive/.github/pull/3157))
+
 ## [3.0.0](https://github.com/monumental-archive/.github/compare/v2.1.1...v3.0.0) - 2026-12-24
 
 ### Breaking
