@@ -1574,6 +1574,25 @@ def test_a_survivor_in_a_file_no_test_runs_is_not_covered(
     )
 
 
+def test_a_survivor_in_a_file_of_declarations_is_a_survivor(
+    planted: Planted,
+) -> None:
+    """Go's profile never names a file with no statement: silence, too."""
+    planted.adopt()
+    planted.write("a/a.go", 'package a\n\ntype D struct {\n\tN int `json:"n"`\n}\n')
+    planted.cover_lines(b=[(3, 5, 1)])
+    planted.report("a", Row("SURVIVED", 4, "string_literal", 8, '`json:"n"`', "``"))
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:4:8 string_literal"
+        + ' `json:"n"` -> ``\n'
+        + summary_line((2, 1, 1, 0, 0, 0))
+    )
+
+
 def test_a_record_of_another_type_at_an_untested_site_names_the_type(
     records: Records,
 ) -> None:
