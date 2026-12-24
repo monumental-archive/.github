@@ -554,3 +554,15 @@ def test_a_plan_of_the_wrong_shape_is_refused_by_name(
     tree.stele_writes(document)
     status, _, err = tree.prepare()
     assert (status, err) == (1, f"{COMMAND}: {refusal}\n")
+
+
+def test_a_plan_that_does_not_decode_carries_its_file(tree: Tree) -> None:
+    """The plan stele wrote is the subject, by its path (#3116)."""
+    tree.stele_writes('{"a": ')
+    plan = tree.root / "plan.json"
+    with pytest.raises(decoded.UndecodableError) as caught:
+        prepare_release.prepare("o/r", plan, tree.root / "outputs")
+    assert (caught.value.subject, str(caught.value)) == (
+        str(plan),
+        "Expecting value: line 1 column 7 (char 6)",
+    )

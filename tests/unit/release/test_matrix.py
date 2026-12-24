@@ -409,13 +409,12 @@ NAME = "docker/pgrx-base-images.toml"
 def test_a_mapping_that_is_not_toml_is_refused(
     rows_state: Rows, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Named as not TOML, with the parser's reason."""
-    code = launcher.ended(
-        lambda: matrix.main(["pgrx-extension", rows_state.mapping("[build\n"), "16"])
-    )
+    """Named by its path, with the parser's reason."""
+    mapping = rows_state.mapping("[build\n")
+    code = launcher.ended(lambda: matrix.main(["pgrx-extension", mapping, "16"]))
     out, err = capfd.readouterr()
     assert (code, out) == (1, "")
-    assert err.startswith(f"::error::matrix: {NAME} is not TOML: "), err
+    assert err.startswith(f"::error::matrix: {mapping}: Expected ']'"), err
 
 
 def test_each_wrong_shape_is_refused_by_name(

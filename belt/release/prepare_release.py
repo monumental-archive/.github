@@ -148,9 +148,7 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
     status = derive(repo, plan_path, LOCKFILE if locked else "")
     if status != 0:
         return status
-    plan = decoded.as_object(
-        decoded.load_json(plan_path.read_bytes()), "the release plan"
-    )
+    plan = decoded.as_object(decoded.json_file(plan_path), "the release plan")
     emit(outputs, f"branch={RELEASE_BRANCH}")
     if plan.get("release") is not True:
         print("nothing to release")

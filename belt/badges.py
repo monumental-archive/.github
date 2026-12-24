@@ -546,7 +546,7 @@ def continuous_image(tree: Tree) -> str:
     """
     policy = ROOT / stele_findings.POLICY
     try:
-        document = decoded.load_json(policy.read_bytes())
+        document = decoded.json_file(policy)
     except (OSError, decoded.UndecodableError) as error:
         raise UnderivedError(f"{policy} does not parse: {error}") from None
     found: object = document

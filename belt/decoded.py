@@ -21,6 +21,11 @@ parsed from the decoded bytes with their line breaks untouched: each
 parser judges its own, so the lone CR TOML refuses stays refused, and
 a refusal's position counts the document's own characters.
 
+A file that is one JSON or TOML document is read through `json_file` or
+`toml_file`, whose refusal carries the file as its subject (#3116). The
+loaders take bytes, for what is not a file the caller reads: a tool's
+output, a request's answer.
+
 XML is read for its elements alone (#2664): each element's name and
 attributes, in document order, which is all a test runner's JUnit
 report carries that the belt reads. A document type declaration is
@@ -47,7 +52,8 @@ from xml.parsers import expat
 from belt import findings
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
+    from pathlib import Path
 
 # The deepest JSON nesting load_json reads. The deepest document the
 # canon reads today, a CycloneDX SBOM's nested components, is under 40.
@@ -55,13 +61,14 @@ MAX_DEPTH = 512
 
 
 class UndecodableError(findings.RefusedError, ValueError):
-    """A document refused: the text says what was wrong, never where.
+    """A document refused: the words say what was wrong.
 
-    A refusal (#2706): a command that lets it go is ended by the
-    launcher with its words as one finding, never a traceback. A
-    catcher that knows the file raises its own refusal with that
-    subject, `from` this one. It is a `ValueError` too, as it was
-    first: a catcher that names `ValueError` catches it still.
+    The subject is the file where one was read (`toml_file`,
+    `json_file`), and empty where the bytes were handed in (#3116). A
+    refusal (#2706): a command that lets it go is ended by the
+    launcher with its words as one finding, never a traceback. It is a
+    `ValueError` too, as it was first: a catcher that names
+    `ValueError` catches it still.
     """
 
 
@@ -226,6 +233,46 @@ def load_toml(source: bytes) -> dict[str, object]:
         table,
         "the document",  # pragma: no mutate -- tomllib's top level is always a table
     )
+
+
+def _file[T](path: Path, load: Callable[[bytes], T]) -> T:
+    """Decode a file's bytes with `load`, a refusal carrying the file.
+
+    Returns:
+        What `load` returns.
+
+    Raises:
+        UndecodableError: `load` refused the bytes, in its words; the
+            subject is the path.
+
+    """
+    try:
+        return load(path.read_bytes())
+    except UndecodableError as err:
+        raise UndecodableError(str(err), subject=str(path)) from None
+
+
+def json_file(path: Path) -> object:
+    """Read a file that is one strict JSON document (#3116).
+
+    A file that cannot be read is the system's `OSError`, which names
+    it: whether the file is there is the caller's question.
+
+    Returns:
+        The value, to be narrowed by the caller.
+
+    """
+    return _file(path, load_json)
+
+
+def toml_file(path: Path) -> dict[str, object]:
+    """Read a file that is one TOML document, as `json_file` reads JSON.
+
+    Returns:
+        The top-level table.
+
+    """
+    return _file(path, load_toml)
 
 
 type Element = tuple[str, dict[str, str]]

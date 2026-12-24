@@ -22,7 +22,7 @@ and writes each, then goes on to check the workspace's policy.
 from pathlib import Path
 
 from belt import findings
-from belt.decoded import UndecodableError, as_array, as_object, load_toml
+from belt.decoded import UndecodableError, as_array, as_object, toml_file
 
 # The file is named as the task passed it: `deny.toml` for the top
 # workspace, `<dir>/deny.toml` for another (#2009).
@@ -63,7 +63,7 @@ def refusals(config: str) -> list[findings.RefusedError]:
     """
     source = Path(config)
     try:
-        named = advisories(load_toml(source.read_bytes()))
+        named = advisories(toml_file(source))
     except UndecodableError as error:
         return [findings.RefusedError(str(error), subject=str(source))]
     return [

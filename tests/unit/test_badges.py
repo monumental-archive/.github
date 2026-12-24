@@ -380,7 +380,7 @@ def test_a_reuse_that_does_not_parse_is_refused(render: Render) -> None:
     """REUSE.toml that is not TOML: the reader's refusal."""
     done = render({"REUSE.toml": "version = \n"})
     assert done.status == 1
-    assert done.err.startswith(f"{FIX}: REUSE.toml does not parse: "), done.err
+    assert done.err.startswith(f"{FIX}: REUSE.toml: "), done.err
 
 
 def test_no_download_location_says_so(render: Render) -> None:

@@ -19,6 +19,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import json
+import re
 import sys
 from typing import TYPE_CHECKING
 
@@ -436,9 +437,10 @@ def test_a_report_the_loader_refuses_is_red_by_its_reason(
     tree.stub(report, 0)
     status = tree.run("lint")
     out, err = capfd.readouterr()
-    assert (status, err.splitlines()) == (
+    said = re.sub(r"\S+/report\.json: ", "REPORT: ", err)
+    assert (status, said) == (
         1,
-        [f"lint:biome: biome's JSON report could not be read: {reason}"],
+        f"lint:biome: REPORT: biome's JSON report could not be read: {reason}\n",
     )
     assert "clean across" not in out
 

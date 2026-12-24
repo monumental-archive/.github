@@ -144,7 +144,7 @@ def rooted() -> bool:
 
     """
     try:
-        table = decoded.load_toml(Path(MANIFEST).read_bytes())
+        table = decoded.toml_file(Path(MANIFEST))
     except decoded.UndecodableError:
         return False
     return "workspace" in table

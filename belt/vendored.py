@@ -132,7 +132,7 @@ class Lint:
         """Hold one manifest's keys and [files] to the tree it covers."""
         mdir = posixpath.dirname(manifest)
         try:
-            head = decoded.load_toml(Path(manifest).read_bytes())
+            head = decoded.toml_file(Path(manifest))
             files = decoded.as_object(head.get("files", {}), "[files]")
         except (OSError, decoded.UndecodableError) as err:
             self.red(f"{manifest} cannot be read: {err}")

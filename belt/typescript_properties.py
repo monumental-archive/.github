@@ -424,7 +424,7 @@ def reported(report: Path) -> dict[str, int]:
 
     """
     try:
-        return report_runs(decoded.load_json(report.read_bytes()))
+        return report_runs(decoded.json_file(report))
     except OSError as err:
         raise findings.RefusedError(
             f"no vitest JSON report at {report} ({err.__class__.__name__})"
@@ -578,7 +578,7 @@ def leaked(listing: Path, files: list[str]) -> list[str]:
         Those files, in the order given.
 
     """
-    found = listed_files(decoded.load_json(listing.read_bytes()))
+    found = listed_files(decoded.json_file(listing))
     return [f for f in files if str(Path(f).resolve()) in found]
 
 

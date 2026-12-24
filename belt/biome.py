@@ -45,7 +45,7 @@ import tempfile
 from pathlib import Path
 
 from belt import biome_config, biome_suppressions, findings, tracked
-from belt.decoded import UndecodableError, is_object, load_json
+from belt.decoded import UndecodableError, is_object, json_file
 from belt.skipped import skipped
 
 FILES = (
@@ -125,7 +125,7 @@ def counts(report: Path) -> list[int] | None:
 
     """
     try:
-        document = load_json(report.read_bytes())
+        document = json_file(report)
     except OSError:
         return None
     summary = document.get("summary") if is_object(document) else None
@@ -151,7 +151,7 @@ def lint(paths: list[str]) -> int:
     """
     config = ["--config-path", GENERATED]
     with tempfile.TemporaryDirectory() as work:
-        report = Path(work) / "report.json"  # pragma: no mutate -- only biome reads it
+        report = Path(work) / "report.json"
         subprocess.run(
             [
                 "biome",
@@ -167,7 +167,7 @@ def lint(paths: list[str]) -> int:
             found = counts(report)
         except UndecodableError as err:
             raise findings.RefusedError(
-                f"biome's JSON report could not be read: {err}"
+                f"biome's JSON report could not be read: {err}", subject=err.subject
             ) from err
     if found is None:
         raise findings.RefusedError(

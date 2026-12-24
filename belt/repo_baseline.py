@@ -424,7 +424,7 @@ def load(path: Path) -> dict[str, object]:
         Its object.
 
     """
-    return decoded.as_object(decoded.load_json(path.read_bytes()), path.name)
+    return decoded.as_object(decoded.json_file(path), path.name)
 
 
 class Baseline:

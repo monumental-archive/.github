@@ -526,6 +526,18 @@ def test_a_belt_config_with_no_mypy_pin_is_refused_by_where(
     assert str(refused.value) == where
 
 
+def test_a_belt_config_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """The belt's config.toml is the subject (#3116)."""
+    path = tmp_path / "config.toml"
+    path.write_text("[tools")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        python_types.pinned(tmp_path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expected ']' at the end of a table declaration (at end of document)",
+    )
+
+
 def test_the_pin_is_the_belt_config_s_mypy(tmp_path: Path) -> None:
     """The version `pipx:mypy` is pinned at."""
     (tmp_path / "config.toml").write_text('[tools]\n"pipx:mypy" = "1.2.3"\n')

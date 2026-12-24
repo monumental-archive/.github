@@ -1964,3 +1964,15 @@ def test_a_value_is_written_as_jq_prints_it() -> None:
         "3",
         '["é"]',
     ]
+
+
+def test_a_settings_file_that_does_not_decode_carries_its_path(tmp_path: Path) -> None:
+    """The settings file is the subject, by its path (#3116)."""
+    path = tmp_path / "baseline.json"
+    path.write_text('{"a": ')
+    with pytest.raises(decoded.UndecodableError) as caught:
+        rb.load(path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expecting value: line 1 column 7 (char 6)",
+    )

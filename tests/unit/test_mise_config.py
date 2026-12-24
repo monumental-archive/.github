@@ -188,7 +188,7 @@ def test_a_config_that_is_not_toml_carries_its_file(
         caller(cfg)
     assert (refused.value.subject, str(refused.value)) == (
         str(cfg),
-        f"not TOML: {parser.value}",
+        str(parser.value),
     )
 
 

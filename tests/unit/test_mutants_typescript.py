@@ -1599,6 +1599,18 @@ def test_an_unreadable_config_is_red(
     assert capfd.readouterr() == ("", "")
 
 
+def test_a_list_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """The file holding the `mutate` list is the subject (#3116)."""
+    path = tmp_path / "stryker.config.json"
+    path.write_text('{"a": ')
+    with pytest.raises(decoded.UndecodableError) as caught:
+        mutants_typescript.population(str(path))
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expecting value: line 1 column 7 (char 6)",
+    )
+
+
 # minimatch's braces, expanded before `full_match` reads a pattern.
 ROWS: tuple[tuple[str, list[str]], ...] = (
     ("a.{ts,tsx}", ["a.ts", "a.tsx"]),

@@ -214,7 +214,7 @@ def tools_of(path: Path) -> dict[str, Pin] | None:
         `tools` is some other value.
 
     """
-    tools = decoded.load_toml(path.read_bytes()).get("tools", {})
+    tools = decoded.toml_file(path).get("tools", {})
     if not decoded.is_object(tools):
         return None
     return {

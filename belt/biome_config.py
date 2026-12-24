@@ -73,6 +73,7 @@ from belt.decoded import (
     as_object,
     is_object,
     is_strings,
+    json_file,
     load_json,
 )
 from belt.tracked import tracked
@@ -224,7 +225,7 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for manifest in manifests:
         try:
-            document = load_json(manifest.read_bytes())
+            document = json_file(manifest)
         except OSError, UndecodableError:
             continue
         if not is_object(document):
@@ -445,11 +446,12 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
     if not path.is_file():
         return set()
     try:
-        document = load_json(path.read_bytes())
+        document = json_file(path)
     except UndecodableError as bad:
         raise findings.RefusedError(
-            f"{path} is not valid JSON",
-            [str(bad), "it declares only this repository's biome domains"],
+            str(bad),
+            ["it declares only this repository's biome domains"],
+            subject=bad.subject,
         ) from bad
     claimed, problems = declaration(document, identity)
     if problems:
@@ -505,7 +507,7 @@ def run(
     delivered = MISE / "biome-org.json"
     try:
         org = as_object(
-            load_json(delivered.read_bytes()),
+            json_file(delivered),
             "the document",
         )
         config, silenced = generate(org, claimed, domains, nursery, resolved)

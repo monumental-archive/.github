@@ -173,7 +173,7 @@ def stored(path: Path) -> dict[str, dict[str, float]]:
     """
     if not path.is_file():
         return {}
-    doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+    doc = decoded.as_object(decoded.json_file(path), str(path))
     return {
         task: {
             unit: decoded.as_number(seconds, f"{path}: {task}: {unit}")
@@ -253,7 +253,7 @@ def load(directory: Path) -> list[dict[str, object]]:
 
     """
     return [
-        decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+        decoded.as_object(decoded.json_file(path), str(path))
         for path in sorted(directory.rglob(f"*{RAN}"))
     ]
 

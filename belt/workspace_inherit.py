@@ -54,7 +54,7 @@ from belt.decoded import (
     as_object,
     as_str,
     is_strings,
-    load_toml,
+    toml_file,
 )
 from belt.skipped import skipped
 
@@ -180,7 +180,7 @@ def workspace_package(root: Path) -> dict[str, object]:
     """
     manifest = root / "Cargo.toml"
     try:
-        doc = load_toml(manifest.read_bytes())
+        doc = toml_file(manifest)
         workspace = as_object(doc.get("workspace", {}), "workspace")
         return as_object(workspace.get("package", {}), "workspace.package")
     except (OSError, UndecodableError) as exc:

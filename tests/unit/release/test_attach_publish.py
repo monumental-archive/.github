@@ -290,7 +290,7 @@ def test_manifest_that_is_not_json(
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err.startswith(
-        "::error::attach-publish: published-manifest.json is not JSON:"
+        "::error::attach-publish: published-manifest.json: Expecting property name"
     ), err
 
 

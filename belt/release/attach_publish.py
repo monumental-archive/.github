@@ -76,10 +76,10 @@ def build_subjects(path: pathlib.Path) -> list[str]:
     if not path.is_file() or path.stat().st_size == 0:
         return []
     try:
-        doc = decoded.load_json(path.read_bytes())
+        doc = decoded.json_file(path)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"{path} is not JSON: {err}", annotate=True
+            str(err), subject=err.subject, annotate=True
         ) from err
     if not decoded.is_object(doc):
         raise findings.RefusedError(f"{path} is not a JSON object", annotate=True)

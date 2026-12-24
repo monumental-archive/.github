@@ -610,6 +610,21 @@ def test_a_plan_field_that_does_not_decode_is_refused_by_name(
     assert forge.calls() == []
 
 
+def test_a_plan_that_does_not_decode_is_red_on_its_file(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The plan is the finding's subject, by its path (#3116)."""
+    forge.plan.write_text('{"a": ')
+    forge.forge(PLANNED)
+    status, out, err = forge.run("open", capfd)
+    assert (status, out, err) == (
+        1,
+        "",
+        f"{COMMAND}: {forge.plan}: Expecting value: line 1 column 7 (char 6)\n",
+    )
+    assert forge.calls() == []
+
+
 @pytest.mark.parametrize(
     ("paths", "refused"),
     [

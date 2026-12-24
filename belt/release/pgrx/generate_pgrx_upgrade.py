@@ -147,7 +147,7 @@ def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
 
     """
     rows = decoded.as_object(
-        decoded.load_toml(table.read_bytes()).get("build", {}), f"[build] in {table}"
+        decoded.toml_file(table).get("build", {}), f"[build] in {table}"
     )
     images = [
         (pg, decoded.as_str(ref, f"pg{pg} in {table}")) for pg, ref in rows.items()

@@ -199,10 +199,9 @@ def test_an_unparsable_file_is_refused_by_name(
     with pytest.raises(findings.RefusedError) as refused:
         pl.reuse()
     assert not isinstance(refused.value, pl.UnderivedError)
-    assert (refused.value.subject, refused.value.status) == ("", 1)
+    assert (refused.value.subject, refused.value.status) == ("REUSE.toml", 1)
     assert str(refused.value) == (
-        "REUSE.toml does not parse: Expected ']]' at the end of an array"
-        " declaration (at line 1, column 14)"
+        "Expected ']]' at the end of an array declaration (at line 1, column 14)"
     )
     assert capfd.readouterr() == ("", "")
 

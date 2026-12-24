@@ -270,7 +270,7 @@ def test_a_failing_tool_is_the_steps_status(
     ("mode", "message"),
     [
         ("nameless", "dist/amd64.spdx.json .name is not a string"),
-        ("garbled", "dist/amd64.spdx.json is not JSON: "),
+        ("garbled", "dist/amd64.spdx.json: Expecting value: "),
         ("listed", "dist/amd64.spdx.json is not an object"),
     ],
 )

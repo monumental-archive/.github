@@ -33,7 +33,7 @@ from belt.decoded import (
     as_object,
     is_strings,
     load_text,
-    load_toml,
+    toml_file,
 )
 
 DECLARE = "say which is the project's in .badge-states: 'licence <SPDX expression>'"
@@ -123,14 +123,8 @@ def reuse() -> dict[str, object]:
     Returns:
         Its top-level table.
 
-    Raises:
-        findings.RefusedError: it does not parse, in the loader's words.
-
     """
-    try:
-        return load_toml(pathlib.Path("REUSE.toml").read_bytes())
-    except UndecodableError as error:
-        raise findings.RefusedError(f"REUSE.toml does not parse: {error}") from error
+    return toml_file(pathlib.Path("REUSE.toml"))
 
 
 def licence(config: dict[str, object]) -> str:

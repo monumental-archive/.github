@@ -54,9 +54,7 @@ def members(root: Path) -> set[str]:
             status=REFUSED,
         )
     try:
-        policy = decoded.as_object(
-            decoded.load_json((root / POLICY).read_bytes()), "the policy"
-        )
+        policy = decoded.as_object(decoded.json_file(root / POLICY), "the policy")
         population = decoded.as_object(policy.get("population"), "population")
         listed = decoded.as_array(population.get("repositories"), "repositories")
         names = {

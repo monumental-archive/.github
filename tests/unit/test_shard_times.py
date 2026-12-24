@@ -335,6 +335,18 @@ def test_a_shards_report_off_its_shape_is_refused_by_file(
     assert str(caught.value) == f"{path}{message}"
 
 
+def test_a_shards_report_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """A shard's report that is not JSON, named by its path (#3116)."""
+    path = tmp_path / f"x{shard.RAN}"
+    path.write_text('{"a": ')
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard_times.collect(tmp_path)
+    assert (caught.value.subject, str(caught.value)) == (
+        str(path),
+        "Expecting value: line 1 column 7 (char 6)",
+    )
+
+
 def test_merge_writes_the_kept_times_over_the_stored(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:

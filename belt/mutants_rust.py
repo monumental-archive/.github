@@ -606,7 +606,7 @@ def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
         verdict.runs.append(f"{run.name}: cargo mutants wrote no outcomes.json")
         return
     try:
-        document = decoded.load_json(outcomes.read_bytes())
+        document = decoded.json_file(outcomes)
     except decoded.UndecodableError as err:
         verdict.runs.append(f"{run.name}: outcomes.json: {err}")
         return

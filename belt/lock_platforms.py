@@ -44,7 +44,7 @@ from belt.decoded import (
     is_array,
     is_object,
     load_text,
-    load_toml,
+    toml_file,
 )
 from belt.skipped import skipped
 from belt.tracked import has
@@ -323,7 +323,7 @@ def configured(path: pathlib.Path) -> dict[str, Rows]:
         TOML, or whose `tools` is not a table, is refused by `decoded`.
 
     """
-    doc = load_toml(path.read_bytes())
+    doc = toml_file(path)
     tools = as_object(doc.get("tools", {}), "tools")
     out: dict[str, Rows] = {}
     for tool, value in tools.items():
@@ -373,7 +373,7 @@ def lock_entries(path: pathlib.Path) -> list[Entry]:
         `decoded`, naming which.
 
     """
-    data = load_toml(path.read_bytes())
+    data = toml_file(path)
     out: list[Entry] = []
     for tool, entries in as_object(data.get("tools", {}), "tools").items():
         listed: list[object] = entries if is_array(entries) else [entries]

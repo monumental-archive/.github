@@ -221,7 +221,7 @@ def collect(directory: Path) -> dict[str, Times]:
     """
     out: dict[str, Times] = {}
     for path in sorted(directory.rglob(f"*{shard.RAN}")):
-        doc = decoded.as_object(decoded.load_json(path.read_bytes()), str(path))
+        doc = decoded.as_object(decoded.json_file(path), str(path))
         runner = decoded.as_str(doc.get("runner"), f"{path}: runner")
         if runner not in FORMATS:
             continue

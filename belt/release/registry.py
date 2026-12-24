@@ -384,7 +384,7 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
 
     """
     try:
-        meta = decoded.as_object(decoded.load_json(path.read_bytes()), "the metadata")
+        meta = decoded.as_object(decoded.json_file(path), "the metadata")
         digest = decoded.as_str(
             meta.get("containerimage.digest"), "containerimage.digest"
         )

@@ -365,7 +365,7 @@ def check_config(path: str) -> None:
 
     """
     try:
-        config = read_config(decoded.load_json(Path(path).read_bytes()))
+        config = read_config(decoded.json_file(Path(path)))
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
             f"{path} is not readable JSON: {err}", subject=LANGUAGE
@@ -629,9 +629,7 @@ def population(path: str, lines: Lines | None = None) -> list[str]:
         findings.RefusedError: the list cannot be shared out.
 
     """
-    mutate = decoded.as_object(decoded.load_json(Path(path).read_bytes()), path).get(
-        "mutate"
-    )
+    mutate = decoded.as_object(decoded.json_file(Path(path)), path).get("mutate")
     if not decoded.is_strings(mutate):
         raise findings.RefusedError(f"{path} names no `mutate` list")
     every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
@@ -1068,7 +1066,7 @@ def taken() -> object:
     if not report.is_file():
         return None
     try:
-        return decoded.load_json(report.read_bytes())
+        return decoded.json_file(report)
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
             f"no readable report at {REPORT}: {err}", subject=LANGUAGE
@@ -1266,7 +1264,7 @@ def read_result(path: Path) -> Result:
 
     """
     try:
-        kept = decoded.as_object(decoded.load_json(path.read_bytes()), "the result")
+        kept = decoded.as_object(decoded.json_file(path), "the result")
         left = decoded.as_array(kept.get("left"), "left")
         return Result(
             stryker_discover.read_listing(kept.get("listing")),

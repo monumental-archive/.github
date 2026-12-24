@@ -361,7 +361,7 @@ def drift(config: Path, table: list[Nursery]) -> list[str]:
         it maps without enforcing.
 
     """
-    doc = decoded.as_object(decoded.load_json(config.read_bytes()), str(config))
+    doc = decoded.as_object(decoded.json_file(config), str(config))
     named = Counter(list(nursery_block(doc)))
     recorded = Counter(row.rule for row in table)
     return [

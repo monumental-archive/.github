@@ -725,7 +725,7 @@ def test_a_cargo_lock_that_is_not_toml_is_red(repo: Repo) -> None:
     """A lockfile the reader refuses is named, never read as empty."""
     repo.track("Cargo.lock", b"not toml here\n")
     why = refusal(decoded.load_toml, b"not toml here\n")
-    repo.fails(f"Cargo.lock is not readable: {why}")
+    repo.fails(f"Cargo.lock: cannot decide: {why}")
 
 
 def test_a_module_with_no_toolchain_is_loud(repo: Repo) -> None:

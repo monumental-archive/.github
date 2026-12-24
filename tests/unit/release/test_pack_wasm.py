@@ -389,7 +389,7 @@ def test_a_package_json_that_is_not_json_is_refused(
     run = packing.ran(status, capfd.readouterr())
     assert_refused(
         run,
-        "::error::pack-wasm: crates/edtf-wasm/pkg/package.json is not JSON:"
+        "::error::pack-wasm: crates/edtf-wasm/pkg/package.json:"
         " Expecting property name enclosed in double quotes: line 1 column 2"
         " (char 1)\n",
     )
