@@ -135,7 +135,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.16
           cache: false
 
       # Bounded libFuzzer runs under AddressSanitizer — cargo-fuzz's own
@@ -323,7 +323,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.16
           cache: false
 
       # `cargo llvm-cov --branch` on the nightly the repo declares as
@@ -366,7 +366,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.16
           cache: false
 
       # The belt pins gobco `lazy`, so the bare install above skips it.
@@ -459,7 +459,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.16
           cache: false
 
       # The cron half of #1332, the Python mirror of the Go fuzz step:
@@ -515,7 +515,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.16
           cache: false
 
       # The caller's own vitest and fast-check, from its own tracked
@@ -566,7 +566,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.16
           cache: false
 
       # The cron half of #1930: the repository's own `test` task at a

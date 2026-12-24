@@ -260,8 +260,9 @@ EMULATED = (
 )
 SUMMED = f"{TASK}: lock entries naming an architecture they do not carry:"
 REMEDY = (
-    "  a native asset exists for each. Correct the resolution — the belt's\n"
-    "  mise/aqua-registry.yaml is the delivered channel for an aqua package.\n"
+    "  a native asset exists for each, so the registry mise reads resolves them\n"
+    "  wrongly: file each for triage, with the asset the lock names and"
+    " the one published.\n"
 )
 
 
