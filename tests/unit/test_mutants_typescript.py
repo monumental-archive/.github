@@ -1282,10 +1282,8 @@ def test_the_merged_verdict_is_the_whole_runs(tmp_path: Path) -> None:
     whole = mutants_typescript.read_report(
         decoded.load_json((PROBE / "whole-report.json").read_bytes()), "whole"
     )
-    merged = mutants_typescript.classify(
-        listing, [result.report for result in results], whole=False
-    )
-    assert merged == mutants_typescript.classify(listing, [whole], whole=True)
+    merged = mutants_typescript.classify(listing, [result.report for result in results])
+    assert merged == mutants_typescript.classify(listing, [whole])
     assert (merged.total, merged.killed, merged.excluded) == (36, 21, 1)
     assert (len(merged.survived), len(merged.not_covered)) == (8, 6)
 
@@ -1358,7 +1356,7 @@ def test_the_first_class_that_holds_is_the_mutants(
         [(PLACE, Outcome(status, (f"t{index}",) if status == "Survived" else ()))]
         for index, status in enumerate(statuses)
     ]
-    verdict = mutants_typescript.classify({PLACE: reason}, reports, whole=True)
+    verdict = mutants_typescript.classify({PLACE: reason}, reports)
     unclassed: dict[str, object] = {
         "total": 1,
         "killed": 0,
@@ -1370,6 +1368,14 @@ def test_the_first_class_that_holds_is_the_mutants(
         "red": [],
     }
     assert vars(verdict) == unclassed | want
+
+
+def test_a_replacement_of_several_lines_is_named_by_its_first() -> None:
+    """What StrykerJS 10.2.0 leaves of `rows.map(...).sort()`: one line of it."""
+    replacement = "rows.map(r => {\n  a(r);\n  return r;\n})"
+    mutant = Mutant("a.ts", 1, 2, 3, 4, "MethodExpression", replacement)
+    said = "a.ts:1:2: MethodExpression: rows.map(r => {"
+    assert mutants_typescript.site(mutant) == said
 
 
 def test_a_runner_that_could_not_judge_a_mutant_no_other_killed_is_red(
@@ -2310,6 +2316,21 @@ def test_the_legs_refusals_are_one_group_named_for_it(
     planted_state.monkeypatch.setenv("PLANT_STATUS", "3")
     with pytest.RaisesGroup(findings.RefusedError) as raised:
         mutants_typescript.main([])
+    assert raised.value.message == LABEL
+
+
+@pytest.mark.parametrize(
+    "lost", [[], ["typescript-2-of-4.json"]], ids=["a survivor", "a missing runner"]
+)
+def test_the_verdicts_refusals_are_one_group_named_for_the_leg(
+    lost: list[str], tmp_path: Path
+) -> None:
+    """What the gate's verdict refuses is headed by the leg's label too."""
+    found = probed(tmp_path)
+    for name in lost:
+        (found / name).unlink()
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.main(["verdict", str(found)])
     assert raised.value.message == LABEL
 
 
