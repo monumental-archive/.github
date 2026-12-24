@@ -2924,8 +2924,10 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   reads `type`, `column`, `original` and `mutated` from the report, does
   not judge a report without them, and names each mutant as
   `path:line:column type original -> mutated`. The record is that name
-  with the arrow left out, each text with its whitespace removed and `-`
-  when it is empty. It explains the one survivor it names: gomu writes
+  with the arrow left out. One function spells each text as a word no
+  other text shares: a backslash doubled, whitespace as its escape
+  (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), an empty
+  text `\0`. A record explains the one survivor it names: gomu writes
   up to five mutants of one type on one comparison, and a record matched
   by type and line alone hid the rest. Red by name with no reason, in
   the form before #3130, when only other mutants survive at its site,

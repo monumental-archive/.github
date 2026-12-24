@@ -855,14 +855,25 @@ def recorded(records: Records, above: list[str], trailing: str = "") -> None:
             ["9 arithmetic_binary - -> *"],
         ),
         (
-            "logical_not_removal 5 ! - both ways end the same",
-            [Row("SURVIVED", 9, "logical_not_removal", 5, "!", "")],
+            r"logical_not_removal 5 ! \0 both ways end the same",
+            [
+                Row("SURVIVED", 9, "logical_not_removal", 5, "!", "-"),
+                Row("SURVIVED", 9, "logical_not_removal", 5, "!", ""),
+            ],
+            ["5 logical_not_removal ! -> -"],
+        ),
+        (
+            r"statement_removal 2 f(\s\\d) \n\t nothing reads it",
+            [Row("SURVIVED", 9, "statement_removal", 2, r"f( \d)", "\n\t")],
             [],
         ),
         (
-            "statement_removal 2 {g()} f(a,b) nothing reads it",
-            [Row("SURVIVED", 9, "statement_removal", 2, "{\n\tg()\n}", "f(a,\n\t b)")],
-            [],
+            r"""return_zero_value 2 "a\sb" "" nothing reads it""",
+            [
+                Row("SURVIVED", 9, "return_zero_value", 2, '"a b"', '""'),
+                Row("SURVIVED", 9, "return_zero_value", 2, '"ab"', '""'),
+            ],
+            ['2 return_zero_value "ab" -> ""'],
         ),
     ],
     ids=[
@@ -871,7 +882,8 @@ def recorded(records: Records, above: list[str], trailing: str = "") -> None:
         "another-type",
         "another-original",
         "nothing-written",
-        "whitespace-inside",
+        "escapes",
+        "a-space-apart",
     ],
 )
 def test_a_record_explains_the_one_mutant_it_names(
@@ -975,9 +987,9 @@ def test_a_second_record_of_one_mutant_is_red(records: Records) -> None:
 
 
 SURVIVED_HERE = (
-    "but what survives here is branch_condition 2 len(a)==0 true,"
+    "but what survives here is branch_condition 2 len(a)\\s==\\s0 true,"
     " conditional_binary 5 == !=, conditional_binary 5 == <=,"
-    " conditional_binary 20 == -"
+    " conditional_binary 20 == \\0"
 )
 NO_MUTANT = (
     "names no mutant: write its column, what it replaced and what it wrote"
@@ -1025,13 +1037,30 @@ def test_a_record_that_names_no_survivor_says_what_survived(
     assert got.returncode == 1
     assert got.stdout == (
         measuring()
-        + f"{AT}:20 conditional_binary == -> -\n"
+        + f"{AT}:20 conditional_binary == -> \\0\n"
         + f"{AT}:5 conditional_binary == -> <=\n"
         + f"{AT}:5 conditional_binary == -> !=\n"
-        + f"{AT}:2 branch_condition len(a) == 0 -> true\n"
+        + f"{AT}:2 branch_condition len(a)\\s==\\s0 -> true\n"
         + summary_line((5, 1, 4, 0, 0, excluded))
     )
     assert got.stderr == f"{SITE} conditional_binary {says}\n" + RED_TAIL
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("", r"\0"),
+        ("-", "-"),
+        (r"\0", r"\\0"),
+        ("a b", r"a\sb"),
+        (r"a\sb", r"a\\sb"),
+        ("\t\n\r", r"\t\n\r"),
+        ("\f\u2028", r"\u000c\u2028"),
+    ],
+)
+def test_a_text_is_one_word_no_other_text_shares(text: str, want: str) -> None:
+    """Whitespace escaped, a backslash doubled, and the empty text its own."""
+    assert mutants_go.word(text) == want
 
 
 def test_a_statement_is_named_on_one_line(planted: Planted) -> None:
@@ -1046,7 +1075,8 @@ def test_a_statement_is_named_on_one_line(planted: Planted) -> None:
     assert got.stdout == (
         measuring()
         + f"{LABEL}: survived: a/a.go:8:2 statement_removal"
-        + " defer func() { f() }() -> <removed>\n"
+        + r" defer\sfunc()\s{\n\tf()\n}() -> <removed>"
+        + "\n"
         + summary_line((2, 1, 1, 0, 0, 0))
     )
 

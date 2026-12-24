@@ -1,4 +1,4 @@
-"""The Go mutation leg: would the suite fail? (#1356, #2191, #2977).
+r"""The Go mutation leg: would the suite fail? (#1356, #2191, #2977).
 
 gomu changes the code one site at a time and runs the package's tests
 against each change; a mutant the tests still pass is a SURVIVOR, and a
@@ -29,13 +29,15 @@ line as its site, so a line takes as many as it has mutants to explain.
 The leg names every mutant as `path:line:column type original ->
 mutated`, and the record is that name with the arrow left out (#3130):
 <type> is gomu's mutator name (`gomu run --list`), <column> the mutant's
-column, <original> what it replaced and <written> what it wrote, each
-with any whitespace inside it removed, `-` when it is empty. A record
-explains ONE covered survivor, the one it names, and leaves every other
-on its line a survivor: gomu writes up to five mutants of one type on
-one comparison, and one equivalent is no excuse for the rest. Nothing
-less names one: in `a + b - c` both operators' mutants stand where `a`
-does, and both write `*`.
+column, <original> what it replaced and <written> what it wrote. Each
+text is printed as one word that no other text shares, and the record
+repeats it as it stands: a backslash is doubled, whitespace is its
+escape (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), and
+an empty text is `\0`. A record explains ONE covered survivor, the one
+it names, and leaves every other on its line a survivor: gomu writes up
+to five mutants of one type on one comparison, and one equivalent is no
+excuse for the rest. Nothing less names one: in `a + b - c` both
+operators' mutants stand where `a` does, and both write `*`.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
@@ -190,6 +192,9 @@ LISTING = (
     '{{.ImportPath}}{{"\\t"}}{{.Dir}}{{range .GoFiles}}{{"\\t"}}{{.}}{{end}}'
     '{{range .CgoFiles}}{{"\\t"}}{{.}}{{end}}'
 )
+# How a mutant's text is spelled as one word; any other whitespace is its
+# code point.
+ESCAPES = {"\\": r"\\", " ": r"\s", "\t": r"\t", "\n": r"\n", "\r": r"\r"}
 # gomu's floor for a mutant's run, in seconds, and the multiple of the
 # package's own test time it is given beyond that.
 FLOOR = 30
@@ -198,14 +203,20 @@ FACTOR = 10
 SHOWN = 40
 
 
-def one_line(text: str) -> str:
-    """Spell a mutant's text on one line: gomu prints a statement as source.
+def word(text: str) -> str:
+    r"""Spell a mutant's text as one word that no other text shares.
 
     Returns:
-        The text, each run of whitespace one space, or `-` for none.
+        The text, a backslash doubled and whitespace escaped; `\0` for
+        the empty text.
 
     """
-    return " ".join(text.split()) or "-"
+    if not text:
+        return r"\0"
+    return "".join(
+        ESCAPES.get(char, f"\\u{ord(char):04x}" if char.isspace() else char)
+        for char in text
+    )
 
 
 class Name(NamedTuple):
@@ -235,20 +246,15 @@ class Mutant:
     mutated: str
 
     @property
-    def spelled(self) -> str:
-        """Its place in its file and its change, as every message names it."""
-        change = f"{one_line(self.original)} -> {one_line(self.mutated)}"
-        return f"{self.line}:{self.column} {self.kind} {change}"
+    def name(self) -> Name:
+        """The name a record gives it."""
+        return Name(self.kind, self.column, word(self.original), word(self.mutated))
 
     @property
-    def name(self) -> Name:
-        """The name a record gives it: each text one word."""
-        return Name(
-            self.kind,
-            self.column,
-            one_line(self.original).replace(" ", ""),
-            one_line(self.mutated).replace(" ", ""),
-        )
+    def spelled(self) -> str:
+        """Its place in its file and its change, as every message names it."""
+        kind, column, original, written = self.name
+        return f"{self.line}:{column} {kind} {original} -> {written}"
 
 
 @dataclass
@@ -670,12 +676,7 @@ def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) ->
         verdict.not_covered.append(site)
         return
     for r in shard.records:
-        if (
-            r.sound
-            and (r.path, r.site) == (path, line)
-            and r.name == mutant.name
-            and not r.used
-        ):
+        if r.sound and (r.path, r.site, r.name) == (path, line, mutant.name):
             r.used = True
             return
     verdict.survived.append(site)

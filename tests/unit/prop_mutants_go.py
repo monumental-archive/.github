@@ -8,6 +8,9 @@ generated Go files, coverage profiles and gomu results:
   and reason, and names its own line as the site when code precedes it,
   the first line below that is not a record alone when it stands alone;
   a line without one reads as nothing.
+- Round trip (T): the word that spells a mutant's text holds no
+  whitespace and decodes back to the text, for any text, so no two
+  texts share one.
 - Round trip (T): a `set`-mode profile's executed blocks read back as
   line ranges under the file's path from the root; a block never
   executed, or in a package outside the shard, is dropped.
@@ -22,10 +25,13 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import re
+
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import mutants_go as mg
+from belt.typed_std import group, required
 
 # A Go module's file paths: no `:` (module zips refuse one), no spaces.
 SEGMENT = st.from_regex(r"[a-z][a-z0-9_.-]{0,6}", fullmatch=True)
@@ -34,14 +40,44 @@ KIND = st.from_regex(r"[A-Z][A-Za-z]{2,10}", fullmatch=True)
 REASON = st.from_regex(r"[a-z][a-z ,.]{0,30}", fullmatch=True).map(str.strip)
 CODE = st.sampled_from(["", "\t", "\tx := a + b ", "\treturn n "])
 COLUMN = st.integers(1, 200)
-# A mutant's text, as a record spells it: one word, `-` for nothing.
-TEXT = st.sampled_from(["<=", "!=", "-", '""', "<removed>", "0", "true"])
+# A mutant's text, as a record spells it.
+TEXT = st.one_of(
+    st.sampled_from(["<=", "!=", "-", "", '"a b"', '"ab"', r"\0"]), st.text(max_size=4)
+).map(mg.word)
 NAME = st.builds(mg.Name, KIND, COLUMN, TEXT, TEXT)
 # A mutant of a file: its line, and its name there.
 PLACED = st.tuples(st.integers(1, 200), NAME)
 Placed = tuple[int, mg.Name]
 Line = tuple[str, mg.Name, str] | None
 Profile = tuple[str, dict[str, str], dict[str, list[range]]]
+
+
+WORDED = re.compile(r"\\(?:u(?P<code>[0-9a-f]{4})|(?P<sign>.))")
+SIGNS = {"s": " ", "t": "\t", "n": "\n", "r": "\r", "\\": "\\", "0": ""}
+
+
+def text_of(word: str) -> str:
+    """Decode the word that spells a mutant's text: `mg.word`'s inverse.
+
+    Returns:
+        The text.
+
+    """
+
+    def meant(escape: re.Match[str]) -> str:
+        code = group(escape, "code")
+        return chr(int(code, 16)) if code else SIGNS[required(escape, "sign")]
+
+    return WORDED.sub(meant, word)
+
+
+# Any text, whitespace of every kind and backslashes among it.
+@given(st.one_of(st.text(), st.text(alphabet=" \t\n\r\f\v\x85\u2028\\0stu")))
+def test_a_word_decodes_to_its_text(text: str) -> None:
+    """One word, and the text again from it."""
+    word = mg.word(text)
+    assert word.split() == [word]
+    assert text_of(word) == text
 
 
 # A record in a file reads back as the comment written.
@@ -181,8 +217,8 @@ def test_three_classes(
         line,
         name.column,
         name.kind,
-        name.original.replace("-", ""),
-        name.written.replace("-", ""),
+        text_of(name.original),
+        text_of(name.written),
     )
     mg.class_survivor(shard, verdict, mutant, "site")
     assert verdict.not_covered == (["site"] if how == "uncovered" else [])
