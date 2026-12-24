@@ -10,6 +10,98 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [2.1.1](https://github.com/monumental-archive/.github/compare/v2.1.0...v2.1.1) - 2026-12-24
+
+### Changed
+
+- read the TypeScript runner in one statement ([#3080](https://github.com/monumental-archive/.github/pull/3080))
+
+### Fixed
+
+- turn off useDefaultSwitchClause ([#2997](https://github.com/monumental-archive/.github/pull/2997))
+- update monumental-archive/signer to 05befe8 ([#2999](https://github.com/monumental-archive/.github/pull/2999))
+- say what filled a typescript mutation shard's disk ([#3000](https://github.com/monumental-archive/.github/pull/3000))
+- pin repo-baseline's behaviour in the unit suite ([#3002](https://github.com/monumental-archive/.github/pull/3002))
+- pin the python leg's runs, counts and refusals ([#3003](https://github.com/monumental-archive/.github/pull/3003))
+- judge the security-config audit by unit rows ([#3004](https://github.com/monumental-archive/.github/pull/3004))
+- pin every shield from the unit suite ([#3005](https://github.com/monumental-archive/.github/pull/3005))
+- hold the gate-stub fixer's writes in unit rows ([#3006](https://github.com/monumental-archive/.github/pull/3006))
+- pin prepare-release's behaviour in the unit suite ([#3007](https://github.com/monumental-archive/.github/pull/3007))
+- pin scaffold-assembly's runs, probe and refusals ([#3009](https://github.com/monumental-archive/.github/pull/3009))
+- read the concurrency block as the lint reads it ([#3012](https://github.com/monumental-archive/.github/pull/3012))
+- pin the pgrx images' proof in the unit suite ([#3011](https://github.com/monumental-archive/.github/pull/3011))
+- pin python-types' behaviour in the unit suite ([#3010](https://github.com/monumental-archive/.github/pull/3010))
+- say what each malformed input is ([#3013](https://github.com/monumental-archive/.github/pull/3013))
+- read each state line once and refuse an empty one ([#3014](https://github.com/monumental-archive/.github/pull/3014))
+- pin the shard times' readers in the unit suite ([#3015](https://github.com/monumental-archive/.github/pull/3015))
+- read no git setting of the machine's ([#3016](https://github.com/monumental-archive/.github/pull/3016))
+- pin package-crates' behaviour in the unit suite ([#3018](https://github.com/monumental-archive/.github/pull/3018))
+- pin types-lint's behaviour in the unit suite ([#3017](https://github.com/monumental-archive/.github/pull/3017))
+- pin what the pgrx provisioning reads and refuses ([#3019](https://github.com/monumental-archive/.github/pull/3019))
+- pin the gate plan's refusals and status ([#3020](https://github.com/monumental-archive/.github/pull/3020))
+- pin measured's go reader and delete belt_scripts ([#3021](https://github.com/monumental-archive/.github/pull/3021))
+- pin what the plpgsql reader refuses and runs ([#3022](https://github.com/monumental-archive/.github/pull/3022))
+- pin the org-pins walk's inputs and verdict ([#3024](https://github.com/monumental-archive/.github/pull/3024))
+- pin every refusal of the coverage floor ([#3023](https://github.com/monumental-archive/.github/pull/3023))
+- pin the shard deal and its stored times ([#3025](https://github.com/monumental-archive/.github/pull/3025))
+- read a dropped connection as no answer ([#3026](https://github.com/monumental-archive/.github/pull/3026))
+- read the drafts walk's verdict from its findings ([#3028](https://github.com/monumental-archive/.github/pull/3028))
+- leave lint:rust's red to the launcher ([#3027](https://github.com/monumental-archive/.github/pull/3027))
+- pin what coverage-measure runs and refuses ([#3030](https://github.com/monumental-archive/.github/pull/3030))
+- pin each runner's share, read every valued flag ([#3029](https://github.com/monumental-archive/.github/pull/3029))
+- read a helper's tools in one match ([#3032](https://github.com/monumental-archive/.github/pull/3032))
+- give the typescript share's subject once ([#3031](https://github.com/monumental-archive/.github/pull/3031))
+- pin what the release proposers and upgrades say ([#3035](https://github.com/monumental-archive/.github/pull/3035))
+- refuse a dropped registry connection by name ([#3036](https://github.com/monumental-archive/.github/pull/3036))
+- pin the release commands' refusals and help ([#3037](https://github.com/monumental-archive/.github/pull/3037))
+- pin the pgrx suite's refusals and tool help ([#3040](https://github.com/monumental-archive/.github/pull/3040))
+- read every HTTP answer one way ([#3044](https://github.com/monumental-archive/.github/pull/3044))
+- pin five audits' refusals and unread repositories ([#3039](https://github.com/monumental-archive/.github/pull/3039))
+- tag the release commit the branch holds (#3008) ([#3038](https://github.com/monumental-archive/.github/pull/3038))
+- refuse an org listing gh cannot give ([#3045](https://github.com/monumental-archive/.github/pull/3045))
+- leave the rust lints' red to the launcher ([#3047](https://github.com/monumental-archive/.github/pull/3047))
+- pin the pin lints and refuse an unstartable rustc ([#3046](https://github.com/monumental-archive/.github/pull/3046))
+- pin the licence and citation checks' inputs ([#3048](https://github.com/monumental-archive/.github/pull/3048))
+- pin the text linters' help and lint:toml's red ([#3049](https://github.com/monumental-archive/.github/pull/3049))
+- refuse an unread history and ask git one way ([#3050](https://github.com/monumental-archive/.github/pull/3050))
+- pin the language lints and see every test timeout ([#3051](https://github.com/monumental-archive/.github/pull/3051))
+- pin the coverage commands, drop two uncalled ([#3041](https://github.com/monumental-archive/.github/pull/3041))
+- red a commit lint git cannot answer ([#3052](https://github.com/monumental-archive/.github/pull/3052))
+- ask git one way ([#3054](https://github.com/monumental-archive/.github/pull/3054))
+- update pipx:mypy to 2.5.0 ([#3055](https://github.com/monumental-archive/.github/pull/3055))
+- pin what the git questions say and refuse ([#3056](https://github.com/monumental-archive/.github/pull/3056))
+- ask git one way ([#3053](https://github.com/monumental-archive/.github/pull/3053))
+- update aqua:astral-sh/uv to 0.13.17 ([#3060](https://github.com/monumental-archive/.github/pull/3060))
+- state every command's help one way ([#3061](https://github.com/monumental-archive/.github/pull/3061))
+- read inputs once and pin how commands end ([#3062](https://github.com/monumental-archive/.github/pull/3062))
+- update hypothesis to ==6.177.1 ([#3064](https://github.com/monumental-archive/.github/pull/3064))
+- update pipx:sqlfluff to 4.6.1 ([#3065](https://github.com/monumental-archive/.github/pull/3065))
+- refuse a malformed marker layout from one reader ([#3071](https://github.com/monumental-archive/.github/pull/3071))
+- name a verified crate the second run lost ([#3070](https://github.com/monumental-archive/.github/pull/3070))
+- deselect pytest's share and list go's by build flag ([#3072](https://github.com/monumental-archive/.github/pull/3072))
+- print each python survivor's diff ([#3073](https://github.com/monumental-archive/.github/pull/3073))
+- ask git through one runner ([#3075](https://github.com/monumental-archive/.github/pull/3075))
+- update aqua:google/osv-scanner to 2.8.0 ([#3076](https://github.com/monumental-archive/.github/pull/3076))
+- refuse a deal with no unit in it ([#3077](https://github.com/monumental-archive/.github/pull/3077))
+- judge only what a pull request touches ([#3078](https://github.com/monumental-archive/.github/pull/3078))
+- prove typescript runs from fast-check ([#3079](https://github.com/monumental-archive/.github/pull/3079))
+- write the marker refusal's detail once ([#3081](https://github.com/monumental-archive/.github/pull/3081))
+- read go flags and pytest runs by their form ([#3083](https://github.com/monumental-archive/.github/pull/3083))
+- judge typescript from a listing, in one verdict ([#3086](https://github.com/monumental-archive/.github/pull/3086))
+
+### Testing
+
+- name a go proposal that cannot be placed ([#3082](https://github.com/monumental-archive/.github/pull/3082))
+
+### Dependencies
+
+- update monumental-archive-db to 8e28136 ([#2992](https://github.com/monumental-archive/.github/pull/2992))
+- update monumental-archive-db to 6b8c417 ([#2998](https://github.com/monumental-archive/.github/pull/2998))
+
+### Reverted
+
+- take back the v2.1.1 release commit (#3008) ([#3034](https://github.com/monumental-archive/.github/pull/3034))
+
 ## [2.1.0](https://github.com/monumental-archive/.github/compare/v2.0.0...v2.1.0) - 2026-12-23
 
 ### Added
