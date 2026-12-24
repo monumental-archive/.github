@@ -151,9 +151,12 @@ statement is made the way the other per-repo settings are:
 ruleset, `belt repo-baseline apply` creates or corrects it in
 every repository the queue is available to, and `check` reports a
 repository that lacks it or has changed it. Squash, groups of one to
-five, a 15-minute check timeout: the gate's slowest run anywhere in the
-org is under six minutes, and a hung run should leave the queue
-quickly.
+five, a 30-minute check timeout, the same as the gate job's own limit
+(`ci.yml`, `timeout-minutes`). The timeout covers the whole run, not one
+job, and a run that outlasts it is dropped however close it is: at 15
+minutes the queue dropped a pull request 27 seconds before its gate
+passed. A repository may run its gate on fewer runners and wait longer
+for it, so the timeout is there for a hung run, not a slow one.
 
 **The gate must run on the queue's branch**, so every gate stub carries
 a `merge_group` trigger; `lint:gate-stub` requires it in every
