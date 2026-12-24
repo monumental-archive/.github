@@ -3008,6 +3008,16 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   `mutation-report.json` to its working directory, so it runs from a
   scratch directory with the file's absolute path, `--incremental=false`
   always.
+- **A mutant's run stops at its first failing test** (#3136). The leg
+  ends each `gomu run` with `-- -failfast`: gomu hands what follows `--`
+  to `go test`, and only the flags `go build` also takes to its compile
+  check, which is given none here. `go test` otherwise runs every test
+  of the package after the one that killed the mutant; on stele, 149
+  mutants of one file took 40 minutes of the job's 60 (gate run
+  51646768965), in a package whose suite takes 93 s on a developer's
+  machine. No verdict moves: the exit status is non-zero on the first
+  failure as on the last, and a survivor fails nothing and runs the
+  whole suite.
 - **The real toolchain first on PATH**, and the leg refuses to run if
   `go` resolves elsewhere: a `go test` that fails for an environment
   reason is killed to gomu as well (probed on a module of one function).
