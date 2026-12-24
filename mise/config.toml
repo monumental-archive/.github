@@ -363,7 +363,7 @@ yq = "4.55.1"
 # universal layer that dropped Python the moment the canon's own count
 # fell to two would have to re-adopt it for the first adopter who
 # writes one.
-ruff = "0.17.7"
+ruff = "0.17.8"
 # The org's JS/TS/JSON layer (#82): `preset: "all"` for the eight
 # stable groups, and each nursery rule NAMED in mise/biome-org.json —
 # 486 stable and 358 nursery at 2.6.9, counted from the pinned version's
@@ -1823,7 +1823,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/workflow-shell"
 
 [tasks."lint:task-shell"]
-description = "Task shell lives in files of at most 15 lines: no `run` holds shell, and no task runs `mise run` unanswered"
+description = "Task shell lives in files of at most 15 lines: no `run` holds shell, every file opens `#!/usr/bin/env bash` then `set -euo pipefail`, and no task runs `mise run` unanswered"
 dir = "{{cwd}}"
 # lint:workflow-shell's ceiling on the second place shell lives (#1544).
 # Task shell is the largest body of logic in the org that no coverage
@@ -1838,6 +1838,11 @@ dir = "{{cwd}}"
 # sequence and passes — and on a `file` that names nothing. A stanza's
 # `file` is its body; a file in mise's own task directory that no stanza
 # names is a task of its own.
+#
+# Red on a task file that does not open `#!/usr/bin/env bash` then
+# `set -euo pipefail`, comments and blank lines between them free
+# (#3114). mise runs a file with no shebang under the machine's `sh`,
+# bash on a Mac and dash on the runner, and lint:shell never reads it.
 #
 # Red on a task that executes `mise run` (#764): a nested mise races the
 # parallel lint fan-out and cannot resolve its own lockfile (#82). Where
@@ -1982,7 +1987,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/dco"
 
 [tasks."lint:exec-bits"]
-description = "Every tracked shell script is executable (exit-126 trap)"
+description = "Every tracked file with a shebang is executable (exit-126 trap)"
 dir = "{{cwd}}"
 # Found by the v1.5.0 publish: fix:shell recreated collect-vex.sh
 # without its mode, workflows exec release scripts by path, and the

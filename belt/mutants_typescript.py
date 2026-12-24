@@ -142,11 +142,19 @@ job of its own, and is red by name where a shard of `n` wrote no result
 or listed other mutants than the first.
 
 HOW MUCH THE GATE JUDGES. The plan asks `runners` first (#3059): none
-for a change that adds no line to a file of the list, the repository's
-count for one that adds up to SMALL lines, and twice it for a larger
-one. The gate judges the first CAP of those lines, in path order, a run
-that crosses the cap cut at it. `verdict` names each range left out in
-its log and the run's summary, and the weekly run judges it.
+for a change that adds no line to a file of the list, and the
+repository's count for any other (#3115). The gate judges the first CAP
+of those lines, in path order, a run that crosses the cap cut at it.
+`verdict` names each range left out in its log and the run's summary,
+and the weekly run judges it.
+
+ONE JOB LISTS BEFORE SEVERAL RUNNERS START (#3115). The plan cannot say
+whether those lines hold a mutant: it has no `node_modules`, so no
+StrykerJS. Where the count is above 1, `listing` does, in a job of its
+own: it writes the count of mutants to the step's output `mutants`, and
+no runner starts for 0, nor `verdict`, so it then names what the cap
+left out itself. It lists what `gate` lists, through the one function
+both call (`listed`).
 
 PROGRESS IN THE JOB LOG. StrykerJS's output, with its
 `progress-append-only` reporter, is copied to the log as it runs, so a
@@ -205,6 +213,8 @@ shard was dealt. Every red is a `findings.RefusedError`, raised
 together after the last check that can run (#2500, #2706); exit 1.
 
     belt mutants-typescript                judge every mutant of this shard
+    belt mutants-typescript listing        count the mutants of the lines the
+                                           gate judges, for GITHUB_OUTPUT
     belt mutants-typescript gate           run this shard's tests on what a
                                            change adds, and keep the result
     belt mutants-typescript verdict <dir>  judge every gate shard's result
@@ -229,6 +239,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from belt import (
     decoded,
     findings,
+    inputs,
     mutation_diff,
     shard_runner,
     stryker_discover,
@@ -272,9 +283,6 @@ LIVE_FILE = "live.json"
 VITEST = ("node_modules/.bin/vitest", "list", "--filesOnly", "--json")
 # One gate runner's result, by its shard.
 RESULT = re.compile(r"typescript-(\d+)-of-(\d+)\.json")
-# The most added lines the plan's count of runners is for; a change that
-# adds more takes twice the count.
-SMALL = 150
 # The most added lines the gate judges; the weekly run judges the rest.
 CAP = 1000
 # How a line of its `progress-append-only` reporter starts (10.2.0).
@@ -1337,14 +1345,13 @@ def adoption() -> str | Skip:
 
 
 def runners(base: str, count: int) -> int:
-    """Say how many of the leg's runners a change needs (#3059, #2996).
+    """Say how many of the leg's runners a change needs (#3059, #3115).
 
     A list that cannot be shared out is `refusing`'s refusal.
 
     Returns:
-        `count`, twice it where the change adds more than SMALL lines to
-        files of the `mutate` list, or 0 where it adds none or the leg
-        would skip.
+        `count`, or 0 where the change adds no line to a file of the
+        `mutate` list or the leg would skip.
 
     """
     if isinstance(adoption(), Skip):
@@ -1352,10 +1359,7 @@ def runners(base: str, count: int) -> int:
     lines = mutation_diff.added(base)
     with refusing():
         touching = population(ADOPTION, lines)
-    adding = sum(len(run) for path in touching for run in lines[path])
-    if not adding:
-        return 0
-    return count if adding <= SMALL else 2 * count
+    return count if touching else 0
 
 
 def weekly(k: int, n: int, summary_dir: str | None) -> None:
@@ -1390,7 +1394,7 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
         mutated(judging, str(Path(scratch, ADOPTION)), env=env)
 
 
-def result(files: object, report: object, left: Lines) -> str:
+def result(files: object, report: object, left: list[str]) -> str:
     """Spell one gate runner's result: what `read_result` reads back.
 
     `files` and `report` are kept as StrykerJS wrote them, the report
@@ -1400,12 +1404,39 @@ def result(files: object, report: object, left: Lines) -> str:
         The result, as JSON.
 
     """
-    kept: dict[str, object] = {
-        "listing": files,
-        "report": report,
-        "left": [name for file, runs in left.items() for name in ranges(file, runs)],
-    }
+    kept: dict[str, object] = {"listing": files, "report": report, "left": left}
     return json.dumps(kept)
+
+
+class Listed(NamedTuple):
+    """What the gate judges of a change, and the mutants it holds."""
+
+    judged: Lines
+    # Each range the cap leaves to the weekly run, as printed.
+    left: list[str]
+    # The mutants, as StrykerJS answered and as read.
+    files: object
+    listing: Listing
+
+
+def listed(base: str) -> Listed:
+    """List the mutants of the lines the gate judges of a change.
+
+    A list that cannot be shared out is `refusing`'s refusal, and so is a
+    listing StrykerJS does not give.
+
+    Returns:
+        The lines, cut at the cap, and their mutants.
+
+    """
+    lines = mutation_diff.added(base)
+    with refusing():
+        judged, rest = capped({
+            path: lines[path] for path in population(ADOPTION, lines)
+        })
+        left = [name for path, runs in rest.items() for name in ranges(path, runs)]
+        files = stryker_discover.discover(STRYKER, ADOPTION, judged)
+        return Listed(judged, left, files, stryker_discover.read_listing(files))
 
 
 def gate(k: int, n: int, results: str) -> None:
@@ -1414,18 +1445,14 @@ def gate(k: int, n: int, results: str) -> None:
     Every shard is handed the same lines and lists their mutants; each
     runs its own test files, and none of them judges (#2996).
     """
-    lines = mutation_diff.added(mutation_diff.measured(LANGUAGE))
+    base = mutation_diff.measured(LANGUAGE)
     shard = f"{label(LANGUAGE)}: shard {k}/{n}"
     with refusing():
-        judged, left = capped({
-            path: lines[path] for path in population(ADOPTION, lines)
-        })
         every = shard_runner.vitest_files(shard_runner.run_out([*VITEST]))
-        mine = every[k - 1 :: n]
-        print(f"{shard}: {len(mine)} of {len(every)} test files")
-        files = stryker_discover.discover(STRYKER, ADOPTION, judged)
-        listing = stryker_discover.read_listing(files)
-        print(f"{shard}: {len(listing)} mutants listed")
+    mine = every[k - 1 :: n]
+    print(f"{shard}: {len(mine)} of {len(every)} test files")
+    judged, left, files, listing = listed(base)
+    print(f"{shard}: {len(listing)} mutants listed")
 
     def keep(report: object) -> None:
         written(results, f"typescript-{k}-of-{n}.json", result(files, report, left))
@@ -1537,6 +1564,54 @@ def judge_gate(directory: str) -> None:
     conclude(classify(results[0].listing, reports, whole=False))
 
 
+def ready() -> Skip | None:
+    """Hold the tree to what the leg needs, where the tree adopts it.
+
+    Returns:
+        The skip where it does not, else None.
+
+    Raises:
+        ExceptionGroup: each StrykerJS config the leg cannot read, then
+            the tree's refusals, each a `findings.RefusedError`.
+
+    """
+    adopted = adoption()
+    if isinstance(adopted, Skip):
+        return adopted
+    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
+        *strays()
+    ]
+    try:
+        held()
+    except* findings.RefusedError as group:
+        refused.append(group)
+    if refused:
+        raise ExceptionGroup(label(LANGUAGE), refused)
+    return None
+
+
+def count_mutants() -> int:
+    """Count the mutants the gate judges, for the step's output (#3115).
+
+    Where there are none, no verdict runs to name what the cap left out,
+    so this does.
+
+    Returns:
+        0 when the count is written, or the leg skips.
+
+    """
+    skip = ready()
+    if skip:
+        return skipped(skip.why, subject=findings.leg(label(LANGUAGE)))
+    found = listed(mutation_diff.measured(LANGUAGE))
+    print(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
+    if not found.listing:
+        leave(found.left)
+    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
+        out.write(f"mutants={len(found.listing)}\n")
+    return 0
+
+
 def run(*, gating: bool) -> int:
     """Run the leg on this shard, whole or in the gate.
 
@@ -1547,26 +1622,15 @@ def run(*, gating: bool) -> int:
     Raises:
         findings.RefusedError: the shard is malformed, or a gate shard is
             given nowhere to keep its result.
-        ExceptionGroup: each StrykerJS config the leg cannot read, then
-            the tree's refusals, each a `findings.RefusedError`.
 
     """
     with refusing():
         k, n = shard_.parse(os.environ.get(SHARD, ""), SHARD) or (1, 1)
     summary_dir = os.environ.get(SUMMARY)
-    adopted = adoption()
-    if isinstance(adopted, Skip):
+    skip = ready()
+    if skip:
         summary(summary_dir, f"{k}/{n}\tskipped")
-        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
-    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
-        *strays()
-    ]
-    try:
-        held()
-    except* findings.RefusedError as group:
-        refused.append(group)
-    if refused:
-        raise ExceptionGroup(label(LANGUAGE), refused)
+        return skipped(skip.why, subject=findings.leg(label(LANGUAGE)))
     if not gating:
         weekly(k, n, summary_dir)
     elif summary_dir:
@@ -1587,17 +1651,20 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg, judge the gate's results, or say what is on the disk.
+    """Run the leg, or one of the steps around it.
 
     Returns:
-        The leg's status, 0 for the disk and for a verdict that refuses
-        nothing; 2 for a usage error.
+        The leg's status, 0 for the disk, for a listing and for a verdict
+        that refuses nothing; 2 for a usage error.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt mutants-typescript", description=__doc__.splitlines()[0]
     )
     modes = parser.add_subparsers(dest="mode")
+    modes.add_parser(
+        "listing", help="count the mutants the gate judges, for GITHUB_OUTPUT"
+    )
     modes.add_parser("gate", help="run this shard's tests on what the change adds")
     verdict = modes.add_parser("verdict", help="judge every gate runner's result")
     verdict.add_argument("directory", help="where the runners' results are")
@@ -1609,6 +1676,8 @@ def main(argv: list[str]) -> int:
     if args.mode == "disk":
         disk()
         return 0
+    if args.mode == "listing":
+        return count_mutants()
     if args.mode == "verdict":
         judge_gate(args.directory)
         return 0

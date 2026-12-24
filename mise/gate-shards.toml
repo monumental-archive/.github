@@ -42,8 +42,8 @@ macos-arm64 = "macos-26"
 # repository whose run is too slow names more in its own shards.toml
 # (#2405, #2698);
 # TypeScript eight, StrykerJS given a share of the mutants weekly
-# (#3121) and of the test files in the gate, where a large change takes
-# twice the count (#2996).
+# (#3121) and of the test files in the gate (#2996), where a change takes
+# the count as named, however large (#3115).
 [shards.mutants]
 rust = 4
 go = 4

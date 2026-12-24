@@ -123,11 +123,6 @@ IN_SCOPE = [
     ("build-rust-binary.yml", "collect"),
     ("build-rust-crate.yml", "build"),
     ("build-wasm-npm.yml", "build"),
-    # The mutation of what a change touches (#2977) runs the caller's own
-    # test suite, so it installs the whole config (WHOLE_CONFIG).
-    ("ci.yml", "go-mutants"),
-    ("ci.yml", "python-mutants"),
-    ("ci.yml", "typescript-mutants"),
     # The gate's release triage (#2727): the `sbom` job's two triage
     # tasks, on a release commit in the merge queue, installed as that
     # job installs them.
@@ -164,9 +159,6 @@ IN_SCOPE = [
 # Release PR instead of this gate.
 WHOLE_CONFIG = {
     ("release.yml", "release-pr"): "it runs the caller's own test suite",
-    ("ci.yml", "go-mutants"): "gomu runs the caller's own test suite",
-    ("ci.yml", "python-mutants"): "mutmut runs the caller's own test suite",
-    ("ci.yml", "typescript-mutants"): "StrykerJS runs the caller's own test suite",
 }
 
 # The gate's jobs (ci.yml) that install a named list (#1408), and the one
@@ -183,13 +175,18 @@ GATE_WHOLE = {
         " caller's config pins"
     ),
     ("ci.yml", "go-mutants"): (
-        "gomu runs the caller's own test suite, under no tool cache (#2977)"
+        "gomu runs the caller's own test suite, under the gate's tool cache (#3115)"
     ),
     ("ci.yml", "python-mutants"): (
-        "mutmut runs the caller's own test suite, under no tool cache (#2698)"
+        "mutmut runs the caller's own test suite, under the gate's tool cache (#3115)"
     ),
     ("ci.yml", "typescript-mutants"): (
-        "StrykerJS runs the caller's own test suite, under no tool cache (#2977)"
+        "StrykerJS runs the caller's own test suite, under the gate's tool cache"
+        " (#3115)"
+    ),
+    ("ci.yml", "typescript-mutants-listing"): (
+        "StrykerJS, the caller's own, lists what its runners would mutate, under"
+        " the gate's tool cache (#3115)"
     ),
     ("ci.yml", "rust-mutants"): (
         "cargo-mutants runs the caller's own test suite, so no list could be"
@@ -436,21 +433,28 @@ def uncached(step: Step) -> bool:
     return inputs(step).get("cache", "true") != "true"
 
 
-def tool_cache_restored(job: Job) -> bool:
-    """Say whether a job restores its tool cache around the install (#1406).
+# The one way a job restores the gate's tool cache (#3115).
+TOOL_CACHE = "$/.github/actions/tool-cache"
 
-    The gate's jobs install with `cache: false` because `actions/cache`
-    steps either side restore and save the tool cache instead: cached, so
-    not a release install, and held by
-    tests/repo/release/test_gate_caches.py.
+
+def tool_cache_restored(job: Job) -> bool:
+    """Say whether a job restores its tool cache before the install (#1406).
+
+    The gate's jobs install with `cache: false` because the tool-cache
+    action, or for the pgrx legs' own cache an `actions/cache` step,
+    restores the tool cache instead: cached, so not a release install, and
+    held by tests/repo/release/test_gate_caches.py.
 
     Returns:
-        True when an `actions/cache/restore` step restores the mise dir.
+        True when a step runs the action, or restores the mise dir.
 
     """
     return any(
-        "actions/cache/restore@" in field(s, "uses")
-        and "tool-key.outputs.dir" in inputs(s).get("path", "")
+        field(s, "uses") == TOOL_CACHE
+        or (
+            "actions/cache/restore@" in field(s, "uses")
+            and "tool-key.outputs.dir" in inputs(s).get("path", "")
+        )
         for s in workflow_yaml.steps(job)
     )
 

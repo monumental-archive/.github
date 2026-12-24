@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, task_shell
+from belt import decoded, mise_config, task_shell
 from tests.support.shell_lints import OPENING, Planted
 
 if TYPE_CHECKING:
@@ -146,8 +146,8 @@ def test_an_undecodable_config_does_not_hide_the_rest(
             "over the 15-line ceiling — move the logic out (CONTRIBUTING.md)"
         ),
         (
-            "lint:task-shell: 2 finding(s) — task shell lives in a file of at most "
-            "15 lines, and no task runs `mise run` unanswered"
+            "lint:task-shell: 2 finding(s) — task shell lives in a file that opens "
+            "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
         ),
     ]
 
@@ -168,8 +168,8 @@ def test_a_body_over_the_ceiling_is_red_by_name(
             "lines, over the 15-line ceiling — move the logic out (CONTRIBUTING.md)"
         ),
         (
-            "lint:task-shell: 1 finding(s) — task shell lives in a file of at most "
-            "15 lines, and no task runs `mise run` unanswered"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens "
+            "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
         ),
     ]
 
@@ -221,6 +221,60 @@ def test_a_run_list_of_task_references_is_green(
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
     assert "every task body fits 15 lines" in out
+
+
+# mise's short forms are a `run` (#3113): the same rule judges them.
+@pytest.mark.parametrize(
+    "value",
+    ['"echo hi"', '["echo hi", "echo ho"]', '[{ task = "y" }, "echo arr"]'],
+    ids=["a string", "a list of strings", "a mixed list"],
+)
+def test_shell_in_a_short_task_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str], value: str
+) -> None:
+    """`x = "echo hi"` is `run = "echo hi"`: shell outside a file."""
+    planted.write("mise.toml", f"[tasks]\nx = {value}\n")
+    assert planted.task("lint:task-shell") == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            "lint:task-shell: mise.toml: task 'x' carries shell in `run` — move it"
+            " to an executable file and name it with `file =` (a `run` may only list"
+            " task references, #2189)\n"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
+            " strict and holds at most 15 lines, and no task runs `mise run`"
+            " unanswered\n"
+        ),
+    )
+
+
+def test_a_short_task_of_references_alone_is_clean(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`x = [{ task = "y" }]` is mise's sequence, as in a `run`."""
+    planted.write("mise.toml", '[tasks]\nx = [{ task = "y" }]\n')
+    assert (planted.task("lint:task-shell"), capfd.readouterr()) == (
+        0,
+        ("task-shell: every task body fits 15 lines\n", ""),
+    )
+
+
+def test_a_refused_config_is_a_finding_on_its_file(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record's subject is the config; its words do not repeat it (#3113)."""
+    planted.write("mise.toml", "tasks = 1\n")
+    records = planted.root / "findings.jsonl"
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:task-shell")
+    monkeypatch.setenv("ORG_FINDINGS", str(records))
+    assert task_shell.task_ceiling(["mise.toml"]) == 1
+    refusal = decoded.as_object(
+        decoded.load_json(records.read_bytes().splitlines()[0]), "a record"
+    )
+    assert (refusal["subject"], refusal["message"]) == (
+        "mise.toml",
+        "tasks is not a table",
+    )
 
 
 def test_a_file_that_names_nothing_is_red(
@@ -335,12 +389,6 @@ def test_the_leading_set_line_is_not_counted(source: str, weight: int) -> None:
     assert task_shell.task_weight(source) == weight
 
 
-def test_non_tasks_carry_nothing(tasks_state: Tasks) -> None:
-    """A non-table task, and one with neither `run` nor `file`, carry nothing."""
-    tasks_state.cfg.write_text('[tasks]\nalias = "x"\n[tasks.d]\ndepends = ["alias"]\n')
-    assert task_shell.task_bodies([str(tasks_state.cfg)]) == ([], [])
-
-
 @pytest.fixture
 def planted(
     tmp_path: Path,
@@ -360,6 +408,99 @@ def planted(
     return Planted(root, track, as_task)
 
 
+# How a task file opens (#3114). With no shebang the file runs under the
+# machine's `sh`, and lint:shell, which finds shell by its shebang, never
+# reads it.
+UNOPENED = (
+    ": a task file opens `#!/usr/bin/env bash` then `set -euo pipefail` (#2189)\n"
+)
+
+
+def opened(planted: Planted, source: str) -> int:
+    """Run the lint over one task file, in a task directory and undeclared.
+
+    Returns:
+        Its status.
+
+    """
+    planted.write("mise-tasks/lint/x", source)
+    return planted.task("lint:task-shell")
+
+
+def test_a_task_file_with_no_shebang_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """#3114: strict mode alone does not say which shell runs the file."""
+    assert opened(planted, "set -euo pipefail\necho hi\n") == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"lint:task-shell: mise-tasks/lint/x{UNOPENED}"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
+            " strict and holds at most 15 lines, and no task runs `mise run`"
+            " unanswered\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "shebang",
+    [
+        pytest.param("#!/bin/sh", id="sh"),
+        pytest.param("#!/bin/bash", id="bash by path"),
+        pytest.param("\n#!/usr/bin/env bash", id="on line two"),
+    ],
+)
+def test_another_shell_s_shebang_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str], shebang: str
+) -> None:
+    """Line 1 is the one spelling, whole: any other is a second way."""
+    assert opened(planted, f"{shebang}\nset -euo pipefail\n") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        pytest.param("echo hi\n", id="never set"),
+        pytest.param("echo hi\nset -euo pipefail\n", id="after a command"),
+        pytest.param("set -eu\n", id="another spelling"),
+        pytest.param("# set -euo pipefail\n", id="in a comment"),
+        pytest.param("", id="nothing"),
+    ],
+)
+def test_a_task_file_without_strict_mode_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str], rest: str
+) -> None:
+    """A command before strict mode fails without ending the task."""
+    assert opened(planted, f"#!/usr/bin/env bash\n{rest}") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
+
+
+def test_a_comment_between_the_two_lines_is_allowed(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A file says what it is for before its first command."""
+    source = "#!/usr/bin/env bash\n# why\n\nset -euo pipefail\necho hi\n"
+    assert (opened(planted, source), capfd.readouterr()) == (
+        0,
+        ("task-shell: every task body fits 15 lines\n", ""),
+    )
+
+
+def test_a_file_stanzas_name_is_held_to_its_opening_once(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The opening is the file's, not the task's: two names, one finding."""
+    planted.write("scripts/x", "echo hi\n")
+    planted.write(
+        "mise.toml",
+        '[tasks."lint:x"]\nfile = "scripts/x"\n[tasks."lint:y"]\nfile = "scripts/x"\n',
+    )
+    assert planted.task("lint:task-shell") == 1
+    assert capfd.readouterr().err.count(f"lint:task-shell: scripts/x{UNOPENED}") == 1
+
+
 def test_a_long_task_file_is_red_though_a_debt_file_lists_it(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -372,8 +513,9 @@ def test_a_long_task_file_is_red_though_a_debt_file_lists_it(
         (
             "lint:task-shell: mise.toml: task 'lint:a' holds a body of 16 lines, over"
             " the 15-line ceiling — move the logic out (CONTRIBUTING.md)\n"
-            "lint:task-shell: 1 finding(s) — task shell lives in a file of at most 15"
-            " lines, and no task runs `mise run` unanswered\n"
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
+            " strict and holds at most 15 lines, and no task runs `mise run`"
+            " unanswered\n"
         ),
     )
 
@@ -402,14 +544,15 @@ def test_untracked_config_is_not_read(
 def test_every_task_of_a_config_is_read_past_one_with_nothing(
     tasks_state: Tasks,
 ) -> None:
-    """A non-table, a task with no file, and a file that is gone end nothing."""
+    """A task with no file, a file that is gone, and shell in a `run` end nothing."""
     config(tasks_state.root, lint_d=3)
     tasks_state.cfg.write_text(
-        '[tasks]\nalias = "x"\n[tasks."lint:a"]\ndepends = ["x"]\n'
+        '[tasks."lint:a"]\ndepends = ["x"]\n'
         '[tasks."lint:b"]\nfile = "gone"\n[tasks."lint:c"]\nrun = "echo"\n'
         '[tasks."lint:d"]\nfile = "mise-tasks/lint/d"\n',
     )
-    bodies, findings = task_shell.task_bodies([str(tasks_state.cfg)])
+    tasks, _ = mise_config.task_files([str(tasks_state.cfg)])
+    bodies, findings = task_shell.task_bodies(tasks)
     assert [b.name for b in bodies] == ["lint:d"]
     assert findings == [
         f"{tasks_state.cfg}: task 'lint:b': {tasks_state.root / 'gone'} is not a file",
@@ -438,7 +581,8 @@ def test_every_config_and_task_file_is_read(tmp_path: Path) -> None:
     toml = one / "mise-tasks" / "fix" / "c.toml"
     toml.write_text("")
     files = [str(one / "mise.toml"), str(two / "mise.toml"), str(other)]
-    bodies, findings = task_shell.task_bodies([*files, str(toml), str(undeclared)])
+    tasks, _ = mise_config.task_files([*files, str(toml), str(undeclared)])
+    bodies, findings = task_shell.task_bodies(tasks)
     assert [(b.config, b.name, b.file) for b in bodies] == [
         (str(one / "mise.toml"), "lint:a", one / "mise-tasks" / "lint" / "a"),
         (str(two / "mise.toml"), "lint:a", two / "mise-tasks" / "lint" / "a"),
@@ -459,8 +603,9 @@ def test_a_task_file_that_does_not_read_is_not_its_configs_refusal(
     (tasks_state.root / "mise-tasks" / "lint" / "a").write_bytes(
         OPENING.encode() + b"\xff\n"
     )
+    tasks, _ = mise_config.task_files([str(tasks_state.cfg)])
     with pytest.raises(decoded.UndecodableError) as refused:
-        task_shell.task_bodies([str(tasks_state.cfg)])
+        task_shell.task_bodies(tasks)
     assert str(refused.value) == f"not UTF-8: byte {len(OPENING)} cannot be decoded"
 
 
@@ -487,7 +632,8 @@ def nested(body: str) -> list[str]:
         path.write_text(OPENING + body)
         cfg = root / "mise.toml"
         cfg.write_text('[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n')
-        bodies, _ = task_shell.task_bodies([str(cfg)])
+        tasks, _ = mise_config.task_files([str(cfg)])
+        bodies, _ = task_shell.task_bodies(tasks)
         return [f.removeprefix(f"{path}") for f in task_shell.nested(bodies)]
 
 

@@ -71,9 +71,8 @@ A PULL REQUEST'S MUTATION IS PLANNED FROM ITS CHANGE (#3059). On that
 event `plan mutants` asks each leg the gate judges (RUNNERS) how many
 runners the change needs, given its count and the change's base
 (belt/queue_head.py's `base`): none where the change touches none of its
-language, so no runner starts to judge nothing; and for TypeScript twice
-the count where the change is large (#2996), never above the canon's
-ceiling. On every other event the counts are the repository's, as
+language, so no runner starts to judge nothing, and never more than the
+count. On every other event the counts are the repository's, as
 repo-mutants.yml takes them.
 
 The plan can fail a gate, never pass one: the first row of a split leg
@@ -640,7 +639,7 @@ def held(leg: str, every: dict[str, Task]) -> list[str]:
 
     """
     live, _, _ = leg_tasks(leg, every)
-    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path.cwd(), BELT))
+    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path(), BELT))
     if live == planned:
         return []
     line = (
@@ -772,7 +771,7 @@ def first_task(leg: str) -> str:
         The first row's task, as the plan laid it out in this tree.
 
     """
-    rows = plan(load(), tracked(), Path.cwd())
+    rows = plan(load(), tracked(), Path())
     return next(str(r["task"]) for r in rows if r["leg"] == leg)
 
 
@@ -798,21 +797,16 @@ def language_lines(leg: str) -> list[str]:
     """Lay out one per-language workflow's outputs.
 
     Every leg names a shard from 1, as belt/shard.py reads it (#2199).
-    A pull request's mutation takes the runners its change needs (#3059),
-    never more than the ceiling (#2996).
+    A pull request's mutation takes the runners its change needs (#3059).
 
     Returns:
         `<language>-shards` and `<language>-of` for each language.
 
     """
-    costs = load()
-    counts = plan_languages(leg, costs, tracked(), Path.cwd())
+    counts = plan_languages(leg, load(), tracked(), Path.cwd())
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
-        counts = {
-            name: min(RUNNERS[name](base, n), costs.ceiling)
-            for name, n in counts.items()
-        }
+        counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
     said: list[str] = []
     for name, n in counts.items():
         shards: list[int] = list(range(1, n + 1))
@@ -828,7 +822,7 @@ def matrix_lines() -> list[str]:
         `test-split`, whether the test leg is.
 
     """
-    rows = plan(load(), tracked(), Path.cwd())
+    rows = plan(load(), tracked(), Path())
     split = {str(r["leg"]) for r in rows if r["task"] != f"ci:{r['leg']}"}
     matrix = {"include": rows}
     return [
@@ -894,7 +888,7 @@ def union(directory: str) -> int:
 
     """
     planned: dict[str, dict[str, int]] = {}
-    for row in plan(load(), tracked(), Path.cwd()):
+    for row in plan(load(), tracked(), Path()):
         if row["leg"] != "lint":
             counts = planned.setdefault(str(row["platform"]), {})
             counts[str(row["task"])] = int(str(row["of"]))
