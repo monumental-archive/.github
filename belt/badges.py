@@ -896,8 +896,8 @@ def marked(text: str) -> Marked:
         "the badge block needs one line holding badges:begin and, on a later"
         " line, one holding badges:end",
         [
-            f"badges:begin is on line(s): {', '.join(map(str, begins)) or 'none'}",
-            f"badges:end is on line(s): {', '.join(map(str, ends)) or 'none'}",
+            f"{marker} is on line(s): {', '.join(map(str, numbers)) or 'none'}"
+            for marker, numbers in (("badges:begin", begins), ("badges:end", ends))
         ],
         subject=README,
     )
