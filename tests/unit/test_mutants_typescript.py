@@ -2392,8 +2392,8 @@ def test_a_report_of_another_shape_is_red_by_its_file(planted_state: Planted) ->
     done, _ = planted_state.run_leg()
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: no readable report at reports/mutation/mutation.json:"
-        " the report is not an object\n"
+        f"{TASK}: reports/mutation/mutation.json: StrykerJS's report could not"
+        " be read: the report is not an object\n"
     )
 
 

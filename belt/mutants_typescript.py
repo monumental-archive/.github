@@ -667,7 +667,7 @@ def settings(path: str) -> dict[str, object]:
         The config's keys, decoded.
 
     """
-    return decoded.as_object(decoded.load_json(Path(path).read_bytes()), path)
+    return decoded.as_object(decoded.json_file(Path(path)), path)
 
 
 def population(path: str, lines: Lines | None = None) -> list[str]:
