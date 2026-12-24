@@ -226,16 +226,17 @@ const records = process.env.ORG_PROPERTY_RECORDS;
 if (!records) {
   throw new Error("typescript-properties: ORG_PROPERTY_RECORDS is unset");
 }
-// Two imports can be two objects over one instance, whose one function
-// they share.
-const instances = new Map(found.map((fc) => [fc.installGlobalPlugin, fc]));
-for (const fc of instances.values()) {
+for (const fc of found) {
   if (typeof fc.installGlobalPlugin !== "function") {
     throw new Error(
       "typescript-properties: this fast-check has no installGlobalPlugin:"
       + " the belt needs fast-check 4.10.0 or later",
     );
   }
+  // An instance can be met twice: through two imports, and by a worker
+  // that sets up more than one file. The belt's seed says it holds the
+  // plugin already.
+  if (fc.readConfigureGlobal().seed === seed) continue;
   fc.configureGlobal({ seed, numRuns });
   fc.installGlobalPlugin(() => {
     const digest = createHash("sha256");
