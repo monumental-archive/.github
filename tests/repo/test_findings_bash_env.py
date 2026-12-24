@@ -7,7 +7,8 @@ MISE_TASK_NAME set, and BASH_ENV naming the belt's writer. They run
 under the belt's bash and under `/bin/bash` (3.2 on macOS).
 
 A body calls `org_finding`, and a bash the body starts calls it too:
-both print the belt's form and append a record. Without BASH_ENV the
+both print the belt's form and append a record, which the reader of a
+run's findings reads back (#3099). Without BASH_ENV the
 same body has no writer, so the rows hold the variable, not some
 other route. That the belt's `[env]` names the file beside the belt,
 and `org_task`, are tests/unit/test_findings_bash_env.py's rows.
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, tree
+from belt import decoded, finding_records, tree
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -187,6 +188,22 @@ def test_a_body_and_its_child_bash_have_the_writer(
         for line in bash_env_rows.file.read_bytes().splitlines()
     ]
     assert records == EXPECTED
+
+
+def test_a_record_the_shell_writes_reads_back(bash_env_rows: BashEnvRows) -> None:
+    """The report's reader takes both records as the findings they are."""
+    bash_env_rows.run_body("bash", ORG_FINDINGS=str(bash_env_rows.file))
+    assert finding_records.read_findings(bash_env_rows.file.parent) == (
+        finding_records.Findings(
+            (
+                finding_records.Finding(
+                    TASK, "a/b.toml", "is wrong", ("first detail",)
+                ),
+                finding_records.Finding(TASK, "", "said by a child"),
+            ),
+            (),
+        )
+    )
 
 
 @pytest.mark.parametrize(

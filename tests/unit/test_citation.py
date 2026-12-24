@@ -1,4 +1,4 @@
-"""Table tests for fix:citation's render, belt/citation.py (#316, #2191).
+"""Table tests for CITATION.cff's render and reader, belt/citation.py (#316, #2191).
 
 Each row plants a repository, stands in it, calls the command's `main`
 in this process and asserts its status and every line it prints. Each
@@ -6,7 +6,8 @@ absent field says which, never a mute exit 1 (#911); the licence is
 the one the badge shield states (#1589); the human and stamped fields
 of a committed CITATION.cff are kept, and the canon's own stamped file
 renders unchanged (#327): that row reads the canon's tree, and is
-tests/repo/test_citation.py's.
+tests/repo/test_citation.py's. What `render` writes, `read_citation` reads
+back (#3099).
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -516,3 +517,79 @@ def test_a_git_dir_naming_another_repository_moves_nothing(
     today = dt.datetime.now(dt.UTC).date().isoformat()
     assert run(capfd) == (0, ok_line(), [])
     assert repo.cff() == rendered(title="Kept", released=today)
+
+
+# The reader, beside the render it reads (#3099).
+@pytest.mark.parametrize("concept", [None, "10.5281/zenodo.1"])
+def test_what_is_rendered_reads_back(concept: str | None) -> None:
+    """The author, the licence and the concept DOI, with one and without."""
+    kept = citation.Kept("Demo Title", "1.2.3", DATE, concept)
+    text = citation.render(
+        "MIT OR Apache-2.0", "Ada B Lovelace", "https://example.invalid/demo", kept
+    )
+    assert citation.read_citation(text) == citation.Citation(
+        ["Lovelace, Ada B"], "MIT OR Apache-2.0", concept
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        pytest.param(
+            "authors:\n"
+            "  - family-names: Allen\n"
+            "    given-names: Carl\n"
+            '  - family-names: "van Rossum"\n'
+            '    given-names: "Guido"\n',
+            (["Allen, Carl", "van Rossum, Guido"], "", None),
+            id="quoted names unquote",
+        ),
+        pytest.param(
+            "license: MIT\n",
+            ([], "MIT", None),
+            id="no authors",
+        ),
+        pytest.param(
+            "  - family-names: Allen\n  orcid: x\n",
+            ([], "", None),
+            id="family without given is no author",
+        ),
+        pytest.param(
+            "license: MIT OR 0BSD \nlicense: Apache-2.0\n",
+            ([], "MIT OR 0BSD ", None),
+            id="first license line wins, verbatim",
+        ),
+        pytest.param(
+            "  license: MIT\n",
+            ([], "", None),
+            id="an indented license is not the top-level key",
+        ),
+        pytest.param(
+            "  value: 10.1/a\nidentifiers:\n  - type: doi\n    value: 10.1/b\n",
+            ([], "", "10.1/b"),
+            id="value before identifiers is ignored",
+        ),
+        pytest.param(
+            "identifiers:\n  - value: 10.1/c\n  - value: 10.1/d\n",
+            ([], "", "10.1/c"),
+            id="first value after identifiers wins",
+        ),
+        pytest.param(
+            "title: x\n",
+            ([], "", None),
+            id="no identifiers is a first mint",
+        ),
+        # #1556's shrunk example: zip(strict=True) raised on it.
+        pytest.param(
+            "",
+            ([], "", None),
+            id="an empty file reads as nothing",
+        ),
+    ],
+)
+def test_each_field_is_read_by_its_line(
+    text: str, want: tuple[list[str], str, str | None]
+) -> None:
+    """Text in, the creators, the licence and the concept DOI out."""
+    got = citation.read_citation(text)
+    assert (got.creators, got.licence, got.concept_doi) == want

@@ -1,4 +1,4 @@
-"""fix:citation: render CITATION.cff from REUSE.toml (#316, #2191).
+"""CITATION.cff: render it from REUSE.toml, and read it back (#316, #2191).
 
 The enforcement half is lint:citation (belt/citation_check.py), which
 calls `derive` in this process and compares its text to the committed
@@ -30,6 +30,10 @@ as a finding, red; `main`, the fixer, prints it, writes nothing and
 exits 0. A REUSE.toml that does not parse is the reader's refusal, and
 red.
 
+The file's format is `render`'s, so what reads it is here beside it
+(#3099): `read_citation` for the DOI mint (belt/release/mint_doi.py),
+`concept_doi` for the DOI shield (belt/badges.py) and for `keep`.
+
 Usage: belt citation, in the repository root. Exit 0 with one line,
 or with a refusal said; 1 with a finding.
 """
@@ -52,6 +56,9 @@ PLACEHOLDER = "<SPDX expression>"
 # The stamped date, quoted or not: `belt prepare-release` writes it
 # bare, a hand edit may quote it.
 RELEASED = re.compile(r'date-released: "?([0-9-]*)"?')
+# An author, as `render` writes one: two lines, a name quoted or not.
+FAMILY = re.compile(r'^\s*- family-names:\s*"?([^"]*?)"?\s*$')
+GIVEN = re.compile(r'^\s*given-names:\s*"?([^"]*?)"?\s*$')
 HEADER = """\
 # Derived file (#316): fix:citation renders licence, authors and
 # repository-code from REUSE.toml; the release pipeline stamps
@@ -80,6 +87,15 @@ class Kept:
     version: str
     released: str
     concept: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Citation:
+    """What a deposit reads of CITATION.cff; no concept DOI before a first mint."""
+
+    creators: list[str]
+    licence: str
+    concept_doi: str | None
 
 
 def supplied(config: dict[str, object], key: str) -> str:
@@ -192,6 +208,31 @@ def render(licence: str, person: str, repo_url: str, kept: Kept) -> str:
             "    description: The concept DOI of the software.\n"
         )
     return text
+
+
+def read_citation(text: str) -> Citation:
+    """Read the authors, the licence line and the concept DOI.
+
+    The file is `render`'s, so these reads parse what it writes, and
+    nothing more.
+
+    - An author is a `- family-names:` line followed by a
+      `given-names:` line; it is credited as "family, given".
+    - The licence is the rest of the first `license: ` line, verbatim;
+      "" when there is none.
+    - The concept DOI is `concept_doi`'s.
+
+    Returns:
+        The three fields, unvalidated.
+
+    """
+    lines = text.splitlines()
+    creators = []
+    for here, after in itertools.pairwise(lines):
+        family, given = FAMILY.match(here), GIVEN.match(after)
+        if family and given:
+            creators.append(f"{family.group(1)}, {given.group(1)}")
+    return Citation(creators, first(lines, "license: "), concept_doi(lines))
 
 
 def derive() -> Render:

@@ -2339,59 +2339,8 @@ def test_an_unresolvable_concept_refuses(
 
 
 # ---------------------------------------------------------------------
-# The CITATION.cff reader and the licence expression, as tables.
+# The licence expression, as tables.
 # ---------------------------------------------------------------------
-
-AUTHORS = """authors:
-  - family-names: Allen
-    given-names: Carl
-  - family-names: "van Rossum"
-    given-names: "Guido"
-"""
-
-
-# `read_citation`: the three fields, one row per shape.
-def test_rows() -> None:
-    """Each row: text in, (creators, licence, concept) out."""
-    rows = [
-        (
-            "quoted names unquote",
-            AUTHORS,
-            (["Allen, Carl", "van Rossum, Guido"], "", ""),
-        ),
-        ("no authors", "license: MIT\n", ([], "MIT", "")),
-        (
-            "family without given is no author",
-            "  - family-names: Allen\n  orcid: x\n",
-            ([], "", ""),
-        ),
-        (
-            "first license line wins, verbatim",
-            "license: MIT OR 0BSD \nlicense: Apache-2.0\n",
-            ([], "MIT OR 0BSD ", ""),
-        ),
-        (
-            "an indented license is not the top-level key",
-            "  license: MIT\n",
-            ([], "", ""),
-        ),
-        (
-            "value before identifiers is ignored",
-            "  value: 10.1/a\nidentifiers:\n  - type: doi\n    value: 10.1/b\n",
-            ([], "", "10.1/b"),
-        ),
-        (
-            "first value after identifiers wins",
-            "identifiers:\n  - value: 10.1/c\n  - value: 10.1/d\n",
-            ([], "", "10.1/c"),
-        ),
-        ("no identifiers is a first mint", "title: x\n", ([], "", "")),
-        # #1556's shrunk example: zip(strict=True) raised on it.
-        ("an empty file reads as nothing", "", ([], "", "")),
-    ]
-    for _name, text, want in rows:
-        got = mint_doi.read_citation(text)
-        assert (got.creators, got.licence, got.concept_doi) == want
 
 
 # `licence_ids`: one row per guard branch, the message asserted.
