@@ -4238,12 +4238,13 @@ dir = "{{cwd}}"
 # WHAT THIS IS AND IS NOT, as with the Rust half: a bounded run,
 # one runner per target (FUZZ_TARGET and FUZZ_PACKAGE, #1899), is a
 # smoke test, not a proof. What makes it worth running is where a
-# finding LANDS — the engine writes the failing input into
-# testdata/fuzz/<Target>/, and the gate's lint:go-fuzz-seeds replays it
-# from then on. The cron finds it once; the committed corpus keeps it
-# found. The cron never pushes: a machine-generated input is proposed to
-# a human as a pull request (#1897, repo-deep-tests.yml's `propose`),
-# never merged by one.
+# finding LANDS — the failing input is staged for
+# testdata/fuzz/<Target>/ (the search itself runs in a copy, #3085), and
+# once merged the gate's lint:go-fuzz-seeds replays it from then on.
+# The cron finds it once; the committed corpus keeps it found. The cron
+# never pushes: a machine-generated input is proposed to a human as a
+# pull request (#1897, repo-deep-tests.yml's `propose`), never merged
+# by one.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/go-fuzz"
 
 [tasks."audit:python-properties"]

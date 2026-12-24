@@ -12,10 +12,6 @@ different files.
   `GIT_*` variable reaches git: git exports GIT_DIR to hooks in a
   linked worktree, and `-C` does not outrank it (#857). Raises
   `GitUnanswerableError` on any git status but 0.
-- `untracked(*pathspecs, root=None)`: the files on disk that git does
-  not track (`git ls-files -o`, ignored files included), read and
-  raised as `tracked` is, which shares its one runner: a tool's output
-  in a tree, such as a fuzz engine's failing input (#2706).
 - `has(path, root=None)`: whether git tracks `path` (#2013), on disk
   or not: an untracked file is absent, a tracked file deleted from the
   working tree present. Raises `GitUnanswerableError` on any git status
@@ -152,36 +148,14 @@ def _run(
 def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
     """List the tracked files the pathspecs match.
 
-    Returns:
-        The paths, relative to the tree's top, in git's order.
-
-    """
-    return _listed("tracked", [], pathspecs, root)
-
-
-def untracked(*pathspecs: str, root: Path | None = None) -> list[str]:
-    """List the files on disk the pathspecs match that git does not track.
+    A git that cannot list them is `answer`'s refusal.
 
     Returns:
         The paths, relative to the tree's top, in git's order.
 
     """
-    return _listed("untracked", ["-o"], pathspecs, root)
-
-
-def _listed(
-    kind: str, options: list[str], pathspecs: tuple[str, ...], root: Path | None
-) -> list[str]:
-    """Run `git ls-files -z` with `options` over the pathspecs.
-
-    A git that cannot list them is `answer`'s refusal, naming the `kind`.
-
-    Returns:
-        The paths it lists, decoded, in git's order.
-
-    """
-    command = ["ls-files", "-z", *options, "--", *pathspecs]
-    return split(answer(f"list the {kind} files", command, root))
+    command = ["ls-files", "-z", "--", *pathspecs]
+    return split(answer("list the tracked files", command, root))
 
 
 def _where(root: Path | None) -> tuple[list[str], dict[str, str] | None]:

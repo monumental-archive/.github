@@ -171,8 +171,11 @@ printf '{"data": [{"totals": {"lines": {"count": %s, "covered": %s}}}]}\\n' \\
 # `-list` matches it), at STUB_GO_PKG in the module it is run in
 # (default internal/policy; `.` its root), imported as STUB_GO_IMPORT.
 # Each call is also logged with the directory it ran in, to go-dir.log,
-# and with its CGO_ENABLED, to go-env.log. `test -fuzz` writes the
-# planted finds into FuzzLoad's fuzz cache and prints the planted log;
+# with its CGO_ENABLED, to go-env.log, and with its GOCACHE, to
+# go-cache.log. `test -fuzz` writes the planted finds into FuzzLoad's
+# fuzz cache under GOCACHE and prints the planted log; with STUB_SEEN,
+# the repository's path, it first copies the directory it runs in to
+# seen-<target> and lists the repository's files in repository-<target>;
 # with STUB_GO_CRASH (the names, space-separated) the plain pass (or
 # STUB_GO_CRASH_PASS's, `-race`) of FuzzLoad writes each as a failing
 # input among its seeds, prints Go's failure lines (none with
@@ -184,12 +187,13 @@ printf '{"data": [{"totals": {"lines": {"count": %s, "covered": %s}}}]}\\n' \\
 # no package, else each listed (the import, then STUB_DEPS_ALSO)
 # follows a blank line, as Go prints a dependency outside the module;
 # STUB_NO_TOTAL prints no total. STUB_BREAK_GIT names the call (`$1 $2`)
-# that takes the tree's repository away.
+# that takes away the repository of the directory it runs in.
 GO = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/go.log"
 echo "${PWD} $*" >> "${STUB_DIR}/go-dir.log"
 echo "${CGO_ENABLED:-unset} $*" >> "${STUB_DIR}/go-env.log"
+echo "${GOCACHE} $*" >> "${STUB_DIR}/go-cache.log"
 [[ "$1 ${2:-}" != "${STUB_BREAK_GIT:-}" ]] || mv .git .git.gone
 if [[ "$1 ${2:-}" == "${STUB_GO_FAIL:-}" ]]; then
   [[ -z ${STUB_GO_FAIL_OUT:-} ]] || echo "${STUB_GO_FAIL_OUT}"
@@ -199,7 +203,7 @@ fi
 dir=${STUB_GO_PKG:-internal/policy}
 import=${STUB_GO_IMPORT:-example.com/x/internal/policy}
 seeds="${PWD}/${dir}/testdata/fuzz/FuzzLoad"
-cache="${STUB_GOCACHE}/fuzz/${import}/FuzzLoad"
+cache="${GOCACHE}/fuzz/${import}/FuzzLoad"
 out=""
 for arg in "$@"; do
   case "${arg}" in -coverprofile=* | -func=*) out=${arg#*=} ;; *) ;; esac
@@ -219,9 +223,13 @@ case "$1 ${2:-}" in
     done
     echo "ok  ${import} 0.01s"
     ;;
-  "clean -fuzzcache") rm -rf "${STUB_GOCACHE}/fuzz" ;;
-  "env GOCACHE") echo "${STUB_GOCACHE}" ;;
   "test -fuzz" | "test -race")
+    if [[ -n ${STUB_SEEN:-} && $2 == -fuzz ]]; then
+      name=${3#^} name=${name%$}
+      cp -R . "${STUB_DIR}/seen-${name}"
+      (cd "${STUB_SEEN}" && find . -path ./.git -prune -o ! -type d -print) \\
+        | sort > "${STUB_DIR}/repository-${name}"
+    fi
     mkdir -p "${cache}"
     [[ -z ${STUB_FINDS:-} ]] || cp "${STUB_FINDS}"/* "${cache}/"
     echo "fuzz: elapsed: 0s, gathering baseline coverage: 0/1 completed"
@@ -280,7 +288,7 @@ SEEDS = "internal/policy/testdata/fuzz/FuzzLoad"
 
 # The one finding a git that cannot answer ends a command with (#2453),
 # up to git's own words.
-GIT_GONE = "audit:go-fuzz: git could not list the untracked files (exit 128): fatal: "
+GIT_GONE = "audit:go-fuzz: git could not list the tracked files (exit 128): fatal: "
 
 # The second line of every finding about a figure that read nothing.
 READS_NOTHING = "  measurement that reads nothing must not decide what the search keeps"
@@ -388,7 +396,7 @@ class SearchCase:
             "PATH": f"{self.stubs}{os.pathsep}{environ.get('PATH', '')}",
             "STUB_DIR": str(self.tmp),
             "STUB_SYSROOT": str(sysroot),
-            "STUB_GOCACHE": str(self.tmp / "gocache"),
+            "GOCACHE": str(self.tmp / "gocache"),
         }
         self.git("init", "-q")
 
@@ -464,15 +472,30 @@ class SearchCase:
         self.write("internal/policy/load_test.go", GO_TEST)
         self.write(f"{SEEDS}/seed", "go test fuzz v1\n")
 
-    def go_proposed(self) -> None:
-        """Plant the Go module, and a proposal on origin/fuzz-corpus of one seed."""
+    def go_proposed(self, *names: str) -> None:
+        """Plant the Go module, and a proposal on origin/fuzz-corpus of `names`."""
         self.go()
         self.git("commit", "-qm", "base")
         self.git("checkout", "-qb", "proposal")
-        self.write(f"{SEEDS}/proposed", "raise\n")
+        for name in names:
+            self.write(f"{SEEDS}/{name}", "raise\n")
         self.git("commit", "-qm", "p")
         self.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
         self.git("checkout", "-q", "-")
+
+    def files(self) -> list[str]:
+        """List the repository's files as `find` prints them, git's own aside.
+
+        Returns:
+            Each path from the tree's top, links included, sorted.
+
+        """
+        return sorted(
+            f"./{path.relative_to(self.tree)}"
+            for path in self.tree.rglob("*")
+            if ".git" not in path.relative_to(self.tree).parts
+            and (path.is_symlink() or not path.is_dir())
+        )
 
     def enter(self, task: str) -> None:
         """Give the process the row's environment, in the tree, as `task`."""
@@ -890,7 +913,7 @@ def test_a_tree_git_cannot_list_is_the_one_error(search_case: SearchCase) -> Non
 def test_cache_finds_are_staged_under_the_package_testdata(
     search_case: SearchCase,
 ) -> None:
-    """The raising cache file is staged; the cache was cleaned first."""
+    """The raising cache file is staged, and the flat one is not."""
     search_case.go()
     search_case.find("aaa-flat", "go test fuzz v1\nflat\n")
     search_case.find("bbb-raise", "raise\n")
@@ -898,10 +921,6 @@ def test_cache_finds_are_staged_under_the_package_testdata(
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 0, result.stderr
     assert [f"{SEEDS}/bbb-raise"] == search_case.staged()
-    calls = search_case.log("go")
-    cleaned = calls.index("clean -fuzzcache")
-    first = next(i for i, c in enumerate(calls) if c.startswith("test -fuzz"))
-    assert cleaned < first
     assert (
         "- `FuzzLoad` in example.com/x/internal/policy (fuzz-internal-policy-load):"
         " corpus 10.0% to 11.0%, 1 input(s) kept, 0 crash(es)"
@@ -914,52 +933,145 @@ def test_cache_finds_are_staged_under_the_package_testdata(
         "fuzz-internal-policy-load: corpus reaches 10.0% of the lines it links\n"
         in result.stderr
     )
-    # The tree is left as found: only the tracked seed remains.
+    # The finds never reached the repository: only the tracked seed is there.
     assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
 
 
-def test_a_go_proposal_is_placed_among_the_seeds_and_removed(
+def test_a_go_proposal_is_measured_and_never_in_the_repository(
     search_case: SearchCase,
 ) -> None:
-    """A proposed seed is measured with the corpus, then taken out again."""
-    search_case.go_proposed()
-    status = search_case.git("status", "--porcelain", "--untracked-files=all")
+    """The proposed seed is in the copy; the repository is as it was, mid-pass too.
+
+    A run killed during a pass leaves the repository as the pass found it
+    (#3085).
+    """
+    search_case.go_proposed("proposed")
+    search_case.env["STUB_SEEN"] = str(search_case.tree)
+    before = search_case.files()
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 0, result.stderr
     assert "corpus 11.0% to 11.0%, 0 input(s) kept" in result.stdout
-    assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
+    during = (search_case.tmp / "repository-FuzzLoad").read_text().splitlines()
+    assert sorted(during) == before
+    assert search_case.files() == before
+    seen = search_case.tmp / "seen-FuzzLoad" / SEEDS
+    assert sorted(p.name for p in seen.iterdir()) == ["proposed", "seed"]
 
 
-def test_a_go_cache_that_cannot_be_emptied_places_no_seed(
+def test_a_go_proposal_that_fails_partway_leaves_nothing(
     search_case: SearchCase,
 ) -> None:
-    """`go clean` failing: the target is named, and no proposed seed is left."""
-    search_case.go_proposed()
-    search_case.env["STUB_GO_FAIL"] = "clean -fuzzcache"
-    status = search_case.git("status", "--porcelain", "--untracked-files=all")
-    result = search_case.run_task("audit:go-fuzz")
-    assert result.returncode == 1, result.stdout
-    assert (
-        "audit:go-fuzz: failing target(s):"
-        " example.com/x/internal/policy.FuzzLoad(cache)\n"
-    ) in result.stderr
-    assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
-
-
-def test_a_go_proposal_that_cannot_be_placed_is_named(search_case: SearchCase) -> None:
-    """A proposed seed that cannot be written: the target is named, and not run."""
-    search_case.go_proposed()
+    """One seed written and the next refused: red, the repository as it was (#3085)."""
+    search_case.go_proposed("aaa", "bbb")
     # Absent to `Path.exists`, and no write goes through it.
-    (search_case.tree / SEEDS / "proposed").symlink_to("absent/seed")
+    (search_case.tree / SEEDS / "bbb").symlink_to("absent/seed")
+    search_case.git("add", "--", f"{SEEDS}/bbb")
+    before = search_case.files()
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
     assert result.stderr == (
-        f"audit:go-fuzz: could not write {SEEDS}/proposed from origin/fuzz-corpus\n"
+        f"audit:go-fuzz: could not write {SEEDS}/bbb from origin/fuzz-corpus\n"
         "audit:go-fuzz: failing target(s):"
         " example.com/x/internal/policy.FuzzLoad(corpus)\n"
         "  each failed with no input staged; the output above says why\n"
     )
+    assert search_case.files() == before
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
+
+
+def test_the_copy_is_the_tracked_files_as_they_stand(search_case: SearchCase) -> None:
+    """An edit and a link are in the copy; a deleted or untracked file is not."""
+    search_case.go()
+    search_case.write("gone.go", "package x\n")
+    (search_case.tree / "link").symlink_to("absent/file")
+    search_case.git("add", "--", "link")
+    search_case.git("commit", "-qm", "base")
+    (search_case.tree / "go.mod").write_text("module example.com/x // edited\n")
+    (search_case.tree / "gone.go").unlink()
+    (search_case.tree / "loose.go").write_text("package x\n")
+    search_case.env["STUB_SEEN"] = str(search_case.tree)
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    seen = search_case.tmp / "seen-FuzzLoad"
+    names = {str(p.relative_to(seen)) for p in seen.rglob("*") if not p.is_dir()}
+    assert names == {"go.mod", "internal/policy/load_test.go", f"{SEEDS}/seed", "link"}
+    assert (seen / "go.mod").read_text() == "module example.com/x // edited\n"
+    assert (seen / "link").readlink() == Path("absent/file")
+
+
+def test_a_target_s_copy_holds_no_other_target_s_proposal(
+    search_case: SearchCase,
+) -> None:
+    """Go replays a package's every seed, so the second target gets its own copy."""
+    search_case.go_proposed("proposed")
+    search_case.env |= {
+        "STUB_GO_TARGETS": "FuzzLoad FuzzOther",
+        "STUB_SEEN": str(search_case.tree),
+    }
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    held = [
+        (search_case.tmp / f"seen-{name}" / SEEDS / "proposed").exists()
+        for name in ("FuzzLoad", "FuzzOther")
+    ]
+    assert held == [True, False]
+
+
+def test_a_file_that_cannot_be_copied_is_named(search_case: SearchCase) -> None:
+    """A tracked file that is a directory on disk: each target is named, not run."""
+    search_case.go()
+    search_case.write("held", "a file\n")
+    (search_case.tree / "held").unlink()
+    (search_case.tree / "held").mkdir()
+    search_case.env["STUB_GO_TARGETS"] = "FuzzLoad FuzzOther"
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr == (
+        "audit:go-fuzz: could not copy held to search it\n"
+        "audit:go-fuzz: could not copy held to search it\n"
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzLoad(copy)"
+        " example.com/x/internal/policy.FuzzOther(copy)\n"
+        "  each failed with no input staged; the output above says why\n"
+    )
+    assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
+
+
+def test_no_pass_runs_in_the_repository_or_the_callers_cache(
+    search_case: SearchCase,
+) -> None:
+    """The passes and the measurement run in the copy, on the run's own cache."""
+    search_case.go()
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    calls = [c.split(" ", 1) for c in search_case.log("go-dir")]
+    repository = next(where for where, call in calls if call == "list ./...")
+    search = ("test -fuzz", "test -race", "test -count=1", "list -deps", "tool cover")
+    searched = {where for where, call in calls if call.startswith(search)}
+    assert len(searched) == 1, calls
+    assert repository not in searched
+    caches = {c.split(" ", 1)[0] for c in search_case.log("go-cache")}
+    assert len(caches) == 1, caches
+    assert search_case.env["GOCACHE"] not in caches
+    # Both go with the run.
+    assert not any(Path(gone).exists() for gone in searched | caches)
+
+
+def test_a_relative_path_is_read_from_the_repository(search_case: SearchCase) -> None:
+    """The stage, the summary and the findings, though the search runs in a copy."""
+    search_case.go()
+    search_case.env |= {
+        "ORG_FUZZ_CANDIDATES": "../stage",
+        "ORG_FUZZ_SUMMARY": "../summary.md",
+        "ORG_FINDINGS": "../findings.jsonl",
+        "STUB_GO_CRASH": "feedface",
+    }
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    crash = f"{SEEDS}/crash-feedface"
+    assert search_case.staged() == [crash]
+    assert "- `FuzzLoad` in" in (search_case.tmp / "summary.md").read_text()
+    assert [subject(r) for r in search_case.recorded()] == [crash]
 
 
 def test_a_failing_input_is_staged_renamed_crash(search_case: SearchCase) -> None:
@@ -978,12 +1090,12 @@ def test_a_failing_input_is_staged_renamed_crash(search_case: SearchCase) -> Non
     ) in result.stderr
     assert "failing target(s)" not in result.stderr
     assert ", clean" not in result.stdout
-    # Moved out of the tree, where it would fail the measurement.
+    # Written in the copy, never in the repository.
     assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
 
 
 def test_a_go_input_that_cannot_be_staged_is_named(search_case: SearchCase) -> None:
-    """The failing input stays where Go wrote it, and its step is named."""
+    """The failing input stays among the copy's seeds, and its step is named."""
     search_case.go()
     search_case.env["STUB_GO_CRASH"] = "beefcafe feedface"
     search_case.stage.mkdir()
@@ -1158,10 +1270,10 @@ def test_a_root_package_target_is_searched_as_itself(search_case: SearchCase) ->
     assert "- `FuzzLoad` in example.com/x (fuzz-load): corpus" in result.stdout
 
 
-def test_the_seeds_git_cannot_list_before_the_passes_are_named(
+def test_a_tree_git_cannot_list_for_the_copy_is_named(
     search_case: SearchCase,
 ) -> None:
-    """Git gone before the target is prepared: git's words end the run (#2013)."""
+    """Git gone before the target is copied: git's words end the run (#2013)."""
     search_case.go()
     search_case.env["STUB_BREAK_GIT"] = "list -f"
     result = search_case.run_task("audit:go-fuzz")
@@ -1405,7 +1517,10 @@ def test_a_crash_with_no_crash_line_says_so(
 def test_a_nested_target_runs_and_is_measured_in_its_module(
     search_case: SearchCase,
 ) -> None:
-    """tools/ is its own module: every go call for its target runs there."""
+    """tools/ is its own module: every go call for its target runs there.
+
+    The listing runs in the repository's, the search in the copy's.
+    """
     search_case.write("tools/go.mod", "module example.com/x/tools\n")
     search_case.write("tools/gen/gen_test.go", GO_TEST.replace("policy", "gen"))
     search_case.write("tools/gen/testdata/fuzz/FuzzLoad/seed", "go test fuzz v1\n")
@@ -1423,22 +1538,22 @@ def test_a_nested_target_runs_and_is_measured_in_its_module(
     ) in result.stdout
     calls = search_case.log("go-dir")
     module = f"{search_case.tree}/tools"
-    for verb in (
-        "list ./...",
-        "test -list",
-        "list -f",
-        "clean -fuzzcache",
-        "test -fuzz",
-        "test -race",
-        "env GOCACHE",
-        "test -count=1",
-        "list -deps",
-        "tool cover",
+    for verb, listing in (
+        ("list ./...", True),
+        ("test -list", True),
+        ("list -f", True),
+        ("test -fuzz", False),
+        ("test -race", False),
+        ("test -count=1", False),
+        ("list -deps", False),
+        ("tool cover", False),
     ):
         ran = [c for c in calls if c.split(" ", 1)[1].startswith(verb)]
         assert ran, calls
         for call in ran:
-            assert module == call.split(" ", 1)[0], call
+            where = call.split(" ", 1)[0]
+            assert where.endswith("/tools"), call
+            assert (where == module) is listing, call
     measured = next(c for c in calls if " test -count=1 " in c)
     assert measured.endswith(" ./gen"), measured
 
@@ -1612,7 +1727,6 @@ def test_another_go_target_name_is_not_searched(search_case: SearchCase) -> None
 @pytest.mark.parametrize(
     ("failing", "step"),
     [
-        ("clean -fuzzcache", "cache"),
         ("test -race", "race"),
         ("list -deps", "measure"),
     ],
@@ -1649,27 +1763,6 @@ def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> N
         " example.com/x/internal/policy.FuzzLoad(list)\n"
     ) in result.stderr
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
-
-
-def test_a_go_cache_go_cannot_name_ends_the_run(search_case: SearchCase) -> None:
-    """`go env GOCACHE` failing ends the run red, with go's own words."""
-    search_case.go()
-    search_case.env["STUB_GO_FAIL"] = "env GOCACHE"
-    result = search_case.run_task("audit:go-fuzz")
-    assert result.returncode == 1, result.stdout
-    assert result.stderr == "go: env GOCACHE failed\n"
-    assert ", clean" not in result.stdout
-
-
-def test_git_failing_mid_run_ends_it(search_case: SearchCase) -> None:
-    """Seeds git cannot list after the passes: red, git's words its one finding."""
-    search_case.go()
-    search_case.env["STUB_BREAK_GIT"] = "test -race"
-    result = search_case.run_task("audit:go-fuzz")
-    assert result.returncode == 1, result.stdout
-    assert result.stderr.startswith(GIT_GONE), result.stderr
-    assert result.stderr.count("\n") == 1, result.stderr
-    assert not any(c.startswith("test -count=1") for c in search_case.log("go"))
 
 
 def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None:
@@ -2342,8 +2435,8 @@ def test_only_a_higher_figure_keeps_a_candidate(
     assert got == ("10", "12", 1)
     assert err == "fuzz-x: corpus reaches 10% of the lines it links\n"
     assert rule.staged() == ["fuzz/corpus/x/b"]
-    # The corpus is left as found: nothing added stays.
-    assert not any((rule.tmp / "corpus").iterdir())
+    # What raised it stays for the next measurement; nothing else does.
+    assert [p.name for p in (rule.tmp / "corpus").iterdir()] == ["b"]
 
 
 def test_a_candidate_the_corpus_holds_is_skipped(rule: Select) -> None:
@@ -2360,16 +2453,6 @@ def test_a_first_measurement_that_fails_selects_nothing(rule: Select) -> None:
     assert rule.select([None], [rule.candidate("a")]) == (None, "")
 
 
-def test_a_later_measurement_that_fails_leaves_the_corpus_as_found(
-    rule: Select,
-) -> None:
-    """A failure mid-run still removes what was added."""
-    files = [rule.candidate(n) for n in ("a", "b")]
-    got, _err = rule.select(["10", "11", None], files)
-    assert got is None
-    assert not any((rule.tmp / "corpus").iterdir())
-
-
 def test_a_candidate_that_cannot_be_added_is_named(rule: Select) -> None:
     """A candidate that is gone: red, naming it and the corpus."""
     gone = rule.finds / "a"
@@ -2381,14 +2464,21 @@ def test_a_candidate_that_cannot_be_added_is_named(rule: Select) -> None:
 def test_a_kept_candidate_that_cannot_be_staged_ends_the_selection(
     rule: Select,
 ) -> None:
-    """A stage that cannot be written: None, the corpus left as found."""
+    """A stage that cannot be written: None, naming the file and its path."""
     (rule.stage / "fuzz").mkdir(parents=True)
     (rule.stage / "fuzz" / "corpus").write_text("a file")
     a = rule.candidate("a")
     got, err = rule.select(["10", "11"], [a])
     assert got is None
     assert err.endswith(f"audit:fuzz: could not stage {a} at fuzz/corpus/x/a\n")
-    assert not any((rule.tmp / "corpus").iterdir())
+
+
+def test_a_later_measurement_that_fails_ends_the_selection(rule: Select) -> None:
+    """A tool that fails mid-run: what it raised, and nothing more is kept."""
+    files = [rule.candidate(n) for n in ("a", "b", "c")]
+    got, _err = rule.select(["10", "11", None], files)
+    assert got is None
+    assert rule.staged() == ["fuzz/corpus/x/a"]
 
 
 def test_each_candidate_that_raises_the_figure_is_kept(rule: Select) -> None:
