@@ -41,7 +41,6 @@ coverage floor holds them (#2090); the nightly search runs each.
 """
 
 import argparse
-import functools
 import json
 import posixpath
 import re
@@ -221,9 +220,7 @@ ASKS: dict[str, dict[str, Callable[[], object]]] = {
         "coverage-branches": coverage_branches.floor,
         "coverage-go-branches": coverage_go_branches.floor,
         "python-properties": python_properties.property_files,
-        "typescript-properties": functools.partial(
-            typescript_properties.population, "audit"
-        ),
+        "typescript-properties": typescript_properties.population,
         "rust-properties": rust_properties.proptests,
     },
     "repo-mutants": {

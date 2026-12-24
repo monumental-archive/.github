@@ -188,6 +188,9 @@ RULES = {
     "tsc-flags": "every type-checking option of the pinned tsc is ruled",
     "tsconfig-dials": "the org's TypeScript level",
     "types-lint": "the org's TypeScript type check",
+    "typescript-properties-lint": (
+        "The design conditions of a repository's fast-check properties (#1549)."
+    ),
     "typos": "lint:typos: spell-check every tracked file's contents and name.",
     "unpack-go-legs": "Unpack the go-binary legs the release SBOM describes",
     "vendored": "Every tracked file under vendor/ matches its PINNED.toml",
@@ -1414,15 +1417,15 @@ options:
   -h, --help  show this help message and exit
 """,
     "typescript-properties": """\
-usage: belt typescript-properties [-h] {audit,gate,lint}
+usage: belt typescript-properties [-h] {audit,gate}
 
 A repository's fast-check properties, under the belt's seed (#1549).
 
 positional arguments:
-  {audit,gate,lint}
+  {audit,gate}
 
 options:
-  -h, --help         show this help message and exit
+  -h, --help    show this help message and exit
 """,
     "verdict": """\
 usage: belt verdict [-h] --exit-code EXIT_CODE --report REPORT

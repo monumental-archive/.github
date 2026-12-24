@@ -1,10 +1,11 @@
 """A repository's fast-check properties, under the belt's seed (#1549).
 
-`belt typescript-properties gate|audit|lint` is the body of
-`test:typescript-properties` (the gate), `audit:typescript-properties`
-(the deep tests) and `lint:typescript-properties`: one command, so
-the three tasks find the same files the same way (the TypeScript half
-of #1332's shape). The runner (vitest) and fast-check are the
+`belt typescript-properties gate|audit` is the body of
+`test:typescript-properties` (the gate) and
+`audit:typescript-properties` (the deep tests): one command, so the two
+tasks find the same files the same way (the TypeScript half of #1332's
+shape). belt/typescript_properties_lint.py reads the properties' source
+and runs none. The runner (vitest) and fast-check are the
 repository's own, read from its lockfile, and the belt pins neither;
 what the belt owns is every bound on a property: the seed, the run
 count and the time (#2144). A bound is proven from what fast-check
@@ -20,13 +21,6 @@ so a failure replays. No fast-check in a tracked lockfile skips clean,
 by name (the lockfile decides, as for the coverage leg, #1357); so does
 no property file. A property file with no vitest in the lockfile, or
 none installed, is red.
-
-THE LINT (`lint`) reads the design conditions from the source of every
-tracked TypeScript and JavaScript file outside `vendor/`: no fast-check
-import outside a property file, and no property restating the seed,
-the run count or a time bound (#2144: the belt runs properties with no
-per-test limit), so a property that would override the belt's bounds
-is red before it runs.
 
 THE GATE'S QUESTION FIRST: the repository's OWN run must not collect a
 property file (#1549, ruling of 2026-11-19), or its `test` task would
@@ -97,11 +91,12 @@ other file ran; and `onInit` changing a project's config is not a
 contract vitest documents, so a file that ran and left no record is red
 by name rather than green at fast-check's own random seed.
 
-    belt typescript-properties gate|audit|lint
+    belt typescript-properties gate|audit
 
 Exits 0 when clean or skipped, 1 on a finding (or vitest's own status
 when it fails), 2 on a usage error or a malformed ORG_PROPERTY_SEED or
-ORG_SHARD.
+ORG_SHARD, 127 or 126 where vitest cannot be started
+(belt/tool_run.py).
 """
 
 import argparse
@@ -122,7 +117,6 @@ from belt import (
     shard,
     tool_run,
     tracked,
-    typed_std,
 )
 from belt.skipped import Skip, skipped
 
@@ -133,66 +127,6 @@ VITEST = re.compile(pnpm_lock.ENTRY.format(name="vitest"))
 FAST_CHECK = re.compile(
     pnpm_lock.ENTRY.format(name=r"(?:fast-check|@fast-check/[\w.-]+)")
 )
-
-# A property file: `*.prop.test.` and a TypeScript extension. The four
-# are the four TypeScript compiles; a property in a .js file is refused
-# as an import outside a property file, since a TypeScript repository
-# is TypeScript (#445).
-PROPERTY = re.compile(r"\.prop\.test\.(?:ts|tsx|mts|cts)$")
-
-# An import of fast-check or any @fast-check/* package, in every form
-# a module can take it: `from`, side-effect `import "…"`, dynamic
-# `import(…)` and `require(…)`, subpaths included.
-IMPORT = re.compile(
-    r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)"""
-    r"""["'](fast-check|@fast-check/[\w.-]+)(?:/[^"']*)?["']"""
-)
-
-# A property restating what the belt owns (#2144: the seed, the run
-# count and the time): a `seed` or `numRuns` parameter (shorthand
-# `{ seed }` included); fast-check's time limits, as keys and, for
-# `interruptAfterTimeLimit` and `timeout`, as the plugins that are their
-# only form in 5 (#3057); a key that turns off the plugins that record
-# and report the run; or a call that adds such a plugin or replaces the
-# global configuration the setup file installs (fast-check's, or
-# vitest's `vi.setConfig`, which can set the test timeout). A `timeout`
-# key is TIMEOUT's, as it belongs to whichever call holds it.
-RESTATED = re.compile(
-    r"\b(seed|numRuns|interruptAfterTimeLimit|skipAllAfterTimeLimit"
-    r"|noGlobalPlugins|noDefaultPlugins)\b\s*[:,}]"
-    r"|\b(configureGlobal|installGlobalPlugin|interruptAfterTimeLimit"
-    r"|fc\s*\.\s*timeout|vi\s*\.\s*setConfig)\s*\("
-)
-# A `timeout` key, shorthand included: vitest's per-test option where
-# it sits in an object argument of a `test`/`it` call, fast-check's
-# everywhere else (`fc.assert`'s parameters, `test.prop`'s first call).
-TIMEOUT = re.compile(r"\btimeout\b\s*[:,}]")
-
-# A vitest test by its name, `test` or `it`, and the next call of the
-# chain on it: its members, its type arguments, a tagged template, and
-# the parenthesis (`test.prop([...])(`, `it.concurrent(`,
-# `test.each<Row>(rows)(`, `` test.each`...`( ``). Read on the masked
-# source, for structure only: a quote in a regex literal masks to the
-# end of a line.
-TEST = re.compile(r"(?<![\w$.])(?:test|it)(?![\w$])")
-CALL = re.compile(
-    r"(?:\s*\.\s*[A-Za-z_$][\w$]*)*"
-    r"(?:\s*<.*?(?<!=)>(?=\s*[(`]))?"
-    r"(?:\s*`.*?`(?=\s*\())?"
-    r"\s*\(",
-    re.DOTALL,
-)
-# vitest's third argument: a test's timeout, or its options.
-TEST_ARGS_TIMEOUT = 2
-
-# What `masked` blanks, each read from its opening character: a line
-# comment to its newline, a block comment through `*/` (or the end), a
-# quoted string's body to its closing quote (unclosed at a newline or
-# the end, a backslash escaping the next character), and a template's
-# text up to its closing backtick or a `${`.
-COMMENT = re.compile(r"//[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL)
-STRING = re.compile(r"""(["'])((?:\\.?|(?!\1)[^\\\n])*)\1?""", re.DOTALL)
-TEMPLATE_TEXT = re.compile(r"(?:\\.?|\$(?!\{)|[^`\\$])+", re.DOTALL)
 
 # vitest's own default exclude (vitest 4: node_modules and .git only).
 DEFAULT_EXCLUDE = ["**/node_modules/**", "**/.git/**"]
@@ -309,15 +243,14 @@ export default async (env: any) => {{
 """
 
 
-# The tracked files each part reads, outside vendor/ (the belt's walk
-# rule: vendored code is upstream's).
+# The property files, by name, and the pathspec that leaves vendor/ out
+# (the belt's walk rule: vendored code is upstream's).
 PROPERTY_FILES = (
     "*.prop.test.ts",
     "*.prop.test.tsx",
     "*.prop.test.mts",
     "*.prop.test.cts",
 )
-SOURCES = ("*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs")
 NOT_VENDORED = ":!vendor/**"
 # Where the repository's own vitest is, and its config, in vitest's
 # own lookup order.
@@ -350,163 +283,18 @@ PROFILES = {
     "gate": Profile("test:typescript-properties", 1336, 200),
     "audit": Profile("audit:typescript-properties", None, 10000),
 }
-LINT = "lint:typescript-properties"
 
 
-def _template_step(text: str, i: int, stack: list[int]) -> tuple[int, int, int]:
-    """Take one step inside a template literal.
-
-    Returns:
-        The next offset, and the span to blank: the template's text, or
-        none at a `${` or the closing backtick.
-
-    """
-    if part := TEMPLATE_TEXT.match(text, i):
-        return part.end(), *part.span()
-    if text.startswith("${", i):
-        stack[-1] = 1
-        return i + 2, i, i
-    stack.pop()  # the closing backtick
-    return i + 1, i, i
-
-
-def _code_step(text: str, i: int, stack: list[int]) -> tuple[int, int, int]:
-    """Take one step in code: a comment, a string, or one character.
+def pinned() -> set[str]:
+    """Read what the tracked lockfile pins of fast-check and vitest.
 
     Returns:
-        The next offset, and the span to blank: the comment whole, the
-        string's body, or none.
+        `fast-check` and/or `vitest`; neither where no lockfile is
+        tracked.
 
     """
-    if comment := COMMENT.match(text, i):
-        return comment.end(), *comment.span()
-    if string := STRING.match(text, i):
-        return string.end(), *string.span(2)
-    if text[i] == "`":
-        stack.append(0)
-    elif text[i] == "{" and stack:
-        stack[-1] += 1
-    elif text[i] == "}" and stack:
-        stack[-1] -= 1
-    return i + 1, i, i
-
-
-def masked(text: str) -> str:
-    """Blank every comment and string body, keeping offsets and newlines.
-
-    Quotes and template delimiters stay; a template's `${...}` stays
-    code. A regex literal is read as code, which a property file's
-    test calls do not depend on.
-
-    Returns:
-        `text` of the same length, with those characters as spaces.
-
-    """
-    out = list(text)
-    # One entry per open template: how many braces are open inside its
-    # current `${`, 0 in the template's own text. Empty is plain code.
-    stack: list[int] = []
-    i = 0
-    while i < len(text):
-        step = _template_step if stack and stack[-1] == 0 else _code_step
-        i, start, end = step(text, i, stack)
-        for k in range(start, end):
-            if out[k] != "\n":
-                out[k] = " "
-    return "".join(out)
-
-
-def arguments_of(code: str, start: int) -> tuple[list[tuple[int, int]], int]:
-    """Split the bracketed group opening at `start` into its arguments.
-
-    Returns:
-        Each top-level argument's (start, end) span, and the offset just
-        past the group's closing bracket (len(code) when unclosed).
-
-    """
-    args: list[tuple[int, int]] = []
-    depth, begin = 0, start + 1
-    for i, c in enumerate(code[start:], start):
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            depth -= 1
-            if depth == 0:
-                args.append((begin, i))
-                return args, i + 1
-        elif c == "," and depth == 1:
-            args.append((begin, i))
-            begin = i + 1
-    args.append((begin, len(code)))
-    return args, len(code)
-
-
-def test_calls(code: str) -> list[list[tuple[int, int]]]:
-    """Find each vitest test call's own arguments in the masked source.
-
-    A chain can call more than once before the test itself
-    (`test.prop([...])(name, fn)`, `test.skipIf(ci)(name, fn)`): the
-    test's arguments are the last call's.
-
-    Returns:
-        Each test's argument spans, none for a name nothing calls.
-
-    """
-    tests: list[list[tuple[int, int]]] = []
-    for name in TEST.finditer(code):
-        calls: list[list[tuple[int, int]]] = []
-        after = name.end()
-        while call := CALL.match(code, after):
-            args, after = arguments_of(code, call.end() - 1)
-            calls.append(args)
-        tests += calls[-1:]
-    return tests
-
-
-def time_bounds(name: str, text: str) -> list[str]:
-    """Name each time a property file sets itself (#2144).
-
-    A `timeout` key is matched on the raw text, as RESTATED is; the
-    masked code only finds the test calls, their third argument and
-    which object arguments are a test's options, for the wording.
-
-    Returns:
-        One finding per vitest per-test timeout (a third argument, or a
-        `timeout` in a test's options) and per fast-check `timeout`.
-
-    """
-    code = masked(text)
-
-    def line(offset: int) -> int:
-        return text[:offset].count("\n") + 1
-
-    found: list[tuple[int, str]] = []
-    options: list[tuple[int, int]] = []
-    for args in test_calls(code):
-        objects = [
-            (start, end)
-            for start, end in args[1:]
-            if code[start:end].lstrip().startswith("{")
-        ]
-        options += objects
-        # `test(name, fn, timeout)`; in `test(name, options, fn)` the
-        # third is the body, and the options' `timeout` is TIMEOUT's.
-        if len(args) > TEST_ARGS_TIMEOUT and args[1] not in objects:
-            start, end = args[TEST_ARGS_TIMEOUT]
-            third = code[start:end]
-            if third.strip() and args[TEST_ARGS_TIMEOUT] not in objects:
-                at = start + len(third) - len(third.lstrip())
-                found.append((at, "a per-test timeout (test()'s third argument)"))
-    for match in TIMEOUT.finditer(text):
-        at = match.start()
-        vitest = any(at in range(start, end) for start, end in options)
-        what = "vitest's timeout option" if vitest else "fast-check's timeout"
-        found.append((at, what))
-    return [
-        f"{name}:{line(at)}: restates {what}; the belt's seed, run count and"
-        " time bound own every property"
-        for at, what in sorted(found)
-    ]
+    lock = pnpm_lock.read()
+    return set() if lock is None else carried(lock)
 
 
 def carried(lock: str) -> set[str]:
@@ -521,44 +309,6 @@ def carried(lock: str) -> set[str]:
         for name, pattern in (("fast-check", FAST_CHECK), ("vitest", VITEST))
         if pattern.search(lock)
     }
-
-
-def lint_findings(files: list[str]) -> list[str]:
-    """Name each import outside a property file and each restatement.
-
-    Returns:
-        One line per finding; empty when clean.
-
-    """
-    found = []
-    for name in files:
-        try:
-            text = decoded.load_text(Path(name).read_bytes())
-        except (OSError, decoded.UndecodableError) as err:
-            found.append(f"{name}: {err}")
-            continue
-        if not PROPERTY.search(name):
-            for number, line in enumerate(text.splitlines(), 1):
-                found.extend(
-                    f"{name}:{number}: imports {typed_std.required(match, 1)}"
-                    " but is not a *.prop.test.{ts,tsx,mts,cts} file"
-                    for match in IMPORT.finditer(line)
-                )
-            continue
-        # Every bound is matched on the raw text, a comment or string
-        # included: a loud false positive, never a silent pass. The
-        # masked code only gives time_bounds the structure of a call.
-        for number, line in enumerate(text.splitlines(), 1):
-            for match in RESTATED.finditer(line):
-                what = typed_std.group(match, 1) or (
-                    re.sub(r"\s+", "", typed_std.required(match, 2)) + "()"
-                )
-                found.append(
-                    f"{name}:{number}: restates {what}; the belt's seed, run"
-                    " count and time bound own every property"
-                )
-        found.extend(time_bounds(name, text))
-    return found
 
 
 def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
@@ -852,54 +602,27 @@ def seed_of(profile: Profile) -> int:
 
 @dataclass(frozen=True)
 class Population:
-    """What a task works on: the lockfile's pins, and the task's files."""
+    """What a run works on: the lockfile's pins, and the property files."""
 
     pins: set[str]
     files: list[str]
 
 
-def population(name: str) -> Population | Skip:
-    """Find what one task works on: the command's first step.
+def population() -> Population | Skip:
+    """Find what the gate and the audit both run: the command's first step.
 
     Returns:
-        The pins and the lint's sources, or the pins and the property
-        files; the skip where no tracked lockfile carries fast-check or
-        no such file is tracked.
+        The pins and the property files; the skip where no tracked
+        lockfile carries fast-check or no such file is tracked.
 
     """
-    lock = pnpm_lock.read()
-    pins = set() if lock is None else carried(lock)
+    pins = pinned()
     if "fast-check" not in pins:
         return Skip("no fast-check in a tracked lockfile")
-    if name == "lint":
-        sources = tracked.tracked(NOT_VENDORED, *SOURCES)
-        if not sources:
-            return Skip("no TypeScript or JavaScript tracked")
-        return Population(pins, sources)
     files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
     if not files:
         return Skip("no *.prop.test.{ts,tsx,mts,cts} tracked")
     return Population(pins, files)
-
-
-def lint(label: str, sources: list[str]) -> int:
-    """Hold every tracked source to the design conditions.
-
-    Returns:
-        0 when clean.
-
-    Raises:
-        findings.RefusedError: a source breaks a condition, each named.
-
-    """
-    found = lint_findings(sources)
-    if found:
-        raise findings.RefusedError(
-            "properties live in *.prop.test.* files and take the belt's bounds:",
-            found,
-        )
-    print(f"{label}: {len(sources)} file(s) clean")
-    return 0
 
 
 def runner(pins: set[str]) -> Path:
@@ -935,15 +658,19 @@ def collects_none(
     Raises:
         findings.RefusedError: vitest cannot list what the run collects,
             its list cannot be read, or the run collects a property file.
+            `tool_run.unstarted`'s when vitest cannot be started.
 
     """
     listing = scratch / "collected.json"
-    listed = subprocess.run(
-        [vitest, "list", "--filesOnly", f"--json={listing}", "--root", Path.cwd()],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        errors="replace",
-    )
+    try:
+        listed = subprocess.run(
+            [vitest, "list", "--filesOnly", f"--json={listing}", "--root", Path.cwd()],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            errors="replace",
+        )
+    except OSError as err:
+        tool_run.unstarted(err, str(vitest))
     if listed.returncode != 0:
         raise findings.RefusedError(
             "vitest could not list the files the repository's own config collects:",
@@ -992,21 +719,18 @@ def shard_named() -> tuple[int, int]:
 
 
 def run(name: str) -> int:
-    """Run one task's properties, or its lint.
+    """Run one task's properties, where the repository has any.
 
     Returns:
         0 when clean or skipped, vitest's status when it fails; a
         finding, or a malformed seed or shard, is a refusal.
 
     """
-    label = LINT if name == "lint" else PROFILES[name].label
     # The task this command reports for, where mise named none (#1934).
-    os.environ.setdefault("MISE_TASK_NAME", label)
-    found = population(name)
+    os.environ.setdefault("MISE_TASK_NAME", PROFILES[name].label)
+    found = population()
     if isinstance(found, Skip):
         return skipped(found.why)
-    if name == "lint":
-        return lint(label, found.files)
     return properties(name, found)
 
 
@@ -1068,31 +792,35 @@ def held(ran: Ran, *, audit: bool) -> int:
 
     Raises:
         findings.RefusedError: the run is not proven to be what it was
-            dealt.
+            dealt. `tool_run.run`'s when vitest cannot be started.
 
     """
     print(
         f"{ran.label}: seed {ran.dealt.seed}, {ran.dealt.runs} runs per property,"
-        f" {ran.config or 'no vitest config'}",
-        flush=True,
+        f" {ran.config or 'no vitest config'}"
     )
     report = ran.scratch / "report.json"
     left = ran.scratch.joinpath(
         "records",  # pragma: no mutate -- a scratch file's name; the setup file reads the path from ORG_PROPERTY_RECORDS
     )
     left.touch()
-    # A vitest killed by a signal reads as a shell reads it.
-    status = tool_run.status(
-        subprocess.run(
-            [ran.vitest, "run", "--root", Path.cwd(), "-c", ran.wrapper, *ran.files],
-            env=os.environ
-            | {
-                "ORG_PROPERTY_SEED": str(ran.dealt.seed),
-                "ORG_PROPERTY_RUNS": str(ran.dealt.runs),
-                "ORG_PROPERTY_REPORT": str(report),
-                "ORG_PROPERTY_RECORDS": str(left),
-            },
-        ).returncode
+    status = tool_run.run(
+        [
+            str(ran.vitest),
+            "run",
+            "--root",
+            str(Path.cwd()),
+            "-c",
+            str(ran.wrapper),
+            *ran.files,
+        ],
+        os.environ
+        | {
+            "ORG_PROPERTY_SEED": str(ran.dealt.seed),
+            "ORG_PROPERTY_RUNS": str(ran.dealt.runs),
+            "ORG_PROPERTY_REPORT": str(report),
+            "ORG_PROPERTY_RECORDS": str(left),
+        },
     )
     records = recorded(left.read_bytes())
     replays = [record.replay() for record in records if record.failed]
@@ -1142,7 +870,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run the named task's properties, or its lint.
+    """Run the named task's properties.
 
     Returns:
         The run's status; argparse's 2 on a usage error.
@@ -1151,7 +879,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt typescript-properties", description=__doc__.splitlines()[0]
     )
-    parser.add_argument("profile", choices=("audit", "gate", "lint"))
+    parser.add_argument("profile", choices=("audit", "gate"))
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
