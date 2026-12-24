@@ -563,8 +563,8 @@ def test_no_file_holds_no_count() -> None:
 
 def test_a_count_of_one_needs_no_share() -> None:
     """A language with no shard support may still be counted once."""
-    got = gate_shard.counts_of({"deep-tests": {"typescript": 1}}, COSTS)
-    assert got == gate_shard.Counts(languages={"deep-tests": {"typescript": 1}})
+    got = gate_shard.counts_of({"deep-tests": {"rust": 1}}, COSTS)
+    assert got == gate_shard.Counts(languages={"deep-tests": {"rust": 1}})
 
 
 def test_every_unknown_language_is_named(planted_state: Planted) -> None:

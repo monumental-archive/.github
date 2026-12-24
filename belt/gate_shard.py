@@ -986,9 +986,9 @@ def language_lines(leg: str) -> list[str]:
     counts = plan_languages(leg, costs, tracked(), Path.cwd())
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
-        counts |= {
-            name: min(needed(base, counts[name]), costs.ceiling)
-            for name, needed in RUNNERS.items()
+        counts = {
+            name: min(RUNNERS[name](base, n), costs.ceiling)
+            for name, n in counts.items()
         }
     said: list[str] = []
     for name, n in counts.items():
