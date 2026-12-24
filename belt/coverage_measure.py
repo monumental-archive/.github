@@ -554,7 +554,7 @@ def lcov_percent(report: Path) -> str:
 
     """
     try:
-        text = decoded.load_text(report.read_bytes())
+        text = decoded.text_file(report)
     except OSError:
         return ""
     counts = {"LF": 0, "LH": 0}

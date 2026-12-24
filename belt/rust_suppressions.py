@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import findings
-from belt.decoded import UndecodableError, is_object, load_text, toml_file
+from belt.decoded import UndecodableError, is_object, text_file, toml_file
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -218,7 +218,7 @@ def unseen(path: Path) -> list[str]:
     try:
         if path.name == MANIFEST:
             return [f"{path}: {key}" for key in manifest_allows(toml_file(path))]
-        found = inner_allows(load_text(path.read_bytes()))
+        found = inner_allows(text_file(path))
     except FileNotFoundError:
         return []
     return [f"{path}:{line}: {attr}" for line, attr in found]

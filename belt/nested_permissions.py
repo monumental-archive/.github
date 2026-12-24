@@ -85,7 +85,7 @@ def read(name: str) -> list[str]:
 
     """
     try:
-        return decoded.load_text(Path(name).read_bytes()).split("\n")
+        return decoded.text_file(Path(name)).split("\n")
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(str(err), subject=name, status=EXIT_ERROR) from err
 

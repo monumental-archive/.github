@@ -216,7 +216,7 @@ def test_needs_that_are_not_ids_are_an_error(
     status, out, err = tree.judged()
     assert status == release_phases.EXIT_ERROR
     assert out == []
-    assert err == [f"lint:release-phases: {refusal}"]
+    assert err == [f"lint:release-phases: {PUBLISH}: {refusal}"]
 
 
 def test_a_workflow_yq_cannot_read_is_an_error(tree: Tree) -> None:
@@ -512,8 +512,11 @@ def test_a_workflow_yq_cannot_read_raises_the_input_refusal(tree: Tree) -> None:
         release_phases.main([])
     [refused] = raised.value.exceptions
     assert isinstance(refused, findings.RefusedError)
-    assert (refused.subject, refused.status) == ("", release_phases.EXIT_ERROR)
-    assert str(refused).startswith(f"{CONTINUOUS}: ")
+    assert (refused.subject, refused.status) == (
+        CONTINUOUS,
+        release_phases.EXIT_ERROR,
+    )
+    assert str(refused).startswith("Error: bad file ")
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

@@ -184,22 +184,6 @@ def spliced(text: str, marker: str, table: list[str]) -> str:
     return "".join(f"{line}\n" for line in out)
 
 
-def read(path: str) -> bytes:
-    """Read one input's bytes.
-
-    Returns:
-        Its bytes.
-
-    Raises:
-        RenderError: it cannot be read.
-
-    """
-    try:
-        return Path(path).read_bytes()
-    except OSError as error:
-        raise RenderError(str(error), subject=path) from error
-
-
 def document(path: str) -> str:
     """Read one document the tables are rendered into.
 
@@ -211,8 +195,8 @@ def document(path: str) -> str:
 
     """
     try:
-        return decoded.load_text(read(path))
-    except decoded.UndecodableError as error:
+        return decoded.text_file(Path(path))
+    except (OSError, decoded.UndecodableError) as error:
         raise RenderError(str(error), subject=path) from error
 
 

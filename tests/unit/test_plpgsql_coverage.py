@@ -945,7 +945,7 @@ def without(key: str) -> dict[str, object]:
     return {k: v for k, v in GOOD.items() if k != key}
 
 
-NOT_A_REPORT = "leg: plpgsql: the report is not a coverage report: {what}\n"
+NOT_A_REPORT = "leg: plpgsql: the report report.json is not a coverage report: {what}\n"
 UNNAMED = "function 0: 'ran' or 'branches' names a statement past 'statement_count'"
 UNBRANCHED = "function 0: 'branches' is not a list of distinct branches"
 

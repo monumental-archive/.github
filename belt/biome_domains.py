@@ -128,9 +128,7 @@ def _rows(path: Path) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, raw in enumerate(
-            decoded.load_text(path.read_bytes()).splitlines(), start=1
-        )
+        for number, raw in enumerate(decoded.text_file(path).splitlines(), start=1)
         if (line := raw.partition("#")[0].strip())
     ]
 

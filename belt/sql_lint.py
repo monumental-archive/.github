@@ -195,7 +195,7 @@ def main(argv: list[str]) -> int:
     delivered = MISE / "sqlfluff.cfg"
     if not columns:
         return sqlfluff(args.mode, chosen, left, delivered)
-    rules = decoded.load_text(delivered.read_bytes())
+    rules = decoded.text_file(delivered)
     with tempfile.NamedTemporaryFile("w") as config:
         config.write(composed(rules, columns))
         config.flush()

@@ -169,7 +169,7 @@ def compared() -> list[str]:
             "extracted zero requirement rows — the page shape changed;",
             ("that is itself drift: re-derive the extraction and re-map (#349 S2)",),
         )
-    pin = pinned(Path(MATRIX).read_text())
+    pin = pinned(decoded.text_file(Path(MATRIX)))
     if sorted(pin) != sorted(live):
         raise findings.RefusedError(
             "the spec's requirement matrix moved:",

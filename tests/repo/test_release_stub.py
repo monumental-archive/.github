@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import release_stub, tracked
+from belt import decoded, release_stub, tracked
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ class Tree:
         self.track(self.root)
         return self.run_task(self.root)
 
-    def stubs(self) -> tuple[list[str], list[str]]:
+    def stubs(self) -> tuple[list[str], list[decoded.UndecodableError]]:
         """Track the tree, then judge its two stubs alone.
 
         Returns:

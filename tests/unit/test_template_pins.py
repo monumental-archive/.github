@@ -433,8 +433,7 @@ def test_not_utf8_is_the_one_refusal(pins: Pins) -> None:
     with pytest.raises(findings.RefusedError) as refused:
         template_pins.main([])
     assert str(refused.value) == (
-        "cannot be read as UTF-8: 'utf-8' codec can't decode byte 0xff in"
-        " position 6: invalid start byte"
+        "cannot be read as UTF-8: not UTF-8: byte 6 cannot be decoded"
     )
     assert (refused.value.subject, refused.value.status) == (STUB, 2)
 

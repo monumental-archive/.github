@@ -247,7 +247,7 @@ def merged_files(paths: list[Path]) -> Lcov:
     for path in paths:
         merge_lcov(
             data,
-            read_lcov(decoded.load_text(path.read_bytes())),
+            read_lcov(decoded.text_file(path)),
         )
     return data
 

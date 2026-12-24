@@ -151,7 +151,7 @@ def task_bodies(
                 "list task references, #2189)"
             )
         if isinstance(task.file, Path):
-            source = decoded.load_text(task.file.read_bytes())
+            source = decoded.text_file(task.file)
             bodies.append(TaskBody(task.config, task.name, task.file, source))
         elif task.file is not None:
             red.append(f"{at}: {task.file}")

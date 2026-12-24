@@ -77,7 +77,7 @@ def read_debt(path: Path) -> tuple[list[Entry], list[str]]:
     entries: list[Entry] = []
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
-    text = decoded.load_text(path.read_bytes())
+    text = decoded.text_file(path)
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.startswith("#"):
             continue
@@ -115,8 +115,8 @@ def measure(files: list[str]) -> tuple[list[tuple[str, Run, int]], dict[str, str
                 for run in run_values.runs(Path(f))
                 if not run.alias
             ]
-        except ValueError as err:
-            refused[f] = str(err)
+        except decoded.UndecodableError as err:
+            refused[f] = f"{f}: {err}"
     return weighed, refused
 
 

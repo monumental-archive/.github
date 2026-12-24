@@ -39,7 +39,7 @@ import argparse
 import re
 from pathlib import PurePath
 
-from belt import findings, identity, tracked, workflow_yaml
+from belt import decoded, findings, identity, tracked, workflow_yaml
 from belt.release_phases import calls_workflow
 from belt.skipped import skipped
 
@@ -67,7 +67,7 @@ def called(document: dict[str, object], canon: str, stub: str) -> bool:
     )
 
 
-def broken(canon: str) -> tuple[list[str], list[str]]:
+def broken(canon: str) -> tuple[list[str], list[decoded.UndecodableError]]:
     """Judge the archetype's two stubs, each whatever the other's state.
 
     A git that cannot say whether a stub is tracked is the error
@@ -79,16 +79,16 @@ def broken(canon: str) -> tuple[list[str], list[str]]:
         yq's refusal of each stub it cannot read.
 
     """
-    bad = []
-    refused = []
+    bad: list[str] = []
+    refused: list[decoded.UndecodableError] = []
     for stub in STUBS:
         if not tracked.has(stub):
             bad.append(f"{stub}(missing)")
             continue
         try:
             document = workflow_yaml.document(stub)
-        except ValueError as err:
-            refused.append(str(err))
+        except decoded.UndecodableError as err:
+            refused.append(err)
             continue
         if not calls_workflow(document) and not called(document, canon, stub):
             bad.append(f"{stub}(no pinned org uses)")
@@ -118,7 +118,7 @@ def main(argv: list[str]) -> int:
     bad, refused = broken(canon)
     changelog = tracked.has(CHANGELOG)
     for refusal in refused:
-        findings.finding("", refusal)
+        refusal.write()
     if bad:
         remedy = (
             f"copy scaffold/ from {canon}; the publish.yml filename is load-bearing"

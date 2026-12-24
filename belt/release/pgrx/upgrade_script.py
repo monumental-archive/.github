@@ -577,9 +577,9 @@ def write(
             underived, which only this release knows.
 
     """
-    prev_text = decoded.load_text(prev.read_bytes())
-    new_text = decoded.load_text(new.read_bytes())
-    fragment = decoded.load_text(data.read_bytes()).strip() if data else ""
+    prev_text = decoded.text_file(prev)
+    new_text = decoded.text_file(new)
+    fragment = decoded.text_file(data).strip() if data else ""
     try:
         diff = derive(prev_text, new_text, release)
         # A group of refusals passes this catch: each already says it.

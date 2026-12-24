@@ -91,7 +91,7 @@ def findings(path: Path) -> list[tuple[int, str]]:
 
     """
     try:
-        text = decoded.load_text(path.read_bytes())
+        text = decoded.text_file(path)
         return sorted(comment_findings(text) + name_findings(text))
     except decoded.UndecodableError as e:
         return [(0, str(e))]

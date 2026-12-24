@@ -215,7 +215,7 @@ def main(argv: list[str]) -> int:
     # tsc reads a project, and resolves each dependency's types.
     if not configs or no_compiler or no_types:
         return 1
-    flags = flag_words(decoded.load_text((MISE / "tsc-flags.txt").read_bytes()))
+    flags = flag_words(decoded.text_file(MISE / "tsc-flags.txt"))
     status, seen = check(configs, flags)
     if status:
         return status

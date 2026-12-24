@@ -4,12 +4,11 @@ What a value's record holds: its line, style, text, source, interpreter
 and step name, read from a planted workflow or action.
 """
 
-import re
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import run_values, shell_ceiling, workflow_yaml
+from belt import decoded, run_values, shell_ceiling, workflow_yaml
 from tests.support.shell_lints import action, folded, read_runs, workflow
 
 if TYPE_CHECKING:
@@ -106,24 +105,22 @@ def test_a_script_ends_in_one_line_break(text: str, script: str) -> None:
     assert run_values.script(text) == script
 
 
-def test_a_value_not_from_its_file_is_named_once(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("source", "said"),
+    [
+        pytest.param(b"on: \xff\n", "^not UTF-8: byte 4 cannot", id="text"),
+        pytest.param(b"jobs: [\n", "^Error: bad file ", id="yaml"),
+    ],
+)
+def test_a_file_that_does_not_read_is_named_once(
+    source: bytes, said: str, tmp_path: Path
 ) -> None:
-    """The parser's refusal names the file once, whoever wrote it first."""
+    """The file is the subject, whichever reader refuses it, before its own words."""
     path = tmp_path / "w.yml"
-    path.write_text("on: push\n")
-
-    def refused(_path: object) -> list[workflow_yaml.Run]:
-        raise ValueError(reason)
-
-    monkeypatch.setattr(workflow_yaml, "runs", refused)
-    reason = "runs[0]: not an object"
-    bare = f"^{re.escape(f'{path}: {reason}')}$"
-    with pytest.raises(ValueError, match=bare):
+    path.write_bytes(source)
+    with pytest.raises(decoded.UndecodableError, match=said) as refused:
         list(run_values.runs(path))
-    reason = f"{path}: yq said no"
-    with pytest.raises(ValueError, match=f"^{re.escape(reason)}$"):
-        list(run_values.runs(path))
+    assert refused.value.subject == str(path)
 
 
 def test_an_empty_value_is_skipped_and_the_rest_read() -> None:

@@ -42,6 +42,6 @@ def read(root: Path | None = None) -> str | None:
     if not tracked.has(LOCKFILE, root):
         return None
     try:
-        return decoded.load_text(Path(root or "", LOCKFILE).read_bytes())
+        return decoded.text_file(Path(root or "", LOCKFILE))
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(str(err), subject=LOCKFILE) from err

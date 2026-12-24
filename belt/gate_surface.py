@@ -386,7 +386,7 @@ def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list
             "surface cannot be checked against a stub that is not there"
         )
         return [missing]
-    inputs, refused = stub_inputs(decoded.load_text(stub.read_bytes()))
+    inputs, refused = stub_inputs(decoded.text_file(stub))
     if refused:
         return [f"{stub}: {line}" for line in refused]
     built = published(inputs, surface)

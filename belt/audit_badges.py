@@ -493,7 +493,7 @@ class Walk:
             The floor as the file writes it, empty when it has none.
 
         """
-        text = decoded.load_text(Path(self.floors).read_bytes())
+        text = decoded.text_file(Path(self.floors))
         for line in text.splitlines():
             fields = line.split()
             if fields and fields[0] == repo:

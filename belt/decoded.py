@@ -14,17 +14,18 @@ pure-Python reader, whose limit is the same everywhere; its `nan` and
 `inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, the
 same bytes refused, and its lines read as `Path.read_text()` reads a
 file, with universal newlines: a CRLF and a lone CR each read as LF.
-Every file the belt reads as text is read through `load_text`, so a
+Every file the belt reads as text is read through `text_file`, so a
 file that is not UTF-8 is refused in one wording wherever it is met,
 and a CRLF file reads as it did before (#2638). JSON and TOML are
 parsed from the decoded bytes with their line breaks untouched: each
 parser judges its own, so the lone CR TOML refuses stays refused, and
 a refusal's position counts the document's own characters.
 
-A file that is one JSON or TOML document is read through `json_file` or
-`toml_file`, whose refusal carries the file as its subject (#3116). The
-loaders take bytes, for what is not a file the caller reads: a tool's
-output, a request's answer.
+Each loader has a reader that takes a path, `json_file`, `toml_file`,
+`text_file` and `xml_file`, whose refusal carries the file as its
+subject (#3116). The loaders take bytes, for what is not a file the
+caller reads: a tool's output, a request's answer, a member of an
+archive.
 
 XML is read for its elements alone (#2664): each element's name and
 attributes, in document order, which is all a test runner's JUnit
@@ -63,8 +64,8 @@ MAX_DEPTH = 512
 class UndecodableError(findings.RefusedError, ValueError):
     """A document refused: the words say what was wrong.
 
-    The subject is the file where one was read (`toml_file`,
-    `json_file`), and empty where the bytes were handed in (#3116). A
+    The subject is the file where one was read (`json_file` and its
+    siblings), and empty where the bytes were handed in (#3116). A
     refusal (#2706): a command that lets it go is ended by the
     launcher with its words as one finding, never a traceback. It is a
     `ValueError` too, as it was first: a catcher that names
@@ -275,6 +276,16 @@ def toml_file(path: Path) -> dict[str, object]:
     return _file(path, load_toml)
 
 
+def text_file(path: Path) -> str:
+    """Read a file that is UTF-8 text, as `json_file` reads JSON.
+
+    Returns:
+        The text, its line breaks as `load_text` reads them.
+
+    """
+    return _file(path, load_text)
+
+
 type Element = tuple[str, dict[str, str]]
 
 
@@ -312,6 +323,16 @@ def load_xml(source: bytes) -> list[Element]:
     except expat.ExpatError as exc:
         raise UndecodableError(str(exc)) from None
     return elements
+
+
+def xml_file(path: Path) -> list[Element]:
+    """Read a file that is one XML document, as `json_file` reads JSON.
+
+    Returns:
+        Each element's name and attributes, in document order.
+
+    """
+    return _file(path, load_xml)
 
 
 def is_object(value: object) -> TypeIs[dict[str, object]]:

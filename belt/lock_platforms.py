@@ -43,7 +43,7 @@ from belt.decoded import (
     as_object,
     is_array,
     is_object,
-    load_text,
+    text_file,
     toml_file,
 )
 from belt.skipped import skipped
@@ -212,7 +212,7 @@ def publish_calls(path: pathlib.Path) -> list[dict[str, str]]:
         One input map per calling job.
 
     """
-    lines = load_text(path.read_bytes()).splitlines()
+    lines = text_file(path).splitlines()
     calls = []
     for job in under(lines, blocks(lines, 0, 0, len(lines)), "jobs").values():
         keys = children(lines, job)
@@ -235,7 +235,7 @@ def canon_defaults(path: pathlib.Path) -> dict[str, str]:
             default.
 
     """
-    lines = load_text(path.read_bytes()).splitlines()
+    lines = text_file(path).splitlines()
     trigger = under(lines, blocks(lines, 0, 0, len(lines)), "on")
     inputs = under(lines, under(lines, trigger, "workflow_call"), "inputs")
     out: dict[str, str] = {}

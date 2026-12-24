@@ -699,7 +699,7 @@ def load(path: Path) -> Record | None:
     """
     if not path.exists():
         return None
-    record, problems = parse(decoded.load_text(path.read_bytes()))
+    record, problems = parse(decoded.text_file(path))
     if record is None:
         first, *rest = (f"{path} {problem}" for problem in problems)
         raise findings.RefusedError(first, rest)
@@ -921,7 +921,7 @@ def adopt(path: Path, source: str, provenance: str) -> None:
     `measurement`'s and `ratcheted`'s.
     """
     measured = measurement(source)
-    record, _ = parse(decoded.load_text(path.read_bytes()))
+    record, _ = parse(decoded.text_file(path))
     if record is not None:
         ratcheted(path, record, measured, provenance)
         return
@@ -1015,7 +1015,7 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
         record = load(path)
     except findings.RefusedError as refused:
         raise findings.RefusedError(
-            str(refused), [*refused.detail, *problems]
+            str(refused), [*refused.detail, *problems], subject=refused.subject
         ) from None
     if record is None:
         return

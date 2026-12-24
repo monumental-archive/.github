@@ -296,8 +296,10 @@ def test_a_file_yq_cannot_parse_is_refused_with_its_message(
     """Never an empty document: yq's own message, by file."""
     broken = fixture_state.dir / "broken.yml"
     broken.write_text("jobs: [\n")
-    with pytest.raises(ValueError, match=r"broken\.yml: .*did not find"):
+    with pytest.raises(decoded.UndecodableError, match="did not find") as refused:
         workflow_yaml.document(broken)
+    assert refused.value.subject == str(broken)
+    assert str(refused.value).startswith("Error: bad file ")
 
 
 def test_a_missing_file_is_refused(fixture_state: Fixture) -> None:
@@ -310,8 +312,12 @@ def test_a_document_that_is_no_mapping_is_refused(fixture_state: Fixture) -> Non
     """A list at the top is not a workflow."""
     listed = fixture_state.dir / "list.yml"
     listed.write_text("- one\n- two\n")
-    with pytest.raises(ValueError, match=r"list\.yml"):
+    with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.document(listed)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(listed),
+        "the document is not an object",
+    )
 
 
 class Runs(Fixture):
@@ -451,8 +457,9 @@ def test_a_file_yq_cannot_parse_is_refused(runs_state: Runs) -> None:
     """runs() refuses as document() does."""
     broken = runs_state.dir / "broken.yml"
     broken.write_text("jobs: [\n")
-    with pytest.raises(ValueError, match=r"broken\.yml: "):
+    with pytest.raises(decoded.UndecodableError, match="did not find") as refused:
         workflow_yaml.runs(broken)
+    assert refused.value.subject == str(broken)
 
 
 def test_each_job_ids_comments_are_its_lines(tmp_path: Path) -> None:

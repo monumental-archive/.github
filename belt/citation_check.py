@@ -53,7 +53,7 @@ def uncited(names: list[str]) -> int:
     found: list[str] = []
     for name in names:
         try:
-            text = decoded.load_text(Path(name).read_bytes())
+            text = decoded.text_file(Path(name))
         except (OSError, decoded.UndecodableError) as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR

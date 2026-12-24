@@ -56,7 +56,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return decoded.load_text(path.read_bytes())
+        return decoded.text_file(path)
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
             str(err), subject=str(path), status=EXIT_ERROR

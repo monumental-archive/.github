@@ -87,23 +87,14 @@ def runs(path: Path) -> Iterator[Run]:
     line ceiling all see the values it finds, and no others. It is
     `workflow_yaml.runs()` (#1846), one record per value, whatever its
     style and wherever it sits. A file that is not UTF-8, or that yq
-    cannot parse, is a ValueError naming it, once.
+    cannot parse, is an UndecodableError on that file.
 
     Yields:
         One Run per non-empty value, whatever its interpreter.
 
-    Raises:
-        ValueError: the file does not read; the text names it.
-
     """
-    try:
-        lines = decoded.load_text(path.read_bytes()).split("\n")
-        values = workflow_yaml.runs(path)
-    except ValueError as err:
-        if str(err).startswith(f"{path}:"):
-            raise
-        raise ValueError(f"{path}: {err}") from None
-    yield from runs_from(lines, values)
+    lines = decoded.text_file(path).split("\n")
+    yield from runs_from(lines, workflow_yaml.runs(path))
 
 
 def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run]:

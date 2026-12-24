@@ -336,6 +336,17 @@ def test_every_reason_a_floor_is_refused_is_said(
         )
 
 
+def test_a_floor_that_is_not_text_is_named_beside_the_measurement(
+    floor_file: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`hold` keeps the file its reader names (#3116)."""
+    floor_file.write_bytes(b"a\xff\n")
+    assert said(lambda: cf.hold(floor_file, TASK, "go high\n", GATE), capfd) == (
+        f"{TASK}: {floor_file}: not UTF-8: byte 1 cannot be decoded\n"
+        "  measurement 'go high' is not `<leg> <percent>`\n"
+    )
+
+
 def test_every_measurement_line_that_does_not_read_is_said(
     capfd: pytest.CaptureFixture[str],
 ) -> None:

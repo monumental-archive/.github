@@ -997,11 +997,10 @@ def read_reports(paths: list[Path]) -> list[Report | Failed]:
     decoded: list[Report | Failed] = []
     bad: list[str] = []
     for path in paths:
-        which = "the report" if len(paths) == 1 else f"the report {path.name}"
         try:
             decoded.append(read_report(path))
         except NotAReportError as exc:
-            bad.append(f"{which} is not a coverage report: {exc}")
+            bad.append(f"the report {path.name} is not a coverage report: {exc}")
     if len(bad) == 1:
         raise findings.RefusedError(bad[0], subject=LEG)
     if bad:

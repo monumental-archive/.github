@@ -123,7 +123,7 @@ def read(path: str) -> str:
 
     """
     try:
-        return decoded.load_text(Path(path).read_bytes())
+        return decoded.text_file(Path(path))
     except FileNotFoundError:
         return ""
 

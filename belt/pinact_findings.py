@@ -98,9 +98,9 @@ def source(uri: str, line: int, where: str) -> str:
 
     """
     try:
-        lines = decoded.load_text(Path(uri).read_bytes()).splitlines()
+        lines = decoded.text_file(Path(uri)).splitlines()
     except (OSError, decoded.UndecodableError) as err:
-        raise decoded.UndecodableError(f"{where}: {uri}: {err}") from err
+        raise decoded.UndecodableError(f"{where}: {err}", subject=uri) from err
     if not 1 <= line <= len(lines):
         raise decoded.UndecodableError(f"{where}: {uri} has no line {line}")
     return lines[line - 1]
@@ -177,7 +177,9 @@ def read_report(output: bytes) -> tuple[Found, ...]:
     try:
         return decode(output)
     except decoded.UndecodableError as err:
-        raise NotAReportError(f"the output is not pinact's report: {err}") from err
+        raise NotAReportError(
+            f"the output is not pinact's report: {err}", subject=err.subject
+        ) from err
 
 
 def recorded(command: list[str]) -> int:
@@ -199,7 +201,9 @@ def recorded(command: list[str]) -> int:
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:
-        raise findings.RefusedError(f"pinact exited {ran.returncode}: {err}") from err
+        raise findings.RefusedError(
+            f"pinact exited {ran.returncode}: {err}", subject=err.subject
+        ) from err
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
     print(f"{task}: pinact: {len(report)} finding(s)")

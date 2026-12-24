@@ -245,7 +245,7 @@ class Search:
 
         """
         staged = 0
-        log = decoded.load_text(self.scratch(target, "log").read_bytes())
+        log = decoded.text_file(self.scratch(target, "log"))
         for name in listed(artifacts):
             if not CRASH.match(name) or name in before:
                 continue
@@ -315,7 +315,7 @@ class Search:
             # The tool's own words are above; the closing finding names it.
             self.failed.append(f"{target}(measure)")
             return
-        last = fuzz_search.last_new_rust(decoded.load_text(log.read_bytes()))
+        last = fuzz_search.last_new_rust(decoded.text_file(log))
         fuzz_search.summary(
             f"- `{target}` ({leg}): corpus {start}% to {end}%, {n} input(s) kept,"
             f" {crashes} crash(es); {fuzz_search.timing(last, self.secs)}"

@@ -504,7 +504,7 @@ def test_missing_generation_is_red(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        f"{LINT}: cannot read the generated schema: {missing}:"
+        f"{LINT}: {missing}: cannot read the generated schema:"
         f" [Errno 2] No such file or directory: '{missing}'\n"
     )
 
@@ -521,7 +521,7 @@ def test_a_generation_that_is_not_utf8_is_red_by_name(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        f"{LINT}: cannot read the generated schema: {raw}:"
+        f"{LINT}: {raw}: cannot read the generated schema:"
         " not UTF-8: byte 20 cannot be decoded\n"
     )
 
@@ -537,7 +537,7 @@ def test_an_unreadable_snapshot_is_red_by_name(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        f"{LINT}: cannot read {SNAPSHOT}: not UTF-8: byte 0 cannot be decoded\n"
+        f"{LINT}: {SNAPSHOT}: cannot be read: not UTF-8: byte 0 cannot be decoded\n"
     )
 
 

@@ -155,7 +155,7 @@ def fuzz_targets() -> list[Target]:
         if module is None:
             continue
         try:
-            text = decoded.load_text(Path(path).read_bytes())
+            text = decoded.text_file(Path(path))
         except decoded.UndecodableError as err:
             raise findings.RefusedError(str(err), subject=path, annotate=True) from err
         for match in GO_FUZZ.finditer(text):

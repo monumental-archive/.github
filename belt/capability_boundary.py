@@ -35,7 +35,7 @@ from belt import decoded, findings, selections
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line. load_text reads a CRLF or a lone CR
+# grep's [[:space:]] within one line. text_file reads a CRLF or a lone CR
 # as a newline, so a line holds no CR.
 SPACE = r"[ \t\r\f\v]"
 CALLED = re.compile(rf"^{SPACE}*workflow_call:")
@@ -91,7 +91,7 @@ def main(argv: list[str]) -> int:
     bad = ""
     for name in workflows:
         try:
-            text = decoded.load_text(Path(name).read_bytes())
+            text = decoded.text_file(Path(name))
         except (OSError, decoded.UndecodableError) as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR

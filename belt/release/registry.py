@@ -467,7 +467,7 @@ def read_digest(path: Path) -> str | None:
 
     """
     try:
-        text = decoded.load_text(path.read_bytes())
+        text = decoded.text_file(path)
     except OSError, decoded.UndecodableError:
         return None
     digest = text.rstrip("\n")

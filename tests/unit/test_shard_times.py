@@ -24,6 +24,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+BROKEN_JSON = "Expecting value: line 1 column 7 (char 6)"
+BROKEN_XML = "no element found: line 1, column 3"
 RECORDED = Path(__file__).resolve().parents[1] / "testdata" / "shard-times"
 
 
@@ -365,28 +367,27 @@ def test_a_shards_report_that_does_not_decode_carries_its_file(tmp_path: Path) -
 
 
 @pytest.mark.parametrize(
-    ("runner", "name"),
+    ("runner", "name", "source", "said"),
     [
-        ("vitest", "x.vitest.json"),
-        ("go test", "x.go.json"),
-        (None, "lint-1-of-2.json"),
+        ("vitest", "x.vitest.json", '{"a": ', BROKEN_JSON),
+        ("go test", "x.go.json", '{"a": ', BROKEN_JSON),
+        (None, "lint-1-of-2.json", '{"a": ', BROKEN_JSON),
+        ("pytest", "x.pytest.xml", "<a>", BROKEN_XML),
+        ("nextest", "x.nextest.xml", "<a>", BROKEN_XML),
     ],
 )
 def test_a_time_report_that_does_not_decode_carries_its_file(
-    runner: str | None, name: str, tmp_path: Path
+    runner: str | None, name: str, source: str, said: str, tmp_path: Path
 ) -> None:
     """The runner's own report is the subject, not the shard's (#3116)."""
     if runner is not None:
         ran = tmp_path / f"x{shard.RAN}"
         ran.write_text(json.dumps({"runner": runner, "task": "t"}))
     path = tmp_path / name
-    path.write_text('{"a": ')
+    path.write_text(source)
     with pytest.raises(decoded.UndecodableError) as caught:
         shard_times.collect(tmp_path)
-    assert (caught.value.subject, str(caught.value)) == (
-        str(path),
-        "Expecting value: line 1 column 7 (char 6)",
-    )
+    assert (caught.value.subject, str(caught.value)) == (str(path), said)
 
 
 def test_merge_writes_the_kept_times_over_the_stored(

@@ -280,9 +280,7 @@ def entry() -> str | Skip:
         return Skip(f"no tracked {FILE}")
     repo = repository()
     readme = next(iter(tracked.tracked(*READMES, root=here)), None)
-    ident = (
-        project(decoded.load_text(Path(readme).read_bytes()), repo) if readme else None
-    )
+    ident = project(decoded.text_file(Path(readme)), repo) if readme else None
     return ident or Skip(f"{repo}: README carries no bestpractices.dev shield")
 
 

@@ -4,7 +4,7 @@ The rows: each refusal of `load_json` and `load_toml` by its message
 (a duplicate key, `NaN`, `Infinity`, overflow, depth, bytes that are
 not UTF-8, a syntax error), `load_text`'s universal newlines beside
 each parser judging its own line breaks, each reader narrowing or
-refusing by `where`, the XML reader, and the two file readers, whose
+refusing by `where`, the XML reader, and the four file readers, whose
 refusal carries the path (#3116). A refusal is
 `findings.RefusedError` (#2706): its words, no subject and status 1,
 and a command that lets it go is ended by the launcher as its one
@@ -343,6 +343,8 @@ def test_load_xml_refuses_by_name(source: bytes, message: str) -> None:
     [
         pytest.param(decoded.toml_file, decoded.load_toml, b"[a", id="toml"),
         pytest.param(decoded.json_file, decoded.load_json, b'{"a": ', id="json"),
+        pytest.param(decoded.text_file, decoded.load_text, b"a\xff", id="text"),
+        pytest.param(decoded.xml_file, decoded.load_xml, b"<a>", id="xml"),
     ],
 )
 def test_a_file_that_does_not_decode_carries_its_path(
@@ -359,22 +361,27 @@ def test_a_file_that_does_not_decode_carries_its_path(
 
 
 @pytest.mark.parametrize(
-    ("read", "source"),
+    ("read", "source", "document"),
     [
-        pytest.param(decoded.toml_file, b"a = 1\n", id="toml"),
-        pytest.param(decoded.json_file, b'{"a": 1}', id="json"),
+        pytest.param(decoded.toml_file, b"a = 1\n", {"a": 1}, id="toml"),
+        pytest.param(decoded.json_file, b'{"a": 1}', {"a": 1}, id="json"),
+        pytest.param(decoded.text_file, b"a\r\nb", "a\nb", id="text"),
+        pytest.param(decoded.xml_file, b'<a b="1"/>', [("a", {"b": "1"})], id="xml"),
     ],
 )
 def test_a_file_that_decodes_is_its_document(
-    read: FileReader, source: bytes, tmp_path: Path
+    read: FileReader, source: bytes, document: object, tmp_path: Path
 ) -> None:
     """What the file states (#3116)."""
     path = tmp_path / "document"
     path.write_bytes(source)
-    assert read(path) == {"a": 1}
+    assert read(path) == document
 
 
-@pytest.mark.parametrize("read", [decoded.toml_file, decoded.json_file])
+@pytest.mark.parametrize(
+    "read",
+    [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
+)
 def test_a_missing_file_is_the_system_s_error(read: FileReader, tmp_path: Path) -> None:
     """Whether the file is there is the caller's question (#3116)."""
     path = tmp_path / "document"

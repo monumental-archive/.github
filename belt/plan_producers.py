@@ -410,9 +410,11 @@ def read(policy: str, workflows: list[str]) -> tuple[Policy, dict[str, str]]:
     files: dict[str, str] = {}
     for path in workflows:
         try:
-            files[path] = decoded.load_text(Path(path).read_bytes())
+            files[path] = decoded.text_file(Path(path))
         except OSError as bad:
-            unread.append(findings.RefusedError(f"{path} does not read", [str(bad)]))
+            unread.append(
+                findings.RefusedError("does not read", [str(bad)], subject=path)
+            )
     try:
         decoded_policy = loaded(policy)
     except findings.RefusedError as refused:

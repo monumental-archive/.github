@@ -479,7 +479,7 @@ def test_an_input_that_cannot_be_read_is_a_refusal_of_its_path(
     """No such file: a refusal in the system's words, the path its subject."""
     del planted
     with pytest.raises(tracks.RenderError) as caught:
-        tracks.read("docs/gone.md")
+        tracks.document("docs/gone.md")
     refused = caught.value
     assert (str(refused), refused.subject, refused.status) == (
         "[Errno 2] No such file or directory: 'docs/gone.md'",

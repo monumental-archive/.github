@@ -267,7 +267,7 @@ def derive() -> Render:
         released=last_commit_date(),
     )
     if tracked.has(OUT, root=Path.cwd()):
-        kept = keep(decoded.load_text(Path(OUT).read_bytes()), kept)
+        kept = keep(decoded.text_file(Path(OUT)), kept)
     return Render(render(licence, person, repo_url, kept), licence, person)
 
 

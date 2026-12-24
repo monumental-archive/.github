@@ -155,10 +155,10 @@ def configuration() -> dict[str, str] | Skip:
     parser = configparser.ConfigParser()
     if has(SETUP):
         try:
-            parser.read_string(decoded.load_text(Path(SETUP).read_bytes()))
+            parser.read_string(decoded.text_file(Path(SETUP)))
         except (OSError, configparser.Error) as bad:
             raise findings.RefusedError(
-                f"{SETUP} does not parse: {bad}", subject=LANGUAGE
+                f"does not parse: {bad}", subject=SETUP
             ) from bad
     if not parser.has_section("mutmut"):
         return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")

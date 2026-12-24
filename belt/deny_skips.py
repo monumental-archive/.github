@@ -24,7 +24,7 @@ import pathlib
 import re
 
 from belt import findings
-from belt.decoded import UndecodableError, as_array, as_object, load_text, toml_file
+from belt.decoded import UndecodableError, as_array, as_object, text_file, toml_file
 from belt.typed_std import required
 
 SKIP_KEYS = ("skip", "skip-tree")
@@ -101,7 +101,7 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
     """
     source = pathlib.Path(config)
     try:
-        text = load_text(source.read_bytes())
+        text = text_file(source)
         skips = entries(toml_file(source))
     except OSError as error:
         raise findings.RefusedError(

@@ -123,7 +123,7 @@ def body(summary: Path) -> str:
         The body.
 
     """
-    said = decoded.load_text(summary.read_bytes()).rstrip("\n")
+    said = decoded.text_file(summary).rstrip("\n")
     return (
         "`audit:lock-idempotent` regenerated these locks under the belt's\n"
         "settings, and each is not what is committed (#2728):\n\n"

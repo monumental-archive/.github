@@ -197,7 +197,7 @@ class Search:
             return
         plain_says, race_says = (
             fuzz_search.timing(
-                fuzz_search.last_new_go(decoded.load_text(log.read_bytes())),
+                fuzz_search.last_new_go(decoded.text_file(log)),
                 self.half,
             )
             for log in (logs["plain"], logs["race"])
@@ -241,11 +241,9 @@ class Search:
                 continue
             file.unlink()
             staged += 1
-            wrote = (
-                plain if file.name in decoded.load_text(plain.read_bytes()) else race
-            )
+            wrote = plain if file.name in decoded.text_file(plain) else race
             fuzz_search.crash(
-                fuzz_search.failure_lines_go(decoded.load_text(wrote.read_bytes())),
+                fuzz_search.failure_lines_go(decoded.text_file(wrote)),
                 LACKING,
                 path,
                 f"{target.name} in {target.package} failed; its input is staged at"

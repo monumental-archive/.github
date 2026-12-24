@@ -133,7 +133,7 @@ def measured(sha: str) -> str:
             raise findings.RefusedError(
                 f"coverage:check failed measuring {sha} (above)"
             )
-        return decoded.load_text((Path(reports) / figures.FILE).read_bytes())
+        return decoded.text_file(Path(reports) / figures.FILE)
 
 
 def extension(sha: str) -> str:

@@ -194,12 +194,13 @@ def records(file: Path) -> list[dict[str, object]]:
     ]
 
 
-def refused(file: Path, stderr: str) -> None:
+def refused(file: Path, stderr: str, subject: str = "") -> None:
     """Hold a refusal to one record: its own, none of the report's (#1934)."""
     got = records(file)
     assert len(got) == 1
-    assert got[0]["subject"] == ""
-    assert f"{TASK}: {got[0]['message']}\n" in stderr
+    assert got[0]["subject"] == subject
+    at = f"{TASK}: {subject}: " if subject else f"{TASK}: "
+    assert f"{at}{got[0]['message']}\n" in stderr
 
 
 class Stubbed:
@@ -469,11 +470,11 @@ def test_a_missing_file_is_refused_by_name(
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert (
-        f"{TASK}: pinact exited 3: the output is not pinact's report:"
-        f" runs[0].results[0]: locations[0]: {WORKFLOW}: [Errno 2] No such file"
+        f"{TASK}: {WORKFLOW}: pinact exited 3: the output is not pinact's report:"
+        " runs[0].results[0]: locations[0]: [Errno 2] No such file"
         f" or directory: '{WORKFLOW}'\n"
     ) in err
-    refused(adapter.file, err)
+    refused(adapter.file, err, WORKFLOW)
 
 
 def test_a_file_that_is_not_utf8_is_refused_by_name(
@@ -486,11 +487,11 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert (
-        f"{TASK}: pinact exited 3: the output is not pinact's report:"
-        f" runs[0].results[0]: locations[0]: {WORKFLOW}: not UTF-8: byte 6"
+        f"{TASK}: {WORKFLOW}: pinact exited 3: the output is not pinact's report:"
+        " runs[0].results[0]: locations[0]: not UTF-8: byte 6"
         " cannot be decoded\n"
     ) in err
-    refused(adapter.file, err)
+    refused(adapter.file, err, WORKFLOW)
 
 
 def test_a_line_past_the_end_is_refused_by_name(

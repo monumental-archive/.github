@@ -160,8 +160,8 @@ def resolve(repo: str) -> tuple[str, str]:
     )
     stated = MANIFEST.is_file() and MANIFEST.stat().st_size > 0
     if stated and types_its_entries(document(MANIFEST)):
-        handed = decoded.load_text(
-            MANIFEST.read_bytes()
+        handed = decoded.text_file(
+            MANIFEST
         ).rstrip(
             "\n",  # pragma: no mutate -- a JSON object never ends in X: only its newlines go
         )
@@ -174,7 +174,7 @@ def resolve(repo: str) -> tuple[str, str]:
             f"{tag} carries no per-class typing — judging every build subject"
             " it published"
         )
-    checksums = decoded.load_text(CHECKSUMS.read_bytes())
+    checksums = decoded.text_file(CHECKSUMS)
     return tag, (
         f"checksums<<CHECKSUMS_EOF\n{checksums}CHECKSUMS_EOF\n"
         f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n"

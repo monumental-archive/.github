@@ -122,7 +122,7 @@ def body(summaries: Path) -> str:
         files = [
             p for p in proposal.entries(summaries) if not p.is_symlink() and p.is_file()
         ]
-        said = "".join(decoded.load_text(p.read_bytes()) for p in files).rstrip("\n")
+        said = "".join(decoded.text_file(p) for p in files).rstrip("\n")
     return (
         "The scheduled fuzz search kept these inputs (#1897):\n\n"
         "each raised its target's corpus coverage, or crashed it.\n\n"
@@ -148,7 +148,7 @@ def handover_mode() -> int:
     outputs = Path(inputs.required("GITHUB_OUTPUT"))
     if summary.is_file():
         with page.open("a") as out:
-            out.write(decoded.load_text(summary.read_bytes()))
+            out.write(decoded.text_file(summary))
     if staged(candidates, outputs):
         print("the search staged inputs; the propose job opens them as a pull request")
     else:

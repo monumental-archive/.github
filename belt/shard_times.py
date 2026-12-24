@@ -111,11 +111,7 @@ def testcases(path: Path) -> list[dict[str, str]]:
         Each testcase's attributes, in document order.
 
     """
-    return [
-        attrs
-        for name, attrs in decoded.load_xml(path.read_bytes())
-        if name == "testcase"
-    ]
+    return [attrs for name, attrs in decoded.xml_file(path) if name == "testcase"]
 
 
 def seconds(case: dict[str, str], key: str) -> float:

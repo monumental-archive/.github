@@ -135,8 +135,8 @@ def drift(lock: str, fresh: Path) -> tuple[list[str], list[str]]:
     else:
         detail = ["the difference is outside every [[tools.*]] entry:"]
     diff = difflib.unified_diff(
-        decoded.load_text(old.read_bytes()).splitlines(),
-        decoded.load_text(fresh.read_bytes()).splitlines(),
+        decoded.text_file(old).splitlines(),
+        decoded.text_file(fresh).splitlines(),
         lock,
         str(fresh),
         lineterm="",

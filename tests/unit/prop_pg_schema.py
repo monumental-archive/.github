@@ -101,9 +101,10 @@ def test_surface_answers_any_bytes(data: bytes) -> None:
         try:
             got = ps.surface(str(path))
         except findings.RefusedError as refused:
-            said = str(refused)
-            assert said.startswith(f"cannot read the generated schema: {path}: ") or (
-                said == "the generated schema normalised to nothing"
+            said = (refused.subject, str(refused))
+            assert said == ("", "the generated schema normalised to nothing") or (
+                said[0] == str(path)
+                and said[1].startswith("cannot read the generated schema: ")
             ), said
         else:
             assert got.endswith(";\n")

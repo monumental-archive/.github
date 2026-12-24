@@ -143,7 +143,7 @@ def main(argv: list[str]) -> int:
     bad = unqueued = ungrouped = ""
     for name in workflows:
         try:
-            lines = decoded.load_text(Path(name).read_bytes()).split("\n")
+            lines = decoded.text_file(Path(name)).split("\n")
         except (OSError, decoded.UndecodableError) as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
