@@ -1250,6 +1250,20 @@ REPORTED_ROWS = [
         id="python-m-pytest-bare",
     ),
     pytest.param(
+        ["python3", "-m", "pytest", "-k", "x", "tests"],
+        Handed(
+            [
+                *("python3", "-m", "pytest", "-k", "x", "tests"),
+                *JUNIT,
+                "--deselect=tests/test_a.py::",
+                "--deselect=tests/test_d.py::",
+            ],
+            ("pytest", "-k x tests"),
+            [],
+        ),
+        id="python-m-pytest-arguments",
+    ),
+    pytest.param(
         ["pytest", "-k", "x", "tests/test_a.py", "tests/test_b.py"],
         Handed(
             [
