@@ -89,9 +89,9 @@ the `mutate` list the change touches are shared out, and each goes to
 the line. StrykerJS takes a mutant when the code it replaces lies wholly
 inside a range (10.2.0, `locationIncluded`), so a change of one line of
 an expression over several judges the mutants on that line, and the
-weekly run the expression's own. A change to `stryker.config.json`, or
-to a `@stryker-mutator` package in a pnpm-lock.yaml the repository
-tracks, judges every mutant.
+weekly run the expression's own. The gate's plan asks `runners` first,
+and starts none for a change that adds no line to a file of the list
+(#3059).
 
 THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests:
@@ -153,7 +153,6 @@ together after the last check that can run (#2500, #2706); exit 1.
 
 import argparse
 import contextlib
-import functools
 import os
 import posixpath
 import re
@@ -184,8 +183,6 @@ SUMMARY = "MUTANTS_SUMMARY_DIR"
 ADOPTION = "stryker.config.json"
 OTHER_CONFIGS = ("stryker.conf.*", "stryker.config.*", ".stryker.conf.*")
 STRYKER = "node_modules/.bin/stryker"
-# StrykerJS's packages, as the repository's own lockfile names them.
-SCOPE = "stryker-mutator"
 REPORT = "reports/mutation/mutation.json"
 # How a line of its `progress-append-only` reporter starts (10.2.0).
 PROGRESS = "Mutation testing "
@@ -526,17 +523,14 @@ class Judging:
 
 
 def touched() -> Judging:
-    """Find what the gate judges: the lines the change adds, or all.
+    """Find what the gate judges: the lines the change adds.
 
     Returns:
-        The lines, None where the whole population is judged; the gate's
-        timeout either way.
+        The lines, and the gate's timeout.
 
     """
     limits = ("--timeoutFactor", "0", "--timeoutMS", str(TIMEOUT * 1000))
-    locks = {"pnpm-lock.yaml": functools.partial(mutation_diff.pnpm_entry, SCOPE)}
-    base = mutation_diff.measured(LANGUAGE, ADOPTION, locks)
-    return Judging(None if base is None else mutation_diff.added(base), limits)
+    return Judging(mutation_diff.added(mutation_diff.measured(LANGUAGE)), limits)
 
 
 def argument(files: list[str], lines: Lines | None = None) -> str:
@@ -566,27 +560,40 @@ def argument(files: list[str], lines: Lines | None = None) -> str:
     )
 
 
-def shares(path: str, shard: str, lines: Lines | None = None) -> tuple[list[str], int]:
-    """Read the config and cut this shard's share of its files.
+def population(path: str, lines: Lines | None = None) -> list[str]:
+    """Read the config and name the files its `mutate` list shares out.
 
     Returns:
-        The shard's files and how many are shared out: the whole list,
-        or given `lines` the files of it they are in.
+        The whole list, or given `lines` the files of it they are in.
 
     Raises:
-        findings.RefusedError: the list or a file cannot be shared out.
+        findings.RefusedError: the list cannot be shared out.
 
     """
-    k, n = shard_.parse(shard, SHARD) or (1, 1)
     mutate = decoded.as_object(decoded.load_json(Path(path).read_bytes()), path).get(
         "mutate"
     )
     if not decoded.is_strings(mutate):
         raise findings.RefusedError(f"{path} names no `mutate` list")
     every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
-    if lines is not None:
-        every = [file for file in every if file in lines]
-    return every[k - 1 :: n], len(every)
+    return every if lines is None else [file for file in every if file in lines]
+
+
+@contextlib.contextmanager
+def refusing() -> Generator[None]:
+    """Refuse, under the leg's name, a list or a file that cannot be shared out.
+
+    Yields:
+        Nothing: the reading of the list runs here.
+
+    Raises:
+        findings.RefusedError: what the reading could not do, in its words.
+
+    """
+    try:
+        yield
+    except (OSError, findings.RefusedError) as err:
+        raise findings.RefusedError(str(err), subject=LANGUAGE) from err
 
 
 def summary(summary_dir: str | None, row: str) -> None:
@@ -602,21 +609,19 @@ def share(
 ) -> str:
     """Cut this shard's share of the files to mutate.
 
+    A config that cannot be read, or a shard, a list or a file's name
+    that cannot be shared out, is `refusing`'s refusal.
+
     Returns:
         The share as one `--mutate` argument, "" when it is empty.
 
-    Raises:
-        findings.RefusedError: the config cannot be read, or the shard,
-            the list or a file's name cannot be shared out; the subject
-            of each is given here, once.
-
     """
-    try:
-        mine, every = shares(path, shard, lines)
+    with refusing():
+        k, n = shard_.parse(shard, SHARD) or (1, 1)
+        every = population(path, lines)
+        mine = every[k - 1 :: n]
         text = argument(mine, lines)
-    except (OSError, findings.RefusedError) as err:
-        raise findings.RefusedError(str(err), subject=LANGUAGE) from err
-    print(f"{label(LANGUAGE)}: shard {shard}: {len(mine)} of {every} files")
+    print(f"{label(LANGUAGE)}: shard {shard}: {len(mine)} of {len(every)} files")
     if not mine:
         summary(summary_dir, f"{shard}\t0\t0\t0\t0\tshard")
     return text
@@ -1103,6 +1108,24 @@ def adoption() -> str | Skip:
     if refused:
         raise ExceptionGroup(label(LANGUAGE), refused)
     return Skip(f"no {ADOPTION} tracked")
+
+
+def runners(base: str, count: int) -> int:
+    """Say how many of the leg's runners a change needs (#3059).
+
+    A list that cannot be shared out is `refusing`'s refusal.
+
+    Returns:
+        `count`, or 0 where the leg would skip or the change adds no
+        line to a file of the `mutate` list.
+
+    """
+    if isinstance(adoption(), Skip):
+        return 0
+    lines = mutation_diff.added(base)
+    with refusing():
+        touching = population(ADOPTION, lines)
+    return count if touching else 0
 
 
 def run(*, gating: bool) -> int:

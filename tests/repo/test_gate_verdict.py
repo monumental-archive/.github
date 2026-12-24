@@ -8,8 +8,8 @@ YAML by step name and run it under bash. Reading it out of the YAML is
 what keeps the test on the code that ships.
 
 The step before it names the mutation jobs GATE_MUTANTS skipped
-(#2977), and its rows lift it the same way; the switch itself is two
-expressions, held as ci.yml writes them.
+(#2977), and its rows lift it the same way; when a mutation job runs is
+its own `if:`, read out of ci.yml and answered here for each event.
 
 The step reads its jobs from one `RESULTS` value, one job per line as
 `name=result`, with `=false` appended where a skip is not a failure
@@ -108,7 +108,7 @@ def verdict(
     triage = options.get("triage", "skipped")
     due = options.get("due", "false")
     # Each language's mutation gate (#2977), its result and whether it is
-    # due: the tree adopts the language and the switch is not off.
+    # due: its job's own `if:`.
     mutants = dict.fromkeys(LANGUAGES, ("skipped", "false")) | options.get(
         "mutants", {}
     )
@@ -254,9 +254,9 @@ def test_a_release_triage_skipped_when_not_due(env: support.Env) -> None:
     assert done.returncode == 0, done.stderr
 
 
-# Each language's mutation gate (#2977): due where the tree adopts the
-# language and GATE_MUTANTS is not off; every row above plants all three
-# skipped, not due.
+# Each language's mutation gate (#2977): due on a pull request that
+# touches a language the tree adopts, where GATE_MUTANTS is not off
+# (#3059); every row above plants all three skipped, not due.
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_mutants_judged(language: str, env: support.Env) -> None:
     """A due mutation gate that passed is green."""
@@ -278,12 +278,6 @@ def test_mutants_not_passed(language: str, result: str, env: support.Env) -> Non
     )
 
 
-def test_mutants_skipped_when_not_due(env: support.Env) -> None:
-    """Not adopted, or switched off: every skip is green."""
-    done = verdict("success", "success", "success", env=env)
-    assert done.returncode == 0, done.stderr
-
-
 def ci_step(marker: str) -> dict[str, object]:
     """Read one step of the `ci` job, by the line that names it.
 
@@ -298,22 +292,93 @@ def ci_step(marker: str) -> dict[str, object]:
     return step
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
-def test_the_switch_and_the_verdict_ask_the_same(language: str) -> None:
-    """The job runs where the tree adopts it and the variable is not `off`.
+def condition(language: str) -> str:
+    """Read when a language's mutation job runs, as ci.yml writes it.
 
-    The verdict's third field is the job's own condition, so a skip
-    passes exactly where the job was not due: `off` skips, any other
-    value, and none, runs. GitHub compares strings without case, so
-    `OFF` is `off`.
+    Returns:
+        The expression, on one line.
+
+    """
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    written = decoded.as_str(jobs[f"{language}-mutants"]["if"], "if")
+    return " ".join(written.removeprefix("${{").removesuffix("}}").split())
+
+
+def holds(expression: str, given: dict[str, str]) -> bool:
+    """Answer a chain of comparisons with `'...'`, joined by `&&`.
+
+    Returns:
+        Whether every one holds; GitHub reads a variable nobody set as
+        empty, and compares strings without case.
+
+    """
+    terms = [term.split() for term in expression.split(" && ")]
+    return all(
+        (given.get(name, "").lower() == value.strip("'")) is (operator == "==")
+        for name, operator, value in terms
+    )
+
+
+def due(language: str, planned: tuple[str, str, str, str]) -> bool:
+    """Answer a mutation job's own `if:` for one run.
+
+    `planned` is the run's event, the plan's two answers (whether the
+    tree adopts the language, and its runners) and GATE_MUTANTS.
+
+    Returns:
+        Whether the job runs.
+
+    """
+    name = f"needs.plan.outputs.{language}-mutants"
+    named = ("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS")
+    return holds(condition(language), dict(zip(named, planned, strict=True)))
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("switch", ["", "on"])
+def test_a_planned_mutation_job_is_required(
+    language: str, switch: str, env: support.Env
+) -> None:
+    """On a pull request with a count, the job runs, and a skip is red."""
+    assert due(language, ("pull_request", "true", "4", switch))
+    planted = {language: ("skipped", "true")}
+    done = verdict("success", "success", "success", mutants=planted, env=env)
+    assert done.returncode == 1, done.stderr
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize(
+    "planned",
+    [
+        ("merge_group", "true", "4", ""),
+        ("push", "true", "4", ""),
+        ("pull_request", "true", "0", ""),
+        ("pull_request", "false", "0", ""),
+        ("pull_request", "true", "4", "OFF"),
+    ],
+    ids=["merge-queue", "push", "untouched", "not-adopted", "switched-off"],
+)
+def test_a_mutation_job_with_no_work_is_skipped_green(
+    language: str, planned: tuple[str, str, str, str], env: support.Env
+) -> None:
+    """The job's `if:` is false, and `ci` passes over its skip."""
+    assert not due(language, planned)
+    planted = {language: ("skipped", "false")}
+    done = verdict("success", "success", "success", mutants=planted, env=env)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
+    """The verdict's third field is the job's own condition.
+
+    So a skip passes exactly where the job was not due.
     """
     name = f"{language}-mutants"
-    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    due = f"needs.plan.outputs.{name} != 'false' && vars.GATE_MUTANTS != 'off'"
-    assert jobs[name]["if"] == f"${{{{ {due} }}}}"
     env = decoded.as_object(ci_step(STEP)["env"], "env")
     results = " ".join(decoded.as_str(env["RESULTS"], "RESULTS").split())
-    line = f"{language} mutants=${{{{ needs.{name}.result }}}}=${{{{ {due} }}}}"
+    asked = condition(language)
+    line = f"{language} mutants=${{{{ needs.{name}.result }}}}=${{{{ {asked} }}}}"
     assert line in results
     switched = decoded.as_object(ci_step(SWITCHED)["env"], "env")
     named = decoded.as_str(switched["LANGUAGES"], "LANGUAGES").lower()

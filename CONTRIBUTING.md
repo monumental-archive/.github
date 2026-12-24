@@ -43,10 +43,10 @@ executable form:
 
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes
    on your machine, it passes in CI. Two exceptions are jobs of the
-   workflow's that `ci` the task never reaches. The Rust, Go and
-   TypeScript a change touches is mutated (#2977): in a clone,
-   `mise run test:rust-mutants` and `mise run test:go-mutants` run the
-   first two, and TypeScript's runs on a runner only. On a release
+   workflow's that `ci` the task never reaches. On a pull request's
+   run, the Rust, Go and TypeScript it touches is mutated (#2977): in a
+   clone, `mise run test:rust-mutants` and `mise run test:go-mutants`
+   run the first two, and TypeScript's runs on a runner only. On a release
    commit in the merge queue the gate also triages the lock against the
    advisory feed (#2727).
 
@@ -458,10 +458,13 @@ the explanations at the site are the weekly run's; each mutant's
 timeout is fixed, so the verdict does not depend on how fast the runner
 is. Python is judged weekly only.
 
-A change to the file that adopts the language's mutation, or to the
-tool's entry in a lockfile the repository tracks, judges every mutant.
-The belt's own tools, cargo-mutants and gomu, move with a repository's
-canon pin, and the next weekly run judges that move.
+The gate judges only what a pull request touches, on the pull request's
+own run (#3059). The merge queue and the push to the default branch
+mutate nothing: they would judge the same lines again. A change that
+touches none of a language's code starts none of its runners. A change
+to a mutation tool or to its config, the repository's own or the
+belt's, can move the verdict on lines nobody touched: that is the weekly
+run's, which judges every mutant.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the

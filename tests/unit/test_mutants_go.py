@@ -1461,42 +1461,45 @@ def test_a_record_in_an_untouched_file_is_not_called_stale(gated: Planted) -> No
     assert got.stdout.endswith(" 1 excluded\n")
 
 
-def test_a_record_in_another_shards_file_is_counted(gated: Planted) -> None:
-    """Every mutant judged: a file outside the share is still the population's."""
-    kept = f"{ABOVE.replace(IF_LINE, '')}"
-    gated.write("b/b.go", f"{B_GO}{kept}\n")
-    gated.git("commit", "-q", "-m", "a record")
-    gated.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    gated.write(".gomuignore", "# touched\n")
-    gated.git("commit", "-q", "-m", "change")
-    gated.monkeypatch.setenv("MUTANTS_SHARD", "1/2")
-    got = gated.run_leg("gate")
-    assert got.returncode == 0, got.stderr
-    assert got.stdout.endswith(" 1 excluded\n")
-
-
 @pytest.mark.parametrize(
-    ("path", "text", "why"),
+    ("path", "text"),
     [
-        (".gomuignore", "# touched\n", "the change touches .gomuignore"),
+        (".gomuignore", "# touched\n"),
         (
             "mise.lock",
             '[[tools."go:github.com/sivchari/gomu/cmd/gomu"]]\nversion = "1"\n',
-            "the change moves the leg's tool in mise.lock",
         ),
     ],
     ids=["adoption", "tool"],
 )
-def test_a_change_to_the_leg_itself_judges_every_file(
-    gated: Planted, path: str, text: str, why: str
+def test_a_change_to_the_leg_itself_mutates_no_other_file(
+    gated: Planted, path: str, text: str
 ) -> None:
-    """Every file of every package, under the gate's fixed timeout."""
+    """The change's own files are the selection, and gomu is given none (#3059)."""
     gated.write(path, text)
     gated.git("commit", "-q", "-m", "change")
     got = gated.run_leg("gate")
     assert got.returncode == 0, got.stderr
-    assert got.stdout.splitlines()[0] == f"{GATED}: judging every mutant: {why}"
-    assert gated.calls("gomu ") == [
-        f"gomu run {gated.root}/{file} --workers 1 --timeout 300 {TAIL}"
-        for file in ("a/a.go", "a/more.go", "b/b.go")
-    ]
+    assert got.stdout.startswith(f"{GATED}: judging what changed since ")
+    assert gated.calls("go test") == []
+    assert gated.calls("gomu ") == []
+
+
+@pytest.mark.parametrize(
+    ("path", "want"),
+    [("a/a.go", 3), ("README.md", 0), (".gomuignore", 0)],
+    ids=["go", "another-file", "adoption"],
+)
+def test_the_runners_a_change_needs(gated: Planted, path: str, want: int) -> None:
+    """The count where a Go file changed, else none (#3059)."""
+    changing(gated, path)
+    gated.monkeypatch.chdir(gated.tree)
+    assert mutants_go.runners("refs/remotes/origin/main", 3) == want
+
+
+def test_a_tree_without_go_mutation_needs_no_runner(gated: Planted) -> None:
+    """Not adopted: none, whatever the change touches."""
+    changing(gated, "a/a.go")
+    gated.git("rm", "-q", ".gomuignore")
+    gated.monkeypatch.chdir(gated.tree)
+    assert mutants_go.runners("refs/remotes/origin/main", 3) == 0

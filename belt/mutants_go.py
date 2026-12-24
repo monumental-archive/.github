@@ -107,9 +107,9 @@ to be named lines, so every mutant of a file the change touches is
 judged, and a survivor anywhere in it is red whoever wrote it. The
 files are belt/mutation_diff.py's `changed`; only their packages are
 measured. A shard takes every n-th of those files, not of the packages,
-so files of one slow package go to several runners. A change to the root
-`.gomuignore`, or to gomu in a mise.lock the repository tracks, judges
-every mutant.
+so files of one slow package go to several runners. The gate's plan asks
+`runners` first, and starts none for a change that touches no Go
+(#3059).
 
 THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests;
@@ -120,13 +120,12 @@ the weekly run scales each package's by its own.
 """
 
 import argparse
-import functools
 import os
 import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from belt import decoded, findings, go_toolchain, mutation_diff, shard
@@ -736,16 +735,14 @@ class Work:
     fixed: int | None
 
 
-def touched() -> frozenset[str] | None:
-    """Find what the gate judges: the files the change touches, or all.
+def touched() -> frozenset[str]:
+    """Find what the gate judges: the files the change touches.
 
     Returns:
-        The files, or None where the whole population is judged.
+        The files.
 
     """
-    locks = {"mise.lock": functools.partial(mutation_diff.mise_entry, GOMU)}
-    base = mutation_diff.measured(LANGUAGE, ADOPTION, locks)
-    return None if base is None else frozenset(mutation_diff.changed(base))
+    return frozenset(mutation_diff.changed(mutation_diff.measured(LANGUAGE)))
 
 
 def share(root: Path, every: list[Package], named: tuple[int, int]) -> Work:
@@ -764,14 +761,11 @@ def share_touched(root: Path, every: list[Package], named: tuple[int, int]) -> W
     """Cut this shard's share of what the gate judges.
 
     Returns:
-        The shard's files the change touches and the packages they are
-        in, or the weekly share where every mutant is judged; the gate's
-        timeout either way.
+        The shard's files the change touches, the packages they are in,
+        and the gate's timeout.
 
     """
     judged = touched()
-    if judged is None:
-        return replace(share(root, every, named), fixed=TIMEOUT)
     k, n = named
     held = [(o, f) for o, f in sources(every) if relative(f, str(root)) in judged]
     files = held[k - 1 :: n]
@@ -867,6 +861,19 @@ def adoption(root: Path | None = None) -> str | Skip:
 
     """
     return ADOPTION if has(ADOPTION, root=root) else Skip(f"no {ADOPTION} tracked")
+
+
+def runners(base: str, count: int) -> int:
+    """Say how many of the leg's runners a change needs (#3059).
+
+    Returns:
+        `count`, or 0 where the leg would skip or no Go file changed.
+
+    """
+    if isinstance(adoption(), Skip):
+        return 0
+    touching = any(path.endswith(".go") for path in mutation_diff.changed(base))
+    return count if touching else 0
 
 
 def run(root: Path, named: tuple[int, int], *, gating: bool) -> int:

@@ -5,7 +5,9 @@ supplies the means to split and shard a leg; the repository decides how
 its own work is split and sharded (#2160, decided with the owner):
 
     belt gate-shard plan                         the gate's matrix, for GITHUB_OUTPUT
-    belt gate-shard plan mutants|deep-tests      one count per language, likewise
+    belt gate-shard plan mutants|deep-tests      one count per language, likewise;
+                                                 on a pull request, mutants' as the
+                                                 change needs (#3059)
     belt gate-shard run <leg> <task> <k> <n>     run this row
     belt gate-shard union <dir>                  every shard's share is its whole task
     belt gate-shard deal <n>                     print every lint shard's lints
@@ -60,6 +62,14 @@ beside its report (belt/shard_times.py's FORMATS): a shard dealt
 nothing runs `true` and owes none.
 `plan mutants|deep-tests` names each language's shards 1..n too, the
 names the legs read through belt/shard.py (#2199).
+
+A PULL REQUEST'S MUTATION IS PLANNED FROM ITS CHANGE (#3059). On that
+event `plan mutants` asks each leg the gate judges (RUNNERS) how many of
+its count the change needs, from the change's base (belt/queue_head.py's
+`base`): none where the change touches none of its language, so no
+runner starts to judge nothing. Python is judged weekly only, and is
+never asked. On every other event the counts are the repository's, as
+repo-mutants.yml takes them.
 
 The plan can fail a gate, never pass one: the first row of a split leg
 re-reads the closure from mise itself and reds when it differs from the
@@ -118,7 +128,11 @@ from belt import (
     launcher,
     lock_platforms,
     mise_tasks,
+    mutants_go,
+    mutants_rust,
+    mutants_typescript,
     python_properties,
+    queue_head,
     shard,
     shard_times,
     typescript_properties,
@@ -149,6 +163,13 @@ APPLIES: dict[str, Callable[[], object]] = {
     "test:typescript-properties": functools.partial(
         typescript_properties.population, "gate"
     ),
+}
+# Each leg the gate mutates on a pull request, and its answer to how many
+# runners a change needs, given the change's base and the count (#3059).
+RUNNERS: dict[str, Callable[[str, int], int]] = {
+    "rust": mutants_rust.runners,
+    "go": mutants_go.runners,
+    "typescript": mutants_typescript.runners,
 }
 # GitHub refuses a matrix of more than 256 jobs.
 MATRIX_LIMIT = 256
@@ -950,13 +971,18 @@ def language_lines(leg: str) -> list[str]:
     """Lay out one per-language workflow's outputs.
 
     Every leg names a shard from 1, as belt/shard.py reads it (#2199).
+    A pull request's mutation takes the runners its change needs (#3059).
 
     Returns:
         `<language>-shards` and `<language>-of` for each language.
 
     """
+    counts = plan_languages(leg, load(), tracked(), Path.cwd())
+    if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        base = queue_head.base()
+        counts |= {name: needed(base, counts[name]) for name, needed in RUNNERS.items()}
     said: list[str] = []
-    for name, n in plan_languages(leg, load(), tracked(), Path.cwd()).items():
+    for name, n in counts.items():
         shards: list[int] = list(range(1, n + 1))
         said += [f"{name}-shards={json.dumps(shards)}", f"{name}-of={n}"]
     return said

@@ -1396,31 +1396,62 @@ def test_a_change_touching_no_mutant_runs_nothing(gated: Gated) -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "text", "why"),
+    ("path", "text"),
     [
-        (CONFIG, "# touched\n", f"the change touches {CONFIG}"),
-        (
-            "mise.lock",
-            '[[tools."cargo:cargo-mutants"]]\nversion = "27.2.0"\n',
-            "the change moves the leg's tool in mise.lock",
-        ),
+        (CONFIG, "# touched\n"),
+        ("mise.lock", '[[tools."cargo:cargo-mutants"]]\nversion = "27.2.0"\n'),
     ],
     ids=["adoption", "tool"],
 )
-def test_a_change_to_the_leg_itself_judges_every_mutant(
-    gated: Gated, path: str, text: str, why: str
+def test_a_change_to_the_leg_itself_is_judged_by_its_lines(
+    gated: Gated, path: str, text: str
 ) -> None:
-    """No diff is handed on; the gate's fixed timeout still is."""
-    gated.change(path, text)
-    ran = gated.run_leg("gate", PLANT_STATUS="2")
-    assert ran.returncode == 1
-    assert ran.stdout.splitlines()[0] == f"{GATED}: judging every mutant: {why}"
+    """The tool is handed that file's diff and nothing more (#3059)."""
+    base = gated.change(path, text)
+    gated.files["listed"].write_text("")
+    gated.files["touched"].write_text("")
+    ran = gated.run_leg("gate")
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.splitlines()[0] == f"{GATED}: judging what changed since {base}"
     assert calls(ran.log) == [
         METADATA,
         "cargo mutants --list --no-config --package alpha",
-        "cargo mutants --list --package alpha",
-        "cargo mutants --output OUT --timeout 300 --package alpha",
+        "cargo mutants --list --no-config --in-diff DIFF --package alpha",
+        "cargo mutants --list --in-diff DIFF --package alpha",
     ]
+    diff = gated.files["diff"].read_text().splitlines()
+    assert [line for line in diff if line.startswith("diff ")] == [
+        f"diff --git a/{path} b/{path}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "want"),
+    [("src/lib.rs", 4), ("README.md", 0), (CONFIG, 0)],
+    ids=["rust", "another-file", "adoption"],
+)
+def test_the_runners_a_change_needs(gated: Gated, path: str, want: int) -> None:
+    """The count where a Rust file changed, else none (#3059)."""
+    base = gated.change(path, "// touched\n")
+    gated.monkeypatch.chdir(gated.tree)
+    assert helper.runners(base, 4) == want
+
+
+def test_a_deleted_rust_file_needs_the_runners(gated: Gated) -> None:
+    """A path the change removes is one it touches."""
+    base = gated.change("src/lib.rs", CHANGED)
+    gated.git("rm", "-q", "src/lib.rs")
+    gated.commit()
+    gated.monkeypatch.chdir(gated.tree)
+    assert helper.runners(base, 4) == 4
+
+
+def test_a_tree_without_rust_mutation_needs_no_runner(gated: Gated) -> None:
+    """Not adopted: none, whatever the change touches."""
+    base = gated.change("src/lib.rs", CHANGED)
+    gated.git("rm", "-q", CONFIG)
+    gated.monkeypatch.chdir(gated.tree)
+    assert helper.runners(base, 4) == 0
 
 
 def test_a_gate_with_no_base_judges_nothing(gated: Gated) -> None:
