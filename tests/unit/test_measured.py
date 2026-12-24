@@ -772,9 +772,11 @@ def test_a_quote_in_the_program_is_refused(
 RUST_REFUSAL = (
     "which would measure Rust a second way or replace the measurement's own"
     " (#1653)\n"
-    "  drop it: the rust leg measures every cargo the test command starts,"
-    " instrumented into a target directory of its own\n"
+    "  drop it: the rust leg measures the command's nextest run, instrumented"
+    " into a target directory of its own\n"
 )
+# The one command Rust is measured in (#3145).
+NEXTEST = ["cargo", "nextest", "run", "--workspace"]
 
 
 @pytest.fixture
@@ -790,7 +792,7 @@ def rust(row: Measured, rustc: support.Rustc) -> Rust:
 
 def test_the_target_directory_is_set_before_show_env_is_asked(rust: Rust) -> None:
     """`<target>/llvm-cov-target-<digest>`, set, then show-env under it."""
-    seen = rust.call(["true"]).env
+    seen = rust.call(NEXTEST).env
     target = str(rust.target)
     assert target == seen["CARGO_TARGET_DIR"]
     assert f"{target}/tree-%p-%8m.profraw" == seen["LLVM_PROFILE_FILE"]
@@ -807,7 +809,7 @@ def test_old_profiles_are_cleaned_once_per_run(rust: Rust) -> None:
     for run_name in ("run", "run", "next"):
         if run_name == "next":
             shutil.rmtree(rust.row.tmp / "run")
-        rust.call(["true"], run_name)
+        rust.call(NEXTEST, run_name)
     cleaned = [c for c in rust.calls() if c.startswith("llvm-cov clean")]
     assert (
         cleaned == [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={rust.target}"] * 2
@@ -816,7 +818,7 @@ def test_old_profiles_are_cleaned_once_per_run(rust: Rust) -> None:
 
 def test_the_build_directory_is_claimed_for_this_run(rust: Rust) -> None:
     """The claim names the run that measures into the directory (#2062)."""
-    rust.call(["true"])
+    rust.call(NEXTEST)
     owner = rust.target / ".org-coverage-owner"
     assert owner.read_text() == f"{rust.row.tmp / 'run'}\n"
 
@@ -825,25 +827,25 @@ def test_a_rust_tree_is_read_from_the_root(rust: Rust) -> None:
     """Called from a subdirectory, Cargo.toml is the root's."""
     (rust.tree / "crate").mkdir()
     rust.row.monkeypatch.chdir(rust.tree / "crate")
-    assert "CARGO_TARGET_DIR" in rust.call(["true"]).env
+    assert "CARGO_TARGET_DIR" in rust.call(NEXTEST).env
 
 
 def test_a_directory_another_live_run_holds_is_refused(
     rust: Rust, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The planted row (#2062): another live run's claim ends the call."""
-    rust.call(["true"])
+    rust.call(NEXTEST)
     other = rust.row.tmp.resolve() / f"org-coverage-{os.getpid()}"
     other.mkdir()
     (rust.target / ".org-coverage-owner").write_text(f"{other}\n")
     rust.log.unlink()
     capsys.readouterr()
-    assert rust.refused(["cargo", "test"], "next") == 1
+    assert rust.refused(NEXTEST, "next") == 1
     assert capsys.readouterr().err == (
         f"{TASK}: {rust.target} is being measured by another run ({other});"
         " wait for it to finish\n"
     )
-    started = [c for c in rust.calls() if c.startswith(("llvm-cov clean", "test"))]
+    started = [c for c in rust.calls() if c.startswith(("llvm-cov clean", "nextest"))]
     assert started == []
     assert f"{other}\n" == (rust.target / ".org-coverage-owner").read_text()
 
@@ -853,7 +855,7 @@ def test_the_build_directory_is_tagged_before_its_clean(
 ) -> None:
     """The planted row (#2070): cargo cleans only a tagged directory."""
     monkeypatch.setenv("STUB_REFUSE_UNTAGGED", "1")
-    rust.call(["cargo", "test"])
+    rust.call(NEXTEST)
     assert (rust.target / "CACHEDIR.TAG").is_file()
 
 
@@ -869,7 +871,7 @@ def test_a_refused_clean_ends_the_call(
     stub.write_text(
         stub.read_text().replace("! -f ${CARGO_TARGET_DIR}", "-n x || ! -f x")
     )
-    assert rust.refused(["cargo", "test"]) == 1
+    assert rust.refused(NEXTEST) == 1
     err = capfd.readouterr().err
     assert f"the workspace clean of {rust.target} did not happen" in err
     assert not (rust.row.tmp / "run" / "rust").exists()
@@ -885,7 +887,7 @@ def test_the_clean_runs_in_this_process(
         seen.append((target, env["CARGO_TARGET_DIR"]))
 
     monkeypatch.setattr(coverage_owner, "clean", clean)
-    rust.call(["cargo", "test"])
+    rust.call(NEXTEST)
     assert seen == [(rust.target, str(rust.target))]
     assert not [c for c in rust.calls() if c.startswith("llvm-cov clean")]
     assert (rust.row.tmp / "run" / "rust").is_dir()
@@ -900,7 +902,7 @@ def test_no_target_directory_is_refused(
         return {}
 
     monkeypatch.setattr(coverage_run, "rust_env", derived)
-    assert rust.refused(["cargo", "test"]) == 1
+    assert rust.refused(NEXTEST) == 1
     assert capsys.readouterr().err == f"{TASK}: CARGO_TARGET_DIR must be set\n"
 
 
@@ -911,7 +913,7 @@ def test_two_compilers_measure_into_two_directories(
     seen = []
     for release in ("1.97.1", "1.100.0"):
         monkeypatch.setenv("RUSTUP_TOOLCHAIN", release)
-        target = rust.call(["true"], release).env["CARGO_TARGET_DIR"]
+        target = rust.call(NEXTEST, release).env["CARGO_TARGET_DIR"]
         digest = support.stand_in_digest(release)
         assert f"{rust.tree}/target/llvm-cov-target-{digest}" == target
         seen.append(target)
@@ -922,7 +924,7 @@ def test_no_cargo_toml_is_handed_no_rust_environment(row: Measured) -> None:
     """A floored tree that is not Rust: no cargo is asked anything."""
     row.plant()
     row.in_run()
-    seen = reached(["true"]).env
+    seen = reached(NEXTEST).env
     assert "CARGO_TARGET_DIR" not in seen
     assert "LLVM_PROFILE_FILE" not in seen
 
@@ -932,7 +934,7 @@ def test_a_metadata_with_no_target_directory_is_refused(
 ) -> None:
     """Nowhere to measure into: refused by name, under the task's name."""
     monkeypatch.setenv("STUB_NO_TARGET", "1")
-    assert rust.refused(["true"]) == 1
+    assert rust.refused(NEXTEST) == 1
     assert capsys.readouterr() == (
         "",
         (
@@ -945,69 +947,52 @@ def test_a_metadata_with_no_target_directory_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("argv", "given", "named"),
+    ("name", "value"),
     [
-        (
-            ["true"],
-            {"CARGO_TARGET_DIR": "/own"},
-            "the environment's CARGO_TARGET_DIR is set (CARGO_TARGET_DIR=/own)",
-        ),
-        (
-            ["true"],
-            {"RUSTC_WRAPPER": "sccache"},
-            "the environment's RUSTC_WRAPPER is set (RUSTC_WRAPPER=sccache)",
-        ),
-        (
-            ["true"],
-            {"LLVM_PROFILE_FILE": "/own/%p.profraw"},
-            (
-                "the environment's LLVM_PROFILE_FILE is set"
-                " (LLVM_PROFILE_FILE=/own/%p.profraw)"
-            ),
-        ),
-        (
-            ["sh", "-c", "cargo test && cargo llvm-cov --lcov"],
-            {},
-            "cargo llvm-cov is in the test command",
-        ),
-        (
-            ["/usr/bin/cargo", "+nightly", "llvm-cov", "test"],
-            {},
-            "cargo llvm-cov is in the test command",
-        ),
-        (
-            ["/opt/bin/cargo-llvm-cov", "llvm-cov", "test"],
-            {},
-            "/opt/bin/cargo-llvm-cov is in the test command",
-        ),
+        ("CARGO_TARGET_DIR", "/own"),
+        ("RUSTC_WRAPPER", "sccache"),
+        ("LLVM_PROFILE_FILE", "/own/%p.profraw"),
     ],
 )
-def test_a_task_that_measures_itself_is_refused(
-    rust: Rust,
-    capsys: pytest.CaptureFixture[str],
-    argv: list[str],
-    given: dict[str, str],
-    named: str,
+def test_an_environment_that_measures_rust_itself_is_refused(
+    rust: Rust, capsys: pytest.CaptureFixture[str], name: str, value: str
 ) -> None:
-    """Item 10's four, by message, before cargo is asked anything."""
-    for name, value in given.items():
-        rust.row.monkeypatch.setenv(name, value)
-    assert rust.refused(argv) == 1
-    assert capsys.readouterr().err == f"{TASK}: {named}, {RUST_REFUSAL}"
+    """Each of the three, by message, before cargo is asked anything."""
+    rust.row.monkeypatch.setenv(name, value)
+    assert rust.refused(NEXTEST) == 1
+    assert capsys.readouterr().err == (
+        f"{TASK}: the environment's {name} is set ({name}={value}), {RUST_REFUSAL}"
+    )
     assert rust.calls() == []
 
 
 @pytest.mark.parametrize(
-    "line", ["echo llvm-cov", "cargo +nightly build; echo llvm-cov", "llvm-cov"]
+    "argv",
+    [
+        ["cargo", "test", "--doc", "--workspace"],
+        ["cargo", "test"],
+        ["cargo", "llvm-cov", "nextest"],
+    ],
+    ids=["doc tests", "cargo test", "cargo llvm-cov"],
 )
-def test_llvm_cov_outside_a_cargo_is_not_refused(rust: Rust, line: str) -> None:
-    """A word `llvm-cov` no cargo starts is the command's own."""
-    assert rust.call(["sh", "-c", line]).argv == ["sh", "-c", line]
+def test_a_command_that_is_no_nextest_run_measures_no_rust(
+    rust: Rust, argv: list[str]
+) -> None:
+    """Run as written, uninstrumented: no report could read a doc test (#3145)."""
+    seen = rust.call(argv)
+    assert seen.argv == argv
+    assert seen.env.keys().isdisjoint(measured.RUST_OWN)
+    assert rust.calls() == []
+    assert not (rust.row.tmp / "run" / "rust").exists()
 
 
-def test_a_command_that_is_llvm_cov_is_not_refused(rust: Rust) -> None:
-    """LLVM's own tool as the command's first word: no cargo started it."""
-    assert rust.call(["llvm-cov", "report"]).argv == ["llvm-cov", "report"]
+def test_an_unmeasured_command_keeps_its_own_rust_environment(rust: Rust) -> None:
+    """Nothing is measured, so nothing it sets can replace a measurement."""
+    given = dict.fromkeys(measured.RUST_OWN, "/own")
+    for name, value in given.items():
+        rust.row.monkeypatch.setenv(name, value)
+    seen = rust.call(["cargo", "test", "--doc"]).env
+    assert {name: seen[name] for name in given} == given
 
 
 # typescript: the vitest run carries the coverage flags (#2105).

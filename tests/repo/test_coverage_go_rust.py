@@ -246,14 +246,14 @@ def plant_test_task(tree: Path, command: str) -> None:
     path.chmod(0o755)
 
 
-RUST_ONE_RUN_MEASURED = f"{MEASURED_START} cargo test --workspace --all-features"
+RUST_ONE_RUN_MEASURED = f"{MEASURED_START} cargo nextest run --workspace --all-features"
 
 # The rust surface's refusal of the removed COVERAGE_EXCLUDE (#1653).
 COVERAGE_EXCLUDE_REFUSAL = (
     "coverage:check: COVERAGE_EXCLUDE is set ({named}) — it is removed (#1653):\n"
     "  the rust leg measures what the test task's own command builds, so the"
     " command\n"
-    "  says what it leaves out (cargo test --workspace --exclude <member>);"
+    "  says what it leaves out (cargo nextest run --workspace --exclude <member>);"
     " delete\n"
     "  the variable from mise.toml's [env] (a pgrx extension needs no line:"
     " test:pgrx\n"
@@ -357,7 +357,7 @@ def calls(base: Path) -> list[str]:
 
 
 def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -> None:
-    """Counter 1, one `cargo test`, the leg's `report`, and no build."""
+    """Counter 1, one nextest run, the leg's `report`, and no build."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = rust_one_run.plant(Path(tmp), command=RUST_ONE_RUN_MEASURED)
         done = rust_one_run.check(tree)
@@ -366,8 +366,8 @@ def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -
         assert (Path(tmp) / "counter").read_text() == "ran\n"
         assert "coverage:check: rust leg holds its floor 80.0 (90%)" in out
         made = calls(Path(tmp))
-        suites = [c for c in made if c.startswith("test")]
-        assert suites == ["test --workspace --all-features"]
+        suites = [c for c in made if c.startswith("nextest")]
+        assert suites == ["nextest run --workspace --all-features"]
         (report,) = [c for c in made if c.startswith("llvm-cov report")]
         assert re.search(
             r"^llvm-cov report --lcov --output-path /\S+/lcov\.info$", report
@@ -383,19 +383,25 @@ def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -
         assert builds == []
 
 
-def test_a_test_command_outside_measured_is_red_naming_the_prefix(
-    rust_one_run: RustOneRun,
+@pytest.mark.parametrize(
+    "command",
+    ["cargo nextest run --workspace", f"{MEASURED_START} cargo test --workspace"],
+    ids=["outside measured", "no nextest run"],
+)
+def test_a_test_command_that_measures_no_rust_is_red_naming_the_remedy(
+    rust_one_run: RustOneRun, command: str
 ) -> None:
     """No profile from this run: refused by name, no figure."""
     with tempfile.TemporaryDirectory() as tmp:
-        tree = rust_one_run.plant(Path(tmp), command="cargo test --workspace")
+        tree = rust_one_run.plant(Path(tmp), command=command)
         done = rust_one_run.check(tree)
         out = done.stdout + done.stderr
         assert done.returncode != 0, out
         assert (
             "coverage:check: the test task ran no measured Rust — its test"
-            ' command runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-            ' "${ORG_CANON_DIR:?}" measured (#1653), or'
+            " command runs\n  `cargo nextest run` through"
+            ' "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
+            " measured (#1653), or"
             " no suite ran under mise\n"
         ) in done.stderr
         assert "rust leg holds" not in out

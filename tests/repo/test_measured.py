@@ -202,7 +202,7 @@ def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
     )
     calls = [
         subprocess.Popen(
-            [*LAUNCHER, "sh", "-c", f"cargo test --{name}"],
+            [*LAUNCHER, "cargo", "nextest", "run", f"--{name}"],
             cwd=rust.tree,
             env=environ,
             stdout=subprocess.DEVNULL,
@@ -219,7 +219,7 @@ def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
     assert len(cleans) == 1, lines
     ended = lines.index("clean ended")
     for name in ("first", "second"):
-        assert lines.index(f"test --{name}") > ended, lines
+        assert lines.index(f"nextest run --{name}") > ended, lines
 
 
 # A SHARDED `go test`'s READER (#2664): `measured` starts it beside go and
