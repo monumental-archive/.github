@@ -118,7 +118,6 @@ RULES = {
     "markdown-lint": "lint:markdown: rumdl's full rule set over the tracked markdown.",
     "msrv-lint": "Hold every declared minimum to the toolchain it names",
     "mutants": "Run audit:mutants' legs; MUTANTS_LEG selects one",
-    "mutants-python": "Run this shard's Python mutants",
     "nested-permissions": "Check every tracked workflow",
     "org-pins": "Check every org repository's canon references from the canon",
     "own-audits": "Run this repository's own audit:* tasks",
@@ -774,6 +773,24 @@ options:
 """,
     "mutants-go gate": """\
 usage: belt mutants-go gate [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "mutants-python": """\
+usage: belt mutants-python [-h] {gate} ...
+
+Run the Python mutants
+
+positional arguments:
+  {gate}
+    gate      judge the files the change touches
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "mutants-python gate": """\
+usage: belt mutants-python gate [-h]
 
 options:
   -h, --help  show this help message and exit

@@ -43,8 +43,8 @@ at its root, `shards.toml` (FILE):
     [properties]
     "test:python-properties" = 2      a properties task's shards
     [mutants]
-    python = 48                       its mutation, per language: weekly, and in
-                                      the gate too but for Python (#2977)
+    rust = 4                          its mutation, per language, weekly and in
+                                      the gate (#2977)
     [deep-tests]
     python = 8                        repo-deep-tests.yml's properties,
                                       python and typescript
@@ -70,9 +70,9 @@ runners the change needs, given its count and the change's base
 (belt/queue_head.py's `base`): none where the change touches none of its
 language, so no runner starts to judge nothing; and for TypeScript twice
 the count where the change is large (#2996), never above the canon's
-ceiling. Python is judged weekly only, and is never asked. On every
-other event the counts are the repository's, as repo-mutants.yml takes
-them.
+ceiling. Python's count is one, mutmut's one run (#2698), so its answer
+is one runner or none. On every other event the counts are the
+repository's, as repo-mutants.yml takes them.
 
 The plan can fail a gate, never pass one: the first row of a split leg
 re-reads the closure from mise itself and reds when it differs from the
@@ -132,6 +132,7 @@ from belt import (
     lock_platforms,
     mise_tasks,
     mutants_go,
+    mutants_python,
     mutants_rust,
     mutants_typescript,
     python_properties,
@@ -172,6 +173,7 @@ APPLIES: dict[str, Callable[[], object]] = {
 RUNNERS: dict[str, Callable[[str, int], int]] = {
     "rust": mutants_rust.runners,
     "go": mutants_go.runners,
+    "python": mutants_python.runners,
     "typescript": mutants_typescript.runners,
 }
 # GitHub refuses a matrix of more than 256 jobs.
@@ -183,7 +185,7 @@ LANGUAGES = {
     "deep-tests": ("python", "typescript", "rust"),
 }
 ADAPTED = {
-    "mutants": ("rust", "go", "python", "typescript"),
+    "mutants": ("rust", "go", "typescript"),
     "deep-tests": ("python", "typescript"),
 }
 

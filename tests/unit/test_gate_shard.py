@@ -45,7 +45,7 @@ COSTS = gate_shard.Costs(
     lint_shards=4,
     ceiling=128,
     languages={
-        "mutants": {"rust": 4, "go": 4, "python": 48, "typescript": 1},
+        "mutants": {"rust": 4, "go": 4, "python": 1, "typescript": 1},
         "deep-tests": {"python": 8, "typescript": 1, "rust": 1},
     },
 )
@@ -468,8 +468,8 @@ def test_platforms_that_are_none(
 
 def test_per_language_counts(plan_state: Plan) -> None:
     """The file's count wins; anything unnamed keeps the canon's."""
-    files = plan_state.plant(THREE, "[mutants]\npython = 12\n")
-    want = {"rust": 4, "go": 4, "python": 12, "typescript": 1}
+    files = plan_state.plant(THREE, "[mutants]\ngo = 12\n")
+    want = {"rust": 4, "go": 12, "python": 1, "typescript": 1}
     assert want == gate_shard.plan_languages("mutants", COSTS, files, plan_state.tree)
 
 
@@ -623,11 +623,19 @@ def test_a_task_that_does_not_exist(planted_state: Planted) -> None:
     assert want == got
 
 
-def test_a_language_with_no_shard_support(planted_state: Planted) -> None:
-    """Deep-test Rust properties run as one job: a count above 1 is red."""
-    got = planted_state.red(THREE, "[deep-tests]\nrust = 2\n")
-    assert len(got) == 1, got
-    assert "[deep-tests] rust = 2: rust has no way to take a share" in got[0]
+@pytest.mark.parametrize(
+    ("leg", "language"), [("deep-tests", "rust"), ("mutants", "python")]
+)
+def test_a_language_with_no_shard_support(
+    leg: str, language: str, planted_state: Planted
+) -> None:
+    """Deep-test Rust and mutmut are one run each: a count above 1 is red."""
+    assert planted_state.red(THREE, f"[{leg}]\n{language} = 2\n") == [
+        (
+            f"shards.toml: [{leg}] {language} = 2: {language} has no way to take a"
+            " share there, so every shard would run all of it"
+        )
+    ]
 
 
 def test_a_dependency_nothing_defines(planted_state: Planted) -> None:
@@ -1376,8 +1384,8 @@ def test_a_per_language_plan_reads_no_task(
                 "rust-of=4",
                 "go-shards=[1, 2, 3, 4]",
                 "go-of=4",
-                "python-shards=[1, 2]",
-                "python-of=2",
+                "python-shards=[1]",
+                "python-of=1",
                 "typescript-shards=[1, 2, 3, 4, 5, 6, 7, 8]",
                 "typescript-of=8",
             ],
@@ -1403,7 +1411,7 @@ def test_a_per_language_plan_counts_from_one(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every leg names its shards 1..n, the mutation legs too (#2199)."""
-    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 2\n"}, track)
+    gate.plant({"mise.toml": THREE}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", leg])) == 0
     assert capfd.readouterr().out.splitlines() == want
 
@@ -1444,7 +1452,7 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
     spells MUTANTS_SHARD, is a shard to belt/shard.py, and the shares
     `every[k - 1 :: n]` hold every item of a population exactly once.
     """
-    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 3\n"}, track)
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\ngo = 3\n"}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
     plan = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
     every = [f"item{i}" for i in range(23)]
@@ -1461,18 +1469,20 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
         assert sorted(item for share in shares for item in share) == sorted(every)
 
 
-# A tree that adopts the three languages the gate mutates, each with a
-# count of its own (#3059).
-COUNTED = {"rust": 2, "go": 3, "typescript": 5}
+# A tree that adopts every language the gate mutates, each with a count
+# of its own but Python, whose one it is (#3059, #2698).
+COUNTED = {"rust": 2, "go": 3, "python": 1, "typescript": 5}
 ADOPTING = {
     "mise.toml": THREE,
-    gate_shard.FILE: "[mutants]\nrust = 2\ngo = 3\npython = 7\ntypescript = 5\n",
+    gate_shard.FILE: "[mutants]\nrust = 2\ngo = 3\ntypescript = 5\n",
     ".cargo/mutants.toml": "",
     ".gomuignore": "",
+    "setup.cfg": "[mutmut]\nsource_paths = src/\n",
     "stryker.config.json": '{"mutate": ["src/*.ts"]}',
     "README.md": "words\n",
     "src/lib.rs": "one\n",
     "src/a.go": "one\n",
+    "src/a.py": "one\n",
     "src/a.ts": "one\n",
 }
 
@@ -1524,8 +1534,7 @@ def planned(counts: dict[str, int]) -> list[str]:
         The lines for GITHUB_OUTPUT.
 
     """
-    every = {name: counts.get(name, 0) for name in ("rust", "go")}
-    every |= {"python": 7, "typescript": counts.get("typescript", 0)}
+    every = {name: counts.get(name, 0) for name in COUNTED}
     return [
         line
         for name, n in every.items()
@@ -1550,12 +1559,17 @@ def test_a_pull_request_touching_none_of_a_language_plans_no_runner(
 
 @pytest.mark.parametrize(
     ("path", "language"),
-    [("src/lib.rs", "rust"), ("src/a.go", "go"), ("src/a.ts", "typescript")],
+    [
+        ("src/lib.rs", "rust"),
+        ("src/a.go", "go"),
+        ("src/a.py", "python"),
+        ("src/a.ts", "typescript"),
+    ],
 )
 def test_a_pull_request_touching_a_language_plans_its_count(
     path: str, language: str, changed: Changed, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The repository's own count, the other languages none, Python never asked."""
+    """The language's own count, and the other languages none."""
     changed.commit({path: "one\ntwo\n"})
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
@@ -1568,7 +1582,7 @@ def test_a_large_change_takes_twice_the_count_up_to_the_ceiling(
     count: int, runners: int, changed: Changed, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """151 lines of TypeScript: double, and never above the canon's 128 (#2996)."""
-    counts = f"[mutants]\npython = 7\ntypescript = {count}\n"
+    counts = f"[mutants]\ntypescript = {count}\n"
     changed.commit({"shards.toml": counts, "src/a.ts": "a;\n" * 151})
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0

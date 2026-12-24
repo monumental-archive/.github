@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mutants, standing_issue, workflow_yaml
+from belt import decoded, gate_shard, mutants, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -368,21 +368,32 @@ def test_mutants_run_in_their_own_workflow() -> None:
 
 
 @pytest.mark.parametrize("lang", leg_files())
-def test_each_language_has_its_own_jobs(lang: str) -> None:
+def test_each_language_has_its_own_job(lang: str) -> None:
     """One `mutants-<language>` job per leg, selecting only that leg.
 
-    Each language's jobs are its own tick, shard count and timeout,
-    so a red names its language at the job level (owner, #1355).
+    Each language's jobs are its own tick and timeout, so a red names
+    its language at the job level (owner, #1355).
     """
     own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
     assert f"\n  mutants-{lang}:\n" in own
-    assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
+
+
+# The languages whose weekly run is shared out: the plan takes a count
+# above one for them alone.
+SHARDED = gate_shard.ADAPTED["mutants"]
+
+
+@pytest.mark.parametrize("lang", SHARDED)
+def test_each_sharded_language_has_its_totals_job(lang: str) -> None:
+    """One answer across its shards, by the one command."""
+    own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
+    assert f"\n  mutants-{lang}-totals:\n" in own
     summaries = '"${SUMMARIES}"'
     assert f"ORG_CANON_DIR:?}}\" mutation-totals {summaries} {lang}'\n" in own
 
 
-@pytest.mark.parametrize("lang", leg_files())
+@pytest.mark.parametrize("lang", SHARDED)
 def test_each_language_is_one_reported_job(lang: str) -> None:
     """A language's shards and its totals are legs of one job (#2865).
 

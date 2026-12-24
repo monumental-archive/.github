@@ -10,10 +10,3 @@
 # push kept (#2664).
 [test]
 test = 8
-
-# The Python mutation leg (#2248): sixteen shards, the canon's own
-# count. Every shard pays mutmut's baseline before it judges a mutant,
-# and four left about 9,700 mutants to each. Corrected from a complete
-# run by #1530's rule: slowest shard under 60 minutes.
-[mutants]
-python = 16

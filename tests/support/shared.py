@@ -83,6 +83,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, override
@@ -90,9 +91,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, override
 from belt import gate_cache_key
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
-
-    import pytest
+    from collections.abc import Iterable
 
 
 # The one stand-in a row hands a step for a credential: no service is
@@ -525,32 +524,10 @@ def chain_tree(root: Path, tests: str, track: Track) -> Path:
     return root
 
 
-class Enter(Protocol):
-    """Step into a planted repository, as one shard of the matrix if named."""
-
-    def __call__(self, root: Path, shard: str = "") -> None:
-        """Step in; a shard is MUTANTS_SHARD, its counts beside the root."""
-
-
-def mutants_leg(
-    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
-) -> Enter:
-    """Name the task audit:mutants, and step into a planted repository.
-
-    Given a shard, the leg runs as repo-mutants.yml's matrix runs it:
-    MUTANTS_SHARD names it, and MUTANTS_SUMMARY_DIR is `summary`
-    beside the root.
-
-    Returns:
-        A function that steps into the root.
-
-    """
-    as_task("audit:mutants")
-
-    def enter(root: Path, shard: str = "") -> None:
-        if shard:
-            monkeypatch.setenv("MUTANTS_SHARD", shard)
-            monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(root.parent / "summary"))
-        monkeypatch.chdir(root)
-
-    return enter
+def commit_on_main(root: Path) -> None:
+    """Commit what a tree tracks as origin/main's tip, its change's base."""
+    for args in (
+        ("commit", "-q", "-m", "base"),
+        ("update-ref", "refs/remotes/origin/main", "HEAD"),
+    ):
+        subprocess.run(["git", *args], cwd=root, env=environment(), check=True)

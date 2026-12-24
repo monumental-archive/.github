@@ -126,6 +126,7 @@ IN_SCOPE = [
     # The mutation of what a change touches (#2977) runs the caller's own
     # test suite, so it installs the whole config (WHOLE_CONFIG).
     ("ci.yml", "go-mutants"),
+    ("ci.yml", "python-mutants"),
     ("ci.yml", "typescript-mutants"),
     # The gate's release triage (#2727): the `sbom` job's two triage
     # tasks, on a release commit in the merge queue, installed as that
@@ -164,6 +165,7 @@ IN_SCOPE = [
 WHOLE_CONFIG = {
     ("release.yml", "release-pr"): "it runs the caller's own test suite",
     ("ci.yml", "go-mutants"): "gomu runs the caller's own test suite",
+    ("ci.yml", "python-mutants"): "mutmut runs the caller's own test suite",
     ("ci.yml", "typescript-mutants"): "StrykerJS runs the caller's own test suite",
 }
 
@@ -182,6 +184,9 @@ GATE_WHOLE = {
     ),
     ("ci.yml", "go-mutants"): (
         "gomu runs the caller's own test suite, under no tool cache (#2977)"
+    ),
+    ("ci.yml", "python-mutants"): (
+        "mutmut runs the caller's own test suite, under no tool cache (#2698)"
     ),
     ("ci.yml", "typescript-mutants"): (
         "StrykerJS runs the caller's own test suite, under no tool cache (#2977)"
