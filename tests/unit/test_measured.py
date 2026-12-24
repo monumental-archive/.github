@@ -208,21 +208,64 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     assert seen.env == os.environ
 
 
-def test_a_sharded_pytest_run_is_listed_on_the_environment(row: Measured) -> None:
-    """The shard is handed the environment's pytest; the belt's arguments follow."""
-    row.plant(floor=False)
+@pytest.mark.parametrize("floor", [False, True], ids=["unmeasured", "measured"])
+def test_a_sharded_pytest_run_ends_on_the_environment(
+    row: Measured, *, floor: bool
+) -> None:
+    """The share is asked for `pytest …`, and what comes back is put there.
+
+    The belt's arguments follow the share's own.
+    """
+    row.plant(floor=floor)
+    row.in_run()
     row.venv()
     row.monkeypatch.setenv("ORG_SHARD", "2/3")
     shares: list[list[str]] = []
 
     def share(command: list[str], _k: int, _n: int) -> shard_runner.Handed:
         shares.append(list(command))
-        return shard_runner.Handed([*command[:3], "tests/test_b.py"])
+        return shard_runner.Handed(["pytest", "tests/test_b.py"])
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     seen = reached(["pytest", "-q", "tests"])
-    assert shares == [[VENV, "-m", "pytest", "-q", "tests"]]
-    assert seen.argv == [VENV, "-m", "pytest", "tests/test_b.py", *belt_arguments()]
+    assert shares == [["pytest", "-q", "tests"]]
+    unmeasured = [VENV, "-m", "pytest", "tests/test_b.py", *belt_arguments()]
+    under_coverage = rewritten(row.run_dir, "tests/test_b.py")
+    assert seen.argv == (under_coverage if floor else unmeasured)
+    assert row.checked == [""]
+
+
+def test_a_shard_dealt_no_test_file_runs_no_pytest(row: Measured) -> None:
+    """`true` is no pytest run: it goes as it is, the environment not asked."""
+    row.plant()
+    row.in_run()
+    row.venv()
+    row.monkeypatch.setenv("ORG_SHARD", "2/2")
+
+    def share(_command: list[str], _k: int, _n: int) -> shard_runner.Handed:
+        return shard_runner.Handed(["true"])
+
+    row.monkeypatch.setattr(shard_runner, "share", share)
+    assert reached(["pytest", "tests"]).argv == ["true"]
+    assert row.checked == []
+
+
+def test_a_shard_of_a_command_no_runner_takes_runs_nothing(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`cargo test --doc` on 1/2: one finding, status 1, nothing exec'd (#3094)."""
+    row.plant(floor=False)
+    row.monkeypatch.setenv("ORG_SHARD", "1/2")
+    argv = ["cargo", "test", "--doc"]
+    assert launcher.ended(lambda: measured.main(argv)) == 1
+    assert capsys.readouterr() == (
+        "",
+        (
+            f"{TASK}: shard 1/2: `cargo test --doc` runs no runner the belt can"
+            " take a share of (pytest, vitest, nextest or go test), so every"
+            " shard would run all of it\n"
+        ),
+    )
 
 
 def test_a_share_that_cannot_be_listed_runs_nothing(
@@ -334,43 +377,22 @@ def rewritten(run: Path, *rest: str) -> list[str]:
     return [VENV, "-m", "coverage", "run", rc, "-m", "pytest", *rest, *belt_arguments()]
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["pytest", "-q", "tests"],
-        ["/venv/bin/pytest", "-q", "tests"],
-        ["python3", "-m", "pytest", "-q", "tests"],
-        ["python", "-m", "pytest", "-q", "tests"],
-        ["/usr/bin/python3.13", "-m", "pytest", "-q", "tests"],
-    ],
-    ids=["pytest", "a path to pytest", "python3 -m", "python -m", "python3.N -m"],
-)
-def test_a_pytest_run_runs_under_coverage(row: Measured, argv: list[str]) -> None:
-    """`pytest …` or `<python> -m pytest …`: the environment's coverage runs it."""
+def test_a_pytest_run_runs_under_coverage(row: Measured) -> None:
+    """`pytest …`: the environment's coverage runs it."""
     row.plant()
     row.in_run()
     row.venv()
-    seen = reached(argv)
+    seen = reached(["pytest", "-q", "tests"])
     assert seen.argv == rewritten(row.run_dir, "-q", "tests")
     assert row.checked == [""]
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["pytest", "-q", "tests"],
-        ["/usr/bin/python3.13", "-m", "pytest", "-q", "tests"],
-    ],
-    ids=["pytest", "python3.N -m"],
-)
-def test_a_pytest_run_with_no_floor_runs_on_the_environment(
-    row: Measured, argv: list[str]
-) -> None:
+def test_a_pytest_run_with_no_floor_runs_on_the_environment(row: Measured) -> None:
     """No floor: no coverage; the environment's pytest, the belt's arguments last."""
     row.plant(floor=False)
     row.in_run()
     row.venv()
-    seen = reached(argv)
+    seen = reached(["pytest", "-q", "tests"])
     assert seen.argv == [VENV, "-m", "pytest", "-q", "tests", *belt_arguments()]
     assert row.checked == [""]
 
@@ -382,19 +404,23 @@ def test_a_command_naming_its_own_config_is_given_the_belts_last(
     row.plant(floor=False)
     row.venv()
     own = ["-c", "own.toml", "--rootdir", ".", "tests"]
-    argv = ["python3", "-m", "pytest", *own]
-    assert reached(argv).argv == [VENV, "-m", "pytest", *own, *belt_arguments()]
+    assert reached(["pytest", *own]).argv == [
+        VENV,
+        "-m",
+        "pytest",
+        *own,
+        *belt_arguments(),
+    ]
 
 
 @pytest.mark.parametrize(
     "argv",
     [
         ["sh", "-c", "pytest"],
-        ["python3", "-m", "pip", "install"],
-        ["python3", "-c", "pytest"],
-        ["pythonista", "-m", "pytest"],
+        ["python3", "-m", "pytest", "tests"],
+        ["go", "test", "./..."],
     ],
-    ids=["sh", "another module", "no -m", "not a python"],
+    ids=["sh", "pytest as a module", "another runner"],
 )
 def test_any_other_command_measures_no_python(row: Measured, argv: list[str]) -> None:
     """Exec'd as it is, the environment never asked, no rc file written."""

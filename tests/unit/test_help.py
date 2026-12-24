@@ -1300,17 +1300,6 @@ positional arguments:
 options:
   -h, --help   show this help message and exit
 """,
-    "shard-runner": """\
-usage: belt shard-runner [-h] COMMAND [COMMAND ...]
-
-Print the command with this shard's share, NUL-separated
-
-positional arguments:
-  COMMAND     after --: the command and its arguments
-
-options:
-  -h, --help  show this help message and exit
-""",
     "shard-times": """\
 usage: belt shard-times [-h] {merge,go} ...
 

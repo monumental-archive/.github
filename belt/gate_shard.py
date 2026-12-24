@@ -53,14 +53,16 @@ Anything the file does not name gets the canon's default from
 mise/gate-shards.toml: its platform, one job per task, and its lint and
 per-language counts. A repository with no file plans as it does today. The file is
 read by the plan only, never a workflow input. A count is an exact
-integer from 1 to the canon's ceiling; anything else, an unknown key, a
-task that does not exist, or a count above 1 on a task whose command has
-no ADAPTER is red by name. Every row of a shard gets ORG_SHARD=k/n, the
-one variable every adapter reads (belt/shard.py), and reports what it
-ran; `union` holds the reports to each task's whole population, and
-holds every shard that ran units to the time report its runner writes
-beside its report (belt/shard_times.py's FORMATS): a shard dealt
-nothing runs `true` and owes none.
+integer from 1 to the canon's ceiling; anything else, an unknown key or
+a task that does not exist is red by name. The plan reads no task's
+command (#3094): a count is planned as written, and a command no runner
+takes a share of is refused where it is run (belt/shard_runner.py).
+Every row of a shard gets ORG_SHARD=k/n, the one variable every adapter
+reads (belt/shard.py), and reports what it ran; `union` holds the
+reports to each task's whole population, and holds every shard that ran
+units to the time report its runner writes beside its report
+(belt/shard_times.py's FORMATS): a shard dealt nothing runs `true` and
+owes none.
 `plan mutants|deep-tests` names each language's shards 1..n too, the
 names the legs read through belt/shard.py (#2199).
 
@@ -127,7 +129,6 @@ from belt import (
     decoded,
     embedded_shell,
     findings,
-    launcher,
     lock_platforms,
     mise_tasks,
     mutants_go,
@@ -377,10 +378,8 @@ type Task = dict[str, object]
 def task_table(files: list[str], root: Path, belt: Path = BELT) -> dict[str, Task]:
     """Read every task the tree's tracked root configs and the belt define.
 
-    A file task carries its file's text as `source`, so its command
-    lines are read as a `run`'s were (#2189). A tracked file in one of
-    mise's task directories at the root that no stanza names is a task
-    of its own, as mise lists it.
+    A tracked file in one of mise's task directories at the root that no
+    stanza names is a task of its own, as mise lists it.
 
     Returns:
         Each task by name; a repository's own definition wins over the belt's.
@@ -388,17 +387,14 @@ def task_table(files: list[str], root: Path, belt: Path = BELT) -> dict[str, Tas
     """
     layers = (
         *(config_tasks(root / n) for n in reversed(CONFIGS) if n in files),
-        directory_tasks(files, root),
-        config_tasks(belt, {"ORG_BELT_DIR": str(belt.parent)}),
+        directory_tasks(files),
+        config_tasks(belt),
     )
     return dict(collections.ChainMap(*layers))
 
 
-def config_tasks(path: Path, given: dict[str, str] | None = None) -> dict[str, Task]:
+def config_tasks(path: Path) -> dict[str, Task]:
     """Read the tasks one mise config defines, where it is there.
-
-    `given` states variables a task's `file` names ahead of the
-    environment: the belt's own directory, for the belt's tasks.
 
     Returns:
         Each task by name; none for a config that is not there or holds
@@ -413,13 +409,13 @@ def config_tasks(path: Path, given: dict[str, str] | None = None) -> dict[str, T
     found: dict[str, Task] = {}
     for name, value in table.items():
         if decoded.is_object(value):
-            found[name] = sourced(value, path, given)
+            found[name] = value
         elif isinstance(value, str) or decoded.is_strings(value):
             found[name] = {"run": value}
     return found
 
 
-def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
+def directory_tasks(files: list[str]) -> dict[str, Task]:
     """Read the tasks the tracked files in mise's task directories are.
 
     Returns:
@@ -432,34 +428,8 @@ def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
     for f in files:
         name = embedded_shell.task_name(f)
         if name and f.startswith(at_root):
-            found.setdefault(name, with_source({"file": f}, root / f))
+            found.setdefault(name, {"file": f})
     return found
-
-
-def sourced(task: Task, path: Path, given: dict[str, str] | None) -> Task:
-    """Give a config's file task its file's text, where the file resolves.
-
-    Returns:
-        The task, with `source` beside its `file` when the file is there.
-
-    """
-    raw = task.get("file")
-    if not isinstance(raw, str):
-        return task
-    target = embedded_shell.resolved(raw, path, given)
-    return task if isinstance(target, str) else with_source(task, target)
-
-
-def with_source(task: Task, target: Path) -> Task:
-    """Give a file task the text of the file it runs.
-
-    Returns:
-        The task, with `source` beside its `file` when the file is there.
-
-    """
-    if not target.is_file():
-        return task
-    return {**task, "source": decoded.load_text(target.read_bytes())}
 
 
 def runs(task: Task) -> bool:
@@ -471,26 +441,6 @@ def runs(task: Task) -> bool:
     """
     run = task.get("run")
     return bool(run) or bool(task.get("file")) or bool(task.get("run_windows"))
-
-
-def lines(task: Task) -> list[str]:
-    """Read a task's command lines.
-
-    Returns:
-        Its run line, each line of its run list, or each line of a file
-        task's file; a file task's path when its file is not there.
-
-    """
-    run = task.get("run")
-    if isinstance(run, str):
-        return [run]
-    if decoded.is_array(run):
-        return [s for s in run if isinstance(s, str)]
-    source = task.get("source")
-    if isinstance(source, str):
-        return source.splitlines()
-    file = task.get("file")
-    return [file] if isinstance(file, str) else []
 
 
 def glob(pattern: str) -> re.Pattern[str]:
@@ -567,52 +517,6 @@ def closure(
     return [start, *sorted(n for n in seen if n != start)], red
 
 
-# Each runner the belt takes a share of, and how its command names it:
-# the belt's two property tasks, and the four runners `measured` hands
-# the share to in the runner's own terms (shard_runner.py).
-ADAPTERS: tuple[tuple[str, Callable[[str], bool]], ...] = (
-    (
-        "pytest",
-        lambda line: "measured" in line and re.search(r"\bpytest\b", line) is not None,
-    ),
-    (
-        "python-properties",
-        lambda line: "python-properties" in launcher.launched(line),
-    ),
-    (
-        "typescript-properties",
-        lambda line: "typescript-properties" in launcher.launched(line),
-    ),
-    (
-        "vitest",
-        lambda line: "measured" in line and re.search(r"\bvitest\b", line) is not None,
-    ),
-    (
-        "nextest",
-        lambda line: "measured" in line and re.search(r"\bnextest\b", line) is not None,
-    ),
-    (
-        "go test",
-        lambda line: (
-            "measured" in line and re.search(r"\bgo\s+test\b", line) is not None
-        ),
-    ),
-)
-
-
-def adapter(task: Task) -> str | None:
-    """Name the runner a task's command takes a share through.
-
-    Returns:
-        The adapter's name, or None when no line of its command names one.
-
-    """
-    for name, test in ADAPTERS:
-        if any(test(line) for line in lines(task)):
-            return name
-    return None
-
-
 def leg_tasks(
     leg: str, tasks: dict[str, Task]
 ) -> tuple[list[str], dict[str, Skip], list[str]]:
@@ -650,14 +554,6 @@ def leg_shares(
     for task in sorted(set(named) - set(names) - set(idle)):
         known = ", ".join(names) or "none"
         red.append(f"{FILE}: [{leg}] {task}: not a task of the {leg} leg ({known})")
-    for task, got in sorted(named.items()):
-        if got > 1 and task in names and adapter(tasks[task]) is None:
-            red.append(
-                f"{FILE}: [{leg}] {task} = {got}: its command runs no runner the"
-                " belt can take a share of (the property tasks, or pytest,"
-                " vitest, nextest or go test through measured), so"
-                " every shard would run all of it"
-            )
     shares = [(t, named.get(t, 1)) for t in names]
     if not shares or platforms * sum(n for _, n in shares) == 1:
         shares = [(f"ci:{leg}", 1)]

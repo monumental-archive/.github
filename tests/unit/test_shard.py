@@ -20,7 +20,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, shard, shard_runner
+from belt import (
+    decoded,
+    findings,
+    launcher,
+    measured,
+    pytest_env,
+    shard,
+    shard_runner,
+)
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -642,19 +650,8 @@ def test_a_malformed_command_line_is_a_usage_error(
 
 
 SUITE = {f"test_{name}.py": "def test_it():\n    pass\n" for name in "abcde"}
-# The suite's pytest run, as the task hands it to the shard runner.
-# The belt's pytest environment, as `measured` hands it to the share
-# (#2498): the suite runs in it.
-PYTEST_SHARE = [
-    "--",
-    sys.executable,
-    "-m",
-    "pytest",
-    "-q",
-    "-p",
-    "no:cacheprovider",
-    "suite",
-]
+# The suite's pytest run, as the task hands it to `measured`.
+PYTEST_RUN = ["pytest", "-q", "-p", "no:cacheprovider", "suite"]
 
 
 class Guarded:
@@ -677,17 +674,20 @@ class Guarded:
             "ORG_SHARD_REPORTS": str(self.reports),
         }.items():
             monkeypatch.setenv(name, value)
+        # The environment this suite runs in stands in for the belt's (#2498).
+        monkeypatch.setattr(pytest_env, "python", lambda: sys.executable)
         monkeypatch.chdir(self.root)
 
-    def share(self, out: str) -> subprocess.CompletedProcess[str]:
-        """Run the share the runner named, as the task's shell does.
+    def share(self, k: int, n: int) -> subprocess.CompletedProcess[str]:
+        """Run the share the runner is handed, as `measured` does.
 
         Returns:
             The share's run.
 
         """
+        handed = shard_runner.share(PYTEST_RUN, k, n)
         return subprocess.run(
-            [word for word in out.split("\0") if word],
+            shard_runner.pytest_command(handed.command),
             cwd=self.root,
             env=self.make_env(),
             capture_output=True,
@@ -707,15 +707,12 @@ def guarded(tmp_path: Path, env: support.Env) -> Guarded:
 
 
 def test_two_shards_run_the_whole_suite_once(
-    guarded: Guarded, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    guarded: Guarded, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """1/2 and 2/2 between them run every file, none twice."""
-    for spec in ("1/2", "2/2"):
-        guarded.enter(monkeypatch, spec)
-        status = shard_runner.main(PYTEST_SHARE)
-        out, err = capfd.readouterr()
-        assert status == 0, err
-        done = guarded.share(out)
+    for k in (1, 2):
+        guarded.enter(monkeypatch, f"{k}/2")
+        done = guarded.share(k, 2)
         assert done.returncode == 0, done.stderr
     reports = shard.load(guarded.reports)
     # Two shards ran, each writing its report.
@@ -731,14 +728,11 @@ def test_two_shards_run_the_whole_suite_once(
 
 
 def test_one_shard_alone_is_red(
-    guarded: Guarded, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    guarded: Guarded, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only 1/2 ran: the union names shard 2 and every file it held."""
     guarded.enter(monkeypatch, "1/2")
-    status = shard_runner.main(PYTEST_SHARE)
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert guarded.share(out).returncode == 0
+    assert guarded.share(1, 2).returncode == 0
     got = shard.union(shard.load(guarded.reports), {"test:py": 2})
     assert len(got) == 2, got
     assert "shard(s) 2 of 2 reported nothing" in got[0]
@@ -750,6 +744,6 @@ def test_a_malformed_shard_is_refused(
 ) -> None:
     """ORG_SHARD=0/2: exit 1, the value named, nothing run."""
     guarded.enter(monkeypatch, "0/2")
-    assert launcher.ended(lambda: shard_runner.main(PYTEST_SHARE)) == 1
+    assert launcher.ended(lambda: measured.main(PYTEST_RUN)) == 1
     want = "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)"
     assert capfd.readouterr().err.endswith(f": {want}\n")

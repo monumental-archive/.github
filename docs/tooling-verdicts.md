@@ -3743,10 +3743,10 @@ and mutation, and that command's code is tested in process too
   package exact: mutmut and the properties run pytest in their own
   process, and pytest imports Hypothesis. A uv project in the belt
   since #2498 (the amendment below).
-- **Coverage.** `measured` rewrites a `pytest …` or `<python> -m pytest
-  …` command to run under coverage from that environment; any other
-  command measures no Python. The start-up hook that carried coverage into
-  children is gone with the children.
+- **Coverage.** `measured` rewrites a `pytest …` command to run under
+  coverage from that environment; any other command measures no Python.
+  `pytest …` is a run's one spelling (#3094). The start-up hook that
+  carried coverage into children is gone with the children.
 - **Arguments.** Every pytest run the belt makes carries one list
   (`belt/pytest_run.py`, #2401): `-c` the belt's `pytest.toml`,
   `--rootdir` the working directory, `-o pythonpath=` the tree the

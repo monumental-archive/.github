@@ -638,7 +638,7 @@ def test_measured_reaches_a_file_task(env: support.Env) -> None:
         probe = tasks_dir / "probe"
         probe.write_text(
             '#!/bin/sh\nPYTHONPATH=src "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-            ' "${ORG_CANON_DIR:?}" measured python3 -m pytest -q'
+            ' "${ORG_CANON_DIR:?}" measured pytest -q'
             ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
         )
         probe.chmod(0o755)
