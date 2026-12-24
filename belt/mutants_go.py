@@ -62,9 +62,9 @@ the mutant it names, the `empty_block` at the body's opening brace, and
 every NOT COVERED mutant inside the body's first block. The profile
 gives both places: the block that holds the `if` ends at that brace, and
 the body is the block that starts next. The match is by place and never
-by line alone, since `} else {` ends one body and opens another. Where
-the body branches, what stands past its first block takes its own
-record, on its own line, as does a line behind no such guard (a
+by line alone, since `} else {` ends one body and opens another. A
+blank line or a branch in the body ends its first block, and what stands
+past it takes its own record, on its own line, as does a line behind no such guard (a
 `default:` arm). It is refused where the body ran, so a test takes the
 branch, and where the condition holds a call or a receive, a `(` or a
 `<-`: `false` removes that as well, which an untaken branch does not
@@ -475,7 +475,7 @@ class Guard(NamedTuple):
     source: bytes
     # Its body's opening brace, where the block that holds the `if` ends.
     brace: Place
-    # The body, up to where it branches.
+    # The body, up to its first blank line or branch.
     body: Block
 
     @property

@@ -1154,6 +1154,12 @@ EMPTIED_LINE = f"{LABEL}: survived: a/a.go:9:16 empty_block {{...}} -> {{}}\n"
 RETURNED_LINE = f"{LABEL}: not covered: a/a.go:10:14 error_nilify err -> nil\n"
 CLAIM = f"{LABEL}: a/a.go:8: //mutants:unreachable branch_condition"
 EXPLAINED_TWICE = "is stale: another record explains"
+NOT_PLACED = (
+    "claims a branch the coverage profile does not place: more than the"
+    " condition stands between the `if` and the end of its block, a function"
+    " literal or a comment — kill the mutant with an assertion, or where no"
+    " input can tell, record it //mutants:equivalent"
+)
 
 
 def guarded(
@@ -1271,12 +1277,25 @@ def test_a_guard_record_over_a_literal_in_its_init_is_red(
     got = records.run_leg()
     assert got.returncode == 1
     assert got.stdout.endswith(" -> false\n" + summary_line((2, 1, 1, 0, 0, 1)))
-    assert got.stderr == (
-        f"{CLAIM} claims a branch the coverage profile does not place: more than"
-        " the condition stands between the `if` and the end of its block, a"
-        " function literal or a comment — kill the mutant with an assertion, or"
-        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
+    assert got.stderr == f"{CLAIM} {NOT_PLACED}\n" + RED_TAIL
+
+
+def test_a_guard_record_over_a_comment_in_its_condition_is_red(
+    records: Records,
+) -> None:
+    """The comment is no part of the condition gomu names, so it is refused."""
+    guarded(
+        records,
+        "7.2,11.5 2 1",
+        "12.3,13.1 1 0",
+        code="\tif a &&\n\t\t// why\n\t\tb {",
+        above=(ERR_GUARD.replace(r"err\s!=\snil", r"a\s&&\sb") + f" {NEVER}",),
     )
+    records.report("a", FORCED._replace(original="a && b"))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout.endswith(" -> false\n" + summary_line((2, 1, 1, 0, 0, 1)))
+    assert got.stderr == f"{CLAIM} {NOT_PLACED}\n" + RED_TAIL
 
 
 @pytest.mark.parametrize(

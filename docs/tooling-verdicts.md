@@ -2994,7 +2994,8 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   records for one reason (measured 2026-12-24 on stele: nine on three
   guards). An `unreachable` record of the `branch_condition` mutant
   written `false` explains that mutant, the `empty_block` at the body's
-  brace, and every NOT COVERED mutant in the body's first block. Both
+  brace, and every NOT COVERED mutant in the body's first block, which a
+  blank line or a branch ends: a later block takes its own record. Both
   places are the profile's (go1.27.5, `set` mode): the block that holds
   the `if` ends at the brace, for an `else if` and a condition over two
   lines too, and the body is the block that starts next. Red by name
