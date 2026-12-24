@@ -569,7 +569,10 @@ def digest(found: finding_records.Finding) -> str:
     identity = json.dumps(
         fields,
         ensure_ascii=False,  # pragma: no mutate -- None is as false
-        separators=(",", ":"),
+        separators=(
+            ",",
+            ":",  # pragma: no mutate -- a list has no key to separate
+        ),
     )
     return hashlib.sha256(identity.encode()).hexdigest()[:HASH_LENGTH]
 
