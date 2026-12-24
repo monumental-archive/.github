@@ -1542,19 +1542,27 @@ def test_a_pull_request_touching_none_of_a_language_plans_no_runner(
 
 
 @pytest.mark.parametrize(
-    ("path", "language"),
+    ("change", "language"),
     [
-        ("src/lib.rs", "rust"),
-        ("src/a.go", "go"),
-        ("src/a.py", "python"),
-        ("src/a.ts", "typescript"),
+        ({"src/lib.rs": "one\ntwo\n"}, "rust"),
+        ({"src/a.go": "one\ntwo\n"}, "go"),
+        ({"src/a.py": "def one(): ...\ndef two(): ...\n"}, "python"),
+        ({"src/a.ts": "one\ntwo\n"}, "typescript"),
     ],
+    ids=["rust", "go", "python", "typescript"],
 )
 def test_a_pull_request_touching_a_language_plans_its_count(
-    path: str, language: str, changed: Changed, capfd: pytest.CaptureFixture[str]
+    change: dict[str, str],
+    language: str,
+    changed: Changed,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The language's own count, and the other languages none."""
-    changed.commit({path: "one\ntwo\n"})
+    """The language's own count, and the other languages none.
+
+    Python takes a runner for each function touched, so its change
+    touches as many as its count (#3089).
+    """
+    changed.commit(change)
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
     want = planned({language: COUNTED[language]})

@@ -783,7 +783,7 @@ Run this shard's Python mutants
 
 positional arguments:
   {gate}
-    gate      judge the files the change touches
+    gate      judge the functions the change touches
 
 options:
   -h, --help  show this help message and exit
