@@ -16,6 +16,7 @@ hold them too is tests/repo/test_badges.py's.
 
 import json
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
@@ -24,7 +25,6 @@ from belt import badges, findings, identity, launcher, project_licence
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.support import shared as support
 
@@ -193,8 +193,7 @@ class Rendered:
         self.status = launcher.ended(lambda: badges.main(["fix"]))
         self.out, self.err = capfd.readouterr()
         text = planted.read("README.md")
-        inside, _ = badges.regions(text)
-        self.block = inside if text != README else []
+        self.block = badges.marked(text).block if text != README else []
 
 
 class Render(Protocol):
@@ -303,6 +302,77 @@ def test_a_begin_marker_with_no_end_is_said_and_left(
     )
     assert capfd.readouterr() == (want, "")
     assert planted.read("README.md") == text
+
+
+# Each malformed layout, and the lines its begin and end markers are on (#3068).
+MALFORMED = pytest.mark.parametrize(
+    ("text", "begins", "ends"),
+    [
+        pytest.param(
+            f"# x\n{badges.BEGIN}{badges.END}\nkept?\n", "2", "2", id="one line"
+        ),
+        pytest.param(
+            f"# x\n{badges.END}\nkept?\n{badges.BEGIN}\nkept?\n",
+            "4",
+            "2",
+            id="end before begin",
+        ),
+        pytest.param(
+            f"{badges.BEGIN}\na\n{badges.END}\nkept?\n"
+            f"{badges.BEGIN}\nb\n{badges.END}\n",
+            "1, 5",
+            "3, 7",
+            id="two pairs",
+        ),
+        pytest.param(f"# x\n{badges.BEGIN}\nkept?\n", "2", "none", id="no end"),
+    ],
+)
+
+
+def layout_refusal(task: str, begins: str, ends: str) -> str:
+    """Build the refusal of a marker layout, as either half prints it.
+
+    Returns:
+        Its lines, each ended.
+
+    """
+    return (
+        f"{task}: README.md: the badge block needs one line holding badges:begin"
+        " and, on a later line, one holding badges:end\n"
+        f"  badges:begin is on line(s): {begins}\n"
+        f"  badges:end is on line(s): {ends}\n"
+    )
+
+
+@MALFORMED
+def test_fix_leaves_a_malformed_marker_layout(
+    text: str,
+    begins: str,
+    ends: str,
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No one block to splice: said at 0, no byte moved (#3068, #2496)."""
+    planted.write("README.md", text)
+    assert launcher.ended(lambda: badges.main(["fix"])) == 0
+    assert capfd.readouterr() == (layout_refusal(FIX, begins, ends), "")
+    assert planted.read("README.md") == text
+
+
+@MALFORMED
+@pytest.mark.usefixtures("planted")
+def test_lint_reds_a_malformed_marker_layout(
+    text: str,
+    begins: str,
+    ends: str,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """No one block to compare: the refusal is the run's one finding (#3068)."""
+    as_task(LINT)
+    Path("README.md").write_text(text)
+    assert launcher.ended(lambda: badges.main(["lint"])) == 1
+    assert capfd.readouterr() == ("", layout_refusal(LINT, begins, ends))
 
 
 def test_the_block_is_spliced_between_the_markers(

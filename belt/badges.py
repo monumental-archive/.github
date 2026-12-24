@@ -24,7 +24,10 @@ the environment (#2638). A file counts when git tracks it (#2013).
 Each refusal names its cause, never a mute exit 1 (#905): `lint`'s is
 a finding, and `fix` says it and exits 0, on the fixer contract (#2496)
 — both halves skip the same states, and what `fix` cannot render
-`lint` reds. The refusal is belt/project_licence.py's UnderivedError,
+`lint` reds. README.md's markers have one reader, `marked`: anything
+but one begin line and, on a later line, one end line is its refusal
+(#3068), so no half guesses where the block is. A derivation's
+refusal is belt/project_licence.py's UnderivedError,
 the licence reader's own included, raised once (#2500): every refusal
 that leaves the others readable is collected, one says itself and
 several are one refusal naming each. A REUSE.toml that does not parse,
@@ -854,24 +857,60 @@ def unadopted(text: str) -> str:
     return ""
 
 
-def spliced(text: str, lines: list[str]) -> str:
+@dataclasses.dataclass(frozen=True)
+class Marked:
+    """README.md's lines, parted at the badge block's two marker lines."""
+
+    before: list[str]
+    begin: str
+    block: list[str]
+    end: str
+    after: list[str]
+
+
+def marked(text: str) -> Marked:
+    """Part README.md at the markers: the one reader of their layout (#3068).
+
+    Returns:
+        Its lines before the block, in it and after it, and the two
+        marker lines.
+
+    Raises:
+        findings.RefusedError: the markers are not one line holding
+            badges:begin and, on a later line, one holding badges:end.
+
+    """
+    lines = text.splitlines()
+    begins = [number for number, line in enumerate(lines, start=1) if BEGIN in line]
+    ends = [number for number, line in enumerate(lines, start=1) if END in line]
+    match begins, ends:
+        case [begin], [end] if begin < end:
+            return Marked(
+                before=lines[: begin - 1],
+                begin=lines[begin - 1],
+                block=lines[begin : end - 1],
+                end=lines[end - 1],
+                after=lines[end:],
+            )
+    raise findings.RefusedError(
+        "the badge block needs one line holding badges:begin and, on a later"
+        " line, one holding badges:end",
+        [
+            f"badges:begin is on line(s): {', '.join(map(str, begins)) or 'none'}",
+            f"badges:end is on line(s): {', '.join(map(str, ends)) or 'none'}",
+        ],
+        subject=README,
+    )
+
+
+def spliced(readme: Marked, lines: list[str]) -> str:
     """Put the block between the markers.
 
     Returns:
         The README with everything between the markers replaced.
 
     """
-    out: list[str] = []
-    inside = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
-    for line in text.splitlines():
-        if BEGIN in line:
-            out += [line, *lines]
-            inside = True
-            continue
-        if END in line:
-            inside = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
-        if not inside:
-            out.append(line)
+    out = [*readme.before, readme.begin, *lines, readme.end, *readme.after]
     return "".join(f"{line}\n" for line in out)
 
 
@@ -879,7 +918,8 @@ def fix() -> int:
     """Render the block into README.md.
 
     On the fixer contract (#2496): what lint skips is skipped, and what
-    lint reds and no render can mend is said and left, at 0. A
+    lint reds and no render can mend is said and left, at 0: a marker
+    layout `marked` refuses, a fact the derivation lacks. A
     REUSE.toml its reader cannot read is that reader's finding, which
     the launcher reds (#2280); an annotation that does not decode is
     the reader's refusal, which the launcher writes (#2690).
@@ -892,44 +932,34 @@ def fix() -> int:
     why = unadopted(text)
     if why:
         return skipped(why)
-    if END not in text:
-        print(
-            f"{FIX}: README.md carries badges:begin and no badges:end — add it"
-            " where the block ends; nothing written",
-            flush=True,
-        )
+    try:
+        readme = marked(text)
+    except findings.RefusedError as refusal:
+        print(refusal.said(), flush=True)
         return 0
     try:
         lines = derive()
     except UnderivedError as refusal:
         print(refusal.said(), flush=True)
         return 0
-    Path(README).write_text(spliced(text, lines))
+    Path(README).write_text(spliced(readme, lines))
     print(f"{FIX}: rendered {len(lines)} line(s) into README.md", flush=True)
     return 0
 
 
-def regions(text: str) -> tuple[list[str], list[tuple[int, str]]]:
-    """Split README.md at the markers.
+def regions(readme: Marked) -> tuple[list[str], list[tuple[int, str]]]:
+    """Tell the block from the lines around it.
 
     Returns:
         The lines between the markers, and every line outside them with
         its line number in README.md (the marker lines in neither).
 
     """
-    inside: list[str] = []
-    outside: list[tuple[int, str]] = []
-    within = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
-    for number, line in enumerate(text.splitlines(), start=1):
-        if BEGIN in line:
-            within = True
-        elif END in line:
-            within = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
-        elif within:
-            inside.append(line)
-        else:
-            outside.append((number, line))
-    return inside, outside
+    resumes = len([*readme.before, readme.begin, *readme.block, readme.end]) + 1
+    return readme.block, [
+        *enumerate(readme.before, start=1),
+        *enumerate(readme.after, start=resumes),
+    ]
 
 
 def lint() -> int:
@@ -938,7 +968,9 @@ def lint() -> int:
     The stray shields are read from README.md alone, so they are found
     whatever the derivation says; only the drift compare needs the
     derived block. Every refusal is raised at once, in that order
-    (#2706): the derivation's, the drift, the stray shields.
+    (#2706): the derivation's, the drift, the stray shields. A marker
+    layout `marked` refuses leaves no block to compare and no outside
+    to scan, so its refusal is the run's one finding.
 
     Returns:
         0 on a skip or agreement.
@@ -952,7 +984,7 @@ def lint() -> int:
     if why:
         return skipped(why)
     refused: list[findings.RefusedError] = []
-    current, outside = regions(text)
+    current, outside = regions(marked(text))
     try:
         lines = derive()
     except findings.RefusedError as refusal:
