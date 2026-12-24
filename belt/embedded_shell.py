@@ -24,14 +24,14 @@ spells it, and this file holds no YAML grammar.
 Deterministic and offline: shfmt and shellcheck both read only the bytes
 handed to them.
 
-One command for six tasks, each its file's one line (#2706), the files
+One command for four tasks, each its file's one line (#2706), the files
 read in process, tracked only: `lint:shell-embedded` (no option) and
 `fix:shell-embedded` (`--write`) read the action files
-(belt/selections.py); `lint:workflow-shell` and `fix:workflow-shell`
-(`--ceiling DEBT`) the action files and the workflow templates;
-`lint:task-shell` and `fix:task-shell` (`--task-ceiling DEBT`) every
-mise config by name and every file in a task directory, none under
-vendor/. With none, the task says it skipped (#2765).
+(belt/selections.py); `lint:workflow-shell` (`--ceiling DEBT`) the
+action files and the workflow templates; `lint:task-shell`
+(`--task-ceiling`) every mise config by name and every file in a task
+directory, none under vendor/. With none, the task says it skipped
+(#2765).
 """
 
 from __future__ import annotations
@@ -481,28 +481,13 @@ def check(path: Path, *, fmt: bool, lint: bool, source_path: Path) -> list[str]:
 # are neither blank nor a comment. Heredoc bodies count: a config file
 # written inline is a file that should be tracked.
 CEILING = 15
-# One entry per block over the ceiling: file, step name, lines, and a
-# `#` note naming the issue that will remove it — tab-separated, read
-# with str.split so an empty field is an error rather than a shift.
+# One entry per block allowed over the ceiling: file, step name, lines,
+# and a `#` note naming an issue — tab-separated, read with str.split so
+# an empty field is an error rather than a shift. The number is exact
+# (#3097): a block that moved either way is red until a reviewed line
+# says so.
 DEBT_FIELDS = 4
 ISSUE_RE = re.compile(r"#\d+")
-# The ceiling's own issue. An entry no capability issue names carries it
-# with the word `unassigned`; without that word a note naming the
-# umbrella would look assigned while nothing is due to remove the block.
-UMBRELLA_RE = re.compile(r"(?<!\d)#1352(?!\d)")
-SETTLE = "mise run fix:workflow-shell"
-
-
-class Kind(NamedTuple):
-    """Which shell surface a debt file lists: its key, its thing, its umbrella."""
-
-    noun: str  # what an entry's second field names: `step` or `task`
-    thing: str  # what the shell is: `block` or `body`
-    umbrella: re.Pattern[str]  # the ceiling's own issue, in a note
-    umbrella_ref: str  # the same, as a message names it
-
-
-WORKFLOW = Kind("step", "block", UMBRELLA_RE, "#1352")
 
 
 def weight(source: str) -> int:
@@ -524,18 +509,17 @@ class Entry(NamedTuple):
     lineno: int
 
 
-def parse_entry(raw: str, lineno: int, kind: Kind | None = None) -> Entry | str:
+def parse_entry(raw: str, lineno: int) -> Entry | str:
     """Read one debt line, the file's line `lineno`.
 
     Returns:
         The entry, or what is wrong.
 
     """
-    kind = kind or WORKFLOW
     fields = raw.split("\t")
     if len(fields) != DEBT_FIELDS or not all(fields):
         return (
-            f"an entry is <file>, <{kind.noun} name>, <lines>, `# <issue>`, "
+            "an entry is <file>, <step name>, <lines>, `# <issue>`, "
             f"tab-separated — this line has {len(fields)} field(s)"
         )
     file, step, count, note = fields
@@ -544,26 +528,17 @@ def parse_entry(raw: str, lineno: int, kind: Kind | None = None) -> Entry | str:
     if not (count.isascii() and count.isdecimal()) or int(count) <= CEILING:
         return f"'{count}' is not a line count over the {CEILING}-line ceiling"
     if not note.startswith("#") or not ISSUE_RE.search(note):
-        return (
-            "the note is a `#` comment naming the issue that will remove the "
-            f"{kind.thing}"
-        )
-    if kind.umbrella.search(note) and "unassigned" not in note:
-        return (
-            f"a note naming {kind.umbrella_ref} says `unassigned`: name the issue "
-            f"that removes the {kind.thing}, or mark it unassigned"
-        )
+        return "the note is a `#` comment naming an issue"
     return Entry(file, step, int(count), lineno)
 
 
-def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[str]]:
+def read_debt(path: Path) -> tuple[list[Entry], list[str]]:
     """Parse the debt file; a missing file is an empty debt.
 
     Returns:
         The entries, and one finding per line that is not a valid entry.
 
     """
-    kind = kind or WORKFLOW
     if not path.is_file():
         return [], []
     entries: list[Entry] = []
@@ -573,27 +548,17 @@ def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[s
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.startswith("#"):
             continue
-        entry = parse_entry(raw, n, kind)
+        entry = parse_entry(raw, n)
         if isinstance(entry, str):
             errors.append(f"{path}:{n}: {entry}")
         elif (entry.file, entry.step) in seen:
             errors.append(
-                f"{path}:{n}: {kind.noun} '{entry.step}' in {entry.file} "
-                "is listed twice"
+                f"{path}:{n}: step '{entry.step}' in {entry.file} is listed twice"
             )
         else:
             seen.add((entry.file, entry.step))
             entries.append(entry)
     return entries, errors
-
-
-class Verdict(NamedTuple):
-    """What the ceiling found, and what fix:workflow-shell may change."""
-
-    findings: list[str]  # red
-    lowered: dict[int, int]  # debt line number -> the block's new count
-    stale: set[int]  # debt line numbers naming no block over the ceiling
-    refused: list[str]  # red: a file not read, so nothing in it was judged
 
 
 def measure(files: list[str]) -> tuple[list[tuple[str, Run, int]], dict[str, str]]:
@@ -632,7 +597,7 @@ def over_block(
     name, and `listed` the debt's entries by the same key.
 
     Returns:
-        The finding, or None when the entry covers the block.
+        The finding, or None when the entry holds the block's number.
 
     """
     f, run, n = block
@@ -655,22 +620,22 @@ def over_block(
             f"{step} holds {over}, and {debt} does not list it "
             "— move the logic out (CONTRIBUTING.md)"
         )
-    if n > entry.lines:
+    if n != entry.lines:
         return (
-            f"{step} holds {n} lines, more than its debt entry's {entry.lines} "
-            f"({debt}:{entry.lineno}) — the debt only shrinks"
+            f"{step} holds {n} lines, and its entry ({debt}:{entry.lineno}) says "
+            f"{entry.lines}: an entry's number is exact, so write {n} there by hand"
         )
     return None
 
 
-def judge(files: list[str], debt: Path) -> Verdict:
-    """Hold every `run:` block in files to the ceiling, net of the debt.
+def judge(files: list[str], debt: Path) -> list[str]:
+    """Hold every `run:` block in files to the ceiling or its exact entry.
 
     A file that cannot be read is a finding by name; its blocks are
     unknown, so its debt entries are not judged.
 
     Returns:
-        The findings, plus the entries that shrank or went stale.
+        The findings, each unread file's first.
 
     """
     entries, red = read_debt(debt)
@@ -686,123 +651,52 @@ def judge(files: list[str], debt: Path) -> Verdict:
         finding = over_block(block, named, listed, debt)
         if finding:
             red.append(finding)
-    lowered: dict[int, int] = {}
-    stale: set[int] = set()
     for e in (x for x in entries if x.file not in refused):
         at = f"{debt}:{e.lineno}: step '{e.step}' in {e.file}"
-        if (e.file, e.step) not in named:
-            stale.add(e.lineno)
-            red.append(f"{at} names no run: block — remove the entry ({SETTLE})")
-            continue
-        top = max(named[e.file, e.step])
-        if top > CEILING:
-            if top < e.lines:
-                lowered[e.lineno] = top
-            continue
-        stale.add(e.lineno)
-        red.append(
-            f"{at} now fits the ceiling ({top} lines) — remove the entry ({SETTLE})"
-        )
-    return Verdict(red, lowered, stale, list(refused.values()))
+        weights = named.get((e.file, e.step))
+        if weights is None:
+            red.append(f"{at} names no run: block — remove the entry")
+        elif max(weights) <= CEILING:
+            red.append(
+                f"{at} now fits the ceiling ({max(weights)} lines) — remove the entry"
+            )
+    return [*refused.values(), *red]
 
 
-def settled(text: str, verdict: Verdict) -> str:
-    """Lower shrunk entries and drop stale ones. Never adds an entry.
-
-    Returns:
-        The debt file's new text.
-
-    """
-    out: list[str] = []
-    for n, raw in enumerate(text.splitlines(), 1):
-        if n in verdict.stale:
-            continue
-        fields = raw.split("\t")
-        if n in verdict.lowered:
-            fields[2] = str(verdict.lowered[n])
-        out.append("\t".join(fields))
-    return "\n".join(out) + "\n"
-
-
-def settle(debt: Path, verdict: Verdict) -> None:
-    """Write the debt file settled, when the verdict changes it."""
-    if verdict.lowered or verdict.stale:
-        text = decoded.load_text(debt.read_bytes())
-        debt.write_text(settled(text, verdict))
-
-
-def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
-    """Run the ceiling in lint or fix mode.
+def ceiling(files: list[str], debt: Path) -> int:
+    """Run the workflow-shell lint.
 
     Returns:
         The process exit status.
 
     """
-    verdict = judge(files, debt)
-    if write:
-        if verdict.refused:
-            # Settling without a file's blocks would drop its entries.
-            for line in verdict.refused:
-                findings.finding("", line)
-            return 1
-        settle(debt, verdict)
-        print(
-            f"fix:workflow-shell: {len(verdict.lowered)} entry(ies) lowered, "
-            f"{len(verdict.stale)} removed; it never adds one",
-        )
-        return 0
-    for n, count in sorted(verdict.lowered.items()):
-        print(
-            f"{debt}:{n}: the block now holds {count} lines — {SETTLE} lowers the entry"
-        )
-    found = [*verdict.refused, *verdict.findings]
+    found = judge(files, debt)
     for line in found:
         findings.finding("", line)
     if found:
         findings.finding(
             "",
-            f"{len(found)} finding(s) — a run: block holds "
-            f"at most {CEILING} lines, and the debt file only shrinks",
+            f"{len(found)} finding(s) — a run: block holds at most {CEILING} lines, "
+            "or exactly the number its debt entry says",
         )
         return 1
-    print(f"workflow-shell: every run: block fits {CEILING} lines or its debt entry")
+    print(
+        f"workflow-shell: every run: block holds at most {CEILING} lines, "
+        "or exactly the number its debt entry says"
+    )
     return 0
 
 
 # The same ceiling on the second place shell lives (#1544): a mise
-# task's shell. One number for shell, wherever it lives, counted by the
-# same `weight`. The debt file keys on the config that declares the task
-# and the task's name, which TOML makes unique within a config, so no
-# body is ever unkeyed; a task file no config declares is keyed by its
-# own path.
+# task's shell. One number for shell, wherever it lives, its lines told
+# by the same `counted`. No list excuses a task file (#3097).
 #
 # Task shell lives in files (#2189): a stanza names its body with
 # `file =`, and a file in one of mise's own task directories is a task
 # by its path. A `run` holds no shell: it is absent, or a list whose
 # every entry is a task reference (`{ task = "name" }`), the sequence
 # mise runs in one process (coverage:adopt).
-TASKS = Kind("task", "body", re.compile(r"(?<!\d)#1544(?!\d)"), "#1544")
-TASK_SETTLE = "mise run fix:task-shell"
-TASK_HEADER = """\
-# Task shell debt (#1544): every mise task file over the 15-line
-# ceiling that lint:task-shell holds, as the tree had it when the ceiling
-# landed. The list only shrinks. lint:task-shell is red on a body over
-# the ceiling that is not listed, on a listed body that grew past its
-# number, and on an entry whose body is gone or now fits;
-# fix:task-shell lowers a number that shrank and removes a stale entry.
-# It writes entries only when this file does not exist: new logic goes
-# to a helper (CONTRIBUTING.md, "Workflow shell").
-#
-# One entry per line, four tab-separated fields: the config file that
-# declares the task (or the task file, for one no config declares), the
-# task's name, the file's non-blank non-comment lines after its leading
-# `set -euo pipefail`, and a `#` note naming the issue that removes it.
-# The issue that extracts a body deletes its entry in the same pull
-# request. A body no issue names yet carries `#1544 unassigned`.
-#
-# Generated from the tree by the lint's own counter
-# (belt/embedded_shell.py), never typed.
-"""
+
 # The strict-mode line every task file opens with (#2189). It replaced
 # the `[task_config] shell` pin's flags, which the ceiling never
 # counted, so a leading one is not counted either; anywhere else it is
@@ -861,7 +755,7 @@ COMMENT_OPENERS = frozenset(" \t\n;&|(")
 
 
 class TaskFile(NamedTuple):
-    """One task's file: its key in the debt file, and the file it is."""
+    """One task's file: where it is declared, its name, and the file it is."""
 
     config: str  # the declaring config, or the task file for an undeclared one
     name: str
@@ -869,7 +763,7 @@ class TaskFile(NamedTuple):
 
 
 class TaskBody(NamedTuple):
-    """One task's shell: its key in the debt file, and the file it is."""
+    """One task's shell: its file, as TaskFile names it, and its text."""
 
     config: str  # the declaring config, or the task file for an undeclared one
     name: str
@@ -881,7 +775,7 @@ def task_body(task: TaskFile) -> TaskBody:
     """Read one task's shell from its file.
 
     Returns:
-        The body, keyed by its config and task name.
+        The body, under its file's config and task name.
 
     """
     source = decoded.load_text(task.file.read_bytes())
@@ -1047,9 +941,7 @@ def config_tasks(f: str) -> tuple[list[TaskFile], list[str]]:
     return declared, red
 
 
-def task_files(
-    files: list[str],
-) -> tuple[list[TaskBody], list[str], dict[str, str]]:
+def task_files(files: list[str]) -> tuple[list[TaskBody], list[str]]:
     """Read every task's shell from the configs and task files named.
 
     A task file a config's stanza names is that stanza's body; one no
@@ -1060,18 +952,18 @@ def task_files(
     not read is not a config's refusal: it ends the command.
 
     Returns:
-        Each body with its key, the configs' findings, and the refusal
-        of each config that could not be decoded, by config.
+        Each body, and the configs' findings: the refusal of each that
+        could not be decoded, then what is wrong in the others.
 
     """
     tasks: list[TaskFile] = []
     red: list[str] = []
-    refused: dict[str, str] = {}
+    refused: list[str] = []
     for f in (x for x in files if x.endswith(".toml")):
         try:
             declared, found = config_tasks(f)
         except decoded.UndecodableError as err:
-            refused[f] = str(err)
+            refused.append(str(err))
             continue
         tasks += declared
         red += found
@@ -1085,7 +977,7 @@ def task_files(
             tasks.append(TaskFile(f, name, target))
     # The bodies are read after the configs, out of the handler's reach:
     # a task file that does not read is no refusal of its config's.
-    return [task_body(t) for t in tasks], red, refused
+    return [task_body(t) for t in tasks], [*refused, *red]
 
 
 class Scanned(NamedTuple):
@@ -1275,137 +1167,44 @@ def nested(bodies: list[TaskBody]) -> list[str]:
     return found
 
 
-def judge_tasks(
-    bodies: list[TaskBody], debt: Path, refused: Mapping[str, str]
-) -> tuple[Verdict, dict[tuple[str, str], int]]:
-    """Hold every task body to the ceiling, net of the debt.
-
-    `refused` holds each config that could not be decoded. Its bodies
-    are unknown, and so, with one unread, are the task files no config
-    declares: an entry keyed by either is not judged.
+def oversized(bodies: list[TaskBody]) -> list[str]:
+    """Name every task body over the ceiling.
 
     Returns:
-        The verdict, and the weight of each body over the ceiling, by
-        its config and task name.
+        One finding per body, naming its config, its task and its count.
 
     """
-    entries, red = read_debt(debt, TASKS)
-    listed = {(e.file, e.step): e for e in entries}
-    weighed = {(b.config, b.name): task_weight(b.source) for b in bodies}
-    over = {key: n for key, n in weighed.items() if n > CEILING}
-    for (file, name), weight in over.items():
-        at = f"{file}: task '{name}'"
-        e = listed.get((file, name))
-        if e is None:
-            red.append(
-                f"{at} holds a body of {weight} lines, over the {CEILING}-line "
-                f"ceiling, and {debt} does not list it — move the logic out "
-                "(CONTRIBUTING.md)"
-            )
-        elif weight > e.lines:
-            red.append(
-                f"{at} holds {weight} lines, more than its debt entry's "
-                f"{e.lines} ({debt}:{e.lineno}) — the debt only shrinks"
-            )
-    lowered: dict[int, int] = {}
-    stale: set[int] = set()
-    judged = (
-        e
-        for e in entries
-        if e.file not in refused and (not refused or e.file.endswith(".toml"))
-    )
-    for e in judged:
-        at = f"{debt}:{e.lineno}: task '{e.step}' in {e.file}"
-        n = weighed.get((e.file, e.step))
-        if n is not None and n > CEILING:
-            if n < e.lines:
-                lowered[e.lineno] = n
-            continue
-        stale.add(e.lineno)
-        if n is None:
-            red.append(f"{at} names no task body — remove the entry ({TASK_SETTLE})")
-        else:
-            red.append(
-                f"{at} now fits the ceiling ({n} lines) — remove the entry "
-                f"({TASK_SETTLE})"
-            )
-    return Verdict(red, lowered, stale, list(refused.values())), over
+    weighed = ((body, task_weight(body.source)) for body in bodies)
+    return [
+        f"{body.config}: task '{body.name}' holds a body of {n} lines, over the "
+        f"{CEILING}-line ceiling — move the logic out (CONTRIBUTING.md)"
+        for body, n in weighed
+        if n > CEILING
+    ]
 
 
-def generated(over: Mapping[tuple[str, str], int]) -> str:
-    """Write a new debt file listing every body over the ceiling.
+def task_ceiling(files: list[str]) -> int:
+    """Run the task-shell lint.
 
-    Returns:
-        The file's text: the header, then one entry per body.
-
-    """
-    rows = "".join(
-        f"{file}\t{name}\t{n}\t# #1544 unassigned\n" for (file, name), n in over.items()
-    )
-    return TASK_HEADER + rows
-
-
-def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
-    """Run the task-shell lint, or settle its debt file.
-
-    Lint mode reds shell in a `run`, a `file` that names nothing, a task
-    that executes `mise run` unanswered (#764), and a body over the
-    ceiling net of the debt. Fix mode settles an existing debt file
-    down and never adds to it. A repository with no debt file gets one
-    generated, listing every body over the ceiling: that is how the
-    file is first written (the canon's when the ceiling landed, a
-    consumer's in the pull request that takes the pin), and the lint
-    holds it from then on.
+    Red on shell in a `run`, a `file` that names nothing, a task that
+    executes `mise run` unanswered (#764), and a body over the ceiling.
 
     Returns:
         The process exit status.
 
     """
-    bodies, shaped, refused = task_files(files)
-    verdict, over = judge_tasks(bodies, debt, refused)
-    if write:
-        if verdict.refused:
-            # Writing without a config's bodies would drop its entries.
-            for line in verdict.refused:
-                findings.finding("", line)
-            return 1
-        if not debt.is_file():
-            if over:
-                debt.parent.mkdir(parents=True, exist_ok=True)
-                debt.write_text(generated(over))
-            print(
-                f"fix:task-shell: no debt file; generated {debt} with "
-                f"{len(over)} entry(ies)"
-                if over
-                else "fix:task-shell: every task body fits; no debt file needed"
-            )
-            return 0
-        settle(debt, verdict)
-        print(
-            f"fix:task-shell: {len(verdict.lowered)} entry(ies) lowered, "
-            f"{len(verdict.stale)} removed; it never adds one to an existing file",
-        )
-        return 0
-    for n, count in sorted(verdict.lowered.items()):
-        print(
-            f"{debt}:{n}: the body now holds {count} lines — {TASK_SETTLE} "
-            "lowers the entry"
-        )
-    found = [*verdict.refused, *shaped, *nested(bodies), *verdict.findings]
+    bodies, shaped = task_files(files)
+    found = [*shaped, *nested(bodies), *oversized(bodies)]
     for line in found:
         findings.finding("", line)
     if found:
         findings.finding(
             "",
             f"{len(found)} finding(s) — task shell lives in a file of at most "
-            f"{CEILING} lines, the debt file only shrinks, and no task runs "
-            "`mise run` unanswered",
+            f"{CEILING} lines, and no task runs `mise run` unanswered",
         )
         return 1
-    print(
-        f"task-shell: every task body fits {CEILING} lines or its debt entry "
-        f"({len(over)} over the ceiling, all listed)"
-    )
+    print(f"task-shell: every task body fits {CEILING} lines")
     return 0
 
 
@@ -1429,7 +1228,7 @@ class Args(argparse.Namespace):
     no_lint: bool
     write: bool
     ceiling: str | None
-    task_ceiling: str | None
+    task_ceiling: bool
 
 
 def selected(args: Args) -> tuple[list[str], str]:
@@ -1459,16 +1258,17 @@ def main(argv: list[str]) -> int:
     )
     ap.add_argument("--no-format", action="store_true")
     ap.add_argument("--no-lint", action="store_true")
-    ap.add_argument("--write", action="store_true", help="format blocks in place")
-    ap.add_argument(
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="format blocks in place")
+    mode.add_argument(
         "--ceiling",
         metavar="DEBT",
-        help="hold blocks to the line ceiling, net of this debt file (#1352)",
+        help="hold blocks to the line ceiling, or to this debt file's number (#1352)",
     )
-    ap.add_argument(
+    mode.add_argument(
         "--task-ceiling",
-        metavar="DEBT",
-        help="hold mise task shell to its rules and the ceiling, net of this debt",
+        action="store_true",
+        help="hold mise task shell to its rules and the ceiling",
     )
     args = ap.parse_args(
         argv,
@@ -1479,9 +1279,9 @@ def main(argv: list[str]) -> int:
     if not files:
         return skipped(none)
     if args.ceiling:
-        return ceiling(files, Path(args.ceiling), write=args.write)
+        return ceiling(files, Path(args.ceiling))
     if args.task_ceiling:
-        return task_ceiling(files, Path(args.task_ceiling), write=args.write)
+        return task_ceiling(files)
 
     if not args.write:
         return lint_all(files, fmt=not args.no_format, lint=not args.no_lint)

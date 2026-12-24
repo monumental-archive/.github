@@ -3795,10 +3795,19 @@ and mutation, and that command's code is tested in process too
   2026-12-24 on one: 35 s generating, 2 min 7 s of stats, 10 s of clean
   run, then about 20 mutants a second), and the time a weekly run takes
   is not a cost. A repository can still name a higher count. The gate's
-  `python-mutants` job runs the same leg on the modules a change
-  touches. Probed on 3.10.0: a run whose patterns match no mutant exits
+  `python-mutants` job runs the same leg on the functions a change
+  touches (#3089; by module until then, where a large module set the
+  wait). Probed on 3.10.0: a run whose patterns match no mutant exits
   1 and still lists every mutant it generated, so a shard that holds
-  none is told from a failed run by the list.
+  none is told from a failed run by the list. Probed 2026-12-24 on
+  3.10.0, a scratch package: `mutmut run 'pkg.a.x_one__mutmut_*'` exits
+  0 with `one` killed and `one_more`, `Box.size` and `Box.flat` not
+  checked, so a pattern reaches one function; `mutmut run
+  'pkg.a.x_cached__mutmut_*'` exits 1, since a decorated function holds
+  no mutant. mutmut makes none for a function under `functools.cache`, a
+  property, a method of a nested class or a function defined under an
+  `if`, and does for a static method: the tool's own limit, the same
+  weekly.
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The config's ignores
   for test and property files are S101, pytest's bare `assert`,

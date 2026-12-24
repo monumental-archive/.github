@@ -9,9 +9,15 @@ THE DIFF IS OF THE TREE THE TOOL MUTATES, the tracked files as they
 stand, against the change's base (belt/queue_head.py's `base`): in the
 gate that is the head commit, in a clone it holds an uncommitted edit
 too. So the lines it names are the lines the tool reads. It is read
-three ways, as each tool selects: the diff itself (`patch`,
-cargo-mutants), the lines it adds (`added`, StrykerJS) and the files it
-changes (`changed`, gomu and mutmut).
+four ways, as each tool selects: the diff itself (`patch`,
+cargo-mutants), the lines it adds (`added`, StrykerJS), the files it
+changes (`changed`, gomu) and the functions it touches in a Python file
+(`functions`, mutmut).
+
+A FUNCTION IS TOUCHED WHEN ITS TEXT DIFFERS (#3089) from the text it had
+at the base, or it was not there. The two texts are compared, and no
+hunk is placed in a function: a hunk that only deletes lines has no line
+in the new file.
 
 A SETTING OUTSIDE THE TREE CHANGES NOTHING (PINNED). `diff.noprefix`,
 `diff.mnemonicPrefix` and `color.diff` in a user's config change what a
@@ -33,7 +39,10 @@ how long one mutant's tests get (TIMEOUT).
 Imported, never run; stdlib only.
 """
 
+import ast
 import re
+from collections import defaultdict
+from pathlib import Path
 
 from belt import findings, queue_head, tracked, typed_std
 
@@ -128,6 +137,73 @@ def changed(base: str) -> list[str]:
     return tracked.split(
         touched("diff", "--name-only", "--no-renames", "-z", base, "--")
     )
+
+
+def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
+    """Read the text of each function a Python file defines.
+
+    A function is named as mutmut names it: one at the top of the module
+    by its name, a method of a class there as `Class.method`. mutmut makes
+    no mutant in any other. Its text is every line from its first
+    decorator to its last line, comments included, since a pragma is one.
+    A file that does not parse is `ast.parse`'s SyntaxError.
+
+    Returns:
+        Each name's texts, one for each time the file defines it.
+
+    """
+    lines = source.splitlines()
+    found: dict[str, list[list[bytes]]] = defaultdict(list)
+
+    def read(body: list[ast.stmt], owner: str) -> None:
+        for node in body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                first = [*node.decorator_list, node][0].lineno
+                found[owner + node.name].append(lines[first - 1 : node.end_lineno])
+
+    tree = ast.parse(source, filename=path)
+    read(tree.body, "")
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            read(node.body, f"{node.name}.")
+    return found
+
+
+def texts_before(path: str, base: str) -> dict[str, list[list[bytes]]]:
+    """Read the text of each function a Python file defined at the base.
+
+    Returns:
+        What `texts` reads; nothing where the base does not hold the file,
+        or holds one that does not parse.
+
+    """
+    held = touched("ls-tree", "--object-only", base, "--", path).decode().strip()
+    if not held:
+        return {}
+    try:
+        return texts(touched("cat-file", "blob", held), path)
+    except SyntaxError:
+        return {}
+
+
+def functions(path: str, base: str) -> list[str]:
+    """Name the functions the change touches in one Python file.
+
+    A name the file defines twice is touched by any difference in either.
+
+    Returns:
+        The names, as `texts` names them, in the file's order.
+
+    Raises:
+        findings.RefusedError: the tree's file does not parse.
+
+    """
+    try:
+        now = texts(Path(path).read_bytes(), path)
+    except SyntaxError as bad:
+        raise findings.RefusedError(f"does not parse: {bad}", subject=path) from bad
+    before = texts_before(path, base)
+    return [name for name, text in now.items() if before.get(name) != text]
 
 
 def measured(language: str) -> str:

@@ -53,8 +53,7 @@ typescript = 8
 # The deep tests' properties at a random seed: Python dealt over eight legs
 # (#1631), by count, since a random seed's times are not stored;
 # TypeScript one, and a repository that names more gives each a share of
-# the runs (#3057); Rust one job.
+# the runs (#3057).
 [shards.deep-tests]
 python = 8
 typescript = 1
-rust = 1

@@ -1358,7 +1358,8 @@ jobs:
   # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
   # above: the same switch, base, measure and shard counts. mutmut
   # selects by module and function and not by line, so every mutant of a
-  # touched file is judged (belt/mutants_python.py).
+  # touched function is judged, and no runner is started past the count
+  # of them (belt/mutants_python.py).
   python-mutants:
     name: gate (python mutants ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }})
     needs: plan

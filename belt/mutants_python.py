@@ -58,12 +58,14 @@ mutant changed. A `mutmut show` that fails is a finding naming the
 mutant, and the rest of the verdict is still written.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
-#2199) takes every n-th of the population's modules, sorted, from the
-k-th, and runs mutmut on those modules' mutants; each shard pays the
-baseline run once. Unset is 1/1, every module, and so is the canon's
-default count (mise/gate-shards.toml, #2405), which a repository raises
-in its own shards.toml. It is not ORG_SHARD: the repository's tests,
-which mutmut runs, read that for their own share.
+#2199) takes every n-th of the population's units, sorted, from the
+k-th, and runs mutmut on those units' mutants; each shard pays the
+baseline run once. A unit is a module in the weekly run and a function
+in the gate, named `module` or `module:function`. Unset is 1/1, every
+unit, and so is the canon's default count (mise/gate-shards.toml,
+#2405), which a repository raises in its own shards.toml. It is not
+ORG_SHARD: the repository's tests, which mutmut runs, read that for
+their own share.
 
 A SHARD'S POPULATION IS ITS MUTANTS, read from mutmut's own list
 (`mutmut results --all true`) whatever the run's exit (#2405). A module
@@ -77,19 +79,23 @@ at all is red. The totals job holds that the population is not empty.
 
 TWO USES, ONE VERDICT. `audit:mutants` judges every module, weekly. The
 gate (`gate`, `test:python-mutants`, #2698) judges what a change touches,
-BY FILE AND NOT BY LINE: mutmut takes patterns of mutants' names, which
-hold a module and a function and no line, so every mutant of a file the
-change touches is judged, and a survivor anywhere in it is red whoever
-wrote it. Only the population differs: the modules of the adopted files
-belt/mutation_diff.py's `changed` names, in place of every module. A
-change can touch fewer modules than there are shards, or none that holds
-a mutant: such a shard is green, as above. The gate's plan asks
-`runners` first, and starts none for a change that touches no adopted
-file (#3059). mutmut's limit on a mutant stands in the gate too: it is
-CPU time, so it does not depend on how loaded the runner is.
+BY FUNCTION AND NOT BY LINE (#3089): mutmut takes patterns of mutants'
+names, which hold a module and a function and no line, so every mutant
+of a function the change touches is judged, and a survivor anywhere in
+it is red whoever wrote it. One in an untouched function is the weekly
+run's. Only the population differs: the functions belt/mutation_diff.py's
+`functions` names in the adopted files, in place of every module, so a
+large module spreads over the shards. The log names the functions a
+shard judges. A change can touch fewer functions than there are shards,
+or none that holds a mutant: such a shard is green, as above. The gate's
+plan asks `runners` first, and starts no more than there are functions
+touched: none for a change to a module's constants, imports or docstring,
+where mutmut makes no mutant (#3059). mutmut's limit on a mutant stands
+in the gate too: it is CPU time, so it does not depend on how loaded the
+runner is.
 
     belt mutants-python      judge every module of this shard
-    belt mutants-python gate judge this shard of the modules a change touches
+    belt mutants-python gate judge this shard of the functions a change touches
 """
 
 from __future__ import annotations
@@ -186,17 +192,33 @@ def module_of(path: str) -> str:
     return ".".join(parts)
 
 
-def patterns(modules: list[str]) -> list[str]:
-    """Name each module's mutants as mutmut matches them.
+def pattern(unit: str) -> str:
+    """Name a unit's mutants as mutmut matches them.
 
-    A mutant is `<module>.x<mangled function>__mutmut_<n>`, so the
-    pattern reaches one module's functions and none of a submodule's.
+    A mutant is `<module>.x<mangled function>__mutmut_<n>`, so a
+    module's pattern reaches its functions and none of a submodule's,
+    and a function's reaches that function alone.
 
     Returns:
-        One pattern per module.
+        The pattern.
 
     """
-    return [f"{m}.x*" for m in modules]
+    module, _, function = unit.partition(":")
+    if not function:
+        return f"{module}.x*"
+    owner, _, name = function.rpartition(".")
+    mangled = f"xǁ{owner}ǁ{name}" if owner else f"x_{name}"
+    return f"{module}.{mangled}__mutmut_*"
+
+
+def patterns(units: list[str]) -> list[str]:
+    """Name each unit's mutants as mutmut matches them.
+
+    Returns:
+        One pattern per unit.
+
+    """
+    return [pattern(unit) for unit in units]
 
 
 def function_of(name: str) -> tuple[str, str]:
@@ -229,15 +251,20 @@ def listed(text: str) -> dict[str, str]:
     return out
 
 
-def results(every: dict[str, str], modules: list[str]) -> dict[str, str]:
-    """Keep the mutants of this shard's modules, each for its exact module.
+def results(every: dict[str, str], units: list[str]) -> dict[str, str]:
+    """Keep the mutants of this shard's units, each for its exact unit.
 
     Returns:
         Each of this shard's mutants' status, by name.
 
     """
-    mine = set(modules)
-    return {n: s for n, s in every.items() if function_of(n)[0] in mine}
+    mine = set(units)
+    kept: dict[str, str] = {}
+    for name, status in every.items():
+        module, function = function_of(name)
+        if module in mine or f"{module}:{function}" in mine:
+            kept[name] = status
+    return kept
 
 
 def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
@@ -293,14 +320,14 @@ def environment() -> dict[str, str]:
     return os.environ | {"PYTEST_ADDOPTS": added}
 
 
-def mutate(venv: str, modules: list[str]) -> int:
-    """Run mutmut on these modules' mutants, its output the job's log.
+def mutate(venv: str, units: list[str]) -> int:
+    """Run mutmut on these units' mutants, its output the job's log.
 
     Returns:
         The run's exit status.
 
     """
-    argv = [venv, "-m", "mutmut", "run", *patterns(modules)]
+    argv = [venv, "-m", "mutmut", "run", *patterns(units)]
     sys.stdout.flush()
     return subprocess.run(argv, env=environment()).returncode
 
@@ -423,7 +450,7 @@ def prepare() -> list[str] | Skip:
 
 
 def judge(venv: str, mine: list[str], where: str) -> int:
-    """Run mutmut on this shard's modules and judge what it found.
+    """Run mutmut on this shard's units and judge what it found.
 
     A copy left by an earlier run is removed first, so the list read
     is this run's alone.
@@ -465,28 +492,34 @@ def judge(venv: str, mine: list[str], where: str) -> int:
 
 
 def touched(files: list[str], base: str) -> list[str]:
-    """Keep the adopted files a change touches.
+    """Name the functions a change touches in the adopted files.
 
     Returns:
-        Those that differ from the base.
+        Each as `module:function`, sorted by module and then by name.
 
     """
     changed = set(mutation_diff.changed(base))
-    return [f for f in files if f in changed]
+    named = {
+        (module_of(path), name)
+        for path in files
+        if path in changed
+        for name in mutation_diff.functions(path, base)
+    }
+    return [f"{module}:{name}" for module, name in sorted(named)]
 
 
 def runners(base: str, count: int) -> int:
-    """Say how many of the leg's runners a change needs (#3059).
+    """Say how many of the leg's runners a change needs (#3059, #3089).
 
     Returns:
-        `count`, or 0 where the leg would skip or no adopted file
-        changed.
+        One for each function touched, `count` at the most; 0 where the
+        leg would skip or the change touches no function.
 
     """
     files = adoption()
     if isinstance(files, Skip):
         return 0
-    return count if touched(files, base) else 0
+    return min(count, len(touched(files, base)))
 
 
 def run(k: int, n: int, *, gating: bool) -> int:
@@ -503,15 +536,21 @@ def run(k: int, n: int, *, gating: bool) -> int:
         summary(where, "skipped")
         return skipped(files.why, subject=LANGUAGE)
     if gating:
-        files = touched(files, mutation_diff.measured(LANGUAGE))
-    every = sorted({module_of(f) for f in files})
+        kind = "function(s)"
+        every = touched(files, mutation_diff.measured(LANGUAGE))
+    else:
+        kind = "module(s)"
+        every = sorted({module_of(f) for f in files})
     mine = every[k - 1 :: n]
     if not mine:
-        print(
-            f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} module(s)"
-        )
+        print(f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}")
         summary(where, "0\t0\t0\t0\tshard")
         return 0
+    if gating:
+        share = f"{len(mine)} of {len(every)} {kind}"
+        print(f"{label(LANGUAGE)}: shard {where} judges {share}:")
+        for unit in mine:
+            print(f"  {unit}")
     return judge(pytest_env.python(subject=LANGUAGE), mine, where)
 
 
@@ -536,7 +575,7 @@ def main(argv: list[str]) -> int:
         prog="belt mutants-python", description="Run this shard's Python mutants"
     )
     parser.add_subparsers(dest="mode").add_parser(
-        "gate", help="judge the files the change touches"
+        "gate", help="judge the functions the change touches"
     )
     args = parser.parse_args(
         argv,

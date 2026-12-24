@@ -32,3 +32,13 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) the edtf contributors"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+[[annotations]]
+path = [
+  # monumental-archive/signer's sign.yml and its debt file (#3097).
+  "tests/testdata/workflow-shell/signer-sign.yml",
+  "tests/testdata/workflow-shell/signer-debt.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Carl Allen"
+SPDX-License-Identifier = "0BSD"
