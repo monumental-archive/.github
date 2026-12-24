@@ -175,6 +175,9 @@ RULES = {
     ),
     "squash-message": "Compose the squash message and hold it to the commit canon",
     "tag-release": "Tag the merged Release PR and cut its draft release",
+    "task-shell": (
+        "lint:task-shell: task shell lives in files of at most 15 lines (#1544)."
+    ),
     "template-pins": "Check every template's canon pins",
     "testing-adoption": "Judge the tracked tree",
     "toml-fix": "fix:toml: taplo rewrites the tracked TOML to the org's format.",
@@ -201,6 +204,9 @@ RULES = {
         "Refuse a pull request that changes more than one VEX decision (#1603)."
     ),
     "wasm-inventory-plan": "Emit the wasm-npm inventory plan",
+    "workflow-shell": (
+        "lint:workflow-shell: a `run:` block holds at most 15 lines (#1352)."
+    ),
     "workspace-inherit": "Run the check once per workspace root, past a red one",
     "yaml-lint": (
         "lint:yaml: yamllint's full rule inventory over the hand-written YAML."
@@ -442,19 +448,13 @@ options:
   -h, --help  show this help message and exit
 """,
     "embedded-shell": """\
-usage: belt embedded-shell [-h] [--no-format] [--no-lint] [--write |
-                           --ceiling DEBT | --task-ceiling]
+usage: belt embedded-shell [-h] [--write]
 
 Lint and format-check the shell embedded in `run:` blocks (#82).
 
 options:
-  -h, --help      show this help message and exit
-  --no-format
-  --no-lint
-  --write         format blocks in place
-  --ceiling DEBT  hold blocks to the line ceiling, or to this debt file's
-                  number (#1352)
-  --task-ceiling  hold mise task shell to its rules and the ceiling
+  -h, --help  show this help message and exit
+  --write     format blocks in place
 """,
     "exit-trap": """\
 usage: belt exit-trap [-h] [files ...]

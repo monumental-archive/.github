@@ -13,16 +13,17 @@ its own work is split and sharded (#2160, decided with the owner):
     belt gate-shard deal <n>                     print every lint shard's lints
 
 SPLITTING IS THE REPOSITORY'S TASKS. The plan reads the task graph from
-the tracked root mise configs, and the belt's own config beside this
-file, with the belt's decoder, before any tool is installed. Every task
-in `test`'s dependency closure that has a run gets a row of its own, and
-so does `test`'s own run if it has one. A repository that wants its slow
-suite on a runner of its own makes that suite a task of its own. The
-properties leg is the closure of `ci:properties`, split the same way,
-and a belt task there gets a row only where its command's own first
-step finds something to run (APPLIES, #2885), asked before any tool is
-installed, as belt/audit_legs.py asks each scheduled job's. A leg of
-one row, or of none, is today's `ci:<leg>`.
+the repository's tracked `mise.toml` and `mise-tasks/`, and the belt's
+own config beside this file (belt/mise_config.py), before any tool is
+installed. Every task in `test`'s dependency closure that has a run gets
+a row of its own, and so does `test`'s own run if it has one. A
+repository that wants its slow suite on a runner of its own makes that
+suite a task of its own. The properties leg is the closure of
+`ci:properties`, split the same way, and a belt task there gets a row
+only where its command's own first step finds something to run (APPLIES,
+#2885), asked before any tool is installed, as belt/audit_legs.py asks
+each scheduled job's. A leg of one row, or of none, is today's
+`ci:<leg>`.
 
 A row runs `mise run <task>`, its own depends included: a dependency
 that is also a row of its own runs twice, and that is accepted (ruled
@@ -126,9 +127,9 @@ from belt import (
     coverage_measure,
     coverage_run,
     decoded,
-    embedded_shell,
     findings,
     lock_platforms,
+    mise_config,
     mise_tasks,
     mutants_go,
     mutants_python,
@@ -147,14 +148,14 @@ from belt.tree import MISE
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from belt.mise_tasks import Task
+
 TABLE = MISE / "gate-shards.toml"
 BELT = MISE / "config.toml"
 # The repository's own counts, at its root (#2160).
 FILE = "shards.toml"
 LINTS = "lint:*"
 LEGS = ("lint", "test", "properties")
-# The root mise configs a repository's tasks are defined in.
-CONFIGS = ("mise.toml", ".mise.toml", ".config/mise.toml", ".config/mise/config.toml")
 # Where each split leg's closure starts, and whether the start's own run
 # is part of the leg (`test`'s is the suite; `ci:properties`'s is an echo).
 STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
@@ -369,66 +370,6 @@ def read_counts(files: list[str], root: Path, costs: Costs) -> Counts:
     return counts_of(doc, costs)
 
 
-type Task = dict[str, object]
-
-
-def task_table(files: list[str], root: Path, belt: Path = BELT) -> dict[str, Task]:
-    """Read every task the tree's tracked root configs and the belt define.
-
-    A tracked file in one of mise's task directories at the root that no
-    stanza names is a task of its own, as mise lists it.
-
-    Returns:
-        Each task by name; a repository's own definition wins over the belt's.
-
-    """
-    layers = (
-        *(config_tasks(root / n) for n in reversed(CONFIGS) if n in files),
-        directory_tasks(files),
-        config_tasks(belt),
-    )
-    return dict(collections.ChainMap(*layers))
-
-
-def config_tasks(path: Path) -> dict[str, Task]:
-    """Read the tasks one mise config defines, where it is there.
-
-    Returns:
-        Each task by name; none for a config that is not there or holds
-        no task table.
-
-    """
-    if not path.is_file():
-        return {}
-    table = decoded.load_toml(path.read_bytes()).get("tasks")
-    if not decoded.is_object(table):
-        return {}
-    found: dict[str, Task] = {}
-    for name, value in table.items():
-        if decoded.is_object(value):
-            found[name] = value
-        elif isinstance(value, str) or decoded.is_strings(value):
-            found[name] = {"run": value}
-    return found
-
-
-def directory_tasks(files: list[str]) -> dict[str, Task]:
-    """Read the tasks the tracked files in mise's task directories are.
-
-    Returns:
-        Each file in a task directory at the root as a file task, by
-        the name mise lists it under; the first file wins a name.
-
-    """
-    at_root = tuple(f"{d}/" for d in embedded_shell.TASK_DIRS)
-    found: dict[str, Task] = {}
-    for f in files:
-        name = embedded_shell.task_name(f)
-        if name and f.startswith(at_root):
-            found.setdefault(name, {"file": f})
-    return found
-
-
 def runs(task: Task) -> bool:
     """Say whether a task has a command of its own.
 
@@ -591,7 +532,7 @@ def plan(
 
     """
     counts = read_counts(files, root, costs)
-    tasks = task_table(files, root, belt)
+    tasks = mise_config.task_table(files, root, belt)
     red = unlocked(counts.platforms, belt)
     home = costs.platforms[0]
     shares = {"lint": [("ci:lint", counts.lint or costs.lint_shards)]}
@@ -699,13 +640,14 @@ def held(leg: str, every: dict[str, Task]) -> list[str]:
 
     """
     live, _, _ = leg_tasks(leg, every)
-    planned, _, _ = leg_tasks(leg, task_table(tracked(), Path.cwd()))
+    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path.cwd(), BELT))
     if live == planned:
         return []
     line = (
         f"the plan read the {leg} leg's tasks as {', '.join(planned) or 'none'}, and"
-        f" mise reads them as {', '.join(live) or 'none'}: a task defined where"
-        " the plan cannot read it (a file task, an untracked config) cannot be split"
+        f" mise reads them as {', '.join(live) or 'none'}: the plan reads a"
+        " repository's tasks from mise.toml and mise-tasks/ alone, so define the"
+        " task there"
     )
     return [line]
 

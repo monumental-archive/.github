@@ -98,7 +98,7 @@
     copies of this repository's `security/` records at b8baed03, an
     input of the unit rows and not a second record.
 - `workflow-shell/`, 2026-12-24 (#3097): `monumental-archive/signer` at
-  be622915, unedited, as `tests/unit/test_embedded_shell.py` reads it:
+  be622915, unedited, as `tests/unit/test_workflow_shell.py` reads it:
   `signer-sign.yml` is `.github/workflows/sign.yml`, whose 82-line step
   is the org's one block over the `run:` ceiling, and `signer-debt.txt`
   is `security/workflow-shell-debt.txt`, which lists it.
