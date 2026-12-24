@@ -553,6 +553,15 @@ def test_the_probe_names_every_leg_that_applies(row: Row) -> None:
     assert out == "go\nrust\npython\ntypescript\nplpgsql\nrust\npython\n"
 
 
+def test_the_probe_names_no_plpgsql_without_discovery(
+    row: Row, track: support.Track
+) -> None:
+    """A `test` task and no discovery: no leg, and nothing said."""
+    track(row.tree)
+    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
+    assert row.main("probe") == (0, "", "")
+
+
 def test_a_git_that_cannot_answer_is_red_by_name(row: Row) -> None:
     """Outside any repository: the one error, never read as no manifest."""
     row.facts()
