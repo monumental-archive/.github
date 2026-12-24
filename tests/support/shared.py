@@ -521,3 +521,10 @@ def chain_tree(root: Path, tests: str, track: Track) -> Path:
     (root / "pkg" / "__main__.py").write_text(MAIN)
     track(root)
     return root
+
+
+class Enter(Protocol):
+    """Step into a planted repository, as one shard of the matrix if named."""
+
+    def __call__(self, root: Path, shard: str = "") -> None:
+        """Step in; a shard is MUTANTS_SHARD, its counts beside the root."""

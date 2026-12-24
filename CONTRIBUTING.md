@@ -452,17 +452,17 @@ population runs weekly, on its own mutation workflow, apart from the
 audit. What a pull request pays is the code it touches ([#2977]): you
 touch it, you kill it. In a repository that adopts a language's
 mutation, a job of the gate's own mutates what the change touches, on
-the runners its `[mutants]` count names (Python's is always one, since
-mutmut is one run), and a survivor there is red whether the change made
-it or it was already there. Each tool selects in its own way:
-cargo-mutants and StrykerJS by line, gomu and mutmut by file, so every
-mutant of a Go or Python file the change touches is judged ([#2698]).
-The verdict and the explanations at the site are the weekly run's. Each
-mutant's timeout is fixed for Rust and Go, so the verdict does not
-depend on how fast the runner is; for Python it is mutmut's own, in CPU
-time, which a loaded runner does not move; for TypeScript it is
-StrykerJS's own, scaled from the time that mutant's tests took, because
-under a fixed one a mutant whose tests take longer reads as killed.
+the runners its `[mutants]` count names, and a survivor there is red
+whether the change made it or it was already there. Each tool selects
+in its own way: cargo-mutants and StrykerJS by line, gomu and mutmut by
+file, so every mutant of a Go or Python file the change touches is
+judged ([#2698]). The verdict and the explanations at the site are the
+weekly run's. Each mutant's timeout is fixed for Rust and Go, so the
+verdict does not depend on how fast the runner is; for Python it is
+mutmut's own, in CPU time, which a loaded runner does not move; for
+TypeScript it is StrykerJS's own, scaled from the time that mutant's
+tests took, because under a fixed one a mutant whose tests take longer
+reads as killed.
 
 TypeScript's runners share out the tests, not the code (#2996).
 StrykerJS first runs every test that imports a mutated file, so shares

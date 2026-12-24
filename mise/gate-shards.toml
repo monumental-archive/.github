@@ -37,9 +37,10 @@ linux-arm64 = "ubuntu-26.04-arm"
 macos-arm64 = "macos-26"
 
 # Rust and Go four, round-robin (edtf #107 set Rust's from its first
-# run); Python one, and never more: mutmut is one run, over the package
-# weekly and over what a change touches in the gate, so the plan refuses
-# a repository's count above it (#2698);
+# run); Python one, mutmut's one run over its population, since every
+# shard builds its own copy and pays the baseline run again: a
+# repository whose run is too slow names more in its own shards.toml
+# (#2405, #2698);
 # TypeScript eight, StrykerJS given a share of the source files weekly
 # (#2153) and of the test files in the gate, where a large change takes
 # twice the count (#2996).

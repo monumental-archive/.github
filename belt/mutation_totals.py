@@ -1,8 +1,8 @@
 """The one answer across one language's audit:mutants shards (#1355, #2191).
 
-The body of each sharded language's totals job in repo-mutants.yml.
+The body of each language's totals job in repo-mutants.yml.
 
-repo-mutants.yml runs a sharded language's leg as a matrix of shards
+repo-mutants.yml runs a language's leg as a matrix of shards
 (MUTANTS_SHARD=k/n, 1 <= k <= n, #2199), each printing its own
 survivors and summary line. The measure is still one answer — no
 unexplained survivor in the WHOLE population — so this reads what
@@ -22,8 +22,8 @@ one subdirectory per shard and, in each, `<language>.tsv`:
 The sixth column says what the excluded count covers (#2153). `whole`:
 the whole population's figure, which every shard repeats, so it is
 taken once and the shards must agree (Rust, Go). `shard`: the shard's
-own files' figure, so the shards' counts are summed (TypeScript, shared
-out by file).
+own files' figure, so the shards' counts are summed (Python and
+TypeScript, shared out by file).
 
 Red, by name, when a shard of n is missing (a shard that died, or whose
 run judged nothing, writes no file), when shards disagree about n,

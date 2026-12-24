@@ -780,7 +780,7 @@ options:
     "mutants-python": """\
 usage: belt mutants-python [-h] {gate} ...
 
-Run the Python mutants
+Run this shard's Python mutants
 
 positional arguments:
   {gate}

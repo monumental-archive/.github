@@ -4,10 +4,10 @@ Each row plants a repository (a package, its tests and mutmut's own
 `[mutmut]` section) and runs the leg in process, and mutmut, the tool,
 on it, asserting the leg's exact words: a survivor red by its module
 and function, a mutant no test reaches red by name, a timeout green
-and counted killed, a run red at its baseline, a package with no
-mutant, the gate's judgement of a touched module alone and of one with
-no mutant (#2698), and the canon's shape, a mutated package named
-`belt`. mutmut is given what it is designed
+and counted killed, a shard's share, a shard with no mutant, the
+gate's judgement of a touched module alone (#2698), a run
+red at its baseline, a package with no mutant, and the canon's shape,
+a mutated package named `belt`. mutmut is given what it is designed
 for (#2706): its section names the unit suite, so a repository row
 that fails in any copy is copied and never run, and its two xdist
 keys stop on pytest's warning about mutmut's own plugin unless the one
@@ -66,7 +66,7 @@ BELT_SETUP = support.MUTMUT_SETUP.replace("pkg/", "belt/")
 
 def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
     tmp_path: Path,
-    mutants_leg: Callable[[Path], None],
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -103,23 +103,57 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
         "  pkg.calc.x_untested__mutmut_1\n"
         "  pkg.calc.x_untested__mutmut_2\n"
     ) in err
-    assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed\n")
+    assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed, shard 1/1\n")
 
 
 def test_a_timeout_is_green_and_counted_killed(
     tmp_path: Path,
-    mutants_leg: Callable[[Path], None],
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`i += 1` made `i -= 1` or `i = 1` never ends: the suite noticed, killed."""
     mutants_leg(
-        support.package_tree(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track)
+        support.package_tree(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track),
+        "1/1",
     )
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 6 mutant(s), 6 killed\n")
+    assert out.endswith("audit:mutants: python: 6 mutant(s), 6 killed, shard 1/1\n")
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == "1/1\t6\t6\t0\t0\tshard\n"
+
+
+@pytest.mark.parametrize(
+    "row", [pytest.param(("1/2", 3), id="first"), pytest.param(("2/2", 1), id="last")]
+)
+def test_a_shard_runs_its_share_of_the_modules(
+    row: tuple[str, int],
+    tmp_path: Path,
+    mutants_leg: support.Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Of pkg, pkg.add and pkg.sub, 1/2 takes the first and third, 2/2 the second.
+
+    `pkg` has no function, so 1/2 judges pkg.sub's three mutants and 2/2
+    pkg.add's one.
+    """
+    shard, mutants = row
+    root = support.package_tree(
+        tmp_path / "repo", "add", support.ADD, support.SHARED_TESTS, track=track
+    )
+    (root / "pkg" / "sub.py").write_text(support.SUB)
+    track(root)
+    mutants_leg(root, shard)
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    said = f"{mutants} mutant(s), {mutants} killed, shard {shard}"
+    assert out.endswith(f"audit:mutants: python: {said}\n")
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == f"{shard}\t{mutants}\t{mutants}\t0\t0\tshard\n"
 
 
 BASELINE_RED = (
@@ -132,11 +166,36 @@ def test_red_at_the_baseline() -> None:
 )
 
 
+def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
+    tmp_path: Path,
+    mutants_leg: support.Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """1/3 holds `pkg`, a docstring: mutmut's assertion, its list chain's.
+
+    mutmut generates every mutant and runs its stats, then asserts
+    "Filtered for specific mutants, but nothing matches" for `pkg.x*`
+    and exits 1; its list still names pkg.chain's one mutant.
+    """
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "1/3"
+    )
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith(
+        "audit:mutants: python: shard 1/3 holds none of the 1 mutant(s)\n"
+    )
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == "1/3\t0\t0\t0\t0\tshard\n"
+
+
 @pytest.mark.parametrize(
     "row",
     [
-        ("pkg/chain.py", "1 mutant(s), 1 killed"),
-        ("pkg/__init__.py", "none of the 3 mutant(s) is in pkg"),
+        ("pkg/chain.py", "1 mutant(s), 1 killed, shard 1/1"),
+        ("pkg/__init__.py", "shard 1/1 holds none of the 3 mutant(s)"),
     ],
     ids=["a function", "a docstring"],
 )
@@ -168,23 +227,24 @@ def test_the_gate_judges_the_touched_module_alone(
     assert out.endswith(f"test:python-mutants: python: {said}\n")
 
 
-def test_a_failed_run_with_mutants_listed_is_red(
+def test_a_failed_run_with_the_shards_mutants_listed_is_red(
     tmp_path: Path,
-    mutants_leg: Callable[[Path], None],
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A test fails at the baseline: the run's exit."""
-    mutants_leg(support.chain_tree(tmp_path / "repo", BASELINE_RED, track))
+    """3/3 holds pkg.chain, and a test fails at the baseline: the run's exit."""
+    mutants_leg(support.chain_tree(tmp_path / "repo", BASELINE_RED, track), "3/3")
     status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == 1
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+    assert not (tmp_path / "summary" / "python.tsv").exists()
 
 
 def test_a_package_with_no_mutant_is_red(
     tmp_path: Path,
-    mutants_leg: Callable[[Path], None],
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -203,7 +263,7 @@ def test_a_package_with_no_mutant_is_red(
 
 def test_a_mutated_package_named_belt_is_imported_from_the_copy(
     tmp_path: Path,
-    mutants_leg: Callable[[Path], None],
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -226,7 +286,7 @@ def test_a_mutated_package_named_belt_is_imported_from_the_copy(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed\n")
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
 
 
 # A unit row, and a repository row that reads the tree as files: in
@@ -295,7 +355,7 @@ def suites(root: Path, setup: str, track: support.Track) -> Path:
 
 def test_the_canon_s_section_judges_only_the_unit_suite(
     tmp_path: Path,
-    mutants_leg: Callable[[Path], None],
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -304,12 +364,12 @@ def test_the_canon_s_section_judges_only_the_unit_suite(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed\n")
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
 
 
 def test_the_xdist_passes_with_no_filter_are_stopped_by_the_warning(
     tmp_path: Path,
-    mutants_leg: Callable[[Path], None],
+    mutants_leg: support.Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:

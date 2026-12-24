@@ -1356,17 +1356,21 @@ jobs:
         run: mise run test:go-mutants
 
   # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
-  # above: the same switch, base and measure. mutmut selects by module and
-  # function, so every mutant of a touched file is judged, and its run is
-  # one, so the job is one (belt/mutants_python.py).
+  # above: the same switch, base, measure and shard counts. mutmut
+  # selects by module and function and not by line, so every mutant of a
+  # touched file is judged (belt/mutants_python.py).
   python-mutants:
-    name: gate (python mutants)
+    name: gate (python mutants ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }})
     needs: plan
     if: >-
       ${{ github.event_name == 'pull_request' && needs.plan.outputs.python-mutants != 'false'
       && needs.plan.outputs.python-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.python-mutants-shards) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -1391,7 +1395,9 @@ jobs:
           version: 2026.12.10
           cache: false
 
-      - name: Mutate the files the change touched, and name every unexplained survivor
+      - name: Mutate this shard of what the change touched, and name every unexplained survivor
+        env:
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }}
         run: mise run test:python-mutants
 
   # MUTATION OF THE TYPESCRIPT A CHANGE TOUCHES (#2977), as the Rust job

@@ -224,15 +224,26 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
 @pytest.fixture
 def mutants_leg(
     as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
-) -> Callable[[Path], None]:
+) -> support.Enter:
     """Name the task audit:mutants, to step into a planted repository.
 
+    Given a shard, the leg runs as repo-mutants.yml's matrix runs it:
+    MUTANTS_SHARD names it, and MUTANTS_SUMMARY_DIR is `summary` beside
+    the root.
+
     Returns:
-        The stepper.
+        A function that steps into the root.
 
     """
     as_task("audit:mutants")
-    return monkeypatch.chdir
+
+    def enter(root: Path, shard: str = "") -> None:
+        if shard:
+            monkeypatch.setenv("MUTANTS_SHARD", shard)
+            monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(root.parent / "summary"))
+        monkeypatch.chdir(root)
+
+    return enter
 
 
 @pytest.fixture

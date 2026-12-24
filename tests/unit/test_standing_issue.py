@@ -1384,7 +1384,7 @@ def test_each_record_reaches_the_job_whose_step_ran_it(
 
 
 MUTATE = "mise run audit:mutants"
-TOTAL = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" rust'
+TOTAL = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" python'
 
 
 def test_a_totals_leg_and_its_shards_are_one_issue(
@@ -1392,32 +1392,32 @@ def test_a_totals_leg_and_its_shards_are_one_issue(
 ) -> None:
     """A red shard and its red totals: one issue, both tasks' findings (#2865)."""
     per_job.jobs([
-        job(1, "mutants / rust (shard 1)", "failure"),
-        job(2, "mutants / rust (totals)", "failure"),
+        job(1, "mutants / python (shard 1)", "failure"),
+        job(2, "mutants / python (totals)", "failure"),
     ])
-    per_job.log(1, failing(MUTATE, "a.rs:3 survived"))
+    per_job.log(1, failing(MUTATE, "a.py:3 survived"))
     totals = "across 1 shards: 3 mutants, 2 killed, 1 survived, 0 excluded"
     per_job.log(2, failing(TOTAL, totals))
     found = per_job.dir / "findings"
     records(
         found,
         "run.jsonl",
-        standing.Finding("audit:mutants", "rust", "a.rs:3 survived"),
-        standing.Finding("mutation-totals", "rust", totals),
+        standing.Finding("audit:mutants", "python", "a.py:3 survived"),
+        standing.Finding("mutation-totals", "python", totals),
     )
     argv = per_job.enter(monkeypatch, findings_dir=found, workflow="mutation-tests")
     status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     made = per_job.made()
-    assert list(made) == ["red: mutants / rust (mutation-tests)"]
-    text = made["red: mutants / rust (mutation-tests)"]
+    assert list(made) == ["red: mutants / python (mutation-tests)"]
+    text = made["red: mutants / python (mutation-tests)"]
     assert "### audit:mutants (1)\n" in text
-    assert "- rust: a.rs:3 survived\n" in text
+    assert "- python: a.py:3 survived\n" in text
     assert "### mutation-totals (1)\n" in text
-    assert f"- rust: {totals}\n" in text
+    assert f"- python: {totals}\n" in text
     assert standing.OUTSIDE not in text
-    leg = text[text.index("### mutants / rust (totals)\n") :]
+    leg = text[text.index("### mutants / python (totals)\n") :]
     assert "Its findings are above, under <code>mutation-totals</code>." in leg
 
 
@@ -1426,19 +1426,19 @@ def test_a_totals_leg_red_alone_has_its_finding(
 ) -> None:
     """Every shard green and the totals red: the finding is the job's (#2865)."""
     per_job.jobs([
-        job(1, "mutants / rust (shard 1)", "success"),
-        job(2, "mutants / rust (totals)", "failure"),
+        job(1, "mutants / python (shard 1)", "success"),
+        job(2, "mutants / python (totals)", "failure"),
     ])
     empty = "no shard mutated anything — across 1 shards, 0 mutants"
     per_job.log(2, failing(TOTAL, empty))
     found = per_job.dir / "findings"
-    records(found, "run.jsonl", standing.Finding("mutation-totals", "rust", empty))
+    records(found, "run.jsonl", standing.Finding("mutation-totals", "python", empty))
     argv = per_job.enter(monkeypatch, findings_dir=found, workflow="mutation-tests")
     status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
-    text = per_job.made()["red: mutants / rust (mutation-tests)"]
-    assert f"- rust: {empty}\n" in text
+    text = per_job.made()["red: mutants / python (mutation-tests)"]
+    assert f"- python: {empty}\n" in text
     assert "_This job's failing steps recorded no finding._" not in text
     assert "_No finding was recorded._" not in text
 
