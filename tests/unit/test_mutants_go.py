@@ -92,7 +92,8 @@ case "$*" in
     printf 'test sees %s from %s\n' "$(command -v go)" "$(pwd -P)" >> "${PLANT_LOG}"
     [[ -z ${PLANT_TEST_NOISE:-} ]] || printf '%s\n' "${PLANT_TEST_NOISE}" >&2
     for a in "$@"; do
-      [[ ${a} != -coverprofile=* ]] || cp "${PLANT_COVER}" "${a#-coverprofile=}"
+      [[ ${a} != -coverprofile=* || ! -f ${PLANT_COVER} ]] \\
+        || cp "${PLANT_COVER}" "${a#-coverprofile=}"
     done
     cat "${PLANT_BASELINE}"
     exit "${PLANT_TEST_STATUS:-0}"
@@ -523,6 +524,51 @@ def test_a_survivor_no_test_runs_is_not_covered(planted: Planted) -> None:
     assert (planted.summary / "go.tsv").read_text() == "1/1\t4\t1\t3\t0\twhole\n"
 
 
+def test_a_survivor_the_profile_is_silent_about_is_a_survivor(
+    planted: Planted,
+) -> None:
+    """A line in no block, run or not: no word that a test misses it."""
+    planted.adopt()
+    planted.cover_lines(a=[(3, 5, 1), (7, 7, 1), (9, 12, 0)], b=[(3, 5, 1)])
+    planted.report(
+        "a",
+        ("SURVIVED", 8, "conditional_binary"),
+        ("SURVIVED", 9, "return"),
+    )
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:8:9 conditional_binary < -> <=\n"
+        + f"{LABEL}: not covered: a/a.go:9:9 return < -> <=\n"
+        + summary_line((3, 1, 1, 1, 0, 0))
+    )
+    assert got.stderr == RED_TAIL
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [[(3, 9, 1), (9, 12, 0)], [(3, 9, 0), (9, 12, 1)]],
+    ids=["ran-first", "ran-last"],
+)
+def test_a_survivor_in_a_run_and_an_unrun_block_is_covered(
+    planted: Planted, blocks: list[tuple[int, int, int]]
+) -> None:
+    """Two blocks share a line: a test ran one, so a test ran the line."""
+    planted.adopt()
+    planted.cover_lines(a=blocks, b=[(3, 5, 1)])
+    planted.report("a", ("SURVIVED", 9, "return"))
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:9:9 return < -> <=\n"
+        + summary_line((2, 1, 1, 0, 0, 0))
+    )
+
+
 def test_an_error_result_is_not_judged(planted: Planted) -> None:
     """Gomu's ERROR is a mutant nobody asked a test about."""
     planted.adopt()
@@ -683,6 +729,20 @@ def test_a_red_baseline_is_red_before_any_mutant(planted: Planted) -> None:
     assert planted.calls("gomu") == []
 
 
+def test_a_baseline_with_no_profile_is_red_before_any_mutant(
+    planted: Planted,
+) -> None:
+    """No profile is not a silent one: nothing is judged without it."""
+    planted.adopt()
+    planted.cover.unlink()
+    planted.report("a", ("SURVIVED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == measuring()
+    assert got.stderr == (f"{LABEL}: go test passed and wrote no coverage profile\n")
+    assert planted.calls("gomu") == []
+
+
 class Records(Planted):
     """A record at its mutant's site, and only there."""
 
@@ -820,6 +880,19 @@ def test_a_record_on_a_not_covered_mutant_is_still_red(records: Records) -> None
     )
 
 
+def test_a_record_on_a_line_in_no_block_explains_its_survivor(
+    records: Records,
+) -> None:
+    """The profile's silence is no word that the mutant is untested."""
+    records.adopt()
+    records.cover_lines(a=[(3, 5, 1), (7, 7, 1), (10, 13, 0)], b=[(3, 5, 1)])
+    records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
+    records.survive_at_sign(9)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((3, 2, 0, 0, 0, 1))
+
+
 # Survivors of one comparison, as gomu v0.3.0 reports `len(a) == 0`.
 EQUIVALENT = Row("SURVIVED", 9, "conditional_binary", 5, "==", "<=")
 GAP = Row("SURVIVED", 9, "conditional_binary", 5, "==", "!=")
@@ -948,11 +1021,17 @@ def test_an_unreachable_record_leaves_another_column_not_covered(
     )
 
 
-def test_an_unreachable_record_on_a_covered_survivor_is_red(
-    records: Records,
+@pytest.mark.parametrize(
+    "blocks",
+    [[(3, 5, 1), (7, 13, 1)], [(3, 5, 1), (7, 7, 1), (10, 13, 0)]],
+    ids=["ran", "silent"],
+)
+def test_an_unreachable_record_on_a_survivor_is_red(
+    records: Records, blocks: list[tuple[int, int, int]]
 ) -> None:
-    """The line runs, so the claim is false, and the survivor stays one."""
+    """The profile does not say the line is unrun, and the survivor stays one."""
     recorded(records, [f"{UNREACHABLE} {WHY}"])
+    records.cover_lines(a=blocks, b=[(3, 5, 1)])
     records.report("a", UNRUN)
     got = records.run_leg()
     assert got.returncode == 1
@@ -1636,12 +1715,12 @@ def test_a_not_viable_mutant_with_no_error_says_so(planted: Planted) -> None:
     )
 
 
-def test_a_survivor_in_a_file_no_block_covers_is_not_covered(
+def test_a_survivor_in_a_file_no_test_runs_is_not_covered(
     planted: Planted,
 ) -> None:
-    """A file the profile never names ran no test at all."""
+    """A file no test runs: go names its blocks, each with count 0."""
     planted.adopt()
-    planted.cover_lines(b=[(3, 5, 1)])
+    planted.cover_lines(a=[(3, 5, 0), (7, 12, 0)], b=[(3, 5, 1)])
     planted.report("a", ("SURVIVED", 4, "arithmetic"))
     planted.report("b", ("KILLED", 4, "arithmetic"))
     got = planted.run_leg()
@@ -1650,6 +1729,25 @@ def test_a_survivor_in_a_file_no_block_covers_is_not_covered(
         measuring()
         + f"{LABEL}: not covered: a/a.go:4:9 arithmetic < -> <=\n"
         + summary_line((2, 1, 0, 1, 0, 0))
+    )
+
+
+def test_a_survivor_in_a_file_of_declarations_is_a_survivor(
+    planted: Planted,
+) -> None:
+    """Go's profile never names a file with no statement: silence, too."""
+    planted.adopt()
+    planted.write("a/a.go", 'package a\n\ntype D struct {\n\tN int `json:"n"`\n}\n')
+    planted.cover_lines(b=[(3, 5, 1)])
+    planted.report("a", Row("SURVIVED", 4, "string_literal", 8, '`json:"n"`', "``"))
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:4:8 string_literal"
+        + ' `json:"n"` -> ``\n'
+        + summary_line((2, 1, 1, 0, 0, 0))
     )
 
 
@@ -1811,27 +1909,27 @@ def test_a_stack_of_records_has_the_line_below_it_as_its_site() -> None:
     [
         (
             f"mode: set\n{MODULE}/a/a.go:3.14,5.2 1 1\n{MODULE}/a/a.go:7.2,12.16 3 0\n",
-            {"a/a.go": [range(3, 6)]},
+            {"a/a.go": [(range(3, 6), True), (range(7, 13), False)]},
         ),
         (
             f"{MODULE}/a/a.go:7.2,12.16 3 0\n{MODULE}/a/a.go:3.14,5.2 1 2\n",
-            {"a/a.go": [range(3, 6)]},
+            {"a/a.go": [(range(7, 13), False), (range(3, 6), True)]},
         ),
-        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [range(1, 3)]}),
-        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [range(4, 5)]}),
+        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [(range(1, 3), True)]}),
+        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [(range(4, 5), True)]}),
         (
             f"example.org/other/o.go:1.1,9.1 1 1\n{MODULE}/a/a.go:2.1,3.1 1 1\n",
-            {"a/a.go": [range(2, 4)]},
+            {"a/a.go": [(range(2, 4), True)]},
         ),
     ],
 )
-def test_the_profile_is_read_as_lines_a_test_executed(
-    profile: str, want: dict[str, list[range]]
+def test_the_profile_is_read_as_blocks_run_and_not(
+    profile: str, want: dict[str, list[tuple[range, bool]]]
 ) -> None:
-    """Each counted block's first to last line, by file from the root.
+    """Each block's first to last line and whether it ran, by file.
 
-    A block counted zero, or of a package not in the tree, is dropped,
-    and the next is read; the module's own package lives at the root.
+    A block of a package not in the tree is dropped, and the next is
+    read; the module's own package lives at the root.
     """
     packages = {MODULE: "", f"{MODULE}/a": "a"}
     assert mutants_go.read_coverage(profile, packages) == want

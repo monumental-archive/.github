@@ -46,10 +46,10 @@ test can run the line, and explains a NOT COVERED one: an error return
 after a call that cannot fail for the inputs this code gives it, the
 reason saying which call and why. A guard that a seam, a failing writer
 or a bad input can provoke takes a test. Records of both marks stack
-together, and as a line runs or does not as a whole, every survivor on
-it takes the same one. The mark is no coverage exclusion: the coverage
-leg still counts the line as not run, and a test that reaches it turns
-the record red.
+together, and as a line is classed as a whole, every survivor on it
+takes the same one. The mark is no coverage exclusion: the coverage leg
+still counts the line as not run, and a test that reaches it turns the
+record red.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
@@ -68,9 +68,25 @@ NOT COVERED IS ITS OWN VERDICT. gomu takes no coverage, so it runs a
 mutant on a line no test executes and calls it SURVIVED. This leg takes
 the shard's packages' own coverage profile first (`set` mode: gomu runs
 only the package's own tests against its mutants, so the package's own
-tests are the coverage that counts), and a survivor on a line no test
-executes is reported NOT COVERED, unless an `unreachable` record names
-it.
+tests are the coverage that counts). The profile says which blocks of
+statements ran and which did not, and a survivor's line is one of three
+(#3135):
+
+- in a block that ran: covered;
+- in no block that ran and in one that did not: NOT COVERED, unless an
+  `unreachable` record names it;
+- in no block at all: the profile is silent, and the mutant is judged
+  as gomu judged it, a survivor an `equivalent` record can explain.
+  Whether a test runs the line is then held at review, with the
+  record's reason.
+
+Go writes no block for a `case` expression or a declaration. Probed on
+go1.27.5 (2026-12-24), a tagless `switch` of guards and a tagged struct
+under a test that takes every branch, 100.0% of statements: the blocks
+are the `switch` line and each statement under a `case`, and neither a
+`case` line nor the field's is in any, executed or not. Go writes a
+profile whenever the tests pass, blocks or none, so a baseline that
+leaves none ends the run: its want is not silence.
 
 RESULTS ALIKE IN EVERY FIELD ARE ONE MUTANT. For `a && b && c` gomu
 reports `&&` to `||` twice where `a` stands, and applies both to the
@@ -87,8 +103,9 @@ Each mutant is classed by its result's `status`:
   only when the error is the compiler's, naming a `.go` file and line;
   any other failure of the check (a shim, a missing toolchain) was not a
   judgement of the mutant, and is red as not judged;
-- SURVIVED is explained by a record that names it under the mark it
-  takes, or is a survivor, or NOT COVERED;
+- SURVIVED is explained by a record that names it under the mark its
+  line takes, or is NOT COVERED on a line whose block no test ran, or
+  is a survivor;
 - ERROR, or any other status, was not judged, and is red.
 
 GOMU EXITS 0 WHATEVER HAPPENED (v0.3.0, outside --ci-mode), and it
@@ -329,6 +346,13 @@ class Record:
         return f"{self.path}:{self.line}: {self.mark}"
 
 
+class Block(NamedTuple):
+    """One block of the coverage profile: its lines, and whether it ran."""
+
+    lines: range
+    ran: bool
+
+
 @dataclass
 class Verdict:
     """What one shard found."""
@@ -365,7 +389,7 @@ class Shard:
     root: str
     population: set[str]
     mine: set[str]
-    covered: dict[str, list[range]]
+    blocks: dict[str, list[Block]]
     records: list[Record]
 
 
@@ -394,6 +418,16 @@ class Runs:
     log: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     shown: bool = False
+    # The baseline's coverage profile; empty where the shard has no
+    # package, so no baseline ran and no mutant is judged.
+    profile: str = ""
+
+
+class Baseline(NamedTuple):
+    """What the unmutated tests left: their output and coverage profile."""
+
+    output: str
+    profile: str
 
 
 def read_result(item: object, where: str) -> Result:
@@ -517,30 +551,42 @@ def read_records(root: Path) -> list[Record]:
     ]
 
 
-def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[range]]:
-    """Read the profile's executed blocks, keyed by file from the root.
+def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[Block]]:
+    """Read the profile's blocks, keyed by file from the root.
 
     `packages` maps an import path to its directory from the root; the
-    profile names a file by its import path. A block with count 0 was
-    not executed and is dropped.
+    profile names a file by its import path. A block with count 0 is one
+    no test executed.
 
     Returns:
-        File to the line ranges of blocks a test executed.
+        File to its blocks, executed or not.
 
     """
-    covered: dict[str, list[range]] = {}
+    blocks: dict[str, list[Block]] = {}
     for entry in text.splitlines():
         block = BLOCK.fullmatch(entry)
         if block is None:
             continue
         package, _, base = required(block, "file").rpartition("/")
         directory = packages.get(package)
-        if int(required(block, "count")) == 0 or directory is None:
+        if directory is None:
             continue
         path = f"{directory}/{base}" if directory else base
         lines = range(int(required(block, "start")), int(required(block, "end")) + 1)
-        covered.setdefault(path, []).append(lines)
-    return covered
+        ran = int(required(block, "count")) > 0
+        blocks.setdefault(path, []).append(Block(lines, ran))
+    return blocks
+
+
+def not_run(blocks: list[Block], line: int) -> bool:
+    """Whether one file's blocks say that no test ran a line.
+
+    Returns:
+        True where a block holds the line and none that holds it ran;
+        False where one ran, and where none holds it, which says nothing.
+
+    """
+    return {block.ran for block in blocks if line in block.lines} == {False}
 
 
 def patterns(root: Path) -> list[str]:
@@ -625,23 +671,29 @@ def timeout(baseline: str, package: str) -> int:
     return FLOOR
 
 
-def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -> str:
+def baseline(
+    tools: Toolchain, root: Path, scratch: Path, packages: list[str]
+) -> Baseline:
     """Run the shard's packages' own tests once, for coverage and time.
 
     Returns:
-        The run's output.
+        The run's output and its profile.
 
     Raises:
-        GoRefusedError: the suite fails before any mutant, its output shown.
+        GoRefusedError: the suite fails before any mutant, its output
+            shown, or passes and leaves no profile, which go always
+            writes: a line's silence is read from a profile, never from
+            the want of one.
 
     """
+    cover = scratch / "cover.out"
     done = subprocess.run(
         [
             tools.go,
             "test",
             "-vet=off",
             "-covermode=set",
-            f"-coverprofile={scratch / 'cover.out'}",
+            f"-coverprofile={cover}",
             *packages,
         ],
         stdout=subprocess.PIPE,
@@ -655,7 +707,9 @@ def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -
         raise GoRefusedError(
             f"the suite fails before any mutant (go test exited {done.returncode})"
         )
-    return done.stdout
+    if not cover.is_file():
+        raise GoRefusedError("go test passed and wrote no coverage profile")
+    return Baseline(done.stdout, decoded.text_file(cover))
 
 
 def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, str]:
@@ -719,8 +773,8 @@ def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) ->
     """Class one SURVIVED mutant: explained, a survivor, or not covered."""
     path = relative(mutant.file, shard.root)
     line = mutant.line
-    runs = any(line in block for block in shard.covered.get(path, []))
-    takes = Mark.EQUIVALENT if runs else Mark.UNREACHABLE
+    unrun = not_run(shard.blocks.get(path, []), line)
+    takes = Mark.UNREACHABLE if unrun else Mark.EQUIVALENT
     verdict.at_site.setdefault((path, line), {})[mutant.name] = takes
     for r in shard.records:
         if r.sound and (r.path, r.site, r.mark, r.name) == (
@@ -731,7 +785,7 @@ def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) ->
         ):
             r.used = True
             return
-    (verdict.survived if runs else verdict.not_covered).append(site)
+    (verdict.not_covered if unrun else verdict.survived).append(site)
 
 
 def distinct(results: tuple[Result, ...]) -> list[Result]:
@@ -993,8 +1047,9 @@ def mutate_shard(tools: Toolchain, root: Path, scratch: Path, work: Work) -> Run
     if not work.mine:
         return runs
     seen = baseline(tools, root, scratch, [p.path for p in work.mine])
+    runs.profile = seen.profile
     for owner, file in work.files:
-        seconds = work.fixed or timeout(seen, owner)
+        seconds = work.fixed or timeout(seen.output, owner)
         run = Path(tempfile.mkdtemp(dir=scratch))
         done = mutate(tools, run, file, seconds)
         gather(runs, tools.binary, run, relative(file, str(root)), done)
@@ -1019,16 +1074,13 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path, *, gating: bool) 
             f" package(s){where}"
         )
     runs = mutate_shard(tools, root, scratch, work)
-    cover = scratch / "cover.out"
     top = str(root)
     packages = {p.path: relative(p.directory, top) for p in every}
     shard_ = Shard(
         root=top,
         population=work.population,
         mine={relative(file, top) for _, file in work.files},
-        covered=(
-            read_coverage(decoded.text_file(cover), packages) if cover.is_file() else {}
-        ),
+        blocks=read_coverage(runs.profile, packages),
         records=read_records(root),
     )
     return judge(shard_, runs, named)
