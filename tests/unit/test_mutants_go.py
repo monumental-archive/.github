@@ -960,8 +960,8 @@ def test_an_unreachable_record_on_a_covered_survivor_is_red(
     )
     assert got.stderr == (
         f"{LABEL}: a/a.go:8: //mutants:unreachable error_nilify records a mutant"
-        " that is not NOT COVERED — kill it with an assertion, or where no input"
-        " can tell, record it //mutants:equivalent\n" + RED_TAIL
+        " the leg does not report NOT COVERED — kill it with an assertion, or"
+        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
     )
 
 
@@ -1021,9 +1021,9 @@ def test_a_second_unreachable_record_of_one_mutant_is_red(records: Records) -> N
         (
             1,
             (
-                "9: //mutants:unreachable error_nilify records a mutant that is not"
-                " NOT COVERED — kill it with an assertion, or where no input can"
-                " tell, record it //mutants:equivalent"
+                "9: //mutants:unreachable error_nilify records a mutant the leg"
+                " does not report NOT COVERED — kill it with an assertion, or"
+                " where no input can tell, record it //mutants:equivalent"
             ),
         ),
         (

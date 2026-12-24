@@ -55,13 +55,14 @@ A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
 no reason, when it is in no mutated file, and (in the shard that mutated
 its file) when the mutant it names takes the other mark (untested is not
-equivalent, and a mutant that is not NOT COVERED is not unreachable),
-when only other mutants survive at its site, each of which the message
-names, when another record already explains its mutant, or when nothing
-survives there at all (stale: the mutant is now killed, or gone, or the
-line below the records is blank or a comment, which holds no mutant). An
-edit earlier in the line moves the column, and the record is red until
-its reason is read again. The belt delivers the reader, never a record.
+equivalent, and a mutant the leg does not report NOT COVERED is not
+unreachable), when only other mutants survive at its site, each of which
+the message names, when another record already explains its mutant, or
+when nothing survives there at all (stale: the mutant is now killed, or
+gone, or the line below the records is blank or a comment, which holds
+no mutant). An edit earlier in the line moves the column, and the record
+is red until its reason is read again. The belt delivers the reader,
+never a record.
 
 NOT COVERED IS ITS OWN VERDICT. gomu takes no coverage, so it runs a
 mutant on a line no test executes and calls it SURVIVED. This leg takes
@@ -191,16 +192,16 @@ class Mark(enum.StrEnum):
 
 
 # Why a record is refused on a mutant that takes the other mark. The
-# second is said of any survivor that is not NOT COVERED, so it claims no
-# test ran the line.
+# second is said of any survivor the leg does not report NOT COVERED, so
+# it does not claim that a test ran the line.
 REFUSED = {
     Mark.EQUIVALENT: (
         "records a mutant no test runs — untested is not equivalent; add a"
         f" test, or where none can run the line, record it {Mark.UNREACHABLE}"
     ),
     Mark.UNREACHABLE: (
-        "records a mutant that is not NOT COVERED — kill it with an"
-        f" assertion, or where no input can tell, record it {Mark.EQUIVALENT}"
+        "records a mutant the leg does not report NOT COVERED — kill it with"
+        f" an assertion, or where no input can tell, record it {Mark.EQUIVALENT}"
     ),
 }
 FORM = (
