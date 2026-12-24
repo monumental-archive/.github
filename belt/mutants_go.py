@@ -20,30 +20,32 @@ tracked one is red, by name.
 
 THE RECORD OF AN EQUIVALENT MUTANT IS A COMMENT AT ITS SITE:
 
-    //mutants:equivalent <type> <column> <written> <reason>
+    //mutants:equivalent <type> <column> <original> <written> <reason>
 
 either trailing the mutant's line (code before the comment: its site is
-that line) or alone on the line directly above it (its site is the next
-line). The leg names every mutant as `path:line:column type original ->
-mutated`, and the record copies it from there (#3130): <type> is gomu's
-mutator name (`gomu run --list`), <column> the mutant's column, and
-<written> what it wrote, with any whitespace inside it removed, `-` when
-it wrote nothing. A record explains ONE covered survivor, the one it
-names, and leaves every other on its line a survivor: gomu writes up to
-five mutants of one type on one comparison, and one equivalent is no
-excuse for the rest. Two mutants can still share all three (`return "x",
-"y"`: gomu gives both literals the statement's column, and writes `""`
-for each), and those take a record each. gomu can also run one change
-twice (`a && b && c`: both operators start where `a` does, and it
-changes the first it finds), and that is one mutant and takes one.
+that line) or alone on a line above it. Records stack: every record in
+the unbroken run of record-only lines directly above a line has that
+line as its site, so a line takes as many as it has mutants to explain.
+The leg names every mutant as `path:line:column type original ->
+mutated`, and the record is that name with the arrow left out (#3130):
+<type> is gomu's mutator name (`gomu run --list`), <column> the mutant's
+column, <original> what it replaced and <written> what it wrote, each
+with any whitespace inside it removed, `-` when it is empty. A record
+explains ONE covered survivor, the one it names, and leaves every other
+on its line a survivor: gomu writes up to five mutants of one type on
+one comparison, and one equivalent is no excuse for the rest. Nothing
+less names one: in `a + b - c` both operators' mutants stand where `a`
+does, and both write `*`.
 
-A record is red, by name, when it gives no type, no column and written
-text, or no reason, when it is in no mutated file, and (in the shard
-that mutated its file) when the mutant it names is NOT COVERED (untested
-is not equivalent: only a test fixes it), when what survives at its site
-is another mutant, which the message names, when another record already
+A record is red, by name, when it gives no type, when the fields after
+the type are not a column, an original and a written text, when it gives
+no reason, when it is in no mutated file, and (in the shard that mutated
+its file) when the mutant it names is NOT COVERED (untested is not
+equivalent: only a test fixes it), when only other mutants survive at
+its site, each of which the message names, when another record already
 explains its mutant, or when nothing survives there at all (stale: the
-mutant is now killed, or gone). An edit earlier in the line moves the
+mutant is now killed, or gone, or the line below the records is blank or
+a comment, which holds no mutant). An edit earlier in the line moves the
 column, and the record is red until its reason is read again. The belt
 delivers the reader, never a record.
 
@@ -54,7 +56,12 @@ only the package's own tests against its mutants, so the package's own
 tests are the coverage that counts), and a survivor on a line no test
 executes is reported NOT COVERED.
 
-Each gomu result is classed by its `status`:
+RESULTS ALIKE IN EVERY FIELD ARE ONE MUTANT. For `a && b && c` gomu
+reports `&&` to `||` twice where `a` stands, and applies both to the
+first operator it finds there. Such results count once: a survivor if
+any of them survived, and killed only if all were.
+
+Each mutant is classed by its result's `status`:
 
 - KILLED and TIMED_OUT are killed: the suite noticed, by hanging; the
   timeout is ten times the package's own measured test time, never less
@@ -141,6 +148,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from belt import decoded, findings, go_toolchain, mutation_diff, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
@@ -157,12 +165,14 @@ GOMU = "go:github.com/sivchari/gomu/cmd/gomu"
 EXIT_RED = 1
 
 MARK = "//mutants:equivalent"
-FORM = f"{MARK} <type> <column> <written> <reason>"
+FORM = f"{MARK} <type> <column> <original> <written> <reason>"
 # A line that holds a record: the code before it, and its fields. The
-# column and what the mutant wrote are read together or not at all.
+# three fields that name a mutant of its type are read together or not at
+# all.
 RECORD = re.compile(
     rf"(?P<before>.*?){MARK}\s*(?P<kind>\S*)"
-    r"(?:\s+(?P<column>[0-9]+)\s+(?P<written>\S+))?\s*(?P<reason>.*?)\s*"
+    r"(?:\s+(?P<column>[0-9]+)\s+(?P<original>\S+)\s+(?P<written>\S+))?"
+    r"\s*(?P<reason>.*?)\s*"
 )
 KILLED = frozenset({"KILLED", "TIMED_OUT"})
 SKIPPED = ("(error:", "(execution error:")
@@ -198,6 +208,20 @@ def one_line(text: str) -> str:
     return " ".join(text.split()) or "-"
 
 
+class Name(NamedTuple):
+    """What tells one mutant of a line from another, as a record spells it."""
+
+    kind: str
+    column: int
+    original: str
+    written: str
+
+    @property
+    def spelled(self) -> str:
+        """The name as a record gives it: its fields, a space between."""
+        return f"{self.kind} {self.column} {self.original} {self.written}"
+
+
 @dataclass(frozen=True)
 class Mutant:
     """One mutant as gomu's report names it."""
@@ -217,9 +241,14 @@ class Mutant:
         return f"{self.line}:{self.column} {self.kind} {change}"
 
     @property
-    def written(self) -> str:
-        """What it wrote, as a record names it: one word."""
-        return one_line(self.mutated).replace(" ", "")
+    def name(self) -> Name:
+        """The name a record gives it: each text one word."""
+        return Name(
+            self.kind,
+            self.column,
+            one_line(self.original).replace(" ", ""),
+            one_line(self.mutated).replace(" ", ""),
+        )
 
 
 @dataclass
@@ -230,35 +259,20 @@ class Record:
     line: int
     site: int
     kind: str
-    # None where the field after the type is no column: it names no mutant.
-    column: int | None
-    written: str
+    # None where the fields after the type name no mutant.
+    name: Name | None
     reason: str
-    # The survivor it explains, once one is found.
-    explained: Mutant | None = None
+    used: bool = False
 
     @property
     def sound(self) -> bool:
         """Whether it names a mutant and gives a reason."""
-        return self.column is not None and bool(self.reason)
+        return self.name is not None and bool(self.reason)
 
     @property
     def spelled(self) -> str:
         """Its location and mark, as every message about it begins."""
         return f"{self.path}:{self.line}: {MARK}"
-
-    def names(self, mutant: Mutant) -> bool:
-        """Whether a mutant at its site is the one it names.
-
-        Returns:
-            True where the type, the column and what it wrote are all its own.
-
-        """
-        return (self.kind, self.column, self.written) == (
-            mutant.kind,
-            mutant.column,
-            mutant.written,
-        )
 
 
 @dataclass
@@ -387,31 +401,53 @@ def relative(path: str, root: str) -> str:
     return path.removeprefix(f"{root}/")
 
 
+def named_in(record: re.Match[str]) -> Name | None:
+    """Read the mutant a record's line names.
+
+    Returns:
+        The name, or None where the fields after the type are not one.
+
+    """
+    if group(record, "column") is None:
+        return None
+    return Name(
+        required(record, "kind"),
+        int(required(record, "column")),
+        required(record, "original"),
+        required(record, "written"),
+    )
+
+
 def records_in(path: str, text: str) -> list[Record]:
     """Parse every `//mutants:equivalent` comment in one file's text.
+
+    A record's site is its own line where code precedes it, else the
+    first line below it that is not a record alone.
 
     Returns:
         One record per comment, malformed ones included.
 
     """
     found = []
-    for number, content in enumerate(text.splitlines(), 1):
+    lines = text.splitlines()
+    site = len(lines) + 1
+    # From the last line up, so the line below a record is already read.
+    for number, content in reversed(list(enumerate(lines, 1))):
         record = RECORD.fullmatch(content)
-        if record is None:
-            continue
-        column = group(record, "column")
-        found.append(
-            Record(
-                path=path,
-                line=number,
-                site=number if required(record, "before").strip() else number + 1,
-                kind=required(record, "kind"),
-                column=int(column) if column else None,
-                written=group(record, "written") or "",
-                reason=required(record, "reason"),
+        if record is None or required(record, "before").strip():
+            site = number
+        if record is not None:
+            found.append(
+                Record(
+                    path=path,
+                    line=number,
+                    site=site,
+                    kind=required(record, "kind"),
+                    name=named_in(record),
+                    reason=required(record, "reason"),
+                )
             )
-        )
-    return found
+    return found[::-1]
 
 
 def read_records(root: Path) -> list[Record]:
@@ -637,12 +673,28 @@ def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) ->
         if (
             r.sound
             and (r.path, r.site) == (path, line)
-            and r.names(mutant)
-            and r.explained in {None, mutant}
+            and r.name == mutant.name
+            and not r.used
         ):
-            r.explained = mutant
+            r.used = True
             return
     verdict.survived.append(site)
+
+
+def distinct(results: tuple[Result, ...]) -> list[Result]:
+    """Keep one result of each mutant: gomu can run one change twice.
+
+    Returns:
+        Per mutant, a result that survived if any did, else one that was
+        not killed if any was not, else a killed one.
+
+    """
+    kept: dict[Mutant, Result] = {}
+    for result in results:
+        held = kept.get(result.mutant)
+        if held is None or held.status in KILLED or result.status == "SURVIVED":
+            kept[result.mutant] = result
+    return list(kept.values())
 
 
 def class_report(shard: Shard, verdict: Verdict, name: str, source: bytes) -> None:
@@ -661,7 +713,7 @@ def class_report(shard: Shard, verdict: Verdict, name: str, source: bytes) -> No
         verdict.unjudged.append(
             f"{name}: gomu counted {counted} mutants and reported {len(results)}"
         )
-    for result in results:
+    for result in distinct(results):
         verdict.total += 1
         mutant = result.mutant
         path = relative(mutant.file, shard.root)
@@ -693,10 +745,10 @@ def malformed(shard: Shard) -> list[str]:
             found.append(f"{r.spelled} is in no mutated file")
         elif not r.kind:
             found.append(f"{r.spelled} names no mutator")
-        elif r.column is None:
+        elif r.name is None:
             found.append(
-                f"{r.spelled} {r.kind} names no mutant: write its column and"
-                " what it wrote after its type"
+                f"{r.spelled} {r.kind} names no mutant: write its column, what"
+                " it replaced and what it wrote after its type"
             )
         elif not r.reason:
             found.append(f"{r.spelled} {r.kind} gives no reason")
@@ -712,11 +764,10 @@ def unmatched(shard: Shard, verdict: Verdict) -> list[str]:
     """
     found = []
     for r in shard.records:
-        if r.explained or not r.sound or r.path not in shard.mine:
+        if r.used or r.name is None or not r.reason or r.path not in shard.mine:
             continue
         here = verdict.at_site.get((r.path, r.site), [])
-        its_own = [runs for mutant, runs in here if r.names(mutant)]
-        alike = {(m.column, m.written) for m, _ in here if m.kind == r.kind}
+        its_own = [runs for mutant, runs in here if mutant.name == r.name]
         named = f"{r.spelled} {r.kind}"
         if not all(its_own):
             found.append(
@@ -725,18 +776,16 @@ def unmatched(shard: Shard, verdict: Verdict) -> list[str]:
             )
         elif its_own:
             found.append(
-                f"{named} is stale: another record explains"
-                f" {r.column} {r.written} at line {r.site} — delete it"
-            )
-        elif alike:
-            others = ", ".join(f"{column} {text}" for column, text in sorted(alike))
-            found.append(
-                f"{named} names {r.column} {r.written},"
-                f" but what survives here is {others}"
+                f"{named} is stale: another record explains {r.name.spelled}"
+                f" at line {r.site} — delete it"
             )
         elif here:
-            kinds = ", ".join(sorted({mutant.kind for mutant, _ in here}))
-            found.append(f"{named} names {r.kind}, but what survives here is {kinds}")
+            others = ", ".join(
+                name.spelled for name in sorted(mutant.name for mutant, _ in here)
+            )
+            found.append(
+                f"{named} names {r.name.spelled}, but what survives here is {others}"
+            )
         else:
             found.append(
                 f"{named} is stale: nothing survives at line {r.site} — delete it"

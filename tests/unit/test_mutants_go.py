@@ -65,7 +65,7 @@ RED_TAIL = (
     f"{LABEL}: red — delete code a survivor proves redundant, kill each"
     " survivor with an assertion, add a test for each line no test"
     " runs, or record an equivalent mutant at its site:"
-    " //mutants:equivalent <type> <column> <written> <reason>\n"
+    " //mutants:equivalent <type> <column> <original> <written> <reason>\n"
 )
 
 REAL_GO_STUB = """#!/usr/bin/env bash
@@ -151,7 +151,9 @@ func Sign(x int) int {
 \treturn 1
 }
 """
-ABOVE = "\t//mutants:equivalent conditional 9 <= zero takes either branch\n\tif x < 0 {"
+ABOVE = (
+    "\t//mutants:equivalent conditional 9 < <= zero takes either branch\n\tif x < 0 {"
+)
 IF_LINE = "\tif x < 0 {"
 B_GO = """package b
 
@@ -436,7 +438,7 @@ def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> No
         f"{LABEL}: pattern in .gomuignore:2: b/\n"
         "  a .gomuignore pattern drops whole files from the run and the count;\n"
         "  record an equivalent mutant at its site instead:"
-        " //mutants:equivalent <type> <column> <written> <reason>\n"
+        " //mutants:equivalent <type> <column> <original> <written> <reason>\n"
     )
     assert planted.calls("gomu") == []
 
@@ -720,7 +722,7 @@ def test_a_trailing_record_explains_its_own_line(records: Records) -> None:
         "a/a.go",
         A_GO.replace(
             "\tif x < 0 {",
-            "\tif x < 0 { //mutants:equivalent conditional 9 <= zero is either",
+            "\tif x < 0 { //mutants:equivalent conditional 9 < <= zero is either",
         ),
     )
     records.survive_at_sign(8)
@@ -735,7 +737,7 @@ def test_a_record_with_no_reason_is_red(records: Records) -> None:
     records.write(
         "a/a.go",
         A_GO.replace(
-            "\tif x < 0 {", "\t//mutants:equivalent conditional 9 <=\n\tif x < 0 {"
+            "\tif x < 0 {", "\t//mutants:equivalent conditional 9 < <=\n\tif x < 0 {"
         ),
     )
     records.survive_at_sign(9)
@@ -759,7 +761,7 @@ def test_a_record_of_the_wrong_type_is_red(records: Records) -> None:
         "a/a.go",
         A_GO.replace(
             "\tif x < 0 {",
-            "\t//mutants:equivalent return 9 <= the sign is total\n\tif x < 0 {",
+            "\t//mutants:equivalent return 9 < <= the sign is total\n\tif x < 0 {",
         ),
     )
     records.report(
@@ -772,8 +774,8 @@ def test_a_record_of_the_wrong_type_is_red(records: Records) -> None:
     got = records.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent return names return,"
-        " but what survives here is branch, conditional\n" + RED_TAIL
+        f"{LABEL}: a/a.go:8: //mutants:equivalent return names return 9 < <=,"
+        " but what survives here is branch 9 < <=, conditional 9 < <=\n" + RED_TAIL
     )
 
 
@@ -818,11 +820,11 @@ SITE = f"{LABEL}: a/a.go:8: //mutants:equivalent"
 AT = f"{LABEL}: survived: a/a.go:9"
 
 
-def recorded(records: Records, record: str, trailing: str = "") -> None:
-    """Write a/a.go with a record above its line 9 and text after it, and adopt."""
-    above = f"\t//mutants:equivalent {record}\n"
+def recorded(records: Records, above: list[str], trailing: str = "") -> None:
+    """Write lines over a/a.go's `if`, and text after it, and adopt."""
+    lines = "".join(f"\t{line}\n" for line in above)
     records.adopt()
-    records.write("a/a.go", A_GO.replace(IF_LINE, f"{above}{IF_LINE}{trailing}"))
+    records.write("a/a.go", A_GO.replace(IF_LINE, f"{lines}{IF_LINE}{trailing}"))
     records.report("b", ("KILLED", 4, "arithmetic"))
 
 
@@ -830,60 +832,53 @@ def recorded(records: Records, record: str, trailing: str = "") -> None:
     ("record", "survivors", "left"),
     [
         (
-            "conditional_binary 5 <= a length is never negative",
+            "conditional_binary 5 == <= a length is never negative",
             [EQUIVALENT, GAP],
             ["5 conditional_binary == -> !="],
         ),
         (
-            "conditional_binary 5 <= a length is never negative",
+            "conditional_binary 5 == <= a length is never negative",
             [EQUIVALENT._replace(column=20), EQUIVALENT],
             ["20 conditional_binary == -> <="],
         ),
         (
-            "conditional_binary 5 <= a length is never negative",
+            "conditional_binary 5 == <= a length is never negative",
             [EQUIVALENT._replace(kind="other"), EQUIVALENT],
             ["5 other == -> <="],
         ),
         (
-            "logical_not_removal 5 - both ways end the same",
+            "arithmetic_binary 9 + * the factor is one",
+            [
+                Row("SURVIVED", 9, "arithmetic_binary", 9, "-", "*"),
+                Row("SURVIVED", 9, "arithmetic_binary", 9, "+", "*"),
+            ],
+            ["9 arithmetic_binary - -> *"],
+        ),
+        (
+            "logical_not_removal 5 ! - both ways end the same",
             [Row("SURVIVED", 9, "logical_not_removal", 5, "!", "")],
             [],
         ),
         (
-            "statement_removal 2 f(a,b) nothing reads it",
+            "statement_removal 2 {g()} f(a,b) nothing reads it",
             [Row("SURVIVED", 9, "statement_removal", 2, "{\n\tg()\n}", "f(a,\n\t b)")],
             [],
-        ),
-        (
-            "logical_binary 9 || both ways end the same",
-            [Row("SURVIVED", 9, "logical_binary", 9, "&&", "||")] * 2,
-            [],
-        ),
-        (
-            "return_zero_value 2 0 nothing reads it",
-            [
-                Row("SURVIVED", 9, "return_zero_value", 2, "5", "0"),
-                Row("SURVIVED", 9, "return_zero_value", 2, "7", "0"),
-                Row("SURVIVED", 9, "return_zero_value", 2, "5", "0"),
-            ],
-            ["2 return_zero_value 7 -> 0"],
         ),
     ],
     ids=[
         "another-operator",
         "another-column",
         "another-type",
+        "another-original",
         "nothing-written",
-        "whitespace-written",
-        "one-change-run-twice",
-        "one-spelling-of-two-mutants",
+        "whitespace-inside",
     ],
 )
 def test_a_record_explains_the_one_mutant_it_names(
     records: Records, record: str, survivors: list[Row], left: list[str]
 ) -> None:
     """Every other survivor on its line is a survivor still (#3130)."""
-    recorded(records, record)
+    recorded(records, [f"//mutants:equivalent {record}"])
     records.report("a", *survivors)
     got = records.run_leg()
     assert got.stdout == (
@@ -894,52 +889,131 @@ def test_a_record_explains_the_one_mutant_it_names(
     assert (got.returncode, got.stderr) == ((1, RED_TAIL) if left else (0, ""))
 
 
-def test_two_mutants_of_one_spelling_take_a_record_each(records: Records) -> None:
-    """`return 5, 7`: gomu gives both literals one column and writes 0 for each."""
-    named = "return_zero_value 2 0 nothing reads it"
-    recorded(records, named, trailing=f" //mutants:equivalent {named}")
-    records.report(
-        "a",
-        Row("SURVIVED", 9, "return_zero_value", 2, "5", "0"),
-        Row("SURVIVED", 9, "return_zero_value", 2, "7", "0"),
-    )
+# The three equivalent mutants of a line of three guards.
+GUARDS = [EQUIVALENT._replace(column=column) for column in (5, 20, 35)]
+STACK = [
+    f"//mutants:equivalent conditional_binary {column} == <= never negative"
+    for column in (5, 20, 35)
+]
+
+
+def test_records_stack_above_their_line(records: Records) -> None:
+    """Three records, one line, its three survivors."""
+    recorded(records, STACK)
+    records.report("a", *(row._replace(line=11) for row in GUARDS))
     got = records.run_leg()
     assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((3, 1, 0, 0, 0, 2))
+    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 3))
+
+
+@pytest.mark.parametrize("between", ["", "// a length"], ids=["blank", "comment"])
+def test_a_record_not_directly_above_code_has_no_site(
+    records: Records, between: str
+) -> None:
+    """What stands between ends the run: the record explains nothing below."""
+    recorded(records, [STACK[0], between, STACK[1]])
+    records.report("a", *(row._replace(line=11) for row in GUARDS[:2]))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:11:5 conditional_binary == -> <=\n"
+        + summary_line((3, 1, 1, 0, 0, 2))
+    )
+    assert got.stderr == (
+        f"{SITE} conditional_binary is stale: nothing survives at line 9"
+        " — delete it\n" + RED_TAIL
+    )
+
+
+def test_results_alike_are_one_mutant(records: Records) -> None:
+    """`a && b && c`: gomu runs the first operator's change twice."""
+    recorded(records, ["//mutants:equivalent logical_binary 9 && || the same"])
+    records.report("a", *[Row("SURVIVED", 9, "logical_binary", 9, "&&", "||")] * 2)
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((2, 1, 0, 0, 0, 1))
+
+
+@pytest.mark.parametrize(
+    ("statuses", "want"),
+    [
+        (["KILLED", "KILLED"], "KILLED"),
+        (["KILLED", "SURVIVED"], "SURVIVED"),
+        (["SURVIVED", "KILLED"], "SURVIVED"),
+        (["ERROR", "SURVIVED"], "SURVIVED"),
+        (["SURVIVED", "ERROR"], "SURVIVED"),
+        (["TIMED_OUT", "ERROR"], "ERROR"),
+        (["ERROR", "KILLED"], "ERROR"),
+    ],
+)
+def test_alike_results_are_killed_only_if_all_were(
+    statuses: list[str], want: str
+) -> None:
+    """A survivor if any survived; one of another mutant is kept beside it."""
+    mutant = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "&&", "||")
+    other = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "||", "&&")
+    alike = tuple(mutants_go.Result(mutant, status, "") for status in statuses)
+    beside = mutants_go.Result(other, "KILLED", "")
+    assert mutants_go.distinct((*alike, beside)) == [
+        mutants_go.Result(mutant, want, ""),
+        beside,
+    ]
 
 
 def test_a_second_record_of_one_mutant_is_red(records: Records) -> None:
     """It explains nothing, and would hide the next survivor it names."""
-    named = "conditional_binary 5 <= a length is never negative"
-    recorded(records, named, trailing=f" //mutants:equivalent {named}")
-    records.report("a", EQUIVALENT)
+    recorded(records, [STACK[0]], trailing=f" {STACK[0]}")
+    records.report("a", EQUIVALENT, EQUIVALENT)
     got = records.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
         f"{LABEL}: a/a.go:9: //mutants:equivalent conditional_binary is stale:"
-        " another record explains 5 <= at line 9 — delete it\n" + RED_TAIL
+        " another record explains conditional_binary 5 == <= at line 9"
+        " — delete it\n" + RED_TAIL
     )
+
+
+SURVIVED_HERE = (
+    "but what survives here is branch_condition 2 len(a)==0 true,"
+    " conditional_binary 5 == !=, conditional_binary 5 == <=,"
+    " conditional_binary 20 == -"
+)
+NO_MUTANT = (
+    "names no mutant: write its column, what it replaced and what it wrote"
+    " after its type"
+)
 
 
 @pytest.mark.parametrize(
     ("record", "says", "excluded"),
     [
-        ("6 <= a length", "names 6 <=, but what survives here is 5 !=, 5 <=, 20 -", 1),
-        ("5 >= a length", "names 5 >=, but what survives here is 5 !=, 5 <=, 20 -", 1),
         (
-            "a length is never negative",
-            "names no mutant: write its column and what it wrote after its type",
-            0,
+            "6 == <= a length",
+            f"names conditional_binary 6 == <=, {SURVIVED_HERE}",
+            1,
         ),
-        ("5 <=", "gives no reason", 0),
+        (
+            "5 > <= a length",
+            f"names conditional_binary 5 > <=, {SURVIVED_HERE}",
+            1,
+        ),
+        (
+            "5 == >= a length",
+            f"names conditional_binary 5 == >=, {SURVIVED_HERE}",
+            1,
+        ),
+        ("a length is never negative", NO_MUTANT, 0),
+        ("5 ==", NO_MUTANT, 0),
+        ("5 == <=", "gives no reason", 0),
     ],
-    ids=["column", "written", "old-form", "no-reason"],
+    ids=["column", "original", "written", "old-form", "short", "no-reason"],
 )
 def test_a_record_that_names_no_survivor_says_what_survived(
     records: Records, record: str, says: str, excluded: int
 ) -> None:
-    """By the column of each and what it wrote, those of its type alone."""
-    recorded(records, f"conditional_binary {record}")
+    """By the name of each, as a record would give it."""
+    recorded(records, [f"//mutants:equivalent conditional_binary {record}"])
     records.report(
         "a",
         GAP._replace(column=20, mutated=""),
@@ -1408,8 +1482,8 @@ def test_a_record_of_another_type_at_an_untested_site_names_the_type(
     got = records.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent conditional names conditional,"
-        " but what survives here is branch\n" + RED_TAIL
+        f"{LABEL}: a/a.go:8: //mutants:equivalent conditional names"
+        " conditional 9 < <=, but what survives here is branch 9 < <=\n" + RED_TAIL
     )
 
 
@@ -1419,7 +1493,7 @@ def test_every_record_after_a_used_one_is_still_held(records: Records) -> None:
     records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
     records.write(
         "b/b.go",
-        B_GO.replace("x * 2", "x * 2 //mutants:equivalent arithmetic 9 <= doubling"),
+        B_GO.replace("x * 2", "x * 2 //mutants:equivalent arithmetic 9 < <= doubling"),
     )
     records.survive_at_sign(9)
     got = records.run_leg()
@@ -1452,7 +1526,9 @@ def test_a_record_in_a_generated_file_is_in_no_mutated_file(
     records.write(
         "b/b.go",
         "// Code generated by hand. DO NOT EDIT.\n\n"
-        + B_GO.replace("x * 2", "x * 2 //mutants:equivalent arithmetic 9 <= doubling"),
+        + B_GO.replace(
+            "x * 2", "x * 2 //mutants:equivalent arithmetic 9 < <= doubling"
+        ),
     )
     records.report("a", ("KILLED", 4, "arithmetic"))
     got = records.run_leg()
@@ -1480,38 +1556,56 @@ def test_a_mark_outside_a_tracked_go_file_of_the_module_is_not_read(
     ("text", "want"),
     [
         (
-            "\t//mutants:equivalent conditional 9 <= zero takes either branch\n",
-            (3, "conditional", 9, "<=", "zero takes either branch"),
+            "\t//mutants:equivalent conditional 9 < <= zero takes either branch\n",
+            (3, ("conditional", 9, "<", "<="), "zero takes either branch"),
         ),
         (
-            "\tif x < 0 { //mutants:equivalent branch 2 - as //mutants:equivalent\n",
-            (2, "branch", 2, "-", "as //mutants:equivalent"),
-        ),
-        ("//mutants:equivalent\n", (3, "", None, "", "")),
-        ("//mutants:equivalent return\n", (3, "return", None, "", "")),
-        ("//mutants:equivalent return 12\n", (3, "return", None, "", "12")),
-        ("//mutants:equivalent return 12 -\n", (3, "return", 12, "-", "")),
-        (
-            "//mutants:equivalent  return \t 12  -  why  not  \n",
-            (3, "return", 12, "-", "why  not"),
+            "\tif x < 0 { //mutants:equivalent branch 2 ! - as //mutants:equivalent\n",
+            (2, ("branch", 2, "!", "-"), "as //mutants:equivalent"),
         ),
         (
-            "//mutants:equivalent return the sign is total\n",
-            (3, "return", None, "", "the sign is total"),
+            "//mutants:equivalent  return \t 12  5   0  why  not  \n",
+            (3, ("return", 12, "5", "0"), "why  not"),
         ),
-        (
-            "//mutants:equivalent return 2nd value why\n",
-            (3, "return", None, "", "2nd value why"),
-        ),
+        ("//mutants:equivalent return 12 5 0\n", (3, ("return", 12, "5", "0"), "")),
     ],
 )
 def test_a_record_is_its_mutant_its_reason_and_its_site(
-    text: str, want: tuple[int, str, int | None, str, str]
+    text: str, want: tuple[int, tuple[str, int, str, str], str]
 ) -> None:
-    """Type, column, written text, then the reason; code before: own line."""
+    """Type, column, original, written, the reason; code before: own line."""
+    site, name, reason = want
     assert mutants_go.records_in("x.go", f"package x\n{text}") == [
-        mutants_go.Record("x.go", 2, *want)
+        mutants_go.Record("x.go", 2, site, name[0], mutants_go.Name(*name), reason)
     ]
+
+
+@pytest.mark.parametrize(
+    ("fields", "kind", "reason"),
+    [
+        ("", "", ""),
+        (" return", "return", ""),
+        (" return 12", "return", "12"),
+        (" return 12 0", "return", "12 0"),
+        (" return the sign is total", "return", "the sign is total"),
+        (" return 2nd value is why", "return", "2nd value is why"),
+    ],
+)
+def test_a_record_without_the_three_fields_names_no_mutant(
+    fields: str, kind: str, reason: str
+) -> None:
+    """The type is read, and what follows it is a reason for nothing."""
+    assert mutants_go.records_in("x.go", f"//mutants:equivalent{fields}\n") == [
+        mutants_go.Record("x.go", 1, 2, kind, None, reason)
+    ]
+
+
+def test_a_stack_of_records_has_the_line_below_it_as_its_site() -> None:
+    """In file order; a line with code ends the run and is its own site."""
+    mark = "//mutants:equivalent k 1 a b c"
+    text = f"{mark}\n\t{mark}\nx() {mark}\n{mark}\n\n{mark}\n"
+    read = [(r.line, r.site) for r in mutants_go.records_in("x.go", text)]
+    assert read == [(1, 3), (2, 3), (3, 3), (4, 5), (6, 7)]
 
 
 @pytest.mark.parametrize(

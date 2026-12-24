@@ -2918,28 +2918,30 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   red by name: it drops whole files from the run and the count, a
   denominator bought.
 - **An equivalent mutant is recorded at its site**:
-  `//mutants:equivalent <type> <column> <written> <reason>` (#3130),
-  trailing the line or alone on the line above. The leg reads `type`,
-  `column`, `original` and `mutated` from the report, does not judge a
-  report without them, and names each mutant as `path:line:column type
-  original -> mutated`; `<written>` is `mutated` with its whitespace
-  removed, `-` when it is empty. A record explains the one survivor it
-  names: gomu writes up to five mutants of one type on one comparison,
-  and a record matched by type and line alone hid the rest. Red by name
-  with no reason, with no column and written text (the form before
-  #3130), when what survives at its site is another mutant, which the
-  message names, on a mutant no test runs, beside another record of the
-  same mutant, or matching nothing (stale). "Excluded" is the number of
-  sound records in the tree, the same in every shard, because the totals
-  across shards take it once.
-- **Type, column and written text do not always name one mutant**
-  (probed on v0.3.0, 2026-12-24, on a module of five functions). In
-  `return "x", "y"` gomu gives both `return_zero_value` mutants the
-  statement's column, and in `a + b - c` it gives both operators'
-  mutants the column of `a`: two mutants, told apart only by `original`,
-  and each takes a record of its own. In `a && b && c` it reports `&&`
-  to `||` twice at `a`, and applies each to the first operator it finds
-  there: one mutant run twice, which one record explains.
+  `//mutants:equivalent <type> <column> <original> <written> <reason>`
+  (#3130), trailing the line or alone above it, where records stack: a
+  run of record-only lines has the line below it as its site. The leg
+  reads `type`, `column`, `original` and `mutated` from the report, does
+  not judge a report without them, and names each mutant as
+  `path:line:column type original -> mutated`. The record is that name
+  with the arrow left out, each text with its whitespace removed and `-`
+  when it is empty. It explains the one survivor it names: gomu writes
+  up to five mutants of one type on one comparison, and a record matched
+  by type and line alone hid the rest. Red by name with no reason, in
+  the form before #3130, when only other mutants survive at its site,
+  each of which the message names, on a mutant no test runs, beside
+  another record of the same mutant, or matching nothing (stale).
+  "Excluded" is the number of sound records in the tree, the same in
+  every shard, because the totals across shards take it once.
+- **Nothing less than all four fields names a mutant** (probed on
+  v0.3.0, 2026-12-24). In `a + b - c` gomu gives both operators' mutants
+  the column of `a`, and in `return "x", "y"` both literals' the
+  statement's: two mutants that write the same text at one column, told
+  apart by `original` alone.
+- **Results alike in every field are one mutant.** For `a && b && c`
+  gomu reports `&&` to `||` twice at `a`, and applies each to the first
+  operator it finds there, so the second is never mutated. The leg
+  counts them once: a survivor if any survived, killed only if all were.
 - **A comparison's equivalent mutant is recorded, not classified by the
   leg** (#3130). A length is never negative and no string sorts before
   the empty one, so `len(x) == 0` to `<=`, `len(x) > 0` to `!=`,
