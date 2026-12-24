@@ -445,7 +445,8 @@ def go_name(flag: str) -> str:
         The flag by one dash, though go takes two, without its `=value`.
 
     """
-    return "-" + flag.lstrip("-").partition("=")[0]
+    name = flag.partition("=")[0]
+    return name[1:] if name.startswith("--") else name
 
 
 def go_parted(words: Sequence[str]) -> tuple[list[list[str]], list[str]]:
@@ -487,6 +488,23 @@ def listed(line: str) -> str:
     return file if sep else ""
 
 
+def pytest_given(command: Sequence[str]) -> list[str] | None:
+    """Read the arguments a command gives pytest, in either way of starting it.
+
+    Returns:
+        Every word after `pytest` or `<python> -m pytest`; None when the
+        command is neither.
+
+    """
+    match command:
+        case [program, *given] if Path(program).name == "pytest":
+            return given
+        case [program, "-m", "pytest", *given] if PYTHONS.fullmatch(Path(program).name):
+            return given
+        case _:
+            return None
+
+
 def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
     """Give a pytest run its share of its test files.
 
@@ -496,16 +514,11 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
         `true` for a shard that holds none; None when it is not one.
 
     """
-    words = list(command)
-    first = Path(words[0]).name
-    if first == "pytest":
-        given = words[1:]
-    elif PYTHONS.fullmatch(first) and words[1:3] == ["-m", "pytest"]:
-        given = words[3:]
-    else:
+    given = pytest_given(command)
+    if given is None:
         return None
     listing = [
-        *words,
+        *command,
         "--collect-only",
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
@@ -524,7 +537,7 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
         else ["--junitxml", str(report), "-o", "junit_family=xunit1"]
     )
     others = [f"--deselect={file}::" for file in every if file not in mine]
-    return Handed([*words, *recorded, *others])
+    return Handed([*command, *recorded, *others])
 
 
 def share(command: Sequence[str], k: int, n: int) -> Handed:
