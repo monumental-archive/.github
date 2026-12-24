@@ -71,20 +71,19 @@ Then, where the tree's lockfile pins vitest, it READS its own arguments
 measurement is a few flags on the run's own command line.
 
     typescript  in a tree with a tracked root lockfile that pins vitest
-             and exactly one coverage provider, the first argument whose
-             basename is `vitest`, with only pnpm (`pnpm`, `pnpm exec`)
-             before it, is the run: `run` is inserted where it has no
-             subcommand, and the provider, the json-summary and
-             lcov reporters and a reports directory in the run's
-             directory are appended (coverage_js_runner.py reads the
-             command). A vitest subcommand other than `run`, or no
-             vitest argument, leaves the command unchanged. A
-             `--coverage` argument of the command's own is refused by
-             name. The reports directory is the task's own, under the
-             run's `typescript` (#2407), so a repository's vitest suites
-             may be tasks of their own in one run: coverage:check reads
-             every one into one figure. A second vitest run inside one
-             task is refused by name: one task is one suite.
+             and exactly one coverage provider, a vitest run, with
+             nothing or only pnpm (`pnpm`, `pnpm exec`) before it
+             (shard_runner.py reads the command): `run` is inserted
+             where it has no subcommand, and the provider, the
+             json-summary and lcov reporters and a reports directory in
+             the run's directory are appended (coverage_js_runner.py).
+             Any other command goes unchanged. A `--coverage` argument
+             of the command's own is refused by name. The reports
+             directory is the task's own, under the run's `typescript`
+             (#2407), so a repository's vitest suites may be tasks of
+             their own in one run: coverage:check reads every one into
+             one figure. A second vitest run inside one task is refused
+             by name: one task is one suite.
 
 go.mod, Cargo.toml and the lockfile are asked of git, as every belt
 task asks whether a file is the repository's (#2013): a file on disk
@@ -227,15 +226,15 @@ def words(command: list[str]) -> list[str]:
     return [word for argument in command for word in argument.split()]
 
 
-def is_pytest(command: list[str]) -> bool:
-    """Ask the one recogniser whether a command is a pytest run.
+def run_of(name: str, command: list[str]) -> shard_runner.Run | None:
+    """Read a command as one named runner's run.
 
     Returns:
-        True for `pytest …`.
+        The run, or None where the command runs another runner or none.
 
     """
     run = shard_runner.runner(command)
-    return run is not None and run.name == "pytest"
+    return run if run is not None and run.name == name else None
 
 
 def measure_python(command: list[str], run: Path, root: str) -> list[str]:
@@ -257,7 +256,7 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
         The command, rewritten, or as given when it is no pytest run.
 
     """
-    if not is_pytest(command):
+    if run_of("pytest", command) is None:
         return command
     python, *module = shard_runner.pytest_command(command)
     rc = run / "coverage.rc"
@@ -424,9 +423,9 @@ def measure_typescript(
     """Hand the run's own vitest the leg's flags (#2105).
 
     vitest and its provider are the tracked root lockfile's, read by
-    coverage_js_runner.py, which also reads the command: the vitest run
-    with the leg's flags, or None when the command is not one, and a
-    coverage flag of the command's own refused. The reports go to a
+    coverage_js_runner.py, which also writes the run with the leg's
+    flags and refuses a coverage flag of the command's own. A command
+    that is no vitest run goes as it is. The reports go to a
     directory of the task's own under the run's `typescript` (#2407),
     made exclusively: each of a repository's vitest tasks has its own,
     and coverage:check reads every one into one figure. One there
@@ -447,10 +446,11 @@ def measure_typescript(
     provider = coverage_js_runner.provider(Path(root))
     if provider not in JS_MEASURED:
         return command
-    directory = run / "typescript" / task_directory(task)
-    measured = coverage_js_runner.measured_run(provider, str(directory), command)
-    if measured is None:
+    vitest = run_of("vitest", command)
+    if vitest is None:
         return command
+    directory = run / "typescript" / task_directory(task)
+    measured = coverage_js_runner.measured_run(provider, str(directory), vitest)
     if not task:
         msg = "no task names this vitest run (MISE_TASK_NAME is unset):"
         raise findings.RefusedError(
@@ -517,7 +517,7 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
     run = env.get("ORG_COVERAGE_RUN")
     if run and Path(root := toplevel(), ".coverage-floor").is_file():
         command = measure(command, env, Path(run), root)
-    elif is_pytest(command):
+    elif run_of("pytest", command) is not None:
         command = shard_runner.pytest_command(command)
     return command, reader
 

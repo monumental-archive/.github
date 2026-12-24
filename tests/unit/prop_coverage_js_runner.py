@@ -6,11 +6,12 @@ over generated lockfile entries and `measured` command lines:
 - Invariance (V): `providers` names exactly the vitest coverage
   providers a lockfile's entries carry, bare or quoted and in any
   order, and nothing for a package whose name only begins like one.
-- Invariance (V): `measured_run` keeps every word of a vitest run
-  behind any launcher the leg knows, in order, inserts `run` only where
-  there is no subcommand, and appends the coverage flags last (#2105).
-- Refusal (R): vitest behind any other command, or no vitest at all,
-  is left unchanged: never a run the leg would measure.
+- Invariance (V): the run shard_runner.runner reads off a command keeps,
+  through `measured_run`, every word behind any launcher it knows, in
+  order, `run` inserted only where there is no subcommand, and the
+  coverage flags last (#2105).
+- Refusal (R): vitest behind any other command, or no vitest at all, is
+  read as no vitest run: never one the leg would measure.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -21,6 +22,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_js_runner as cj
+from belt import shard_runner
 
 VERSION = st.from_regex(r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 # pnpm's two spellings of an entry, for a package at a version.
@@ -77,7 +79,7 @@ def not_subcommand(word: str) -> bool:
         True for a file filter or an option.
 
     """
-    return word not in cj.SUBCOMMANDS
+    return word not in shard_runner.SUBCOMMANDS
 
 
 ARGS = st.lists(WORD.filter(not_subcommand), max_size=4)
@@ -88,7 +90,9 @@ SUBCOMMAND = (RUN, NONE)
 
 
 # Known launchers measured; any other command left as it is.
-@given(st.sampled_from(cj.LAUNCHERS), BINARY, st.sampled_from(SUBCOMMAND), ARGS)
+@given(
+    st.sampled_from(shard_runner.LAUNCHERS), BINARY, st.sampled_from(SUBCOMMAND), ARGS
+)
 def test_a_known_launcher_keeps_its_words(
     launcher: tuple[str, ...], binary: str, run: list[str], args: list[str]
 ) -> None:
@@ -96,9 +100,11 @@ def test_a_known_launcher_keeps_its_words(
     head = [*launcher, binary]
     given_words = [*run, *args]
     rest = given_words if given_words[:1] == ["run"] else ["run", *given_words]
-    got = cj.measured_run("v8", "/d", [*head, *given_words])
-    if got is None:
+    vitest = shard_runner.runner([*head, *given_words])
+    if vitest is None:
         pytest.fail("a vitest run behind a known launcher went unmeasured")
+    assert vitest.name == "vitest"
+    got = cj.measured_run("v8", "/d", vitest)
     assert got[: len(head)] == head
     assert got[len(head) : len(head) + len(rest)] == rest
     tail = got[len(head) + len(rest) :]
@@ -112,11 +118,12 @@ def test_an_unknown_launcher_is_unchanged(
     prefix: str, binary: str, args: list[str]
 ) -> None:
     """Never measured, so the leg's report names the remedy."""
-    assert cj.measured_run("v8", "/d", [prefix, binary, *args]) is None
+    read = shard_runner.runner([prefix, binary, *args])
+    assert read is None or read.name != "vitest"
 
 
 @given(ARGS)
 def test_no_vitest_is_unchanged(args: list[str]) -> None:
     """A command naming no vitest is not the leg's."""
-    command = ["pytest", *(a for a in args if a != "vitest")]
-    assert cj.measured_run("v8", "/d", command) is None
+    read = shard_runner.runner(["sh", *(a for a in args if a != "vitest")])
+    assert read is None or read.name != "vitest"

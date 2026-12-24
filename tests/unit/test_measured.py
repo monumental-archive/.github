@@ -1020,10 +1020,11 @@ def test_the_run_carries_the_flags_and_the_run_directory(vitest_tree: Measured) 
         ["pnpm", "exec", "vitest", "list"],
         ["pnpm", "run", "lint"],
         ["npx", "vitest", "run"],
+        ["go", "test", "./..."],
     ],
 )
 def test_what_is_not_a_run_is_unchanged(vitest_tree: Measured, argv: list[str]) -> None:
-    """`vitest list`, no vitest argument, or a launcher that is not pnpm's."""
+    """`vitest list`, no vitest, a launcher not pnpm's, or another runner."""
     assert argv == reached(argv).argv
     assert not (vitest_tree.run_dir / "typescript").exists()
 

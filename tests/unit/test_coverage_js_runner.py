@@ -1,7 +1,8 @@
 """Tests for coverage_js_runner.py's readers (#1659, #2105, #3084).
 
-The provider a tree's lockfile pins beside vitest, and the vitest run
-`measured` reads off its own command line (`measured_run`).
+The provider a tree's lockfile pins beside vitest, and the measured form
+of a vitest run (`measured_run`). What counts as a vitest run is
+tests/unit/test_shard_runner.py's.
 """
 
 from typing import TYPE_CHECKING
@@ -10,6 +11,7 @@ import pytest
 
 from belt import coverage_js_runner as cj
 from belt import findings
+from belt.shard_runner import Run
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -75,41 +77,20 @@ FLAGS = [
 ]
 
 
-def test_a_launched_run_gains_the_flags() -> None:
-    """`pnpm exec vitest run x`: the five flags appended."""
-    command = ["pnpm", "exec", "vitest", "run", "x"]
-    got = cj.measured_run("v8", "/run/typescript", command)
-    assert got == [*command, *FLAGS]
-
-
-def test_no_subcommand_is_run() -> None:
-    """A bare vitest is its watch mode; `run` is inserted."""
-    got = cj.measured_run(
-        "v8", "/run/typescript", ["node_modules/.bin/vitest", "--silent"]
-    )
-    assert ["node_modules/.bin/vitest", "run", "--silent", *FLAGS] == got
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["vitest", "list"],
-        ["bunx", "vitest", "run"],
-        ["npx", "vitest", "run"],
-        ["python3", "-m", "unittest"],
-        [],
-    ],
-)
-def test_what_is_not_a_run_is_unchanged(command: list[str]) -> None:
-    """Another subcommand, another launcher, or no vitest: nothing."""
-    assert cj.measured_run("v8", "/run/typescript", command) is None
+def test_a_run_gains_the_flags() -> None:
+    """`run` its subcommand, its own arguments, then the five flags."""
+    run = Run("vitest", ["pnpm", "exec", "vitest"], ["--silent", "x"])
+    got = cj.measured_run("v8", "/run/typescript", run)
+    assert got == ["pnpm", "exec", "vitest", "run", "--silent", "x", *FLAGS]
 
 
 def test_a_coverage_flag_of_its_own_is_refused() -> None:
     """The leg owns the coverage flags: refused, named."""
     with pytest.raises(findings.RefusedError) as refused:
         cj.measured_run(
-            "v8", "/run/typescript", ["vitest", "run", "--coverage.enabled=false"]
+            "v8",
+            "/run/typescript",
+            Run("vitest", ["vitest"], ["--coverage.enabled=false"]),
         )
     assert (refused.value.subject, refused.value.status) == ("", 1)
     assert str(refused.value) == (
@@ -122,6 +103,7 @@ def test_a_coverage_flag_of_its_own_is_refused() -> None:
 
 def test_an_istanbul_run_gains_its_provider() -> None:
     """The provider flag names the one the caller read."""
-    got = cj.measured_run("istanbul", "/run/typescript", ["vitest"])
+    run = Run("vitest", ["vitest"], [])
+    got = cj.measured_run("istanbul", "/run/typescript", run)
     flags = [flag.replace("=v8", "=istanbul") for flag in FLAGS]
     assert got == ["vitest", "run", *flags]

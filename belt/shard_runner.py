@@ -2,7 +2,7 @@
 
 `runner` reads which of four runners a test command runs, or none, and
 starts nothing (#3094). `share` and `measured` ask it, and nothing else
-decides what a pytest run is.
+says which runner a command runs.
 
 `measured` calls `share` whenever ORG_SHARD names a shard other than
 1/1 (belt/shard.py), with the command the repository's `test` task gave
@@ -94,7 +94,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, pytest_env, pytest_run, shard
-from belt.coverage_js_runner import LAUNCHERS, SUBCOMMANDS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -188,6 +187,28 @@ GO_BUILD = frozenset({
     "-tags",
     "-trimpath",
     "-toolexec",
+})
+
+# What may stand before `vitest` in a run: pnpm's ways of running a
+# dependency's binary, or nothing. A path ending in `/vitest`
+# (`node_modules/.bin/vitest`) is the binary itself.
+LAUNCHERS = (
+    (),
+    ("pnpm",),
+    ("pnpm", "exec"),
+)
+
+# vitest subcommands other than `run`; a command given one of them is not
+# the suite's run. An argument that is none of them is a file filter or
+# an option, which `vitest run` takes as it is.
+SUBCOMMANDS = frozenset({
+    "watch",
+    "dev",
+    "bench",
+    "init",
+    "list",
+    "related",
+    "typecheck",
 })
 
 # The vitest protocol's variables (the module's docstring).

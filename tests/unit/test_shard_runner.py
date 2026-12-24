@@ -325,6 +325,9 @@ NO_RUNNER = [
     pytest.param("env pytest tests", id="pytest-not-first"),
     pytest.param("echo vitest", id="vitest-not-launched"),
     pytest.param("vitest watch src", id="vitest-not-run"),
+    pytest.param("vitest list", id="vitest-list"),
+    pytest.param("npx vitest run", id="vitest-by-npx"),
+    pytest.param("bunx vitest run", id="vitest-by-bunx"),
     pytest.param("cargo test --workspace", id="cargo-not-nextest"),
     pytest.param("cargo nextest archive", id="nextest-not-run"),
     pytest.param("go vet ./...", id="go-not-test"),
@@ -333,7 +336,7 @@ NO_RUNNER = [
 ]
 
 
-@pytest.mark.parametrize("line", NO_RUNNER)
+@pytest.mark.parametrize("line", [*NO_RUNNER, pytest.param("", id="no-word")])
 def test_a_command_that_runs_none(line: str) -> None:
     """No runner: a pytest run's one spelling is `pytest …` (#3094)."""
     assert shard_runner.runner(line.split()) is None
