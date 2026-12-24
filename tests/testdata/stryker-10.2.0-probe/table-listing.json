@@ -1,0 +1,156 @@
+{
+  "src/table.ts": {
+    "mutants": [
+      {
+        "id": "0",
+        "location": {
+          "end": {
+            "column": 2,
+            "line": 5
+          },
+          "start": {
+            "column": 71,
+            "line": 1
+          }
+        },
+        "mutatorName": "ObjectLiteral",
+        "replacement": "{}"
+      },
+      {
+        "id": "1",
+        "location": {
+          "end": {
+            "column": 43,
+            "line": 2
+          },
+          "start": {
+            "column": 11,
+            "line": 2
+          }
+        },
+        "mutatorName": "ObjectLiteral",
+        "replacement": "{}"
+      },
+      {
+        "id": "2",
+        "location": {
+          "end": {
+            "column": 28,
+            "line": 2
+          },
+          "start": {
+            "column": 20,
+            "line": 2
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "3",
+        "location": {
+          "end": {
+            "column": 41,
+            "line": 2
+          },
+          "start": {
+            "column": 36,
+            "line": 2
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "4",
+        "location": {
+          "end": {
+            "column": 43,
+            "line": 3
+          },
+          "start": {
+            "column": 11,
+            "line": 3
+          }
+        },
+        "mutatorName": "ObjectLiteral",
+        "replacement": "{}"
+      },
+      {
+        "id": "5",
+        "location": {
+          "end": {
+            "column": 28,
+            "line": 3
+          },
+          "start": {
+            "column": 20,
+            "line": 3
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "6",
+        "location": {
+          "end": {
+            "column": 41,
+            "line": 3
+          },
+          "start": {
+            "column": 36,
+            "line": 3
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "7",
+        "location": {
+          "end": {
+            "column": 43,
+            "line": 4
+          },
+          "start": {
+            "column": 11,
+            "line": 4
+          }
+        },
+        "mutatorName": "ObjectLiteral",
+        "replacement": "{}"
+      },
+      {
+        "id": "8",
+        "location": {
+          "end": {
+            "column": 28,
+            "line": 4
+          },
+          "start": {
+            "column": 20,
+            "line": 4
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "9",
+        "location": {
+          "end": {
+            "column": 41,
+            "line": 4
+          },
+          "start": {
+            "column": 36,
+            "line": 4
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      }
+    ]
+  }
+}

@@ -80,6 +80,28 @@
     every test, `stryker run stryker.config.json --inPlace --mutate
     <the five files> --concurrency 2 --reporters
     json,progress-append-only`.
+- `stryker-10.2.0-probe/`, 2026-12-24 (#3121): what StrykerJS 10.2.0
+  made of two scratch projects, on node 24.12.0 and macOS arm64,
+  unedited beyond the whitespace biome formats JSON to and three paths:
+  the project's own directory, written `/probe`, the belt's, `/canon`,
+  and the leg's temporary one, `/scratch`. Each project: `pnpm add -D
+  @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0
+  vitest@5.1.2`; `stryker.config.json`
+  `{"testRunner":"vitest","plugins":["@stryker-mutator/vitest-runner"],"mutate":["src/**/*.ts"]}`;
+  one source, one test file.
+  - `table-listing.json`: the `files` that `stryker serve stdio`
+    answered `discover` with for `src/table.ts`, one object of three
+    rows, each `{ label: "Letter", code: "ltr" }`. 10 mutants, all
+    static.
+  - `check-listing.json`: the same for `src/check.ts`, a constant and a
+    function of an `if` that throws, `console.info` calls, one of them
+    under `// Stryker disable next-line StringLiteral: a log's words`,
+    and arrow functions; its text is in the reports. 33 mutants: 19
+    killed, 12 survived, 2 excluded.
+  - `check-whole.json`, `check-1-of-2.json`, `check-2-of-2.json`: the
+    report StrykerJS left for `belt mutants-typescript` under
+    MUTANTS_SHARD `1/1`, `1/2` and `2/2`, `belt/stryker_dealt.mjs`
+    loaded.
 - `security-config/`: what `audit:security-config` compares, as
   `tests/support/security_config.py` and
   `tests/unit/test_security_config.py` read it.

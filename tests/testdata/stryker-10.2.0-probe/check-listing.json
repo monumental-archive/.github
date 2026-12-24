@@ -1,0 +1,505 @@
+{
+  "src/check.ts": {
+    "mutants": [
+      {
+        "id": "0",
+        "location": {
+          "end": {
+            "column": 85,
+            "line": 1
+          },
+          "start": {
+            "column": 23,
+            "line": 1
+          }
+        },
+        "mutatorName": "ObjectLiteral",
+        "replacement": "{}"
+      },
+      {
+        "id": "1",
+        "location": {
+          "end": {
+            "column": 52,
+            "line": 1
+          },
+          "start": {
+            "column": 30,
+            "line": 1
+          }
+        },
+        "mutatorName": "ObjectLiteral",
+        "replacement": "{}"
+      },
+      {
+        "id": "2",
+        "location": {
+          "end": {
+            "column": 50,
+            "line": 1
+          },
+          "start": {
+            "column": 45,
+            "line": 1
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "3",
+        "location": {
+          "end": {
+            "column": 83,
+            "line": 1
+          },
+          "start": {
+            "column": 60,
+            "line": 1
+          }
+        },
+        "mutatorName": "ObjectLiteral",
+        "replacement": "{}"
+      },
+      {
+        "id": "4",
+        "location": {
+          "end": {
+            "column": 81,
+            "line": 1
+          },
+          "start": {
+            "column": 75,
+            "line": 1
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "5",
+        "location": {
+          "end": {
+            "column": 2,
+            "line": 16
+          },
+          "start": {
+            "column": 42,
+            "line": 3
+          }
+        },
+        "mutatorName": "BlockStatement",
+        "replacement": "{}"
+      },
+      {
+        "id": "6",
+        "location": {
+          "end": {
+            "column": 12,
+            "line": 4
+          },
+          "start": {
+            "column": 7,
+            "line": 4
+          }
+        },
+        "mutatorName": "ConditionalExpression",
+        "replacement": "true"
+      },
+      {
+        "id": "7",
+        "location": {
+          "end": {
+            "column": 12,
+            "line": 4
+          },
+          "start": {
+            "column": 7,
+            "line": 4
+          }
+        },
+        "mutatorName": "ConditionalExpression",
+        "replacement": "false"
+      },
+      {
+        "id": "8",
+        "location": {
+          "end": {
+            "column": 12,
+            "line": 4
+          },
+          "start": {
+            "column": 7,
+            "line": 4
+          }
+        },
+        "mutatorName": "EqualityOperator",
+        "replacement": "n <= 0"
+      },
+      {
+        "id": "9",
+        "location": {
+          "end": {
+            "column": 12,
+            "line": 4
+          },
+          "start": {
+            "column": 7,
+            "line": 4
+          }
+        },
+        "mutatorName": "EqualityOperator",
+        "replacement": "n >= 0"
+      },
+      {
+        "id": "10",
+        "location": {
+          "end": {
+            "column": 4,
+            "line": 6
+          },
+          "start": {
+            "column": 14,
+            "line": 4
+          }
+        },
+        "mutatorName": "BlockStatement",
+        "replacement": "{}"
+      },
+      {
+        "id": "12",
+        "location": {
+          "end": {
+            "column": 31,
+            "line": 5
+          },
+          "start": {
+            "column": 21,
+            "line": 5
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "14",
+        "location": {
+          "end": {
+            "column": 25,
+            "line": 7
+          },
+          "start": {
+            "column": 16,
+            "line": 7
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "16",
+        "location": {
+          "end": {
+            "column": 21,
+            "line": 9
+          },
+          "start": {
+            "column": 16,
+            "line": 9
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\"",
+        "statusReason": "a log's words",
+        "status": "Ignored"
+      },
+      {
+        "id": "17",
+        "location": {
+          "end": {
+            "column": 33,
+            "line": 9
+          },
+          "start": {
+            "column": 23,
+            "line": 9
+          }
+        },
+        "mutatorName": "ArrayDeclaration",
+        "replacement": "[]"
+      },
+      {
+        "id": "18",
+        "location": {
+          "end": {
+            "column": 32,
+            "line": 9
+          },
+          "start": {
+            "column": 27,
+            "line": 9
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\"",
+        "statusReason": "a log's words",
+        "status": "Ignored"
+      },
+      {
+        "id": "19",
+        "location": {
+          "end": {
+            "column": 41,
+            "line": 10
+          },
+          "start": {
+            "column": 16,
+            "line": 10
+          }
+        },
+        "mutatorName": "ArrayDeclaration",
+        "replacement": "[]"
+      },
+      {
+        "id": "20",
+        "location": {
+          "end": {
+            "column": 4,
+            "line": 13
+          },
+          "start": {
+            "column": 53,
+            "line": 10
+          }
+        },
+        "mutatorName": "BlockStatement",
+        "replacement": "{}"
+      },
+      {
+        "id": "22",
+        "location": {
+          "end": {
+            "column": 30,
+            "line": 11
+          },
+          "start": {
+            "column": 18,
+            "line": 11
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "``"
+      },
+      {
+        "id": "23",
+        "location": {
+          "end": {
+            "column": 35,
+            "line": 11
+          },
+          "start": {
+            "column": 32,
+            "line": 11
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      },
+      {
+        "id": "24",
+        "location": {
+          "end": {
+            "column": 25,
+            "line": 12
+          },
+          "start": {
+            "column": 12,
+            "line": 12
+          }
+        },
+        "mutatorName": "MethodExpression",
+        "replacement": "x.name"
+      },
+      {
+        "id": "26",
+        "location": {
+          "end": {
+            "column": 38,
+            "line": 14
+          },
+          "start": {
+            "column": 16,
+            "line": 14
+          }
+        },
+        "mutatorName": "ArrowFunction",
+        "replacement": "() => undefined"
+      },
+      {
+        "id": "27",
+        "location": {
+          "end": {
+            "column": 34,
+            "line": 15
+          },
+          "start": {
+            "column": 10,
+            "line": 15
+          }
+        },
+        "mutatorName": "ConditionalExpression",
+        "replacement": "true"
+      },
+      {
+        "id": "28",
+        "location": {
+          "end": {
+            "column": 34,
+            "line": 15
+          },
+          "start": {
+            "column": 10,
+            "line": 15
+          }
+        },
+        "mutatorName": "ConditionalExpression",
+        "replacement": "false"
+      },
+      {
+        "id": "29",
+        "location": {
+          "end": {
+            "column": 34,
+            "line": 15
+          },
+          "start": {
+            "column": 10,
+            "line": 15
+          }
+        },
+        "mutatorName": "LogicalOperator",
+        "replacement": "n > 5 || said.length > 1"
+      },
+      {
+        "id": "30",
+        "location": {
+          "end": {
+            "column": 15,
+            "line": 15
+          },
+          "start": {
+            "column": 10,
+            "line": 15
+          }
+        },
+        "mutatorName": "ConditionalExpression",
+        "replacement": "true"
+      },
+      {
+        "id": "31",
+        "location": {
+          "end": {
+            "column": 15,
+            "line": 15
+          },
+          "start": {
+            "column": 10,
+            "line": 15
+          }
+        },
+        "mutatorName": "EqualityOperator",
+        "replacement": "n >= 5"
+      },
+      {
+        "id": "32",
+        "location": {
+          "end": {
+            "column": 15,
+            "line": 15
+          },
+          "start": {
+            "column": 10,
+            "line": 15
+          }
+        },
+        "mutatorName": "EqualityOperator",
+        "replacement": "n <= 5"
+      },
+      {
+        "id": "33",
+        "location": {
+          "end": {
+            "column": 34,
+            "line": 15
+          },
+          "start": {
+            "column": 19,
+            "line": 15
+          }
+        },
+        "mutatorName": "ConditionalExpression",
+        "replacement": "true"
+      },
+      {
+        "id": "34",
+        "location": {
+          "end": {
+            "column": 34,
+            "line": 15
+          },
+          "start": {
+            "column": 19,
+            "line": 15
+          }
+        },
+        "mutatorName": "EqualityOperator",
+        "replacement": "said.length >= 1"
+      },
+      {
+        "id": "35",
+        "location": {
+          "end": {
+            "column": 34,
+            "line": 15
+          },
+          "start": {
+            "column": 19,
+            "line": 15
+          }
+        },
+        "mutatorName": "EqualityOperator",
+        "replacement": "said.length <= 1"
+      },
+      {
+        "id": "36",
+        "location": {
+          "end": {
+            "column": 47,
+            "line": 15
+          },
+          "start": {
+            "column": 37,
+            "line": 15
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "``"
+      },
+      {
+        "id": "37",
+        "location": {
+          "end": {
+            "column": 57,
+            "line": 15
+          },
+          "start": {
+            "column": 50,
+            "line": 15
+          }
+        },
+        "mutatorName": "StringLiteral",
+        "replacement": "\"\""
+      }
+    ]
+  }
+}

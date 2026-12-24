@@ -11,14 +11,15 @@ schema 1.0: per mutant `mutatorName`, `replacement`, `status`,
 `testdata/stryker-10.1.1-report.json` (`testdata/SOURCE.md` gives its
 recipe, #2638).
 
-Asked to `serve`, the stub answers with the planted report's own
-mutants as a listing, or the one a row plants, and waits to be ended
-(#2996; tests/unit/test_stryker_discover.py holds the exchange). Asked
-to `run`, it logs its arguments, may change a tracked file (as an
-interrupted in-place run would leave it), copies the planted report to
-`reports/mutation/mutation.json` and exits with the planted status.
-Every row asserts the exact output, so a row cannot pass by stopping
-somewhere else.
+Asked to `serve`, the stub answers with the planted report's own mutants
+as a listing, or the one a row plants, and waits to be ended (#2996;
+tests/unit/test_stryker_discover.py holds the exchange). Asked to `run`,
+it logs its arguments, may change a tracked file (as an interrupted
+in-place run would leave it), copies the planted report to
+`reports/mutation/mutation.json` and exits with the planted status. The
+config a weekly run is given is kept beside its log for a row to read,
+and its directory is `SCRATCH` in it. Every row asserts the exact
+output, so a row cannot pass by stopping somewhere else.
 
 The gate's rows read what StrykerJS 10.1.1 and vitest 5.1.2 made of one
 scratch project, recorded in `testdata/stryker-10.1.1-probe/`: vitest's
@@ -27,9 +28,9 @@ and the report of one whole run.
 """
 
 import json
-import re
 import shutil
 import subprocess
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -70,7 +71,14 @@ RED_TAIL = (
 
 
 STRYKER_STUB = """#!/usr/bin/env bash
-printf 'stryker %s\\n' "$*" >> "${PLANT_LOG}"
+said="$*"
+if [[ $1 == run && $2 == */* ]]; then
+  scratch="${2%/*}"
+  said="${said/"${scratch}"/SCRATCH}"
+  printf '%s' "${scratch}" > "${PLANT_SCRATCH}"
+  cp "${scratch}"/* "${PLANT_SCRATCH%/*}"
+fi
+printf 'stryker %s\\n' "${said}" >> "${PLANT_LOG}"
 if [[ $1 == serve ]]; then
   cat > /dev/null
   cat "${PLANT_ANSWER}"
@@ -103,18 +111,18 @@ BOTH = "--allowEmpty --dryRunTimeoutMinutes 360"
 CALLS = [
     SERVED,
     (
-        "stryker run stryker.config.json --inPlace --mutate src/add.ts"
+        "stryker run SCRATCH/stryker.config.json --inPlace"
         f" {BOTH} --reporters json,progress-append-only"
     ),
 ]
-# The share line every run of the planted one-file tree prints first.
-SHARED = f"{LABEL}: shard 1/1: 1 of 1 files"
 # The line under a survivor whose report names no test that ran.
 NONE_RAN = "    tests ran: none recorded"
 # StrykerJS 10.1.1's own report over a recorded project
 # (tests/testdata/SOURCE.md): 8 mutants, two of them survivors.
 RECORDED = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-report.json"
 PROBE = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-probe"
+# What StrykerJS 10.2.0 made of two files under the weekly run's own config.
+DEALT = Path(__file__).parents[1] / "testdata" / "stryker-10.2.0-probe"
 
 
 def mutant(
@@ -189,6 +197,16 @@ def listing_of(*mutants: dict[str, object]) -> dict[str, object]:
     return {"src/add.ts": {"mutants": listed}} if listed else {}
 
 
+def dealt(count: int) -> str:
+    """Spell the line a whole run prints first.
+
+    Returns:
+        Shard 1/1's line, dealt every mutant.
+
+    """
+    return f"{LABEL}: shard 1/1: {count} of {count} mutants"
+
+
 KILLED = (mutant("Killed", 1), mutant("Timeout", 2, mutator="BlockStatement"))
 
 
@@ -223,12 +241,17 @@ class Planted:
         self.planted = self.tmp / "report.json"
         self.planted.touch()
         self.answer = self.tmp / "answer"
+        # A copy of the config a weekly run is given, and where it was.
+        self.given = self.tmp / "given"
+        self.given.mkdir()
+        self.scratch = self.given / "scratch"
         self.listed()
         self.summary = self.tmp / "summary"
         for name, value in {
             "PLANT_LOG": str(self.log),
             "PLANT_REPORT": str(self.planted),
             "PLANT_ANSWER": str(self.answer),
+            "PLANT_SCRATCH": str(self.scratch),
             "MUTANTS_SUMMARY_DIR": str(self.summary),
             "CI": "true",
         }.items():
@@ -291,6 +314,16 @@ class Planted:
         status = launcher.ended(lambda: mutants_typescript.main([*argv]))
         out, err = self.capfd.readouterr()
         return Done(status, out, err), self.log.read_text().splitlines()
+
+    def given_config(self) -> dict[str, object]:
+        """Read the config the leg gave StrykerJS.
+
+        Returns:
+            The config, decoded.
+
+        """
+        config = (self.given / "stryker.config.json").read_bytes()
+        return decoded.as_object(decoded.load_json(config), "config")
 
     def counts(self) -> str:
         """Read the counts the leg wrote for the totals job.
@@ -468,46 +501,320 @@ def test_another_config_form_and_a_refusal_are_both_said(
     assert log == []
 
 
-@pytest.mark.parametrize(("shard", "file"), [("1/2", "add"), ("2/2", "sub")])
-def test_a_shard_mutates_its_share_and_reports_its_shard(
-    planted_state: Planted, shard: str, file: str
-) -> None:
-    """Shards 1/2 and 2/2 of two files name the first and the last (#2199)."""
+def asking(planted: Planted) -> list[tuple[str, Selection]]:
+    """Record what each listing is asked of StrykerJS, and still ask it.
+
+    Returns:
+        The config and the selection of each, as they come.
+
+    """
+    asked: list[tuple[str, Selection]] = []
+    discover = stryker_discover.discover
+
+    def spy(stryker: str, config: str, selection: Selection) -> object:
+        asked.append((config, selection))
+        return discover(stryker, config, selection)
+
+    planted.monkeypatch.setattr(stryker_discover, "discover", spy)
+    return asked
+
+
+def test_every_shard_lists_the_whole_population(planted_state: Planted) -> None:
+    """Each asks for every file, whole, under the repository's config (#3121)."""
     planted_state.track("src/sub.ts", SOURCE)
     planted_state.plant(*KILLED)
-    done, log = planted_state.run_leg(MUTANTS_SHARD=shard)
+    asked = asking(planted_state)
+    for shard in ("1/2", "2/2"):
+        planted_state.run_leg(MUTANTS_SHARD=shard)
+    every = {"src/add.ts": (), "src/sub.ts": ()}
+    assert asked == [("stryker.config.json", every)] * 2
+
+
+def others(*mutants: dict[str, object]) -> list[dict[str, object]]:
+    """Report mutants as a run does those dealt to another shard.
+
+    Returns:
+        The mutants, ignored by the plugin.
+
+    """
+    why = {"status": "Ignored", "statusReason": "dealt to another shard"}
+    return [found | why for found in mutants]
+
+
+@pytest.mark.parametrize("shard", [1, 2])
+def test_a_shard_mutates_its_share_and_reports_its_shard(
+    planted_state: Planted, shard: int
+) -> None:
+    """Shards 1/2 and 2/2 of one file's two mutants: one each (#3121)."""
+    planted_state.plant(*KILLED)
+    mine, other = KILLED if shard == 1 else KILLED[::-1]
+    planted_state.planted.write_text(json.dumps(report(mine, *others(other))))
+    done, log = planted_state.run_leg(MUTANTS_SHARD=f"{shard}/2")
     assert done.returncode == 0, done.stderr
     want = [
-        f"{LABEL}: shard {shard}: 1 of 2 files",
+        f"{LABEL}: shard {shard}/2: 1 of 2 mutants",
         (
-            f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered,"
+            f"{LABEL}: 1 mutants, 1 killed, 0 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
         ),
     ]
     assert done.stdout.splitlines() == want
-    want = [
-        SERVED,
-        (
-            f"stryker run stryker.config.json --inPlace --mutate src/{file}.ts"
-            f" {BOTH} --reporters json,progress-append-only"
-        ),
+    assert log == CALLS
+    assert planted_state.given_config()["mutate"] == [
+        f"src/add.ts:{shard}:53-{shard}:58"
     ]
-    assert log == want
-    assert planted_state.counts() == f"{shard}\t2\t2\t0\t0\tshard\n"
+    assert planted_state.counts() == f"{shard}/2\t1\t1\t0\t0\tshard\n"
 
 
 def test_an_empty_share_runs_nothing_and_counts_zero(planted_state: Planted) -> None:
-    """More shards than files: the spare shard is a zero row, green."""
+    """More shards than pieces: the spare shard is a zero row, green."""
     planted_state.plant(*KILLED)
-    done, log = planted_state.run_leg(MUTANTS_SHARD="2/3")
+    done, log = planted_state.run_leg(MUTANTS_SHARD="3/3")
     assert done.returncode == 0, done.stderr
     want = [
-        f"{LABEL}: shard 2/3: 0 of 1 files",
-        f"{LABEL}: shard 2/3: no file to mutate, nothing run",
+        f"{LABEL}: shard 3/3: 0 of 2 mutants",
+        f"{LABEL}: shard 3/3: nothing to run",
+        (
+            f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 not covered,"
+            " 0 not viable, 0 excluded"
+        ),
     ]
     assert done.stdout.splitlines() == want
-    assert log == []
-    assert planted_state.counts() == "2/3\t0\t0\t0\t0\tshard\n"
+    assert log == [SERVED]
+    assert planted_state.counts() == "3/3\t0\t0\t0\t0\tshard\n"
+
+
+def test_a_share_of_exclusions_runs_nothing_and_counts_them(
+    planted_state: Planted,
+) -> None:
+    """Every mutant dealt is excluded at its site: judged with no run."""
+    planted_state.plant(mutant("Ignored", 4, reason="either sign"))
+    done, log = planted_state.run_leg()
+    assert done.returncode == 0, done.stderr
+    assert log == [SERVED]
+    assert planted_state.counts() == "1/1\t1\t0\t0\t1\tshard\n"
+
+
+def test_the_run_keeps_every_key_of_the_config_but_mutate(
+    planted_state: Planted,
+) -> None:
+    """Every key kept but `mutate`, and the plugin added to its own (#3121)."""
+    own = CONFIG | {
+        "appendPlugins": ["./own.js"],
+        "concurrency": 3,
+        "vitest": {"configFile": "vite.config.ts"},
+    }
+    planted_state.plant(*KILLED, config=own)
+    done, _ = planted_state.run_leg()
+    assert done.returncode == 0, done.stderr
+    plugin = Path(mutants_typescript.__file__).with_name("stryker_dealt.mjs")
+    assert plugin.is_file()
+    assert planted_state.given_config() == own | {
+        "mutate": ["src/add.ts:1:53-1:58", "src/add.ts:2:53-2:58"],
+        "appendPlugins": ["./own.js", str(plugin)],
+        "ignorers": ["dealt"],
+        "dealt": {
+            str(Path.cwd() / "src/add.ts"): [loc(1, 53, 1, 58), loc(2, 53, 2, 58)]
+        },
+    }
+
+
+@pytest.mark.parametrize("status", ["0", "3"])
+def test_the_runs_config_is_out_of_the_tree_and_goes_after_it(
+    planted_state: Planted, status: str
+) -> None:
+    """However StrykerJS ends, what the leg wrote for it is gone (#3121)."""
+    planted_state.plant(*KILLED)
+    planted_state.run_leg(PLANT_STATUS=status)
+    scratch = Path(planted_state.scratch.read_text())
+    assert not scratch.is_relative_to(planted_state.tree)
+    assert not scratch.exists()
+
+
+def test_an_append_plugins_that_is_no_list_is_red(planted_state: Planted) -> None:
+    """The plugin cannot be added to it: red by name, and nothing runs."""
+    planted_state.plant(*KILLED, config=CONFIG | {"appendPlugins": "own"})
+    done, log = planted_state.run_leg()
+    assert done.returncode == 1
+    assert done.stderr == f"{LABEL}: appendPlugins is not a list\n"
+    assert log == [SERVED]
+
+
+def test_another_shards_mutant_that_ran_here_is_red_by_name(
+    planted_state: Planted,
+) -> None:
+    """Passed over only when it is Ignored, whatever the reason (#3121)."""
+    planted_state.plant(*KILLED)
+    planted_state.planted.write_text(json.dumps(report(*KILLED)))
+    done, _ = planted_state.run_leg(MUTANTS_SHARD="1/2")
+    assert done.returncode == 1
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: not judged: Timeout, and not dealt to this shard:"
+            " src/add.ts:2:54: BlockStatement: a - b"
+        ),
+        RED_TAIL,
+    ]
+    assert not planted_state.summary.exists()
+
+
+def test_one_of_its_own_left_out_is_red_by_name(planted_state: Planted) -> None:
+    """The plugin left out what the deal gave: not judged, never uncovered."""
+    planted_state.plant(*KILLED)
+    planted_state.planted.write_text(json.dumps(report(KILLED[0], *others(KILLED[1]))))
+    done, _ = planted_state.run_leg()
+    assert done.returncode == 1
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: not judged: Ignored, and no site excludes it:"
+            " src/add.ts:2:54: BlockStatement: a - b"
+        ),
+        RED_TAIL,
+    ]
+    assert not planted_state.summary.exists()
+
+
+def recorded(name: str) -> object:
+    """Read what StrykerJS 10.2.0 wrote.
+
+    Returns:
+        The document, decoded.
+
+    """
+    return decoded.load_json((DEALT / f"{name}.json").read_bytes())
+
+
+TABLE = "src/table.ts"
+
+
+def test_the_pieces_of_a_table_are_its_own_mutant_and_its_rows() -> None:
+    """The recorded listing (#3121): the table's one mutant, three of each row."""
+    listing = stryker_discover.read_listing(recorded("table-listing"))
+    cut = mutants_typescript.pieces(listing)
+    assert [(piece.place, len(piece.mutants)) for piece in cut] == [
+        ((TABLE, 1, 71, 5, 2), 1),
+        ((TABLE, 2, 11, 2, 43), 3),
+        ((TABLE, 3, 11, 3, 43), 3),
+        ((TABLE, 4, 11, 4, 43), 3),
+    ]
+
+
+def test_no_nest_is_cut_below_its_first_level() -> None:
+    """A node two levels down stays with the one above it; a new nest does not."""
+
+    def at(line: int, column: int, end: int) -> Mutant:
+        return Mutant("a.ts", line, column, line, end, "ObjectLiteral", "{}")
+
+    outer, inner, deep, beside, apart = (
+        at(1, 1, 30),
+        at(1, 2, 20),
+        at(1, 3, 9),
+        at(1, 21, 29),
+        at(2, 1, 9),
+    )
+    elsewhere = apart._replace(path="b.ts")
+    cut = mutants_typescript.pieces([elsewhere, apart, beside, deep, inner, outer])
+    assert [piece.mutants for piece in cut] == [
+        [outer],
+        [inner, deep],
+        [beside],
+        [apart],
+        [elsewhere],
+    ]
+
+
+def test_a_node_that_starts_where_another_does_is_inside_the_longer() -> None:
+    """`f(...).g` over lines: the call begins where the whole does, and ends first."""
+    whole = Mutant("a.ts", 1, 1, 3, 9, "MethodExpression", "f()")
+    call = Mutant("a.ts", 1, 1, 2, 5, "CallExpression", ";")
+    cut = mutants_typescript.pieces([call, whole])
+    assert [piece.mutants for piece in cut] == [[whole], [call]]
+
+
+def loc(line: int, column: int, end_line: int, end_column: int) -> dict[str, object]:
+    """Spell a place as Babel does a node's `loc`.
+
+    Returns:
+        The place.
+
+    """
+    return {
+        "start": {"line": line, "column": column},
+        "end": {"line": end_line, "column": end_column},
+    }
+
+
+@pytest.mark.parametrize(
+    ("shard", "ranges", "live"),
+    [
+        (
+            "1/2",
+            ["1:70-5:1", "3:10-3:42"],
+            [(1, 70, 5, 1), (3, 10, 3, 42), (3, 19, 3, 27), (3, 35, 3, 40)],
+        ),
+        (
+            "2/2",
+            ["2:10-2:42", "4:10-4:42"],
+            [
+                *((2, 10, 2, 42), (2, 19, 2, 27), (2, 35, 2, 40)),
+                *((4, 10, 4, 42), (4, 19, 4, 27), (4, 35, 4, 40)),
+            ],
+        ),
+    ],
+)
+def test_each_shard_of_the_table_is_given_its_ranges_and_its_own_places(
+    planted_state: Planted,
+    shard: str,
+    ranges: list[str],
+    live: list[tuple[int, int, int, int]],
+) -> None:
+    """Columns the listing's less one, as StrykerJS reads both (#3121)."""
+    planted_state.plant()
+    planted_state.answers(recorded("table-listing"))
+    planted_state.run_leg(MUTANTS_SHARD=shard)
+    assert planted_state.given_config()["mutate"] == [
+        f"{TABLE}:{run}" for run in ranges
+    ]
+    assert planted_state.given_config()["dealt"] == {
+        str(Path.cwd() / TABLE): list(starmap(loc, live)),
+    }
+
+
+def test_a_place_its_site_excludes_is_not_live() -> None:
+    """Line 9 of the recorded file: two strings excluded, the array is not."""
+    listing = stryker_discover.read_listing(recorded("check-listing"))
+    line = {mutant: why for mutant, why in listing.items() if mutant.line == 9}
+    assert sorted(line.values(), key=str) == [None, "a log's words", "a log's words"]
+    assert mutants_typescript.live_places(line) == {
+        str(Path.cwd() / "src/check.ts"): [loc(9, 22, 9, 32)]
+    }
+
+
+def judged_as(planted: Planted, shard: str, name: str) -> tuple[list[str], list[int]]:
+    """Judge a recorded run of `src/check.ts` as the shard it was.
+
+    Returns:
+        Each survivor's line, and the counts written: mutants, killed,
+        survived and excluded.
+
+    """
+    planted.planted.write_text(json.dumps(recorded(name)))
+    done, _ = planted.run_leg(MUTANTS_SHARD=shard)
+    assert done.stderr.splitlines() == [RED_TAIL]
+    named = [line for line in done.stdout.splitlines() if "survived: " in line]
+    return named, [int(count) for count in planted.counts().split("\t")[1:5]]
+
+
+def test_the_shards_verdicts_are_the_whole_runs(planted_state: Planted) -> None:
+    """Two recorded shards of a file of calls, a throw and an exclusion (#3121)."""
+    planted_state.plant()
+    planted_state.answers(recorded("check-listing"))
+    whole, counts = judged_as(planted_state, "1/1", "check-whole")
+    first, one = judged_as(planted_state, "1/2", "check-1-of-2")
+    second, two = judged_as(planted_state, "2/2", "check-2-of-2")
+    assert counts == [33, 19, 12, 2]
+    assert [a + b for a, b in zip(one, two, strict=True)] == counts
+    assert sorted(first + second) == sorted(whole)
 
 
 def test_a_shard_of_several_may_hold_no_mutant(planted_state: Planted) -> None:
@@ -898,14 +1205,7 @@ def test_a_listing_of_none_names_what_the_cap_left_out(gated: Planted) -> None:
 def test_the_listing_and_the_gate_ask_for_the_same_lines(gated: Planted) -> None:
     """Both hand StrykerJS the config and the first 1,000 added lines, no more."""
     changing(gated, {"src/a.ts": "a;\n" * 600, "src/b.ts": "b;\n" * 401})
-    asked: list[tuple[str, Selection]] = []
-    discover = stryker_discover.discover
-
-    def spy(stryker: str, config: str, selection: Selection) -> object:
-        asked.append((config, selection))
-        return discover(stryker, config, selection)
-
-    gated.monkeypatch.setattr(stryker_discover, "discover", spy)
+    asked = asking(gated)
     counting(gated)
     gated.run_leg("gate")
     lines = {"src/a.ts": [range(1, 601)], "src/b.ts": [range(1, 401)]}
@@ -1039,6 +1339,11 @@ WHERE = "a.ts:1:2: BlockStatement: {}"
             "Ignored using a comment",
             [],
             {"red": [f"excluded without a reason: {WHERE}"]},
+        ),
+        (
+            None,
+            ["Ignored", "NoCoverage"],
+            {"unjudged": [f"Ignored, and no site excludes it: {WHERE}"]},
         ),
         (None, ["NoCoverage", "CompileError"], {"not_viable": 1}),
         (None, ["NoCoverage", "NoCoverage"], {"not_covered": [WHERE]}),
@@ -1373,14 +1678,14 @@ def test_a_docker_that_cannot_start_is_said_and_ends_clean(
 
 
 def test_a_ranged_entry_is_red_before_the_run(planted_state: Planted) -> None:
-    """A mutation range cannot be shared out by file: red, by name."""
+    """The leg takes whole files, so a mutation range is red, by name."""
     planted_state.plant(*KILLED, config=CONFIG | {"mutate": ["src/add.ts:1-5"]})
     done, log = planted_state.run_leg()
     assert done.returncode == 1
     want = [
         (
             f"{LABEL}: `mutate` entry 'src/add.ts:1-5' carries a mutation"
-            " range; a range cannot be shared out by file"
+            " range; the leg takes whole files"
         )
     ]
     assert done.stderr.splitlines() == want
@@ -1400,11 +1705,8 @@ FILES = (
 )
 
 
-class ShareOut:
-    """`share`: the config's `mutate` list, expanded and cut round-robin.
-
-    `text` is the share as StrykerJS is handed it.
-    """
+class Expansion:
+    """`population`: the config's `mutate` list, expanded against a tree."""
 
     def __init__(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
@@ -1414,7 +1716,7 @@ class ShareOut:
         tmp = tmp_path
         self.tree = tmp / "tree"
         self.tree.mkdir()
-        self.text = ""
+        self.files: list[str] = []
         git = ["git", "-C", str(self.tree)]
         subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
         for path in FILES:
@@ -1424,52 +1726,46 @@ class ShareOut:
         subprocess.run([*git, "add", "--", *FILES], env=self.make_env(), check=True)
         monkeypatch.chdir(self.tree)
 
-    def sharing(self, mutate: list[str], k: int = 1, n: int = 1) -> int:
-        """Write a config naming `mutate`, and cut shard k/n's share of it.
+    def expanding(self, mutate: list[str]) -> int:
+        """Write a config naming `mutate`, and expand it into `files`.
 
         Returns:
-            0 when shared, 1 on a red.
+            0 when expanded, 1 on a red.
 
         """
         config = self.tree / "stryker.config.json"
         config.write_text(json.dumps(CONFIG | {"mutate": mutate}))
 
-        def cut() -> int:
-            mine = mutants_typescript.share(str(config), k, n, "")
-            self.text = mutants_typescript.argument(dict.fromkeys(mine, ()))
+        def expand() -> int:
+            with mutants_typescript.refusing():
+                self.files = mutants_typescript.population(str(config))
             return 0
 
-        return launcher.ended(cut)
-
-    def files(self) -> list[str]:
-        """Read the shard's files back from the argument it cut.
-
-        Returns:
-            The shard's files, unescaped, in order.
-
-        """
-        return [re.sub(r"\\(.)", r"\1", f) for f in self.text.split(",") if f]
+        return launcher.ended(expand)
 
 
 @pytest.fixture
-def share_out(
+def expansion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
-) -> ShareOut:
-    """Give each row its own ShareOut.
+) -> Expansion:
+    """Give each row its own Expansion.
 
     Returns:
-        The row's ShareOut.
+        The row's Expansion.
 
     """
-    return ShareOut(tmp_path, monkeypatch, env=env)
+    return Expansion(tmp_path, monkeypatch, env=env)
 
 
-def test_three_shards_hold_every_file_exactly_once(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+def test_a_list_adds_and_subtracts(
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A `!` entry subtracts; 1/3, 2/3 and 3/3 partition what is left."""
-    mutate = ["src/**/*.{ts,tsx}", "lib/*.ts", "!src/**/*.test.ts"]
-    every = [
+    """A `!` entry subtracts; what is left is sorted, and nothing is printed."""
+    status = expansion.expanding([
+        *("src/**/*.{ts,tsx}", "lib/*.ts", "!src/**/*.test.ts")
+    ])
+    assert (status, *capfd.readouterr()) == (0, "", "")
+    assert expansion.files == [
         "lib/l.ts",
         "src/[id]/page.ts",
         "src/a.ts",
@@ -1477,78 +1773,73 @@ def test_three_shards_hold_every_file_exactly_once(
         "src/c.tsx",
         "src/deep/d.ts",
     ]
-    shards = []
-    for k in range(1, 4):
-        status = share_out.sharing(mutate, k, 3)
-        assert status == 0, capfd.readouterr().err
-        shards.append(share_out.files())
-    want = [every[0::3], every[1::3], every[2::3]]
-    assert shards == want
-    held = sorted(f for s in shards for f in s)
-    assert held == every
-
-
-def test_the_whole_share_prints_its_count(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """1/1 takes every file, and says how many of how many."""
-    status = share_out.sharing(["src/*.ts"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, f"{LABEL}: shard 1/1: 2 of 2 files\n", "")
-    assert share_out.text == "src/a.ts,src/b.ts"
 
 
 def test_entries_apply_in_order(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An entry after a `!` adds back what the `!` took, as StrykerJS reads it."""
     mutate = ["src/*.ts", "!src/*.ts", "src/a.ts"]
     want = ["src/a.ts"]
-    status = share_out.sharing(mutate)
+    status = expansion.expanding(mutate)
     assert status == 0, capfd.readouterr().err
-    assert share_out.files() == want
+    assert expansion.files == want
 
 
 def test_a_dotted_name_is_matched_only_by_a_dotted_part(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Minimatch's `dot: false`: `**` never reaches `.hidden`; `.hidden` does."""
-    status = share_out.sharing(["src/**/*.ts"])
+    status = expansion.expanding(["src/**/*.ts"])
     assert status == 0, capfd.readouterr().err
-    assert "src/.hidden/h.ts" not in share_out.files()
+    assert "src/.hidden/h.ts" not in expansion.files
     want = ["src/.hidden/h.ts"]
-    status = share_out.sharing(["src/.hidden/*.ts"])
+    status = expansion.expanding(["src/.hidden/*.ts"])
     assert status == 0, capfd.readouterr().err
-    assert share_out.files() == want
+    assert expansion.files == want
 
 
-def test_a_file_name_with_glob_syntax_is_escaped(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_file_name_with_glob_syntax_is_escaped() -> None:
     """`[id]` is named literally, so minimatch matches that file alone."""
-    share_out.sharing(["src/\\[id\\]/*.ts"])
-    capfd.readouterr()
-    assert share_out.text == r"src/\[id\]/page.ts"
+    name = "src/[id]/page.ts"
+    assert mutants_typescript.argument({name: ()}) == r"src/\[id\]/page.ts"
+
+
+@pytest.mark.parametrize(
+    ("name", "entry"),
+    [
+        ("src/[id]/page.ts", r"src/\[id\]/page.ts:2:3-4:5"),
+        ("src/x,y.ts", "src/x,y.ts:2:3-4:5"),
+        ("src/x:1-2", "src/x:1-2:2:3-4:5"),
+    ],
+)
+def test_a_config_names_any_file(name: str, entry: str) -> None:
+    """A name the command line cannot carry is one entry of a list."""
+    place = mutants_typescript.Place(name, 2, 4, 4, 6)
+    assert mutants_typescript.spelled(place) == entry
+    read = mutants_typescript.RANGE.fullmatch(entry)
+    assert read
+    assert read[1] == stryker_discover.literal(name)
 
 
 def test_a_ranged_entry_is_red_by_name(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A range, even under `!`, cannot be shared out by file."""
-    status = share_out.sharing(["src/*.ts", "!src/a.ts:1:2-3:4"])
+    """A range, even under `!`, is refused."""
+    status = expansion.expanding(["src/*.ts", "!src/a.ts:1:2-3:4"])
     out, err = capfd.readouterr()
     want = (
         f"{LABEL}: `mutate` entry '!src/a.ts:1:2-3:4' carries a mutation"
-        " range; a range cannot be shared out by file\n"
+        " range; the leg takes whole files\n"
     )
     assert (status, out, err) == (1, "", want)
 
 
 def test_an_extglob_is_red_by_name(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`full_match` cannot spell an extglob, so it is refused, not misread."""
-    status = share_out.sharing(["src/+(a|b).ts"])
+    status = expansion.expanding(["src/+(a|b).ts"])
     out, err = capfd.readouterr()
     want = (
         f"{LABEL}: `mutate` entry 'src/+(a|b).ts' is an extglob, which the"
@@ -1558,85 +1849,53 @@ def test_an_extglob_is_red_by_name(
 
 
 def test_a_list_matching_nothing_is_red(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No tracked file matched: red, never an empty run."""
-    status = share_out.sharing(["untracked.ts"])
+    status = expansion.expanding(["untracked.ts"])
     out, err = capfd.readouterr()
     want = f"{LABEL}: `mutate` matches no tracked file\n"
     assert (status, out, err) == (1, "", want)
 
 
-def test_a_name_with_a_comma_is_red(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str], env: support.Env
-) -> None:
-    """--mutate splits on commas, so such a file cannot be named."""
-    (share_out.tree / "src/x,y.ts").write_text(SOURCE)
-    subprocess.run(["git", "add", "--", "src/x,y.ts"], env=env(), check=True)
-    status = share_out.sharing(["src/x*.ts"])
-    out, err = capfd.readouterr()
-    want = (
-        f"{LABEL}: src/x,y.ts: StrykerJS's command line cannot name this file"
-        " (a comma, or a trailing range)\n"
+@pytest.mark.parametrize("name", ["src/x,y.ts", "src/x:1-2"])
+def test_a_name_the_command_line_cannot_carry_is_red(name: str) -> None:
+    """--mutate splits on commas, and reads a trailing range as one."""
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.argument({name: ()})
+    assert (str(raised.value), raised.value.subject) == (
+        (
+            f"{name}: StrykerJS's command line cannot name this file (a comma,"
+            " or a trailing range)"
+        ),
+        "typescript",
     )
-    shared = f"{LABEL}: shard 1/1: 1 of 1 files\n"
-    assert (status, out, err) == (1, shared, want)
 
 
 def test_a_class_negated_with_a_caret_is_read_as_minimatch_reads_it(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`[^a]` is every one character but `a`, as `[!a]` is."""
     want = ["src/b.ts"]
-    status = share_out.sharing(["src/[^a].ts"])
+    status = expansion.expanding(["src/[^a].ts"])
     assert status == 0, capfd.readouterr().err
-    assert share_out.files() == want
+    assert expansion.files == want
 
 
 def test_entries_resolve_against_the_tree(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`./`, a path back into the tree and an absolute one; outside is none."""
     mutate = [
         "./src/a.ts",
         "../tree/src/b.ts",
-        f"{share_out.tree.resolve().as_posix()}/lib/*.ts",
+        f"{expansion.tree.resolve().as_posix()}/lib/*.ts",
         "../elsewhere/*.ts",
     ]
     want = ["lib/l.ts", "src/a.ts", "src/b.ts"]
-    status = share_out.sharing(mutate)
+    status = expansion.expanding(mutate)
     assert status == 0, capfd.readouterr().err
-    assert share_out.files() == want
-
-
-def test_a_shard_with_files_writes_no_counts(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Only an empty share writes its row; a run's row is the verdict's."""
-    summary = share_out.tree.parent / "summary"
-    config = share_out.tree / "stryker.config.json"
-    config.write_text(json.dumps(CONFIG))
-    mine = mutants_typescript.share(str(config), 1, 1, str(summary))
-    err = capfd.readouterr().err
-    want = "src/[id]/page.ts src/a.ts src/b.ts src/deep/d.test.ts src/deep/d.ts"
-    assert mine == want.split(), err
-    assert not summary.exists()
-
-
-def test_a_name_ending_in_a_range_is_red(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str], env: support.Env
-) -> None:
-    """--mutate would read the name's tail as a range: red, by name."""
-    (share_out.tree / "src/x:1-2").write_text(SOURCE)
-    subprocess.run(["git", "add", "--", "src/x:1-2"], env=env(), check=True)
-    status = share_out.sharing(["src/x*"])
-    out, err = capfd.readouterr()
-    want = (
-        f"{LABEL}: src/x:1-2: StrykerJS's command line cannot name this file"
-        " (a comma, or a trailing range)\n"
-    )
-    shared = f"{LABEL}: shard 1/1: 1 of 1 files\n"
-    assert (status, out, err) == (1, shared, want)
+    assert expansion.files == want
 
 
 @pytest.mark.parametrize("shard", ["x", "1/2/3", "0/2", "3/2", "-1/2"])
@@ -1648,23 +1907,26 @@ def test_each_malformed_shard_is_red(planted_state: Planted, shard: str) -> None
     assert (done, log) == (Done(1, "", want), [])
 
 
-def test_a_blank_shard_takes_every_file(planted_state: Planted) -> None:
-    """A shard named by blanks alone is no shard: the whole list."""
+def test_a_blank_shard_takes_every_mutant(planted_state: Planted) -> None:
+    """A shard named by blanks alone is no shard: the whole listing."""
     planted_state.plant(*KILLED)
     done, log = planted_state.run_leg(MUTANTS_SHARD=" ")
     assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines()[0] == SHARED
+    assert done.stdout.splitlines()[0] == dealt(2)
     assert log == CALLS
 
 
 def test_a_config_that_is_no_object_is_red_by_its_path(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`share` reads the config itself: a list is named by its path."""
-    config = share_out.tree / "stryker.config.json"
+    """The config is read here: a list is named by its path."""
+    config = expansion.tree / "stryker.config.json"
     config.write_text("[]")
-    with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.share(str(config), 1, 1, "")
+    with (
+        pytest.raises(findings.RefusedError) as raised,
+        mutants_typescript.refusing(),
+    ):
+        mutants_typescript.population(str(config))
     refusal = raised.value
     assert (str(refusal), refusal.subject, refusal.status) == (
         f"{config} is not an object",
@@ -1675,14 +1937,17 @@ def test_a_config_that_is_no_object_is_red_by_its_path(
 
 
 def test_a_config_with_no_mutate_list_is_red(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`share` reads the list itself; a missing one is named."""
-    config = share_out.tree / "stryker.config.json"
+    """The list is read here; a missing one is named."""
+    config = expansion.tree / "stryker.config.json"
     bare: dict[str, object] = {"testRunner": "vitest"}
     config.write_text(json.dumps(bare))
-    with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.share(str(config), 1, 1, "")
+    with (
+        pytest.raises(findings.RefusedError) as raised,
+        mutants_typescript.refusing(),
+    ):
+        mutants_typescript.population(str(config))
     refusal = raised.value
     assert (str(refusal), refusal.subject, refusal.status) == (
         f"{config} names no `mutate` list",
@@ -1693,12 +1958,15 @@ def test_a_config_with_no_mutate_list_is_red(
 
 
 def test_an_unreadable_config_is_red(
-    share_out: ShareOut, capfd: pytest.CaptureFixture[str]
+    expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No file: red, never an empty share."""
-    config = share_out.tree / "none.json"
-    with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.share(str(config), 1, 1, "")
+    """No file: red, never an empty list."""
+    config = expansion.tree / "none.json"
+    with (
+        pytest.raises(findings.RefusedError) as raised,
+        mutants_typescript.refusing(),
+    ):
+        mutants_typescript.population(str(config))
     refusal = raised.value
     assert (str(refusal), refusal.subject, refusal.status) == (
         f"[Errno 2] No such file or directory: '{config}'",
@@ -1853,7 +2121,7 @@ def test_clean_run_is_green_with_the_summary(planted_state: Planted) -> None:
     done, log = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
     want = [
-        SHARED,
+        dealt(2),
         (
             f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
@@ -1873,7 +2141,7 @@ def test_one_survivor_is_red_by_file_and_line(planted_state: Planted) -> None:
     done, _ = planted_state.run_leg()
     assert done.returncode == 1
     want = [
-        SHARED,
+        dealt(3),
         f"{LABEL}: survived: src/add.ts:7:54: ArithmeticOperator: a - b",
         NONE_RAN,
         (
@@ -1897,7 +2165,7 @@ def test_a_mutant_no_test_reaches_is_not_covered_and_red(
     done, _ = planted_state.run_leg()
     assert done.returncode == 1
     want = [
-        SHARED,
+        dealt(3),
         f"{LABEL}: not covered: src/add.ts:9:54: BlockStatement: {{}}",
         (
             f"{LABEL}: 3 mutants, 2 killed, 0 survived, 1 not covered,"
@@ -1918,7 +2186,7 @@ def test_an_excluded_survivor_with_a_reason_is_green_and_counted(
     done, _ = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
     want = [
-        SHARED,
+        dealt(3),
         (
             f"{LABEL}: 3 mutants, 2 killed, 0 survived, 0 not covered,"
             " 0 not viable, 1 excluded"
@@ -1949,7 +2217,7 @@ def test_a_compile_error_is_not_viable_never_killed(planted_state: Planted) -> N
     done, _ = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
     want = [
-        SHARED,
+        dealt(3),
         (
             f"{LABEL}: 3 mutants, 2 killed, 0 survived, 0 not covered,"
             " 1 not viable, 0 excluded"
@@ -2016,6 +2284,7 @@ def test_the_legs_refusals_are_one_group_named_for_it(
     """Wherever the leg stops, what it raises is headed by its label."""
     for name in configs:
         planted_state.track(name, json.dumps(CONFIG))
+    planted_state.listed(*KILLED)
     planted_state.install()
     planted_state.git("commit", "-q", "-m", "plant")
     planted_state.monkeypatch.setenv("PLANT_STATUS", "3")
@@ -2030,7 +2299,7 @@ def test_a_failing_stryker_shows_its_last_forty_lines(planted_state: Planted) ->
     lines = [f"line {n}" for n in range(1, 46)]
     done, _ = planted_state.run_leg(PLANT_STATUS="1", PLANT_OUTPUT="\n".join(lines))
     assert done.returncode == 1
-    assert done.stdout.splitlines() == [SHARED, *lines]
+    assert done.stdout.splitlines() == [dealt(2), *lines]
     want = [
         f"{LABEL}: StrykerJS exited 1 — nothing judged; its output:",
         *(f"    {line}" for line in lines[5:]),
@@ -2045,7 +2314,7 @@ def test_stryker_errors_reach_the_tail_with_its_output(
     planted_state.plant(*KILLED)
     done, _ = planted_state.run_leg(PLANT_STATUS="1", PLANT_ERROR="no TestRunner")
     assert done.returncode == 1
-    assert done.stdout.splitlines() == [SHARED, "no TestRunner"]
+    assert done.stdout.splitlines() == [dealt(2), "no TestRunner"]
     want = [
         f"{LABEL}: StrykerJS exited 1 — nothing judged; its output:",
         "    no TestRunner",
@@ -2070,7 +2339,7 @@ def test_progress_is_flushed_as_it_arrives(
     planted_state.monkeypatch.setenv("PLANT_OUTPUT", "Mutation testing 50%")
     out = flushed()
     assert launcher.ended(lambda: mutants_typescript.main([])) == 0
-    assert out.at == [f"{SHARED}\nMutation testing 50%, disk free: 2047 MiB\n"]
+    assert out.at == [f"{dealt(2)}\nMutation testing 50%, disk free: 2047 MiB\n"]
 
 
 def test_a_tree_git_cannot_read_after_the_run_ends_the_leg(
@@ -2094,6 +2363,18 @@ def test_an_empty_report_file_does_not_read(planted_state: Planted) -> None:
         " Expecting value: line 1 column 1 (char 0)\n"
     )
     assert not (planted_state.tree / "reports/mutation/mutation.json").exists()
+
+
+def test_a_report_of_another_shape_is_red_by_its_file(planted_state: Planted) -> None:
+    """JSON that is no report: refused by the name of the file it was in."""
+    planted_state.plant(*KILLED)
+    planted_state.planted.write_text("[]")
+    done, _ = planted_state.run_leg()
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: no readable report at reports/mutation/mutation.json:"
+        " the report is not an object\n"
+    )
 
 
 @pytest.mark.usefixtures("planted_state")
@@ -2124,7 +2405,7 @@ def test_a_run_no_test_reached_leaves_every_mutant_not_covered(
     done, log = planted_state.run_leg()
     assert done.returncode == 1
     assert done.stdout.splitlines() == [
-        SHARED,
+        dealt(2),
         f"{LABEL}: not covered: src/add.ts:1:54: ArithmeticOperator: a - b",
         f"{LABEL}: not covered: src/add.ts:2:54: BlockStatement: a - b",
         (
@@ -2220,7 +2501,7 @@ def test_a_tree_left_changed_and_a_survivor_are_both_said(
     )
     assert done.returncode == 1
     want = [
-        SHARED,
+        dealt(3),
         f"{LABEL}: survived: src/add.ts:7:54: ArithmeticOperator: a - b",
         NONE_RAN,
         (
