@@ -294,12 +294,18 @@ def copied(dest: Path) -> None:
     """
     for name in tracked.tracked():
         file = Path(name)
-        if not file.exists(follow_symlinks=False):
+        if not file.exists(
+            follow_symlinks=False,  # pragma: no mutate -- pathlib reads it only for its truth, and None is false
+        ):
             continue
         to = dest / file
         try:
             to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(file, to, follow_symlinks=False)
+            shutil.copy2(
+                file,
+                to,
+                follow_symlinks=False,  # pragma: no mutate -- shutil reads it only for its truth, and None is false
+            )
         except OSError as err:
             raise findings.RefusedError(f"could not copy {file} to search it") from err
 
