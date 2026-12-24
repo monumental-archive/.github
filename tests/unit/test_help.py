@@ -82,7 +82,7 @@ RULES = {
         "lint:editorconfig: whole-file hygiene against the tracked .editorconfig."
     ),
     "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
-    "exec-bits": "lint:exec-bits: every tracked shell script is executable.",
+    "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
