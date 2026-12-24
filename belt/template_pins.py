@@ -156,7 +156,7 @@ def read(path: Path) -> str:
         return decoded.text_file(path)
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(
-            f"cannot be read as UTF-8: {err}", subject=str(path), status=EXIT_ERROR
+            str(err), subject=str(path), status=EXIT_ERROR
         ) from err
 
 
