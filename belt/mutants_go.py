@@ -46,10 +46,10 @@ test can run the line, and explains a NOT COVERED one: an error return
 after a call that cannot fail for the inputs this code gives it, the
 reason saying which call and why. A guard that a seam, a failing writer
 or a bad input can provoke takes a test. Records of both marks stack
-together, and as a line runs or does not as a whole, every survivor on
-it takes the same one. The mark is no coverage exclusion: the coverage
-leg still counts the line as not run, and a test that reaches it turns
-the record red.
+together, and as a line is classed as a whole (`Reach`), every survivor
+on it takes the same one. The mark is no coverage exclusion: the
+coverage leg still counts the line as not run, and a test that reaches
+it turns the record red.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
