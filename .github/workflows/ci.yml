@@ -418,7 +418,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
 
       # unattested-path: the write half of the tool cache restored
@@ -874,7 +874,7 @@ jobs:
       - name: Install mise and the leg's tools
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
           # belt tools by the belt's keys, then the caller's inputs.
           # cargo-llvm-cov: a repository with a floor measures its
@@ -1037,7 +1037,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
 
       - name: Gather every shard's report of what it ran
@@ -1182,7 +1182,7 @@ jobs:
       - name: Install mise and the triage's tools
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
           install_args: >-
             github:monumental-archive/stele aqua:EmbarkStudios/cargo-deny
@@ -1268,7 +1268,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
 
       # Pinned `lazy`, so the bare install above skips it, and the gate's
@@ -1337,7 +1337,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
 
       # Pinned `lazy`, so the bare install above skips it; built from
@@ -1410,7 +1410,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
 
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
@@ -1475,7 +1475,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
 
       # The caller's own dependencies, StrykerJS among them, from its own
@@ -1558,7 +1558,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           cache: false
 
       # The caller's own dependencies, StrykerJS among them, from its own
