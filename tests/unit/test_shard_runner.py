@@ -27,10 +27,10 @@ measurements recorded there):
              absolute; without, one line a file, each led by
              `[<project>] ` where STUB_PROJECTS names projects, a file
              listed once per project.
-    pytest   no shard of its own; `--collect-only --verbosity=-1`
-             prints one `file::test` line per test, and a run runs the
-             files its paths name, all of them where it names none, less
-             each `--deselect=<file>::`.
+    pytest   no shard of its own; `--collect-only --verbosity=-1
+             -o verbosity_test_cases=-1` prints one `file::test` line
+             per test, and a run runs the files its paths name, all of
+             them where it names none, less each `--deselect=<file>::`.
     go       no shard of its own; `go list` prints import paths sorted,
              and `go test` runs the packages it is given.
 
@@ -755,7 +755,17 @@ def test_the_real_pytest_runs_each_file_on_one_shard(
     assert ran == [["suite/test_a.py", "test_named.py"], ["suite/test_b.py"]]
 
 
-@pytest.mark.parametrize("verbosity", ["-v", "-vv", "-q", "-qq", "--verbosity=2"])
+@pytest.mark.parametrize(
+    "verbosity",
+    [
+        "-v",
+        "-vv",
+        "-q",
+        "-qq",
+        "--verbosity=2",
+        "--override-ini=verbosity_test_cases=2",
+    ],
+)
 def test_a_commands_verbosity_leaves_its_listing_whole(
     verbosity: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -820,6 +830,7 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
         "tests",
         "--collect-only",
         "--verbosity=-1",
+        *("-o", "verbosity_test_cases=-1"),
         *("-c", str(MISE / "pytest.toml")),
         *("--rootdir", str(runner.base)),
     ]

@@ -38,19 +38,21 @@ time, in the report the runner is designed to write
     pytest    no shard of its own (#2177): a run is `pytest …` or
               `<python> -m pytest …`. The population is the test files
               its own arguments collect (`--collect-only
-              --verbosity=-1`, with the arguments every belt pytest run
-              carries, belt/pytest_run.py, so rooted at the working
-              directory and a file is named as the command names it),
-              sorted. `--verbosity` sets the one number `-v` and `-q`
-              count on, and the listing's comes last, so it prints
-              `<file>::<test>` whichever of them the command carries
-              (#3074). The command is never re-read (#3066): the run is
-              the command as given, with an xunit1 JUnit report
-              (`--junitxml … -o junit_family=xunit1`) and one
-              `--deselect=<file>::` per listed file outside the share,
-              which holds for a file the command names too. A shard
-              holding none runs `true`: pytest's exit for nothing
-              collected is 5.
+              --verbosity=-1 -o verbosity_test_cases=-1`, with the
+              arguments every belt pytest run carries,
+              belt/pytest_run.py, so rooted at the working directory and
+              a file is named as the command names it), sorted. Two
+              settings shape the listing: the number `--verbosity` sets
+              and `-v` and `-q` count on, and `verbosity_test_cases`,
+              which outranks it for the test lines. The listing's own
+              come last, so it prints `<file>::<test>` whatever the
+              command sets either to (#3074). The command is never
+              re-read (#3066): the run is the command as given, with an
+              xunit1 JUnit report (`--junitxml … -o
+              junit_family=xunit1`) and one `--deselect=<file>::` per
+              listed file outside the share, which holds for a file the
+              command names too. A shard holding none runs `true`:
+              pytest's exit for nothing collected is 5.
     go test   no shard of its own, and no way to deselect: the command's
               packages (`go list` over its patterns, `.` where it names
               none; import paths, sorted), listed under every build flag
@@ -501,7 +503,13 @@ def pytest(command: Sequence[str], k: int, n: int) -> Handed | None:
         given = words[3:]
     else:
         return None
-    listing = [*words, "--collect-only", "--verbosity=-1", *pytest_run.arguments()]
+    listing = [
+        *words,
+        "--collect-only",
+        "--verbosity=-1",
+        *("-o", "verbosity_test_cases=-1"),
+        *pytest_run.arguments(),
+    ]
     files = {listed(line) for line in run_out(listing).decode().splitlines()} - {""}
     every = sorted(files)
     mine = shard.dealt(every, k, n)
