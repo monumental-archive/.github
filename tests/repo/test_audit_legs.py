@@ -87,11 +87,10 @@ def test_the_job_is_gated_and_runs_the_audit() -> None:
     assert "rust-properties" in needs_of(report)
 
 
-def test_the_typescript_job_is_bounded_and_dealt_by_the_plan() -> None:
-    """A matrix of the plan's shards, each named to the audit, 60 minutes each."""
+def test_the_typescript_job_is_dealt_by_the_plan() -> None:
+    """A matrix of the plan's shards, each named to the audit."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOWS / "repo-deep-tests.yml"))
     job = jobs["typescript-properties"]
-    assert job["timeout-minutes"] == 60
     strategy = decoded.as_object(job["strategy"], "strategy")
     assert strategy["fail-fast"] is False
     matrix = decoded.as_object(strategy["matrix"], "matrix")

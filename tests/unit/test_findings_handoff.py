@@ -8,10 +8,11 @@ nothing unless the workflow hands it on, so in every workflow whose
 
 - every job with `steps` that does not run the action ends with the
   upload of `${{ runner.temp }}/findings/`, as `findings-<job>-<index>`,
-  unless the run was cancelled (#1976). Which jobs write records is
-  not read from their `run:` text: every job is in the set, so no way
-  of writing a record falls outside it. A job that calls a reusable
-  workflow has no steps and is not in the set;
+  however the job ended (#1976, #3161): one that was cut off hands on
+  what it had recorded. Which jobs write records is not read from
+  their `run:` text: every job is in the set, so no way of writing a
+  record falls outside it. A job that calls a reusable workflow has no
+  steps and is not in the set;
 - the report job downloads every `findings-*` artifact into one
   directory before the action runs, and gives it as `findings:`.
 
@@ -26,11 +27,13 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from tests.support.findings_handoff import (
+    ALWAYS,
     DOWNLOAD_PATH,
     HELPER,
     NAME,
-    NOT_CANCELLED,
     NOT_LAST,
     PATTERN,
     UPLOAD_PATH,
@@ -39,7 +42,7 @@ from tests.support.findings_handoff import (
 )
 
 UPLOAD_STEP = """\
-      - if: ${{ !cancelled() }}
+      - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -162,11 +165,12 @@ def test_an_upload_from_another_path() -> None:
     ]
 
 
-def test_an_upload_that_runs_only_on_success() -> None:
-    """An upload a failed check would skip is red by name."""
-    skipped = UPLOAD_STEP.replace(NOT_CANCELLED, "${{ success() }}")
+@pytest.mark.parametrize("condition", ["success()", "!cancelled()"])
+def test_an_upload_that_can_be_skipped(condition: str) -> None:
+    """An upload that a failed check or a cut-off job skips is red by name."""
+    skipped = UPLOAD_STEP.replace(ALWAYS, f"${{{{ {condition} }}}}")
     assert plant(CHECK + skipped, DOWNLOAD_STEP + HELPER_STEP) == [
-        f"planted.yml: check: the findings upload is not if: {NOT_CANCELLED}"
+        f"planted.yml: check: the findings upload is not if: {ALWAYS}"
     ]
 
 

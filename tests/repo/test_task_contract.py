@@ -371,8 +371,8 @@ def test_mutants_run_in_their_own_workflow() -> None:
 def test_each_language_has_its_own_jobs(lang: str) -> None:
     """One `mutants-<language>` job per leg, selecting only that leg.
 
-    Each language's jobs are its own tick, shard count and timeout,
-    so a red names its language at the job level (owner, #1355).
+    Each language's jobs are its own tick and shard count, so a red names
+    its language at the job level (owner, #1355).
     """
     own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
     assert f"\n  mutants-{lang}:\n" in own

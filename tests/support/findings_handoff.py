@@ -14,7 +14,7 @@ WORKFLOWS = Path(".github") / "workflows"
 HELPER = ".github/actions/standing-issue"
 UPLOAD = "actions/upload-artifact@"
 DOWNLOAD = "actions/download-artifact@"
-NOT_CANCELLED = "${{ !cancelled() }}"
+ALWAYS = "${{ always() }}"
 NAME = "findings-${{ github.job }}-${{ strategy.job-index }}"
 UPLOAD_PATH = "${{ runner.temp }}/findings/"
 PATTERN = "findings-*"
@@ -102,8 +102,8 @@ def upload_problems(where: str, steps: list[Step]) -> list[str]:
         problems.append(f"{where}: the findings upload's name is not {NAME}")
     if given(step).get("path") != UPLOAD_PATH:
         problems.append(f"{where}: the findings upload's path is not {UPLOAD_PATH}")
-    if step.get("if") != NOT_CANCELLED:
-        problems.append(f"{where}: the findings upload is not if: {NOT_CANCELLED}")
+    if step.get("if") != ALWAYS:
+        problems.append(f"{where}: the findings upload is not if: {ALWAYS}")
     return problems
 
 
