@@ -45,17 +45,19 @@ from belt import (
     decoded,
     findings,
     launcher,
+    limited,
     mutants_typescript,
     session,
     stryker_discover,
 )
-from belt.mutants_typescript import Outcome
+from belt.mutants_typescript import CAPPED, Outcome
 from belt.skipped import Skip
 from belt.stryker_discover import Mutant
+from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
 
     from belt.stryker_discover import Discovered, Selection
 
@@ -227,8 +229,8 @@ KILLED = (mutant("Killed", 1), mutant("Timeout", 2, mutator="BlockStatement"))
 TIMED = "src/add.ts:2:54 BlockStatement: its time limit ended it"
 
 
-def at_limit(killed: int, *timed: str) -> list[str]:
-    """Spell what a verdict says after its summary (#3154).
+def at_limit(killed: int, *timed: str, capped: Sequence[str] = ()) -> list[str]:
+    """Spell what a verdict says after its summary (#3154, #3211).
 
     Returns:
         Each mutant a limit ended, and how many of the killed they are.
@@ -236,9 +238,10 @@ def at_limit(killed: int, *timed: str) -> list[str]:
     """
     return [
         *(f"{LABEL}: timed out: {line}" for line in timed),
+        *(f"{LABEL}: ended by the memory cap: {line}" for line in capped),
         (
-            f"{LABEL}: {len(timed)} of the {killed} killed ended at a limit,"
-            " with no test failed"
+            f"{LABEL}: {len(timed) + len(capped)} of the {killed} killed ended at a"
+            f" limit, {len(capped)} of them the memory cap, with no test failed"
         ),
     ]
 
@@ -265,6 +268,7 @@ class Planted:
         """Plant a git tree, the stub and its answers, and work in it."""
         self.make_env = env
         self.monkeypatch = monkeypatch
+        self.caps = sessions.bare(monkeypatch)
         self.capfd = capfd
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -961,6 +965,7 @@ def test_the_gate_hands_stryker_the_lines_the_change_adds(gated: Planted) -> Non
     assert kept(gated) == {
         "listing": listing_of(*KILLED),
         "report": report(*KILLED),
+        "capped": 0,
         "left": [],
     }
 
@@ -982,6 +987,15 @@ def test_every_gate_shard_mutates_the_same_under_its_own_tests(
     assert done.returncode == 0, done.stderr
     assert log == mutating("src/\\[id\\].ts:1-1,src/add.ts:2-2", tests)
     assert kept(gated, shard.replace("/", "-of-"))["report"] == report(*KILLED)
+
+
+def test_a_shard_keeps_whether_the_memory_cap_ended_any_of_it(gated: Planted) -> None:
+    """The verdict is another job's, and the cap's file is gone by then (#3211)."""
+    gated.caps.ended = "stryker\n"
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, _ = gated.run_leg("gate")
+    assert done.returncode == 0, done.stderr
+    assert kept(gated)["capped"] == 1
 
 
 def test_a_test_file_is_named_literally(gated: Planted) -> None:
@@ -1008,6 +1022,7 @@ def test_a_gate_shard_with_no_test_file_runs_nothing(gated: Planted) -> None:
     assert kept(gated, "5-of-5") == {
         "listing": listing_of(*KILLED),
         "report": None,
+        "capped": 0,
         "left": [],
     }
 
@@ -1024,7 +1039,7 @@ def test_a_change_that_lists_no_mutant_runs_no_test(gated: Planted) -> None:
         f"{GATED}: shard 1/1: nothing to run",
     ]
     assert log == [LISTED, SERVED]
-    assert kept(gated) == {"listing": {}, "report": None, "left": []}
+    assert kept(gated) == {"listing": {}, "report": None, "capped": 0, "left": []}
 
 
 def test_a_survivor_is_no_red_in_a_gate_shard(gated: Planted) -> None:
@@ -1113,7 +1128,7 @@ def test_a_change_adding_no_line_to_mutate_runs_nothing(gated: Planted) -> None:
         f"{GATED}: shard 1/1: nothing to run",
     ]
     assert log == [LISTED, SERVED]
-    assert kept(gated) == {"listing": {}, "report": None, "left": []}
+    assert kept(gated) == {"listing": {}, "report": None, "capped": 0, "left": []}
 
 
 def test_the_gate_judges_the_first_thousand_added_lines(
@@ -1547,7 +1562,7 @@ def test_the_one_gate_runner_is_red_on_it_and_keeps_its_result(
     done, _ = gated.run_leg("gate")
     assert done.returncode == 1
     assert done.stderr == f"{GATED}: {BARE}:1: {STALE}\n"
-    assert kept(gated) == {"listing": {}, "report": None, "left": []}
+    assert kept(gated) == {"listing": {}, "report": None, "capped": 0, "left": []}
     assert len(stranding.asked) == len(["as written", "blanked"])
 
 
@@ -1564,6 +1579,9 @@ def test_one_gate_runner_of_several_asks_nothing(
 def probed(tmp_path: Path) -> Path:
     """Copy the four recorded results, for a row to plant in.
 
+    They were recorded before a result said what the memory cap ended, which
+    was nothing (#3211).
+
     Returns:
         Their directory.
 
@@ -1571,7 +1589,8 @@ def probed(tmp_path: Path) -> Path:
     found = tmp_path / "results"
     found.mkdir()
     for path in PROBE.glob("typescript-*.json"):
-        shutil.copy(path, found)
+        held = decoded.as_object(decoded.load_json(path.read_bytes()), path.name)
+        (found / path.name).write_text(json.dumps(held | {"capped": 0}))
     return found
 
 
@@ -1598,7 +1617,7 @@ def test_the_merged_verdict_is_the_whole_runs(tmp_path: Path) -> None:
     results = mutants_typescript.gathered(str(probed(tmp_path)))
     listing = results[0].listing
     whole = mutants_typescript.read_report(
-        decoded.load_json((PROBE / "whole-report.json").read_bytes()), "whole"
+        decoded.load_json((PROBE / "whole-report.json").read_bytes()), "whole", 0
     )
     merged = mutants_typescript.classify(listing, [result.report for result in results])
     assert merged == mutants_typescript.classify(listing, [whole])
@@ -1637,6 +1656,13 @@ WHERE = "a.ts:1:2: BlockStatement: {}"
 CRASH = "An error occurred outside of a test run: /w/a.test.ts: no such module"
 CRASHED = f"{CRASH}\nCannot find package 'b'"
 EXCLUDED = 'Ignored because of excluded mutation "BlockStatement"'
+# What it says of a runner a signal ended, each of three times (10.2.0,
+# retry-rejected-decorator.js, child-process-proxy.js; measured on #3211).
+ENDED = (
+    "Test runner crashed. Tried twice to restart it without any luck. Last time"
+    " the error message was: Error: Child process [pid 2596] exited unexpectedly"
+    " with exit code null (SIGKILL). Last part of stdout and stderr was:\n\tat -= 1"
+)
 
 
 @pytest.mark.parametrize(
@@ -1653,6 +1679,12 @@ EXCLUDED = 'Ignored because of excluded mutation "BlockStatement"'
             },
         ),
         (None, ["RuntimeError", "Killed"], {"killed": 1}),
+        (None, [CAPPED, "Killed"], {"killed": 1}),
+        (
+            None,
+            ["Timeout", CAPPED, "Survived"],
+            {"killed": 1, "at_cap": ["a.ts:1:2 BlockStatement"]},
+        ),
         (
             None,
             ["Survived", "RuntimeError"],
@@ -1705,6 +1737,7 @@ def test_the_first_class_that_holds_is_the_mutants(
         "killed": 0,
         "excluded": 0,
         "not_viable": 0,
+        "at_cap": [],
         "timed_out": [],
         "survived": [],
         "not_covered": [],
@@ -1740,6 +1773,45 @@ def test_a_mutant_that_was_not_judged_says_why(
     reports = [[(PLACE, Outcome(status, (), why))] for status, why in outcomes]
     verdict = mutants_typescript.classify({PLACE: None}, reports)
     assert verdict.unjudged == [want]
+
+
+def test_a_runner_the_memory_cap_killed_killed_its_mutant(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """In the shard whose session the cap ended part of, and in no other (#3211)."""
+    found = probed(tmp_path)
+    failed = f'"RuntimeError", "statusReason": {json.dumps(ENDED)}'
+    edited(found / "typescript-1-of-4.json", '"Survived"', failed)
+    before = judged(found, capfd)
+    assert before.stderr.splitlines()[0] == (
+        f"{LABEL}: not judged: RuntimeError: src/size.ts:2:7:"
+        f" ConditionalExpression: false — {ENDED.splitlines()[0]}"
+    )
+    edited(found / "typescript-1-of-4.json", '"capped": 0', '"capped": 1')
+    out = judged(found, capfd).stdout.splitlines()
+    assert f"{LABEL}: ended by the memory cap: src/size.ts:2:7" in "\n".join(out)
+    assert out[-1].endswith(" 1 of them the memory cap, with no test failed")
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "capped", "want"),
+    [
+        ("RuntimeError", "ENDED", 1, "ended by the memory cap"),
+        ("RuntimeError", "ENDED", 0, "RuntimeError"),
+        ("RuntimeError", "CRASHED", 1, "RuntimeError"),
+        ("RuntimeError", None, 1, "RuntimeError"),
+        ("Survived", "ENDED", 1, "Survived"),
+    ],
+    ids=["the cap", "no cap ended", "another crash", "no reason", "another status"],
+)
+def test_a_crash_by_the_kernels_signal_is_the_caps_where_it_ended_anything(
+    status: str, reason: str | None, capped: int, want: str
+) -> None:
+    """Two facts: the run was ended in part, and this runner by a kill (#3211)."""
+    why = {"ENDED": ENDED, "CRASHED": CRASHED, None: None}[reason]
+    found = report(mutant(status, 3, reason=why))
+    ((_, outcome),) = mutants_typescript.read_report(found, "here", capped)
+    assert (outcome.status, outcome.reason) == (want, why)
 
 
 def test_a_replacement_of_several_lines_is_named_by_its_first() -> None:
@@ -1873,12 +1945,13 @@ def test_a_reported_mutant_nobody_listed_is_red_by_name(
     [
         ([], "not a runner's result: the result is not an object"),
         ({"left": 1}, "not a runner's result: left is not a list"),
+        ({"left": []}, "not a runner's result: capped is not an integer"),
         (
-            {"left": [], "listing": []},
+            {"left": [], "capped": 0, "listing": []},
             "not a runner's result: files is not an object",
         ),
         (
-            {"left": [1], "listing": {}},
+            {"left": [1], "capped": 0, "listing": {}},
             "not a runner's result: left[0] is not a string",
         ),
     ],
@@ -1896,7 +1969,7 @@ def test_a_report_a_result_holds_is_refused_by_the_results_file(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The report's own refusal names the runner's file."""
-    held: dict[str, object] = {"left": [], "listing": {}, "report": []}
+    held: dict[str, object] = {"left": [], "capped": 0, "listing": {}, "report": []}
     write("typescript-1-of-1.json", held, tmp_path=tmp_path)
     want = (
         f"{TASK}: {tmp_path}/typescript-1-of-1.json: StrykerJS's report could"
@@ -1909,7 +1982,12 @@ def test_a_change_that_holds_no_mutant_is_green(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A comment's line: nothing listed, nothing red, and no page written."""
-    held: dict[str, object] = {"left": [], "listing": {}, "report": None}
+    held: dict[str, object] = {
+        "left": [],
+        "capped": 0,
+        "listing": {},
+        "report": None,
+    }
     write("typescript-1-of-1.json", held, tmp_path=tmp_path)
     done = judged(tmp_path, capfd)
     assert (done.returncode, done.stderr) == (0, "")
@@ -2027,15 +2105,19 @@ def test_a_mutants_limit_grows_with_the_runners(
 def test_stryker_leads_a_session_under_nodes_own_ceiling(
     planted_state: Planted, given: str | None, want: str
 ) -> None:
-    """No data ceiling, and the heap's last in what the caller set (#3154)."""
-    asked: list[tuple[dict[str, str], Path, int | None]] = []
+    """The heap's last in what the caller set (#3154), and a cap on it all (#3211)."""
+    asked: list[tuple[dict[str, str], Path]] = []
     started = session.started
 
     def spy(
-        argv: list[str], env: dict[str, str], cwd: Path, data: int | None, output: Path
+        argv: list[str],
+        env: dict[str, str],
+        cwd: Path,
+        cap: limited.Cap | None,
+        output: Path,
     ) -> contextlib.AbstractContextManager[session.Tool]:
-        asked.append((env, cwd, data))
-        return started(argv, env, cwd, data, output)
+        asked.append((env, cwd))
+        return started(argv, env, cwd, cap, output)
 
     planted_state.monkeypatch.setattr(session, "started", spy)
     planted_state.plant(*KILLED)
@@ -2043,7 +2125,13 @@ def test_stryker_leads_a_session_under_nodes_own_ceiling(
         planted_state.monkeypatch.setenv("NODE_OPTIONS", given)
     done, _ = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
-    assert asked == [(os.environ | {"NODE_OPTIONS": want}, planted_state.tree, None)]
+    assert asked == [(os.environ | {"NODE_OPTIONS": want}, planted_state.tree)]
+    (cap,) = planted_state.caps.asked
+    assert cap is not None
+    assert cap.data == 4 << 30
+    # Out of the tree StrykerJS mutates in place, and gone with the run.
+    assert cap.capped.is_absolute()
+    assert not cap.capped.parent.exists()
 
 
 class Scripted(NamedTuple):
@@ -2083,7 +2171,7 @@ def test_a_line_is_copied_as_soon_as_it_is_whole(
 
     @contextlib.contextmanager
     def started(
-        argv: list[str], _env: object, _cwd: Path, _data: int | None, output: Path
+        argv: list[str], _env: object, _cwd: Path, _cap: limited.Cap, output: Path
     ) -> Generator[Scripted]:
         ended: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess(argv, 3)
         yield Scripted(ended, output, chunks, capfd, log)
@@ -2091,7 +2179,7 @@ def test_a_line_is_copied_as_soon_as_it_is_whole(
     monkeypatch.setattr(session, "started", started)
     progress = "Mutation testing 50%, disk free: 2047 MiB"
     lines = ["one", "d\u00e9j\u00e0", progress, "last"]
-    assert mutants_typescript.stryker("a config", []) == (3, lines)
+    assert mutants_typescript.stryker("a config", []) == (3, lines, 0)
     assert log == ["", "one\n", "", "d\u00e9j\u00e0\n"]
     assert capfd.readouterr() == (f"{progress}\nlast\n", "")
 
@@ -2856,6 +2944,32 @@ def test_the_verdicts_refusals_are_one_group_named_for_the_leg(
     assert raised.value.message == LABEL
 
 
+def test_a_stryker_the_memory_cap_ended_says_so(planted_state: Planted) -> None:
+    """Itself, or its first run: nothing judged, and why (#3211)."""
+    planted_state.plant(*KILLED)
+    planted_state.caps.ended = "stryker\n"
+    done, _ = planted_state.run_leg(PLANT_STATUS="137")
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: StrykerJS exited 137; the memory cap ended a process of it"
+            " — nothing judged; its output:"
+        )
+    ]
+
+
+def test_a_weekly_mutant_the_memory_cap_killed_is_killed(
+    planted_state: Planted,
+) -> None:
+    """Green, counted and named, and no test failed on it (#3211)."""
+    planted_state.plant(*KILLED, mutant("RuntimeError", 6, reason=ENDED))
+    planted_state.caps.ended = "stryker\n"
+    done, _ = planted_state.run_leg()
+    assert (done.returncode, done.stderr) == (0, "")
+    capped = ["src/add.ts:6:54 ArithmeticOperator"]
+    assert done.stdout.splitlines()[-3:] == at_limit(3, TIMED, capped=capped)
+    assert planted_state.counts() == "1/1\t3\t3\t0\t0\tshard\n"
+
+
 def test_a_failing_stryker_shows_its_last_forty_lines(planted_state: Planted) -> None:
     """All of the output reached the log as it ran; the red repeats its tail."""
     planted_state.plant(*KILLED)
@@ -3136,7 +3250,7 @@ FILE = 'files["a.ts"]'
 def test_each_field_the_verdict_reads(value: object, why: str) -> None:
     """The refusal names the field, where it is, in the report."""
     with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.read_report(value, "here")
+        mutants_typescript.read_report(value, "here", 0)
     refusal = raised.value
     assert str(refusal) == f"StrykerJS's report could not be read: {why}"
     assert refusal.subject == "here"
@@ -3223,7 +3337,7 @@ def judging(report_: object, *excluded: str, summary: Path | None = None) -> int
         The exit status.
 
     """
-    read = mutants_typescript.read_report(report_, "here")
+    read = mutants_typescript.read_report(report_, "here", 0)
     reasons = [*excluded, *[None] * len(read)]
     listing = {
         mutant: reason for (mutant, _), reason in zip(read, reasons, strict=False)
@@ -3376,7 +3490,7 @@ def test_an_outcome_of_another_shape_refuses_the_report(
     into = document if field == "testFiles" else survivor
     into[field] = value
     with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.read_report(document, "here")
+        mutants_typescript.read_report(document, "here", 0)
     assert (raised.value.subject, str(raised.value)) == (
         "here",
         f"StrykerJS's report could not be read: {message}",
@@ -3387,5 +3501,5 @@ def test_a_test_file_that_names_no_tests_names_none() -> None:
     """`testFiles` and its `tests` are the schema's to leave out."""
     bare = report(mutant("Survived", 3) | {"coveredBy": ["0"]})
     for document in (bare, bare | {"testFiles": {"t.ts": {}}}):
-        ((_, outcome),) = mutants_typescript.read_report(document, "here")
+        ((_, outcome),) = mutants_typescript.read_report(document, "here", 0)
         assert outcome == Outcome("Survived", ("test 0",))

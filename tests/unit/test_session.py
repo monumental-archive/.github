@@ -3,13 +3,14 @@
 The tool is a shell that leaves real processes behind
 (tests/support/sessions.py). Told to stop, the leg is this process: the
 shell signals its parent, and `outer_stops` holds what a stop would do
-outside a session.
+outside a session. A row starts its tool bare, as on a platform with no
+cgroups, unless it asks what Linux is given: the scope's first process is the
+belt, and rows that start it are tests/repo/test_limited.py's.
 """
 
 import os
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, session
-from belt.tree import ROOT
+from belt import findings, limited, session
 from tests.support import sessions
 from tests.support.processes import dead_pid
 
@@ -59,8 +59,17 @@ read -r < "${TREE_READY}"
 """
 
 
+@pytest.fixture
+def _bare(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start each tool as where there are no cgroups."""
+    monkeypatch.setattr(limited, "enforced", lambda: False)
+
+
+pytestmark = pytest.mark.usefixtures("_bare")
+
+
 def ran(tree: sessions.Tree, body: str) -> tuple[int, str]:
-    """Run the shell in a session with no ceiling.
+    """Run the shell in a session with no cap.
 
     Returns:
         Its status and what the session wrote.
@@ -76,24 +85,43 @@ def test_nothing_a_tool_started_outlives_it(session_tree: sessions.Tree) -> None
     assert session_tree.left() == []
 
 
-@pytest.mark.parametrize(
-    ("data", "words"),
-    [(None, "run"), (4096, "-I {root} limited --data 4096 {tool} run")],
-    ids=["none", "a ceiling"],
-)
-def test_the_caller_states_the_ceiling(
+@pytest.fixture(params=[None, 4096], ids=["none", "a cap"])
+def cap(request: pytest.FixtureRequest) -> limited.Cap | None:
+    """State no cap, and one.
+
+    Returns:
+        What the row's caller states.
+
+    """
+    data: int | None = request.param
+    return None if data is None else limited.Cap(data, Path("/run/capped"))
+
+
+def test_a_tool_starts_itself_where_there_are_no_cgroups(
+    session_tree: sessions.Tree, cap: limited.Cap | None
+) -> None:
+    """Whatever cap the caller states: nothing would hold it."""
+    tool = session_tree.tool('echo "$PPID $0 $*"\n')
+    done = session.in_session([tool, "run"], session_tree.env, session_tree.folder, cap)
+    assert done == (0, f"{os.getpid()} {tool} run\n")
+
+
+def test_a_tool_starts_in_a_scope_on_linux(
     session_tree: sessions.Tree,
     monkeypatch: pytest.MonkeyPatch,
-    data: int | None,
-    words: str,
+    cap: limited.Cap | None,
 ) -> None:
-    """None starts the tool itself; a figure starts it through the belt (#3164)."""
-    tool = session_tree.tool('echo "$*"\n')
-    monkeypatch.setattr(sys, "executable", tool)
-    done = session.in_session(
-        [tool, "run"], session_tree.env, session_tree.folder, data
+    """systemd-run is the leg's child, given the whole command (#3211)."""
+    monkeypatch.setattr(limited, "enforced", lambda: True)
+    stub = session_tree.folder / "systemd-run"
+    stub.write_text('#!/bin/sh\nprintf \'%s\\n\' "$PPID" "$@"\n')
+    stub.chmod(0o755)
+    session_tree.env["PATH"] = f"{stub.parent}{os.pathsep}{session_tree.env['PATH']}"
+    status, said = session.in_session(
+        ["/a/tool", "run"], session_tree.env, session_tree.folder, cap
     )
-    assert done == (0, words.format(root=ROOT, tool=tool) + "\n")
+    _, *want = limited.scoped(["/a/tool", "run"], cap)
+    assert (status, said.splitlines()) == (0, [str(os.getpid()), *want])
 
 
 def test_the_tool_runs_where_and_with_what_it_is_given(

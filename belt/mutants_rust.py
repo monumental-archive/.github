@@ -122,11 +122,13 @@ verdict is never read from those lines.
 
 A MUTANT'S TESTS HAVE LIMITS A BUSY RUNNER CANNOT TRIP (#3173). A run is
 started in a session of its own (belt/session.py), so what it leaves
-behind is ended with it. The session has no memory ceiling: the compiler
-does not fit under one. Each test program is started through `belt limited`
-instead, by cargo's own runner for the host, under its memory ceiling and
-the CPU limit it learns from the unmutated run, which is each program's
-first. The runner is handed to cargo as a list, in `--config`: cargo cuts
+behind is ended with it. The session has no memory cap: the compiler would
+share it, and only a test program runs mutated code. Each test program is
+started through `belt limited` instead, by cargo's own runner for the host,
+under a cap on the memory it uses (#3211) and the CPU limit it learns from
+the unmutated run, which is each program's first. The kernel kills a program
+that grows past the cap, and cargo-mutants reads a failed test. The runner
+is handed to cargo as a list, in `--config`: cargo cuts
 `CARGO_TARGET_<TRIPLE>_RUNNER` at every blank and reads no quoting, so a
 path with a space in it cannot be said there (measured, cargo 1.97.1).
 The tool's own timeout stays, the bound on a test that waits and uses no
@@ -155,9 +157,10 @@ does not state is red by name, never read as zero), the survivors from
 `missed.txt`, and each site record held to the `--no-config` listings.
 Prints each survivor (file:line:col: the mutation), one summary line
 (mutants, killed, survived, not covered, excluded) and what ended at a
-limit. Given MUTANTS_SUMMARY_DIR, a
-shard that judged everything it was given writes its counts to
-`rust.tsv` there for the job that states the totals across shards.
+limit, of a run that judged nothing too: an unmutated suite the memory cap
+ended says so there. Given MUTANTS_SUMMARY_DIR, a shard that judged
+everything it was given writes its counts to `rust.tsv` there for the job
+that states the totals across shards.
 
     belt mutants-rust      judge every mutant of this shard
     belt mutants-rust gate judge this shard of what the change touches
@@ -654,8 +657,12 @@ class Run:
     @property
     def ended(self) -> int:
         """How many of its test programs' runs the CPU limit ended."""
-        ended = self.limits / "ended"
-        return len(ended.read_text().splitlines()) if ended.exists() else 0
+        return limited.noted(self.limits / limited.ENDED)
+
+    @property
+    def capped(self) -> int:
+        """How many of its test programs' runs the memory cap ended."""
+        return limited.noted(self.limits / limited.CAPPED)
 
 
 @dataclass(frozen=True)
@@ -680,9 +687,10 @@ class Verdict:
     not_covered: list[str] = field(default_factory=list)
     # Why a run's tests could not be measured: its survivors stand.
     unmeasured: list[findings.RefusedError] = field(default_factory=list)
-    # How many test runs the CPU limit ended, and each mutant
-    # cargo-mutants itself timed out.
+    # How many test runs the CPU limit ended, how many the memory cap did,
+    # and each mutant cargo-mutants itself timed out.
     ended: int = 0
+    capped: int = 0
     timed_out: list[str] = field(default_factory=list)
     runs: list[str] = field(default_factory=list)
     # Every mutant the `--no-config` listings name, in every run.
@@ -767,11 +775,17 @@ def class_survivors(verdict: Verdict, run: Run) -> None:
 
 
 def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
-    """Add one cargo-mutants run to the verdict."""
+    """Add one cargo-mutants run to the verdict.
+
+    What a limit ended counts whether or not the run judged anything: it can
+    be why it did not (#3211).
+    """
     verdict.excluded += run.plan.excluded
     verdict.names.extend(run.names)
     if isinstance(run, EmptyShard):
         return
+    verdict.ended += run.ended
+    verdict.capped += run.capped
     if run.status not in JUDGED:
         verdict.runs.append(
             f"{run.target.name}: cargo mutants exited {run.status}"
@@ -797,7 +811,6 @@ def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
     verdict.total += total
     verdict.killed += killed
     verdict.survived += missed
-    verdict.ended += run.ended
     verdict.timed_out.extend(run.named("timeout"))
     class_survivors(verdict, run)
 
@@ -868,7 +881,7 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
         f" {verdict.survived - len(verdict.not_covered)} survived,"
         f" {len(verdict.not_covered)} not covered, {verdict.excluded} excluded"
     )
-    mutation_diff.at_limits(LANGUAGE, verdict.ended, verdict.timed_out)
+    mutation_diff.at_limits(LANGUAGE, verdict.ended, verdict.capped, verdict.timed_out)
     if not verdict.runs:
         summary(
             f"{k}/{n}\t{verdict.total}\t{verdict.killed}"
@@ -975,7 +988,7 @@ def runner(limits: Path) -> str:
         cargo-mutants' flag for an argument of every cargo it starts.
 
     """
-    words = json.dumps(limited.under(limited.CEILING, [], limits))
+    words = json.dumps(limited.each_program(limits))
     return f"--cargo-arg=--config=target.{host()}.runner={words}"
 
 

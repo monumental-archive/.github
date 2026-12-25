@@ -14,7 +14,7 @@ returns, when the caller's block ends for any reason, and when the leg
 itself is told to stop by a terminate signal or an interrupt. A stopped leg
 exits 128 and the signal's number, as a shell gives it.
 
-    status, said = in_session(argv, env, cwd, data)
+    status, said = in_session(argv, env, cwd, cap)
 
 runs a tool to its end, and
 
@@ -24,7 +24,7 @@ runs one whose words are for the log: it writes them there itself, as it
 runs, so a leg that is cut off shows how far it came (#3175). A leg that
 reads the output as it runs takes the context both are built on:
 
-    with started(argv, env, cwd, data, output) as tool:
+    with started(argv, env, cwd, cap, output) as tool:
         while tool.running():
             ...read what `output` has gained...
             time.sleep(TICK)
@@ -35,11 +35,18 @@ of ending it. The caller names the file and opens it for itself, so where
 it has read to is never where the tool writes. With no file named, the tool
 writes to the leg's own output, which nothing here reads.
 
-`data` IS THE CALLER'S TO STATE: the most data each process of the session
-can hold, in bytes, or None for no ceiling (#3173). A figure starts the
-tool through `belt limited` (belt/limited.py, whose CEILING it is), and
-all the tool starts inherits it. A tool whose compiler does not fit under
-one states None and has each test program started that way instead.
+ON LINUX THE TOOL STARTS IN A SCOPE systemd's user manager delegates (#3211,
+belt/limited.py's `scoped`), so that a cap on memory can be set on what runs
+in it. The tool is still the leg's own child and its session's leader, in
+the directory and the environment it was given. A runner with no user
+manager starts no tool: systemd-run says why, and exits 1. Anywhere else
+there are no cgroups, and the tool starts bare.
+
+`cap` IS THE CALLER'S TO STATE: a cap on the memory the whole session uses,
+and the file that says it ended something (belt/limited.py's Cap), or None
+for none. A tool that starts its test programs through a hook states None
+and has each of them capped, since only a test program runs mutated code; a
+tool with no such hook has its session capped (`whole_session`).
 """
 
 import os
@@ -198,15 +205,14 @@ def started(
     argv: list[str],
     env: dict[str, str],
     cwd: Path | None,
-    data: int | None,
+    cap: limited.Cap | None,
     output: Path | None,
 ) -> Generator[Tool]:
     """Start a tool as the leader of a new session, ended with the block.
 
     All the session writes goes to `output`, or to the leg's own standard
     output where that is None; a `cwd` of None is the leg's own too.
-    `data` is the ceiling on what each of its processes can hold, in bytes,
-    or None for none.
+    `cap` is on the memory all of it uses, or None for none.
 
     Yields:
         The started tool.
@@ -217,7 +223,7 @@ def started(
         nullcontext() if output is None else output.open("wb") as written,
     ):
         process = subprocess.Popen(
-            argv if data is None else limited.under(data, argv),
+            limited.scoped(argv, cap) if limited.enforced() else argv,
             stdout=written,
             stderr=subprocess.STDOUT,
             env=env,
@@ -231,7 +237,7 @@ def started(
 
 
 def in_session(
-    argv: list[str], env: dict[str, str], cwd: Path, data: int | None
+    argv: list[str], env: dict[str, str], cwd: Path, cap: limited.Cap | None
 ) -> tuple[int, str]:
     """Run a tool to its end in a session of its own, and end the session.
 
@@ -241,7 +247,7 @@ def in_session(
     """
     with tempfile.NamedTemporaryFile() as scratch:
         output = Path(scratch.name)
-        with started(argv, env, cwd, data, output) as tool:
+        with started(argv, env, cwd, cap, output) as tool:
             while tool.running():
                 time.sleep(TICK)
         return tool.process.returncode, output.read_text()
@@ -250,7 +256,7 @@ def in_session(
 def echoed(argv: list[str], env: dict[str, str]) -> int:
     """Run a tool to its end in a session of its own, its output the leg's own.
 
-    It runs where the leg does, with no ceiling.
+    It runs where the leg does, with no cap.
 
     Returns:
         The tool's exit status.

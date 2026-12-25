@@ -741,17 +741,21 @@ options:
   -h, --help  show this help message and exit
 """,
     "limited": """\
-usage: belt limited [-h] --data DATA [--limits LIMITS] program ...
+usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
+                    [--limits LIMITS]
+                    program ...
 
-Run a program under a memory ceiling and a CPU limit it learns (#3164, #3173).
+Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
 
 positional arguments:
-  program          the program's path
+  program          the program
   arguments        its arguments
 
 options:
   -h, --help       show this help message and exit
-  --data DATA      the ceiling on its data, in bytes
+  --scope          ready the scope this is the first process of
+  --data DATA      the most memory it can use, in bytes
+  --capped CAPPED  the file that takes each run the cap ended
   --limits LIMITS  the run's directory of CPU times, to learn and hold the
                    program's
 """,

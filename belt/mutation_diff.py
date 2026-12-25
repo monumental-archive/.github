@@ -312,15 +312,17 @@ def start(count: int, largest: int, runners: int) -> None:
     })
 
 
-def at_limits(language: str, cpu: int, timed_out: Sequence[str]) -> None:
-    """Say what of a leg's mutants' tests ended at a limit (#3173).
+def at_limits(language: str, cpu: int, capped: int, timed_out: Sequence[str]) -> None:
+    """Say what of a leg's mutants' tests ended at a limit (#3173, #3211).
 
-    `cpu` is how many test runs the CPU limit ended (belt/limited.py), and
-    `timed_out` each mutant the tool itself names as timed out.
+    `cpu` and `capped` are how many test runs the CPU limit and the memory
+    cap ended (belt/limited.py), and `timed_out` each mutant the tool itself
+    names as timed out.
     """
     for mutant in timed_out:
         print(f"{label(language)}: timed out: {mutant}")
     print(
         f"{label(language)}: ended at a limit: {cpu} test runs by the CPU limit,"
+        f" {capped} by the memory cap,"
         f" {len(timed_out)} mutants by the tool's own timeout"
     )

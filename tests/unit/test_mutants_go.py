@@ -22,10 +22,10 @@ writes, read from its source — and writes `.gomu_history.json` there,
 as the real one does whatever `--incremental` says. Every row asserts
 the exact output, so a row cannot pass by stopping somewhere else.
 
-A tool is started through `belt limited` (#3164), as a child: the rows
-stand a tree in for the belt's whose `__main__.py` notes its arguments and
-becomes the program, with no limit. The real one is tests/repo/
-test_limited.py's.
+A tool is started through systemd-run and `belt limited --scope` (#3211), as
+a child: the rows stand in a systemd-run that becomes its command, and a tree
+for the belt's whose `__main__.py` notes its arguments and becomes the
+program, with no limit. The real ones are tests/repo/test_limited.py's.
 
 The lines that say where the shard is (#3165) hold times, so a run keeps
 them apart: `stdout` is the rest, byte for byte, and `progress` is them.
@@ -98,7 +98,10 @@ PROGRESS = re.compile(r".+: go: (?:measured |\S+ \(\d+ of \d+\): ).*\n")
 
 # What starts a test binary: the belt's tree, and the directory its CPU
 # times are kept in, one per run.
-STARTS = re.compile(r"-I \S+ (limited --data \d+) --limits (\S+/limits)(?=\s)")
+STARTS = re.compile(
+    r"-I \S+ (limited --data \d+)"
+    r" --capped (\S+/limits)/capped --limits \2(?=\s)"
+)
 
 REAL_GO_STUB = """#!/usr/bin/env bash
 printf 'go %s\\n' "$*" >> "${PLANT_LOG}"
@@ -121,6 +124,8 @@ case "$*" in
     for a in "$@"; do
       [[ ${a} != -coverprofile=* || ! -f ${PLANT_COVER} ]] \\
         || cp "${PLANT_COVER}" "${a#-coverprofile=}"
+      [[ -z ${PLANT_BASELINE_CAPPED:-} || ${a} != *" --limits "* ]] \\
+        || printf "${PLANT_BASELINE_CAPPED}" >> "${a##* }/capped"
     done
     cat "${PLANT_BASELINE}"
     exit "${PLANT_TEST_STATUS:-0}"
@@ -164,6 +169,10 @@ json="${PLANT_REPORTS}/${base}.json"
 [[ -z ${PLANT_CPU_ENDED:-} ]] || {
   exec_flag="${!#}"
   printf "${PLANT_CPU_ENDED}" >> "${exec_flag##* }/ended"
+}
+[[ -z ${PLANT_CAPPED:-} ]] || {
+  exec_flag="${!#}"
+  printf "${PLANT_CAPPED}" >> "${exec_flag##* }/capped"
 }
 [[ -z ${PLANT_GOMU_STOPS:-} ]] || { kill -TERM "${PPID}"; exec sleep 600; }
 echo '{}' > .gomu_history.json
@@ -246,7 +255,9 @@ def clean_env(*, env: support.Env) -> dict[str, str]:
     return env(MISE_TASK_NAME=TASK)
 
 
-def limits_line(cpu: int = 0, timed_out: int = 0, *, label: str = LABEL) -> str:
+def limits_line(
+    cpu: int = 0, capped: int = 0, timed_out: int = 0, *, label: str = LABEL
+) -> str:
     """Spell the line that says what ended at a limit (#3176).
 
     Returns:
@@ -255,6 +266,7 @@ def limits_line(cpu: int = 0, timed_out: int = 0, *, label: str = LABEL) -> str:
     """
     return (
         f"{label}: ended at a limit: {cpu} test runs by the CPU limit,"
+        f" {capped} by the memory cap,"
         f" {timed_out} mutants by the tool's own timeout\n"
     )
 
@@ -263,6 +275,7 @@ def summary_line(
     counts: tuple[int, int, int, int, int, int],
     *,
     cpu: int = 0,
+    capped: int = 0,
     timed_out: Sequence[str] = (),
 ) -> str:
     """Spell the leg's last lines for a whole (unsharded) run.
@@ -281,7 +294,7 @@ def summary_line(
         f"{LABEL}: {total} mutants, {killed} killed, {survived} survived,"
         f" {uncovered} not covered, {viable} not viable, {excluded} excluded\n"
         f"{''.join(f'{LABEL}: timed out: {site}\n' for site in timed_out)}"
-        f"{limits_line(cpu, len(timed_out))}"
+        f"{limits_line(cpu, capped, len(timed_out))}"
     )
 
 
@@ -302,7 +315,8 @@ def each_test() -> str:
         go's `-exec` and the belt's `limited`, as the stub log joins them.
 
     """
-    return f"-exec {sys.executable} -I BELT limited --data 2147483648 --limits LIMITS"
+    held = "--data 2147483648 --capped LIMITS/capped --limits LIMITS"
+    return f"-exec {sys.executable} -I BELT limited {held}"
 
 
 def called(file: Path, seconds: int, at_once: int = CPUS) -> str:
@@ -322,21 +336,20 @@ def called(file: Path, seconds: int, at_once: int = CPUS) -> str:
     )
 
 
+# systemd-run as a child: it becomes the command after its own options.
+SYSTEMD_STUB = """#!/usr/bin/env bash
+while [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"
+"""
 # The belt as a child: what it is asked is logged, and it becomes the
-# program, whose path follows `limited --data <figure>`.
+# program, whose path follows `limited --scope`.
 BELT_STUB = """\
 import os, sys
 with open({log!r}, "a") as log:
     print(*sys.argv[1:], file=log)
-os.execv(sys.argv[4], sys.argv[4:])
+os.execv(sys.argv[3], sys.argv[3:])
 """
-
-
-def stand_in_belt(tree: Path, log: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the tree that a started belt command runs from the row's own."""
-    tree.mkdir()
-    (tree / "__main__.py").write_text(BELT_STUB.format(log=str(log)))
-    monkeypatch.setattr(limited, "ROOT", tree)
 
 
 class Row(NamedTuple):
@@ -407,6 +420,7 @@ class Planted:
             self.goroot / "bin" / "go": REAL_GO_STUB,
             shims / "go": SHIM_GO_STUB,
             shims / "gomu": GOMU_STUB,
+            shims / "systemd-run": SYSTEMD_STUB,
         }.items():
             path.write_text(body)
             path.chmod(0o755)
@@ -420,7 +434,10 @@ class Planted:
         self.summary.mkdir()
         self.log = self.tmp / "log"
         self.log.touch()
-        stand_in_belt(self.tmp / "belt", self.log, monkeypatch)
+        belt = self.tmp / "belt"
+        belt.mkdir()
+        (belt / "__main__.py").write_text(BELT_STUB.format(log=str(self.log)))
+        monkeypatch.setattr(limited, "ROOT", belt)
         self.listing = self.tmp / "list"
         self.cover = self.tmp / "cover.out"
         self.baseline = self.tmp / "baseline"
@@ -546,7 +563,8 @@ class Planted:
 
         """
         lines = STARTS.sub(
-            r"-I BELT \1 --limits LIMITS", self.log.read_text()
+            r"-I BELT \1 --capped LIMITS/capped --limits LIMITS",
+            self.log.read_text(),
         ).splitlines()
         return [line for line in lines if line.startswith(prefix)]
 
@@ -955,13 +973,17 @@ def test_a_report_of_the_wrong_shape_is_not_judged(planted: Planted) -> None:
     "said",
     [
         pytest.param("FAIL\texample.com/p/a\n", id="a failing test"),
-        pytest.param(
-            "fatal error: runtime: cannot allocate memory\n", id="at the ceiling"
-        ),
+        pytest.param("signal: killed\nFAIL\texample.com/p/a\n", id="at the memory cap"),
     ],
 )
-def test_a_red_baseline_is_red_before_any_mutant(planted: Planted, said: str) -> None:
-    """A suite that already fails cannot judge a mutant."""
+@pytest.mark.parametrize(
+    ("capped", "count"), [("", 0), ("a.test\\nb.test\\n", 2)], ids=["none", "two"]
+)
+def test_a_red_baseline_is_red_before_any_mutant(
+    planted: Planted, said: str, capped: str, count: int
+) -> None:
+    """A suite that already fails cannot judge a mutant; the cap's part is said."""
+    planted.env["PLANT_BASELINE_CAPPED"] = capped
     planted.adopt()
     planted.clean_reports()
     planted.env["PLANT_TEST_STATUS"] = "1"
@@ -969,7 +991,8 @@ def test_a_red_baseline_is_red_before_any_mutant(planted: Planted, said: str) ->
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{said}{LABEL}: the suite fails before any mutant (go test exited 1)\n"
+        f"{said}{LABEL}: the suite fails before any mutant (go test exited 1;"
+        f" the memory cap ended {count} test runs)\n"
     )
     assert planted.calls("gomu") == []
 
@@ -2057,7 +2080,7 @@ def test_gomu_is_called_per_file_with_a_worker_per_cpu(planted: Planted) -> None
     assert planted.calls("gomu") == want
 
 
-def test_one_worker_where_no_ceiling_is_enforced(planted: Planted) -> None:
+def test_one_worker_where_no_cap_is_enforced(planted: Planted) -> None:
     """Anywhere but Linux: one suite at once, the limit scaled for one, said once."""
     planted.adopt()
     planted.clean_reports()
@@ -2068,24 +2091,23 @@ def test_one_worker_where_no_ceiling_is_enforced(planted: Planted) -> None:
         called(planted.root / "a/a.go", 30, at_once=1),
         called(planted.root / "b/b.go", 124, at_once=1),
     ]
-    line = f"{LABEL}: one mutant at a time, with no memory ceiling: darwin"
+    line = f"{LABEL}: one mutant at a time, with no memory cap: darwin"
     said = f"{line} enforces none\n"
     assert got.stdout == measuring() + said + summary_line((3, 3, 0, 0, 0, 0))
 
 
-def test_every_tool_starts_under_the_ceiling(planted: Planted) -> None:
-    """The baseline and each gomu run: 2 GiB, set by the belt that becomes them."""
+def test_every_tool_starts_in_a_scope_with_no_cap(planted: Planted) -> None:
+    """The baseline and each gomu run: only a test binary runs mutated code."""
     planted.adopt()
     planted.clean_reports()
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
-    ceiling = "limited --data 2147483648"
     assert planted.calls("limited") == [
         *(
-            f"{ceiling} {planted.goroot}/bin/{line}"
+            f"limited --scope {planted.goroot}/bin/{line}"
             for line in planted.calls("go test")
         ),
-        *(f"{ceiling} {planted.shims}/{line}" for line in planted.calls("gomu")),
+        *(f"limited --scope {planted.shims}/{line}" for line in planted.calls("gomu")),
     ]
     assert len(planted.calls("limited")) == 3
 
@@ -2108,13 +2130,14 @@ def test_each_test_binary_is_recorded_before_any_mutant(planted: Planted) -> Non
 
 
 def test_what_ended_at_a_limit_is_said(planted: Planted) -> None:
-    """The CPU limit's ends are counted over the whole shard, and change no count."""
+    """Each limit's ends are counted over the whole shard, and change no count."""
     planted.adopt()
     planted.clean_reports()
     planted.env["PLANT_CPU_ENDED"] = "a.test\\nb.test\\n"
+    planted.env["PLANT_CAPPED"] = "a.test\\n"
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
-    assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0), cpu=4)
+    assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0), cpu=4, capped=2)
 
 
 def test_an_uncounted_machine_has_one_worker(planted: Planted) -> None:
@@ -3001,14 +3024,12 @@ def test_a_listing_of_nothing_starts_no_shard(gated: Planted) -> None:
 
 
 def test_a_dry_run_starts_as_every_gomu_does(gated: Planted) -> None:
-    """The real go first, under the ceiling, in the leg's own scratch."""
+    """The real go first, in a scope with no cap, in the leg's own scratch."""
     changing(gated, "a/a.go")
     got, _ = listing_files(gated)
     assert got.returncode == 0, got.stderr
     (asked,) = gated.calls("gomu ")
-    assert gated.calls("limited") == [
-        f"limited --data 2147483648 {gated.shims}/{asked}"
-    ]
+    assert gated.calls("limited") == [f"limited --scope {gated.shims}/{asked}"]
     assert gated.calls("sees") == [f"sees {gated.goroot}/bin/go"]
     (where,) = gated.calls("cwd ")
     assert not Path(where.removeprefix("cwd ")).is_relative_to(gated.root)
@@ -3245,15 +3266,16 @@ def shell_tools(tree: sessions.Tree, body: str) -> go_toolchain.Toolchain:
 
 @pytest.fixture
 def left_by(
-    session_tree: sessions.Tree, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
 ) -> sessions.Tree:
-    """Stand in the belt a tool under the ceiling is started through.
+    """Start the tools bare, so what is left is theirs alone.
 
     Returns:
         The row's Tree.
 
     """
-    stand_in_belt(tmp_path / "belt", tmp_path / "log", monkeypatch)
+    # The leg takes the function by name, and asks `started` for its session.
+    sessions.bare(monkeypatch)
     return session_tree
 
 
