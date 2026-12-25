@@ -407,3 +407,24 @@ def test_every_change_is_judged_by_what_it_touches(
     assert said == f"test:rust-mutants: rust: judging what changed since {base}\n"
     assert mutation_diff.changed(base) == [touched]
     assert mutation_diff.added(base) == {touched: [range(1, 2)]}
+
+
+@pytest.mark.parametrize(
+    ("counts", "said"),
+    [
+        ((0, 0, 4), "mutants=0\nshards=[]\nof=0\n"),
+        ((3, 2, 4), "mutants=3\nshards=[1, 2]\nof=2\n"),
+        ((9, 5, 4), "mutants=9\nshards=[1, 2, 3, 4]\nof=4\n"),
+    ],
+)
+def test_no_shard_is_started_that_no_run_deals_to(
+    counts: tuple[int, int, int],
+    said: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shards stop at the largest run's count, and at the plan's (#3175)."""
+    out = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    mutation_diff.start(*counts)
+    assert out.read_text() == said

@@ -110,6 +110,17 @@ def read() -> tuple[int, int] | None:
     return None if named is None or named == (1, 1) else named
 
 
+def numbers(n: int) -> str:
+    """List the shards of n, as a workflow's matrix takes them (#2199).
+
+    Returns:
+        1 to n as a JSON list, empty where n is 0.
+
+    """
+    named: list[int] = list(range(1, n + 1))
+    return json.dumps(named)
+
+
 def slug(text: str) -> str:
     """Make a name safe for a file name.
 

@@ -37,7 +37,8 @@ What else every leg shares in the gate is here too: how it names itself
 the least one mutant's tests get (TIMEOUT). So is what a leg that mutates
 the checkout in place holds it to, StrykerJS's always and cargo-mutants'
 on a runner (#3158): no tracked change before (`uncommitted`), and none
-left after (`unrestored`).
+left after (`unrestored`). And so is what a leg whose job lists before its
+runners start tells that job: which of them to start (`start`, #3175).
 
 Imported, never run; stdlib only.
 """
@@ -48,7 +49,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from belt import findings, queue_head, tracked, typed_std
+from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
 
 # The seconds one mutant's tests get in the gate, in Rust and in Go,
 # however fast the runner ran the unmutated ones (#2977); in Go a package
@@ -271,3 +272,19 @@ def measured(language: str) -> str:
     base = queue_head.base()
     print(f"{label(language)}: judging what changed since {base}")
     return base
+
+
+def start(mutants: int, largest: int, runners: int) -> None:
+    """Write the step's outputs that say which shards to start (#3175).
+
+    A leg can make several runs of its tool, each dealt from shard 1, so a
+    shard past the largest run's count is dealt nothing by any of them.
+    `mutants` counts every run's, `largest` that one run's, and `runners`
+    is how many the plan gives the language.
+    """
+    of = min(largest, runners)
+    gate_cache_key.write_outputs({
+        "mutants": str(mutants),
+        "shards": shard.numbers(of),
+        "of": str(of),
+    })

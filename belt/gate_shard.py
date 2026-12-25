@@ -831,8 +831,7 @@ def language_lines(leg: str) -> list[str]:
         counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
     said: list[str] = []
     for name, n in counts.items():
-        shards: list[int] = list(range(1, n + 1))
-        said += [f"{name}-shards={json.dumps(shards)}", f"{name}-of={n}"]
+        said += [f"{name}-shards={shard.numbers(n)}", f"{name}-of={n}"]
     if leg == "mutants":
         said.append(test_slot(plan(load(), tracked(), Path())))
     return said
