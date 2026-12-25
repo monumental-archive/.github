@@ -35,7 +35,9 @@ mise/config.toml has the reasons (#316, #374, #1889, #2930). In order:
   passed through with no remedy, cargo's words kept either way;
   `cargo fuzz build -s none`, then `cargo fuzz list`, the targets: a
   failure of either ends the lint with cargo's status, cargo's output
-  on the terminal as it ran;
+  on the terminal as it ran; the build and each replay below take
+  cargo's own release profile, never the repository's (`environment`,
+  #3163), as the search and the measurement do;
   every target needs at least one tracked seed, each one missing named,
   one refusal each;
   each target's copy is replayed once with no mutation (`-runs=0`) from
@@ -52,6 +54,7 @@ Exit 0 green or skipped, 1 with a finding, else cargo's status.
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -67,6 +70,23 @@ LOCK = "Cargo.lock"
 SECOND_LOCK = "fuzz/Cargo.lock"
 VERSION = ("--format-version", "1")
 RUN = ("fuzz", "run", "-s", "none")
+
+# cargo's release profile, each key at cargo's documented default. These
+# override the workspace's profile and nothing cargo-fuzz passes itself,
+# which goes by flags.
+RELEASE = {
+    "CARGO_PROFILE_RELEASE_OPT_LEVEL": "3",
+    "CARGO_PROFILE_RELEASE_DEBUG": "false",
+    "CARGO_PROFILE_RELEASE_STRIP": "none",
+    "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS": "false",
+    "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS": "false",
+    "CARGO_PROFILE_RELEASE_LTO": "false",
+    "CARGO_PROFILE_RELEASE_PANIC": "unwind",
+    "CARGO_PROFILE_RELEASE_INCREMENTAL": "false",
+    "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
+    "CARGO_PROFILE_RELEASE_RPATH": "false",
+}
+
 STALE = "--locked was passed to prevent this"
 PIN = (
     (
@@ -99,6 +119,20 @@ FIX = (
         " fix the target or the seed"
     ),
 )
+
+
+def environment() -> dict[str, str]:
+    """Name the environment every cargo-fuzz build is started with (#3163).
+
+    cargo reads profiles from the workspace root alone, so a harness
+    that is a member would build with the profile the repository wrote
+    for what it ships, and one tuned for size does not link sanitized.
+
+    Returns:
+        The caller's, with cargo's own release profile.
+
+    """
+    return os.environ | RELEASE
 
 
 def copy(target: str, dest: Path) -> int:
@@ -280,6 +314,7 @@ def replayed(targets: list[str], scratch: Path) -> bool:
     for target in targets:
         run = subprocess.run(
             ["cargo", *RUN, target, str(scratch / target), *replay(scratch)],
+            env=environment(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -311,7 +346,7 @@ def main(argv: list[str]) -> int:
     guard()
     if not locked():
         return 1
-    build = subprocess.run(["cargo", "fuzz", "build", "-s", "none"])
+    build = subprocess.run(["cargo", "fuzz", "build", "-s", "none"], env=environment())
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
