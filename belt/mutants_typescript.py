@@ -1409,34 +1409,23 @@ def mutated(
     """Run StrykerJS as `stryker` does, and hand its report to `judging`.
 
     `judging` is given None for a run no test reached, which writes no
-    report.
+    report. What it refuses follows each tracked file StrykerJS left
+    changed, in the one group `beside` raises.
 
     Raises:
-        ExceptionGroup: each tracked file StrykerJS left changed, then a
-            run that judged nothing, or what `judging` refused; each a
-            `findings.RefusedError`.
+        findings.RefusedError: the run judged nothing; in that group.
 
     """
     Path(REPORT).unlink(missing_ok=True)
     status, tail = stryker(config, selecting)
-    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
-        *mutation_diff.unrestored(LANGUAGE, "StrykerJS")
-    ]
-    if status != 0:
-        refused.append(
-            findings.RefusedError(
+    with beside(mutation_diff.unrestored(LANGUAGE, "StrykerJS")):
+        if status != 0:
+            raise findings.RefusedError(
                 f"StrykerJS exited {status} — nothing judged; its output:",
                 [f"  {line}" for line in tail],
                 subject=LANGUAGE,
             )
-        )
-    else:
-        try:
-            judging(taken())
-        except* findings.RefusedError as group:
-            refused.append(group)
-    if refused:
-        raise ExceptionGroup(label(LANGUAGE), refused)
+        judging(taken())
 
 
 def strays() -> list[findings.RefusedError]:
@@ -1833,26 +1822,18 @@ def judge_gate(directory: str) -> None:
 def ready() -> Skip | None:
     """Hold the tree to what the leg needs, where the tree adopts it.
 
+    Each StrykerJS config the leg cannot read is refused, then what `held`
+    refuses, in the one group `beside` raises.
+
     Returns:
         The skip where it does not, else None.
-
-    Raises:
-        ExceptionGroup: each StrykerJS config the leg cannot read, then
-            the tree's refusals, each a `findings.RefusedError`.
 
     """
     adopted = adoption()
     if isinstance(adopted, Skip):
         return adopted
-    refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
-        *strays()
-    ]
-    try:
+    with beside(strays()):
         held()
-    except* findings.RefusedError as group:
-        refused.append(group)
-    if refused:
-        raise ExceptionGroup(label(LANGUAGE), refused)
     return None
 
 
