@@ -586,6 +586,46 @@ def test_a_re_sorted_record_is_green(planted: Planted) -> None:
     ), done.stderr
 
 
+@pytest.mark.parametrize(
+    ("base", "head"),
+    [
+        pytest.param("a\r\nb\r\n", "a\nb\n", id="CRLF to LF"),
+        pytest.param("a\nb\n", "a\r\nb\r\n", id="LF to CRLF"),
+        pytest.param("a\rb\n", "a\nb\n", id="a lone CR to LF"),
+        pytest.param("a\n\nb\n", "a\nb", id="an empty line and the last end gone"),
+    ],
+)
+def test_a_record_whose_line_ends_change_is_green(
+    base: str, head: str, planted: Planted
+) -> None:
+    """How a line ends is no promise, and neither is an empty line."""
+    record = "core.snapshot.jsonl"
+    planted.crates([], [], base_files={record: base}, head_files={record: head})
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{LABEL}: {record}: every line of the base kept\n",
+    ), done.stderr
+
+
+@pytest.mark.parametrize(
+    ("base", "lost"),
+    [
+        pytest.param("a\rb\n", "b", id="a carriage return alone ends a line"),
+        pytest.param("a\nb\fa\n", "b\fa", id="a form feed is part of its line"),
+    ],
+)
+def test_a_lost_line_is_named_whole(base: str, lost: str, planted: Planted) -> None:
+    """The line ends where the engine ends it, and nowhere else."""
+    record = "core.snapshot.jsonl"
+    planted.crates([], [], base_files={record: base}, head_files={record: "a\n"})
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stderr) == (
+        1,
+        f"{LABEL}: {record}: lost {lost}\n{REMEDY}\n",
+    ), done.stdout
+
+
 def test_a_new_record_is_named(planted: Planted) -> None:
     """A record the base does not hold breaks nothing, and the next is read."""
     planted.crates(
@@ -890,21 +930,6 @@ def test_a_line_is_flushed_as_it_is_said(
     out = flushed()
     break_check.say("measuring core against HEAD^1")
     assert out.at == [f"{LABEL}: measuring core against HEAD^1\n"]
-
-
-@pytest.mark.parametrize(
-    ("text", "split"),
-    [
-        pytest.param(b"", [], id="empty"),
-        pytest.param(b"a\n", ["a"], id="one line"),
-        pytest.param(b"a\nb\n", ["a", "b"], id="two lines"),
-        pytest.param(b"a\nb", ["a", "b"], id="no final newline"),
-        pytest.param(b"a\n\n", ["a", ""], id="a blank last line"),
-    ],
-)
-def test_lines_are_awk_records(text: bytes, split: list[str]) -> None:
-    """A final newline ends the last record; it does not start one."""
-    assert break_check.lines(text) == split
 
 
 def member(name: str, features: object = None, *, member_id: str = "") -> object:

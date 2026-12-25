@@ -43,8 +43,9 @@ published (`publish` is not false) and has a library target.
 
 A COMPATIBILITY RECORD is a tracked file whose name contains
 `.snapshot.`: one promise a line, whatever wrote it
-(belt/stele_derive.py). A repository with a record and no Cargo.toml is
-held to its records, and cargo is not asked for.
+(belt/stele_derive.py). A line ends at LF, CR or CRLF, as the engine
+reads it, and an empty one is no promise. A repository with a record and
+no Cargo.toml is held to its records, and cargo is not asked for.
 
 EVERY MEASUREMENT IS MADE BEFORE THE VERDICT — the belt's two
 measurements of a crate's public surface, then the records:
@@ -237,17 +238,6 @@ def measure(
         ))
 
 
-def lines(text: bytes) -> list[str]:
-    """Split a file into its lines, as awk reads records.
-
-    Returns:
-        Each line, without its newline.
-
-    """
-    split = os.fsdecode(text).split("\n")
-    return split if split[-1] else split[:-1]
-
-
 def shown(name: str) -> bytes:
     """Read a file as a commit holds it.
 
@@ -294,10 +284,11 @@ def snapshots(verdict: Verdict) -> None:
         if status == "D":
             verdict.breaks.append((snapshot, "tracked in the base and not in the head"))
             continue
-        kept = set(lines(shown(f"HEAD:{snapshot}")))
+        # The bytes' lines, as the engine ends them: a str's end at \f and \v too.
+        kept = set(shown(f"HEAD:{snapshot}").splitlines())
         lost = [
-            line
-            for line in lines(shown(f"HEAD^1:{snapshot}"))
+            os.fsdecode(line)
+            for line in shown(f"HEAD^1:{snapshot}").splitlines()
             if line and line not in kept
         ]
         verdict.breaks += [(snapshot, f"lost {line}") for line in lost]
