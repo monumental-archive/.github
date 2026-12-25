@@ -54,6 +54,7 @@ jobs:
       contents: write # pushes this repository's cells to its own levels branch
       issues: write # the callee's report job: its workflow's red-check issue (#1887)
       actions: read # the callee's report job: the run's job list and job logs (#1887)
+      checks: read # a cancelled leg's annotations
     uses: ./.github/workflows/level.yml # zizmor: ignore[self-repository]
     with:
       tracks: build source dependency

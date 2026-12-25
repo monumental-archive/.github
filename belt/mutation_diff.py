@@ -38,7 +38,10 @@ What else every leg shares in the gate is here too: how it names itself
 the least one mutant's tests get (TIMEOUT). So is what a leg that mutates
 the checkout in place holds it to, StrykerJS's always and cargo-mutants'
 on a runner (#3158): no tracked change before (`uncommitted`), and none
-left after (`unrestored`).
+left after (`unrestored`). And so is what a leg whose job lists before its
+runners start tells that job: which of them to start (`start`, #3175). The
+line on what ended at a limit is Rust's and Go's, the two legs that start
+their test programs through `belt limited` (`at_limits`, #3173).
 
 Imported, never run; stdlib only.
 """
@@ -48,8 +51,12 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt import findings, queue_head, tracked, typed_std
+from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # The seconds one mutant's tests get in the gate, in Rust and in Go,
 # however fast the runner ran the unmutated ones (#2977); in Go a package
@@ -286,3 +293,34 @@ def measured(language: str) -> str:
     base = queue_head.base()
     print(f"{label(language)}: judging what changed since {base}")
     return base
+
+
+def start(count: int, largest: int, runners: int) -> None:
+    """Write the step's outputs that say which shards to start (#3175).
+
+    A leg can make several runs of its tool, each dealt from shard 1, so a
+    shard past the largest run's count is dealt nothing by any of them.
+    `count` is every run's, of mutants or of files as the tool selects,
+    `largest` that one run's, and `runners` is how many the plan gives the
+    language.
+    """
+    of = min(largest, runners)
+    gate_cache_key.write_outputs({
+        "count": str(count),
+        "shards": shard.numbers(of),
+        "of": str(of),
+    })
+
+
+def at_limits(language: str, cpu: int, timed_out: Sequence[str]) -> None:
+    """Say what of a leg's mutants' tests ended at a limit (#3173).
+
+    `cpu` is how many test runs the CPU limit ended (belt/limited.py), and
+    `timed_out` each mutant the tool itself names as timed out.
+    """
+    for mutant in timed_out:
+        print(f"{label(language)}: timed out: {mutant}")
+    print(
+        f"{label(language)}: ended at a limit: {cpu} test runs by the CPU limit,"
+        f" {len(timed_out)} mutants by the tool's own timeout"
+    )

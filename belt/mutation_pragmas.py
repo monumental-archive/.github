@@ -11,7 +11,9 @@ context opened by `start` and closed by `end`
 (mutmut/mutation/pragma_handling.py). Each of those is red by name. A
 region excludes whole AST nodes, so a line added inside one later is
 never mutated and never gets a reason; a line pragma covers its line
-and nothing else.
+and nothing else. Whether it hides a mutant at all is the leg's to ask
+of mutmut (belt/mutants_python.py, #3177), which reads each pragma's
+line here and takes it off with `without`.
 The word after `no mutate` is read as mutmut reads it (the first word,
 before any comma, after a `:`).
 
@@ -57,6 +59,18 @@ def pragmas(path: Path) -> list[tuple[int, str]]:
             ):
                 found.append((token.start[0], text))
     return found
+
+
+def without(source: str, line: int, comment: str) -> str:
+    """Take a pragma's comment off its line, and leave every line in place.
+
+    Returns:
+        The source without it.
+
+    """
+    lines = source.split("\n")
+    lines[line - 1] = lines[line - 1].removesuffix(comment)
+    return "\n".join(lines)
 
 
 def word(comment: str) -> str:

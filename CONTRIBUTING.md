@@ -357,6 +357,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3154]: https://github.com/monumental-archive/.github/issues/3154
 [#3155]: https://github.com/monumental-archive/.github/issues/3155
 [#3164]: https://github.com/monumental-archive/.github/issues/3164
+[#3177]: https://github.com/monumental-archive/.github/issues/3177
 
 ### No number can be bought
 
@@ -402,7 +403,8 @@ red on any identifier a `REUSE.toml` names without its
      for a site already in its best form, and an equivalent one's reason
      says why no input can tell the two apart. A mutant that only makes
      a loop never end is killed in every leg, as a timeout, so it takes
-     no pragma. There are no org-level exclusions. Where a formatter
+     no pragma. A pragma that hides no mutant is red in the weekly run
+     ([#3177]). There are no org-level exclusions. Where a formatter
      would rewrap a Python statement and move the pragma off the
      mutant's line, the mutated argument goes on its own line with a
      trailing comma; no `# fmt: skip` and no other hand layout.
@@ -504,7 +506,16 @@ and longer for a package whose own tests are slow ([#3164]); for Python
 it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took and by how many mutants run at once ([#3154]), because under a
-fixed one a mutant whose tests take longer reads as killed.
+fixed one a mutant whose tests take longer reads as killed. Rust's test
+programs are held to CPU time too (#3175): each to ten times what it took
+unmutated and 30 seconds, so a mutant that loops ends in seconds and the
+fixed timeout is left to one that waits.
+
+Rust's mutants are listed before any runner starts (#3175). One job,
+`gate (rust mutants listing)`, counts those on the change's lines and
+starts no more runners than there are mutants, up to the `[mutants]`
+count, and none for none. It holds the site records itself, so a change
+with no mutant cannot leave one stale.
 
 A gain in one mutation leg is decided for all four (the
 [code standard](#code-standard), "One of several").

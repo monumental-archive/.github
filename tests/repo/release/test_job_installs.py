@@ -188,6 +188,10 @@ GATE_WHOLE = {
         "StrykerJS, the caller's own, lists what its runners would mutate, under"
         " the gate's tool cache (#3115)"
     ),
+    ("ci.yml", "rust-mutants-listing"): (
+        "cargo-mutants lists what the runners would mutate with the caller's own"
+        " cargo, from the gate's tool cache (#3175)"
+    ),
     ("ci.yml", "rust-mutants"): (
         "cargo-mutants runs the caller's own test suite, so no list could be"
         " held to its calls (#2977)"

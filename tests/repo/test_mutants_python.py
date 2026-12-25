@@ -98,6 +98,7 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
         '     """Called, and its answer never checked."""\n'
         "-    return a > 0\n"
         "+    return a >= 0\n"
+        "    tests ran: tests/test_calc.py::test_weak\n"
         "# pkg.calc.x_weak__mutmut_2: survived\n"
         "--- pkg/calc.py\n"
         "+++ pkg/calc.py\n"
@@ -106,6 +107,7 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
         '     """Called, and its answer never checked."""\n'
         "-    return a > 0\n"
         "+    return a > 1\n"
+        "    tests ran: tests/test_calc.py::test_weak\n"
         "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
         "  pkg.calc.x_untested__mutmut_1\n"
         "  pkg.calc.x_untested__mutmut_2\n"
@@ -161,6 +163,64 @@ def test_a_shard_runs_its_share_of_the_modules(
     assert out.endswith(f"audit:mutants: python: {said}\n")
     tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == f"{shard}\t{mutants}\t{mutants}\t0\t0\tshard\n"
+
+
+# A pragma on the first line of a call, whose hidden mutant changes the
+# next; one on a docstring's line; and two in one function, one stale.
+PRAGMAS = '''"""Pragmas, some of which hide a mutant."""
+
+
+def spread(text: str) -> list[str]:
+    """Split."""
+    return text.split(  # pragma: no mutate -- a call over lines
+        ",",
+    )
+
+
+def told(a: int) -> int:
+    """Double."""  # pragma: no mutate -- a docstring
+    return a * 2
+
+
+def both(a: int) -> int:
+    """Add three."""  # pragma: no mutate -- a docstring too
+    return a + 3  # pragma: no mutate -- the sum
+'''
+PRAGMAS_TESTS = """from pkg import pragmas
+
+
+def test_each() -> None:
+    assert pragmas.spread("a,b") == ["a", "b"]
+    assert pragmas.told(3) == 6
+    assert pragmas.both(2) == 5
+"""
+
+
+def test_a_pragma_that_hides_no_mutant_is_red_and_no_other_is(
+    tmp_path: Path,
+    mutants_leg: support.Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The real mutmut is asked, a generation for each of `both`'s two (#3177)."""
+    mutants_leg(
+        support.package_tree(
+            tmp_path / "repo", "pragmas", PRAGMAS, PRAGMAS_TESTS, track=track
+        )
+    )
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    said = "removing this pragma alone adds no mutant"
+    assert (status, err) == (
+        1,
+        (
+            f"audit:mutants: pkg/pragmas.py:12: {said}\n"
+            f"audit:mutants: pkg/pragmas.py:17: {said}\n"
+        ),
+    )
+    assert "survived" not in out
+    # The hidden mutant is the call's one argument, on the line below it.
+    assert mutants_python.held("pkg/pragmas.py")[0].line == 6
 
 
 BASELINE_RED = (

@@ -514,9 +514,9 @@ python = "3.15.3"
 # repository that adopts (.cargo/mutants.toml), once per tool cache: the
 # row of ci.yml's `gate` that saves the cache installs it first (#3158),
 # and repo-mutants.yml's `mutants-rust` and ci.yml's `rust-mutants`
-# (#2977), which name it too, find it there and build it on a miss. Run
-# locally, `cargo mutants` is a bootstrap shim that installs it on
-# first use.
+# (#2977) and `rust-mutants-listing` (#3175), which name it too, find it
+# there and build it on a miss. Run locally, `cargo mutants` is a
+# bootstrap shim that installs it on first use.
 "cargo:cargo-mutants" = { version = "27.1.0", lazy = true, lazy_bins = [
   "cargo-mutants",
 ] }

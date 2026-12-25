@@ -21,7 +21,7 @@ description: >-
   that runs `if: always()`: it stops this when the cancel lands while
   it runs, and a composite action cannot skip itself on cancellation. A
   run cancelled earlier is read by the command: a leg that ran out of
-  time is red, and one that was stopped is said in its job's open issue
+  time is red, and one a person stopped is said in its job's open issue
 inputs:
   findings:
     description: >-

@@ -1,8 +1,10 @@
 """standing_issue.py's report against a stub `gh` on PATH (#1887).
 
-The stub records every argv it is called with and answers two reads
+The stub records every argv it is called with and answers three reads
 from the row: the run's job list (one JSON job per line, as `--jq
-'.jobs[]'` prints it) and the open issues. Job logs come
+'.jobs[]'` prints it), a cancelled job's annotations (the same way) and
+the open issues. A read of annotations the row gave none of fails. Job
+logs come
 from a local HTTP server standing in for the API (#1925): the job-log
 path answers 302 to a blob path, which serves the file named for the
 job's id, or 410 when there is none; it records each request's
@@ -39,7 +41,7 @@ RUN_ID = "200"
 RUN = f"https://github.com/{REPO}/actions/runs/{RUN_ID}"
 FIRST = f"https://github.com/{REPO}/actions/runs/100"
 JOBS_API = f"repos/{REPO}/actions/runs/{RUN_ID}/jobs?filter=latest&per_page=100"
-TESTDATA = Path(__file__).resolve().parents[1] / "testdata" / "job-log"
+TESTDATA = Path(__file__).resolve().parents[1] / "testdata"
 
 STUB = """\
 import json, os, sys
@@ -51,6 +53,14 @@ if args[:2] == ["issue", "list"]:
         print(os.environ["STUB_LIST_FAIL"], file=sys.stderr)
         sys.exit(1)
     print(os.environ["STUB_LIST"])
+elif args[:2] == ["api", "--paginate"] and "/check-runs/" in args[-1]:
+    given = json.loads(os.environ.get("STUB_ANNOTATIONS", "{}"))
+    leg = args[-1].split("/")[4]
+    if leg not in given:
+        print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr)
+        sys.exit(1)
+    for one in given[leg]:
+        print(json.dumps(one))
 elif args[:2] == ["api", "--paginate"]:
     print(os.environ["STUB_JOBS"])
 elif args[:1] == ["api"]:
@@ -80,6 +90,18 @@ LIST: list[str] = [
     "number,title,body,labels",
 ]
 JOBS: list[str] = ["api", "--paginate", "--jq", ".jobs[]", JOBS_API]
+EXCEEDED = "The job has exceeded the maximum execution time of 30m0s"
+
+
+def asked(number: int) -> list[str]:
+    """Write the call that reads a job's annotations.
+
+    Returns:
+        Its argv.
+
+    """
+    path = f"repos/{REPO}/check-runs/{number}/annotations?per_page=100"
+    return ["api", "--paginate", "--jq", ".[]", path]
 
 
 def listed(*found: tuple[int, str, str], label: bool = True) -> list[object]:
@@ -260,6 +282,21 @@ class Stubbed:
     def jobs(self, jobs: list[dict[str, object]]) -> None:
         """Set the run's job list; the report job itself is always in it."""
         self.env["STUB_JOBS"] = "\n".join(json.dumps(j) for j in [*jobs, SELF])
+
+    def annotated(self, **legs: str | None) -> None:
+        """Answer each job's annotations with a recorded answer, by job.
+
+        A job is named `job_<id>`; its answer is a file of
+        tests/testdata/annotations, or none, as a job that never started.
+        """
+        self.env["STUB_ANNOTATIONS"] = json.dumps({
+            name.removeprefix("job_"): []
+            if recorded is None
+            else decoded.load_json(
+                (TESTDATA / "annotations" / f"{recorded}.json").read_bytes()
+            )
+            for name, recorded in legs.items()
+        })
 
     def log(self, number: int, text: str) -> None:
         """Serve a job's log."""
@@ -723,25 +760,28 @@ def test_every_leg_green_or_skipped_closes(
     assert per_job.gh_calls() == [JOBS, LIST, closed]
 
 
-LIMIT = 360  # the minutes at which GitHub stops any job
 SINCE = (
     "- Cancelled since: {} was stopped before this job finished; nothing was"
     " judged. Rerun it.\n"
 )
 
 
-@pytest.mark.parametrize("minutes", [LIMIT, LIMIT + 1])
+@pytest.mark.parametrize("minutes", [1, 50, 360])
 def test_a_leg_that_ran_out_of_time_is_red(
     per_job: PerJob,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     minutes: int,
 ) -> None:
-    """Cancelled at six hours: its issue is opened, and no log is read."""
+    """Regression (#3180): its annotation says so, however long it ran.
+
+    Its issue is opened, quoting the forge's message, and no log is read.
+    """
     per_job.jobs([
         job(1, "fuzz (a)", "cancelled", minutes=minutes),
         job(2, "fuzz (b)", "success"),
     ])
+    per_job.annotated(job_1="out-of-time")
     argv = per_job.enter(monkeypatch)
     status = reported(argv)
     err = capfd.readouterr().err
@@ -752,7 +792,7 @@ def test_a_leg_that_ran_out_of_time_is_red(
     assert text.endswith(
         "## Red legs\n\n### fuzz (a)\n\n"
         f"- [fuzz (a)]({RUN}/job/1): cancelled\n\n"
-        "ran out of time: stopped by GitHub at six hours\n"
+        f"ran out of time: {EXCEEDED}\n"
     )
     assert per_job.seen == []
 
@@ -761,8 +801,8 @@ def test_a_leg_that_ran_out_of_time_is_red(
     ("leg", "said"),
     [
         (
-            job(1, "fuzz (a)", "cancelled", minutes=LIMIT),
-            "\nran out of time: stopped by GitHub at six hours\n",
+            job(1, "fuzz (a)", "cancelled"),
+            f"\nran out of time: {EXCEEDED}\n",
         ),
         (
             job(1, "fuzz (a)", "failure"),
@@ -780,6 +820,7 @@ def test_a_red_leg_points_at_what_it_wrote(
 ) -> None:
     """A task its log never names, or a log not read: listed and pointed at."""
     per_job.jobs([leg])
+    per_job.annotated(job_1="out-of-time")
     per_job.log(1, failing("mise run build", "broke"))
     found = per_job.dir / "findings"
     records(found, finding_records.Finding(1, "audit:fuzz", "t", "crash"))
@@ -813,6 +854,7 @@ def test_a_finding_of_no_red_leg_is_in_no_issue(
         job(2, "b", conclusion if leg == 2 else "success"),
         job(3, "a (3)", "success"),
     ])
+    per_job.annotated(job_2="by-hand")
     per_job.log(1, failing("mise run lint:a", "a broke"))
     found = per_job.dir / "findings"
     records(found, finding_records.Finding(leg, "lint:b", "b.py", "not of a"))
@@ -829,33 +871,92 @@ def test_a_finding_of_no_red_leg_is_in_no_issue(
     assert "\n_No finding was recorded._\n" in text
 
 
-def test_a_leg_cancelled_under_the_limit_opens_nothing(
+def test_a_leg_cancelled_by_hand_opens_nothing(
     per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cancelled at 359 minutes with no issue open: nothing is created."""
-    per_job.jobs([job(1, "fuzz (a)", "cancelled", minutes=LIMIT - 1)])
+    """Stopped by a person after six hours, no issue open: none is made."""
+    per_job.jobs([job(1, "fuzz (a)", "cancelled", minutes=360)])
+    per_job.annotated(job_1="by-hand")
     argv = per_job.enter(monkeypatch)
     status = reported(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert per_job.gh_calls() == [JOBS, LIST]
+    assert per_job.gh_calls() == [JOBS, asked(1), LIST]
     assert out == "red-check: neither red nor green: fuzz\n"
 
 
-@pytest.mark.parametrize("conclusion", ["success", "skipped"])
-def test_a_long_leg_that_ended_green_is_green(
-    per_job: PerJob,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    conclusion: str,
+def test_a_leg_nobody_stopped_changes_nothing_and_is_named(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The time alone reds nothing: only a cancelled leg ran out of it."""
-    per_job.jobs([job(1, "fuzz (a)", conclusion, minutes=LIMIT)])
+    """A newer run took its place, or it never started: only the log says so."""
+    per_job.jobs([
+        job(1, "shard (1)", "cancelled"),
+        job(2, "shard (2)", "cancelled"),
+    ])
+    per_job.annotated(job_1="superseded", job_2=None)
+    per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert per_job.gh_calls() == [JOBS, asked(1), asked(2), LIST]
+    assert out == (
+        "red-check: neither red nor green: shard; cancelled by neither a person"
+        " nor a time limit: shard (1) (Canceling since a higher priority waiting"
+        " request for scorecard exists, The operation was canceled.); cancelled by"
+        " neither a person nor a time limit: shard (2) (no annotation)\n"
+    )
+
+
+def test_annotations_that_cannot_be_read_end_the_report(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused read is named by its leg, and the red leg files nothing."""
+    per_job.jobs([job(1, "plan", "failure"), job(2, "shard (2)", "cancelled")])
     argv = per_job.enter(monkeypatch)
     status = reported(argv)
     err = capfd.readouterr().err
-    assert status == 0, err
-    assert per_job.gh_calls() == [JOBS, LIST]
+    assert status == standing.EXIT_ERROR
+    assert per_job.gh_calls() == [JOBS, asked(2)]
+    assert err == (
+        f"{TASK}: cannot read the annotations of shard (2): gh: Resource not"
+        " accessible by integration (HTTP 403); nothing was filed\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ([5], "annotation 0 is not an object"),
+        (
+            [{"message": "m"}, {"message": None}],
+            "annotation 1: message is not a string",
+        ),
+    ],
+)
+def test_an_answer_that_is_not_annotations_is_named(
+    per_job: PerJob,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: list[object],
+    why: str,
+) -> None:
+    """What the answer gets wrong is named, by its leg, and nothing is filed."""
+    per_job.jobs([job(1, "shard (1)", "cancelled")])
+    per_job.env["STUB_ANNOTATIONS"] = json.dumps({"1": answer})
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == standing.EXIT_ERROR
+    assert err == (
+        f"{TASK}: cannot read the annotations of shard (1): {why}; nothing was filed\n"
+    )
+
+
+def test_an_annotation_is_one_line() -> None:
+    """A message of two lines cannot start a line of its own in the log."""
+    said = json.dumps({"message": "one\ntwo"}).encode()
+    assert standing.annotation(said, 0) == "one two"
 
 
 @pytest.mark.parametrize(
@@ -874,6 +975,7 @@ def test_a_cancelled_leg_is_said_in_the_open_issue(
     before = previous(FIRST, 2)
     after = f"\n```text\n- Red runs: 7\n{SINCE.format('quoted')}```\n"
     per_job.jobs([job(1, "shard (1)", "success"), job(2, "shard (2)", "cancelled")])
+    per_job.annotated(job_2="by-hand")
     per_job.env["STUB_LIST"] = issues((
         42,
         "red: shard (slsa)",
@@ -885,7 +987,7 @@ def test_a_cancelled_leg_is_said_in_the_open_issue(
     assert status == 0, err
     text = f"{before}{SINCE.format(RUN)}{after}"
     edit = ["issue", "edit", "42", "--repo", REPO, "--body", text]
-    assert per_job.gh_calls() == [JOBS, LIST, edit]
+    assert per_job.gh_calls() == [JOBS, asked(2), LIST, edit]
     assert out == "red-check: cancelled: said in #42; neither red nor green: shard\n"
 
 
@@ -894,6 +996,7 @@ def test_a_job_whose_only_leg_was_cancelled_is_said(
 ) -> None:
     """No leg ended any other way, and the open issue still says so."""
     per_job.jobs([job(1, "shard (1)", "cancelled")])
+    per_job.annotated(job_1="by-hand")
     per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
     argv = per_job.enter(monkeypatch)
     status = reported(argv)
@@ -901,7 +1004,7 @@ def test_a_job_whose_only_leg_was_cancelled_is_said(
     assert status == 0, err
     text = previous(FIRST, 2) + SINCE.format(RUN)
     edit = ["issue", "edit", "42", "--repo", REPO, "--body", text]
-    assert per_job.gh_calls() == [JOBS, LIST, edit]
+    assert per_job.gh_calls() == [JOBS, asked(1), LIST, edit]
 
 
 def test_a_red_run_after_a_cancelled_one_does_not_carry_its_line(
@@ -926,6 +1029,7 @@ def test_a_failed_leg_beside_a_cancelled_one_is_red(
 ) -> None:
     """A failed leg and a cancelled one: red, by the failed leg alone."""
     per_job.jobs([job(1, "shard (1)", "failure"), job(2, "shard (2)", "cancelled")])
+    per_job.annotated(job_2="by-hand")
     per_job.log(1, failing("mise run shard", "broke"))
     per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
     argv = per_job.enter(monkeypatch)
@@ -984,20 +1088,14 @@ def test_a_job_not_in_the_run_is_closed_saying_so(
 
 
 @pytest.mark.parametrize(
-    ("needed", "said"),
+    ("recorded", "said"),
     [
+        ("by-hand", "neither red nor green: which jobs apply, fuzz"),
         (
-            job(1, "which jobs apply", "cancelled"),
-            "neither red nor green: which jobs apply, fuzz",
-        ),
-        (
-            job(1, "which jobs apply", "cancelled", minutes=LIMIT),
+            "out-of-time",
             "opened 'red: which jobs apply (slsa)'; neither red nor green: fuzz",
         ),
-        (
-            job(1, "which jobs apply", "failure"),
-            "opened 'red: which jobs apply (slsa)'; neither red nor green: fuzz",
-        ),
+        (None, "opened 'red: which jobs apply (slsa)'; neither red nor green: fuzz"),
     ],
     ids=["cancelled", "ran out of time", "failed"],
 )
@@ -1005,11 +1103,16 @@ def test_a_job_skipped_in_a_run_that_went_wrong_is_not_green(
     per_job: PerJob,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    needed: dict[str, object],
+    recorded: str | None,
     said: str,
 ) -> None:
     """The job it needs never let it start: its issue is left as it is."""
-    per_job.jobs([needed, job(2, "fuzz (${{ matrix.leg }})", "skipped")])
+    ended = "cancelled" if recorded else "failure"
+    per_job.jobs([
+        job(1, "which jobs apply", ended),
+        job(2, "fuzz (${{ matrix.leg }})", "skipped"),
+    ])
+    per_job.annotated(job_1=recorded)
     per_job.env["STUB_LIST"] = issues((42, "red: fuzz (slsa)", previous(FIRST, 2)))
     argv = per_job.enter(monkeypatch)
     status = reported(argv)
@@ -1172,9 +1275,7 @@ def failed(number: int, url: str) -> standing.Job:
         The job, named for its number.
 
     """
-    return standing.Job(
-        number, f"job {number}", "completed", "failure", url, BEGAN, BEGAN
-    )
+    return standing.Job(number, f"job {number}", "completed", "failure", url, ())
 
 
 def entry(number: int, tail: str) -> standing.Entry:
@@ -1189,7 +1290,6 @@ def entry(number: int, tail: str) -> standing.Entry:
     return standing.Entry(
         failed(number, url),
         standing.Excerpt(tail, "step"),
-        None,
     )
 
 
@@ -1227,11 +1327,13 @@ def test_long_body_drops_tails_from_the_last() -> None:
 
 def test_a_leg_that_ran_out_of_time_has_no_tail_to_drop() -> None:
     """Over the limit its entry stays, and only real excerpts are counted."""
-    late = standing.Entry(failed(21, f"{RUN}/job/21"), None, standing.RAN_OUT)
+    late = standing.Entry(failed(21, f"{RUN}/job/21"), standing.RanOut("a < b"))
     tails = [entry(n, f"tail {n}\n" + "x" * 3990) for n in range(1, 21)]
     text = red([*tails, late])
     assert len(text) < standing.BODY_LIMIT
-    assert text.endswith(f"- [job 21]({RUN}/job/21): failure\n\n{standing.RAN_OUT}\n")
+    assert text.endswith(
+        f"- [job 21]({RUN}/job/21): failure\n\nran out of time: a &lt; b\n"
+    )
     dropped = text.count("_Log tail dropped: the body would pass 60,000 characters._")
     assert dropped
     assert f"Log tails dropped for the last {dropped} excerpt(s)" in text
@@ -1239,7 +1341,7 @@ def test_a_leg_that_ran_out_of_time_has_no_tail_to_drop() -> None:
 
 def test_a_body_with_no_tail_says_none_was_dropped() -> None:
     """Findings past the limit, no excerpt in the body: no tail is counted."""
-    late = standing.Entry(failed(1, f"{RUN}/job/1"), None, standing.RAN_OUT)
+    late = standing.Entry(failed(1, f"{RUN}/job/1"), standing.RanOut(EXCEEDED))
     many = tuple(finding_records.Finding(1, "t", "", f"{n} " * 40) for n in range(MANY))
     text = standing.body(red_of(1), [late], finding_records.Findings(many, ()))
     assert len(text) < standing.BODY_LIMIT
@@ -1271,7 +1373,7 @@ def test_recorded_log_shows_the_failing_step() -> None:
         "  the source, never edit it to match the site (#1536)",
         "[audit:bestpractices] ERROR task failed",
     ]
-    log = (TESTDATA / "release-lab-136940475864.log").read_text()
+    log = (TESTDATA / "job-log" / "release-lab-136940475864.log").read_text()
     assert "\x1b[" in log
     cut = standing.tail(log)
     assert cut.step == "mise run audit:bestpractices"
@@ -1397,7 +1499,7 @@ def red_job(number: int, tail: standing.Excerpt | None) -> standing.Entry:
     """
     url = f"https://github.com/{REPO}/actions/runs/{RUN_ID}/job/{number}"
     job_of = failed(number, url)
-    return standing.Entry(job_of, tail, None if tail else "the log could not be read")
+    return standing.Entry(job_of, tail or standing.Unread("the log could not be read"))
 
 
 DENY = finding_records.Finding(
@@ -1892,10 +1994,6 @@ GOOD_JOB = job(1, "plan", "success")
         ({**GOOD_JOB, "status": 3}, "job 0: status is not a string"),
         ({**GOOD_JOB, "conclusion": 4}, "job 0: conclusion is not a string"),
         ({**GOOD_JOB, "html_url": 5}, "job 0: html_url is not a string"),
-        ({**GOOD_JOB, "started_at": None}, "job 0: started_at is not a string"),
-        ({**GOOD_JOB, "started_at": "x"}, "job 0: started_at is not a time: 'x'"),
-        ({**GOOD_JOB, "completed_at": 6}, "job 0: completed_at is not a string"),
-        ({**GOOD_JOB, "completed_at": "y"}, "job 0: completed_at is not a time: 'y'"),
     ],
 )
 def test_a_job_list_that_is_not_jobs_is_named(
@@ -1933,12 +2031,9 @@ def test_the_job_list_is_read_past_a_blank_line(
             "completed",
             "success",
             f"{RUN}/job/1",
-            BEGAN,
-            BEGAN + timedelta(minutes=20),
+            (),
         ),
-        standing.Job(
-            9, "Report red jobs", "in_progress", None, f"{RUN}/job/9", BEGAN, None
-        ),
+        standing.Job(9, "Report red jobs", "in_progress", None, f"{RUN}/job/9", ()),
     ]
 
 
@@ -1960,6 +2055,7 @@ def test_the_report_says_what_it_did(
         job(4, "d", "cancelled"),
     ])
     per_job.log(2, failing("mise run b", "b broke"))
+    per_job.annotated(job_3="by-hand", job_4="by-hand")
     per_job.env["STUB_LIST"] = issues(
         (41, "red: a (slsa)", previous(FIRST, 1)),
         (42, "red: b (slsa)", previous(FIRST, 1)),
@@ -2336,7 +2432,6 @@ def legs(count: int, tail: standing.Excerpt, *tasks: str) -> standing.Legs:
     return standing.Legs(
         tuple(red_job(n, tail).job for n in range(1, count + 1)),
         tail,
-        None,
         frozenset(tasks),
     )
 
@@ -2402,7 +2497,8 @@ def test_a_body_of_sixty_thousand_is_over_the_limit() -> None:
 def test_legs_alone_past_the_limit_cut_no_findings() -> None:
     """Every tail dropped and still over: no finding is said to be cut."""
     entries = [
-        standing.Entry(red_job(n, None).job, None, f"unread {n}") for n in range(600)
+        standing.Entry(red_job(n, None).job, standing.Unread(f"unread {n}"))
+        for n in range(600)
     ]
     text = red(entries)
     assert "Log tails dropped for the last 600 excerpt(s)" in text
