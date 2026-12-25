@@ -634,7 +634,8 @@ python = "3.15.3"
 #     global task below assembles it as the sum of three legs, `ci:lint`,
 #     `ci:test` and `ci:properties`, which the gate runs side by side
 #     (#1740), each across as many runners as the repository's tasks
-#     and its shards.toml split it into (#2160, belt/gate_shard.py).
+#     and its GATE_SHARDS variable split it into (#2160, #3245,
+#     belt/gate_shard.py).
 #     Repos do not define those either.
 #   - `lint:*` is claimed by the belt and wildcard-collected into
 #     `ci:lint`, so a linter added here is enforced in every repo with no
@@ -2365,7 +2366,7 @@ dir = "{{cwd}}"
 # reports what each property ran, and a run count, a seed or an
 # interruption that is not what the belt set is red (#3057); the belt
 # prints it with a digest of the examples, so two runs of one commit
-# print the same lines. A shard of this task (`shards.toml`) runs every
+# print the same lines. A shard of this task (GATE_SHARDS) runs every
 # file at a share of the runs. How the seed gets in is
 # typescript_properties.py's header: vitest refuses a setup file on its
 # command line, so a wrapper config imports the repository's own and

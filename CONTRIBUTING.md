@@ -494,13 +494,35 @@ coverage ratchet (`ci:test`) and the property tests
 (`ci:properties`), so a pull request waits on its slowest leg, not on
 the sum, and a task added to one leg does not slow the others. Each
 leg runs on as many runners as the repository splits it into: a
-runner per task of its `test`, and the shard counts in its own
-tracked `shards.toml` (#2160). The test leg runs whole on each
-platform that file names (#2932), side by side; the lints and the
-properties read the source, the same on every platform, and keep one.
+runner per task of its `test`, and the shard counts in its Actions
+variable `GATE_SHARDS` (#2160, #3245). The test leg runs whole on each
+platform its tracked `shards.toml` names (#2932), side by side; the
+lints and the properties read the source, the same on every platform,
+and keep one.
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.
+
+`GATE_SHARDS` is TOML, set on a repository or on the organisation, a
+repository's own value replacing the organisation's whole, and a change
+to it holds from the next run that starts, with no commit:
+
+```toml
+lint = 4
+[test]
+"test:unit" = 4
+[properties]
+"test:python-properties" = 2
+[mutants]
+python = 2
+[deep-tests]
+python = 8
+```
+
+A task or a language it does not name gets the canon's default, one
+runner for a task. A name that is no task of the repository's is red on
+every run, so a task's count is added after the task has merged, and
+taken out before the task is removed or renamed.
 
 Mutation testing repeats the suite once per mutant, so the whole
 population runs weekly, on its own mutation workflow, apart from the

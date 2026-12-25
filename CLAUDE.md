@@ -84,10 +84,10 @@ shared lives here and nowhere else. Five layers:
    and `ci:properties` runs the property tests. The gate runs the legs
    side by side, each on as many runners as the repository splits and
    shards it: a runner per task of its `test`, and the counts in its
-   own tracked `shards.toml`, with the belt's adapters handing each
-   shard (`ORG_SHARD=k/n`) to the runner (#2160). The test leg runs
-   whole on each platform that file's `platforms` names (#2932), and the
-   canon alone names the image that serves one (#2940);
+   Actions variable `GATE_SHARDS` (#3245), with the belt's adapters
+   handing each shard (`ORG_SHARD=k/n`) to the runner (#2160). The test
+   leg runs whole on each platform its tracked `shards.toml` names
+   (#2932), and the canon alone names the image that serves one (#2940);
    lint and properties keep the canon's one. Anything unnamed
    gets the canon's default, `mise/gate-shards.toml`. Repos never
    define `ci` or a leg;
@@ -241,10 +241,10 @@ are referenced as
 tools, same versions, from the same lockfile. The one difference is
 where: CI runs the gate as three legs, `ci:lint`, `ci:test` and
 `ci:properties` (#1740), each split and sharded across runners as
-the repository's tasks and `shards.toml` say (#2160), the test leg
-on every platform that file names (#2932), and a pgrx
-extension's suite on one machine per Postgres major (#1148); locally
-`ci` runs the three legs together, ignoring the file, and the same
+the repository's tasks (#2160) and its `GATE_SHARDS` variable (#3245)
+say, the test leg on every platform its `shards.toml` names (#2932),
+and a pgrx extension's suite on one machine per Postgres major (#1148);
+locally `ci` runs the three legs together, reading neither, and the same
 script runs those majors side by side. Two exceptions are the
 workflow's, jobs `ci` the task never reaches: the gate's release
 triage (#2727), which runs `audit:deny` and `audit:go-vulns` on a

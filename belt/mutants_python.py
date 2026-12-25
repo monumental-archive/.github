@@ -102,9 +102,9 @@ k-th, and runs mutmut on those units' mutants; each shard pays the
 baseline run once. A unit is a module in the weekly run and a function
 in the gate, named `module` or `module:function`. Unset is 1/1, every
 unit, and so is the canon's default count (mise/gate-shards.toml,
-#2405), which a repository raises in its own shards.toml. It is not
-ORG_SHARD: the repository's tests, which mutmut runs, read that for
-their own share.
+#2405), which a repository raises in its GATE_SHARDS variable (#3245).
+It is not ORG_SHARD: the repository's tests, which mutmut runs, read
+that for their own share.
 
 A SHARD'S POPULATION IS ITS MUTANTS, read from mutmut's own list
 (`mutmut results --all true`) whatever the run's exit (#2405). A module

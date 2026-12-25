@@ -8,7 +8,8 @@ its own work is split and sharded (#2160, decided with the owner):
     belt gate-shard plan mutants|deep-tests      one count per language, likewise;
                                                  on a pull request, mutants' as the
                                                  change needs (#3059)
-    belt gate-shard run <leg> <task> <k> <n>     run this row
+    belt gate-shard run <leg> <task> <k> <n> <first>
+                                                 run this row
     belt gate-shard union <dir>                  every shard's share is its whole task
     belt gate-shard deal <n>                     print every lint shard's lints
 
@@ -33,11 +34,9 @@ as one row runs `ci:<leg>`, exactly as a laptop runs it; the first row
 of a split test leg also runs `build` (where the tree has one) and
 `test:pgrx`.
 
-SHARD COUNTS ARE THE REPOSITORY'S CONTENT, in one tracked file it owns
-at its root, `shards.toml` (FILE):
+SHARD COUNTS ARE THE REPOSITORY'S ACTIONS VARIABLE, `GATE_SHARDS`
+(VARIABLE, #3245), TOML text:
 
-    platforms = ["linux-x64", "linux-arm64"]
-                                      the test leg's platforms (#2932)
     lint = 4                          the lint leg's shards
     [test]
     "test:unit" = 4                   a test task's shards
@@ -50,14 +49,28 @@ at its root, `shards.toml` (FILE):
     python = 8                        repo-deep-tests.yml's properties,
                                       Python's and TypeScript's
 
-Anything the file does not name gets the canon's default from
-mise/gate-shards.toml: its platform, one job per task, and its lint and
-per-language counts. A repository with no file plans as it does today. The file is
-read by the plan only, never a workflow input. A count is an exact
-integer from 1 to the canon's ceiling; anything else, an unknown key or
-a task that does not exist is red by name. The plan reads no task's
-command (#3094): a count is planned as written, and a command no runner
-takes a share of is refused where it is run (belt/shard_runner.py).
+A count decides how many runners a task gets and nothing the gate
+proves, so it changes with no commit, as GATE_MUTANTS does: a
+repository's value replaces the organisation's whole, and a change holds
+from the next run that starts. Anything the variable does not name gets
+the canon's default from mise/gate-shards.toml: one job per task, and its
+lint and per-language counts. A run handed no variable, or an empty one,
+plans on those defaults: empty text is TOML that names nothing. A count
+is an exact integer from 1 to the canon's ceiling; anything else, an
+unknown key or a task that does not exist is red by name. Every run reads
+the one variable, whatever its tree, so a task's count is added after the
+task has merged and taken out before the task is removed or renamed. The
+plan reads no task's command (#3094): a count is planned as written, and
+a command no runner takes a share of is refused where it is run
+(belt/shard_runner.py).
+
+A RUN READS ITS COUNTS ONCE (#3245), in its plan step, which the workflow
+hands them in ORG_GATE_SHARDS (COUNTS), never as an input. No later job
+plans again, so none can disagree with the plan when the variable changes
+between a run's jobs or before a re-run of the failed ones: a row carries
+what `run` needs to know of the plan, and `union` is handed the planned
+rows, the plan job's `legs` output, in ORG_GATE_ROWS (ROWS).
+
 Every row of a shard gets ORG_SHARD=k/n, the one variable every adapter
 reads (belt/shard.py), and reports what it ran; `union` holds the
 reports to each task's whole population, and holds every shard that ran
@@ -81,14 +94,21 @@ the leg is split and its shard where it has several. `plan` and `plan
 mutants` print the first test row's as `test-slot`, so the jobs that
 mutate Go restore the entry the test leg saves, in either workflow.
 
-The plan can fail a gate, never pass one: the first row of a split leg
-re-reads the closure from mise itself and reds when it differs from the
-one the plan read.
+The plan can fail a gate, never pass one: the first row of a split leg,
+which the plan marks (`first`), re-reads the closure from mise itself and
+reds when it differs from the one the plan read.
 
-THE TEST LEG RUNS ON EVERY PLATFORM THE FILE NAMES (#2932): one row per
-platform, per task and per shard of one, each platform running the whole
-leg. The lint and properties legs read the source, the same on every
-platform, and keep the canon's own, the first of its default list. A
+THE TEST LEG RUNS ON EVERY PLATFORM THE REPOSITORY NAMES (#2932), in one
+tracked file at its root, `shards.toml` (FILE), which holds nothing else:
+
+    platforms = ["linux-x64", "linux-arm64"]
+
+What the gate proves is reviewed and in history, so this is no variable,
+and a count there is an unknown key, red by name (#3245). A repository
+with no file gets the canon's platform. The leg is one row per platform,
+per task and per shard of one, each platform running the whole leg. The
+lint and properties legs read the source, the same on every platform, and
+keep the canon's own, the first of its default list. A
 test leg on two platforms is a split leg, so its floor is judged once,
 over what every platform measured. A row on a platform other than the
 canon's own says so in its label. Each platform's rows report under a
@@ -157,7 +177,13 @@ if TYPE_CHECKING:
 
 TABLE = MISE / "gate-shards.toml"
 BELT = MISE / "config.toml"
-# The repository's own counts, at its root (#2160).
+# The repository's shard counts, an Actions variable (#3245), and where the
+# plan's step is handed its text.
+VARIABLE = "GATE_SHARDS"
+COUNTS = "ORG_GATE_SHARDS"
+# Where the coverage job is handed the rows the plan job laid out (#3245).
+ROWS = "ORG_GATE_ROWS"
+# The test leg's platforms, a tracked file at the repository's root (#2932).
 FILE = "shards.toml"
 LINTS = "lint:*"
 LEGS = ("lint", "test", "properties")
@@ -205,9 +231,8 @@ class Costs:
 
 @dataclass(frozen=True)
 class Counts:
-    """The repository's shards.toml as decoded; empty where it has none."""
+    """The repository's GATE_SHARDS as decoded; empty where it names no count."""
 
-    platforms: list[str] = field(default_factory=list)
     lint: int | None = None
     tasks: dict[str, dict[str, int]] = field(default_factory=dict)
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
@@ -281,39 +306,75 @@ def platforms_of(value: object, images: dict[str, str], red: list[str]) -> list[
     return value
 
 
+def read_platforms(files: list[str], root: Path, images: dict[str, str]) -> list[str]:
+    """Read the repository's file where it is tracked.
+
+    Returns:
+        The platforms it names, or none where it names none or the tree
+        tracks no file.
+
+    Raises:
+        findings.RefusedError: the file does not read or decode.
+        ExceptionGroup: a refusal for each key the file may not hold, and
+            each defect of its platforms.
+
+    """
+    if FILE not in files:
+        return []
+    try:
+        doc = decoded.toml_file(root / FILE)
+    except (OSError, decoded.UndecodableError) as err:
+        raise findings.RefusedError(str(err), subject=FILE) from err
+    red = [
+        f"{FILE}: {key}: not a key the file holds (platforms); a shard count is"
+        f" the Actions variable {VARIABLE}'s"
+        for key in doc
+        if key != "platforms"
+    ]
+    platforms: list[str] = []
+    if "platforms" in doc:
+        platforms = platforms_of(doc["platforms"], images, red)
+    if red:
+        raise ExceptionGroup(
+            f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
+        )
+    return platforms
+
+
 def count(value: object, where: str, ceiling: int, red: list[str]) -> int | None:
-    """Read one count of the repository's file.
+    """Read one count of the repository's variable.
 
     Returns:
         The count, or None after naming why it is not one.
 
     """
     if isinstance(value, bool) or not isinstance(value, int):
-        red.append(f"{FILE}: {where} = {value!r} is not a whole number of shards")
+        red.append(f"{VARIABLE}: {where} = {value!r} is not a whole number of shards")
         return None
     if not 1 <= value <= ceiling:
         red.append(
-            f"{FILE}: {where} = {value} is not from 1 to the canon's ceiling, {ceiling}"
+            f"{VARIABLE}: {where} = {value} is not from 1 to the canon's ceiling,"
+            f" {ceiling}"
         )
         return None
     return value
 
 
 def table_of(key: str, value: object, ceiling: int, red: list[str]) -> dict[str, int]:
-    """Read one table of the repository's file: a count per task or language.
+    """Read one table of the repository's variable: a count per task or language.
 
     Returns:
         Each name's count; a defect is named in `red` and left out.
 
     """
     if not decoded.is_object(value):
-        red.append(f"{FILE}: [{key}] is not a table of counts")
+        red.append(f"{VARIABLE}: [{key}] is not a table of counts")
         return {}
     out: dict[str, int] = {}
     for name, raw in value.items():
         if key in LANGUAGES and name not in LANGUAGES[key]:
             known = ", ".join(LANGUAGES[key])
-            red.append(f"{FILE}: [{key}] {name}: not a language ({known})")
+            red.append(f"{VARIABLE}: [{key}] {name}: not a language ({known})")
             continue
         got = count(raw, f"[{key}] {name}", ceiling, red)
         if got is not None:
@@ -321,58 +382,53 @@ def table_of(key: str, value: object, ceiling: int, red: list[str]) -> dict[str,
     return out
 
 
-def counts_of(doc: dict[str, object], costs: Costs) -> Counts:
-    """Read the repository's file, as decoded, within the canon's bounds.
+def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
+    """Read the repository's variable, as decoded, within the canon's ceiling.
 
     Returns:
         Its counts.
 
     Raises:
-        ExceptionGroup: a refusal for each key the file may not hold, and
-            each count that is not one.
+        ExceptionGroup: a refusal for each key the variable may not hold,
+            and each count that is not one.
 
     """
     red: list[str] = []
-    platforms: list[str] = []
     lint = None
     tasks: dict[str, dict[str, int]] = {}
     languages: dict[str, dict[str, int]] = {}
     for key, value in doc.items():
-        if key == "platforms":
-            platforms = platforms_of(value, costs.images, red)
-        elif key == "lint":
-            lint = count(value, "lint", costs.ceiling, red)
+        if key == "lint":
+            lint = count(value, "lint", ceiling, red)
         elif key in STARTS or key in LANGUAGES:
             into = tasks if key in STARTS else languages
-            into[key] = table_of(key, value, costs.ceiling, red)
+            into[key] = table_of(key, value, ceiling, red)
         else:
-            known = ", ".join(("platforms", "lint", *STARTS, *LANGUAGES))
-            red.append(f"{FILE}: {key}: not a key the file holds ({known})")
+            known = ", ".join(("lint", *STARTS, *LANGUAGES))
+            red.append(f"{VARIABLE}: {key}: not a key the variable holds ({known})")
     if red:
         raise ExceptionGroup(
-            f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
+            f"{VARIABLE} holds defects", [findings.RefusedError(line) for line in red]
         )
-    return Counts(platforms, lint, tasks, languages)
+    return Counts(lint, tasks, languages)
 
 
-def read_counts(files: list[str], root: Path, costs: Costs) -> Counts:
-    """Read the repository's file where it is tracked.
+def read_counts(text: str, ceiling: int) -> Counts:
+    """Read the text of the repository's variable.
 
     Returns:
-        Its counts, or none where the tree tracks no file.
+        Its counts, or none where it is empty.
 
     Raises:
-        findings.RefusedError: the file does not read or decode; a file
-            that holds defects is counts_of's group.
+        findings.RefusedError: the variable does not decode; one that
+            holds defects is counts_of's group.
 
     """
-    if FILE not in files:
-        return Counts()
     try:
-        doc = decoded.toml_file(root / FILE)
-    except (OSError, decoded.UndecodableError) as err:
-        raise findings.RefusedError(str(err), subject=FILE) from err
-    return counts_of(doc, costs)
+        doc = decoded.load_toml(text.encode())
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(str(err), subject=VARIABLE) from err
+    return counts_of(doc, ceiling)
 
 
 def runs(task: Task) -> bool:
@@ -486,17 +542,17 @@ def leg_shares(
     Returns:
         Each task and its count, or `ci:<leg>` whole where the leg is one
         row on one platform or no task applies; and the defects of the
-        tasks and of the counts the file names for them.
+        tasks and of the counts the variable names for them.
 
     """
     names, idle, red = leg_tasks(leg, tasks)
     for task in sorted(set(named) & set(idle)):
         red.append(
-            f"{FILE}: [{leg}] {task}: {idle[task].why}, so it has no row to shard"
+            f"{VARIABLE}: [{leg}] {task}: {idle[task].why}, so it has no row to shard"
         )
     for task in sorted(set(named) - set(names) - set(idle)):
         known = ", ".join(names) or "none"
-        red.append(f"{FILE}: [{leg}] {task}: not a task of the {leg} leg ({known})")
+        red.append(f"{VARIABLE}: [{leg}] {task}: not a task of the {leg} leg ({known})")
     shares = [(t, named.get(t, 1)) for t in names]
     if not shares or platforms * sum(n for _, n in shares) == 1:
         shares = [(f"ci:{leg}", 1)]
@@ -523,9 +579,12 @@ def unlocked(platforms: list[str], belt: Path) -> list[str]:
 
 
 def plan(
-    costs: Costs, files: list[str], root: Path, belt: Path = BELT
+    costs: Costs, text: str, files: list[str], root: Path, belt: Path = BELT
 ) -> list[dict[str, object]]:
-    """Lay out the gate's matrix: one row per runner.
+    """Lay out the gate's matrix: one row per runner, on the variable's text.
+
+    Each platform's first row of a leg is marked `first`: `run` has it hold
+    the plan to mise, and run what a split leg runs once.
 
     Returns:
         The rows, lint first, then test, then properties.
@@ -533,17 +592,18 @@ def plan(
     Raises:
         ExceptionGroup: a refusal for each defect in the task graph, and
             each platform the belt's lock does not cover; the repository's
-            file is read_counts' refusal.
+            file is read_platforms' refusal, and its variable read_counts'.
 
     """
-    counts = read_counts(files, root, costs)
+    named_platforms = read_platforms(files, root, costs.images)
+    counts = read_counts(text, costs.ceiling)
     tasks = mise_config.task_table(files, root, belt)
-    red = unlocked(counts.platforms, belt)
+    red = unlocked(named_platforms, belt)
     home = costs.platforms[0]
     shares = {"lint": [("ci:lint", counts.lint or costs.lint_shards)]}
     platforms = {
         "lint": [home],
-        "test": counts.platforms or costs.platforms,
+        "test": named_platforms or costs.platforms,
         "properties": [home],
     }
     for leg in STARTS:
@@ -556,6 +616,7 @@ def plan(
             "task": task,
             "shard": k,
             "of": of,
+            "first": (task, k) == (shares[leg][0][0], 1),
             "platform": platform,
             "image": costs.images[platform],
         }
@@ -620,16 +681,14 @@ def label(row: dict[str, object], home: str) -> str:
     return f"{name}{share}{where}"
 
 
-def plan_languages(
-    leg: str, costs: Costs, files: list[str], root: Path
-) -> dict[str, int]:
-    """Lay out one per-language workflow's counts.
+def plan_languages(leg: str, costs: Costs, text: str) -> dict[str, int]:
+    """Lay out one per-language workflow's counts, on the variable's text.
 
     Returns:
         Each language's count: the repository's where it names one.
 
     """
-    counts = read_counts(files, root, costs)
+    counts = read_counts(text, costs.ceiling)
     return costs.languages[leg] | counts.languages.get(leg, {})
 
 
@@ -703,7 +762,7 @@ def run_tasks(
     return subprocess.run(run_args(tasks, *flags), env=os.environ | env).returncode
 
 
-def run_row(leg: str, task: str, at: int, of: int) -> int:
+def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     """Run one row of a split test or properties leg.
 
     The first row holds the plan's closure to mise's before anything
@@ -718,7 +777,7 @@ def run_row(leg: str, task: str, at: int, of: int) -> int:
 
     """
     others: list[list[str]] = []
-    if at == 1 and task == first_row(plan(load(), tracked(), Path()), leg)["task"]:
+    if first:
         every = mise_tasks.tasks()
         red = held(leg, every)
         if red:
@@ -787,17 +846,7 @@ def rust_export(task: str) -> int:
         return coverage_measure.main([task, "rust-export"])
 
 
-def first_row(rows: list[dict[str, object]], leg: str) -> dict[str, object]:
-    """Find a leg's first row, in the plan's own order.
-
-    Returns:
-        The row; the plan gives every leg one.
-
-    """
-    return next(r for r in rows if r["leg"] == leg)
-
-
-def run(leg: str, task: str, at: int, of: int) -> int:
+def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     """Run one row: `ci:<leg>` alone, a lint shard's share, or one task's.
 
     Returns:
@@ -812,11 +861,11 @@ def run(leg: str, task: str, at: int, of: int) -> int:
         where = os.environ.get(shard.REPORTS)
         report = shard_times.lint_report(where, at, of) if where else None
         return run_tasks([[n] for n in hand], {}, report) if hand else 0
-    return run_row(leg, task, at, of)
+    return run_row(leg, task, at, of, first=first)
 
 
-def language_lines(leg: str) -> list[str]:
-    """Lay out one per-language workflow's outputs.
+def language_lines(leg: str, text: str) -> list[str]:
+    """Lay out one per-language workflow's outputs, on the variable's text.
 
     Every leg names a shard from 1, as belt/shard.py reads it (#2199).
     A pull request's mutation takes the runners its change needs (#3059).
@@ -826,7 +875,7 @@ def language_lines(leg: str) -> list[str]:
         mutation's `test-slot`.
 
     """
-    counts = plan_languages(leg, load(), tracked(), Path())
+    counts = plan_languages(leg, load(), text)
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
         counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
@@ -834,7 +883,7 @@ def language_lines(leg: str) -> list[str]:
     for name, n in counts.items():
         said += [f"{name}-shards={shard.numbers(n)}", f"{name}-of={n}"]
     if leg == "mutants":
-        said.append(test_slot(plan(load(), tracked(), Path())))
+        said.append(test_slot(plan(load(), text, tracked(), Path())))
     return said
 
 
@@ -847,18 +896,18 @@ def test_slot(rows: list[dict[str, object]]) -> str:
         The `test-slot` output.
 
     """
-    return f"test-slot={first_row(rows, 'test')['slot']}"
+    return f"test-slot={next(r['slot'] for r in rows if r['leg'] == 'test')}"
 
 
-def matrix_lines() -> list[str]:
-    """Lay out the gate's matrix outputs.
+def matrix_lines(text: str) -> list[str]:
+    """Lay out the gate's matrix outputs, on the variable's text.
 
     Returns:
         `legs`, the matrix; `split`, whether any leg is split;
         `test-split`, whether the test leg is; and `test-slot`.
 
     """
-    rows = plan(load(), tracked(), Path())
+    rows = plan(load(), text, tracked(), Path())
     split = {str(r["leg"]) for r in rows if r["task"] != f"ci:{r['leg']}"}
     matrix = {"include": rows}
     return [
@@ -876,10 +925,31 @@ def print_plan(leg: str | None) -> int:
         0.
 
     """
-    said = language_lines(leg) if leg else matrix_lines()
+    text = os.environ.get(COUNTS, "")
+    said = language_lines(leg, text) if leg else matrix_lines(text)
     for line in said:
         print(line)
     return 0
+
+
+def planned() -> list[dict[str, object]]:
+    """Read the rows the plan job laid out, as the coverage job is handed them.
+
+    Returns:
+        The rows `plan` printed in its `legs` output.
+
+    Raises:
+        findings.RefusedError: what was handed is no such output.
+
+    """
+    try:
+        matrix = decoded.load_json(os.environ.get(ROWS, "").encode())
+        rows = decoded.as_object(matrix, "the matrix").get("include")
+        return [
+            decoded.as_object(row, "a row") for row in decoded.as_array(rows, "include")
+        ]
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(str(err), subject=ROWS) from err
 
 
 def untimed(directory: Path) -> list[str]:
@@ -909,7 +979,7 @@ def untimed(directory: Path) -> list[str]:
 
 
 def union(directory: str) -> int:
-    """Hold every row's shard reports to the plan's tasks, and to their times.
+    """Hold every row's shard reports to the planned rows, and to their times.
 
     Each platform's rows report under `<directory>/<platform>`, and are
     held on their own (#2932): every platform runs the whole test leg.
@@ -924,13 +994,13 @@ def union(directory: str) -> int:
             report and each union that is not whole, naming its platform.
 
     """
-    planned: dict[str, dict[str, int]] = {}
-    for row in plan(load(), tracked(), Path()):
+    shards: dict[str, dict[str, int]] = {}
+    for row in planned():
         if row["leg"] != "lint":
-            counts = planned.setdefault(str(row["platform"]), {})
+            counts = shards.setdefault(str(row["platform"]), {})
             counts[str(row["task"])] = int(str(row["of"]))
     red: list[str] = []
-    for platform, counts in planned.items():
+    for platform, counts in shards.items():
         reports = Path(directory) / platform
         red += [f"{platform}: {line}" for line in untimed(reports)]
         shares = [f"{task}={n}" for task, n in sorted(counts.items())]
@@ -955,6 +1025,7 @@ class Args(argparse.Namespace):
     reports: str
     at: int
     of: int
+    first: str
 
 
 def main(argv: list[str]) -> int:
@@ -989,6 +1060,7 @@ def main(argv: list[str]) -> int:
     running.add_argument("task")
     running.add_argument("at", type=arguments.count, metavar="SHARD")
     running.add_argument("of", type=arguments.count, metavar="OF")
+    running.add_argument("first", choices=("true", "false"), metavar="FIRST")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
@@ -1004,7 +1076,8 @@ def main(argv: list[str]) -> int:
     if shutil.which("mise") is None:
         raise findings.RefusedError("mise is not on PATH")
     if args.mode == "run":
-        return run(args.leg, args.task, args.at, args.of)
+        first = args.first == "true"
+        return run(args.leg, args.task, args.at, args.of, first=first)
     dealt = hands(args.of)
     for k, hand in enumerate(dealt, 1):
         print(f"lint {k}/{args.of}: {' '.join(hand)}")
