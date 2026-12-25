@@ -50,6 +50,7 @@ def step(name: str) -> dict[str, object]:
 KEPT = "Hand what the search kept to the propose job"
 UPLOAD = "Upload what the search kept"
 UPLOAD_SUMMARY = "Upload what the search says it kept"
+FINDINGS = "Hand the findings to the report job"
 
 
 class Handover:
@@ -120,18 +121,17 @@ def handover_state(
 
 @pytest.mark.usefixtures("handover_state")
 def test_the_hand_over_runs_however_the_search_ended() -> None:
-    """The hand-over and both uploads run, after a cut-off job too (#3161).
+    """All four hand-over steps run, after a cut-off job too (#3161).
 
     A crash is staged on the runner when it is found, so a leg that ends
     before it is done still has one to hand on.
     """
     assert step(KEPT)["if"] == "${{ always() }}"
-    # The findings hand-over (#1933) is held by test_findings_handoff.
+    assert step(FINDINGS)["if"] == "${{ always() }}"
     uploads = [
         s
         for s in fuzz_steps()
-        if "upload-artifact" in str(s.get("uses", ""))
-        and s.get("name") != "Hand the findings to the report job"
+        if "upload-artifact" in str(s.get("uses", "")) and s.get("name") != FINDINGS
     ]
     assert [decoded.as_str(s.get("name"), "name") for s in uploads] == [
         UPLOAD,
