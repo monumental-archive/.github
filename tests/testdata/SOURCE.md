@@ -1,5 +1,16 @@
 # Where these files come from
 
+- `annotations/`, 2026-12-25 (#3180): the check-run annotations GitHub
+  keeps of three cancelled jobs, each the whole answer of `gh api
+  repos/<repository>/check-runs/<job's id>/annotations`, unedited
+  beyond the whitespace biome formats JSON to (each document decodes
+  identically).
+  - `out-of-time.json`: monumental-archive/.github job 113563415042,
+    the signing-log watch stopped at its 30-minute limit.
+  - `by-hand.json`: monumental-archive/iiif-server job 159824017371, in
+    a run a person cancelled.
+  - `superseded.json`: monumental-archive/.github job 159812757381, in
+    a run a newer one replaced.
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
   each unit's time, as `tests/unit/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON
