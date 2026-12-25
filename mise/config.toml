@@ -1492,6 +1492,12 @@ dir = "{{cwd}}"
 # which a TypeScript repository runs, calls it unnecessary and requires
 # a default only on a switch that is not over a union.
 #
+# `nursery/noMixedReturns` IS OFF for the same switch (#3228). It reads
+# syntax and no types, so it reports the exhaustive switch as a function
+# that can end without a value, and the `return` it asks for is TS7027,
+# unreachable code. `noImplicitReturns`, in `tsc-flags.txt`, is the check
+# its own page points to where types count.
+#
 # THE DOMAINS REACH NURSERY TOO, and did not at first (#720). biome's
 # `preset: "all"` excludes nursery, so a nursery rule is on only when the
 # org names it, and a NAMED rule beats its own domain being "none" — measured,

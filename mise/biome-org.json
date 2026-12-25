@@ -101,7 +101,7 @@
         "noMissingThrow": "on",
         "noMisusedPromises": "on",
         "noMisusedSpread": "on",
-        "noMixedReturns": "on",
+        "noMixedReturns": "off",
         "noMutableExports": "on",
         "noNegatedArrayPredicate": "on",
         "noNegatedComparison": "on",
