@@ -124,6 +124,7 @@ case "$*" in
     ;;
   "llvm-cov clean --workspace") ;;
   "nextest run "*)
+    echo "${CARGO_TARGET_DIR}" > "${PLANT_BUILT}"
     [[ -z ${PLANT_UNMEASURED:-} ]] || exit 0
     : > "${LLVM_PROFILE_FILE}"
     exit "${PLANT_TESTS_STATUS:-0}"
@@ -320,6 +321,7 @@ class Planted:
                 "incremental",
                 "environment",
                 "output",
+                "built",
             )
         }
         # What the row's environment adds to the suite's.
@@ -339,6 +341,7 @@ class Planted:
             "PLANT_DIFF": str(self.files["diff"]),
             "PLANT_INCREMENTAL": str(self.files["incremental"]),
             "PLANT_ENVIRONMENT": str(self.files["environment"]),
+            "PLANT_BUILT": str(self.files["built"]),
             "GITHUB_OUTPUT": str(self.files["output"]),
         }
         # What the stand-ins answer: the default major `provision` names,
@@ -610,7 +613,7 @@ def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
         limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
-    assert ran.stderr.splitlines() == RED
+    assert ran.stderr.splitlines()[1:] == RED
 
 
 def runner_words(log: list[str]) -> list[str]:
@@ -709,10 +712,16 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
         f"{LABEL}: 3 mutants, 1 killed, 1 survived, 1 not covered, 0 excluded",
         limits(LABEL),
     ]
-    assert ran.stderr.splitlines() == RED
-    assert (folder / "rust.tsv").read_text() == "1/1\t3\t1\t2\t0\twhole\n"
     after = ran.log[ran.log.index(METADATA, 1) :]
     report = after.pop()
+    start = "cargo llvm-cov report --lcov --output-path "
+    assert report.startswith(start)
+    export = Path(report.removeprefix(start))
+    assert ran.stderr.splitlines() == [
+        f"{LABEL}: rust-export: kept {export}",
+        *RED,
+    ]
+    assert (folder / "rust.tsv").read_text() == "1/1\t3\t1\t2\t0\twhole\n"
     assert after == [
         METADATA,
         "cargo llvm-cov show-env --sh",
@@ -722,9 +731,10 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
         METADATA,
         "cargo llvm-cov show-env --sh",
     ]
-    start = "cargo llvm-cov report --lcov --output-path "
-    assert report.startswith(start)
-    assert Path(report.removeprefix(start)).parts[-3:-1] == ("workspace", "coverage")
+    # Built and kept in the run's own scratch, which goes with the leg.
+    assert export.parts[-3:-1] == ("workspace", "coverage")
+    built = Path(planted.files["built"].read_text().strip())
+    assert built.parent == export.parent
     assert "CARGO_TARGET_DIR" not in os.environ
 
 
@@ -778,7 +788,7 @@ def test_a_failed_measurement_takes_no_survivor_away(
     ran = planted.run_leg(PLANT_STATUS="2", **planting)
     assert ran.returncode == 1
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
-    assert ran.stderr.splitlines() == [
+    assert ran.stderr.splitlines()[-1 - len(RED) :] == [
         f"{LABEL}: cargo nextest run --package alpha {said}",
         *RED,
     ]
@@ -1706,7 +1716,7 @@ def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
         f"{GATED}: 1 mutants, 0 killed, 1 survived, 0 not covered, 1 excluded",
         limits(GATED),
     ]
-    assert ran.stderr.splitlines()[0] == RED[0].replace(LABEL, GATED)
+    assert ran.stderr.splitlines()[1] == RED[0].replace(LABEL, GATED)
     assert mutating(ran.log) == [
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --no-config --in-diff DIFF --package alpha",
@@ -1822,9 +1832,8 @@ def test_the_shards_stop_at_the_largest_runs_mutants(gated: Gated) -> None:
     assert ran.stdout.splitlines()[-1] == f"{GATED}: 3 mutants listed"
     assert gated.files["output"].read_text() == "count=3\nshards=[1, 2]\nof=2\n"
     assert mutating(ran.log) == [
-        "cargo mutants --list --no-config --package alpha",
+        "cargo mutants --list --no-config --package alpha --package ext",
         "cargo mutants --list --in-diff DIFF --package alpha",
-        "cargo mutants --list --no-config --package ext --features pg_test",
         "cargo mutants --list --in-diff DIFF --package ext --features pg_test",
     ]
     # Nothing is compiled, so no Postgres is provisioned.

@@ -117,55 +117,46 @@ def test_the_output_is_read_as_the_tool_runs(session_tree: sessions.Tree) -> Non
     assert session_tree.left() == []
 
 
-def test_a_tools_output_is_said_as_it_runs(
+def test_a_tools_output_is_the_legs_own(
     session_tree: sessions.Tree,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The tool goes on only once its first line was said (#3175)."""
+    """The tool goes on only once its first line is in the log (#3175).
+
+    It is written after what the leg said before, by a tool that runs where
+    the leg does.
+    """
+    where = f"{session_tree.folder.resolve()}\n"
     said: list[str] = []
     ready = Path(session_tree.env["TREE_READY"])
 
     def looked(seconds: float) -> None:
         time.sleep(seconds)
         said.append(capfd.readouterr().out)
-        if said[-1]:
+        if where in said[-1]:
             ready.write_text("go on\n")
 
     monkeypatch.setattr(session, "time", SimpleNamespace(sleep=looked))
-    body = 'echo started\nread -r < "${TREE_READY}"\nprintf "\\377ended"\nexit 3\n'
-    argv = [session_tree.tool(body)]
-    assert session.echoed(argv, session_tree.env, session_tree.folder, None) == 3
+    monkeypatch.chdir(session_tree.folder)
+    print("before")
+    body = 'pwd -P\nread -r < "${TREE_READY}"\necho ended >&2\nexit 3\n'
+    assert session.echoed([session_tree.tool(body)], session_tree.env) == 3
     said.append(capfd.readouterr().out)
-    assert [text for text in said if text] == ["started\n", "\ufffdended"]
+    assert "".join(said) == f"before\n{where}ended\n"
 
 
+@pytest.mark.usefixtures("outer_stops")
 def test_a_stopped_leg_has_said_what_its_tool_wrote(
-    session_tree: sessions.Tree,
-    outer_stops: Callable[[int, object], None],
-    capfd: pytest.CaptureFixture[str],
+    session_tree: sessions.Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A leg that is cut off shows how far it came (#3175)."""
+    """A leg that is cut off shows how far it came, and leaves nothing (#3175)."""
     session_tree.env["TREE_STOP"] = "TERM"
     argv = [session_tree.tool(f"echo started\n{STOPS_THE_LEG}")]
     with pytest.raises(SystemExit):
-        session.echoed(argv, session_tree.env, session_tree.folder, None)
+        session.echoed(argv, session_tree.env)
     assert capfd.readouterr().out == "started\n"
     assert session_tree.left() == []
-    assert signal.getsignal(signal.SIGTERM) is outer_stops
-
-
-def test_an_echoed_tool_is_given_the_callers_ceiling(
-    session_tree: sessions.Tree,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A figure starts it through the belt, in the caller's directory."""
-    tool = session_tree.tool('echo "$3 $4"; pwd -P\n')
-    monkeypatch.setattr(sys, "executable", tool)
-    session.echoed([tool, "run"], session_tree.env, session_tree.folder, 4096)
-    where = session_tree.folder.resolve()
-    assert capfd.readouterr().out == f"limited --data\n{where}\n"
 
 
 def test_a_block_that_fails_ends_the_session(session_tree: sessions.Tree) -> None:

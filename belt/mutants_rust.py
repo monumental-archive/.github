@@ -618,7 +618,7 @@ class Target:
     flags: list[str]
     env: Mapping[str, str]
     # Whether it is a pgrx extension, whose lines no coverage here reads.
-    pgrx: bool
+    pgrx: bool = False
 
 
 @dataclass(frozen=True)
@@ -709,20 +709,20 @@ def lines_run(run: Run) -> dict[str, dict[int, int]]:
     folder.mkdir()
     env = dict(run.target.env)
     command = ["cargo", "nextest", "run", *run.target.flags]
-    with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder / "target")}):
+    with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         measured.measure_rust(command, env, folder)
-        status = session.echoed(command, env, Path.cwd(), None)
+        status = session.echoed(command, env)
         if status != 0:
             raise findings.RefusedError(
                 f"{' '.join(command)} exited {status}", subject=LANGUAGE
             )
-        rust = coverage_measure.rust_run(label(LANGUAGE), folder)
-        if rust.export is None:
-            raise findings.RefusedError(
-                f"{' '.join(command)} measured no Rust", subject=LANGUAGE
-            )
-        coverage_measure.to_stderr(rust.report(rust.export), rust.env)
-    report_ = coverage_merge.read_lcov(decoded.text_file(rust.export))
+        coverage_measure.rust_export(label(LANGUAGE), folder)
+    export = folder / coverage_measure.MERGED
+    if not export.is_file():
+        raise findings.RefusedError(
+            f"{' '.join(command)} measured no Rust", subject=LANGUAGE
+        )
+    report_ = coverage_merge.read_lcov(decoded.text_file(export))
     return {source: lines for source, (lines, _) in report_.items()}
 
 
@@ -735,15 +735,15 @@ def not_covered(
         Their names, in order.
 
     """
-    found = []
-    for name in survivors:
-        at = NAME.match(name)
-        if at is None:
-            continue
-        lines = ran.get(str(Path.cwd() / typed_std.required(at, "path")), {})
-        if lines.get(int(typed_std.required(at, "line"))) == 0:
-            found.append(name)
-    return found
+    root = Path.cwd()
+    return [
+        at.string
+        for at in filter(None, map(NAME.match, survivors))
+        if ran.get(str(root / typed_std.required(at, "path")), {}).get(
+            int(typed_std.required(at, "line"))
+        )
+        == 0
+    ]
 
 
 def class_survivors(verdict: Verdict, run: Run) -> None:
@@ -756,8 +756,7 @@ def class_survivors(verdict: Verdict, run: Run) -> None:
     if survivors and not run.target.pgrx:
         print(
             f"{label(LANGUAGE)}: {run.target.name}: measuring which lines its tests"
-            f" run, for {len(survivors)} survivors",
-            flush=True,
+            f" run, for {len(survivors)} survivors"
         )
         try:
             uncovered = not_covered(survivors, lines_run(run))
@@ -895,8 +894,10 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
         )
 
 
-def listing(flags: list[str], env: Mapping[str, str]) -> list[str]:
+def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]:
     """List the mutants cargo-mutants would run under `flags`.
+
+    With no `env` it runs under this process's own.
 
     Returns:
         Each mutant's name.
@@ -1058,8 +1059,6 @@ class Leg:
                 *cut,
             ],
             {**env, "CARGO_INCREMENTAL": "1"},
-            Path.cwd(),
-            None,
         )
         if self.in_place and (
             left := mutation_diff.unrestored(LANGUAGE, "cargo-mutants")
@@ -1094,11 +1093,11 @@ def pinned_icu(major: str, env: Mapping[str, str]) -> bool:
     return True
 
 
-def plain_flags(names: Sequence[str]) -> list[str]:
-    """Name the workspace's plain members to cargo-mutants.
+def package_flags(names: Sequence[str]) -> list[str]:
+    """Name members of the workspace to cargo-mutants.
 
     Returns:
-        The flags of the one run that mutates them all.
+        The flags of a run, or a listing, of them all.
 
     """
     return [flag for name in names for flag in ("--package", name)]
@@ -1202,9 +1201,7 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
                 f"workspace at pg{default}: no ICU headers for it are pinned (above)"
             )
         else:
-            leg.mutate(
-                Target("workspace", plain_flags(plain), at(default, env), pgrx=False)
-            )
+            leg.mutate(Target("workspace", package_flags(plain), at(default, env)))
     if pgrx:
         extensions(leg, document, pgrx, provisioned=provisioned)
 
@@ -1315,8 +1312,8 @@ def count_mutants(most: int) -> int:
     """Count the mutants on the change's lines, and name the shards to start.
 
     `most` is how many runners the plan gives the leg. The records are held
-    to the whole population here too: a change with no mutant starts no
-    runner to do it.
+    to every member's mutants here too, from one listing: a change with no
+    mutant starts no runner to do it.
 
     Returns:
         0 when the step's outputs are written, or the leg skips.
@@ -1331,15 +1328,12 @@ def count_mutants(most: int) -> int:
     found = held()
     tools()
     plain, pgrx = members(cargo_workspace.workspace())
-    runs = [plain_flags(plain)] if plain else []
+    runs = [package_flags(plain)] if plain else []
     runs += map(extension_flags, pgrx)
-    names: list[str] = []
-    counts: list[int] = []
+    names = listing(["--no-config", *package_flags([*plain, *pgrx])])
     with tempfile.TemporaryDirectory() as scratch:
         cut = [*touched(Path(scratch)).selecting, *excluding(found)]
-        for flags in runs:
-            names += listing(["--no-config", *flags], os.environ)
-            counts.append(len(listing([*cut, *flags], os.environ)))
+        counts = [len(listing([*cut, *flags])) for flags in runs]
     if wrong := unmatched(found, names):
         raise ExceptionGroup(
             "a record explains nothing",
