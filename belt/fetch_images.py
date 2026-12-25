@@ -18,7 +18,7 @@ words: no registry was asked, so there is nothing to retry, and
 It is called from the place a test framework runs once for the tests
 that need the image, and the container is then started with
 `docker run --pull never`. A fixture calls `fetch` in process, with the
-environment its docker runs in.
+environment its docker runs in; the command's docker runs in its own.
 
 It is a guard: it manages a registry that fails, and the read of the
 network stays, because the tests need the image.
@@ -27,7 +27,6 @@ network stays, because the tests need the image.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import time
 from typing import TYPE_CHECKING
@@ -44,8 +43,10 @@ ATTEMPTS = 5
 PAUSE = 10
 
 
-def docker(*args: str, env: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run docker to its end in the environment given, keeping what it says.
+def docker(
+    *args: str, env: Mapping[str, str] | None
+) -> subprocess.CompletedProcess[str]:
+    """Run docker to its end, keeping what it says.
 
     A docker that cannot be started is `tool_run.unstarted`'s refusal.
 
@@ -61,8 +62,10 @@ def docker(*args: str, env: Mapping[str, str]) -> subprocess.CompletedProcess[st
         tool_run.unstarted(err, "docker")
 
 
-def fetch(images: Iterable[str], env: Mapping[str, str]) -> None:
+def fetch(images: Iterable[str], env: Mapping[str, str] | None = None) -> None:
     """Have the daemon hold each image, in order, saying how each is held.
+
+    `env` is the environment docker runs in; without one, this process's.
 
     Raises:
         findings.RefusedError: the daemon does not answer, with docker's
@@ -78,7 +81,7 @@ def fetch(images: Iterable[str], env: Mapping[str, str]) -> None:
         print(f"{image}: {held(image, env)}", flush=True)
 
 
-def held(image: str, env: Mapping[str, str]) -> str:
+def held(image: str, env: Mapping[str, str] | None) -> str:
     """Have a daemon that answers hold an image, fetching it where it does not.
 
     Returns:
@@ -127,5 +130,5 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    fetch(args.images, os.environ)
+    fetch(args.images)
     return 0
