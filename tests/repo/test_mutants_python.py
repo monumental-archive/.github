@@ -24,12 +24,15 @@ import pytest
 
 from belt import launcher, mutants_python
 from tests.repo import support as repo_support
+from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+# How the leg names itself in its log, run as the weekly task.
+LABEL = "audit:mutants: python"
 SPIN = '''"""A loop whose mutant never ends."""
 
 
@@ -70,6 +73,16 @@ def test_add() -> None:
     assert add.add(2, 3) == 5
 """
 BELT_SETUP = support.MUTMUT_SETUP.replace("pkg/", "belt/")
+
+
+@pytest.fixture
+def _reachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the leg's session reach systemd's user manager (#3211)."""
+    for name, value in sessions.reachable().items():
+        monkeypatch.setenv(name, value)
+
+
+pytestmark = pytest.mark.usefixtures("_reachable")
 
 
 def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
@@ -113,7 +126,9 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
         "  pkg.calc.x_untested__mutmut_1: exit 33\n"
         "  pkg.calc.x_untested__mutmut_2: exit 33\n"
     ) in err
-    assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith(
+        f"{LABEL}: 5 mutant(s), 1 killed (0 by the memory cap), shard 1/1\n"
+    )
 
 
 # An exception in this hook leaves pytest's own run, as the race in its
@@ -151,7 +166,9 @@ def test_a_mutant_whose_test_run_an_exception_left_is_red_with_its_code(
             "  pkg.add.x_add__mutmut_1: exit 35\n"
         ),
     )
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 0 killed, shard 1/1\n")
+    assert out.endswith(
+        f"{LABEL}: 1 mutant(s), 0 killed (0 by the memory cap), shard 1/1\n"
+    )
 
 
 def test_a_timeout_is_green_and_counted_killed(
@@ -168,7 +185,9 @@ def test_a_timeout_is_green_and_counted_killed(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 6 mutant(s), 6 killed, shard 1/1\n")
+    assert out.endswith(
+        f"{LABEL}: 6 mutant(s), 6 killed (0 by the memory cap), shard 1/1\n"
+    )
     tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == "1/1\t6\t6\t0\t0\tshard\n"
 
@@ -198,7 +217,7 @@ def test_a_shard_runs_its_share_of_the_modules(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    said = f"{mutants} mutant(s), {mutants} killed, shard {shard}"
+    said = f"{mutants} mutant(s), {mutants} killed (0 by the memory cap), shard {shard}"
     assert out.endswith(f"audit:mutants: python: {said}\n")
     tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == f"{shard}\t{mutants}\t{mutants}\t0\t0\tshard\n"
@@ -301,7 +320,11 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
     "row",
     [
         pytest.param(
-            ('"""Add."""', "total", "1 mutant(s), 1 killed, shard 1/1"),
+            (
+                '"""Add."""',
+                "total",
+                "1 mutant(s), 1 killed (0 by the memory cap), shard 1/1",
+            ),
             id="a function",
         ),
         pytest.param(
@@ -405,7 +428,9 @@ def test_a_mutated_package_named_belt_is_imported_from_the_copy(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith(
+        f"{LABEL}: 1 mutant(s), 1 killed (0 by the memory cap), shard 1/1\n"
+    )
 
 
 # A unit row, and a repository row that reads the tree as files: in
@@ -483,7 +508,9 @@ def test_the_canon_s_section_judges_only_the_unit_suite(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+    assert out.endswith(
+        f"{LABEL}: 1 mutant(s), 1 killed (0 by the memory cap), shard 1/1\n"
+    )
 
 
 def test_the_xdist_passes_with_no_filter_are_stopped_by_the_warning(

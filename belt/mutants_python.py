@@ -61,7 +61,8 @@ mutant no test reaches in process (`no tests`) is red by name, since
 belt logic is tested in process, and a call in a child is never
 linked to a mutant (#2177); so is every other outcome that is not a
 kill (`suspicious`, `segfault`, `not checked`). The counts are
-written for the totals job, a timeout among the killed.
+written for the totals job, a timeout and a mutant the memory cap killed
+among the killed; the summary says how many the cap did.
 
 A MUTANT NEITHER KILLED NOR SURVIVED IS NAMED WITH WHAT ENDED IT (#3198):
 the exit status or the signal of the process that ran its tests, as mutmut
@@ -84,10 +85,16 @@ a carriage return, which a job's log never shows. The leg reads its
 output as it runs and writes the latest status as a line once a minute,
 and every line of mutmut's own as it is (`Progress`).
 
-NOTHING MUTMUT STARTS OUTLIVES IT OR TAKES THE RUNNER (#3177): it runs as
-the leader of a session (belt/session.py) and under belt/limited.py's
-ceiling on what each process can hold, which every mutant's tests
-inherit. The CPU limit on a mutant stays mutmut's own.
+NOTHING MUTMUT STARTS OUTLIVES IT OR TAKES THE RUNNER (#3177, #3211): it
+runs as the leader of a session (belt/session.py), and on Linux under a cap
+on the memory the session uses (belt/limited.py's `whole_session`), since
+mutmut runs the tests in children of its own and has no hook to start each
+through. At the cap the kernel kills the process that holds the most, the
+mutant that grew, and the others run on. mutmut calls that mutant `segfault`
+and keeps its code, -9. The kernel does not say which process it killed, so
+the match is by signal: where the cap ended anything in the run, a
+`segfault` at -9 is a mutant the cap killed, and with nothing ended it stays
+red. The CPU limit on a mutant stays mutmut's own.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's units, sorted, from the
@@ -146,6 +153,7 @@ import sys
 import tempfile
 import time
 from collections import Counter, defaultdict
+from contextlib import suppress
 from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -174,7 +182,9 @@ LANGUAGE = "python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
-KILLED = frozenset({"killed", "timeout"})
+# A mutant the memory cap killed, in this leg's word: mutmut has none.
+CAPPED = "ended by the memory cap"
+KILLED = frozenset({"killed", "timeout", CAPPED})
 SURVIVED = "survived"
 EXIT_RED = 1
 EXIT_USAGE = 2
@@ -468,22 +478,27 @@ def mutmut(venv: str, *words: str) -> list[str]:
     return [venv, "-m", "mutmut", *words]
 
 
-def mutate(venv: str, tree: Path, units: list[str]) -> int:
+def mutate(venv: str, tree: Path, units: list[str]) -> tuple[int, int]:
     """Run mutmut on a tree's units' mutants, its progress the job's log.
 
     The status it ended on is written however the run ends, a stop the
     leg was sent included.
 
     Returns:
-        The run's exit status.
+        The run's exit status, and 0 where the memory cap ended nothing of
+        it (`limited.noted`).
 
     """
     argv = mutmut(venv, "run", *patterns(units))
     progress = Progress(time.monotonic)
-    with tempfile.NamedTemporaryFile() as output:
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        tempfile.NamedTemporaryFile() as output,
+    ):
+        cap = limited.whole_session(Path(scratch, limited.CAPPED))
         try:
             with session.started(
-                argv, environment(), tree, limited.CEILING, Path(output.name)
+                argv, environment(), tree, cap, Path(output.name)
             ) as tool:
                 while tool.running():
                     progress.read(output.read())
@@ -491,7 +506,7 @@ def mutate(venv: str, tree: Path, units: list[str]) -> int:
         finally:
             progress.read(output.read())
             progress.end()
-    return tool.process.returncode
+        return tool.process.returncode, limited.noted(cap.capped)
 
 
 def listing(venv: str, tree: Path) -> str:
@@ -591,6 +606,39 @@ def ending(name: str, kept: dict[str, object]) -> str:
         return f"signal {-code}"
 
 
+def kept_for(name: str, paths: dict[str, str]) -> Path:
+    """Name the file mutmut keeps a mutant's code in.
+
+    Returns:
+        Its path, by the source file of the mutant's module.
+
+    """
+    module, _ = function_of(name)
+    return Path(COPY) / f"{paths[module]}.meta"
+
+
+def at_cap(judged: dict[str, str], paths: dict[str, str]) -> dict[str, str]:
+    """Tell the mutants the memory cap killed, in a run it ended part of.
+
+    mutmut calls the end by any of several signals `segfault`, and the
+    kernel's own is a kill. A code that does not read tells nothing here,
+    and is refused by `endings` with the mutant.
+
+    Returns:
+        Each mutant's status, by name, CAPPED where the cap killed it.
+
+    """
+    read = functools.cache(codes)
+    told = dict(judged)
+    for name, status in judged.items():
+        if status != "segfault":
+            continue
+        with suppress(OSError, decoded.UndecodableError):
+            if read(kept_for(name, paths)).get(name) == -signal.SIGKILL:
+                told[name] = CAPPED
+    return told
+
+
 def endings(names: list[str], paths: dict[str, str]) -> list[str]:
     """Put beside each mutant what ended its tests.
 
@@ -604,8 +652,7 @@ def endings(names: list[str], paths: dict[str, str]) -> list[str]:
     read = functools.cache(codes)
     lines = []
     for name in names:
-        module, _ = function_of(name)
-        meta = Path(COPY) / f"{paths[module]}.meta"
+        meta = kept_for(name, paths)
         try:
             lines.append(f"{name}: {ending(name, read(meta))}")
         except (OSError, decoded.UndecodableError) as bad:
@@ -614,7 +661,7 @@ def endings(names: list[str], paths: dict[str, str]) -> list[str]:
     return lines
 
 
-def report(venv: str, judged: dict[str, str], files: list[str]) -> bool:
+def report(venv: str, judged: dict[str, str], paths: dict[str, str]) -> bool:
     """Write the verdict's findings, with what mutmut knows of each mutant.
 
     A survivor's diff and tests are under its finding; any other mutant
@@ -624,7 +671,6 @@ def report(venv: str, judged: dict[str, str], files: list[str]) -> bool:
         Whether the shard is red.
 
     """
-    paths = {module_of(path): path for path in files}
     red = verdict(judged)
     for subject, message, names in red:
         if judged[names[0]] == SURVIVED:
@@ -705,16 +751,14 @@ def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
             (copy / path).write_text(source)
         (copy / "tests").mkdir()
         (copy / SETUP).write_text(ASKING.format(files="\n    ".join(sources)))
+        cap = limited.whole_session(copy / limited.CAPPED)
         status, said = session.in_session(
-            mutmut(venv, "run", NO_MUTANT),
-            environment(),
-            copy,
-            limited.CEILING,
+            mutmut(venv, "run", NO_MUTANT), environment(), copy, cap
         )
         if GENERATED not in said:
             raise findings.RefusedError(
                 f"mutmut run exited {status} before it had generated the mutants"
-                " a pragma may hide:",
+                f" a pragma may hide{limited.blame(limited.noted(cap.capped))}:",
                 said.splitlines(),
                 subject=LANGUAGE,
             )
@@ -838,7 +882,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     """
     shutil.rmtree(COPY, ignore_errors=True)
     tree = Path.cwd()
-    status = mutate(venv, tree, mine)
+    status, capped = mutate(venv, tree, mine)
     every = listed(listing(venv, tree))
     judged = results(every, mine)
     if every and not judged:
@@ -849,14 +893,22 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
         return 0
     if status != 0:
         raise findings.RefusedError(
-            f"mutmut run exited {status}; see above", subject=LANGUAGE
+            f"mutmut run exited {status}{limited.blame(capped)}; see above",
+            subject=LANGUAGE,
         )
     if not every:
         raise findings.RefusedError("mutmut generated no mutant", subject=LANGUAGE)
-    killed = sum(1 for s in judged.values() if s in KILLED)
+    paths = {module_of(path): path for path in files}
+    if capped:
+        judged = at_cap(judged, paths)
+    counts = Counter(judged.values())
+    killed = sum(counts[status] for status in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
-    red = report(venv, judged, files)
-    print(f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed, shard {where}")
+    red = report(venv, judged, paths)
+    print(
+        f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed"
+        f" ({counts[CAPPED]} by the memory cap), shard {where}"
+    )
     return EXIT_RED if red else 0
 
 

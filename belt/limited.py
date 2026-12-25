@@ -1,19 +1,37 @@
-"""Run a program under a memory ceiling and a CPU limit it learns (#3164, #3173).
+"""Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
 
-`belt limited --data <bytes> [--limits <directory>] <program> [<argument>…]`
-runs the program (a path) in a child, waits for it and exits as it did, 128
-and the signal's number where a signal ended it. The limits are set in the
-child before it becomes the program (`os.execv`), so they hold from its
-first instruction, every process it starts inherits them, and no caller's
+`belt limited --data <bytes> --capped <file> [--limits <directory>] <program>
+[<argument>…]` runs the program in a child, waits for it and exits as it did,
+128 and the signal's number where a signal ended it. The limits are set in
+the child before it becomes the program (`os.execvp`), so they hold from its
+first instruction, every process it starts is held by them, and no caller's
 own is touched. The child also puts back the default of each signal Python
 ignores (IGNORED).
 
-THE MEMORY CEILING (#3164) is RLIMIT_DATA: an allocation past it fails in
-the process that asked. Not RLIMIT_AS: a Go program reserves address space
-it never uses, and under RLIMIT_AS an empty Go test does not start below
-1 GiB. Only Linux enforces it (`enforced`): macOS refuses any finite
-RLIMIT_DATA, so there, and anywhere else, there is no ceiling. CEILING is
-the figure every caller passes.
+THE MEMORY CAP (#3211) is on memory in use, set on a cgroup of the program's
+own: `memory.max`, with no swap. At the cap the kernel kills a process of
+the group, the one that holds the most, and counts the kill. So a program
+that reserves what it never uses is not refused, one that grows without end
+is ended in under a second, and every run the cap ends is written down:
+`--capped` names a file, which takes the program's file name, a line for each
+run in which the kernel killed a process. No cap is set without one. Not a
+limit on reservation, which the kernel enforces by refusal and reports to
+nobody: RLIMIT_AS refused Go's address space (#3164) and RLIMIT_DATA thread
+stacks. What a program left behind ends with its group.
+
+WHERE THE GROUP IS MADE. Only the owner of a cgroup makes one in it, so a
+session of the mutation run starts its tool in a scope that systemd's user
+manager makes and delegates (`scoped`; belt/session.py). `--scope` is that
+scope's first process: a group that hands its controllers down holds no
+process itself, so it moves to `<scope>/tool` and hands down `memory`, and
+then becomes the tool, or runs it under the cap where it is given one. A
+capped program's group, `<scope>/p<pid>`, is made beside the group of the
+process that starts it, so it is never inside another's. A cap that cannot
+be set is refused by the name of the file that refused it.
+
+Only Linux has cgroups (`enforced`): anywhere else there is no scope and no
+cap, and `--data` holds a program to nothing. CEILING is the cap on one test
+program.
 
 THE CPU LIMIT (#3173) is RLIMIT_CPU, which a busy runner cannot trip as it
 trips a clock. `--limits` names a directory the caller made for one mutation
@@ -23,9 +41,9 @@ that and FLOOR seconds more. macOS only signals at the limit, so a program
 that ignores the signal, as Go does, is not ended there (measured,
 go1.27.5). A program with no record yet has no CPU limit,
 and without `--limits` nothing is recorded or limited. It is an argument and
-never a variable, which the tool that starts the tests would pass on: that
-tool runs under the ceiling too, and would be recorded and then limited,
-with all it starts.
+never a variable, which the tool that starts the tests would pass on: a tool
+started under a cap would then be recorded and limited too, with all it
+starts.
 
 A program is known by its file name and its working directory (`record`). Go
 names a test binary by the last element of its package's path, so two
@@ -37,11 +55,10 @@ each run the CPU limit ended: one a signal ended whose CPU time had come to
 its limit. The time is read to the nearest second, as the limit is whole
 seconds: Linux counts it in ticks and then reports the exact time, up to a
 millisecond short of the limit it was ended at (0.9996 s of 1, measured).
-A run the ceiling ended is not there: the kernel refuses the allocation and
-sends no signal, so the program exits as for any failed test, and nothing
-tells the two apart.
 
-`under` spells the command for a caller that starts a program this way.
+`each_program` spells the command that starts every test program of a
+mutation run, `scoped` the one that starts a session's tool, and `noted`
+counts the lines either file took.
 """
 
 import argparse
@@ -50,27 +67,79 @@ import os
 import resource
 import signal
 import sys
+import time
+from contextlib import contextmanager
+from errno import EBUSY
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import tool_run
+from belt import findings, tool_run
 from belt.tree import ROOT
 
-# The most data each process can hold, in bytes: 2 GiB. The largest honest
-# one measured, go's linker, took 548 MB, and four workers at it are half of
-# a 16 GiB runner (#3164).
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+# The most memory one test program can use, in bytes: 2 GiB. Four at it are
+# half of a 16 GiB runner (#3164).
 CEILING = 2 << 30
 # What Python ignores from its start. An ignored signal stays ignored across
-# `execv`, so the child puts these back, as `subprocess` does in its own.
+# an exec, so the child puts these back, as `subprocess` does in its own.
 IGNORED = (signal.SIGPIPE, signal.SIGXFSZ)
 # What a mutant's tests are given: this many times what they took unmutated,
 # and in seconds the least, or what is added to it.
 FACTOR = 10
 FLOOR = 30
+# The kernel's own: where cgroups are, and which one this process is in.
+CGROUPS = Path("/sys/fs/cgroup")
+OWN = Path("/proc/self/cgroup")
+# The files of a mutation run's directory of limits that take a line for each
+# test program's run a limit ended: the CPU limit, and the memory cap.
+ENDED = "ended"
+CAPPED = "capped"
+# How often a group whose processes are being killed is looked at, in seconds.
+TICK = 0.001
+
+
+class Cap(NamedTuple):
+    """A cap on memory in use, and where a run it ends is written."""
+
+    data: int
+    capped: Path
+
+
+def whole_session(capped: Path) -> Cap:
+    """Cap a session whose tool starts its tests through no hook.
+
+    Returns:
+        A test program's cap for each CPU the leg may use, which is what
+        as many test programs at once are held to.
+
+    """
+    return Cap(CEILING * (os.process_cpu_count() or 1), capped)
+
+
+def noted(path: Path) -> int:
+    """Count the runs a file names as ended at a limit.
+
+    Returns:
+        Its lines; 0 where nothing was ended, and so no file written.
+
+    """
+    return len(path.read_text().splitlines()) if path.exists() else 0
+
+
+def blame(capped: int) -> str:
+    """Say beside a session's exit status that the cap ended part of it.
+
+    Returns:
+        The words to put after the status; none where it ended nothing.
+
+    """
+    return "; the memory cap ended a process of it" if capped else ""
 
 
 def enforced() -> bool:
-    """Whether this platform holds a program to the ceiling.
+    """Whether this platform holds a program to a cap.
 
     Returns:
         True on Linux alone.
@@ -79,42 +148,165 @@ def enforced() -> bool:
     return sys.platform == "linux"
 
 
-def under(data: int, command: list[str], limits: Path | None = None) -> list[str]:
-    """Spell a command so that it runs under a ceiling.
-
-    `limits` is for a test program alone: the mutation run's directory of
-    records, which hold it to a CPU limit too. An empty command leaves
-    what a tool puts before each test program it starts.
+def belt(*options: str) -> list[str]:
+    """Spell this command, as every belt command is started.
 
     Returns:
-        The belt, started as every belt command is, then the command.
+        The interpreter, the tree and the command, then the options.
 
     """
-    belt = [sys.executable, "-I", str(ROOT)]
-    learnt = [] if limits is None else ["--limits", str(limits)]
-    return [*belt, "limited", "--data", str(data), *learnt, *command]
+    return [sys.executable, "-I", str(ROOT), "limited", *options]
 
 
-def become(data: int, seconds: int | None, command: list[str]) -> NoReturn:
-    """Become the program under its limits, in the child.
+def held(cap: Cap) -> list[str]:
+    """Spell a cap as this command's options.
+
+    Returns:
+        The figure, and the file.
+
+    """
+    return ["--data", str(cap.data), "--capped", str(cap.capped)]
+
+
+def each_program(limits: Path) -> list[str]:
+    """Spell what a tool puts before each test program it starts.
+
+    `limits` is the mutation run's directory of records, which hold a
+    program to a CPU limit too.
+
+    Returns:
+        The belt's command, the program and its arguments left to follow.
+
+    """
+    cap = Cap(CEILING, limits / CAPPED)
+    return belt(*held(cap), "--limits", str(limits))
+
+
+def scoped(command: list[str], cap: Cap | None) -> list[str]:
+    """Spell a command so that it runs in a scope systemd delegates.
+
+    systemd-run becomes the command, so its process is the caller's child.
+    It would otherwise rewrite a `${NAME}` in an argument (measured, 259).
+
+    Returns:
+        systemd-run, then the belt, which becomes the command or runs it
+        under the cap.
+
+    """
+    options = [] if cap is None else held(cap)
+    return [
+        *("systemd-run", "--user", "--scope", "--quiet"),
+        *("--expand-environment=no", "-p", "Delegate=yes", "--"),
+        *belt("--scope", *options),
+        *command,
+    ]
+
+
+@contextmanager
+def kernel(path: Path) -> Generator[Path]:
+    """Name the file the kernel refuses, whatever is done to it.
+
+    Yields:
+        The file.
+
+    Raises:
+        findings.RefusedError: the kernel's reason, naming the file.
+
+    """
+    try:
+        yield path
+    except OSError as err:
+        raise findings.RefusedError(
+            f"the memory cap cannot be set: {err.strerror}", subject=str(path)
+        ) from err
+
+
+def own() -> Path:
+    """Find the cgroup this process is in.
+
+    Returns:
+        Its directory.
+
+    """
+    with kernel(OWN) as listed:
+        return CGROUPS / listed.read_text().strip().removeprefix("0::/")
+
+
+def enter(group: Path, settings: dict[str, str]) -> None:
+    """Make a cgroup with these settings, and move this process into it."""
+    with kernel(group):
+        group.mkdir()
+    for name, value in (settings | {"cgroup.procs": str(os.getpid())}).items():
+        with kernel(group / name) as setting:
+            setting.write_text(value)
+
+
+def share() -> None:
+    """Ready the scope this process is the first of to hold capped programs."""
+    scope = own()
+    enter(scope / "tool", {})
+    with kernel(scope / "cgroup.subtree_control") as handed:
+        handed.write_text("+memory")
+
+
+def removed(group: Path) -> None:
+    """Remove a cgroup, and end every process still in it.
+
+    A process that is being killed keeps its group a moment longer.
+
+    Raises:
+        OSError: the kernel keeps the group for another reason.
+
+    """
+    while True:
+        (group / "cgroup.kill").write_text("1")
+        try:
+            group.rmdir()
+        except OSError as err:
+            if err.errno != EBUSY:
+                raise
+            time.sleep(TICK)
+        else:
+            return
+
+
+def close(group: Path, cap: Cap, program: str) -> None:
+    """End a capped program's group, and note a run the cap ended.
+
+    A group the child could not make is not there, and the child has said so.
+    """
+    if not group.is_dir():
+        return
+    events = (group / "memory.events").read_text().split()
+    removed(group)
+    if events[events.index("oom_kill") + 1] != "0":
+        note(cap.capped, program)
+
+
+def note(path: Path, program: str) -> None:
+    """Write that a run of a program ended at a limit."""
+    with path.open("a") as notes:
+        notes.write(f"{Path(program).name}\n")
+
+
+def become(command: list[str], seconds: int | None = None) -> NoReturn:
+    """Become the program, under a CPU limit where one is given.
 
     It does not return: this process becomes the program, or ends in
     `tool_run.unstarted`'s refusal when the program cannot be run.
     """
     for number in IGNORED:
         signal.signal(number, signal.SIG_DFL)
-    if enforced():
-        resource.setrlimit(resource.RLIMIT_DATA, (data, data))
     if seconds is not None:
         # Both figures: a Go program ignores the signal the lower one sends.
         resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
     try:
-        os.execv(command[0], command)
+        os.execvp(command[0], command)
     except OSError as err:
         tool_run.unstarted(err, command[0])
 
 
-def finished(data: int, seconds: int | None, command: list[str]) -> tuple[int, float]:
+def finished(cap: Cap, seconds: int | None, command: list[str]) -> tuple[int, float]:
     """Run the program in a child, and wait for it.
 
     Returns:
@@ -122,10 +314,16 @@ def finished(data: int, seconds: int | None, command: list[str]) -> tuple[int, f
         time it took, user and system, in seconds.
 
     """
+    scope = own().parent if enforced() else None
     child = os.fork()
     if child == 0:
-        become(data, seconds, command)
+        if scope is not None:
+            settings = {"memory.max": str(cap.data), "memory.swap.max": "0"}
+            enter(scope / f"p{os.getpid()}", settings)
+        become(command, seconds)
     _, status, used = os.wait4(child, 0)
+    if scope is not None:
+        close(scope / f"p{child}", cap, command[0])
     return os.waitstatus_to_exitcode(status), used.ru_utime + used.ru_stime
 
 
@@ -140,7 +338,7 @@ def record(limits: Path, program: str) -> Path:
     return limits / f"{Path(program).name}.{here}.cpu"
 
 
-def learning(data: int, limits: Path, command: list[str]) -> int:
+def learning(cap: Cap, limits: Path, command: list[str]) -> int:
     """Run the program under the CPU limit its record gives, or record it.
 
     Returns:
@@ -149,7 +347,7 @@ def learning(data: int, limits: Path, command: list[str]) -> int:
     """
     known = record(limits, command[0])
     if not known.exists():
-        code, spent = finished(data, None, command)
+        code, spent = finished(cap, None, command)
         if code == 0:
             # Whole when it appears: another run may be looking for it.
             draft = known.with_suffix(f".{os.getpid()}")
@@ -157,17 +355,18 @@ def learning(data: int, limits: Path, command: list[str]) -> int:
             draft.replace(known)
         return code
     seconds = round(float(known.read_text()) * FACTOR) + FLOOR
-    code, spent = finished(data, seconds, command)
+    code, spent = finished(cap, seconds, command)
     if code < 0 and round(spent) >= seconds:
-        with (limits / "ended").open("a") as ended:
-            ended.write(f"{Path(command[0]).name}\n")
+        note(limits / ENDED, command[0])
     return code
 
 
 class Args(argparse.Namespace):
     """The arguments, each typed as parsed."""
 
-    data: int
+    scope: bool
+    data: int | None
+    capped: Path | None
     limits: Path | None
     program: str
     arguments: list[str]
@@ -184,22 +383,42 @@ def main(argv: list[str]) -> int:
         prog="belt limited", description=__doc__.splitlines()[0]
     )
     parser.add_argument(
-        "--data", type=int, required=True, help="the ceiling on its data, in bytes"
+        "--scope",
+        action="store_true",
+        help="ready the scope this is the first process of",
+    )
+    parser.add_argument("--data", type=int, help="the most memory it can use, in bytes")
+    parser.add_argument(
+        "--capped", type=Path, help="the file that takes each run the cap ended"
     )
     parser.add_argument(
         "--limits",
         type=Path,
         help="the run's directory of CPU times, to learn and hold the program's",
     )
-    parser.add_argument("program", help="the program's path")
+    parser.add_argument("program", help="the program")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="its arguments")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
     command = [args.program, *args.arguments]
+    cap: Cap | None = None
+    match args.data, args.capped:
+        case int(data), Path() as capped:
+            cap = Cap(data, capped)
+        case None, None if args.scope:
+            pass
+        case _:
+            parser.error(
+                "a cap is --data and --capped, and is required without --scope"
+            )
+    if args.scope:
+        share()
+    if cap is None:
+        become(command)
     if args.limits is None:
-        code, _ = finished(args.data, None, command)
+        code, _ = finished(cap, None, command)
     else:
-        code = learning(args.data, args.limits, command)
+        code = learning(cap, args.limits, command)
     return tool_run.status(code)

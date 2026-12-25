@@ -12,7 +12,8 @@ What the gate judges of a change: this shard's share of the touched
 functions (#3089), and the runners its plan is told.
 How the leg starts mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
 its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
-belt's `-c` after a caller's value, in a session under the ceiling; its
+belt's `-c` after a caller's value, in a session under a memory cap, which
+says which killed mutants are its own (#3211); its
 statuses written on as lines (#3177); a stale copy removed and nothing
 written into the copy. Which pragmas are asked about together, in what
 copy, and which are refused. The verdict and the readers of mutmut's
@@ -24,7 +25,6 @@ import json
 import os
 import shlex
 import signal
-import sys
 from collections import Counter
 from itertools import starmap
 from pathlib import Path
@@ -35,14 +35,14 @@ import pytest
 from belt import (
     findings,
     launcher,
-    limited,
     mutants_python,
     pytest_env,
     pytest_run,
     shard,
 )
 from belt.skipped import Skip
-from belt.tree import MISE, ROOT
+from belt.tree import MISE
+from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -51,6 +51,10 @@ if TYPE_CHECKING:
 NO_SECTION = Skip("no mutmut configuration tracked (setup.cfg [mutmut])")
 # The pytest environment's interpreter, which every mutmut run is given.
 VENV = str(MISE / "pytest" / ".venv" / "bin" / "python")
+
+
+# How the leg names itself in its log, run as the weekly task.
+LABEL = "audit:mutants: python"
 
 
 def stand_in(
@@ -64,10 +68,10 @@ def stand_in(
     """
     ran: list[tuple[str, list[str]]] = []
 
-    def mutate(venv: str, tree: Path, modules: list[str]) -> int:
+    def mutate(venv: str, tree: Path, modules: list[str]) -> tuple[int, int]:
         assert tree == Path.cwd()
         ran.append((venv, modules))
-        return status
+        return status, 0
 
     def listing(venv: str, tree: Path) -> str:
         assert (venv, tree) == (VENV, Path.cwd())
@@ -519,7 +523,7 @@ def test_mutmut_runs_the_shards_modules_alone(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert ran == [(VENV, ["pkg.add"])]
-    assert out == "audit:mutants: python: 1 mutant(s), 1 killed, shard 2/2\n"
+    assert out == f"{LABEL}: 1 mutant(s), 1 killed (0 by the memory cap), shard 2/2\n"
 
 
 def test_with_no_shard_named_every_module_runs_as_1_of_1(
@@ -535,7 +539,10 @@ def test_with_no_shard_named_every_module_runs_as_1_of_1(
     status = launcher.ended(lambda: mutants_python.main([]))
     assert (status, capfd.readouterr()) == (
         0,
-        ("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n", ""),
+        (
+            f"{LABEL}: 1 mutant(s), 1 killed (0 by the memory cap), shard 1/1\n",
+            "",
+        ),
     )
     assert ran == [(VENV, ["pkg", "pkg.__main__", "pkg.chain"])]
 
@@ -599,6 +606,7 @@ run)
         mkdir -p mutants/pkg
         cp "$here/kept" mutants/pkg/chain.py.meta
     fi
+    [ ! -f "$here/status" ] || exit "$(cat "$here/status")"
     ;;
 results) cat "$here/results" ;;
 show)
@@ -636,30 +644,28 @@ DIFF = """# {name}: survived
 """
 
 
-# The belt's Python, as the ceiling starts a tool through it: what it is
-# given up to the tool is noted, and the tool started.
-BELT_PYTHON = """#!/bin/sh
-printf '%s\\n' "$1 $2 $3 $4 $5" > "${0%/*}/ceiling"
-shift 5
-exec "$@"
-"""
-
-
 @pytest.fixture
-def belt_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Stand the belt's Python in, so a row starts no belt in a child.
+def caps(monkeypatch: pytest.MonkeyPatch) -> sessions.Caps:
+    """Start mutmut bare, on four CPUs, so a row starts no belt in a child.
 
     Returns:
-        What the last tool started under a ceiling was started with.
+        The cap of each session.
 
     """
-    here = tmp_path / "belt_python"
-    here.mkdir()
-    python = here / "python"
-    python.write_text(BELT_PYTHON)
-    python.chmod(0o755)
-    monkeypatch.setattr(sys, "executable", str(python))
-    return here / "ceiling"
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 4)
+    return sessions.bare(monkeypatch)
+
+
+def capped_at(caps: sessions.Caps) -> int:
+    """Read the figure of the one session a row started.
+
+    Returns:
+        Its bytes.
+
+    """
+    (cap,) = caps.asked
+    assert cap is not None
+    return cap.data
 
 
 class Finished(Protocol):
@@ -680,14 +686,18 @@ def coded(codes: dict[str, int | None]) -> str:
 
 
 @pytest.fixture
-def finished(monkeypatch: pytest.MonkeyPatch, belt_python: Path) -> Finished:
+def finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caps: sessions.Caps
+) -> Finished:
     """Plant a finished mutmut as the pytest environment's interpreter.
 
     Returns:
         A function that returns the log of the commands it was given.
 
     """
-    here = belt_python.parent
+    assert caps.asked == []
+    here = tmp_path / "finished"
+    here.mkdir()
 
     def plant(listing: str, shown: list[str], kept: str = "") -> Path:
         (here / "results").write_text(listing)
@@ -773,7 +783,7 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
         "  pkg.chain.x_untested__mutmut_1: exit 33\n"
         "  pkg.chain.x_untested__mutmut_2: exit 33\n"
     )
-    assert out == "audit:mutants: python: 5 mutant(s), 2 killed, shard 3/3\n"
+    assert out == f"{LABEL}: 5 mutant(s), 2 killed (0 by the memory cap), shard 3/3\n"
     tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == "3/3\t5\t2\t3\t0\tshard\n"
     assert log.read_text() == (
@@ -836,7 +846,7 @@ def test_what_mutmut_cannot_tell_is_refused_and_hides_no_finding(
         + DIFF.format(name="pkg.chain.x_total__mutmut_2")
         + RAN_LINES
     )
-    assert out == "audit:mutants: python: 2 mutant(s), 0 killed, shard 3/3\n"
+    assert out == f"{LABEL}: 2 mutant(s), 0 killed (0 by the memory cap), shard 3/3\n"
 
 
 def test_a_mutant_mutmut_did_not_judge_is_named_with_what_ended_it(
@@ -858,6 +868,81 @@ def test_a_mutant_mutmut_did_not_judge_is_named_with_what_ended_it(
         f"  {name}2: signal SIGSEGV\n"
         f"audit:mutants: 1 mutant(s) suspicious: {why}\n"
         f"  {name}1: exit 35\n"
+    )
+
+
+def test_a_mutant_the_memory_cap_killed_is_killed(
+    tmp_path: Path,
+    in_chain: Finished,
+    caps: sessions.Caps,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """In a run the cap ended part of, a `segfault` whose code is a kill's (#3211).
+
+    One another signal ended stays red, and so does one with no code.
+    """
+    caps.ended = "python\n"
+    name = "pkg.chain.x_total__mutmut_"
+    statuses = ("segfault", "segfault", "segfault", "segfault", "killed")
+    in_chain(
+        "".join(f"    {name}{n}: {said}\n" for n, said in enumerate(statuses, 1)),
+        [],
+        coded({f"{name}1": -9, f"{name}2": -11, f"{name}3": None, f"{name}4": -9}),
+    )
+    assert mutants_python.main([]) == 1
+    out, err = capfd.readouterr()
+    assert err == (
+        "audit:mutants: 2 mutant(s) segfault: an outcome that is not a kill\n"
+        f"  {name}2: signal SIGSEGV\n  {name}3: no ending kept\n"
+    )
+    assert out == (f"{LABEL}: 5 mutant(s), 3 killed (2 by the memory cap), shard 3/3\n")
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == "3/3\t5\t3\t2\t0\tshard\n"
+
+
+def test_a_killed_mutant_is_red_where_the_memory_cap_ended_nothing(
+    in_chain: Finished, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Something else sent the signal, and the suite noticed nothing."""
+    name = "pkg.chain.x_total__mutmut_1"
+    in_chain(f"    {name}: segfault\n", [], coded({name: -9}))
+    assert mutants_python.main([]) == 1
+    assert capfd.readouterr().err == (
+        "audit:mutants: 1 mutant(s) segfault: an outcome that is not a kill\n"
+        f"  {name}: signal SIGKILL\n"
+    )
+
+
+def test_a_code_that_does_not_read_hides_no_mutant_the_cap_killed(
+    in_chain: Finished, caps: sessions.Caps, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """It is refused once, with its mutant, and the run is still judged."""
+    caps.ended = "python\n"
+    name = "pkg.chain.x_total__mutmut_1"
+    in_chain(f"    {name}: segfault\n", [])
+    assert mutants_python.main([]) == 1
+    assert capfd.readouterr().err == (
+        f"audit:mutants: mutants/pkg/chain.py.meta: the ending of {name} does not"
+        " read: [Errno 2] No such file or directory: 'mutants/pkg/chain.py.meta'\n"
+        "audit:mutants: 1 mutant(s) segfault: an outcome that is not a kill\n"
+        f"  {name}\n"
+    )
+
+
+def test_a_run_the_memory_cap_ended_says_so(
+    tmp_path: Path,
+    in_chain: Finished,
+    caps: sessions.Caps,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Mutmut itself, or its baseline: nothing judged, and why (#3211)."""
+    caps.ended = "python\n"
+    in_chain("    pkg.chain.x_total__mutmut_1: not checked\n", [])
+    (tmp_path / "finished" / "status").write_text("137")
+    assert launcher.ended(lambda: mutants_python.main([])) == 1
+    assert capfd.readouterr().err == (
+        "audit:mutants: python: mutmut run exited 137; the memory cap ended a"
+        " process of it; see above\n"
     )
 
 
@@ -1012,13 +1097,17 @@ def interpreter(tmp_path: Path) -> str:
 
 
 def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
-    interpreter: str, belt_python: Path, capfd: pytest.CaptureFixture[str]
+    interpreter: str, caps: sessions.Caps, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`-m mutmut run` and a pattern a module, under the belt's configuration."""
-    assert mutants_python.mutate(interpreter, Path.cwd(), ["pkg", "pkg.add"]) == 3
+    """`-m mutmut run` and a pattern a module, under the belt's configuration.
+
+    Its session is capped at 2 GiB for each of four CPUs (#3211).
+    """
+    done = mutants_python.mutate(interpreter, Path.cwd(), ["pkg", "pkg.add"])
+    assert done == (3, 0)
     options = shlex.join(["-c", str(pytest_run.CONFIG)])
     assert capfd.readouterr() == (f"-m mutmut run pkg.x* pkg.add.x*\n{options}\n", "")
-    assert belt_python.read_text() == f"-I {ROOT} limited --data {limited.CEILING}\n"
+    assert capped_at(caps) == 8 << 30
 
 
 LEADER = """#!/bin/sh
@@ -1027,7 +1116,7 @@ pwd -P
 """
 
 
-@pytest.mark.usefixtures("belt_python")
+@pytest.mark.usefixtures("caps")
 def test_mutmut_leads_a_session_of_its_own_in_the_tree(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -1035,7 +1124,7 @@ def test_mutmut_leads_a_session_of_its_own_in_the_tree(
     python = tmp_path / "python"
     python.write_text(LEADER)
     python.chmod(0o755)
-    assert mutants_python.mutate(str(python), tmp_path, ["pkg"]) == 0
+    assert mutants_python.mutate(str(python), tmp_path, ["pkg"]) == (0, 0)
     said, where = capfd.readouterr().out.splitlines()
     _, group, _, process = said.split()
     assert group == process
@@ -1049,7 +1138,7 @@ exec sleep 600
 """
 
 
-@pytest.mark.usefixtures("belt_python")
+@pytest.mark.usefixtures("caps")
 def test_a_stopped_leg_writes_the_status_mutmut_had_come_to(
     tmp_path: Path,
     outer_stops: Callable[[int, object], None],
@@ -1310,7 +1399,7 @@ def generator(tmp_path: Path, said: str, listed: str) -> str:
 
 
 def test_a_generation_is_of_the_files_alone_without_their_pragmas(
-    holding: str, four: Four, tmp_path: Path, belt_python: Path
+    holding: str, four: Four, tmp_path: Path, caps: sessions.Caps
 ) -> None:
     """Two pragmas gone from one file, one from another, and no test beside them."""
     deep = Path("pkg/deep/n.py")
@@ -1343,10 +1432,10 @@ def test_a_generation_is_of_the_files_alone_without_their_pragmas(
     )
     assert sorted(p.name for p in copy.iterdir()) == ["pkg", "setup.cfg", "tests"]
     assert list((copy / "tests").iterdir()) == []
-    assert belt_python.read_text() == f"-I {ROOT} limited --data {limited.CEILING}\n"
+    assert capped_at(caps) == 8 << 30
 
 
-@pytest.mark.usefixtures("belt_python", "holding")
+@pytest.mark.usefixtures("holding", "caps")
 def test_a_generation_mutmut_did_not_finish_is_refused(
     four: Four, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1362,6 +1451,20 @@ def test_a_generation_mutmut_did_not_finish_is_refused(
     options = shlex.join(["-c", str(pytest_run.CONFIG)])
     assert refused.detail == (f"{options}|no.mutant", "BrokenProcessPool")
     assert refused.subject == "python"
+
+
+@pytest.mark.usefixtures("holding")
+def test_a_generation_the_memory_cap_ended_says_so(
+    four: Four, tmp_path: Path, caps: sessions.Caps
+) -> None:
+    """Beside its exit, as for the run itself (#3211)."""
+    caps.ended = "python\n"
+    venv = generator(tmp_path, "BrokenProcessPool", "")
+    with pytest.raises(
+        findings.RefusedError,
+        match=r" a pragma may hide; the memory cap ended a process of it:$",
+    ):
+        mutants_python.generated(venv, [four[-1]])
 
 
 @pytest.fixture
@@ -1489,9 +1592,9 @@ def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     """When mutmut starts there is no `mutants/`: no `.git`, no stale copy."""
     seen: list[bool] = []
 
-    def mutate(_venv: str, _tree: Path, _modules: list[str]) -> int:
+    def mutate(_venv: str, _tree: Path, _modules: list[str]) -> tuple[int, int]:
         seen.append(Path("mutants").exists())
-        return 0
+        return 0, 0
 
     stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: killed\n")
     monkeypatch.setattr(mutants_python, "mutate", mutate)
@@ -1594,7 +1697,7 @@ def test_a_survivor_in_a_touched_function_is_red(
     assert judged_since(out) == [
         f"{GATED}: shard 1/1 judges 1 of 1 function(s):",
         "  pkg.add:add",
-        f"{GATED}: 1 mutant(s), 0 killed, shard 1/1",
+        f"{GATED}: 1 mutant(s), 0 killed (0 by the memory cap), shard 1/1",
     ]
     assert log.read_text() == (
         f"run pkg.add.x_add__mutmut_*\nresults --all\nshow {survivor}\n"
@@ -1620,7 +1723,7 @@ def test_a_survivor_in_the_other_function_of_the_file_is_not_judged(
     assert judged_since(out) == [
         f"{GATED}: shard 1/1 judges 1 of 1 function(s):",
         "  pkg.sub:sub",
-        f"{GATED}: 2 mutant(s), 2 killed, shard 1/1",
+        f"{GATED}: 2 mutant(s), 2 killed (0 by the memory cap), shard 1/1",
     ]
     assert ran == [(VENV, ["pkg.sub:sub"])]
 

@@ -83,9 +83,18 @@ number, a mutant whose failing test came late passed its limit before it
 reached that test.
 
 STRYKERJS LEADS A SESSION OF ITS OWN (belt/session.py, #3143, #3154),
-ended with all it started. The session has no data ceiling: every Node
-process it starts has one on its heap, HEAP, through `NODE_OPTIONS`, after
-whatever the caller's holds.
+ended with all it started. Every Node process it starts has a ceiling on
+its heap, HEAP, through `NODE_OPTIONS`, after whatever the caller's holds:
+Node ends a script at it by name, and StrykerJS starts the runner again.
+Memory outside the heap (a `Buffer`) is under no such ceiling, so on Linux
+the session has a cap on the memory it uses too (#3211, belt/limited.py's
+`whole_session`; StrykerJS has no hook to start each runner through). At the
+cap the kernel kills the process that holds the most, the runner of the
+mutant that grew, and the others run on. StrykerJS reports that mutant as a
+RuntimeError whose reason names the signal, `(SIGKILL)`. The kernel does not
+say which process it killed, so the match is by signal: where the cap ended
+anything in the run, such a mutant is one the cap killed (`read_outcome`),
+and with nothing ended it was not judged.
 
 THE CONFIG'S `mutate` LIST is expanded, in order, against the tracked
 files: an entry adds what it matches and an entry starting with `!`
@@ -167,11 +176,11 @@ no test file runs nothing, and nor does any where the lines hold no
 mutant (a comment's, a type's): the first run would judge nothing.
 NO SHARD JUDGES: a mutant one shard's tests leave alive another's may
 kill. Each writes `typescript-<k>-of-<n>.json` into MUTANTS_SUMMARY_DIR
-(its listing, its report or null, and what the cap left out) and is red
-only when StrykerJS fails, lists nothing that
-reads, or leaves the tree changed. `verdict` then judges them all, in a
-job of its own, and is red by name where a shard of `n` wrote no result
-or listed other mutants than the first.
+(its listing, its report or null, whether the memory cap ended any of its
+run, and what the line cap left out) and is red only when StrykerJS fails,
+lists nothing that reads, or leaves the tree changed. `verdict` then judges
+them all, in a job of its own, and is red by name where a shard of `n` wrote
+no result or listed other mutants than the first.
 
 HOW MUCH THE GATE JUDGES. The plan asks `runners` first (#3059): none
 for a change that adds no line to a file of the list, unless it takes one
@@ -210,11 +219,11 @@ mutation-testing-report-schema 1.0), the weekly shard's one or every
 gate shard's. A mutant is its file, mutator, place and replacement, and
 the first of these that holds is its class:
 
-- Killed or Timeout in any report: killed (the suite noticed, by failing
-  or by hanging). One that is Killed in none is named after the summary,
-  with StrykerJS's reason where it gives one (its own count of hits ended
-  a loop) or the clock, and counted apart from those a test failed on
-  (#3154);
+- Killed, Timeout or ended by the memory cap (above) in any report: killed
+  (the suite noticed, by failing, by hanging or by growing). One that is
+  Killed in none is named after the summary, a timeout with StrykerJS's
+  reason where it gives one (its own count of hits ended a loop) or the
+  clock, and counted apart from those a test failed on (#3154);
 - a status that judges nothing in any report (RuntimeError, Pending,
   anything unknown): not judged, and red, with the first line of the
   first reason such a report gives (of a RuntimeError, what the test
@@ -282,6 +291,7 @@ from belt import (
     decoded,
     findings,
     inputs,
+    limited,
     mutation_diff,
     session,
     shard_runner,
@@ -298,7 +308,12 @@ from belt.stryker_discover import Listing, Mutant, Selection, literal
 if TYPE_CHECKING:
     from collections.abc import Callable, Container, Generator, Iterable
 
-KILLED = frozenset({"Killed", "Timeout"})
+# A mutant the memory cap killed, in this leg's word: StrykerJS has none, and
+# calls it a CRASHED one whose reason names the signal.
+CAPPED = "ended by the memory cap"
+CRASHED = "RuntimeError"
+SIGNAL = "(SIGKILL)"
+KILLED = frozenset({"Killed", "Timeout", CAPPED})
 # Every status a judged mutant's report gives it; any other judged nothing.
 JUDGED = KILLED | {"Survived", "NoCoverage", "Ignored", "CompileError"}
 NO_REASON = "Ignored using a comment"
@@ -368,7 +383,9 @@ class Verdict:
     killed: int = 0
     excluded: int = 0
     not_viable: int = 0
-    # Each killed one that no test failed on, with what ended it.
+    # Each killed one that no test failed on: the memory cap ended it, or a
+    # limit on its time, with which.
+    at_cap: list[str] = field(default_factory=list)
     timed_out: list[str] = field(default_factory=list)
     survived: list[Survivor] = field(default_factory=list)
     not_covered: list[str] = field(default_factory=list)
@@ -996,14 +1013,16 @@ def read_tests(report: dict[str, object]) -> dict[str, str]:
 
 
 def read_outcome(
-    mutant: dict[str, object], where: str, tests: dict[str, str]
+    mutant: dict[str, object], where: str, tests: dict[str, str], capped: int
 ) -> Outcome:
     """Decode what a run made of one mutant of its report.
 
+    `capped` is 0 where the memory cap ended nothing of the run.
+
     Returns:
-        Its status, each test of its `coveredBy` by name from `tests`, or
-        `test <id>` where the report names no such test, and its
-        `statusReason`.
+        Its status, or CAPPED where the cap killed it, each test of its
+        `coveredBy` by name from `tests`, or `test <id>` where the report
+        names no such test, and its `statusReason`.
 
     """
     covered = optional_array(mutant.get("coveredBy"), f"{where}.coveredBy")
@@ -1011,16 +1030,20 @@ def read_outcome(
         decoded.as_str(item, f"{where}.coveredBy[{index}]")
         for index, item in enumerate(covered)
     ]
-    reason = mutant.get("statusReason")
+    given = mutant.get("statusReason")
+    reason = None if given is None else decoded.as_str(given, f"{where}.statusReason")
+    status = decoded.as_str(mutant.get("status"), f"{where}.status")
+    if capped and status == CRASHED and SIGNAL in (reason or ""):
+        status = CAPPED
     return Outcome(
-        decoded.as_str(mutant.get("status"), f"{where}.status"),
-        tuple(tests.get(test, f"test {test}") for test in ids),
-        None if reason is None else decoded.as_str(reason, f"{where}.statusReason"),
+        status, tuple(tests.get(test, f"test {test}") for test in ids), reason
     )
 
 
-def read_report(report: object, source: str) -> Report:
+def read_report(report: object, source: str, capped: int) -> Report:
     """Decode StrykerJS's JSON report, or the none of a run no test reached.
+
+    `capped` is 0 where the memory cap ended nothing of the run.
 
     Returns:
         Each mutant of it and its outcome; none for no report.
@@ -1036,7 +1059,7 @@ def read_report(report: object, source: str) -> Report:
         document = decoded.as_object(report, "the report")
         tests = read_tests(document)
         return [
-            (mutant, read_outcome(value, where, tests))
+            (mutant, read_outcome(value, where, tests, capped))
             for mutant, value, where in stryker_discover.mutants(document.get("files"))
         ]
     except decoded.UndecodableError as err:
@@ -1072,16 +1095,19 @@ def said(outcomes: list[Outcome], statuses: Container[str], otherwise: str) -> s
     return next(filter(None, reasons), otherwise).splitlines()[0]
 
 
-def ended(mutant: Mutant, outcomes: list[Outcome]) -> str:
-    """Spell a mutant no test failed on, and what ended its tests.
+def class_ended(verdict: Verdict, mutant: Mutant, outcomes: list[Outcome]) -> None:
+    """Name a killed mutant no test failed on under the limit that ended it.
 
-    Returns:
-        `file:line:column mutator: why`: StrykerJS's reason where it gives
-        one, for a loop its own count of hits ended, else CLOCK.
-
+    It is `file:line:column mutator`; one the memory cap did not end has why
+    after it: StrykerJS's reason where it gives one, for a loop its own count
+    of hits ended, else CLOCK.
     """
-    why = said(outcomes, {"Timeout"}, CLOCK)
-    return f"{mutant.path}:{mutant.line}:{mutant.column} {mutant.mutator}: {why}"
+    where = f"{mutant.path}:{mutant.line}:{mutant.column} {mutant.mutator}"
+    if any(outcome.status == CAPPED for outcome in outcomes):
+        verdict.at_cap.append(where)
+    else:
+        why = said(outcomes, {"Timeout"}, CLOCK)
+        verdict.timed_out.append(f"{where}: {why}")
 
 
 def class_mutant(
@@ -1099,7 +1125,7 @@ def class_mutant(
     if statuses & KILLED:
         verdict.killed += 1
         if "Killed" not in statuses:
-            verdict.timed_out.append(ended(mutant, outcomes))
+            class_ended(verdict, mutant, outcomes)
     elif unjudged:
         why = said(outcomes, unjudged, UNSAID)
         verdict.unjudged.append(f"{', '.join(sorted(unjudged))}: {where} — {why}")
@@ -1164,9 +1190,12 @@ def conclude(verdict: Verdict) -> None:
     )
     for line in verdict.timed_out:
         print(f"{label(LANGUAGE)}: timed out: {line}")
+    for line in verdict.at_cap:
+        print(f"{label(LANGUAGE)}: {CAPPED}: {line}")
+    at_limit = len(verdict.timed_out) + len(verdict.at_cap)
     print(
-        f"{label(LANGUAGE)}: {len(verdict.timed_out)} of the {verdict.killed} killed"
-        " ended at a limit, with no test failed"
+        f"{label(LANGUAGE)}: {at_limit} of the {verdict.killed} killed ended at a"
+        f" limit, {len(verdict.at_cap)} of them the memory cap, with no test failed"
     )
     if verdict.green:
         return
@@ -1306,16 +1335,16 @@ def copied(line: bytes) -> str:
     return said
 
 
-def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str]]:
+def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str], int]:
     """Run StrykerJS in place under a config, its output copied as it runs.
 
     `selecting` is what narrows the config's own selection. Each progress
     line is copied with the free disk beside it (#2994). It leads a session
-    of its own, ended with it (#3143); Node's ceiling is its bound, so the
-    session has none.
+    of its own, ended with it (#3143), under one memory cap (#3211).
 
     Returns:
-        Its exit status and the last lines copied.
+        Its exit status, the last lines copied, and 0 where the memory cap
+        ended nothing of it (`limited.noted`).
 
     """
     tail: deque[str] = deque(maxlen=TAIL)
@@ -1328,17 +1357,19 @@ def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str]]:
         *("--reporters", "json,progress-append-only"),
     ]
     with (
+        tempfile.TemporaryDirectory() as scratch,
         tempfile.NamedTemporaryFile() as output,
-        session.started(
-            command, environment(), Path.cwd(), None, Path(output.name)
-        ) as tool,
     ):
-        while tool.running():
-            tail.extend(map(copied, gained(output)))
-            time.sleep(session.TICK)
-        # It writes no more, so a last line with no end to it is whole.
-        tail.extend(map(copied, output))
-    return tool.process.returncode, list(tail)
+        cap = limited.whole_session(Path(scratch, limited.CAPPED))
+        with session.started(
+            command, environment(), Path.cwd(), cap, Path(output.name)
+        ) as tool:
+            while tool.running():
+                tail.extend(map(copied, gained(output)))
+                time.sleep(session.TICK)
+            # It writes no more, so a last line with no end to it is whole.
+            tail.extend(map(copied, output))
+        return tool.process.returncode, list(tail), limited.noted(cap.capped)
 
 
 def held() -> None:
@@ -1420,30 +1451,32 @@ def taken() -> object:
 
 
 def mutated(
-    judging: Callable[[object], None],
+    judging: Callable[[object, int], None],
     config: str,
     selecting: Iterable[str] = (),
 ) -> None:
     """Run StrykerJS as `stryker` does, and hand its report to `judging`.
 
     `judging` is given None for a run no test reached, which writes no
-    report. What it refuses follows each tracked file StrykerJS left
-    changed, in the one group `beside` raises.
+    report, and 0 where the memory cap ended nothing of the run. What it
+    refuses follows each tracked file StrykerJS left changed, in the one
+    group `beside` raises.
 
     Raises:
         findings.RefusedError: the run judged nothing; in that group.
 
     """
     Path(REPORT).unlink(missing_ok=True)
-    status, tail = stryker(config, selecting)
+    status, tail, capped = stryker(config, selecting)
     with beside(mutation_diff.unrestored(LANGUAGE, "StrykerJS")):
         if status != 0:
             raise findings.RefusedError(
-                f"StrykerJS exited {status} — nothing judged; its output:",
+                f"StrykerJS exited {status}{limited.blame(capped)}"
+                " — nothing judged; its output:",
                 [f"  {line}" for line in tail],
                 subject=LANGUAGE,
             )
-        judging(taken())
+        judging(taken(), capped)
 
 
 def strays() -> list[findings.RefusedError]:
@@ -1653,30 +1686,36 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
     shard = f"{label(LANGUAGE)}: shard {k}/{n}"
     print(f"{shard}: {len(mine)} of {len(listing)} mutants")
 
-    def judging(report: object) -> None:
-        judge(mine, read_report(report, REPORT), k, n, summary_dir)
+    def judging(report: object, capped: int) -> None:
+        judge(mine, read_report(report, REPORT, capped), k, n, summary_dir)
 
     with beside(stale(asked)):
         if not live:
             print(f"{shard}: nothing to run")
-            judging(None)
+            judging(None, 0)
             return
         with tempfile.TemporaryDirectory() as scratch:
             written(scratch, ADOPTION, json.dumps(running))
             mutated(judging, str(Path(scratch, ADOPTION)))
 
 
-def result(files: object, report: object, left: list[str]) -> str:
+def result(files: object, report: object, capped: int, left: list[str]) -> str:
     """Spell one gate runner's result: what `read_result` reads back.
 
     `files` and `report` are kept as StrykerJS wrote them, the report
-    None for a run that wrote none, or that never started.
+    None for a run that wrote none, or that never started. `capped` is 0
+    where the memory cap ended nothing of the run.
 
     Returns:
         The result, as JSON.
 
     """
-    kept: dict[str, object] = {"listing": files, "report": report, "left": left}
+    kept: dict[str, object] = {
+        "listing": files,
+        "report": report,
+        "capped": capped,
+        "left": left,
+    }
     return json.dumps(kept)
 
 
@@ -1728,8 +1767,9 @@ def gate(k: int, n: int, results: str) -> None:
     judged, left, files, listing = listed(base)
     print(f"{shard}: {len(listing)} mutants listed")
 
-    def keep(report: object) -> None:
-        written(results, f"typescript-{k}-of-{n}.json", result(files, report, left))
+    def keep(report: object, capped: int) -> None:
+        text = result(files, report, capped, left)
+        written(results, f"typescript-{k}-of-{n}.json", text)
 
     with beside(stranded(base) if n == 1 else []):
         if listing and mine:
@@ -1738,7 +1778,7 @@ def gate(k: int, n: int, results: str) -> None:
             mutated(keep, ADOPTION, selecting)
         else:
             print(f"{shard}: nothing to run")
-            keep(None)
+            keep(None, 0)
 
 
 @dataclass(frozen=True)
@@ -1764,9 +1804,10 @@ def read_result(path: Path) -> Result:
     try:
         kept = decoded.as_object(decoded.json_file(path), "the result")
         left = decoded.as_array(kept.get("left"), "left")
+        capped = decoded.as_int(kept.get("capped"), "capped")
         return Result(
             stryker_discover.read_listing(kept.get("listing")),
-            read_report(kept.get("report"), str(path)),
+            read_report(kept.get("report"), str(path), capped),
             [decoded.as_str(item, f"left[{index}]") for index, item in enumerate(left)],
         )
     except (OSError, decoded.UndecodableError) as err:

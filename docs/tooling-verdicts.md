@@ -3131,21 +3131,59 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   the same shim. So the leg resolves a shim with `mise which gomu`, and
   a NOT_VIABLE counts only when its error is the compiler's, naming a
   `.go` file and line; any other is red as not judged.
-- **A memory ceiling on every process, and on that footing a worker per
-  CPU** (#3164). The baseline and each `gomu run` start through `belt
-  limited` (`belt/limited.py`), which sets an `RLIMIT_DATA` of 2 GiB in
-  the child that becomes the tool, so every process below inherits it. One
-  mutant of stele's `jsonx.go`, an `if err != nil` forced to `false` in a
-  decoding loop, took 2 GB in 2 seconds; under a limit of 1 GiB its test
-  binary ended as soon, `fatal error: runtime: cannot allocate memory`.
-  Honest peaks (resident, on a Mac): the linker 548 MB and the compiler
-  477 MB on stele's largest test binary, 125 MB for the largest of four
-  suites, so four workers at the ceiling are half of a 16 GiB runner. Not
-  `RLIMIT_AS`: Go reserves address space it never uses, and an empty test
-  does not start under 1 GiB of it. Not `preexec_fn`, which ruff refuses
-  (`subprocess-popen-preexec-fn`). Only Linux enforces it: macOS refuses
-  any finite figure (measured), and a Mac ran out of memory (93 GB) while
-  four workers ran on stele, so there the leg runs one worker and says so.
+- **A memory cap on every test program, and on that footing a worker per
+  CPU** (#3164, #3211). go's `-exec` and cargo's runner start each test
+  program through `belt limited` (`belt/limited.py`), which gives it a
+  cgroup of its own with a `memory.max` of 2 GiB and no swap. It counts the
+  memory in use. At the cap the kernel kills the process that holds the
+  most and counts the kill in the group's `memory.events`; the leg's log
+  then says how many test runs the cap ended. One mutant of stele's
+  `jsonx.go`, an `if err != nil` forced to `false` in a decoding loop, took
+  2 GB in 2 seconds; four workers at the cap are half of a 16 GiB runner.
+  `go`, gomu, cargo and the compiler have no cap: only a test program runs
+  mutated code.
+  Only Linux has cgroups: a Mac ran out of memory (93 GB) while four
+  workers ran on stele, so there the leg runs one worker and says so.
+
+*Memory in use, not memory reserved* (#3211). Until then the ceiling was a
+limit on what a program reserves, enforced by refusal, which the kernel
+reports to nobody. `RLIMIT_AS` refused Go's address space, and
+`RLIMIT_DATA` thread stacks: two of iiif-server's tests start 600 and 513
+threads, and its Rust mutation leg was red on a suite its `test` job
+passed. Measured 2026-12-25 on `ubuntu-26.04` (run 51801569660), 1,113
+threads of 2 MiB stack each, then a program that allocates without end:
+
+```text
+== RLIMIT_DATA 2 GiB, 1113 threads
+thread 1007 refused: can't start new thread
+exit 3
+== cgroup 2 GiB, 1113 threads
+1113 threads ok
+exit 0
+ms 2069; peak 61849600 bytes; max 0 oom 0 oom_kill 0
+== cgroup 2 GiB, allocate without end
+Killed
+exit 137
+ms 741; peak 2147483648 bytes; max 37 oom 1 oom_kill 1
+```
+
+*Where the groups come from.* A process makes a cgroup only in one its
+user owns, so `belt/session.py` starts every leg's tool in a scope that
+systemd's user manager delegates (`systemd-run --user --scope -p
+Delegate=yes`), with no root and no change to the runner: the runner's
+user is lingering and its manager holds the memory controller, and the
+tool keeps its process, its directory and its environment (run
+51802274249, `ubuntu-26.04` and `ubuntu-26.04-arm`).
+`--expand-environment=no` goes with it: systemd-run otherwise rewrites a
+`${NAME}` in the tool's arguments (run 51837066284, systemd 259:
+`a${HOME}b` arrived as `a/home/runnerb`). Rejected: a scope for each test
+program, 20 ms a program against 6, and gone with its kill count when the
+program ends; one cap on a Rust or Go session, which the compiler would
+share; a watcher that sums memory and kills, which is what the kernel
+does; and running uncapped where there is no user manager: there
+systemd-run exits 1 in its own words and the leg is red. #1833 and #3164
+had rejected cgroups for needing a user systemd a stranger's runner may
+not give; the canon's runners give one.
 
 *Where Go's profile is silent* (#3135; probed on go1.27.5, 2026-12-24,
 `go test -covermode=set -coverprofile=c.out`, under a test that takes
@@ -4062,8 +4100,12 @@ and mutation, and that command's code is tested in process too
   property, a method of a nested class or a function defined under an
   `if`, and does for a static method: the tool's own limit, the same
   weekly.
-  Since #3177 mutmut runs in a session under the ceiling
-  (belt/session.py, belt/limited.py), its redrawn status is a line a
+  Since #3177 mutmut runs in a session (belt/session.py), since #3211
+  under one cap on the memory it all uses (belt/limited.py): 2 GiB for each
+  CPU, since mutmut has no hook to start each test process through. mutmut
+  calls a mutant the kernel killed there `segfault` and keeps -9, and where
+  the cap ended anything in the run that mutant is killed. Its redrawn
+  status is a line a
   minute in the log, a survivor names the tests that ran, and the weekly
   run holds a pragma that hides no mutant red. mutmut passes over a node
   that starts on the pragma's line, and the hidden mutant can change a
@@ -4241,12 +4283,12 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   is excluded only with a reason: the site comment's reason lands in
   `statusReason`, and with none StrykerJS
   writes `Ignored using a comment`, which is red. CompileError is
-  counted as not viable, never as killed. RuntimeError, Pending and
-  anything else are not judged, and red, as is one Ignored that no site
-  excludes; each is printed with the first line of its `statusReason`
-  (#3209), which for a RuntimeError is the run's error message (10.2.0,
-  `mutation-test-report-helper.ts`). A mutant the listing holds and
-  no report does is `not covered` (#2996).
+  counted as not viable, never as killed. RuntimeError (but one the memory
+  cap ended, below), Pending and anything else are not judged, and red,
+  as is one Ignored that no site excludes; each is printed with the first
+  line of its `statusReason` (#3209), which for a RuntimeError is the
+  run's error message (10.2.0, `mutation-test-report-helper.ts`). A
+  mutant the listing holds and no report does is `not covered` (#2996).
 - **A disable comment that hides no mutant is red** (#3154). StrykerJS
   applies one to the start line of the node it leads and by the mutator's
   name (10.2.0, `directive-bookkeeper.ts`), and says nothing of one that
@@ -4261,10 +4303,18 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   literal; blanking on disk gave the same listings, and would leave a
   tree to restore. Rejected: a search of the text, and a rule of the line
   after the comment, which stacked comments and a blank line break.
-- **Its own session, and Node's heap ceiling** (#3154). StrykerJS is
-  started through `belt/session.py` with no data ceiling, and its
+- **Its own session, Node's heap ceiling and a memory cap** (#3154,
+  #3211). StrykerJS is started through `belt/session.py`, and its
   environment's `NODE_OPTIONS` ends with `--max-old-space-size=2048`,
-  which every Node process under it inherits.
+  which every Node process under it inherits. Node ends a script at that
+  ceiling by name, and StrykerJS handles it by design: it starts the
+  runner again. The ceiling does not count memory outside the JavaScript
+  heap, so the session has a cap on the memory it all uses too, 2 GiB for
+  each CPU: StrykerJS has no hook to start each runner through. The
+  kernel does not say which process it killed, so the match is by signal:
+  where the cap ended anything in the run, a RuntimeError whose reason
+  holds `(SIGKILL)` is a mutant the cap killed, and with nothing ended it
+  was not judged. The measurement is below the list.
 - **StrykerJS exits 0 whatever survives**, so the verdict is read
   from the report. A non-zero exit judged nothing, and is red with
   its output.
@@ -4321,6 +4371,20 @@ What the leg does, each measured on 10.1.1 and held by a stub row
 - **Under pnpm the config must name its runner in `plugins`.** Core
   sits in `.pnpm/` and cannot find its sibling ("no TestRunner
   plugins were loaded").
+
+*Memory outside Node's heap* (#3211). Measured 2026-12-25 on
+`ubuntu-26.04` (run 51804065300), StrykerJS 10.2.0, vitest 4.1.12,
+`NODE_OPTIONS=--max-old-space-size=2048`, a mutant that pushes
+`Buffer.alloc(64 << 20, 1)` without end, the run in a cgroup of 8 GiB. It
+reached 8 GiB under the 2 GiB heap ceiling, and with no cgroup nothing
+would have bounded it. Of four children at once in a group at its cap, the
+kernel killed the one that grew, and the parent and the other three ran on.
+
+```text
+RuntimeError AssignmentOperator 7 'at -= 1' Test runner crashed. Tried twice to restart it without any luck. Last time the error message was: Error: Child
+--- what the cap ended:
+npx: 2 ended at the cap, peak 8589934592
+```
 
 The leg was run against StrykerJS's real report once, on the Mac, on
 that one file: the summary line, each survivor's file, line and

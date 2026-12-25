@@ -44,6 +44,7 @@ from belt import decoded, findings, launcher, limited, pgrx_env
 from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
+from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -113,6 +114,7 @@ case "$*" in
     out="$3/mutants.out"
     mkdir -p "${out}"
     [[ -z ${PLANT_ENDED:-} ]] || echo "${PLANT_ENDED}" >> "$3/limits/ended"
+    [[ -z ${PLANT_CAPPED:-} ]] || echo "${PLANT_CAPPED}" >> "$3/limits/capped"
     cp "${PLANT_TIMEOUT}" "${out}/timeout.txt"
     [[ ! -f ${PLANT_OUTCOMES} ]] || cp "${PLANT_OUTCOMES}" "${out}/outcomes.json"
     cp "${PLANT_MISSED}" "${out}/missed.txt"
@@ -184,7 +186,7 @@ FORM = (
 ICU = "BINDGEN_EXTRA_CLANG_ARGS"
 
 
-def limits(label: str, cpu: int = 0, timed_out: int = 0) -> str:
+def limits(label: str, cpu: int = 0, capped: int = 0, timed_out: int = 0) -> str:
     """Spell the line on what ended at a limit (#3173).
 
     Returns:
@@ -193,6 +195,7 @@ def limits(label: str, cpu: int = 0, timed_out: int = 0) -> str:
     """
     return (
         f"{label}: ended at a limit: {cpu} test runs by the CPU limit,"
+        f" {capped} by the memory cap,"
         f" {timed_out} mutants by the tool's own timeout"
     )
 
@@ -287,6 +290,7 @@ class Planted:
         """Plant a git tree, the stubs and the stand-ins the leg calls."""
         self.make_env = env
         self.monkeypatch = monkeypatch
+        self.caps = sessions.bare(monkeypatch)
         self.capfd = capfd
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -645,7 +649,8 @@ def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None
     folder = Path(words[-1])
     assert folder.is_relative_to(spaced)
     assert folder.parts[-2:] == ("workspace", "limits")
-    assert words == limited.under(limited.CEILING, [], folder)
+    assert words == limited.each_program(folder)
+    assert words[-6:-2] == ["--data", str(2 << 30), "--capped", str(folder / "capped")]
     assert str(folder) not in planted.files["environment"].read_text()
 
 
@@ -659,7 +664,10 @@ def test_a_compiler_that_names_no_host_stops_the_leg(planted: Planted) -> None:
 
 
 def test_what_ended_at_a_limit_is_said(planted: Planted) -> None:
-    """The CPU limit's runs counted, the tool's own timeouts named (#3173)."""
+    """Each limit's runs counted, the tool's own timeouts named (#3173, #3211).
+
+    The compiler shares cargo's session, so the session has no cap.
+    """
     root = str(planted.tree)
     planted.plant(
         package("alpha", root),
@@ -668,14 +676,17 @@ def test_what_ended_at_a_limit_is_said(planted: Planted) -> None:
     )
     planted.files["timeout"].write_text(f"{NAMES[2]}\n")
     planted.default = "18"
-    ran = planted.run_leg(PLANT_STATUS="3", PLANT_ENDED="alpha-1a2b")
+    ran = planted.run_leg(
+        PLANT_STATUS="3", PLANT_ENDED="alpha-1a2b", PLANT_CAPPED="ext-3c"
+    )
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines()[-4:] == [
         f"{LABEL}: 6 mutants, 6 killed, 0 survived, 0 not covered, 0 excluded",
         f"{LABEL}: timed out: {NAMES[2]}",
         f"{LABEL}: timed out: {NAMES[2]}",
-        limits(LABEL, cpu=2, timed_out=2),
+        limits(LABEL, cpu=2, capped=2, timed_out=2),
     ]
+    assert planted.caps.asked == [None, None]
 
 
 def lcov(planted: Planted, path: str, **hits: int) -> str:
@@ -2097,6 +2108,20 @@ def test_a_run_that_judged_nothing_is_red_and_unsummarised(
     assert err.startswith(f"{LABEL}: {said}")
     assert err.splitlines()[-len(RED) :] == RED
     assert not summarised.exists()
+
+
+def test_a_run_that_judged_nothing_says_what_a_limit_ended(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The cap ended two programs of the unmutated run: said beside its red."""
+    run = run_of(tmp_path, {}, status=4)
+    run.limits.mkdir()
+    (run.limits / "ended").write_text("a\n")
+    (run.limits / "capped").write_text("a\nb\n")
+    verdict = helper.judge([run], [])
+    assert launcher.ended(lambda: helper.report(verdict, (1, 1))) == 1
+    out = capfd.readouterr().out
+    assert out.splitlines()[-1] == limits(LABEL, cpu=1, capped=2)
 
 
 def test_a_red_leg_is_one_group_ending_on_the_verdict(tmp_path: Path) -> None:

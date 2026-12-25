@@ -168,15 +168,18 @@ NOTHING IS WRITTEN INTO THE TREE. gomu writes `.gomu_history.json` and
 scratch directory with the file's absolute path; `--incremental=false`,
 always, because an incremental run judges only what changed.
 
-EVERY PROCESS HAS A MEMORY CEILING (#3164), belt/limited.py's CEILING:
-the baseline `go test` and each `gomu run` start through its `belt
-limited`, and all they start inherits it. A mutant whose loop no
-longer ends on its error grows until an allocation fails, its tests fail,
-and it is killed; with no ceiling it takes the runner down. A suite that
-honestly needs more fails the baseline, before any mutant.
+EVERY TEST BINARY HAS A MEMORY CAP (#3164, #3211), belt/limited.py's
+CEILING, on what it uses and not on what it reserves: go's `-exec` starts
+each one through `belt limited`, the baseline's and every mutant's. A
+mutant whose loop no longer ends on its error grows until the kernel kills
+the binary at the cap, its tests fail, and it is killed; with no cap it
+takes the runner down. `go`, the compiler and gomu have none: only a test
+binary runs mutated code. A suite that honestly uses more fails the
+baseline, before any mutant, and the refusal says how many of its test runs
+the cap ended.
 
-A WORKER PER CPU, WHERE THE CEILING HOLDS: gomu judges as many mutants at
-once as the leg has CPUs on Linux. Anywhere else no ceiling is enforced,
+A WORKER PER CPU, WHERE THE CAP HOLDS: gomu judges as many mutants at
+once as the leg has CPUs on Linux. Anywhere else no cap is enforced,
 and workers would multiply what one runaway mutant takes, so the leg runs
 one and says so. Four were running when a Mac ran out of memory (93 GB,
 2026-11-17).
@@ -216,8 +219,8 @@ a Go program, the deadline still does. The directory of records is named
 in `-exec` alone, so `go` and gomu are neither recorded nor limited. gomu
 hands `-exec` to `go test` and not to its compile check, `go build`
 (v0.3.0, `internal/execution/flags.go`). After the verdict one line says
-how many test runs the CPU limit ended and how many mutants gomu's own
-timeout did, each of those named.
+how many test runs the CPU limit ended, how many the memory cap did and how
+many mutants gomu's own timeout did, each of those named.
 
 THE REAL TOOLCHAIN, NEVER A SHIM: `$(go env GOROOT)/bin` goes first on
 the PATH every child is given, and the leg refuses to run if `go`
@@ -303,7 +306,7 @@ from belt import (
     shard,
 )
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
-from belt.limited import CEILING, FACTOR, FLOOR
+from belt.limited import FACTOR, FLOOR
 from belt.mutation_diff import TIMEOUT, label
 from belt.mutation_tools import GOMU
 from belt.session import in_session
@@ -688,8 +691,9 @@ class Runs:
     # The baseline's coverage profile; empty where the shard has no
     # package, so no baseline ran and no mutant is judged.
     profile: str = ""
-    # How many test runs the CPU limit ended.
+    # How many test runs the CPU limit ended, and how many the memory cap.
     ended: int = 0
+    capped: int = 0
 
 
 class Baseline(NamedTuple):
@@ -950,15 +954,12 @@ def workers() -> int:
     """Say how many mutants gomu judges at once, and say why where it is one.
 
     Returns:
-        The CPUs the leg may use where the memory ceiling is enforced;
+        The CPUs the leg may use where the memory cap is enforced;
         1 anywhere else.
 
     """
     if not limited.enforced():
-        say(
-            "one mutant at a time, with no memory ceiling:"
-            f" {sys.platform} enforces none"
-        )
+        say(f"one mutant at a time, with no memory cap: {sys.platform} enforces none")
         return 1
     return os.process_cpu_count() or 1
 
@@ -986,13 +987,13 @@ def limit(baseline: str, package: str, least: int, at_once: int) -> int:
 
 
 def each_test(limits: Path) -> list[str]:
-    """Spell the flag that starts each test binary under its CPU limit.
+    """Spell the flag that starts each test binary under its limits.
 
     Returns:
         go's `-exec`, and the command as go splits it.
 
     """
-    return ["-exec", shlex.join(limited.under(CEILING, [], limits))]
+    return ["-exec", shlex.join(limited.each_program(limits))]
 
 
 def baseline(
@@ -1007,9 +1008,10 @@ def baseline(
 
     Raises:
         GoRefusedError: the suite fails before any mutant, its output
-            shown, or passes and leaves no profile, which go always
-            writes: a line's silence is read from a profile, never from
-            the want of one.
+            shown and the test runs the memory cap ended counted, or
+            passes and leaves no profile, which go always writes: a
+            line's silence is read from a profile, never from the want
+            of one.
 
     """
     cover = scratch / "cover.out"
@@ -1026,12 +1028,14 @@ def baseline(
         ],
         tools.env,
         root,
-        CEILING,
+        None,
     )
     if status != 0:
         sys.stderr.write(output)
+        capped = limited.noted(limits / limited.CAPPED)
         raise GoRefusedError(
-            f"the suite fails before any mutant (go test exited {status})"
+            f"the suite fails before any mutant (go test exited {status};"
+            f" the memory cap ended {capped} test runs)"
         )
     if not cover.is_file():
         raise GoRefusedError("go test passed and wrote no coverage profile")
@@ -1070,7 +1074,7 @@ def mutate(tools: Toolchain, run: Path, file: str, held: Held) -> tuple[int, str
         ],
         tools.env,
         run,
-        CEILING,
+        None,
     )
 
 
@@ -1093,17 +1097,6 @@ def tally(source: bytes) -> str:
     counts = Counter(result.status.lower().replace("_", " ") for result in results)
     said = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
     return said or "no mutants"
-
-
-def ended(limits: Path) -> int:
-    """Count the test runs the CPU limit ended, as `belt limited` notes them.
-
-    Returns:
-        The count; 0 where it ended none, and so wrote no file.
-
-    """
-    noted = limits / "ended"
-    return len(noted.read_text().splitlines()) if noted.exists() else 0
 
 
 def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -> str:
@@ -1344,7 +1337,7 @@ def summary(row: str) -> None:
     (Path(folder) / "go.tsv").write_text(f"{row}\n")
 
 
-def report(named: tuple[int, int], verdict: Verdict, excluded: int, cpu: int) -> None:
+def report(named: tuple[int, int], verdict: Verdict, excluded: int, runs: Runs) -> None:
     """Print the survivors, the reds, the summary and the limits; write go.tsv."""
     for site in verdict.survived:
         say(f"survived: {site}")
@@ -1361,7 +1354,7 @@ def report(named: tuple[int, int], verdict: Verdict, excluded: int, cpu: int) ->
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {excluded} excluded"
     )
-    mutation_diff.at_limits(LANGUAGE, cpu, verdict.timed_out)
+    mutation_diff.at_limits(LANGUAGE, runs.ended, runs.capped, verdict.timed_out)
     if not verdict.unjudged:
         red = len(verdict.survived) + len(verdict.not_covered)
         summary(f"{k}/{n}\t{verdict.total}\t{verdict.killed}\t{red}\t{excluded}\twhole")
@@ -1396,7 +1389,7 @@ def judge(shard_: Shard, runs: Runs, named: tuple[int, int]) -> int:
     explain(shard_, verdict)
     verdict.red.extend(unmatched(shard_, verdict))
     excluded = sum(1 for r in shard_.records if r.sound and r.path in shard_.population)
-    report(named, verdict, excluded, runs.ended)
+    report(named, verdict, excluded, runs)
     return 0 if verdict.green else EXIT_RED
 
 
@@ -1525,7 +1518,8 @@ def mutate_shard(tools: Toolchain, root: Path, scratch: Path, work: Work) -> Run
         spent = time.monotonic() - began
         outcome = gather(runs, tools.binary, run, name, done)
         say(f"{at}: ended in {spent:.1f} s: {outcome}")
-    runs.ended = ended(limits)
+    runs.ended = limited.noted(limits / limited.ENDED)
+    runs.capped = limited.noted(limits / limited.CAPPED)
     return runs
 
 
@@ -1567,7 +1561,7 @@ def dry_run(tools: Toolchain, scratch: Path, file: str) -> tuple[int, str]:
         [tools.binary, "run", file, "--dry-run", "--incremental=false"],
         tools.env,
         scratch,
-        CEILING,
+        None,
     )
 
 
