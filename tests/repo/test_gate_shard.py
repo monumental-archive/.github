@@ -1,23 +1,22 @@
 """The gate's plan against the canon's own tree (#2160).
 
 The repository rows of tests/unit/test_gate_shard.py: ci.yml runs the
-plan, the canon's own file shards its `test`, and Renovate's pattern
-reads every image out of the delivered table (#2940).
+plan, each plan's step is handed the caller's counts, the canon's `test`
+takes a count of its own, and Renovate's pattern reads every image out of
+the delivered table (#2940).
 """
 
-from typing import TYPE_CHECKING
+import pytest
 
-from belt import decoded, gate_shard
+from belt import decoded, gate_shard, workflow_yaml
 from belt.tracked import tracked
 from tests.repo import support as repo_support
 from tests.support.gate_shard import legs
 from tests.support.renovate_preset import compiled
 
-if TYPE_CHECKING:
-    import pytest
-
 HERE = repo_support.MISE
-CI = HERE.parent / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = HERE.parent / ".github" / "workflows"
+CI = WORKFLOWS / "ci.yml"
 RENOVATE = HERE.parent / "renovate.json"
 # The one file pattern of the manager that moves the gate's images.
 TABLE_PATTERN = "/^mise/gate-shards\\.toml$/"
@@ -28,6 +27,29 @@ def test_the_workflow_runs_the_plan() -> None:
     text = CI.read_text()
     assert "      matrix: ${{ fromJSON(needs.plan.outputs.legs) }}\n" in text
     assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
+
+
+@pytest.mark.parametrize(
+    ("workflow", "plans"),
+    [
+        ("ci.yml", ["plan", "plan mutants"]),
+        ("repo-mutants.yml", ["plan mutants"]),
+        ("repo-deep-tests.yml", ["plan deep-tests"]),
+    ],
+)
+def test_every_plan_is_handed_the_callers_counts(
+    workflow: str, plans: list[str]
+) -> None:
+    """Each plan's step has the caller's variable in its environment (#3245)."""
+    document = workflow_yaml.document(WORKFLOWS / workflow)
+    handed = {
+        str(step["run"]).split(" gate-shard ")[1].split(" >> ")[0]: step.get("env")
+        for job in workflow_yaml.jobs(document).values()
+        for step in workflow_yaml.steps(job)
+        if " gate-shard plan" in str(step.get("run"))
+    }
+    counts = {gate_shard.COUNTS: f"${{{{ vars.{gate_shard.VARIABLE} }}}}"}
+    assert handed == dict.fromkeys(plans, counts)
 
 
 def test_each_row_runs_on_its_image_and_reports_by_platform() -> None:
@@ -44,12 +66,11 @@ def test_the_belts_lock_covers_every_platform() -> None:
     assert gate_shard.unlocked([*gate_shard.load().images], gate_shard.BELT) == []
 
 
-def test_the_canon_shards_its_tests(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The canon's own file shards its `test` on eight runners."""
+def test_the_canons_tests_take_a_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[test] test = 8` handed to the canon's own tree: eight runners (#3245)."""
     monkeypatch.chdir(HERE.parent)
-    rows = legs(
-        gate_shard.plan(gate_shard.load(), tracked(root=HERE.parent), HERE.parent)
-    )
+    counts, files = "[test]\ntest = 8\n", tracked(root=HERE.parent)
+    rows = legs(gate_shard.plan(gate_shard.load(), counts, files, HERE.parent))
     assert [("test", "test", k, 8) for k in range(1, 9)] == [
         r for r in rows if r[0] == "test"
     ]

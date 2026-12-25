@@ -47,9 +47,10 @@
 # it cannot read) reds that job by name.
 #
 # Every language is sharded, and the counts are the repository's
-# (#2160): its tracked shards.toml `[mutants]` names one per language,
-# read by the adoption job's plan step, and anything it leaves out gets
-# the canon's default (mise/gate-shards.toml). Rust was SHARDED FROM
+# (#2160): its Actions variable GATE_SHARDS (#3245) names one per
+# language under `[mutants]`, the same the gate's plan reads, read by the
+# adoption job's plan step, and anything it leaves out gets the canon's
+# default (mise/gate-shards.toml). Rust was SHARDED FROM
 # THE START (owner's ruling), and its default is that ruling's four
 # shards, each judging every fourth mutant (round-robin, like Go and Python) and
 # naming its own survivors, then one job stating the answer across them.
@@ -108,8 +109,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Each language's shard count (#2160): the repository's own
-      # shards.toml `[mutants] <language>`, else the canon's default in
+      # Each language's shard count (#2160): GATE_SHARDS'
+      # `[mutants] <language>` (#3245), else the canon's default in
       # mise/gate-shards.toml. Read by the plan, never an input: this
       # workflow takes none. A count the leg cannot take, or one past
       # the canon's ceiling, is red here, by name. Each shard is named
@@ -117,6 +118,8 @@ jobs:
       # same plan names the gate's Go entry, `test-slot` (#3158).
       - name: Plan each language's shards
         id: shards
+        env:
+          ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
 
       - name: Ask each language's leg whether the tree adopts it

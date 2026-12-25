@@ -572,13 +572,14 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-shard run": """\
-usage: belt gate-shard run [-h] {lint,test,properties} task SHARD OF
+usage: belt gate-shard run [-h] {lint,test,properties} task SHARD OF FIRST
 
 positional arguments:
   {lint,test,properties}
   task
   SHARD
   OF
+  FIRST
 
 options:
   -h, --help            show this help message and exit

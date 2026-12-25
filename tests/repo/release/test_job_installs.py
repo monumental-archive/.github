@@ -2779,7 +2779,7 @@ def test_the_badge_job_downloads_beside_the_checkout() -> None:
 GATE_LEGS = ("lint", "test", "properties")
 RUN_LEG = (
     '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run'
-    ' "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
+    ' "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 )
 # The row's name is the plan's (#2160): its leg, task and shard.
 GATE_NAME = "gate (${{ matrix.label }})"

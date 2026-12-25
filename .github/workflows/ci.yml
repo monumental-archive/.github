@@ -147,18 +147,28 @@ jobs:
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
       # shard of one, as the repository splits its own work (its tasks)
-      # and shards it (its tracked shards.toml), the test leg's rows once
-      # per platform that file names (#2932). belt/gate_shard.py says how;
-      # a defect in the file, or a platform the belt's lock does not cover,
+      # and shards it (GATE_SHARDS), the test leg's rows once per platform
+      # its tracked shards.toml names (#2932). belt/gate_shard.py says how;
+      # a defect in either, or a platform the belt's lock does not cover,
       # is red here, by name.
+      #
+      # THE COUNTS ARE THE CALLER'S VARIABLE, GATE_SHARDS (#3245), read as
+      # GATE_MUTANTS is, for the same reason: a count changes how many
+      # runners do the work and nothing the gate proves, so changing one
+      # needs no commit and holds from the next run that starts. A run
+      # handed none plans on the canon's defaults (mise/gate-shards.toml).
+      # Only the two plan steps read it: every later job takes what they
+      # planned, so a change between a run's jobs moves none of them.
       - name: Plan the gate's shards
         id: shards
+        env:
+          ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"'
 
       # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
       # (#2977): the two answers repo-mutants.yml's adoption job reads,
       # from the same two commands. `false` is a language whose leg would
-      # skip; the counts are the repository's `[mutants]`, and on a pull
+      # skip; the counts are GATE_SHARDS' `[mutants]`, and on a pull
       # request 0 for a language the change touches nothing of, so no
       # runner starts to judge nothing (#3059). A language added to the
       # gate is three output lines above.
@@ -168,6 +178,8 @@ jobs:
 
       - name: Plan each language's mutation shards
         id: mutants-shards
+        env:
+          ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
 
       # unattested-path: the times every shard deals by (#2664), looked
@@ -612,6 +624,9 @@ jobs:
           TASK: ${{ matrix.task }}
           SHARD: ${{ matrix.shard }}
           OF: ${{ matrix.of }}
+          # The plan's mark on each leg's first row, which this job would
+          # have to plan again to know (#3245).
+          FIRST: ${{ matrix.first }}
           # The planned legs. With this set, test:pgrx runs no suite here
           # — the legs do — and instead holds the plan to the list it
           # derives from the pinned toolchain.
@@ -630,7 +645,7 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
@@ -1018,6 +1033,8 @@ jobs:
       - name: Every shard's share is its task's whole population
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
+          # The rows the plan job laid out, never planned again (#3245).
+          ORG_GATE_ROWS: ${{ needs.plan.outputs.legs }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard union "${REPORTS}"'
 
       # unattested-path: the times, kept (#2664): on a push to the
@@ -1179,6 +1196,8 @@ jobs:
   # any other value, or none, runs them. A repository's value overrides
   # the organisation's, and a called workflow reads its caller's. It needs
   # no commit, because it is there to be flipped while gate time hurts.
+  # The shard counts are a variable of the caller's too, GATE_SHARDS, read
+  # by the plan (#3245).
   # GitHub compares strings without case, so `OFF` is off. A pull request
   # from a fork that is handed no variables reads none, and runs. The `ci`
   # job says when it is off.

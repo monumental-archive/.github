@@ -50,9 +50,9 @@ jobs:
   # runs nothing. `fuzz-targets` is the fuzz job's matrix (#1899): every
   # fuzz target the tree declares, and `fuzz` is false where there are
   # none. `<language>-shards` and `-of` are each property job's matrix
-  # (#2160): how many legs the repository's own shards.toml asks for
-  # (`[deep-tests] <language>`), else the canon's default in
-  # mise/gate-shards.toml. Read by the plan, never an input: this
+  # (#2160): how many legs the repository's Actions variable GATE_SHARDS
+  # asks for (`[deep-tests] <language>`, #3245), else the canon's default
+  # in mise/gate-shards.toml. Read by the plan, never an input: this
   # workflow takes none.
   applies:
     name: which jobs apply
@@ -84,6 +84,8 @@ jobs:
 
       - name: Plan the properties' legs
         id: shards
+        env:
+          ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"'
 
       # This job's findings records, for the report job (#1933).
