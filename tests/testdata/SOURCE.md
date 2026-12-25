@@ -48,6 +48,21 @@
     changed since), go 1.27.4, its output piped through `belt
     shard-times go <file>`: the output as the reader copied it, and
     what it wrote.
+- `gomu-0.3.0-report.json`, 2026-12-25 (#3209): gomu 0.3.0's JSON
+  report, unedited beyond the whitespace biome formats JSON to and the
+  project's own directory, written `/probe`, as
+  `tests/unit/test_mutants_go.py` reads it. gomu was built with go
+  1.27.4 and run under go 1.27.5 on macOS arm64. The project: a module
+  `example.com/p`; `a/a.go`, whose one import, `context`, is in
+  parentheses, and whose one function, `Send(ctx context.Context, ch
+  chan<- int, v int)`, is a `select` of two empty cases, `case
+  <-ctx.Done():` on line 9 and `case ch <- v:` on line 10; and one test,
+  that `Send` returns within 2 s and has sent. Run from a directory
+  beside it: `gomu run <a/a.go's absolute path> --workers 1 --timeout 60
+  --incremental=false --output json --fail-on-gate=false -- -failfast
+  -timeout 30s`. 4 mutants: 2 killed, and the two cases' removals, each
+  ERROR. With the import on one line, unparenthesised, the same two are
+  NOT_VIABLE by the compiler's error.
 - `stryker-10.1.1-report.json`, 2026-12-07 (#2638, section E):
   StrykerJS 10.1.1's JSON report, unedited beyond the whitespace biome
   formats JSON to (the document decodes identically). The project:

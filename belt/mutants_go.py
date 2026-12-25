@@ -128,10 +128,21 @@ Each mutant is classed by its result's `status`:
   only when the error is the compiler's, naming a `.go` file and line;
   any other failure of the check (a shim, a missing toolchain) was not a
   judgement of the mutant, and is red as not judged;
+- ERROR is counted with those, as not viable, only when the error is Go's
+  formatter's, `format.Node internal error (`: gomu prints the mutant
+  before it compiles it, and where a file groups its imports `go/format`
+  parses what it printed, so Go's parser refused the mutant one step
+  earlier (#3209: a receive or a send removed from a `select` case leaves
+  `case :`);
 - SURVIVED is explained by a record that names it under the mark its
   line takes, or by its guard's, or is NOT COVERED on a line whose block
   no test ran, or is a survivor;
-- ERROR, or any other status, was not judged, and is red.
+- any other ERROR (gomu did not find its target, could not write a file,
+  or the test package did not build), or any other status, was not
+  judged, and is red.
+
+A result that was not judged is printed with the first line of gomu's
+error, or `no error given`.
 
 GOMU EXITS 0 WHATEVER HAPPENED (v0.3.0, outside --ci-mode), and it
 SKIPS A FILE SILENTLY when generating or executing its mutants fails:
@@ -369,6 +380,11 @@ SKIPPED = ("(error:", "(execution error:")
 FOUND = re.compile(r"^Total: (?P<count>\d+) mutant\(s\) across ", re.MULTILINE)
 # A compiler error names its place: `file.go:LINE:COL: message`.
 COMPILER = re.compile(r"\.go:\d+:\d+: ")
+# Go's formatter, when the parser refuses the text it has just printed.
+FORMATTER = re.compile(r"format\.Node internal error \(")
+# The words that say Go itself refused a mutant, by the status gomu gives
+# it: ERROR while it prepares the mutant, NOT_VIABLE when it compiles it.
+REFUSAL = {"NOT_VIABLE": COMPILER, "ERROR": FORMATTER}
 # Go's generated-code marker, which must precede the package clause.
 GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 # One block of a coverage profile: `file:start.col,end.col statements count`.
@@ -628,11 +644,17 @@ class Shard:
 
 @dataclass(frozen=True)
 class Result:
-    """One mutant's result: its status and the check's error, if any."""
+    """One mutant's result: its status and gomu's error, if any."""
 
     mutant: Mutant
     status: str
     error: str
+
+    @property
+    def not_viable(self) -> bool:
+        """Whether Go refused the mutant, by the status and the words together."""
+        words = REFUSAL.get(self.status)
+        return words is not None and words.search(self.error) is not None
 
 
 @dataclass(frozen=True)
@@ -1221,15 +1243,18 @@ def class_report(shard: Shard, verdict: Verdict, name: str, source: bytes) -> No
             verdict.killed += 1
             if status == TIMED_OUT:
                 verdict.timed_out.append(site)
-        elif status == "NOT_VIABLE" and COMPILER.search(result.error):
-            verdict.not_viable += 1
-        elif status == "NOT_VIABLE":
-            reason = (result.error or "no error given").splitlines()[0]
-            verdict.unjudged.append(f"NOT_VIABLE: {site} — not the compiler: {reason}")
         elif status == "SURVIVED":
             verdict.survivors.append(survivor(shard, path, mutant))
+        elif result.not_viable:
+            verdict.not_viable += 1
         else:
-            verdict.unjudged.append(f"{status}: {site} — gomu did not judge it")
+            why = (
+                "not the compiler"
+                if status == "NOT_VIABLE"
+                else "gomu did not judge it"
+            )
+            reason = (result.error or "no error given").splitlines()[0]
+            verdict.unjudged.append(f"{status}: {site} — {why}: {reason}")
 
 
 def malformed(records: list[Record], population: set[str]) -> list[str]:
