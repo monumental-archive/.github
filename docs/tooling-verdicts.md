@@ -48,7 +48,7 @@ honestly blocked on.
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
-| gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own job, on the files a change touches, #2977): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
+| gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
 | yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict` |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given the tracked list from `org_tracked` with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
@@ -3047,11 +3047,9 @@ half since #1546). The leg
 (`belt mutants-go`, `belt/mutants_go.py`) judges every mutant in the
 weekly run, never in `ci`, because the run repeats the suite once per
 mutant; `tests/repo/test_task_contract.py` holds `ci` to reaching no
-audit task. On a pull request the gate's `go-mutants` job judges the
-files the change touches (#2977): gomu takes files and no lines. A
-mutant's limit there is never under 300 s, where stele's slowest package
-takes 32 s (gate run 51272437464). A shard takes files, not packages, in
-the gate and in the weekly run alike (#3176).
+audit task. On a pull request the gate's `go-mutants` jobs run the
+mutants on the lines the change adds (#2977, #3237), and one job after them
+judges.
 
 *Three candidates, measured on stele* (`9a4923d`, Go 1.27.4, the real
 toolchain first on PATH; wall-clock taken at load averages of 186–226 on
@@ -3087,14 +3085,35 @@ reads exit 1 as KILLED (`internal/engine/executor.go`).
 rewrites the working tree in place, one mutant at a time — a job killed
 mid-run leaves a mutated file behind.
 
-*What the leg does for gomu, each measured from its v0.3.0 source and
-held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
+*Why its unreleased main* (#3237, 2026-12-25). v0.3.0 builds a program for
+every mutant, runs every test of the package against it, and takes whole
+files. gomu's main builds each package once with its mutants switchable, runs
+a mutant against the tests that reach it, takes the lines of a change and
+deals a run over machines, and none of that is in a release. Measured on
+stele `5bb03a8`, 4 CPUs and 10 GB, go 1.27.5:
+
+```text
+                              v0.3.0                 2b8cab1f
+internal/assert/chains.go     139 s, 108 mutants     11 s, 63 mutants
+internal/cli/level.go         over two hours (est.)  288 s, 1111 mutants
+```
+
+On `chains.go` every one of the 63 has v0.3.0's verdict; of the 45 left out
+26 do not compile, 18 were killed, and one was a survivor stele records as
+equivalent. The pin is a commit, taken before it was seven days old on the
+owner's word of that day, and goes back to a release when one holds the
+commit (#3210).
+
+*What the leg does for gomu, each measured on that commit* (its source, and
+the reports in `tests/testdata/gomu` that `tests/unit/test_mutants_go.py`
+judges; no row runs gomu, since the canon has no Go):
 
 - **Adoption is a tracked root `.gomuignore` with no pattern.** gomu
   has no config file; `.gomuignore` is the one file it reads. A pattern
   in any tracked one — gomu walks up from each file to the nearest — is
   red by name: it drops whole files from the run and the count, a
-  denominator bought.
+  denominator bought. gomu's own comment, `//gomu:ignore`, is red for the
+  same reason: it asks for none, and cannot be seen to be stale.
 - **An equivalent mutant is recorded at its site**:
   `//mutants:equivalent <type> <column> <original> <written> <reason>`
   (#3130), trailing the line or alone above it, where records stack: a
@@ -3106,15 +3125,14 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   other text shares: a backslash doubled, whitespace as its escape
   (`\s` for a space, `\t`, `\n`, `\r`, any other `\uXXXX`), an empty
   text `\0`. A record explains the one survivor it names (a guard's,
-  below, explains more): gomu writes up to five mutants of one type on
-  one comparison, and a record matched by type and line alone hid the
-  rest. Red by name with no reason, in
+  below, explains more), and a record matched by type and line alone hid
+  the rest. Red by name with no reason, in
   the form before #3130, when only other mutants survive at its site,
   each of which the message names, on a mutant no test runs, beside
-  another record of the same mutant, or matching nothing (stale).
-  "Excluded" is the number of sound records in the tree, of this mark
-  and the next, the same in every shard, because the totals across
-  shards take it once.
+  another record of the same mutant, or matching nothing (stale). In the
+  gate a record is held to its mutant only on a line the change adds, since
+  gomu makes few of the others'. "Excluded" is the number of sound records
+  in the tree, of this mark and the next.
 - **A mutant on a line no test can run is recorded as unreachable**
   (#3134): `//mutants:unreachable`, the same fields, read, matched and
   stacked the same way. It explains the one NOT COVERED survivor it
@@ -3130,135 +3148,92 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   repository's floor, the mutation leg alone reads the mark, and a test
   that reaches the line turns it red, where a `no cover` pragma outlives
   its claim.
-- **An unreachable branch is recorded once, on its guard** (#3155). The
-  `if` over such a return runs, so gomu's two mutants of it, the
-  condition forced to `false` and the body emptied, are survivors: three
-  records for one reason (measured 2026-12-24 on stele: nine on three
-  guards). An `unreachable` record of the `branch_condition` mutant
-  written `false` explains that mutant, the `empty_block` at the body's
-  brace, and every NOT COVERED mutant in the body's first block, which a
-  blank line or a branch ends: a later block takes its own record. Both
-  places are the profile's (go1.27.5, `set` mode): the block that holds
-  the `if` ends at the brace, for an `else if` and a condition over two
-  lines too, and the body is the block that starts next. Red by name
-  when the body ran, when the condition holds a call or a receive, which
-  `false` removes as well, and on a second record of a mutant it
-  explains. go ends the block at the brace of a function literal in the
-  init (`if err := walk(func() error {`), and the block after it is the
-  literal's body, so a guard is red by name, too, when the source from
-  the `if` to its block's end is more than an init and the condition. No
-  Go is parsed, and no error guard is skipped by its shape: a guard a test
-  can provoke and none does keeps its survivors.
-- **Nothing less than all four fields names a mutant** (probed on
-  v0.3.0, 2026-12-24). In `a + b - c` gomu gives both operators' mutants
-  the column of `a`, and in `return "x", "y"` both literals' the
-  statement's: two mutants that write the same text at one column, told
-  apart by `original` alone.
-- **Results alike in every field are one mutant.** For `a && b && c`
-  gomu reports `&&` to `||` twice at `a`, and applies each to the first
-  operator it finds there, so the second is never mutated. The leg
-  counts them once: a survivor if any survived, killed only if all were.
-- **A comparison's equivalent mutant is recorded, not classified by the
-  leg** (#3130). A length is never negative and no string sorts before
-  the empty one, so `len(x) == 0` to `<=`, `len(x) > 0` to `!=`,
-  `s == ""` to `<=` and `s != ""` to `>` are mutants no input can tell
-  from the code, one on each such comparison. Measured 2026-12-24 on
-  stele: seven survivors in one file, all of this kind, and 883 lines of
-  those forms in its non-test Go. To drop them itself the leg would have
-  to find the comparison in the source, and know that its left side is
-  the builtin `len` or a string and its right the constant: a Go parser
-  and type checker written in Python, where a wrong answer hides a real
-  survivor silently. gomu holds the types, so the mutant is gomu's to
-  stop writing; a release that does leaves each record stale, and the
-  leg names it.
-- **NOT COVERED is the leg's own verdict, given only where the profile
-  says a block did not run** (#3135). gomu takes no coverage, so the leg
-  takes each package's own coverage profile first and classes a
-  survivor's line three ways. In a block that ran it is covered. In no
-  block that ran and in one that did not it is NOT COVERED, which only an
-  `unreachable` record explains. In no block at all the profile is
-  silent, and the mutant is judged as gomu judged it: a survivor, with
-  the three outcomes open to it, an `equivalent` record among them;
-  whether a test runs that line is held at review, as the record's
-  reason is. The class is the line's, so every survivor on it takes the
-  same mark, a guard's record aside. A baseline that passes and leaves
-  no profile ends the run.
-- **Not viable is its own count**, never killed; TIMED_OUT is killed. It
-  holds the mutants Go refused, whichever step asked it (#3209). gomu
-  prints a mutant through `go/format` before it compiles it, and in a
-  file whose imports are in parentheses `format.Node` parses what it
-  printed, to sort them. So a receive or a send removed from a `select`
-  case, which leaves `case :`, is NOT_VIABLE where the import stands
-  alone and ERROR, `format.Node internal error (…)`, where the imports
-  are grouped (both measured on v0.3.0 and go1.27.5). That ERROR counts
-  as not viable; it is sivchari/gomu#142 upstream.
-- **A mutant's tests end themselves** (#3164). The leg hands `go test`
-  `-timeout` with the mutant's limit: ten times the package's own
-  measured test time, times the workers, never under 30 s in the weekly
-  run or 300 s in the gate. The test binary panics at it and exits 1
-  (probed on go1.27.5: a test that never returns, under `-timeout 2s`,
-  ended after 2.3 s), which gomu reports KILLED. gomu's own `--timeout`,
-  which kills `go` and leaves the test binary running, is twice the
-  limit, for a build that hangs. The baseline that gives the time carries
-  `-count=1`: go otherwise answers a second run from its cache, `ok …
-  (cached)`, with no time (probed on go1.27.5).
-- **And are held to CPU time** (#3176), which a busy runner does not
-  move. The baseline and each `gomu run` give `go test` an `-exec` that
-  starts every test binary through `belt limited --limits`
-  (`belt/limited.py`): the unmutated run records its CPU time, and a
-  mutant's is ended at ten times that and 30 s more. macOS only signals
-  at the limit, which a Go program ignores (measured on go1.27.5: a loop
-  under `ulimit -t 2` ran on to its 8 s deadline), so there the deadline
-  alone ends it. gomu keeps `-exec`
-  from its compile check, which `go build` would refuse
-  (`internal/execution/flags.go`).
-- **The gate asks for a file's mutants before a runner starts** (#3176).
-  `gomu run <file> --dry-run --incremental=false` runs none and ends in
-  `Total: N mutant(s) across M file(s)`. For a file it cannot parse it
-  prints `(error: …)`, a total of 0, and exits 0; for a generated file
-  it says `no files to analyze` and gives no total (both measured on
-  v0.3.0). So `belt mutants-go listing` is red, by the file's name, on
-  the message, on a missing total and on a non-zero exit.
-- **gomu exits 0 whatever happened**, outside `--ci-mode`, and skips a
-  file silently when generating or executing its mutants fails ("(error:
-  …)", "(execution error: …)"). The verdict is read from the JSON, and
-  either message, a count that disagrees with the results, or any ERROR
-  result but the formatter's is red as not judged. A result that was not
-  judged is printed with the first line of its `error`, and after it the
-  first line of its `output` that names a `.go` file, line and column,
-  where one does (#3209): of a test package that does not build, gomu's
-  `error` is `exit status 1` and the compiler's words are in `output`
-  (measured on v0.3.0, a constant a test uses as an array's size).
-- **Nothing lands in the tree.** gomu writes `.gomu_history.json` and
-  `mutation-report.json` to its working directory, so it runs from a
-  scratch directory with the file's absolute path, `--incremental=false`
-  always.
-- **A mutant's run stops at its first failing test** (#3136). The leg
-  gives each `gomu run` `-failfast` after `--`: gomu hands what follows
-  `--` to `go test`, and only the flags `go build` also takes to its compile
-  check, which is given none here. `go test` otherwise runs every test
-  of the package after the one that killed the mutant; on stele, 149
-  mutants of one file took 40 minutes of the job's 60 (gate run
-  51646768965), in a package whose suite takes 93 s on a developer's
-  machine. No verdict moves: the exit status is non-zero on the first
-  failure as on the last, and a survivor fails nothing and runs the
-  whole suite.
-- **What a tool started ends with it** (#3143). gomu runs `go test`
-  through `exec.CommandContext` under a timeout context
-  (`internal/execution/engine.go`, `runTestWithOverlay`). When the
-  context ends, `os/exec` kills that one `go` process, and the test
-  binary `go` started, with whatever the binary started, lives on. On
-  stele, 2026-12-24, a mutant that made a test start copies of its own
-  suite ran the runner out of memory, and the job's post steps then
-  waited up to 45 minutes on the copies. So the leg starts the baseline
-  `go test` and each `gomu run` as the leader of a new session, and
-  ends every member of the session (`belt/session.py`, #3194), not the
-  process: a terminate signal when the tool returns or when the leg is
-  told to stop, and a kill some two seconds later to whatever is left.
-  The output goes to a file: a process left behind holds a pipe open,
-  and a leg reading one waits for that process (probed on a shell with
-  two background sleeps of 8 s: the shell returned in 0.01 s, its pipe
-  closed after 8.01 s).
+- **An unreachable branch is recorded once, on its guard** (#3155, #3237).
+  gomu empties the body of an `if err != nil` no input takes, and reports it
+  NOT_COVERED, with every mutant inside. It forces the condition to `false`
+  only where the condition calls a function, an `else` follows, or the
+  emptied body would not compile (it held an import's only use): that one
+  survives, since the `if` runs, and the `empty_block` is NOT_VIABLE. An
+  `unreachable` record names the `empty_block`, or in the last case the
+  `false`, and explains it and every NOT_COVERED mutant that starts between
+  the block's offsets, which gomu reports whatever became of it. For the
+  `false` the block is the one after the condition with every brace before
+  it closed, so a function literal in the init is not taken for the body.
+  Red by name where a test runs a mutant in the body, where the condition of
+  the second form holds a call or a receive, which `false` removes as well,
+  and, weekly, where the report has no such block. In the gate a change to
+  the first line of a condition over two selects the `false` and not the
+  block (measured), nor any mutant in it, so the record explains its one
+  mutant and the weekly run judges the claim. No Go is parsed, and no error
+  guard is skipped by its shape: a guard a test can provoke and none does
+  keeps its mutants.
+- **Two mutants can have one name.** In `x && x && x && x` gomu writes `==`
+  for the second operator and for the first, both at the column of the
+  first `x`, told apart by their offsets alone. v0.3.0 applied both to one
+  operator, and the leg counted them once; they are two now, and each that
+  survives takes a record.
+- **A comparison's equivalent mutant is not the leg's to classify**
+  (#3130). A length is never negative and no string sorts before the empty
+  one, and v0.3.0 wrote a mutant no input can tell on each such comparison
+  (sivchari/gomu#95). The leg holds no types, so it asked for a record. This
+  gomu leaves them out: of `s == ""`, `s > ""`, `len(s) == 0` and
+  `cap(s) > 0` it writes `>=` and `false`, and one test killed all eight.
+- **NOT COVERED is gomu's word** (#3237). It runs every test alone once and
+  records what each reaches, so the leg's own coverage run is gone. A
+  package with no test file has no such record: its mutants are SURVIVED.
+- **Not viable is its own count**, never killed; TIMED_OUT is killed, and
+  the log names each. A mutant that keeps the test package from compiling is
+  not viable too (#3237): gomu gives it ERROR, `failed to build the tests:
+  exit status 1`, and the compiler's line is in `output`. Recorded: a `[1 +
+  1]int` result made shorter than the index a test reads. No test and no
+  record could answer it, which overrules #3209 for this case, and gomu has
+  built the unmutated tests before. Any other ERROR is red as not judged,
+  with the first line of its `error` and after it the first line of its
+  `output` that names a `.go` file, line and column. The one ERROR v0.3.0
+  gave for a mutant of its own making, a receive or a send removed from a
+  `select` case (sivchari/gomu#142), is not made any more.
+- **The limits are gomu's** (#3237): ten times what the tests that reach a
+  mutant took unmutated, a count of iterations that ends a loop, and a heap
+  of 1 GiB or four times what the unmutated tests needed. So the leg passes
+  `go test` no flag. An `-exec` would hold a test program to the belt's own
+  limits, and gomu then goes back to one program per mutant.
+- **No shard judges** (#3237). gomu deals a package of 40 mutants or more
+  out one by one (`internal/shard/shard.go`, `Assign`), so a guard's
+  mutants, and a record's, fall in any part. Measured on the recorded module
+  of 63 mutants in three parts: judged alone, a part is red on mutants its
+  neighbour's explains, and calls its neighbours' records stale. So each
+  shard keeps its report and one job has `gomu merge` join them, which exits
+  2 on a missing part, a second copy, or parts of other code, gomu or
+  options. Merged, the three have the mutants, statuses and offsets of the
+  unsplit run. A run of one part is not merged, which gomu refuses.
+- **The gate counts a change's mutants before a runner starts** (#3176).
+  `gomu run --changed-lines --base-sha <base> --dry-run` runs none and ends
+  in `Total: N mutant(s) across M file(s)`, or says that nothing is
+  selected. gomu gives a part no fewer than 20 mutants of a package, so
+  there is a runner for every 20. Any other answer is red.
+- **Some verdicts are given twice.** Each weekly shard passes `--verify 20`:
+  gomu runs that many of its mutants again, one program each, and says where
+  the two engines disagree. It uses the second and exits 0, so the leg reads
+  its words, and is red.
+- **gomu exits 2 where it could not tell**: a package whose tests fail
+  unmutated, a file it cannot parse. The leg is red with the end of its
+  output, and a report that counts other mutants than it holds is refused.
+- **What gomu writes is taken away.** `mutation-report.json` goes to its
+  working directory and `.gomu/` to the module's root, so it runs at the
+  root, and the leg removes both once the report is read, but a `.gomu/`
+  that was there before. `--fresh`, always.
+- **What a tool started ends with it** (#3143). gomu gives each test
+  program a process group and kills the group; a program that left it, as a
+  daemon does, lives on. On stele, 2026-12-24, a mutant that made a test
+  start copies of its own suite ran the runner out of memory under v0.3.0,
+  and the job's post steps then waited up to 45 minutes on the copies. So
+  the leg starts gomu as the leader of a new session, and ends every member
+  of the session (`belt/session.py`, #3194): a terminate signal when gomu
+  returns or when the leg is told to stop, and a kill some two seconds later
+  to whatever is left. The output goes to a file: a process left behind
+  holds a pipe open, and a leg reading one waits for that process (probed on
+  a shell with two background sleeps of 8 s: the shell returned in 0.01 s,
+  its pipe closed after 8.01 s).
 - **The real toolchain first on PATH**, and the leg refuses to run if
   `go` resolves elsewhere: a `go test` that fails for an environment
   reason is killed to gomu as well (probed on a module of one function).
@@ -3272,19 +3247,19 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   the same shim. So the leg resolves a shim with `mise which gomu`, and
   a NOT_VIABLE counts only when its error is the compiler's, naming a
   `.go` file and line; any other is red as not judged.
-- **A memory cap on every test program, and on that footing a worker per
-  CPU** (#3164, #3211). go's `-exec` and cargo's runner start each test
-  program through `belt limited` (`belt/limited.py`), which gives it a
-  cgroup of its own with a `memory.max` of 2 GiB and no swap. It counts the
-  memory in use. At the cap the kernel kills the process that holds the
-  most and counts the kill in the group's `memory.events`; the leg's log
-  then says how many test runs the cap ended. One mutant of stele's
-  `jsonx.go`, an `if err != nil` forced to `false` in a decoding loop, took
-  2 GB in 2 seconds; four workers at the cap are half of a 16 GiB runner.
-  `go`, gomu, cargo and the compiler have no cap: only a test program runs
-  mutated code.
-  Only Linux has cgroups: a Mac ran out of memory (93 GB) while four
-  workers ran on stele, so there the leg runs one worker and says so.
+- **A worker per CPU on Linux, and one on a Mac**, which ran out of memory
+  (93 GB) while four ran on stele, before gomu bounded a test program's heap.
+
+*A memory cap on every test program* (#3164, #3211), Rust's alone since
+gomu bounds its own (#3237). cargo's runner starts each test program through
+`belt limited` (`belt/limited.py`), which gives it a cgroup of its own with
+a `memory.max` of 2 GiB and no swap. It counts the memory in use. At the cap
+the kernel kills the process that holds the most and counts the kill in the
+group's `memory.events`; the leg's log then says how many test runs the cap
+ended. One mutant of stele's `jsonx.go`, an `if err != nil` forced to
+`false` in a decoding loop, took 2 GB in 2 seconds; four workers at the cap
+are half of a 16 GiB runner. cargo and the compiler have no cap: only a test
+program runs mutated code. Only Linux has cgroups.
 
 *Memory in use, not memory reserved* (#3211). Until then the ceiling was a
 limit on what a program reserves, enforced by refusal, which the kernel
@@ -3326,45 +3301,16 @@ systemd-run exits 1 in its own words and the leg is red. #1833 and #3164
 had rejected cgroups for needing a user systemd a stranger's runner may
 not give; the canon's runners give one.
 
-*Where Go's profile is silent* (#3135; probed on go1.27.5, 2026-12-24,
-`go test -covermode=set -coverprofile=c.out`, under a test that takes
-every branch, 100.0% of statements). Go writes a block for statements,
-and none for a `case` expression or a declaration: lines 6, 11 and 13
-are in no block, executed or not.
-
-```text
- 5 type Doc struct {
- 6     Name *string `json:"name"`
- 7 }
- 9 func Check(envs []string) error {
-10     switch {
-11     case envs == nil:
-12         return errors.New("absent")
-13     case len(envs) == 0:
-14         return errors.New("empty")
-15     }
-17     return nil
-
-mode: set
-covprobe/p.go:10.2,10.9 1 1
-covprobe/p.go:12.3,12.30 1 1
-covprobe/p.go:14.3,14.29 1 1
-covprobe/p.go:17.2,17.12 1 1
-```
-
-Read as "no test runs it", that silence called 48 struct tags and two
-`case` guards of stele NOT COVERED (stele#647). Tests reach the guards,
-and the tags were real survivors: `encoding/json` matches a key to a
-field ignoring case, so a field whose tag is emptied still decodes its
-key by its own name.
-
 *Pin: built from source, never the release binary.*
-`go:github.com/sivchari/gomu/cmd/gomu` at v0.3.0, released 2026-10-17,
+`go:github.com/sivchari/gomu/cmd/gomu` at
+`0.3.1-0.20261225130408-2b8cab1f8f6e`, the Go pseudo-version of commit
+`2b8cab1f8f6ecea9cc5a4238be091383560dfd47`,
 pinned lazy so that only a repository that adopts it installs it, after
-its own go pin: the `mutants-go` job and, since #2977, the gate's
-`go-mutants`, which since #3158 find it in the gate's tool cache, where
-the job that saves the cache put it. Off an exact hit both rebuild it,
-because the entry may hold a gomu another Go built. It was first pinned
+its own go pin: the weekly `mutants-go` and `mutants-go-totals` jobs and
+the gate's three Go mutation jobs, which since #3158 find it in the gate's
+tool cache, where
+the job that saves the cache put it. Off an exact hit each rebuilds it,
+because the entry may hold a gomu another Go built. v0.3.0 was first pinned
 on the `github:` backend, the prebuilt binary with checksums equal to
 upstream's `gomu_0.3.0_checksums.txt`, and that binary could not do the
 job: gomu type-checks each file through export data that the
@@ -3389,8 +3335,8 @@ as the risk it is.
 the first real run is stele's dispatched audit, which gives the survivor
 list and the count where they matter. **Reopen** when
 a Go release ships that gomu cannot type-check or build against, or when
-a gomu release adds coverage or a per-site exclusion of its own (the leg
-would then defer to it).
+gomu's own per-site comment asks for a reason and names one that is stale
+(the leg would then defer to it).
 
 **The go statement leg measures the repository's own `go test`**
 (#1651). The leg ran a command of its own, `go test ./...
@@ -4707,11 +4653,10 @@ is true. A binary-only crate's survivors, as `edtf-cli`'s would be, stand.
 
 *A test's CPU time is its own.* nextest starts a test binary once to list its
 tests and once for each, so a record known by file name and directory was the
-listing's, 0.005 s, and held every test to the 30 s floor. `belt limited
---by-arguments` puts the arguments in the record's name. Measured with a floor
+listing's, 0.005 s, and held every test to the 30 s floor. `belt limited`
+puts the arguments in the record's name. Measured with a floor
 of 3 s: a test that takes 1.98 s unmutated is held to 23 s, a quick one to 3.
-Go's leg does not pass it: its test binary's arguments differ between the
-unmutated run and a mutant's. *A doc test learns none.* rustdoc starts every
+*A doc test learns none.* rustdoc starts every
 one of a package as `rust_out`, in the package's directory, with no argument
 (measured, cargo 1.97.1: one program for them all in edition 2024, one each in
 2021), so nothing tells one from another, and in a shared record the first

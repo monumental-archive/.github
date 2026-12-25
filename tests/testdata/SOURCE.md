@@ -60,21 +60,30 @@
     changed since), go 1.27.4, its output piped through `belt
     shard-times go <file>`: the output as the reader copied it, and
     what it wrote.
-- `gomu-0.3.0-report.json`, 2026-12-25 (#3209): gomu 0.3.0's JSON
-  report, unedited beyond the whitespace biome formats JSON to and the
-  project's own directory, written `/probe`, as
-  `tests/unit/test_mutants_go.py` reads it. gomu was built with go
-  1.27.4 and run under go 1.27.5 on macOS arm64. The project: a module
-  `example.com/p`; `a/a.go`, whose one import, `context`, is in
-  parentheses, and whose one function, `Send(ctx context.Context, ch
-  chan<- int, v int)`, is a `select` of two empty cases, `case
-  <-ctx.Done():` on line 9 and `case ch <- v:` on line 10; and one test,
-  that `Send` returns within 2 s and has sent. Run from a directory
-  beside it: `gomu run <a/a.go's absolute path> --workers 1 --timeout 60
-  --incremental=false --output json --fail-on-gate=false -- -failfast
-  -timeout 30s`. 4 mutants: 2 killed, and the two cases' removals, each
-  ERROR. With the import on one line, unparenthesised, the same two are
-  NOT_VIABLE by the compiler's error.
+- `gomu/`, 2026-12-25 (#3237): JSON reports of gomu at commit
+  `2b8cab1f8f6ecea9cc5a4238be091383560dfd47`, the belt's pin, unedited
+  beyond the whitespace biome formats JSON to, the project's own directory,
+  written `/probe`, and go's, written `/goroot`, as
+  `tests/unit/test_mutants_go.py` reads them. gomu was built with and run
+  under go 1.27.5 on macOS arm64. The project: a module `example.com/p` of
+  one package, `a/a.go`, the test file's `SOURCE`, its records of mutants
+  included; and six tests, `Greater` both ways, `Count` of 4, 5, 9 and 0,
+  `Often` both ways, `Write` of one word, one call of `Calls`, and `Pick`
+  of 2 to 5. At the module's root, `--workers 4` on each run:
+  - `whole.json`: `gomu run --incremental=false --fresh --shard 1/1
+    --output json --fail-on-gate=false`. 63 mutants: 33 killed, 4 timed
+    out, 8 survived, 15 not covered, 3 not viable;
+  - `part-1.json`, `part-2.json`, `part-3.json`: the same with `--shard
+    1/3` to `3/3` and `--verify 20`, which disagreed on none. `gomu merge
+    --output json --fail-on-gate=false <the three>` gave a report of the
+    mutants, statuses and offsets of `whole.json`, and of the first two
+    alone exit 2 and the words the rows on a missing part plant;
+  - `change.json`: a second commit rewrites `Pick` alone, as
+    `CHANGED_SOURCE` has it, and its test, which reads `Pick(5)[1]`. Then
+    `gomu run --changed-lines --base-sha <the first commit> --fresh --shard
+    1/1 --output json --fail-on-gate=false`. 20 mutants, all in `Pick`: 7
+    killed, 4 timed out, 3 survived, 2 not covered, 1 not viable, and 3
+    ERROR, whose array is too short for the test.
 - `stryker-10.1.1-report.json`, 2026-12-07 (#2638, section E):
   StrykerJS 10.1.1's JSON report, unedited beyond the whitespace biome
   formats JSON to (the document decodes identically). The project:

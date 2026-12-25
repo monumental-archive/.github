@@ -45,8 +45,9 @@ there are no cgroups, and the tool starts bare.
 `cap` IS THE CALLER'S TO STATE: a cap on the memory the whole session uses,
 and the file that says it ended something (belt/limited.py's Cap), or None
 for none. A tool that starts its test programs through a hook states None
-and has each of them capped, since only a test program runs mutated code; a
-tool with no such hook has its session capped (`whole_session`).
+and has each of them capped, since only a test program runs mutated code, and
+so does gomu, which bounds each itself (#3237); a tool with no such hook has
+its session capped (`whole_session`).
 """
 
 import os

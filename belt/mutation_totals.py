@@ -1,6 +1,7 @@
 """The one answer across one language's audit:mutants shards (#1355, #2191).
 
-The body of each language's totals job in repo-mutants.yml.
+The body of each language's totals job in repo-mutants.yml but Go's, whose
+shards judge nothing and whose job gives the verdict itself (#3237).
 
 repo-mutants.yml runs a language's leg as a matrix of shards
 (MUTANTS_SHARD=k/n, 1 <= k <= n, #2199), each printing its own
@@ -21,7 +22,7 @@ one subdirectory per shard and, in each, `<language>.tsv`:
 
 The sixth column says what the excluded count covers (#2153). `whole`:
 the whole population's figure, which every shard repeats, so it is
-taken once and the shards must agree (Rust, Go). `shard`: the figure of
+taken once and the shards must agree (Rust). `shard`: the figure of
 the shard's own part, so the shards' counts are summed (Python, shared
 out by file, and TypeScript, by mutant).
 

@@ -10,10 +10,11 @@ stand, against the change's base (belt/queue_head.py's `base`): in the
 gate that is the head commit, in a clone it holds an uncommitted edit
 too. So the lines it names are the lines the tool reads. It is read
 five ways, as each leg selects: the diff itself (`patch`,
-cargo-mutants), the lines it adds (`added`, StrykerJS), the files it adds
-a line to or takes one from (`edited`, StrykerJS's comments, #3154), the
-files it changes (`changed`, gomu) and the functions it touches in a
-Python file (`functions`, mutmut).
+cargo-mutants), the lines it adds (`added`, StrykerJS, and the records of
+the Go leg, whose gomu reads the change's lines from git itself, #3237),
+the files it adds a line to or takes one from (`edited`, StrykerJS's
+comments, #3154), the files it changes (`changed`, whether a leg has any
+work) and the functions it touches in a Python file (`functions`, mutmut).
 
 A FUNCTION IS TOUCHED WHEN ITS TEXT DIFFERS (#3089) from the text it had
 at the base, or it was not there. The two texts are compared, and no
@@ -34,14 +35,13 @@ gomu, mutmut) moves with the repository's canon pin, and is the weekly
 run's the same way.
 
 What else every leg shares in the gate is here too: how it names itself
-(`label`), where it is measured from (`measured`) and, for Rust and Go,
-the least one mutant's tests get (TIMEOUT). So is what a leg that mutates
+(`label`) and where it is measured from (`measured`). So is what a leg that
+mutates
 the checkout in place holds it to, StrykerJS's always and cargo-mutants'
-on a runner (#3158): no tracked change before (`uncommitted`), and none
+on a runner (#3158): no tracked change before (`uncommitted`, which the Go
+leg's gate asks too, since gomu reads a change from HEAD), and none
 left after (`unrestored`). And so is what a leg whose job lists before its
-runners start tells that job: which of them to start (`start`, #3175). The
-line on what ended at a limit is Rust's and Go's, the two legs that start
-their test programs through `belt limited` (`at_limits`, #3173).
+runners start tells that job: which of them to start (`start`, #3175).
 
 Imported, never run; stdlib only.
 """
@@ -51,22 +51,9 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
 
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-# The seconds one mutant's tests get in the gate, in Rust and in Go,
-# however fast the runner ran the unmutated ones (#2977); in Go a package
-# whose own tests are slow gets longer (#3164). It is
-# cargo-mutants' own figure for a run with nothing to scale from.
-# StrykerJS keeps its own timeout, scaled from each mutant's tests: under
-# a fixed one, a mutant whose tests take longer reads as killed (#2996).
-# mutmut keeps its own too, in CPU time, which a loaded runner does not
-# move (#2698).
-TIMEOUT = 300
 # What pins the diff git prints, where a user's config could change it.
 PINNED = (
     "--default-prefix",
@@ -113,7 +100,7 @@ def dirty() -> list[str]:
 
 
 def uncommitted(language: str) -> list[findings.RefusedError]:
-    """Hold the tree clean before a tool mutates it in place.
+    """Hold the tree clean before a tool that needs it so.
 
     Returns:
         One refusal per changed tracked file.
@@ -122,7 +109,7 @@ def uncommitted(language: str) -> list[findings.RefusedError]:
     return [
         findings.RefusedError(
             f"uncommitted: {item}",
-            ["the leg mutates tracked files in place; it runs on a clean tree only"],
+            ["the leg runs on a clean tree only: commit the change, or restore it"],
             subject=language,
         )
         for item in dirty()
@@ -300,9 +287,8 @@ def start(count: int, largest: int, runners: int) -> None:
 
     A leg can make several runs of its tool, each dealt from shard 1, so a
     shard past the largest run's count is dealt nothing by any of them.
-    `count` is every run's, of mutants or of files as the tool selects,
-    `largest` that one run's, and `runners` is how many the plan gives the
-    language.
+    `count` is every run's mutants, `largest` how many shards that one run
+    can fill, and `runners` is how many the plan gives the language.
     """
     of = min(largest, runners)
     gate_cache_key.write_outputs({
@@ -310,19 +296,3 @@ def start(count: int, largest: int, runners: int) -> None:
         "shards": shard.numbers(of),
         "of": str(of),
     })
-
-
-def at_limits(language: str, cpu: int, capped: int, timed_out: Sequence[str]) -> None:
-    """Say what of a leg's mutants' tests ended at a limit (#3173, #3211).
-
-    `cpu` and `capped` are how many test runs the CPU limit and the memory
-    cap ended (belt/limited.py), and `timed_out` each mutant the tool itself
-    names as timed out.
-    """
-    for mutant in timed_out:
-        print(f"{label(language)}: timed out: {mutant}")
-    print(
-        f"{label(language)}: ended at a limit: {cpu} test runs by the CPU limit,"
-        f" {capped} by the memory cap,"
-        f" {len(timed_out)} mutants by the tool's own timeout"
-    )

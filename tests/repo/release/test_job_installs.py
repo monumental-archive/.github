@@ -181,6 +181,10 @@ GATE_WHOLE = {
         "gomu lists what its runners would mutate, reading the caller's packages"
         " by the caller's own go, under the gate's tool cache (#3176)"
     ),
+    ("ci.yml", "go-mutants-verdict"): (
+        "gomu joins what its runners kept, and the caller's own go names the"
+        " packages, under the gate's tool cache (#3237)"
+    ),
     ("ci.yml", "python-mutants"): (
         "mutmut runs the caller's own test suite, under the gate's tool cache (#3115)"
     ),

@@ -122,7 +122,7 @@ would read as caught too (measured, cargo 1.97.1). An extension keeps `cargo
 test`, as belt/pgrx_test.py runs its suite: its features name one major each
 and cannot all be on.
 
-THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
+THE GATE'S TIMEOUT IS FIXED (TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests,
 which is what cargo-mutants scales its own by. The unmutated run is
 kept: 27.1.0 can skip it under a fixed timeout (`--baseline=skip`), and
@@ -218,7 +218,7 @@ from belt import (
     shard,
     typed_std,
 )
-from belt.mutation_diff import TIMEOUT, label
+from belt.mutation_diff import label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
 from belt.tracked import tracked
@@ -234,6 +234,10 @@ ADOPTION = CARGO_MUTANTS.file
 # 0 (all caught), 2 (survivors), 3 (timeouts). Anything else judged
 # nothing; a red baseline is 4.
 JUDGED = frozenset({0, 2, 3})
+# The seconds one mutant's tests get in the gate, however fast the runner
+# ran the unmutated ones (#2977). It is cargo-mutants' own figure for a run
+# with nothing to scale from.
+TIMEOUT = 300
 # How cargo-mutants runs a plain package's tests (#3217): with nextest, to
 # which a package that has none is no failure, since cargo-mutants would read
 # one as every mutant caught; and, for what that leaves, its doc tests.
@@ -929,6 +933,21 @@ def summary(row: str) -> None:
     (Path(folder) / "rust.tsv").write_text(f"{row}\n")
 
 
+def at_limits(verdict: Verdict) -> None:
+    """Say what of the mutants' tests ended at a limit (#3173, #3211).
+
+    Each mutant cargo-mutants names as timed out, then how many test runs the
+    CPU limit and the memory cap ended (belt/limited.py).
+    """
+    for mutant in verdict.timed_out:
+        print(f"{label(LANGUAGE)}: timed out: {mutant}")
+    print(
+        f"{label(LANGUAGE)}: ended at a limit: {verdict.ended} test runs by the CPU"
+        f" limit, {verdict.capped} by the memory cap,"
+        f" {len(verdict.timed_out)} mutants by the tool's own timeout"
+    )
+
+
 def report(verdict: Verdict, named: tuple[int, int]) -> None:
     """Print the survivors, the runs that judged nothing and the summary.
 
@@ -956,7 +975,7 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
         f" {verdict.survived - len(verdict.not_covered)} survived,"
         f" {len(verdict.not_covered)} not covered, {verdict.excluded} excluded"
     )
-    mutation_diff.at_limits(LANGUAGE, verdict.ended, verdict.capped, verdict.timed_out)
+    at_limits(verdict)
     if not verdict.runs:
         summary(
             f"{k}/{n}\t{verdict.total}\t{verdict.killed}"
@@ -1143,7 +1162,7 @@ class Leg:
         limits.mkdir(parents=True)
         under = [*(["--in-place"] if self.in_place else []), *self.judging.limits]
         how = [] if target.pgrx else NEXTEST
-        learning = runner(limited.each_program(limits, "--by-arguments"))
+        learning = runner(limited.each_program(limits))
         tests = self.started(
             target.env,
             out,

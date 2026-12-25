@@ -378,8 +378,13 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     assert f"\n  mutants-{lang}:\n" in own
     assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
-    summaries = '"${SUMMARIES}"'
-    assert f"ORG_CANON_DIR:?}}\" mutation-totals {summaries} {lang}'\n" in own
+    # Go's shards judge nothing, so its totals job gives the verdict (#3237).
+    totals = (
+        'mutants-go verdict "${SUMMARIES}"'
+        if lang == "go"
+        else f'mutation-totals "${{SUMMARIES}}" {lang}'
+    )
+    assert f"ORG_CANON_DIR:?}}\" {totals}'\n" in own
 
 
 @pytest.mark.parametrize("lang", leg_files())

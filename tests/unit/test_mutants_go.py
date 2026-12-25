@@ -1,71 +1,58 @@
-"""Table tests for audit:mutants' Go leg, belt/mutants_go.py (#1356, #2191).
+"""Table tests for the Go mutation leg, belt/mutants_go.py (#1356, #3237).
 
-The leg runs in process, in a planted git tree — a module with two
-packages, `a` and `b`, whose files and the comments that record a mutant
-are real tracked files, because the leg reads them with `git grep` —
-with `go` and `gomu` as stubs. No row runs gomu: the Mac it was chosen
-on ran out of memory under a real run, and the first real run is the
-audit job's.
+The leg runs in process, in a planted git tree whose files and the comments
+that record a mutant are real tracked files, with `go` and `gomu` as stubs.
 
-`go` answers `env GOROOT` with the planted GOROOT, `list` with the
-planted package table, and `test` (the baseline coverage run) by
-writing the planted profile and printing the planted log; for `list`
-and `test` it logs the `go` its PATH finds and the directory it runs
-from. The planted GOROOT holds the real `go`; a second `go`, standing
-in for mise's shim, is first on PATH, so the row that asserts which
-`go` gomu saw is red if the leg stops putting the real toolchain first.
+THE REPORTS ARE THE PINNED gomu'S OWN (tests/testdata/gomu, SOURCE.md): a
+weekly run of one module unsplit and in three parts, and the gate's command on
+a second commit. No row runs gomu: the
+canon has no Go (#3237). A row about one field plants a report of the same
+shape, with the one mutant it is about.
 
-`gomu` logs its arguments, its working directory and the `go` it
-resolves, copies the planted JSON report for the file it is given into
-its working directory as `mutation-report.json` — the shape gomu v0.3.0
-writes, read from its source — and writes `.gomu_history.json` there,
-as the real one does whatever `--incremental` says. Every row asserts
-the exact output, so a row cannot pass by stopping somewhere else.
+`go` answers `env GOROOT` with the planted GOROOT and `list` with the
+planted package table; for `list` it logs the `go` its PATH finds and the
+directory it runs from. The planted GOROOT holds the real `go`; a second
+`go`, standing in for mise's shim, is first on PATH, so the row that asserts
+which `go` gomu saw is red if the leg stops putting the real toolchain
+first.
+
+`gomu` logs its arguments, its working directory and the `go` it resolves,
+says what the row planted, copies the planted report into its working
+directory as `mutation-report.json` and writes `.gomu/` there, as the real
+one does at a module's root.
 
 A tool is started through systemd-run and `belt limited --scope` (#3211), as
 a child: the rows stand in a systemd-run that becomes its command, and a tree
 for the belt's whose `__main__.py` notes its arguments and becomes the
 program, with no limit. The real ones are tests/repo/test_limited.py's.
 
-The lines that say where the shard is (#3165) hold times, so a run keeps
-them apart: `stdout` is the rest, byte for byte, and `progress` is them.
-The rows about them stand in a clock and read the whole output in order.
-
-The rows on how a tool is started and ended (#3143) plant a shell in the
-tool's place that leaves real processes behind (tests/support/sessions.py).
-They hold that the baseline and gomu start in a session; what a session
-does is tests/unit/test_session.py's.
+The row on how gomu is ended (#3143) plants a shell in its place that leaves
+real processes behind (tests/support/sessions.py); what a session does is
+tests/unit/test_session.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857): git exports GIT_DIR to hooks run in
 a linked worktree, and a fixture that inherited it would write into the
 caller's index when this suite runs from the pre-push hook.
 """
 
-import itertools
 import json
 import os
-import re
-import shlex
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
-from functools import partial
-from itertools import starmap
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, go_toolchain, launcher, limited, mutants_go
+from belt import decoded, findings, go_toolchain, launcher, limited, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
 from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
 
 # The task that runs the helper, whose name its findings carry (#1934).
@@ -83,26 +70,110 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 LABEL = "audit:mutants: go"
 MODULE = "example.com/p"
-# The CPUs the planted machine has, so the suites running at once.
+# The CPUs the planted machine has, so the mutants judged at once.
 CPUS = 4
-RED_TAIL = (
-    f"{LABEL}: red — delete code a survivor proves redundant, kill each"
-    " survivor with an assertion, add a test for each line no test"
-    " runs, or record at its site a mutant no input can tell (equivalent)"
-    " or no test can reach (unreachable):"
-    " //mutants:<equivalent|unreachable>"
-    " <type> <column> <original> <written> <reason>\n"
+FORM = (
+    "//mutants:<equivalent|unreachable> <type> <column> <original> <written> <reason>"
+)
+RED = (
+    "red — delete code a survivor proves redundant, kill each survivor with an"
+    " assertion, add a test for each line no test runs, or record at its site a"
+    " mutant no input can tell (equivalent) or no test can reach (unreachable):"
+    f" {FORM}\n"
+)
+RED_TAIL = f"{LABEL}: {RED}"
+RECORDED = Path(__file__).parents[1] / "testdata" / "gomu"
+
+# The recorded module's `a/a.go`, and the second commit's (SOURCE.md): `Pick`
+# is all that differs.
+SAME_IN_BOTH = """\
+// Package a holds a function for each thing gomu says of a mutant.
+package a
+
+import (
+\t"errors"
+\t"strings"
 )
 
-# A line that says where the shard is, whatever its task and its times.
-PROGRESS = re.compile(r".+: go: (?:measured |\S+ \(\d+ of \d+\): ).*\n")
+// Greater gives the greater of two numbers.
+func Greater(x, y int) int {
+\t//mutants:equivalent conditional_binary 5 < <= equal numbers are one answer
+\tif x < y {
+\t\treturn y
+\t}
+\treturn x
+}
 
-# What starts a test binary: the belt's tree, and the directory its CPU
-# times are kept in, one per run.
-STARTS = re.compile(
-    r"-I \S+ (limited --data \d+)"
-    r" --capped (\S+/limits)/capped --limits \2(?=\s)"
-)
+// Count adds the numbers below n.
+func Count(n int) int {
+\ttotal := 0
+\tfor i := range n {
+\t\ttotal += i
+\t}
+\tfor total > 9 {
+\t\ttotal -= 9
+\t}
+\treturn total
+}
+
+// Often says one thing four times.
+func Often(x bool) bool {
+\t//mutants:equivalent logical_binary 9 && left\\soperand x is x
+\t//mutants:equivalent logical_binary 9 && right\\soperand all four are x
+\t//mutants:equivalent logical_binary 9 && right\\soperand the first three are x
+\t//mutants:equivalent logical_binary 9 && == the first three are x, or nothing holds
+\t//mutants:equivalent logical_binary 9 && == the first two are x, or nothing holds
+\treturn x && x && x && x
+}
+
+// Write writes a word to a builder, which cannot fail.
+func Write(b *strings.Builder, word string) int {
+\t//mutants:unreachable empty_block 47 {...} {} a builder never fails a write
+\tif _, err := b.WriteString(word); err != nil {
+\t\tlost := len(word) + 1
+\t\treturn lost * 2
+\t}
+\treturn 0
+}
+
+// Each calls f, and cannot fail.
+func Each(f func()) error {
+\tf()
+\treturn nil
+}
+
+// Calls counts how often Each calls.
+func Calls() (int, error) {
+\tn := 0
+\t//mutants:unreachable branch_condition 2 err\\s!=\\snil false Each returns nil
+\tif err := Each(func() { n++ }); err != nil {
+\t\treturn n - 1, errors.Join(err, err)
+\t}
+\treturn n, nil
+}
+
+"""
+SOURCE = f"""{SAME_IN_BOTH}// Pick gives x, and 3 at most.
+func Pick(x int) int {{
+\t//mutants:equivalent conditional_binary 5 > >= 3 is 3
+\tif x > 3 {{
+\t\treturn 3
+\t}}
+\treturn x
+}}
+"""
+CHANGED_SOURCE = f"""{SAME_IN_BOTH}// Pick gives x, from 0 to 3, and a zero beside it.
+func Pick(x int) (held [1 + 1]int) {{
+\tfor x > 3 {{
+\t\tx--
+\t}}
+\tif x < 0 {{
+\t\tx = 0
+\t}}
+\theld[0] = x
+\treturn held
+}}
+"""
 
 REAL_GO_STUB = """#!/usr/bin/env bash
 printf 'go %s\\n' "$*" >> "${PLANT_LOG}"
@@ -119,18 +190,6 @@ case "$*" in
     cat "${PLANT_LIST}"
     exit "${PLANT_LIST_STATUS:-0}"
     ;;
-  test*)
-    printf 'test sees %s from %s\n' "$(command -v go)" "$(pwd -P)" >> "${PLANT_LOG}"
-    [[ -z ${PLANT_TEST_NOISE:-} ]] || printf '%s\n' "${PLANT_TEST_NOISE}" >&2
-    for a in "$@"; do
-      [[ ${a} != -coverprofile=* || ! -f ${PLANT_COVER} ]] \\
-        || cp "${PLANT_COVER}" "${a#-coverprofile=}"
-      [[ -z ${PLANT_BASELINE_CAPPED:-} || ${a} != *" --limits "* ]] \\
-        || printf "${PLANT_BASELINE_CAPPED}" >> "${a##* }/capped"
-    done
-    cat "${PLANT_BASELINE}"
-    exit "${PLANT_TEST_STATUS:-0}"
-    ;;
   *) exit 99 ;;
 esac
 """
@@ -144,82 +203,20 @@ GOMU_STUB = """#!/usr/bin/env bash
 printf 'gomu %s\\n' "$*" >> "${PLANT_LOG}"
 printf 'cwd %s\\n' "$(pwd -P)" >> "${PLANT_LOG}"
 printf 'sees %s\\n' "$(command -v go)" >> "${PLANT_LOG}"
-# gomu v0.3.0's FindIgnoreFile (internal/ignore/parser.go): from the
-# target, or its directory when the target is a file, walk up to the
-# first directory holding a .gomuignore; a relative target resolves
-# against the CWD first (filepath.Abs).
-dir=$2
-[[ -d ${dir} ]] || dir=$(dirname "${dir}")
-[[ ${dir} == /* ]] || dir="${PWD}/${dir}"
-while [[ ! -f ${dir}/.gomuignore && ${dir} != / ]]; do dir=$(dirname "${dir}"); done
-found="${dir}/.gomuignore"
-[[ ! -f ${found} ]] || printf 'ignore %s\\n' "${found}" >> "${PLANT_LOG}"
-base=$(basename "$2" .go)
-if [[ " $* " == *" --dry-run "* ]]; then
-  if [[ -f ${PLANT_REPORTS}/${base}.dry ]]; then
-    cat "${PLANT_REPORTS}/${base}.dry"
-  else
-    printf '\\nTotal: 0 mutant(s) across 0 file(s)\\n'
-  fi
-  exit "${PLANT_DRY_STATUS:-0}"
-fi
-[[ ! -f ${PLANT_REPORTS}/${base}.log ]] || cat "${PLANT_REPORTS}/${base}.log"
-[[ ! -f ${PLANT_REPORTS}/${base}.err ]] || cat "${PLANT_REPORTS}/${base}.err" >&2
-json="${PLANT_REPORTS}/${base}.json"
-[[ ! -f ${json} ]] || cp "${json}" mutation-report.json
-[[ -z ${PLANT_CPU_ENDED:-} ]] || {
-  exec_flag="${!#}"
-  printf "${PLANT_CPU_ENDED}" >> "${exec_flag##* }/ended"
-}
-[[ -z ${PLANT_CAPPED:-} ]] || {
-  exec_flag="${!#}"
-  printf "${PLANT_CAPPED}" >> "${exec_flag##* }/capped"
-}
+[[ ! -f ${PLANT_SAID} ]] || cat "${PLANT_SAID}" >&2
+[[ ! -f ${PLANT_REPORT} ]] || cp "${PLANT_REPORT}" mutation-report.json
+mkdir -p .gomu
+echo '{}' > .gomu/results.json
 [[ -z ${PLANT_GOMU_STOPS:-} ]] || { kill -TERM "${PPID}"; exec sleep 600; }
-echo '{}' > .gomu_history.json
 exit "${PLANT_GOMU_STATUS:-0}"
 """
-
-COMPILE_ERROR = (
-    "Compilation failed: compilation error: # example.com/p/a\n"
-    "./a.go:9:9: missing return\n"
-)
-SHIM_ERROR = (
-    "Compilation failed: compilation error: mise ERROR No version is set for shim: go\n"
-)
-# What gomu v0.3.0 says where it does not find what to change, and where
-# Go's formatter refuses the mutant (RECORDED holds two of the second).
-TARGET_ERROR = (
-    "Failed to prepare mutation: failed to create mutated file: failed to"
-    " apply mutant: failed to find mutation target at f.go:3:4"
-)
-FORMAT_ERROR = (
-    "Failed to prepare mutation: failed to create mutated file: failed to"
-    " apply mutant: failed to write mutated file: format.Node internal error"
-    " (9:7: expected operand, found ':' (and 1 more errors))"
-)
-# The `output` gomu v0.3.0 gives a mutant whose test package go1.27.5 does
-# not build, around the compiler's lines (recorded, #3209: a constant the
-# test uses as an array's size); its `error` is `exit status 1`.
-UNBUILT = (
-    "# example.com/p/a [example.com/p/a.test]\n{}"
-    "FAIL\texample.com/p/a [build failed]\nFAIL\n"
-)
-# The compiler's, of two of its mutants: `+` to `*`, and `+` to `-`.
-ONE_OUT = "./a_test.go:5:24: index 1 is out of bounds (>= 1)"
-BOTH_OUT = (
-    "./a_test.go:5:21: index 0 is out of bounds (>= 0)\n"
-    "./a_test.go:5:24: index 1 is out of bounds (>= 0)"
-)
-# gomu v0.3.0's own report of one `select` in a file that groups its
-# imports (tests/testdata/SOURCE.md): 4 mutants, two of them ERROR.
-RECORDED = Path(__file__).parents[1] / "testdata" / "gomu-0.3.0-report.json"
 MISE_STUB = """#!/usr/bin/env bash
 case "$*" in
   "which gomu") printf '%s\\n' "${PLANT_REAL_GOMU}" ;;
   *) echo "mise ERROR shim refused: $*" >&2; exit 2 ;;
 esac
 """
+
 
 A_GO = """package a
 
@@ -234,10 +231,8 @@ func Sign(x int) int {
 \treturn 1
 }
 """
-ABOVE = (
-    "\t//mutants:equivalent conditional 9 < <= zero takes either branch\n\tif x < 0 {"
-)
 IF_LINE = "\tif x < 0 {"
+ABOVE = f"\t//mutants:equivalent conditional 5 < <= zero is either\n{IF_LINE}"
 B_GO = """package b
 
 func Twice(x int) int {
@@ -256,84 +251,22 @@ def clean_env(*, env: support.Env) -> dict[str, str]:
     return env(MISE_TASK_NAME=TASK)
 
 
-def limits_line(
-    cpu: int = 0, capped: int = 0, timed_out: int = 0, *, label: str = LABEL
-) -> str:
-    """Spell the line that says what ended at a limit (#3176).
-
-    Returns:
-        The line, newline included.
-
-    """
-    return (
-        f"{label}: ended at a limit: {cpu} test runs by the CPU limit,"
-        f" {capped} by the memory cap,"
-        f" {timed_out} mutants by the tool's own timeout\n"
-    )
-
-
 def summary_line(
-    counts: tuple[int, int, int, int, int, int],
-    *,
-    cpu: int = 0,
-    capped: int = 0,
-    timed_out: Sequence[str] = (),
+    counts: tuple[int, int, int, int, int, int], *, label: str = LABEL
 ) -> str:
-    """Spell the leg's last lines for a whole (unsharded) run.
-
-    They are its summary, and what ended at a limit.
+    """Spell the verdict's last line.
 
     `counts` is mutants, killed, survived, not covered, not viable,
     excluded.
 
     Returns:
-        The lines, newlines included.
+        The line, newline included.
 
     """
     total, killed, survived, uncovered, viable, excluded = counts
     return (
-        f"{LABEL}: {total} mutants, {killed} killed, {survived} survived,"
+        f"{label}: {total} mutants, {killed} killed, {survived} survived,"
         f" {uncovered} not covered, {viable} not viable, {excluded} excluded\n"
-        f"{''.join(f'{LABEL}: timed out: {site}\n' for site in timed_out)}"
-        f"{limits_line(cpu, capped, len(timed_out))}"
-    )
-
-
-def measuring(count: int = 2) -> str:
-    """Spell the coverage line for a whole run.
-
-    Returns:
-        The line, newline included.
-
-    """
-    return f"{LABEL}: measuring coverage of {count} package(s)\n"
-
-
-def each_test() -> str:
-    """Spell what starts each test binary, in `Planted.calls`' words.
-
-    Returns:
-        go's `-exec` and the belt's `limited`, as the stub log joins them.
-
-    """
-    held = "--data 2147483648 --capped LIMITS/capped --limits LIMITS"
-    return f"-exec {sys.executable} -I BELT limited {held}"
-
-
-def called(file: Path, seconds: int, at_once: int = CPUS) -> str:
-    """Spell the stub log's line for one file's `gomu run`.
-
-    A mutant's `go test` stops at its first failing test (#3136) and ends
-    itself at the limit; gomu's own timeout is twice that (#3164).
-
-    Returns:
-        The line, for mutants limited to `seconds`.
-
-    """
-    return (
-        f"gomu run {file} --workers {at_once} --timeout {2 * seconds}"
-        " --incremental=false --output json --fail-on-gate=false"
-        f" -- -failfast -timeout {seconds}s {each_test()}"
     )
 
 
@@ -347,7 +280,7 @@ exec "$@"
 # program, whose path follows `limited --scope`.
 BELT_STUB = """\
 import os, sys
-with open({log!r}, "a") as log:
+with open(os.environ["PLANT_LOG"], "a") as log:
     print(*sys.argv[1:], file=log)
 os.execv(sys.argv[3], sys.argv[3:])
 """
@@ -358,37 +291,54 @@ class Row(NamedTuple):
 
     status: str
     line: int
-    kind: str
-    column: int = 9
+    kind: str = "conditional"
+    column: int = 5
     original: str = "<"
     mutated: str = "<="
+    path: str = "a/a.go"
+    span: tuple[int, int] = (1, 2)
+    error: str = ""
+    output: str = ""
+
+
+KILLED = Row("KILLED", 4, "arithmetic")
 
 
 @dataclass(frozen=True)
 class Ran:
-    """One run of the leg: its status and what it printed.
-
-    `stdout` is without the lines that say where the shard is, which are
-    `progress`.
-    """
+    """One run of the leg: its status and what it printed."""
 
     returncode: int
     stdout: str
     stderr: str
-    progress: str
 
 
-def parted(out: str) -> tuple[str, str]:
-    """Part the lines that say where the shard is from the rest.
+@pytest.fixture(scope="module")
+def stubs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Plant the stand-ins once: a row's own answers are in its environment.
+
+    macOS checks a new program the first time it runs, about a second for
+    a row's five.
 
     Returns:
-        The rest, and those lines, each in the order printed.
+        The directory of `goroot/bin`, `shims` and the belt's `belt`.
 
     """
-    lines = out.splitlines(keepends=True)
-    said = [line for line in lines if PROGRESS.fullmatch(line)]
-    rest = [line for line in lines if not PROGRESS.fullmatch(line)]
-    return "".join(rest), "".join(said)
+    folder = tmp_path_factory.mktemp("stubs")
+    for path, body in {
+        "goroot/bin/go": REAL_GO_STUB,
+        "shims/go": SHIM_GO_STUB,
+        "shims/gomu": GOMU_STUB,
+        "shims/systemd-run": SYSTEMD_STUB,
+        "belt/__main__.py": BELT_STUB,
+        "mise/mise": MISE_STUB,
+    }.items():
+        stub = folder / path
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(body)
+        stub.chmod(0o755)
+    (folder / "mise" / "gomu").symlink_to(folder / "mise" / "mise")
+    return folder
 
 
 class Planted:
@@ -397,12 +347,13 @@ class Planted:
     def __init__(
         self,
         tmp_path: Path,
+        stubs: Path,
         *,
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
     ) -> None:
-        """Plant the module, the stubs and the default answers."""
+        """Plant the adopting module, the stubs and the default answers."""
         self.make_env = env
         self.monkeypatch = monkeypatch
         monkeypatch.setattr(sys, "platform", "linux")
@@ -412,60 +363,37 @@ class Planted:
         self.tree = self.tmp / "tree"
         (self.tree / "a").mkdir(parents=True)
         (self.tree / "b").mkdir()
-        self.goroot = self.tmp / "goroot"
-        (self.goroot / "bin").mkdir(parents=True)
-        shims = self.tmp / "shims"
-        shims.mkdir()
-        self.shims = shims
-        for path, body in {
-            self.goroot / "bin" / "go": REAL_GO_STUB,
-            shims / "go": SHIM_GO_STUB,
-            shims / "gomu": GOMU_STUB,
-            shims / "systemd-run": SYSTEMD_STUB,
-        }.items():
-            path.write_text(body)
-            path.chmod(0o755)
-        self.reports = self.tmp / "reports"
-        self.reports.mkdir()
-        # (package, line) to the `error` gomu writes for that mutant.
-        self.errors: dict[tuple[str, int], str] = {}
-        # The same, for its `output`.
-        self.outputs: dict[tuple[str, int], str] = {}
-        self.summary = self.tmp / "summary"
-        self.summary.mkdir()
+        self.root = self.tree.resolve()
+        self.goroot = stubs / "goroot"
+        self.shims = stubs / "shims"
+        self.mise = stubs / "mise"
+        # What gomu says, and the report it leaves.
+        self.said = self.tmp / "said"
+        self.planned = self.tmp / "report.json"
+        self.kept = self.tmp / "deep" / "kept"
         self.log = self.tmp / "log"
         self.log.touch()
-        belt = self.tmp / "belt"
-        belt.mkdir()
-        (belt / "__main__.py").write_text(BELT_STUB.format(log=str(self.log)))
-        monkeypatch.setattr(limited, "ROOT", belt)
+        monkeypatch.setattr(limited, "ROOT", stubs / "belt")
         self.listing = self.tmp / "list"
-        self.cover = self.tmp / "cover.out"
-        self.baseline = self.tmp / "baseline"
+        self.listing.write_text(
+            f"{MODULE}/a\t{self.root}/a\ta.go\n{MODULE}/b\t{self.root}/b\tb.go\n"
+        )
         # What the row's environment adds to the suite's.
         self.env = {
-            "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+            "PATH": f"{self.shims}{os.pathsep}{os.environ['PATH']}",
             "PLANT_GOROOT": str(self.goroot),
             "PLANT_LOG": str(self.log),
             "PLANT_LIST": str(self.listing),
-            "PLANT_COVER": str(self.cover),
-            "PLANT_BASELINE": str(self.baseline),
-            "PLANT_REPORTS": str(self.reports),
+            "PLANT_SAID": str(self.said),
+            "PLANT_REPORT": str(self.planned),
         }
+        # The commit a change starts from, once there is one.
+        self.base = ""
         self.git("init", "-q")
-        root = self.tree.resolve()
-        self.root = root
-        self.listing.write_text(
-            f"{MODULE}/a\t{root}/a\ta.go\n{MODULE}/b\t{root}/b\tb.go\n"
-        )
-        self.cover_lines(a=[(3, 5, 1), (7, 12, 1)], b=[(3, 5, 1)])
-        self.baseline.write_text(
-            f"ok  \t{MODULE}/a\t0.5s\tcoverage: 100.0% of statements\n"
-            f"ok  \t{MODULE}/b\t12.3s\tcoverage: 100.0% of statements\n"
-        )
         self.write("go.mod", f"module {MODULE}\n")
         self.write("a/a.go", A_GO)
         self.write("b/b.go", B_GO)
+        self.write(".gomuignore", "# no patterns: records live at their sites\n")
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree, scrubbed of the caller's git state."""
@@ -478,64 +406,47 @@ class Planted:
         (self.tree / name).write_text(text)
         self.git("add", name)
 
-    def adopt(
-        self, ignore: str = "# no patterns: records live at their sites\n"
-    ) -> None:
-        """Track the adoption file at the root."""
-        self.write(".gomuignore", ignore)
+    def commit(self, subject: str) -> None:
+        """Commit what is tracked."""
+        self.git("commit", "-q", "-m", subject)
 
-    def cover_lines(self, **files: list[tuple[int, int, int]]) -> None:
-        """Plant the profile: per package, (first line, last line, count)."""
-        lines = ["mode: set"]
-        for pkg, blocks in files.items():
-            lines.extend(
-                f"{MODULE}/{pkg}/{pkg}.go:{first}.1,{last}.2 1 {count}"
-                for first, last, count in blocks
-            )
-        self.cover.write_text("\n".join(lines) + "\n")
+    def above(self, *records: str, trailing: str = "") -> None:
+        """Write records over a/a.go's `if`, and text after it."""
+        lines = "".join(f"\t{record}\n" for record in records)
+        self.write("a/a.go", A_GO.replace(IF_LINE, f"{lines}{IF_LINE}{trailing}"))
 
-    def report(
-        self,
-        pkg: str,
-        *results: tuple[str, int, str] | Row,
-        total: int | None = None,
-    ) -> None:
-        """Plant gomu's report for one file: a `Row`'s fields per mutant."""
-        body = {
-            "totalFiles": 1,
-            "processedFiles": 1,
-            "totalMutants": len(results) if total is None else total,
-            "results": [
-                {
-                    "mutant": {
-                        "id": f"{pkg}-{i}",
-                        "filePath": f"{self.root}/{pkg}/{pkg}.go",
-                        "line": row.line,
-                        "column": row.column,
-                        "type": row.kind,
-                        "original": row.original,
-                        "mutated": row.mutated,
-                    },
-                    "status": row.status,
-                    # gomu leaves out each of the two that is empty.
-                    **{
-                        name: text
-                        for name, said in (
-                            ("error", self.errors),
-                            ("output", self.outputs),
-                        )
-                        if (text := said.get((pkg, row.line)))
-                    },
-                }
-                for i, row in enumerate(starmap(Row, results))
-            ],
-        }
-        (self.reports / f"{pkg}.json").write_text(json.dumps(body))
+    def report(self, *rows: Row) -> None:
+        """Plant gomu's report of one part: a `Row`'s fields per mutant."""
+        self.planned.write_text(
+            json.dumps({
+                "totalMutants": len(rows),
+                "results": [
+                    {
+                        "mutant": {
+                            "filePath": row.path,
+                            "line": row.line,
+                            "column": row.column,
+                            "type": row.kind,
+                            "original": row.original,
+                            "mutated": row.mutated,
+                            "startOffset": row.span[0],
+                            "endOffset": row.span[1],
+                        },
+                        "status": row.status,
+                        # gomu leaves out each of the two that is empty.
+                        **({"error": row.error} if row.error else {}),
+                        **({"output": row.output} if row.output else {}),
+                    }
+                    for row in rows
+                ],
+            })
+        )
 
-    def clean_reports(self) -> None:
-        """Plant an all-killed report for both packages."""
-        self.report("a", ("KILLED", 4, "arithmetic"), ("KILLED", 8, "conditional"))
-        self.report("b", ("KILLED", 4, "arithmetic"))
+    def recorded(self, name: str) -> None:
+        """Plant a recorded report, and the source it was made of."""
+        text = decoded.text_file(RECORDED / name)
+        self.planned.write_text(text.replace("/probe", str(self.root)))
+        self.write("a/a.go", SOURCE)
 
     def run_leg(self, *argv: str) -> Ran:
         """Run the leg in the planted tree, in this process.
@@ -550,41 +461,60 @@ class Planted:
         self.capfd.readouterr()
         status = launcher.ended(lambda: mutants_go.main([*argv]))
         out, err = self.capfd.readouterr()
-        rest, progress = parted(out)
-        return Ran(status, rest, err, progress)
+        return Ran(status, out, err)
 
     def calls(self, prefix: str) -> list[str]:
         """Read the stub log's lines that start with `prefix`.
-
-        The belt's tree and the run's directory of CPU times are the row's
-        own, so each is one word.
 
         Returns:
             The matching lines.
 
         """
-        lines = STARTS.sub(
-            r"-I BELT \1 --capped LIMITS/capped --limits LIMITS",
-            self.log.read_text(),
-        ).splitlines()
+        lines = self.log.read_text().splitlines()
         return [line for line in lines if line.startswith(prefix)]
 
+    def branch(self) -> None:
+        """Make what is tracked the change's base."""
+        self.commit("base")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        said = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.tree,
+            env=clean_env(env=self.make_env),
+            text=True,
+        )
+        self.base = said.strip()
 
-def weekly(root: Path) -> int:
-    """Run the whole leg on a root that need not be the working directory.
+    def since(self, got: Ran) -> str:
+        """Take the line that names the change's base off what a run printed.
 
-    Returns:
-        Its status.
+        Returns:
+            The rest.
 
-    """
-    whole = (1, 1)
-    work = partial(mutants_go.mutated, root, whole, gating=False)
-    return mutants_go.run(root, whole, work)
+        """
+        line = f"{GATED}: judging what changed since {self.base}\n"
+        assert got.stdout.startswith(line)
+        return got.stdout.removeprefix(line)
+
+    def listed(self, runners: int = 4) -> tuple[Ran, dict[str, str]]:
+        """Run `listing` as its job does.
+
+        Returns:
+            The run, and what it wrote to the step's output.
+
+        """
+        output = self.tmp / "output"
+        output.touch()
+        self.env["GITHUB_OUTPUT"] = str(output)
+        got = self.run_leg("listing", str(runners))
+        pairs = (line.split("=", 1) for line in output.read_text().splitlines())
+        return got, dict(pairs)
 
 
 @pytest.fixture
 def planted(
     tmp_path: Path,
+    stubs: Path,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -595,26 +525,19 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Planted(tmp_path, stubs, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
-def test_no_gomuignore_skips_clean_by_name(
-    planted: Planted, flushed: Callable[[], support.Flushed]
-) -> None:
-    """Without the adoption file nothing runs, and the totals hear so.
+# --- adoption, and what takes a mutant out of the count ---
 
-    The summary directory is made with every parent it lacks.
-    """
-    folder = planted.summary / "deep" / "er"
-    planted.env["MUTANTS_SUMMARY_DIR"] = str(folder)
-    out = flushed()
+
+def test_no_gomuignore_skips_clean_by_name(planted: Planted) -> None:
+    """Without the adoption file nothing runs."""
+    planted.git("rm", "-qf", ".gomuignore")
     got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
     line = f"{LABEL}: no .gomuignore tracked, skipped\n"
-    assert (out.at, out.getvalue()) == ([line], line)
-    assert not got.stderr
+    assert got == Ran(0, line, "")
     assert not planted.log.read_text()
-    assert (folder / "go.tsv").read_text() == "1/1\tskipped\n"
 
 
 def test_the_adopting_file_or_the_skip(
@@ -635,1591 +558,236 @@ def test_the_adopting_file_or_the_skip(
     assert GOMU.adoption(bare) == Skip("no .gomuignore tracked")
 
 
-def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> None:
-    """A pattern drops whole files from the run and the count."""
-    planted.adopt("# reason\nb/\n")
+@pytest.mark.parametrize(
+    ("path", "text", "where"),
+    [
+        (".gomuignore", "# reason\nb/\n", "pattern in .gomuignore:2: b/"),
+        ("a/.gomuignore", "a.go\n", "pattern in a/.gomuignore:1: a.go"),
+        ("a/a.go", f"{A_GO}//gomu:ignore\n", "//gomu:ignore at a/a.go:13"),
+        (
+            "a/a_test.go",
+            "package a\n\nvar x = 1 //gomu:ignore:branch why\n",
+            "//gomu:ignore at a/a_test.go:3",
+        ),
+    ],
+    ids=["root", "nested", "comment", "comment-of-a-mutator"],
+)
+def test_what_takes_a_mutant_out_of_the_count_is_red_by_name(
+    planted: Planted, path: str, text: str, where: str
+) -> None:
+    """A pattern, or gomu's own comment, by its file and line; gomu never runs."""
+    planted.write(path, text)
     got = planted.run_leg()
-    assert got.returncode == 1
-    assert not got.stdout
-    assert got.stderr == (
-        f"{LABEL}: pattern in .gomuignore:2: b/\n"
-        "  a .gomuignore pattern drops whole files from the run and the count;\n"
-        "  record the mutant at its site instead:"
-        " //mutants:<equivalent|unreachable>"
-        " <type> <column> <original> <written> <reason>\n"
+    assert got == Ran(
+        1,
+        "",
+        f"{LABEL}: {where}\n"
+        "  it takes mutants out of the run and the count, with no reason\n"
+        f"  asked; record the mutant at its site instead: {FORM}\n",
     )
     assert planted.calls("gomu") == []
 
 
-def test_a_pattern_in_a_nested_gomuignore_is_red_by_name(planted: Planted) -> None:
-    """Gomu walks up from each file, so a nested file applies too."""
-    planted.adopt()
-    planted.write("a/.gomuignore", "a.go\n")
+def test_every_line_that_leaves_mutants_out_is_named(planted: Planted) -> None:
+    """The patterns, then the comments."""
+    planted.write(".gomuignore", "b/\nc/\n")
+    planted.write("a/a.go", "package a //gomu:ignore\n")
     got = planted.run_leg()
-    assert got.returncode == 1
-    assert f"{LABEL}: pattern in a/.gomuignore:1: a.go\n" in got.stderr
-    assert planted.calls("gomu") == []
-
-
-def test_clean_run_is_green_with_the_summary(planted: Planted) -> None:
-    """Killed and timed out are killed; not viable is its own count."""
-    planted.adopt()
-    planted.errors["a", 9] = COMPILE_ERROR
-    planted.errors["a", 10] = COMPILE_ERROR
-    planted.report(
-        "a",
-        ("KILLED", 4, "arithmetic"),
-        ("TIMED_OUT", 8, "conditional"),
-        ("NOT_VIABLE", 9, "return"),
-        ("NOT_VIABLE", 10, "return"),
-    )
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert got.stdout == (
-        measuring()
-        + summary_line((5, 3, 0, 0, 2, 0), timed_out=["a/a.go:8:9 conditional < -> <="])
-    )
-    assert not got.stderr
-    assert (planted.summary / "go.tsv").read_text() == "1/1\t5\t3\t0\t0\twhole\n"
-
-
-def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
-    """A covered survivor is named with its site and mutator."""
-    planted.adopt()
-    planted.report("a", ("KILLED", 4, "arithmetic"), ("SURVIVED", 8, "boundary_value"))
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: a/a.go:8:9 boundary_value < -> <=\n"
-        + summary_line((3, 2, 1, 0, 0, 0))
-    )
-    assert got.stderr == RED_TAIL
-    # The leg's own status: `belt mutants` reads it in process.
-    assert mutants_go.main([]) == 1
-
-
-def test_a_survivor_no_test_runs_is_not_covered(planted: Planted) -> None:
-    """Gomu says SURVIVED; the profile says no test executed the line."""
-    planted.adopt()
-    planted.cover_lines(a=[(3, 5, 1), (7, 12, 0)], b=[(3, 5, 1)])
-    planted.report(
-        "a",
-        ("KILLED", 4, "arithmetic"),
-        ("SURVIVED", 9, "return"),
-        ("SURVIVED", 10, "return"),
-    )
-    planted.report("b", ("SURVIVED", 4, "arithmetic"))
-    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: b/b.go:4:9 arithmetic < -> <=\n"
-        + f"{LABEL}: not covered: a/a.go:9:9 return < -> <=\n"
-        + f"{LABEL}: not covered: a/a.go:10:9 return < -> <=\n"
-        + summary_line((4, 1, 1, 2, 0, 0))
-    )
-    assert got.stderr == RED_TAIL
-    # Red is survived and not covered together: 1 + 2.
-    assert (planted.summary / "go.tsv").read_text() == "1/1\t4\t1\t3\t0\twhole\n"
-
-
-def test_a_survivor_the_profile_is_silent_about_is_a_survivor(
-    planted: Planted,
-) -> None:
-    """A line in no block, run or not: no word that a test misses it."""
-    planted.adopt()
-    planted.cover_lines(a=[(3, 5, 1), (7, 7, 1), (9, 12, 0)], b=[(3, 5, 1)])
-    planted.report(
-        "a",
-        ("SURVIVED", 8, "conditional_binary"),
-        ("SURVIVED", 9, "return"),
-    )
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: a/a.go:8:9 conditional_binary < -> <=\n"
-        + f"{LABEL}: not covered: a/a.go:9:9 return < -> <=\n"
-        + summary_line((3, 1, 1, 1, 0, 0))
-    )
-    assert got.stderr == RED_TAIL
-
-
-@pytest.mark.parametrize(
-    "blocks",
-    [[(3, 9, 1), (9, 12, 0)], [(3, 9, 0), (9, 12, 1)]],
-    ids=["ran-first", "ran-last"],
-)
-def test_a_survivor_in_a_run_and_an_unrun_block_is_covered(
-    planted: Planted, blocks: list[tuple[int, int, int]]
-) -> None:
-    """Two blocks share a line: a test ran one, so a test ran the line."""
-    planted.adopt()
-    planted.cover_lines(a=blocks, b=[(3, 5, 1)])
-    planted.report("a", ("SURVIVED", 9, "return"))
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: a/a.go:9:9 return < -> <=\n"
-        + summary_line((2, 1, 1, 0, 0, 0))
-    )
-
-
-@pytest.mark.parametrize(
-    ("status", "error", "output", "why"),
-    [
-        ("ERROR", TARGET_ERROR, "", f"gomu did not judge it: {TARGET_ERROR}"),
-        (
-            "ERROR",
-            COMPILE_ERROR,
-            "",
-            f"gomu did not judge it: {COMPILE_ERROR.splitlines()[0]}",
-        ),
-        ("ERROR", "", "", "gomu did not judge it: no error given"),
-        (
-            "ERROR",
-            "exit status 1",
-            UNBUILT.format(f"{ONE_OUT}\n"),
-            f"gomu did not judge it: exit status 1: {ONE_OUT}",
-        ),
-        (
-            "ERROR",
-            "exit status 1",
-            UNBUILT.format(f"{BOTH_OUT}\n"),
-            f"gomu did not judge it: exit status 1: {BOTH_OUT.splitlines()[0]}",
-        ),
-        (
-            "ERROR",
-            "exit status 1",
-            UNBUILT.format(""),
-            "gomu did not judge it: exit status 1",
-        ),
-        ("NOT_VIABLE", SHIM_ERROR, "", f"not the compiler: {SHIM_ERROR.rstrip()}"),
-        ("NOT_VIABLE", FORMAT_ERROR, "", f"not the compiler: {FORMAT_ERROR}"),
-        ("NOT_VIABLE", "", "", "not the compiler: no error given"),
-        ("SKIPPED", "no tests\nin a", "", "gomu did not judge it: no tests"),
-    ],
-    ids=[
-        "error-no-target",
-        "error-with-the-compilers-words",
-        "error-with-none",
-        "error-in-the-output",
-        "error-in-the-output-twice",
-        "error-whose-output-names-no-place",
-        "not-viable-by-a-shim",
-        "not-viable-with-the-formatters-words",
-        "not-viable-with-none",
-        "a-status-the-leg-does-not-name",
-    ],
-)
-def test_a_result_that_judged_nothing_is_red_and_says_why(
-    planted: Planted, status: str, error: str, output: str, why: str
-) -> None:
-    """Not viable is the status and Go's own words for it together (#3209)."""
-    planted.adopt()
-    planted.errors["a", 9] = error
-    planted.outputs["a", 9] = output
-    planted.report("a", ("KILLED", 4, "arithmetic"), (status, 9, "return"))
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == measuring() + summary_line((3, 2, 0, 0, 0, 0))
-    assert got.stderr == (
-        f"{LABEL}: not judged: {status}: a/a.go:9:9 return < -> <= — {why}\n" + RED_TAIL
-    )
-
-
-def test_a_mutant_gos_formatter_refused_is_not_viable(planted: Planted) -> None:
-    """Both cases of the recorded `select`, which gomu gives ERROR (#3209)."""
-    planted.adopt()
-    recorded_report = RECORDED.read_text().replace("/probe", str(planted.root))
-    (planted.reports / "a.json").write_text(recorded_report)
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
-    got = planted.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((5, 3, 0, 0, 2, 0))
-    assert (planted.summary / "go.tsv").read_text() == "1/1\t5\t3\t0\t0\twhole\n"
-
-
-def test_a_count_gomu_did_not_report_is_not_judged(planted: Planted) -> None:
-    """Mutants counted but missing from results were never run."""
-    planted.adopt()
-    planted.report("a", ("KILLED", 4, "arithmetic"), total=5)
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: not judged: 1.json: gomu counted 5 mutants and reported 1\n"
-        + RED_TAIL
-    )
-
-
-def test_a_file_gomu_skipped_with_an_error_is_red(planted: Planted) -> None:
-    """Gomu prints "(error: ...)" for a file it skipped, and exits 0."""
-    planted.adopt()
-    planted.clean_reports()
-    (planted.reports / "b.log").write_text("[1/1] b.go (error: parse failed)\n")
-    (planted.reports / "b.json").unlink()
-    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: not judged: [1/1] b.go (error: parse failed)\n"
-        f"{LABEL}: not judged: b/b.go: gomu wrote no report\n" + RED_TAIL
-    )
-    assert not (planted.summary / "go.tsv").exists()
-
-
-def test_a_failing_gomu_shows_its_own_output_once(planted: Planted) -> None:
-    """Exit 2 on every file, as on stele's first run: the cause is shown.
-
-    A panic is written to stderr, which is read with the rest.
-    """
-    planted.adopt()
-    planted.env["PLANT_GOMU_STATUS"] = "2"
-    (planted.reports / "a.log").write_text("panic: boom\n")
-    (planted.reports / "a.err").write_text("goroutine 1 [running]:\n")
-    (planted.reports / "b.err").write_text("panic: boom\n")
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: gomu ({planted.shims}/gomu) exited 2 on a/a.go; its output:\n"
-        "    panic: boom\n"
-        "    goroutine 1 [running]:\n"
-        f"{LABEL}: not judged: a/a.go: gomu exited 2\n"
-        f"{LABEL}: not judged: b/b.go: gomu exited 2\n" + RED_TAIL
-    )
-
-
-def test_the_verdict_counts_results_never_the_reports_totals(planted: Planted) -> None:
-    """The report said killedMutants 0 beside nine KILLED results (0.3.0)."""
-    planted.adopt()
-    planted.clean_reports()
-    text = (planted.reports / "a.json").read_bytes()
-    body = decoded.as_object(decoded.load_json(text), "a.json")
-    body |= {"killedMutants": 0, "statistics": {"killed": 0, "survived": 9}}
-    (planted.reports / "a.json").write_text(json.dumps(body))
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0))
-
-
-def test_a_report_of_the_wrong_shape_is_not_judged(planted: Planted) -> None:
-    """Each field the verdict reads is refused by name, never a crash."""
-    typed = '"filePath": "/x", "line": 4, "column": 9, "type": "t"'
-    mutant = f'{typed}, "original": "<", "mutated": "<="'
-    rows = (
-        ("[]", "the report is not an object"),
-        ('{"results": "x"}', "results is not a list"),
-        ('{"totalMutants": "1"}', "totalMutants is not an integer"),
-        ('{"results": [5]}', "results[0] is not an object"),
-        ('{"results": [{"mutant": 3}]}', "results[0].mutant is not an object"),
-        (
-            '{"results": [{"mutant": {"line": 4}}]}',
-            "results[0].mutant.filePath is not a string",
-        ),
-        (
-            '{"results": [{"mutant": {"filePath": "/x", "line": true}}]}',
-            "results[0].mutant.line is not an integer",
-        ),
-        (
-            '{"results": [{"mutant": {"filePath": "/x", "line": 4}}]}',
-            "results[0].mutant.column is not an integer",
-        ),
-        (
-            '{"results": [{"mutant": {"filePath": "/x", "line": 4, "column": 9}}]}',
-            "results[0].mutant.type is not a string",
-        ),
-        (
-            f'{{"results": [{{"mutant": {{{typed}}}}}]}}',
-            "results[0].mutant.original is not a string",
-        ),
-        (
-            f'{{"results": [{{"mutant": {{{typed}, "original": "<"}}}}]}}',
-            "results[0].mutant.mutated is not a string",
-        ),
-        (
-            f'{{"results": [{{"mutant": {{{mutant}}}}}]}}',
-            "results[0].status is not a string",
-        ),
-        (
-            f'{{"results": [{{"mutant": {{{mutant}}},"status": "","error": 1}}]}}',
-            "results[0].error is not a string",
-        ),
-        (
-            f'{{"results": [{{"mutant": {{{mutant}}},"status": "","output": 1}}]}}',
-            "results[0].output is not a string",
-        ),
-        ('{"results": [], "results": []}', 'duplicate key "results"'),
-    )
-    planted.adopt()
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    for text, why in rows:
-        (planted.reports / "a.json").write_text(text)
-        got = planted.run_leg()
-        assert got.returncode == 1
-        assert got.stderr == f"{LABEL}: not judged: 1.json: {why}\n" + RED_TAIL
-
-
-@pytest.mark.parametrize(
-    "said",
-    [
-        pytest.param("FAIL\texample.com/p/a\n", id="a failing test"),
-        pytest.param("signal: killed\nFAIL\texample.com/p/a\n", id="at the memory cap"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("capped", "count"), [("", 0), ("a.test\\nb.test\\n", 2)], ids=["none", "two"]
-)
-def test_a_red_baseline_is_red_before_any_mutant(
-    planted: Planted, said: str, capped: str, count: int
-) -> None:
-    """A suite that already fails cannot judge a mutant; the cap's part is said."""
-    planted.env["PLANT_BASELINE_CAPPED"] = capped
-    planted.adopt()
-    planted.clean_reports()
-    planted.env["PLANT_TEST_STATUS"] = "1"
-    planted.baseline.write_text(said)
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{said}{LABEL}: the suite fails before any mutant (go test exited 1;"
-        f" the memory cap ended {count} test runs)\n"
-    )
-    assert planted.calls("gomu") == []
-
-
-def test_a_baseline_with_no_profile_is_red_before_any_mutant(
-    planted: Planted,
-) -> None:
-    """No profile is not a silent one: nothing is judged without it."""
-    planted.adopt()
-    planted.cover.unlink()
-    planted.report("a", ("SURVIVED", 4, "arithmetic"))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == measuring()
-    assert got.stderr == (f"{LABEL}: go test passed and wrote no coverage profile\n")
-    assert planted.calls("gomu") == []
-
-
-class Records(Planted):
-    """A record at its mutant's site, and only there."""
-
-    def survive_at_sign(self, line: int, kind: str = "conditional") -> None:
-        """Plant one covered survivor in a/a.go."""
-        self.report("a", ("KILLED", 4, "arithmetic"), ("SURVIVED", line, kind))
-        self.report("b", ("KILLED", 4, "arithmetic"))
-
-
-@pytest.fixture
-def records(
-    tmp_path: Path,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> Records:
-    """Give each row its own Records.
-
-    Returns:
-        The row's Records.
-
-    """
-    return Records(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
-
-
-def test_a_record_above_the_line_explains_it_and_is_counted(records: Records) -> None:
-    """The comment on the line above names the mutant and says why."""
-    records.adopt()
-    records.write(
-        "a/a.go",
-        A_GO.replace(IF_LINE, ABOVE),
-    )
-    records.survive_at_sign(9)
-    got = records.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert got.stdout == measuring() + summary_line((3, 2, 0, 0, 0, 1))
-
-
-def test_a_trailing_record_explains_its_own_line(records: Records) -> None:
-    """Code before the comment: the record's site is its own line."""
-    records.adopt()
-    records.write(
-        "a/a.go",
-        A_GO.replace(
-            "\tif x < 0 {",
-            "\tif x < 0 { //mutants:equivalent conditional 9 < <= zero is either",
-        ),
-    )
-    records.survive_at_sign(8)
-    got = records.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert summary_line((3, 2, 0, 0, 0, 1)) in got.stdout
-
-
-def test_a_record_with_no_reason_is_red(records: Records) -> None:
-    """An exclusion that does not say why explains nothing."""
-    records.adopt()
-    records.write(
-        "a/a.go",
-        A_GO.replace(
-            "\tif x < 0 {", "\t//mutants:equivalent conditional 9 < <=\n\tif x < 0 {"
-        ),
-    )
-    records.survive_at_sign(9)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: a/a.go:9:9 conditional < -> <=\n"
-        + summary_line((3, 2, 1, 0, 0, 0))
-    )
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent conditional gives no reason\n"
-        + RED_TAIL
-    )
-
-
-def test_a_record_of_the_wrong_type_is_red(records: Records) -> None:
-    """The record must name the surviving mutant's type."""
-    records.adopt()
-    records.write(
-        "a/a.go",
-        A_GO.replace(
-            "\tif x < 0 {",
-            "\t//mutants:equivalent return 9 < <= the sign is total\n\tif x < 0 {",
-        ),
-    )
-    records.report(
-        "a",
-        ("KILLED", 4, "arithmetic"),
-        ("SURVIVED", 9, "conditional"),
-        ("SURVIVED", 9, "branch"),
-    )
-    records.report("b", ("KILLED", 4, "arithmetic"))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent return names return 9 < <=,"
-        " but what survives here is branch 9 < <=, conditional 9 < <=\n" + RED_TAIL
-    )
-
-
-def test_a_stale_record_is_red(records: Records) -> None:
-    """A record whose mutant is now killed, or gone, must be deleted."""
-    records.adopt()
-    records.write(
-        "a/a.go",
-        A_GO.replace(IF_LINE, ABOVE),
-    )
-    records.clean_reports()
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent conditional is stale:"
-        " nothing survives at line 9 — delete it\n" + RED_TAIL
-    )
-
-
-def test_a_record_on_a_not_covered_mutant_is_still_red(records: Records) -> None:
-    """Untested is not equivalent: a test fixes it, or the other mark."""
-    records.adopt()
-    records.cover_lines(a=[(3, 5, 1), (7, 13, 0)], b=[(3, 5, 1)])
-    records.write(
-        "a/a.go",
-        A_GO.replace(IF_LINE, ABOVE),
-    )
-    records.survive_at_sign(9)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert f"{LABEL}: not covered: a/a.go:9:9 conditional < -> <=\n" in got.stdout
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent conditional records a mutant"
-        " no test runs — untested is not equivalent; add a test, or where none"
-        " can run the line, record it //mutants:unreachable\n" + RED_TAIL
-    )
-
-
-def test_a_record_on_a_line_in_no_block_explains_its_survivor(
-    records: Records,
-) -> None:
-    """The profile's silence is no word that the mutant is untested."""
-    records.adopt()
-    records.cover_lines(a=[(3, 5, 1), (7, 7, 1), (10, 13, 0)], b=[(3, 5, 1)])
-    records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
-    records.survive_at_sign(9)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((3, 2, 0, 0, 0, 1))
-
-
-# Survivors of one comparison, as gomu v0.3.0 reports `len(a) == 0`.
-EQUIVALENT = Row("SURVIVED", 9, "conditional_binary", 5, "==", "<=")
-GAP = Row("SURVIVED", 9, "conditional_binary", 5, "==", "!=")
-SITE = f"{LABEL}: a/a.go:8: //mutants:equivalent"
-AT = f"{LABEL}: survived: a/a.go:9"
-
-
-def recorded(records: Records, above: list[str], trailing: str = "") -> None:
-    """Write lines over a/a.go's `if`, and text after it, and adopt."""
-    lines = "".join(f"\t{line}\n" for line in above)
-    records.adopt()
-    records.write("a/a.go", A_GO.replace(IF_LINE, f"{lines}{IF_LINE}{trailing}"))
-    records.report("b", ("KILLED", 4, "arithmetic"))
-
-
-@pytest.mark.parametrize(
-    ("record", "survivors", "left"),
-    [
-        (
-            "conditional_binary 5 == <= a length is never negative",
-            [EQUIVALENT, GAP],
-            ["5 conditional_binary == -> !="],
-        ),
-        (
-            "conditional_binary 5 == <= a length is never negative",
-            [EQUIVALENT._replace(column=20), EQUIVALENT],
-            ["20 conditional_binary == -> <="],
-        ),
-        (
-            "conditional_binary 5 == <= a length is never negative",
-            [EQUIVALENT._replace(kind="other"), EQUIVALENT],
-            ["5 other == -> <="],
-        ),
-        (
-            "arithmetic_binary 9 + * the factor is one",
-            [
-                Row("SURVIVED", 9, "arithmetic_binary", 9, "-", "*"),
-                Row("SURVIVED", 9, "arithmetic_binary", 9, "+", "*"),
-            ],
-            ["9 arithmetic_binary - -> *"],
-        ),
-        (
-            r"logical_not_removal 5 ! \0 both ways end the same",
-            [
-                Row("SURVIVED", 9, "logical_not_removal", 5, "!", "-"),
-                Row("SURVIVED", 9, "logical_not_removal", 5, "!", ""),
-            ],
-            ["5 logical_not_removal ! -> -"],
-        ),
-        (
-            r"statement_removal 2 f(\s\\d) \n\t nothing reads it",
-            [Row("SURVIVED", 9, "statement_removal", 2, r"f( \d)", "\n\t")],
-            [],
-        ),
-        (
-            r"""return_zero_value 2 "a\sb" "" nothing reads it""",
-            [
-                Row("SURVIVED", 9, "return_zero_value", 2, '"a b"', '""'),
-                Row("SURVIVED", 9, "return_zero_value", 2, '"ab"', '""'),
-            ],
-            ['2 return_zero_value "ab" -> ""'],
-        ),
-    ],
-    ids=[
-        "another-operator",
-        "another-column",
-        "another-type",
-        "another-original",
-        "nothing-written",
-        "escapes",
-        "a-space-apart",
-    ],
-)
-def test_a_record_explains_the_one_mutant_it_names(
-    records: Records, record: str, survivors: list[Row], left: list[str]
-) -> None:
-    """Every other survivor on its line is a survivor still (#3130)."""
-    recorded(records, [f"//mutants:equivalent {record}"])
-    records.report("a", *survivors)
-    got = records.run_leg()
-    assert got.stdout == (
-        measuring()
-        + "".join(f"{AT}:{each}\n" for each in left)
-        + summary_line((len(survivors) + 1, 1, len(left), 0, 0, 1))
-    )
-    assert (got.returncode, got.stderr) == ((1, RED_TAIL) if left else (0, ""))
-
-
-# Two survivors of one line no test runs, and the record of the first.
-UNRUN = Row("SURVIVED", 9, "error_nilify", 3, "err", "nil")
-BESIDE = UNRUN._replace(column=20)
-UNREACHABLE = "//mutants:unreachable error_nilify 3 err nil"
-WHY = "Setenv takes this constant key"
-
-
-def unrun(records: Records) -> None:
-    """Plant a profile in which no test runs a/a.go past its first function."""
-    records.cover_lines(a=[(3, 5, 1), (7, 14, 0)], b=[(3, 5, 1)])
-
-
-def test_an_unreachable_record_explains_a_not_covered_survivor(
-    records: Records,
-) -> None:
-    """A line no test can run: green, and counted with the excluded (#3134)."""
-    recorded(records, [f"{UNREACHABLE} {WHY}"])
-    unrun(records)
-    records.report("a", UNRUN)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((2, 1, 0, 0, 0, 1))
-
-
-def test_an_unreachable_record_leaves_another_column_not_covered(
-    records: Records,
-) -> None:
-    """It explains the one mutant it names, as every record does."""
-    recorded(records, [f"{UNREACHABLE} {WHY}"])
-    unrun(records)
-    records.report("a", UNRUN, BESIDE)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (1, RED_TAIL)
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: not covered: a/a.go:9:20 error_nilify err -> nil\n"
-        + summary_line((3, 1, 0, 1, 0, 1))
-    )
-
-
-@pytest.mark.parametrize(
-    "blocks",
-    [[(3, 5, 1), (7, 13, 1)], [(3, 5, 1), (7, 7, 1), (10, 13, 0)]],
-    ids=["ran", "silent"],
-)
-def test_an_unreachable_record_on_a_survivor_is_red(
-    records: Records, blocks: list[tuple[int, int, int]]
-) -> None:
-    """The profile does not say the line is unrun, and the survivor stays one."""
-    recorded(records, [f"{UNREACHABLE} {WHY}"])
-    records.cover_lines(a=blocks, b=[(3, 5, 1)])
-    records.report("a", UNRUN)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{AT}:3 error_nilify err -> nil\n"
-        + summary_line((2, 1, 1, 0, 0, 1))
-    )
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:unreachable error_nilify records a mutant"
-        " the leg does not report NOT COVERED — kill it with an assertion, or"
-        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
-    )
-
-
-@pytest.mark.parametrize(
-    ("record", "says", "excluded"),
-    [
-        ("", "names no mutator", 0),
-        (
-            " error_nilify err nil the key is constant",
-            (
-                "error_nilify names no mutant: write its column, what it replaced"
-                " and what it wrote after its type"
-            ),
-            0,
-        ),
-        (" error_nilify 3 err nil", "error_nilify gives no reason", 0),
-        (
-            " error_nilify 3 err nil the key is constant",
-            "error_nilify is stale: nothing survives at line 9 — delete it",
-            1,
-        ),
-    ],
-    ids=["no-type", "no-column", "no-reason", "stale"],
-)
-def test_an_unreachable_record_that_explains_nothing_is_red(
-    records: Records, record: str, says: str, excluded: int
-) -> None:
-    """Held to the form and the site an equivalent one is."""
-    recorded(records, [f"//mutants:unreachable{record}"])
-    unrun(records)
-    records.report("a", UNRUN._replace(status="KILLED"))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == measuring() + summary_line((2, 2, 0, 0, 0, excluded))
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:unreachable {says}\n" + RED_TAIL
-    )
-
-
-def test_a_second_unreachable_record_of_one_mutant_is_red(records: Records) -> None:
-    """The first explains the mutant, and the second is stale."""
-    recorded(records, [f"{UNREACHABLE} {WHY}"] * 2)
-    unrun(records)
-    records.report("a", UNRUN._replace(line=10))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:9: //mutants:unreachable error_nilify is stale:"
-        " another record explains error_nilify 3 err nil at line 10"
-        " — delete it\n" + RED_TAIL
-    )
-
-
-@pytest.mark.parametrize(
-    ("count", "refused"),
-    [
-        (
-            1,
-            (
-                "9: //mutants:unreachable error_nilify records a mutant the leg"
-                " does not report NOT COVERED — kill it with an assertion, or"
-                " where no input can tell, record it //mutants:equivalent"
-            ),
-        ),
-        (
-            0,
-            (
-                "8: //mutants:equivalent conditional_binary records a mutant no test"
-                " runs — untested is not equivalent; add a test, or where none can"
-                " run the line, record it //mutants:unreachable"
-            ),
-        ),
-    ],
-    ids=["line-runs", "line-does-not"],
-)
-def test_records_of_both_marks_stacked_are_each_held_to_their_own_mutant(
-    records: Records, count: int, refused: str
-) -> None:
-    """One site for both; a line runs or does not, so one mark is right there."""
-    recorded(records, [STACK[0], f"{UNREACHABLE} {WHY}"])
-    records.cover_lines(a=[(3, 5, 1), (7, 14, count)], b=[(3, 5, 1)])
-    records.report("a", *(row._replace(line=10) for row in (EQUIVALENT, UNRUN)))
-    got = records.run_leg()
-    assert got.returncode == 1
-    red = (1, 0) if count else (0, 1)
-    assert got.stdout.endswith(summary_line((3, 1, *red, 0, 2)))
-    assert got.stderr == f"{LABEL}: a/a.go:{refused}\n" + RED_TAIL
-
-
-# An error guard no test can take, and what gomu v0.3.0 and go1.27.5's
-# profile say of it (#3155): the `if` and its brace on line 9, the return
-# on line 10, the body's end on line 11.
-ERR_GUARD = r"//mutants:unreachable branch_condition 2 err\s!=\snil false"
-NEVER = "Executable cannot fail in a running test binary"
-FORCED = Row("SURVIVED", 9, "branch_condition", 2, "err != nil", "false")
-EMPTIED = Row("SURVIVED", 9, "empty_block", 16, "{...}", "{}")
-RETURNED = Row("SURVIVED", 10, "error_nilify", 14, "err", "nil")
-GUARD_RAN = "7.2,9.16 2 1"
-FORCED_LINE = (
-    f"{LABEL}: survived: a/a.go:9:2 branch_condition err\\s!=\\snil -> false\n"
-)
-EMPTIED_LINE = f"{LABEL}: survived: a/a.go:9:16 empty_block {{...}} -> {{}}\n"
-RETURNED_LINE = f"{LABEL}: not covered: a/a.go:10:14 error_nilify err -> nil\n"
-CLAIM = f"{LABEL}: a/a.go:8: //mutants:unreachable branch_condition"
-EXPLAINED_TWICE = "is stale: another record explains"
-NOT_PLACED = (
-    "claims a branch the coverage profile does not place: more than an"
-    " init and the condition stands between the `if` and the end of its block,"
-    " a function literal or a comment — kill the mutant with an assertion, or"
-    " where no input can tell, record it //mutants:equivalent"
-)
-
-
-def guarded(
-    records: Records,
-    *blocks: str,
-    code: str = "\tif err != nil {",
-    above: tuple[str, ...] = (f"{ERR_GUARD} {NEVER}",),
-) -> None:
-    """Record a guard over its source, and a profile given block by block."""
-    recorded(records, list(above))
-    text = (records.tree / "a/a.go").read_text()
-    records.write("a/a.go", text.replace(IF_LINE, code))
-    records.cover.write_text(
-        "mode: set\n" + "".join(f"{MODULE}/a/a.go:{block}\n" for block in blocks)
-    )
-
-
-def test_a_guard_record_explains_what_follows_from_it(records: Records) -> None:
-    """The condition, the emptied body and what is in it: one record (#3155).
-
-    Whatever order the report and the profile give them in.
-    """
-    guarded(records, "12.2,14.1 1 1", "10.3,11.1 1 0", GUARD_RAN)
-    records.report("a", RETURNED, EMPTIED, FORCED)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 1))
-
-
-def test_a_guard_record_after_another_record_explains_its_branch(
-    records: Records,
-) -> None:
-    """A record that claims no guard does not end the reading."""
-    guarded(records, "3.1,5.2 1 1", GUARD_RAN, "10.3,11.1 1 0")
-    text = (records.tree / "a/a.go").read_text()
-    sum_ = "return x + y"
-    records.write(
-        "a/a.go",
-        text.replace(sum_, f"{sum_} //mutants:equivalent arithmetic 9 < <= the same"),
-    )
-    records.report("a", Row("SURVIVED", 4, "arithmetic"), FORCED, EMPTIED, RETURNED)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((5, 1, 0, 0, 0, 2))
-
-
-def test_a_guard_is_read_in_the_tree_the_leg_is_handed(records: Records) -> None:
-    """Its source is found from the root, whatever the working directory."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
-    records.report("a", FORCED, EMPTIED, RETURNED)
-    for name, value in records.env.items():
-        records.monkeypatch.setenv(name, value)
-    records.monkeypatch.chdir(records.tmp)
-    assert weekly(records.root) == 0
-
-
-@pytest.mark.parametrize(
-    ("start", "end", "want"),
-    [
-        ((2, 2), (2, 10), b"if a &&"),
-        ((2, 5), (3, 4), b"a &&\n\tb "),
-        ((1, 4), (3, 4), "é;\n\tif a &&\n\tb ".encode()),
-        ((1, 6), (1, 7), b";"),
-    ],
-    ids=["one-line", "two-lines", "three-lines", "after-two-bytes"],
-)
-def test_source_is_cut_at_gos_places(
-    start: tuple[int, int], end: tuple[int, int], want: bytes
-) -> None:
-    """From the first place up to the last, which is left out, by bytes."""
-    source = "a, é;\n\tif a &&\n\tb {\n".encode()
-    first, last = mutants_go.Place(*start), mutants_go.Place(*end)
-    assert mutants_go.between(source, first, last) == want
-
-
-def test_a_guard_record_over_a_branch_a_test_takes_is_red(records: Records) -> None:
-    """The body ran, so it can be reached, and nothing is explained."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 1")
-    records.report("a", FORCED, EMPTIED, RETURNED)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + FORCED_LINE
-        + EMPTIED_LINE
-        + f"{AT.replace(':9', ':10')}:14 error_nilify err -> nil\n"
-        + summary_line((4, 1, 3, 0, 0, 1))
-    )
-    assert got.stderr == (
-        f"{CLAIM} claims a branch no test can take, and a test takes the branch"
-        " — kill the mutant with an assertion, or where no input can tell,"
-        " record it //mutants:equivalent\n" + RED_TAIL
-    )
-
-
-@pytest.mark.parametrize("does", ["f()", "<-c"], ids=["call", "receive"])
-def test_a_guard_record_on_a_condition_that_acts_is_red(
-    records: Records, does: str
-) -> None:
-    """`false` removes a call or a receive, which no untaken branch explains."""
-    guarded(
-        records,
-        GUARD_RAN,
-        "10.3,11.1 1 0",
-        code=f"\tif {does} != nil {{",
-        above=(ERR_GUARD.replace("err", does) + f" {NEVER}",),
-    )
-    records.report("a", FORCED._replace(original=f"{does} != nil"), EMPTIED)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + FORCED_LINE.replace("err", does)
-        + EMPTIED_LINE
-        + summary_line((3, 1, 2, 0, 0, 1))
-    )
-    assert got.stderr == (
-        f"{CLAIM} claims a branch whose condition holds a call or a receive,"
-        " which `false` removes too — kill the mutant with an assertion, or"
-        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
-    )
-
-
-@pytest.mark.parametrize("ran", [1, 0], ids=["literal-ran", "literal-did-not"])
-@pytest.mark.parametrize(
-    ("code", "condition", "blocks"),
-    [
-        (
-            "\tif err := walk(func() error {\n\t\treturn nil\n\t}); err != nil {",
-            "err != nil",
-            ["9.2,9.30 1 1", "10.3,11.1 1 {}", "12.3,13.1 1 1"],
-        ),
-        (
-            "\tif err := walk(func() error { return nil }); err != nil {",
-            "err != nil",
-            ["9.2,9.30 1 1", "9.32,9.44 1 {}", "10.3,11.1 1 1"],
-        ),
-        (
-            "\tif r := walk(func() error {\n\t\treturn nil\n\t}) != nil; r {",
-            "r",
-            ["9.2,9.28 1 1", "10.3,11.1 1 {}", "12.3,13.1 1 1"],
-        ),
-    ],
-    ids=["several-lines", "one-line", "a-suffix-of-the-result-type"],
-)
-def test_a_guard_record_over_a_literal_in_its_init_is_red(
-    records: Records, code: str, condition: str, blocks: list[str], ran: int
-) -> None:
-    """The block that starts next is the literal's, and says nothing of the branch.
-
-    The profiles are go1.27.5's; a test takes each of these branches.
-    """
-    name = f"branch_condition 2 {mutants_go.word(condition)} false"
-    guarded(
-        records,
-        *(block.format(ran) for block in blocks),
-        code=code,
-        above=(f"//mutants:unreachable {name} {NEVER}",),
-    )
-    records.report("a", FORCED._replace(original=condition))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout.endswith(" -> false\n" + summary_line((2, 1, 1, 0, 0, 1)))
-    assert got.stderr == f"{CLAIM} {NOT_PLACED}\n" + RED_TAIL
-
-
-def test_a_guard_record_over_a_comment_in_its_condition_is_red(
-    records: Records,
-) -> None:
-    """The comment is no part of the condition gomu names, so it is refused."""
-    guarded(
-        records,
-        "7.2,11.5 2 1",
-        "12.3,13.1 1 0",
-        code="\tif a &&\n\t\t// why\n\t\tb {",
-        above=(ERR_GUARD.replace(r"err\s!=\snil", r"a\s&&\sb") + f" {NEVER}",),
-    )
-    records.report("a", FORCED._replace(original="a && b"))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout.endswith(" -> false\n" + summary_line((2, 1, 1, 0, 0, 1)))
-    assert got.stderr == f"{CLAIM} {NOT_PLACED}\n" + RED_TAIL
-
-
-@pytest.mark.parametrize(
-    "code",
-    ['\tif err := f("x"); err != nil {', '\tif err := f("é\u2028"); err != nil {'],
-    ids=["ascii", "bytes-are-not-characters"],
-)
-def test_a_guard_record_after_an_init_explains_its_branch(
-    records: Records, code: str
-) -> None:
-    """The condition is what follows the init, by go's columns: bytes."""
-    brace = len(code.encode())
-    guarded(records, f"7.2,9.{brace} 2 1", "10.3,11.1 1 0", code=code)
-    records.report("a", FORCED, EMPTIED._replace(column=brace), RETURNED)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 1))
-
-
-def test_a_guard_record_whose_mutant_does_not_compile_is_red(
-    records: Records,
-) -> None:
-    """Forced to `false`, a condition alone in reading a variable: NOT_VIABLE."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
-    records.errors["a", 9] = COMPILE_ERROR
-    records.report("a", FORCED._replace(status="NOT_VIABLE"), EMPTIED)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == measuring() + EMPTIED_LINE + summary_line((3, 1, 1, 0, 1, 1))
-    assert got.stderr == (
-        rf"{CLAIM} names branch_condition 2 err\s!=\snil false,"
-        " but what survives here is empty_block 16 {...} {}\n" + RED_TAIL
-    )
-
-
-@pytest.mark.parametrize("mark", ["unreachable", "equivalent"])
-def test_a_record_of_what_a_guard_record_explains_is_red(
-    records: Records, mark: str
-) -> None:
-    """One claim, one place, under whichever mark it is written again."""
-    guarded(records, GUARD_RAN, "11.3,12.1 1 0")
-    records.write(
-        "a/a.go",
-        (records.tree / "a/a.go")
-        .read_text()
-        .replace(
-            "\t\treturn -1",
-            f"\t\t//mutants:{mark} error_nilify 14 err nil {NEVER}\n\t\treturn -1",
-        ),
-    )
-    records.report("a", FORCED, EMPTIED, RETURNED._replace(line=11))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 2))
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:10: //mutants:{mark} error_nilify {EXPLAINED_TWICE}"
-        " error_nilify 14 err nil at line 11 — delete it\n" + RED_TAIL
-    )
-
-
-@pytest.mark.parametrize(
-    ("again", "names"),
-    [
-        (f"{ERR_GUARD} {NEVER}", r"branch_condition 2 err\s!=\snil false"),
-        (
-            f"//mutants:equivalent empty_block 16 {{...}} {{}} {NEVER}",
-            "empty_block 16 {...} {}",
-        ),
-    ],
-    ids=["the-guard", "its-body-emptied"],
-)
-def test_a_second_record_on_a_recorded_guard_is_red(
-    records: Records, again: str, names: str
-) -> None:
-    """A guard's own two mutants are explained once, too."""
-    first = f"{ERR_GUARD} {NEVER}"
-    guarded(records, "7.2,10.16 2 1", "11.3,12.1 1 0", above=(first, again))
-    records.report("a", FORCED._replace(line=10), EMPTIED._replace(line=10))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == measuring() + summary_line((3, 1, 0, 0, 0, 2))
-    mark, kind = again.split()[:2]
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:9: {mark} {kind} {EXPLAINED_TWICE} {names}"
-        " at line 10 — delete it\n" + RED_TAIL
-    )
-
-
-def test_a_guard_record_leaves_the_else_body_a_survivor(records: Records) -> None:
-    """`} else {` ends the body and opens another, on one line."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 0", "12.3,13.1 1 1")
-    records.report("a", FORCED, EMPTIED, EMPTIED._replace(line=11, column=9))
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (1, RED_TAIL)
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: not covered: a/a.go:11:9 empty_block {{...}} -> {{}}\n"
-        + summary_line((4, 1, 0, 1, 0, 1))
-    )
-
-
-@pytest.mark.parametrize(
-    ("line", "column"),
-    [(10, 13), (11, 4), (12, 3)],
-    ids=["the-brace-that-ends-it", "a-nested-body", "after-the-nested-body"],
-)
-def test_a_guard_record_leaves_a_later_block_of_the_body_not_covered(
-    records: Records, line: int, column: int
-) -> None:
-    """The body branches: what stands past its first block has its own record."""
-    guarded(records, GUARD_RAN, "10.3,10.13 1 0", "11.4,12.1 1 0", "12.3,13.1 1 0")
-    later = RETURNED._replace(line=line, column=column)
-    records.report("a", FORCED, EMPTIED, RETURNED._replace(column=3), later)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (1, RED_TAIL)
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: not covered: a/a.go:{line}:{column} error_nilify err -> nil\n"
-        + summary_line((5, 1, 0, 1, 0, 1))
-    )
-
-
-@pytest.mark.parametrize(
-    ("code", "blocks", "guard", "brace"),
-    [
-        (
-            "\t} else if err != nil {",
-            ["7.2,7.12 1 1", "8.3,9.1 1 1", "9.9,9.23 1 1", "10.3,11.1 1 0"],
-            Row("SURVIVED", 9, "branch_condition", 9, "err != nil", "false"),
-            (9, 23),
-        ),
-        (
-            "\tif err !=\n\t\tnil {",
-            ["7.2,10.7 2 1", "11.3,12.1 1 0"],
-            Row("SURVIVED", 9, "branch_condition", 2, "err != nil", "false"),
-            (10, 7),
-        ),
-    ],
-    ids=["else-if", "two-lines"],
-)
-def test_a_guard_record_explains_an_else_if_and_a_long_condition(
-    records: Records,
-    code: str,
-    blocks: list[str],
-    guard: Row,
-    brace: tuple[int, int],
-) -> None:
-    """Each `if` has its own block, which ends at its own brace."""
-    guarded(records, *blocks, code=code)
-    text = (records.tree / "a/a.go").read_text()
-    records.write(
-        "a/a.go",
-        text.replace("branch_condition 2", f"branch_condition {guard.column}"),
-    )
-    line, column = brace
-    records.report(
-        "a",
-        guard,
-        EMPTIED._replace(line=line, column=column),
-        RETURNED._replace(line=line + 1),
-    )
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 1))
-
-
-def test_a_guard_record_over_a_body_with_no_mutant_is_not_stale(
-    records: Records,
-) -> None:
-    """`return err` has none: the guard's own two are explained."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
-    records.report("a", FORCED, EMPTIED)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((3, 1, 0, 0, 0, 1))
-
-
-@pytest.mark.parametrize(
-    ("kind", "written"),
-    [("branch_condition", "true"), ("return_bool", "false")],
-    ids=["forced-true", "another-type"],
-)
-def test_an_unreachable_record_of_another_covered_mutant_is_red(
-    records: Records, kind: str, written: str
-) -> None:
-    """Only the condition forced to `false` is a guard's claim."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
-    text = (records.tree / "a/a.go").read_text()
-    records.write(
-        "a/a.go",
-        text.replace("branch_condition", kind).replace("nil false", f"nil {written}"),
-    )
-    records.report("a", FORCED._replace(kind=kind, mutated=written), EMPTIED)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout.endswith(EMPTIED_LINE + summary_line((3, 1, 2, 0, 0, 1)))
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:unreachable {kind} records a mutant the"
-        " leg does not report NOT COVERED — kill it with an assertion, or"
-        " where no input can tell, record it //mutants:equivalent\n" + RED_TAIL
-    )
-
-
-def test_an_equivalent_record_of_a_guard_explains_its_one_mutant(
-    records: Records,
-) -> None:
-    """The claim is the mark's: the emptied body and the return still stand."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
-    text = (records.tree / "a/a.go").read_text()
-    records.write("a/a.go", text.replace("unreachable", "equivalent"))
-    records.report("a", FORCED, EMPTIED, RETURNED)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (1, RED_TAIL)
-    assert got.stdout == (
-        measuring() + EMPTIED_LINE + RETURNED_LINE + summary_line((4, 1, 1, 1, 0, 1))
-    )
-
-
-def test_a_record_of_a_guard_no_test_reaches_is_its_one_mutants(
-    records: Records,
-) -> None:
-    """The `if` did not run: the record explains what it did at v3.0.0."""
-    guarded(records, GUARD_RAN.replace("2 1", "2 0"), "10.3,11.1 1 0")
-    records.report("a", FORCED, EMPTIED, RETURNED)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (1, RED_TAIL)
-    assert got.stdout == (
-        measuring()
-        + EMPTIED_LINE.replace("survived", "not covered")
-        + RETURNED_LINE
-        + summary_line((4, 1, 0, 2, 0, 1))
-    )
-
-
-def test_a_guard_record_explains_nothing_in_another_file(records: Records) -> None:
-    """The same places in b/b.go are another guard's."""
-    guarded(records, GUARD_RAN, "10.3,11.1 1 0")
-    with records.cover.open("a") as profile:
-        profile.write(f"{MODULE}/b/b.go:{GUARD_RAN}\n{MODULE}/b/b.go:10.3,11.1 1 0\n")
-    records.report("a", FORCED, EMPTIED, RETURNED)
-    records.report("b", EMPTIED, RETURNED)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (1, RED_TAIL)
-    assert got.stdout == (
-        measuring()
-        + (EMPTIED_LINE + RETURNED_LINE).replace("a/a.go", "b/b.go")
-        + summary_line((5, 0, 1, 1, 0, 1))
-    )
-
-
-@pytest.mark.parametrize(
-    "blocks",
-    [[], ["1.1,2.1 1 1"], [GUARD_RAN]],
-    ids=["file-not-named", "no-block-holds-it", "no-block-follows"],
-)
-def test_a_guard_record_the_profile_is_silent_about_is_red(
-    records: Records, blocks: list[str]
-) -> None:
-    """No body to read, so no word that the branch never ran."""
-    guarded(records, *blocks)
-    records.report("a", FORCED)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == measuring() + FORCED_LINE + summary_line((2, 1, 1, 0, 0, 1))
-    assert got.stderr == (
-        f"{CLAIM} records a mutant the leg does not report NOT COVERED — kill"
-        " it with an assertion, or where no input can tell, record it"
-        " //mutants:equivalent\n" + RED_TAIL
-    )
-
-
-# The three equivalent mutants of a line of three guards.
-GUARDS = [EQUIVALENT._replace(column=column) for column in (5, 20, 35)]
-STACK = [
-    f"//mutants:equivalent conditional_binary {column} == <= never negative"
-    for column in (5, 20, 35)
-]
-
-
-def test_records_stack_above_their_line(records: Records) -> None:
-    """Three records, one line, its three survivors."""
-    recorded(records, STACK)
-    records.report("a", *(row._replace(line=11) for row in GUARDS))
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((4, 1, 0, 0, 0, 3))
-
-
-@pytest.mark.parametrize("between", ["", "// a length"], ids=["blank", "comment"])
-def test_a_record_not_directly_above_code_has_no_site(
-    records: Records, between: str
-) -> None:
-    """What stands between ends the run: the record explains nothing below."""
-    recorded(records, [STACK[0], between, STACK[1]])
-    records.report("a", *(row._replace(line=11) for row in GUARDS[:2]))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: a/a.go:11:5 conditional_binary == -> <=\n"
-        + summary_line((3, 1, 1, 0, 0, 2))
-    )
-    assert got.stderr == (
-        f"{SITE} conditional_binary is stale: nothing survives at line 9"
-        " — delete it\n" + RED_TAIL
-    )
-
-
-def test_results_alike_are_one_mutant(records: Records) -> None:
-    """`a && b && c`: gomu runs the first operator's change twice."""
-    recorded(records, ["//mutants:equivalent logical_binary 9 && || the same"])
-    records.report("a", *[Row("SURVIVED", 9, "logical_binary", 9, "&&", "||")] * 2)
-    got = records.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((2, 1, 0, 0, 0, 1))
-
-
-@pytest.mark.parametrize(
-    ("statuses", "want"),
-    [
-        (["KILLED", "KILLED"], "KILLED"),
-        (["KILLED", "SURVIVED"], "SURVIVED"),
-        (["SURVIVED", "KILLED"], "SURVIVED"),
-        (["ERROR", "SURVIVED"], "SURVIVED"),
-        (["SURVIVED", "ERROR"], "SURVIVED"),
-        (["TIMED_OUT", "ERROR"], "ERROR"),
-        (["ERROR", "KILLED"], "ERROR"),
-    ],
-)
-def test_alike_results_are_killed_only_if_all_were(
-    statuses: list[str], want: str
-) -> None:
-    """A survivor if any survived; one of another mutant is kept beside it."""
-    mutant = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "&&", "||")
-    other = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "||", "&&")
-    alike = tuple(mutants_go.Result(mutant, status, "", "") for status in statuses)
-    beside = mutants_go.Result(other, "KILLED", "", "")
-    assert mutants_go.distinct((*alike, beside)) == [
-        mutants_go.Result(mutant, want, "", ""),
-        beside,
+    assert [line for line in got.stderr.splitlines() if line.startswith(LABEL)] == [
+        f"{LABEL}: pattern in .gomuignore:1: b/",
+        f"{LABEL}: pattern in .gomuignore:2: c/",
+        f"{LABEL}: //gomu:ignore at a/a.go:1",
     ]
 
 
-def test_a_second_record_of_one_mutant_is_red(records: Records) -> None:
-    """It explains nothing, and would hide the next survivor it names."""
-    recorded(records, [STACK[0]], trailing=f" {STACK[0]}")
-    records.report("a", EQUIVALENT, EQUIVALENT)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:9: //mutants:equivalent conditional_binary is stale:"
-        " another record explains conditional_binary 5 == <= at line 9"
-        " — delete it\n" + RED_TAIL
-    )
+def test_a_word_that_starts_as_gomus_comment_is_not_one(planted: Planted) -> None:
+    """As gomu reads it; vendored code is not the tree's to answer for."""
+    planted.write("a/a.go", f"{A_GO}//gomu:ignored is another word\n")
+    planted.write("NOTES.md", "//gomu:ignore quoted in prose\n")
+    (planted.tree / "vendor" / "v").mkdir(parents=True)
+    planted.write("vendor/v/v.go", "package v //gomu:ignore\n")
+    planted.report(KILLED)
+    assert planted.run_leg() == Ran(0, summary_line((1, 1, 0, 0, 0, 0)), "")
 
 
-SURVIVED_HERE = (
-    "but what survives here is branch_condition 2 len(a)\\s==\\s0 true,"
-    " conditional_binary 5 == !=, conditional_binary 5 == <=,"
-    " conditional_binary 20 == \\0"
-)
-NO_MUTANT = (
-    "names no mutant: write its column, what it replaced and what it wrote"
-    " after its type"
+# --- how gomu is run ---
+
+WEEKLY = (
+    "gomu run --incremental=false --fresh --shard {} --verify 20 --output json"
+    " --fail-on-gate=false --workers {}"
 )
 
 
-@pytest.mark.parametrize(
-    ("record", "says", "excluded"),
-    [
-        (
-            "6 == <= a length",
-            f"names conditional_binary 6 == <=, {SURVIVED_HERE}",
-            1,
-        ),
-        (
-            "5 > <= a length",
-            f"names conditional_binary 5 > <=, {SURVIVED_HERE}",
-            1,
-        ),
-        (
-            "5 == >= a length",
-            f"names conditional_binary 5 == >=, {SURVIVED_HERE}",
-            1,
-        ),
-        ("a length is never negative", NO_MUTANT, 0),
-        ("5 ==", NO_MUTANT, 0),
-        ("5 == <=", "gives no reason", 0),
-    ],
-    ids=["column", "original", "written", "old-form", "short", "no-reason"],
-)
-def test_a_record_that_names_no_survivor_says_what_survived(
-    records: Records, record: str, says: str, excluded: int
-) -> None:
-    """By the name of each, as a record would give it."""
-    recorded(records, [f"//mutants:equivalent conditional_binary {record}"])
-    records.report(
-        "a",
-        GAP._replace(column=20, mutated=""),
-        EQUIVALENT,
-        GAP,
-        Row("SURVIVED", 9, "branch_condition", 2, "len(a) == 0", "true"),
-    )
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{AT}:20 conditional_binary == -> \\0\n"
-        + f"{AT}:5 conditional_binary == -> <=\n"
-        + f"{AT}:5 conditional_binary == -> !=\n"
-        + f"{AT}:2 branch_condition len(a)\\s==\\s0 -> true\n"
-        + summary_line((5, 1, 4, 0, 0, excluded))
-    )
-    assert got.stderr == f"{SITE} conditional_binary {says}\n" + RED_TAIL
-
-
-@pytest.mark.parametrize(
-    ("text", "want"),
-    [
-        ("", r"\0"),
-        ("-", "-"),
-        (r"\0", r"\\0"),
-        ("a b", r"a\sb"),
-        (r"a\sb", r"a\\sb"),
-        ("\t\n\r", r"\t\n\r"),
-        ("\f\u2028", r"\u000c\u2028"),
-    ],
-)
-def test_a_text_is_one_word_no_other_text_shares(text: str, want: str) -> None:
-    """Whitespace escaped, a backslash doubled, and the empty text its own."""
-    assert mutants_go.word(text) == want
-
-
-def test_a_statement_is_named_on_one_line(planted: Planted) -> None:
-    """Gomu prints a removed statement as source, over several lines."""
-    planted.adopt()
-    original = "defer func() {\n\tf()\n}()"
-    planted.report(
-        "a", Row("SURVIVED", 8, "statement_removal", 2, original, "<removed>")
-    )
-    planted.report("b", ("KILLED", 4, "arithmetic"))
+def test_the_weekly_run_is_one_gomu_at_the_module_root(planted: Planted) -> None:
+    """Every mutant, nothing after `--`, the real go first, in a bare scope."""
+    planted.report(KILLED)
     got = planted.run_leg()
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: a/a.go:8:2 statement_removal"
-        + r" defer\sfunc()\s{\n\tf()\n}() -> <removed>"
-        + "\n"
-        + summary_line((2, 1, 1, 0, 0, 0))
-    )
+    assert got == Ran(0, summary_line((1, 1, 0, 0, 0, 0)), "")
+    asked = WEEKLY.format("1/1", CPUS)
+    assert planted.calls("gomu ") == [asked]
+    assert planted.calls("limited") == [f"limited --scope {planted.shims}/{asked}"]
+    assert planted.calls("cwd ") == [f"cwd {planted.root}"]
+    go = f"{planted.goroot}/bin/go"
+    assert planted.calls("sees ") == [f"sees {go}"]
+    # The packages are asked of the same go, in the same place.
+    assert planted.calls("go list") == [f"go list -f {mutants_go.LISTING} ./..."]
+    assert planted.calls("list sees") == [f"list sees {go} from {planted.root}"]
 
 
-def test_gomu_runs_with_the_real_go_first_on_path(planted: Planted) -> None:
-    """A shim first on PATH is put behind the toolchain's own go."""
-    planted.adopt()
-    planted.clean_reports()
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    want = {f"sees {planted.goroot}/bin/go"}
-    seen = set(planted.calls("sees"))
-    assert seen == want
-
-
-def test_gomu_is_called_per_file_with_a_worker_per_cpu(planted: Planted) -> None:
-    """Each file, absolute; the limit from its package's time and the workers."""
-    planted.adopt()
-    planted.clean_reports()
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    want = [
-        called(planted.root / "a/a.go", 30),
-        called(planted.root / "b/b.go", 493),
-    ]
-    assert planted.calls("gomu") == want
-
-
-def test_one_worker_where_no_cap_is_enforced(planted: Planted) -> None:
-    """Anywhere but Linux: one suite at once, the limit scaled for one, said once."""
-    planted.adopt()
-    planted.clean_reports()
+def test_one_worker_on_a_developers_machine(planted: Planted) -> None:
+    """Anywhere but Linux, and the log says so."""
     planted.monkeypatch.setattr(sys, "platform", "darwin")
+    planted.report(KILLED)
     got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert planted.calls("gomu") == [
-        called(planted.root / "a/a.go", 30, at_once=1),
-        called(planted.root / "b/b.go", 124, at_once=1),
-    ]
-    line = f"{LABEL}: one mutant at a time, with no memory cap: darwin"
-    said = f"{line} enforces none\n"
-    assert got.stdout == measuring() + said + summary_line((3, 3, 0, 0, 0, 0))
-
-
-def test_every_tool_starts_in_a_scope_with_no_cap(planted: Planted) -> None:
-    """The baseline and each gomu run: only a test binary runs mutated code."""
-    planted.adopt()
-    planted.clean_reports()
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert planted.calls("limited") == [
-        *(
-            f"limited --scope {planted.goroot}/bin/{line}"
-            for line in planted.calls("go test")
-        ),
-        *(f"limited --scope {planted.shims}/{line}" for line in planted.calls("gomu")),
-    ]
-    assert len(planted.calls("limited")) == 3
-
-
-def test_a_test_binary_is_not_known_by_its_arguments() -> None:
-    """The unmutated run's differ from a mutant's, which would find no record."""
-    flag, starting = mutants_go.each_test(Path("/run"))
-    words = shlex.split(starting)
-    assert (flag, words[3]) == ("-exec", "limited")
-    assert words[4:] == [
-        *("--data", "2147483648", "--capped", "/run/capped"),
-        *("--limits", "/run"),
-    ]
-    assert "--by-arguments" not in words
-
-
-def test_each_test_binary_is_recorded_before_any_mutant(planted: Planted) -> None:
-    """The baseline and every gomu run name one directory, there and nowhere else."""
-    planted.adopt()
-    planted.clean_reports()
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    log = planted.log.read_text().splitlines()
-    tools = [line for line in log if line.startswith(("go test", "gomu "))]
-    assert [line.split()[1] for line in tools] == ["test", "run", "run"]
-    named = [STARTS.findall(f"{line}\n") for line in tools]
-    assert len(named[0]) == 1
-    assert named == [named[0]] * 3
-    for started in (line for line in log if line.startswith("limited ")):
-        own, _, _ = started.partition(" -exec ")
-        assert "--limits" not in own
-
-
-def test_what_ended_at_a_limit_is_said(planted: Planted) -> None:
-    """Each limit's ends are counted over the whole shard, and change no count."""
-    planted.adopt()
-    planted.clean_reports()
-    planted.env["PLANT_CPU_ENDED"] = "a.test\\nb.test\\n"
-    planted.env["PLANT_CAPPED"] = "a.test\\n"
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0), cpu=4, capped=2)
+    assert got.stdout == (
+        f"{LABEL}: one mutant at a time on darwin: a developer's machine\n"
+        + summary_line((1, 1, 0, 0, 0, 0))
+    )
+    assert planted.calls("gomu ") == [WEEKLY.format("1/1", 1)]
 
 
 def test_an_uncounted_machine_has_one_worker(planted: Planted) -> None:
-    """Python answers None where it cannot count the CPUs."""
+    """Python cannot always count the CPUs."""
     planted.monkeypatch.setattr(os, "process_cpu_count", lambda: None)
-    assert mutants_go.workers() == 1
+    planted.report(KILLED)
+    assert planted.run_leg().returncode == 0
+    assert planted.calls("gomu ") == [WEEKLY.format("1/1", 1)]
 
 
-def test_a_mutant_ended_at_its_limit_is_killed(planted: Planted) -> None:
-    """The test binary's own panic, as go1.27.5 prints it, is a failed test."""
-    planted.adopt()
-    planted.clean_reports()
-    report = {
-        "totalMutants": 1,
-        "results": [
-            {
-                "mutant": {
-                    "filePath": f"{planted.root}/a/a.go",
-                    "line": 8,
-                    "column": 9,
-                    "type": "conditional",
-                    "original": "<",
-                    "mutated": "<=",
-                },
-                "status": "KILLED",
-                "output": "panic: test timed out after 2s\n\trunning tests:\n"
-                "\t\tTestHangs (2s)\n\nFAIL\texample.com/p\t2.294s\nFAIL\n",
-            }
-        ],
-    }
-    (planted.reports / "a.json").write_text(json.dumps(report))
+@pytest.mark.parametrize("had", [False, True], ids=["none", "stored-results"])
+def test_what_gomu_writes_is_taken_away(planted: Planted, *, had: bool) -> None:
+    """Its report, an older one too, and `.gomu/` unless it was the clone's."""
+    store = planted.tree / ".gomu"
+    if had:
+        store.mkdir()
+    (planted.tree / "mutation-report.json").write_text("an older run's")
+    planted.report(KILLED)
+    assert planted.run_leg().returncode == 0
+    assert not (planted.tree / "mutation-report.json").exists()
+    assert store.exists() is had
+
+
+def test_an_older_report_is_not_this_runs(planted: Planted) -> None:
+    """Gomu that writes none leaves none to read."""
+    (planted.tree / "mutation-report.json").write_text('{"totalMutants": 0}')
     got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert got.stdout == measuring() + summary_line((2, 2, 0, 0, 0, 0))
+    assert got == Ran(1, "", f"{LABEL}: gomu exited 0 and wrote no report\n")
 
 
-def test_gomu_finds_the_root_gomuignore_from_the_scratch_directory(
-    planted: Planted,
+def test_what_gomu_says_is_in_the_log_as_it_is_said(
+    planted: Planted, flushed: Callable[[], support.Flushed]
 ) -> None:
-    """The absolute file path, not the CWD, leads gomu to the adoption file."""
-    planted.adopt()
-    planted.clean_reports()
+    """Flushed, so a shard that is cut off shows how far it came (#3165)."""
+    planted.said.write_bytes(b"gomu: testing 1 mutants\nhalf a line \xe9")
+    planted.report(KILLED)
+    out = flushed()
+    assert planted.run_leg().returncode == 0
+    said = "gomu: testing 1 mutants\nhalf a line \ufffd"
+    assert out.getvalue() == said + summary_line((1, 1, 0, 0, 0, 0))
+    assert said in out.at
+
+
+@pytest.mark.usefixtures("outer_stops")
+def test_a_leg_that_is_stopped_leaves_no_file_of_gomus(planted: Planted) -> None:
+    """The stop's own status, and the tree as it was."""
+    planted.env["PLANT_GOMU_STOPS"] = "1"
+    planted.report(KILLED)
+    with pytest.raises(SystemExit) as ended:
+        planted.run_leg()
+    assert ended.value.code == 143
+    assert not (planted.tree / "mutation-report.json").exists()
+    assert not (planted.tree / ".gomu").exists()
+
+
+def test_nothing_gomu_started_outlives_it(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Gomu returned: the two sleeps it left are ended, and its status kept."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool(f"{sessions.TWO_SLEEPS}exit 3\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    with pytest.raises(go_toolchain.GoRefusedError) as refused:
+        mutants_go.gomu(tools, ["run"])
+    assert str(refused.value) == "gomu exited 3; the end of its output:"
+    assert refused.value.detail == ("started",)
+    assert capfd.readouterr().out == "started\n"
+    assert session_tree.left() == []
+
+
+def test_gomu_is_waited_for_to_its_end(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is looked at every tick, and ended by nothing but itself."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool("echo first\nsleep 0.5\necho last\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    assert mutants_go.gomu(tools, ["run"]) == "first\nlast\n"
+
+
+def test_a_gomu_that_could_not_tell_is_red_with_its_output(planted: Planted) -> None:
+    """Its exit 2: the last 40 lines, whatever report it left."""
+    lines = [f"line {n} \ufffd" for n in range(50)]
+    planted.said.write_bytes(
+        "\n".join(lines).encode().replace(b"\xef\xbf\xbd", b"\xe9")
+    )
+    planted.env["PLANT_GOMU_STATUS"] = "2"
+    planted.report(KILLED)
     got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    want = [f"ignore {planted.root}/.gomuignore"] * 2
-    assert planted.calls("ignore") == want
-    assert f"cwd {planted.root}" not in planted.calls("cwd")
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: gomu exited 2; the end of its output:\n"
+        + "".join(f"  {line}\n" for line in lines[-40:])
+    )
+
+
+# What gomu's source spells where its engines differ (pkg execution, run.go).
+DISAGREE = (
+    "schemata and overlay disagree on /r/a/a.go:4:9 (Replace + with -):"
+    " schemata SURVIVED, overlay KILLED; using the overlay's result"
+)
+
+
+@pytest.mark.parametrize("keeps", [False, True], ids=["whole", "shard"])
+def test_a_verdict_gomus_engines_differ_on_is_red(
+    planted: Planted, *, keeps: bool
+) -> None:
+    """Each by gomu's words, in the shard that ran it; its report is kept."""
+    if keeps:
+        planted.env |= {
+            "MUTANTS_SHARD": "2/3",
+            "MUTANTS_SUMMARY_DIR": str(planted.kept),
+        }
+    planted.said.write_text(
+        f"Warning: {DISAGREE}\nVerified 20 mutant(s): 2 disagreed\n"
+        f"2026/12/25 21:41:48 Warning: {DISAGREE}\n"
+    )
+    planted.report(KILLED)
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == f"{LABEL}: gomu's {DISAGREE}\n" * 2
+    # The leg's own status, as `belt mutants` reads it.
+    assert mutants_go.main([]) == 1
+    assert (planted.kept / "mutation-report.json").exists() is keeps
+
+
+# --- the toolchain ---
 
 
 def test_a_mise_shim_is_resolved_to_the_binary(planted: Planted) -> None:
     """The binary runs, not the shim, so its go children see real go."""
-    planted.adopt()
-    planted.clean_reports()
-    misebin = planted.tmp / "misebin"
-    misebin.mkdir()
-    (misebin / "mise").write_text(MISE_STUB)
-    (misebin / "mise").chmod(0o755)
-    (misebin / "gomu").symlink_to(misebin / "mise")
-    planted.env["PATH"] = f"{misebin}{os.pathsep}{planted.env['PATH']}"
+    planted.report(KILLED)
+    planted.env["PATH"] = f"{planted.mise}{os.pathsep}{planted.env['PATH']}"
     planted.env["PLANT_REAL_GOMU"] = f"{planted.shims}/gomu"
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
-    assert len(planted.calls("gomu run")) == 2
+    assert len(planted.calls("gomu run")) == 1
 
 
 def test_a_gomu_built_with_an_older_go_is_refused(planted: Planted) -> None:
     """The v0.3.0 release binary (Go 1.24.13) under Go 1.27 is red."""
-    planted.adopt()
-    planted.clean_reports()
+    planted.report(KILLED)
     planted.env["PLANT_GOMU_GO"] = "go1.24.13"
     got = planted.run_leg()
     assert got.returncode == 1
@@ -2235,8 +803,7 @@ def test_a_gomu_built_with_an_older_go_is_refused(planted: Planted) -> None:
 
 def test_a_gomu_built_with_the_same_go_runs(planted: Planted) -> None:
     """Equal build and toolchain versions pass the check."""
-    planted.adopt()
-    planted.clean_reports()
+    planted.report(KILLED)
     planted.env |= {"PLANT_GOMU_GO": "go1.27.4", "PLANT_GO": "go1.27.4"}
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
@@ -2249,163 +816,22 @@ def test_a_long_build_report_is_read_to_the_end(planted: Planted) -> None:
     still writing its dependency list, and pipefail turned the
     SIGPIPE into a silent 141; the object is read whole.
     """
-    planted.adopt()
-    planted.clean_reports()
+    planted.report(KILLED)
     planted.env["PLANT_GOMU_TAIL"] = "200000"
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
     assert not got.stderr
-    assert len(planted.calls("gomu run")) == 2
+    assert len(planted.calls("gomu run")) == 1
 
 
-def test_nothing_gomu_writes_lands_in_the_tree(planted: Planted) -> None:
-    """History and report go to a scratch directory, never the tree."""
-    planted.adopt()
-    planted.clean_reports()
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    for cwd in planted.calls("cwd"):
-        assert cwd != f"cwd {planted.root}"
-    assert not (planted.tree / ".gomu_history.json").exists()
-    assert not (planted.tree / "mutation-report.json").exists()
-
-
-def test_each_gomu_run_is_in_the_legs_own_scratch_directory(
-    planted: Planted,
-) -> None:
-    """Each file's run directory sits beside the profile, so it goes with it."""
-    planted.adopt()
-    planted.clean_reports()
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    (tested,) = planted.calls("go test")
-    profile = next(
-        arg.removeprefix("-coverprofile=")
-        for arg in tested.split()
-        if arg.startswith("-coverprofile=")
-    )
-    scratch = Path(profile).resolve().parent
-    runs = [Path(line.removeprefix("cwd ")) for line in planted.calls("cwd")]
-    assert [run.parent for run in runs] == [scratch] * 2
-    assert len(set(runs)) == 2
-
-
-def test_a_path_is_spelled_from_the_root() -> None:
-    """A file below the root loses the root; the root itself is ""."""
-    assert mutants_go.relative("/r/a/a.go", "/r") == "a/a.go"
-    assert mutants_go.relative("/r", "/r") == ""
-
-
-def test_a_generated_file_is_not_mutated(planted: Planted) -> None:
-    """Go's generated-code marker keeps a file out of the population."""
-    planted.adopt()
-    planted.write("b/b.go", "// Code generated by hand. DO NOT EDIT.\n\n" + B_GO)
-    planted.clean_reports()
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert len(planted.calls("gomu")) == 1
-    assert summary_line((2, 2, 0, 0, 0, 0)) in got.stdout
-
-
-def test_the_first_shard_mutates_the_first_file(planted: Planted) -> None:
-    """Shard 1/2 is a.go alone, the first in order; its package is measured."""
-    planted.adopt()
-    planted.report("a", ("KILLED", 4, "arithmetic"))
-    planted.env |= {"MUTANTS_SHARD": "1/2", "MUTANTS_SUMMARY_DIR": str(planted.summary)}
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert (
-        got.stdout
-        == (
-            f"{LABEL}: measuring coverage of 1 package(s), shard 1/2\n"
-            f"{LABEL}: shard 1/2: 1 mutants, 1 killed, 0 survived,"
-            " 0 not covered, 0 not viable, 0 excluded\n"
-        )
-        + limits_line()
-    )
-    assert len(planted.calls("gomu")) == 1
-    assert (planted.summary / "go.tsv").read_text() == "1/2\t1\t1\t0\t0\twhole\n"
-
-
-def test_the_last_shard_mutates_its_file_and_writes_its_counts(
-    planted: Planted,
-) -> None:
-    """Shard 2/2 is b.go alone; excluded is the whole tree's."""
-    planted.adopt()
-    planted.write(
-        "a/a.go",
-        A_GO.replace(IF_LINE, ABOVE),
-    )
-    planted.report("b", ("KILLED", 4, "arithmetic"), ("SURVIVED", 4, "return"))
-    planted.env |= {"MUTANTS_SHARD": "2/2", "MUTANTS_SUMMARY_DIR": str(planted.summary)}
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert (
-        got.stdout
-        == (
-            f"{LABEL}: measuring coverage of 1 package(s), shard 2/2\n"
-            f"{LABEL}: survived: b/b.go:4:9 return < -> <=\n"
-            f"{LABEL}: shard 2/2: 2 mutants, 1 killed, 1 survived,"
-            " 0 not covered, 0 not viable, 1 excluded\n"
-        )
-        + limits_line()
-    )
-    assert len(planted.calls("gomu")) == 1
-    assert (planted.summary / "go.tsv").read_text() == "2/2\t2\t1\t1\t1\twhole\n"
-
-
-@pytest.mark.parametrize(
-    ("shard", "files", "packages"),
-    [
-        ("1/2", ["a/a.go", "a/c.go", "b/e.go"], [f"{MODULE}/a", f"{MODULE}/b"]),
-        ("2/2", ["a/b.go", "b/d.go", "b/f.go"], [f"{MODULE}/a", f"{MODULE}/b"]),
-        ("6/6", ["b/f.go"], [f"{MODULE}/b"]),
-    ],
-)
-def test_a_weekly_shard_takes_every_nth_file(
-    planted: Planted, shard: str, files: list[str], packages: list[str]
-) -> None:
-    """Two packages of three files: cut by file, sorted, never by package."""
-    planted.adopt()
-    held = {"a": ["a.go", "b.go", "c.go"], "b": ["d.go", "e.go", "f.go"]}
-    for name, its in held.items():
-        for file in its:
-            planted.write(f"{name}/{file}", f"package {name}\n")
-    # As go lists a package with cgo in it: its cgo files after the rest.
-    planted.listing.write_text(
-        f"{MODULE}/b\t{planted.root}/b\td.go\te.go\tf.go\n"
-        f"{MODULE}/a\t{planted.root}/a\tb.go\tc.go\ta.go\n"
-    )
-    planted.env["MUTANTS_SHARD"] = shard
-    planted.run_leg()
-    assert [line.split()[2] for line in planted.calls("gomu ")] == [
-        f"{planted.root}/{file}" for file in files
-    ]
-    (measured,) = planted.calls("go test")
-    assert [w for w in measured.split() if w.startswith(MODULE)] == packages
-
-
-@pytest.mark.parametrize("bad", ["0/2", "3/2", "1", "a/2"])
-def test_a_malformed_shard_is_red(planted: Planted, bad: str) -> None:
-    """A typo must not read as "run everything": the reader's message."""
-    planted.adopt()
-    planted.env["MUTANTS_SHARD"] = bad
-    got = planted.run_leg()
-    assert got.returncode == 1
-    want = f"{TASK}: MUTANTS_SHARD='{bad}' is not a shard (k/n, 1 <= k <= n)\n"
-    assert got.stderr == want
-    assert not planted.calls("gomu")
-
-
-def test_a_failing_go_list_is_red_before_any_mutant(planted: Planted) -> None:
-    """A tree go cannot list (no go.mod, say) is named, go's own words above."""
-    planted.adopt()
+def test_a_failing_go_list_is_red(planted: Planted) -> None:
+    """A tree go cannot list is named, go's own words above."""
+    planted.report(KILLED)
     planted.env["PLANT_LIST_STATUS"] = "1"
     got = planted.run_leg()
     assert got.returncode == 1
     assert not got.stdout
     assert got.stderr == f"{LABEL}: go list exited 1\n"
-    assert planted.calls("gomu") == []
 
 
 def isolated(planted: Planted, *names: str) -> str:
@@ -2424,7 +850,6 @@ def isolated(planted: Planted, *names: str) -> str:
 
 def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
     """Adopted with no go on PATH: pin it."""
-    planted.adopt()
     planted.env["PATH"] = isolated(planted, "gomu")
     got = planted.run_leg()
     assert got.returncode == 1
@@ -2435,7 +860,6 @@ def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
 
 def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:
     """Gomu is lazy: the leg names the install that brings it."""
-    planted.adopt()
     planted.env["PATH"] = isolated(planted, "go")
     got = planted.run_leg()
     assert got.returncode == 1
@@ -2447,13 +871,7 @@ def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:
 
 def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
     """`mise which gomu` printing nothing leaves no binary to run."""
-    planted.adopt()
-    misebin = planted.tmp / "misebin"
-    misebin.mkdir()
-    (misebin / "mise").write_text(MISE_STUB)
-    (misebin / "mise").chmod(0o755)
-    (misebin / "gomu").symlink_to(misebin / "mise")
-    planted.env["PATH"] = f"{misebin}{os.pathsep}{planted.env['PATH']}"
+    planted.env["PATH"] = f"{planted.mise}{os.pathsep}{planted.env['PATH']}"
     planted.env["PLANT_REAL_GOMU"] = ""
     got = planted.run_leg()
     assert got.returncode == 1
@@ -2464,8 +882,8 @@ def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
 
 def test_a_go_outside_the_goroot_is_refused(planted: Planted) -> None:
     """With no go in GOROOT/bin, the shim would answer: red, both named."""
-    planted.adopt()
-    (planted.goroot / "bin" / "go").unlink()
+    planted.goroot = planted.tmp / "goroot"
+    planted.env["PLANT_GOROOT"] = str(planted.goroot)
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
@@ -2475,7 +893,6 @@ def test_a_go_outside_the_goroot_is_refused(planted: Planted) -> None:
 
 def test_an_unreadable_gomu_build_is_refused_by_name(planted: Planted) -> None:
     """A `GoVersion` that is no Go release is no build information."""
-    planted.adopt()
     # A blank, not an empty value: the stub defaults an empty one.
     planted.env["PLANT_GOMU_GO"] = " "
     got = planted.run_leg()
@@ -2487,44 +904,17 @@ def test_an_unreadable_gomu_build_is_refused_by_name(planted: Planted) -> None:
     )
 
 
-def test_a_shard_holding_no_file_mutates_nothing(planted: Planted) -> None:
-    """Shard 3/3 of two files: no baseline, no gomu, zero counts."""
-    planted.adopt()
-    planted.env |= {"MUTANTS_SHARD": "3/3", "MUTANTS_SUMMARY_DIR": str(planted.summary)}
-    got = planted.run_leg()
-    assert got.returncode == 0, got.stderr
-    assert (
-        got.stdout
-        == (
-            f"{LABEL}: shard 3/3: 0 mutants, 0 killed, 0 survived,"
-            " 0 not covered, 0 not viable, 0 excluded\n"
-        )
-        + limits_line()
+def test_the_packages_are_split_on_tabs_and_sorted(planted: Planted) -> None:
+    """A directory may hold a space: only go's tab separates the fields."""
+    planted.listing.write_text(
+        f"{MODULE}/b\t/r/b c\tb.go\tc.go\n{MODULE}/a\t/r/a\ta.go\n"
     )
-    none: list[str] = []
-    assert planted.calls("go test") == none
-    assert planted.calls("gomu") == none
-    assert (planted.summary / "go.tsv").read_text() == "3/3\t0\t0\t0\t0\twhole\n"
-
-
-# A mutant's limit: ten times its package's own test time, times the
-# suites at once (two here), and never under the least it is given.
-@pytest.mark.parametrize(
-    ("log", "want"),
-    [
-        (f"ok  \t{MODULE}/a\t12.3s\n", 247),
-        (f"ok  \t{MODULE}/a\t1.45s\n", 30),
-        (f"ok  \t{MODULE}/a\t1.5s\n", 31),
-        (f"ok  \t{MODULE}/a\t(cached)\n", 30),
-        (f"ok  \t{MODULE}/b\t12.3s\nok  \t{MODULE}/a\t5s\n", 101),
-        (f"FAIL\t{MODULE}/a\t12.3s\n", 30),
-        (f"ok  \t{MODULE}/a\n", 30),
-        ("", 30),
-    ],
-)
-def test_the_limit_follows_the_package_test_time(log: str, want: int) -> None:
-    """Only the package's own `ok` line counts; anything else is the least."""
-    assert mutants_go.limit(log, f"{MODULE}/a", 30, 2) == want
+    env = planted.make_env(**planted.env)
+    tools = go_toolchain.Toolchain(f"{planted.goroot}/bin/go", "", env)
+    assert mutants_go.listing(tools) == [
+        mutants_go.Package(f"{MODULE}/a", "/r/a", ("a.go",)),
+        mutants_go.Package(f"{MODULE}/b", "/r/b c", ("b.go", "c.go")),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -2546,161 +936,1177 @@ def test_the_generated_marker_counts_only_before_the_package(
     assert mutants_go.generated(path) is want
 
 
-def test_the_leg_reads_the_tree_it_is_handed_from_anywhere(planted: Planted) -> None:
-    """`run` lists and measures its root, with real go first, from any CWD.
+def test_a_path_is_spelled_from_the_root() -> None:
+    """A file below the root loses the root; the root itself is ""."""
+    assert mutants_go.relative("/r/a/a.go", "/r") == "a/a.go"
+    assert mutants_go.relative("/r", "/r") == ""
 
-    What go test says on stderr is read with its output, never shown on
-    a green run.
+
+# --- one mutant's class ---
+
+
+NOT_BUILT = "Compilation failed: /r/a/a.go:9:9: missing return"
+NO_TESTS = "failed to build the tests: exit status 1"
+UNBUILT = (
+    "# example.com/p/a [example.com/p/a.test]\n"
+    "./a_test.go:5:24: index 1 is out of bounds (>= 1)\n[build failed]\n"
+)
+
+
+def test_a_survivor_and_a_mutant_no_test_runs_are_red(planted: Planted) -> None:
+    """Each by its file, line and change; what ended at a limit is killed."""
+    planted.report(
+        KILLED,
+        Row("TIMED_OUT", 4, "arithmetic", error="The mutated code ran in a loop"),
+        Row("SURVIVED", 8),
+        Row("NOT_COVERED", 9, "return", 3, "-1", "0"),
+        Row("NOT_VIABLE", 11, "return", error=NOT_BUILT),
+    )
+    got = planted.run_leg()
+    assert got == Ran(
+        1,
+        f"{LABEL}: timed out: a/a.go:4:5 arithmetic < -> <=\n"
+        f"{LABEL}: survived: a/a.go:8:5 conditional < -> <=\n"
+        f"{LABEL}: not covered: a/a.go:9:3 return -1 -> 0\n"
+        + summary_line((5, 2, 1, 1, 1, 0)),
+        RED_TAIL,
+    )
+    # The leg's own status: `belt mutants` reads it in process.
+    assert mutants_go.main([]) == 1
+
+
+@pytest.mark.parametrize(
+    ("row", "why"),
+    [
+        (Row("ERROR", 4), "no error given"),
+        (Row("ERROR", 4, error="exit status 1\nmore"), "exit status 1"),
+        (
+            Row("ERROR", 4, error="exit status 1", output=UNBUILT),
+            "exit status 1: ./a_test.go:5:24: index 1 is out of bounds (>= 1)",
+        ),
+        (
+            Row("ERROR", 4, error=f"mise: {NO_TESTS}", output=UNBUILT),
+            (f"mise: {NO_TESTS}: ./a_test.go:5:24: index 1 is out of bounds (>= 1)"),
+        ),
+        (Row("ERROR", 4, error=NO_TESTS, output="signal: killed\n"), NO_TESTS),
+        (Row("PENDING", 4, error=NO_TESTS), NO_TESTS),
+        (Row("ERROR", 4, error=NOT_BUILT), NOT_BUILT),
+        (
+            Row("NOT_VIABLE", 4, error="Compilation failed: mise ERROR"),
+            "Compilation failed: mise ERROR",
+        ),
+        (Row("PENDING", 4), "no error given"),
+    ],
+    ids=[
+        "bare",
+        "said",
+        "another-error",
+        "not-its-start",
+        "no-compiler",
+        "another-status",
+        "compiler-in-the-error",
+        "not-the-compiler",
+        "unknown",
+    ],
+)
+def test_a_result_that_judged_nothing_is_red_and_says_why(
+    planted: Planted, row: Row, why: str
+) -> None:
+    """Gomu's first line, then the compiler's; its status is the first word."""
+    planted.report(row)
+    got = planted.run_leg()
+    assert got == Ran(
+        1,
+        summary_line((1, 0, 0, 0, 0, 0)),
+        f"{LABEL}: not judged: {row.status}: a/a.go:4:5 conditional < -> <= — {why}\n"
+        + RED_TAIL,
+    )
+
+
+PLACED = {
+    "filePath": "a/a.go",
+    "line": 1,
+    "column": 1,
+    "type": "t",
+    "original": "o",
+    "mutated": "m",
+    "startOffset": 1,
+    "endOffset": 2,
+}
+
+
+def one(mutant: object, **result: object) -> str:
+    """Spell a report of one result.
+
+    Returns:
+        Its JSON.
+
     """
-    planted.adopt()
-    planted.clean_reports()
-    planted.env["PLANT_TEST_NOISE"] = "go: downloading example.com/q v1.0.0"
-    for name, value in planted.env.items():
-        planted.monkeypatch.setenv(name, value)
-    planted.monkeypatch.chdir(planted.tmp)
-    planted.capfd.readouterr()
-    assert weekly(planted.root) == 0
-    out, err = planted.capfd.readouterr()
-    rest, _ = parted(out)
-    assert (rest, err) == (measuring() + summary_line((3, 3, 0, 0, 0, 0)), "")
-    go = f"{planted.goroot}/bin/go"
-    assert planted.calls("go list") == [f"go list -f {mutants_go.LISTING} ./..."]
-    assert planted.calls("list sees") == [f"list sees {go} from {planted.root}"]
-    (tested,) = planted.calls("go test")
-    # The profile goes to the leg's own scratch directory, named by tempfile.
-    profile = r"-coverprofile=/\S+/cover\.out"
-    module = re.escape(MODULE)
-    want = rf"go test -count=1 -vet=off -covermode=set {profile} "
-    want += rf"{re.escape(each_test())} {module}/a {module}/b"
-    assert re.fullmatch(want, tested), tested
-    assert planted.calls("test sees") == [f"test sees {go} from {planted.root}"]
+    return json.dumps({"totalMutants": 1, "results": [{"mutant": mutant, **result}]})
 
 
-def test_a_report_with_no_results_counts_none(planted: Planted) -> None:
-    """Gomu leaves `results` and `totalMutants` out of an empty report."""
-    planted.adopt()
-    planted.clean_reports()
-    (planted.reports / "a.json").write_text("{}")
-    got = planted.run_leg()
-    assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((1, 1, 0, 0, 0, 0))
-
-
-def test_a_survivor_in_a_file_no_test_runs_is_not_covered(
-    planted: Planted,
+@pytest.mark.parametrize(
+    ("report", "why"),
+    [
+        ("nope", "Expecting value: line 1 column 1 (char 0)"),
+        ("[]", "the report is not an object"),
+        ('{"totalMutants": 0, "results": {}}', "results is not a list"),
+        ('{"results": []}', "totalMutants is not an integer"),
+        ('{"totalMutants": 2}', "gomu counted 2 mutants and reported 0"),
+        ('{"totalMutants": 1, "results": [1]}', "results[0] is not an object"),
+        (one(None), "results[0].mutant is not an object"),
+        (one({}), "results[0].mutant.filePath is not a string"),
+        (one({"filePath": "a"}), "results[0].mutant.line is not an integer"),
+        (one(PLACED), "results[0].status is not a string"),
+        (one(PLACED, status="KILLED", error=1), "results[0].error is not a string"),
+        (one(PLACED, status="KILLED", output=1), "results[0].output is not a string"),
+    ],
+)
+def test_a_report_of_another_shape_is_refused(
+    planted: Planted, report: str, why: str
 ) -> None:
-    """A file no test runs: go names its blocks, each with count 0."""
-    planted.adopt()
-    planted.cover_lines(a=[(3, 5, 0), (7, 12, 0)], b=[(3, 5, 1)])
-    planted.report("a", ("SURVIVED", 4, "arithmetic"))
-    planted.report("b", ("KILLED", 4, "arithmetic"))
+    """By the field, never read as a run with no survivor."""
+    planted.planned.write_text(report)
     got = planted.run_leg()
-    assert got.returncode == 1
+    assert got == Ran(1, "", f"{LABEL}: gomu's report does not read: {why}\n")
+
+
+@pytest.mark.parametrize("said", ["", "No files to mutate\n"], ids=["report", "none"])
+def test_a_weekly_run_of_no_mutant_is_red(planted: Planted, said: str) -> None:
+    """An empty report, or gomu's word that no file is there."""
+    planted.said.write_text(said)
+    if not said:
+        planted.planned.write_text('{"totalMutants": 0, "results": null}')
+    got = planted.run_leg()
+    assert got == Ran(
+        1,
+        said + summary_line((0, 0, 0, 0, 0, 0)),
+        f"{LABEL}: not judged: gomu made no mutant of the whole tree\n" + RED_TAIL,
+    )
+
+
+# --- records ---
+
+SURVIVED = Row("SURVIVED", 9)
+UNRUN = SURVIVED._replace(status="NOT_COVERED")
+SAME = "//mutants:equivalent conditional 5 < <= zero is either"
+NEVER = "//mutants:unreachable conditional 5 < <= nothing calls it"
+AT = f"{LABEL}: a/a.go:8:"
+STALE = "is stale: nothing survives at line 9 — delete it"
+
+
+@pytest.mark.parametrize(
+    ("record", "row"), [(SAME, SURVIVED), (NEVER, UNRUN)], ids=["same", "never"]
+)
+def test_a_record_above_the_line_explains_its_mutant_and_is_counted(
+    planted: Planted, record: str, row: Row
+) -> None:
+    """Each mark, the status it takes."""
+    planted.above(record)
+    planted.report(KILLED, row)
+    assert planted.run_leg() == Ran(0, summary_line((2, 1, 0, 0, 0, 1)), "")
+
+
+def test_a_trailing_record_explains_its_own_line(planted: Planted) -> None:
+    """Code before the comment: the record's site is its own line."""
+    planted.above(trailing=f" {SAME}")
+    planted.report(SURVIVED._replace(line=8))
+    assert planted.run_leg() == Ran(0, summary_line((1, 0, 0, 0, 0, 1)), "")
+
+
+def test_records_of_both_marks_stack_above_their_line(planted: Planted) -> None:
+    """Three records, one line, its three mutants."""
+    other = "//mutants:equivalent conditional 5 < != zero is either"
+    planted.above(SAME, NEVER.replace("<=", ">"), other)
+    planted.report(
+        SURVIVED._replace(line=11),
+        SURVIVED._replace(line=11, mutated="!="),
+        UNRUN._replace(line=11, mutated=">"),
+    )
+    assert planted.run_leg() == Ran(0, summary_line((3, 0, 0, 0, 0, 3)), "")
+
+
+OTHERS = "but what survives here is conditional 5 < !=, branch 2 x\\s<\\s0 \\0"
+
+
+@pytest.mark.parametrize(
+    ("record", "says", "excluded"),
+    [
+        ("", " names no mutator", 0),
+        (" conditional", " conditional names no mutant: {}", 0),
+        (" conditional 5 <", " conditional names no mutant: {}", 0),
+        (" conditional 5 < <=", " conditional gives no reason", 0),
+        (" return 5 < != why", f" return names return 5 < !=, {OTHERS}", 1),
+        (
+            " conditional 6 < != why",
+            f" conditional names conditional 6 < !=, {OTHERS}",
+            1,
+        ),
+        (
+            " conditional 5 > != why",
+            f" conditional names conditional 5 > !=, {OTHERS}",
+            1,
+        ),
+        (
+            " conditional 5 < <= why",
+            f" conditional names conditional 5 < <=, {OTHERS}",
+            1,
+        ),
+    ],
+    ids=["bare", "type", "short", "reason", "kind", "column", "original", "written"],
+)
+def test_a_record_that_names_no_survivor_is_red_and_says_what_survived(
+    planted: Planted, record: str, says: str, excluded: int
+) -> None:
+    """Each field tells; what survives is spelled as a record would be."""
+    planted.above(f"//mutants:equivalent{record}")
+    planted.report(
+        SURVIVED._replace(mutated="!="),
+        SURVIVED._replace(kind="branch", column=2, original="x < 0", mutated=""),
+    )
+    got = planted.run_leg()
+    form = "write its column, what it replaced and what it wrote after its type"
+    assert got.stderr == (
+        f"{AT} //mutants:equivalent{says.replace('{}', form)}\n" + RED_TAIL
+    )
+    assert got.stdout.endswith(summary_line((2, 0, 2, 0, 0, excluded)))
+
+
+def test_a_stale_record_is_red_in_the_weekly_run(planted: Planted) -> None:
+    """Its mutant is killed now; the next record is read all the same."""
+    planted.above(SAME)
+    record = "//mutants:equivalent arithmetic 9 * + doubling"
+    planted.write("b/b.go", B_GO.replace("x * 2", f"x * 2 {record}"))
+    planted.report(SURVIVED._replace(status="KILLED"))
+    got = planted.run_leg()
+    assert got.stderr == (
+        f"{AT} //mutants:equivalent conditional {STALE}\n"
+        f"{LABEL}: b/b.go:4: //mutants:equivalent arithmetic is stale: nothing"
+        " survives at line 4 — delete it\n" + RED_TAIL
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "row", "says"),
+    [
+        (
+            SAME,
+            UNRUN,
+            (
+                "//mutants:equivalent conditional records a mutant no test runs —"
+                " untested is not equivalent; add a test, or where none can run it,"
+                " record it //mutants:unreachable"
+            ),
+        ),
+        (
+            NEVER,
+            SURVIVED,
+            (
+                "//mutants:unreachable conditional records a mutant a test runs — kill"
+                " it with an assertion, or where no input can tell, record it"
+                " //mutants:equivalent"
+            ),
+        ),
+    ],
+    ids=["untested", "tested"],
+)
+def test_a_record_under_the_other_mark_is_red(
+    planted: Planted, record: str, row: Row, says: str
+) -> None:
+    """The mark is the claim, and the mutant stays red."""
+    planted.above(record)
+    planted.report(row)
+    got = planted.run_leg()
+    assert (got.returncode, got.stderr) == (1, f"{AT} {says}\n{RED_TAIL}")
+
+
+TWICE = [
+    Row("SURVIVED", 0, "logical_binary", 9, "&&", "==", span=(40, 50)),
+    Row("SURVIVED", 0, "logical_binary", 9, "&&", "==", span=(40, 45)),
+]
+AGAIN = "//mutants:equivalent logical_binary 9 && == the operands are one"
+
+
+@pytest.mark.parametrize(
+    ("records", "survivors", "red"),
+    [(1, 2, "survivor"), (2, 2, ""), (2, 1, "record")],
+    ids=["one-for-two", "two-for-two", "two-for-one"],
+)
+def test_two_mutants_of_one_name_take_a_record_each(
+    planted: Planted, records: int, survivors: int, red: str
+) -> None:
+    """`a && b && c`: both operators' stand where `a` does, apart by extent."""
+    planted.above(*[AGAIN] * records)
+    line = 8 + records
+    rows = [row._replace(line=line) for row in TWICE]
+    rows[survivors:] = [row._replace(status="KILLED") for row in rows[survivors:]]
+    planted.report(*rows)
+    got = planted.run_leg()
+    named = f"a/a.go:{line}:9 logical_binary && -> =="
     assert got.stdout == (
-        measuring()
-        + f"{LABEL}: not covered: a/a.go:4:9 arithmetic < -> <=\n"
-        + summary_line((2, 1, 0, 1, 0, 0))
+        (f"{LABEL}: survived: {named}\n" if red == "survivor" else "")
+        + summary_line((2, 2 - survivors, int(red == "survivor"), 0, 0, records))
+    )
+    stale = (
+        f"{LABEL}: a/a.go:9: //mutants:equivalent logical_binary is stale: another"
+        " record explains logical_binary 9 && == at line 10 — delete it\n"
+    )
+    assert got.stderr == {"": "", "survivor": RED_TAIL, "record": stale + RED_TAIL}[red]
+
+
+def test_a_record_takes_the_mutant_of_its_mark_first(planted: Planted) -> None:
+    """Two of one name, one a test runs and one none does: each its own."""
+    planted.above(NEVER, SAME)
+    planted.report(SURVIVED._replace(line=10), UNRUN._replace(line=10))
+    assert planted.run_leg() == Ran(0, summary_line((2, 0, 0, 0, 0, 2)), "")
+
+
+def test_a_record_in_a_file_gomu_does_not_mutate_is_red(planted: Planted) -> None:
+    """A generated file's, and a test file's; vendored and prose are not read."""
+    marked = B_GO.replace("x * 2", f"x * 2 {SAME}")
+    planted.write("b/b.go", f"// Code generated by hand. DO NOT EDIT.\n\n{marked}")
+    planted.write("a/a_test.go", f"package a\n{SAME}\n")
+    (planted.tree / "vendor" / "v").mkdir(parents=True)
+    planted.write("vendor/v/v.go", f"package v {SAME}\n")
+    planted.write("NOTES.md", f"{SAME}\n")
+    planted.report(KILLED)
+    got = planted.run_leg()
+    assert got == Ran(
+        1,
+        summary_line((1, 1, 0, 0, 0, 0)),
+        f"{LABEL}: a/a_test.go:2: //mutants:equivalent is in no mutated file\n"
+        f"{LABEL}: b/b.go:6: //mutants:equivalent is in no mutated file\n" + RED_TAIL,
     )
 
 
-def test_a_survivor_in_a_file_of_declarations_is_a_survivor(
-    planted: Planted,
-) -> None:
-    """Go's profile never names a file with no statement: silence, too."""
-    planted.adopt()
-    planted.write("a/a.go", 'package a\n\ntype D struct {\n\tN int `json:"n"`\n}\n')
-    planted.cover_lines(b=[(3, 5, 1)])
-    planted.report("a", Row("SURVIVED", 4, "string_literal", 8, '`json:"n"`', "``"))
-    planted.report("b", ("KILLED", 4, "arithmetic"))
+# --- the recorded runs ---
+
+# The recorded module's weekly run: its counts, its ten records, green.
+LOOPED = "".join(
+    f"{LABEL}: timed out: a/a.go:{said}\n"
+    for said in (
+        "24:2 loop_condition total\\s>\\s9 -> true",
+        "24:6 conditional_binary > -> !=",
+        "24:16 empty_block {...} -> {}",
+        "25:3 arithmetic_assign -= -> +=",
+    )
+)
+GREEN = LOOPED + summary_line((63, 37, 0, 0, 3, 9))
+
+
+def source_of(planted: Planted) -> str:
+    """Read the planted `a/a.go`.
+
+    Returns:
+        Its text.
+
+    """
+    return (planted.tree / "a/a.go").read_text()
+
+
+def test_a_recorded_run_is_judged_whole(planted: Planted) -> None:
+    """Every survivor has its record, both forms of a guard's among them."""
+    planted.recorded("whole.json")
+    assert planted.run_leg() == Ran(0, GREEN, "")
+
+
+PARTS = (1, 2, 3)
+
+
+def statuses(name: str) -> dict[tuple[int, str, str], str]:
+    """Read a recorded report's statuses, by line, type and what was written.
+
+    Returns:
+        Them; of two mutants alike in all three, the last.
+
+    """
+    results = mutants_go.read_report((RECORDED / name).read_bytes(), "/probe")
+    return {(r.mutant.line, r.mutant.kind, r.mutant.mutated): r.status for r in results}
+
+
+def test_the_recorded_parts_split_a_guard_and_a_record_from_its_mutant() -> None:
+    """Why no part can judge: what the two rows after this one stand on."""
+    first, second, third = (statuses(f"part-{k}.json") for k in PARTS)
+    # The guard whose emptied body does not compile: its record names one
+    # part's mutant, and its body is another's.
+    assert first[60, "empty_block", "{}"] == "NOT_VIABLE"
+    assert second[60, "branch_condition", "false"] == "SURVIVED"
+    # The guard the record names by its body: mutants of it in every part.
+    assert first[43, "empty_block", "{}"] == "NOT_COVERED"
+    for part in (second, third):
+        assert "NOT_COVERED" in {s for (line, _, _), s in part.items() if line == 45}
+
+
+def test_a_part_judged_alone_would_be_red(planted: Planted) -> None:
+    """The same records over one part: the body's mutants, and stale records."""
+    planted.recorded("part-2.json")
     got = planted.run_leg()
     assert got.returncode == 1
-    assert got.stdout == (
-        measuring()
-        + f"{LABEL}: survived: a/a.go:4:8 string_literal"
-        + ' `json:"n"` -> ``\n'
-        + summary_line((2, 1, 1, 0, 0, 0))
-    )
+    assert f"{LABEL}: not covered: a/a.go:45:" in got.stdout
+    assert "is stale: nothing survives at line" in got.stderr
 
 
-def test_a_record_of_another_type_at_an_untested_site_names_the_type(
-    records: Records,
+def gather(planted: Planted, *names: str) -> Path:
+    """Lay recorded reports out as the verdict job downloads them.
+
+    Returns:
+        The directory.
+
+    """
+    results = planted.tmp / "results"
+    for k, name in enumerate(names, 1):
+        (results / f"go-mutants-{k}").mkdir(parents=True)
+        text = decoded.text_file(RECORDED / name)
+        (results / f"go-mutants-{k}" / "mutation-report.json").write_text(text)
+    return results
+
+
+def test_the_parts_are_joined_by_gomu_and_judged_once(planted: Planted) -> None:
+    """The recorded parts, green once gomu has joined them (SOURCE.md)."""
+    planted.recorded("whole.json")
+    results = gather(planted, *(f"part-{k}.json" for k in PARTS))
+    assert planted.run_leg("verdict", str(results)) == Ran(0, GREEN, "")
+    joined = f"gomu merge --output json --fail-on-gate=false {results}"
+    assert planted.calls("gomu ") == [joined]
+    assert not (planted.tree / "mutation-report.json").exists()
+
+
+def test_one_shards_report_is_judged_as_it_stands(planted: Planted) -> None:
+    """A run of one part, which gomu refuses to merge."""
+    planted.recorded("whole.json")
+    results = gather(planted, "whole.json")
+    text = (RECORDED / "whole.json").read_text().replace("/probe", str(planted.root))
+    (results / "go-mutants-1" / "mutation-report.json").write_text(text)
+    assert planted.run_leg("verdict", str(results)) == Ran(0, GREEN, "")
+    assert planted.calls("gomu ") == []
+
+
+# gomu's own words for parts that are not all there (recorded).
+MISSING = (
+    "Error: merge failed: cannot merge the reports: missing part(s) 3 of 3: did"
+    " their jobs fail or upload nothing?"
+)
+NONE = "Error: merge failed: failed to load the reports: no mutation-report.json in d"
+
+
+@pytest.mark.parametrize(
+    ("names", "said"),
+    [
+        (("part-1.json", "part-2.json"), MISSING),
+        (("part-1.json",), MISSING),
+        ((), NONE),
+    ],
+    ids=["two-of-three", "one-of-three", "none"],
+)
+def test_parts_gomu_does_not_join_are_red_in_its_words(
+    planted: Planted, names: tuple[str, ...], said: str
 ) -> None:
-    """Only a record of the not-covered mutant's own type is told to test."""
-    records.adopt()
-    records.cover_lines(a=[(3, 5, 1), (7, 13, 0)], b=[(3, 5, 1)])
-    records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
-    records.survive_at_sign(9, "branch")
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent conditional names"
-        " conditional 9 < <=, but what survives here is branch 9 < <=\n" + RED_TAIL
+    """The leg checks none of that itself, and judges nothing."""
+    planted.said.write_text(f"{said}\n")
+    planted.env["PLANT_GOMU_STATUS"] = "2"
+    got = planted.run_leg("verdict", str(gather(planted, *names)))
+    assert got == Ran(
+        1,
+        f"{said}\n",
+        f"{LABEL}: gomu exited 2; the end of its output:\n  {said}\n",
     )
 
 
-def test_every_record_after_a_used_one_is_still_held(records: Records) -> None:
-    """A record that explained its survivor does not end the reading."""
-    records.adopt()
-    records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
-    records.write(
-        "b/b.go",
-        B_GO.replace("x * 2", "x * 2 //mutants:equivalent arithmetic 9 < <= doubling"),
-    )
-    records.survive_at_sign(9)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: b/b.go:4: //mutants:equivalent arithmetic is stale:"
-        " nothing survives at line 4 — delete it\n" + RED_TAIL
-    )
+# --- guards, on the recorded two ---
+
+# The guard whose emptied body compiles, and the one whose does not.
+BODY = "//mutants:unreachable empty_block 47 {...} {} a builder never fails a write"
+CONDITION = (
+    "//mutants:unreachable branch_condition 2 err\\s!=\\snil false Each returns nil"
+)
+WIDE = "//mutants:unreachable branch_condition 2 {} false Each returns nil"
 
 
-def test_a_bare_mark_names_no_mutator(records: Records) -> None:
-    """The mark with nothing after it explains nothing."""
-    records.adopt()
-    records.write(
-        "a/a.go", A_GO.replace(IF_LINE, "\t//mutants:equivalent\n\tif x < 0 {")
-    )
-    records.survive_at_sign(9)
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent names no mutator\n" + RED_TAIL
-    )
+def replaced(planted: Planted, was: str, now: str) -> None:
+    """Change a line of the planted source for one as long, or a comment."""
+    text = source_of(planted)
+    assert text.count(was) == 1
+    planted.write("a/a.go", text.replace(was, now))
 
 
-def test_a_record_in_a_generated_file_is_in_no_mutated_file(
-    records: Records,
+def altered(planted: Planted, change: Callable[[dict[str, object], str], None]) -> None:
+    """Change the planted report's results, each with its mutant's place."""
+    report = decoded.as_object(decoded.json_file(planted.planned), "the report")
+    for item in decoded.as_array(report["results"], "results"):
+        result = decoded.as_object(item, "result")
+        mutant = decoded.as_object(result["mutant"], "mutant")
+        change(result, f"{mutant['line']} {mutant['type']} {mutant['mutated']}")
+    planted.planned.write_text(json.dumps(report))
+
+
+@pytest.mark.parametrize(
+    ("record", "left"),
+    [(BODY, range(43, 46)), (CONDITION, range(60, 62))],
+    ids=["emptied", "condition"],
+)
+def test_a_guards_record_explains_its_body_and_nothing_outside(
+    planted: Planted, record: str, left: range
 ) -> None:
-    """A file out of the population has no mutant to explain."""
-    records.adopt()
-    records.write(
-        "b/b.go",
-        "// Code generated by hand. DO NOT EDIT.\n\n"
-        + B_GO.replace(
-            "x * 2", "x * 2 //mutants:equivalent arithmetic 9 < <= doubling"
+    """Without the record what is red is in the guard, and all of it unrun."""
+    planted.recorded("whole.json")
+    replaced(planted, record, "// a comment".ljust(len(record), "."))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    red = [
+        line.removeprefix(f"{LABEL}: ").split(":")
+        for line in got.stdout.splitlines()
+        if "survived: " in line or "not covered: " in line
+    ]
+    assert red
+    assert {int(line) for _, _, line, *_ in red} <= set(left)
+    survived = [where for what, *where in red if what == "survived"]
+    assert len(survived) == (record == CONDITION)
+
+
+@pytest.mark.parametrize("status", ["KILLED", "TIMED_OUT", "SURVIVED"])
+@pytest.mark.parametrize(
+    ("inside", "at", "record"),
+    [
+        ("45 boundary_value 3", 42, "empty_block"),
+        ("61 boundary_value 2", 59, "branch_condition"),
+    ],
+    ids=["emptied", "condition"],
+)
+def test_a_guard_over_a_body_a_test_runs_is_red(
+    planted: Planted, inside: str, at: int, record: str, status: str
+) -> None:
+    """One mutant in the body that a test ran, however it ended."""
+    planted.recorded("whole.json")
+
+    def ran(result: dict[str, object], place: str) -> None:
+        if place == inside:
+            result["status"] = status
+
+    altered(planted, ran)
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:{at}: //mutants:unreachable {record} claims a branch no"
+        " test can take, and a test runs code in its body — kill the mutant with an"
+        " assertion, or record on its own each one no test can run\n" + RED_TAIL
+    )
+
+
+def test_a_literal_in_a_guards_init_is_not_its_body() -> None:
+    """`Each(func() { n++ })` opens a block a test runs, before the condition."""
+    source = SOURCE.encode()
+    results = mutants_go.read_report((RECORDED / "whole.json").read_bytes(), "/probe")
+    verdict = mutants_go.classify(results)
+    (guard,) = [
+        s.mutant
+        for s in verdict.survivors
+        if (s.mutant.kind, s.mutant.mutated) == mutants_go.NEVER_TAKEN
+    ]
+    literal, body = (b for b in verdict.blocks if b.line == guard.line)
+    assert source[literal.start : literal.end] == b"{ n++ }"
+    assert literal in verdict.killed
+    assert mutants_go.body_of(guard, verdict.blocks, source) == body
+
+
+@pytest.mark.parametrize(
+    ("start", "path", "want"),
+    [
+        (4, "a.go", False),
+        (5, "a.go", True),
+        (8, "a.go", True),
+        (9, "a.go", False),
+        (6, "b.go", False),
+    ],
+    ids=["before", "its-first-byte", "its-last", "past-it", "another-file"],
+)
+def test_a_mutant_is_in_a_block_by_where_it_starts(
+    start: int, path: str, *, want: bool
+) -> None:
+    """The block's first byte is in it, and the one past its last is not."""
+    fields = (1, 1, "k", "o", "m")
+    block = mutants_go.Mutant("a.go", *fields, 5, 9)
+    assert mutants_go.Mutant(path, *fields, start, 20).within(block) is want
+
+
+CLAIMS = "//mutants:unreachable branch_condition"
+
+
+@pytest.mark.parametrize("does", ["f()", "<-c"], ids=["call", "receive"])
+def test_a_guards_record_on_a_condition_that_acts_is_red(
+    planted: Planted, does: str
+) -> None:
+    """`false` removes what the condition does, which no untaken branch explains."""
+    planted.above(WIDE.format(does))
+    planted.report(Row("SURVIVED", 9, "branch_condition", 2, does, "false"))
+    got = planted.run_leg()
+    assert got.stderr == (
+        f"{AT} {CLAIMS} claims a branch whose condition holds a call or a receive,"
+        " which `false` removes too — kill the mutant with an assertion, or where no"
+        f" input can tell, record it //mutants:equivalent\n{RED_TAIL}"
+    )
+
+
+# A guard over a/a.go's `if`, at the offsets its text gives it.
+def guard(planted: Planted, text: str, condition: str, *blocks: Row) -> str:
+    """Write an `if` in a/a.go with a record of its condition, and report it.
+
+    Each block's `span` counts from the `if`.
+
+    Returns:
+        What the leg says of the record.
+
+    """
+    word = mutants_go.word(condition)
+    source = f"package a\n\nfunc F() {{\n\t{WIDE.format(word)}\n\t{text}\n}}\n"
+    planted.write("a/a.go", source)
+    start = source.index(text)
+    planted.report(
+        Row(
+            *("SURVIVED", 5, "branch_condition", 2, condition, "false"),
+            span=(start, start + len(text)),
+        ),
+        *(
+            row._replace(span=(start + row.span[0], start + row.span[1]))
+            for row in blocks
         ),
     )
-    records.report("a", ("KILLED", 4, "arithmetic"))
-    got = records.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: b/b.go:6: //mutants:equivalent is in no mutated file\n" + RED_TAIL
+    said = planted.run_leg().stderr.removesuffix(RED_TAIL)
+    return said.removeprefix(f"{LABEL}: a/a.go:4: {CLAIMS} ").rstrip("\n")
+
+
+def block(text: str, inside: str, status: str = "NOT_VIABLE") -> Row:
+    """Spell the mutant that empties one block of a guard's text.
+
+    Returns:
+        Its row, the span counted from the text's start.
+
+    """
+    start = text.index(inside)
+    return Row(
+        *(status, 5, "empty_block", 9, "{...}", "{}"),
+        span=(start, start + len(inside)),
+        error=NOT_BUILT,
     )
 
 
-def test_a_mark_outside_a_tracked_go_file_of_the_module_is_not_read(
-    records: Records,
+UNPLACED = (
+    "claims a branch whose body gomu names no mutant of — kill the mutant with an"
+    " assertion, or where no input can tell, record it //mutants:equivalent"
+)
+NESTED = "if e := g(); e != nil { x() }"
+
+
+@pytest.mark.parametrize(
+    ("text", "condition", "body"),
+    [
+        ("if e != nil { x() }", "e != nil", "{ x() }"),
+        ("if e := f(); e != nil { x() }", "e != nil", "{ x() }"),
+        ("if e != nil ||\n\t\tbad { x() }", "e != nil ||\n\tbad", "{ x() }"),
+        (
+            f"if e := f(func() {{ {NESTED} }}); e != nil {{ y() }}",
+            "e != nil",
+            "{ y() }",
+        ),
+        (f"if e != nil {{ {NESTED} }}", "e != nil", f"{{ {NESTED} }}"),
+        (f"if e != nil {{ y() }} else {NESTED}", "e != nil", "{ y() }"),
+    ],
+    ids=["bare", "init", "two-lines", "in-the-init", "in-the-body", "in-the-else"],
+)
+def test_a_guards_body_is_the_block_after_its_condition(
+    text: str, condition: str, body: str
 ) -> None:
-    """Vendored code and prose that quote the mark hold no record."""
-    records.adopt()
-    records.clean_reports()
-    (records.tree / "vendor" / "v").mkdir(parents=True)
-    records.write("vendor/v/v.go", "package v // //mutants:equivalent x why\n")
-    records.write("NOTES.md", "//mutants:equivalent conditional quoted here\n")
-    got = records.run_leg()
+    """Not one of the same condition inside it, before it or after it.
+
+    Whatever order the report names them in.
+    """
+    guard = mutants_go.Mutant("a.go", 1, 1, "k", condition, "false", 0, len(text))
+    blocks = [
+        mutants_go.Mutant("a.go", 1, 1, "k", "", "", start, start + len(inside))
+        for inside in (body, "{ x() }")
+        if (start := text.find(inside)) >= 0
+    ]
+    for named in (blocks, blocks[::-1]):
+        assert mutants_go.body_of(guard, named, text.encode()) == blocks[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "blocks"),
+    [
+        ("if e != nil {}", ()),
+        ("if e != nil /* why */ { x() }", ("{ x() }",)),
+        ("if e := f(func() { x() }); e != nil {}", ("{ x() }",)),
+        ("if ok; !e != nil { x() }", ("{ x() }",)),
+    ],
+    ids=["empty", "comment", "literal", "another-condition"],
+)
+def test_a_guard_with_no_body_in_the_report_is_red(
+    planted: Planted, text: str, blocks: tuple[str, ...]
+) -> None:
+    """Nothing says where the body is, so the record claims nothing."""
+    assert (
+        guard(planted, text, "e != nil", *(block(text, b) for b in blocks)) == UNPLACED
+    )
+
+
+def test_a_block_outside_the_guard_is_not_its_body(planted: Planted) -> None:
+    """One past the `if`'s end, and one in another file at the same bytes."""
+    text = "if e != nil {}"
+    after = Row(
+        "NOT_VIABLE", 5, "empty_block", 9, span=(len(text), 40), error=NOT_BUILT
+    )
+    elsewhere = after._replace(path="b/b.go", span=(12, 14))
+    assert guard(planted, text, "e != nil", after, elsewhere) == UNPLACED
+
+
+def test_a_guard_whose_emptied_body_compiles_is_named_by_its_body(
+    planted: Planted,
+) -> None:
+    """The condition is then a survivor like any other, an `else` over it."""
+    text = "if e != nil { x() } else { y() }"
+    said = guard(planted, text, "e != nil", block(text, "{ x() }", "NOT_COVERED"))
+    assert said == (
+        "records a mutant a test runs — kill it with an assertion, or where no input"
+        " can tell, record it //mutants:equivalent"
+    )
+
+
+def test_a_condition_no_test_reaches_is_one_mutant(planted: Planted) -> None:
+    """Its record explains it alone, a body beside it or not."""
+    planted.above(WIDE.format("x\\s<\\s0"))
+    named = Row("NOT_COVERED", 9, "branch_condition", 2, "x < 0", "false", span=(1, 9))
+    planted.report(named, UNRUN._replace(line=10, span=(5, 6)))
+    got = planted.run_leg()
+    assert got == Ran(
+        1,
+        f"{LABEL}: not covered: a/a.go:10:5 conditional < -> <=\n"
+        + summary_line((2, 0, 0, 1, 0, 1)),
+        RED_TAIL,
+    )
+
+
+def test_an_equivalent_record_of_an_emptied_body_is_its_one_mutants(
+    planted: Planted,
+) -> None:
+    """A test runs the body, and no input tells: nothing else follows."""
+    planted.above("//mutants:equivalent empty_block 11 {...} {} it only logs")
+    emptied = Row("SURVIVED", 9, "empty_block", 11, "{...}", "{}", span=(1, 9))
+    planted.report(emptied, SURVIVED._replace(line=10, span=(5, 6)))
+    got = planted.run_leg()
+    assert (got.returncode, got.stderr) == (1, RED_TAIL)
+    assert got.stdout.startswith(f"{LABEL}: survived: a/a.go:10:5 ")
+
+
+# --- shards ---
+
+
+def test_a_shard_keeps_its_report_and_judges_nothing(planted: Planted) -> None:
+    """A survivor, an ERROR and a stale record are the verdict's."""
+    planted.above(SAME)
+    planted.report(SURVIVED._replace(line=4), Row("ERROR", 4))
+    planted.env |= {"MUTANTS_SHARD": "2/3", "MUTANTS_SUMMARY_DIR": str(planted.kept)}
+    assert planted.run_leg() == Ran(0, "", "")
+    assert planted.calls("gomu ") == [WEEKLY.format("2/3", CPUS)]
+    kept = planted.kept / "mutation-report.json"
+    assert kept.read_text() == planted.planned.read_text()
+
+
+def test_one_shard_that_keeps_its_report_judges_nothing_either(
+    planted: Planted,
+) -> None:
+    """The verdict job judges it, once; the directory may be there."""
+    planted.kept.mkdir(parents=True)
+    planted.report(SURVIVED)
+    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.kept)
+    assert planted.run_leg() == Ran(0, "", "")
+    assert (planted.kept / "mutation-report.json").is_file()
+
+
+def test_a_shard_with_nowhere_to_keep_its_report_is_red(planted: Planted) -> None:
+    """Before gomu runs: its verdict would be lost."""
+    planted.env["MUTANTS_SHARD"] = "2/2"
+    assert planted.run_leg() == Ran(
+        1,
+        "",
+        f"{LABEL}: shard 2/2 judges nothing, and MUTANTS_SUMMARY_DIR does not say"
+        " where to keep its report\n",
+    )
+    assert planted.calls("gomu") == []
+
+
+@pytest.mark.parametrize("bad", ["0/2", "3/2", "1", "a/2"])
+def test_a_malformed_shard_is_red(planted: Planted, bad: str) -> None:
+    """A typo must not read as "run everything": the reader's message."""
+    planted.env["MUTANTS_SHARD"] = bad
+    got = planted.run_leg()
+    want = f"{TASK}: MUTANTS_SHARD='{bad}' is not a shard (k/n, 1 <= k <= n)\n"
+    assert (got.returncode, got.stderr) == (1, want)
+    assert not planted.calls("gomu")
+
+
+# --- the gate: what a change touches (#2977), committed on origin/main's tip ---
+
+GATE = "test:go-mutants"
+GATED = f"{GATE}: go"
+GATED_TAIL = f"{GATED}: {RED}"
+CHANGED = "gomu run --changed-lines --base-sha {} --fresh {} --output json"
+CHANGED += f" --fail-on-gate=false --workers {CPUS}"
+
+
+@pytest.fixture
+def gated(planted: Planted, as_task: Callable[[str], None]) -> Planted:
+    """Put the planted module under the gate's task, no event named.
+
+    Returns:
+        The row's Planted.
+
+    """
+    as_task(GATE)
+    planted.monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    return planted
+
+
+def changing(gated: Planted, *files: str) -> None:
+    """Commit one change that adds a line to each file."""
+    gated.branch()
+    for path in files:
+        target = gated.tree / path
+        text = target.read_text() if target.is_file() else ""
+        gated.write(path, f"{text}// touched\n")
+    gated.commit("change")
+
+
+def test_a_recorded_change_is_judged_by_its_lines(gated: Planted) -> None:
+    """One mutant of each status, all in the function the change rewrote.
+
+    Three are ERROR and not viable: the array is too short for the test.
+    The records in the rest of the file name mutants the run did not make,
+    and are not called stale.
+    """
+    gated.recorded("change.json")
+    gated.branch()
+    gated.write("a/a.go", CHANGED_SOURCE)
+    gated.commit("change")
+    got = gated.run_leg("gate")
+    assert got.returncode == 1
+    assert gated.calls("gomu ") == [CHANGED.format(gated.base, "--shard 1/1")]
+    assert gated.since(got) == "".join(
+        f"{GATED}: {line}\n"
+        for line in (
+            "timed out: a/a.go:68:2 loop_condition x\\s>\\s3 -> true",
+            "timed out: a/a.go:68:6 conditional_binary > -> !=",
+            "timed out: a/a.go:68:12 empty_block {...} -> {}",
+            "timed out: a/a.go:69:3 arithmetic_incdec -- -> ++",
+            "survived: a/a.go:67:25 boundary_value 1 -> 2",
+            "survived: a/a.go:67:29 boundary_value 1 -> 2",
+            "survived: a/a.go:71:5 conditional_binary < -> <=",
+            "not covered: a/a.go:71:11 empty_block {...} -> {}",
+            "not covered: a/a.go:72:7 boundary_value 0 -> 1",
+        )
+    ) + summary_line((20, 11, 3, 2, 4, 8), label=GATED)
+    assert got.stderr == GATED_TAIL
+
+
+def test_every_mutant_of_the_recorded_change_is_in_the_changed_function() -> None:
+    """What `--changed-lines` is for: the file's other functions are not run."""
+    report = decoded.as_object(decoded.json_file(RECORDED / "change.json"), "report")
+    results = decoded.as_array(report["results"], "results")
+    held = [
+        decoded.as_object(decoded.as_object(r, "result")["mutant"], "mutant")[
+            "function"
+        ]
+        for r in results
+    ]
+    assert held == ["Pick"] * 20
+
+
+@pytest.mark.parametrize("touch", ["site", "elsewhere"])
+def test_a_stale_record_is_red_in_the_gate_on_a_line_the_change_adds(
+    gated: Planted, touch: str
+) -> None:
+    """On a line it leaves, that is the weekly run's to say."""
+    gated.above(SAME)
+    gated.branch()
+    was, now = (
+        (IF_LINE, "\tif x < 1 {") if touch == "site" else ("return 1", "return 2")
+    )
+    gated.write("a/a.go", (gated.tree / "a/a.go").read_text().replace(was, now))
+    gated.commit("change")
+    gated.report(KILLED)
+    got = gated.run_leg("gate")
+    stale = f"{GATED}: a/a.go:8: //mutants:equivalent conditional {STALE}\n"
+    assert (got.returncode, got.stderr) == (
+        (1, stale + GATED_TAIL) if touch == "site" else (0, "")
+    )
+
+
+# What gomu makes of a guard over two lines whose first alone changes: the
+# condition's mutants and no block (measured).
+WRAPPED = """package a
+
+func F(n int, e, g error) error {
+\t//mutants:unreachable branch_condition 2 nil\\s!=\\se\\s||\\n\\tg\\s!=\\snil false no
+\tif nil != e ||
+\t\tg != nil {
+\t\treturn errors.New("x")
+\t}
+\treturn nil
+}
+"""
+FORCED = Row(
+    *("SURVIVED", 5, "branch_condition", 2, "nil != e ||\n\tg != nil", "false"),
+    span=(WRAPPED.index("if nil"), WRAPPED.index("\treturn nil")),
+)
+
+
+def wrapped(gated: Planted) -> None:
+    """Commit a change of a guard's first line, and plant its report."""
+    gated.write("a/a.go", WRAPPED.replace("nil != e", "e != nil"))
+    gated.branch()
+    gated.write("a/a.go", WRAPPED)
+    gated.commit("change")
+    gated.report(FORCED)
+
+
+def test_a_guard_whose_body_the_change_leaves_is_explained_in_the_gate(
+    gated: Planted,
+) -> None:
+    """No block, so no mutant in one: its record explains the mutant it names."""
+    wrapped(gated)
+    got = gated.run_leg("gate")
     assert (got.returncode, got.stderr) == (0, "")
-    assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0))
+    assert gated.since(got) == summary_line((1, 0, 0, 0, 0, 1), label=GATED)
+
+
+def test_the_same_guard_is_refused_in_the_weekly_run(gated: Planted) -> None:
+    """There every block is in the report, so one that is missing is news."""
+    wrapped(gated)
+    got = gated.run_leg()
+    said = f"{GATED}: a/a.go:4: {CLAIMS} {UNPLACED}\n"
+    assert (got.returncode, got.stderr) == (1, said + GATED_TAIL)
+
+
+def test_a_condition_that_acts_is_refused_in_the_gate_too(gated: Planted) -> None:
+    """With no block either: `false` removes the call."""
+    gated.above(WIDE.format("f()"))
+    changing(gated, "b/b.go")
+    gated.write("a/a.go", (gated.tree / "a/a.go").read_text().replace("< 0", "< 1"))
+    gated.commit("the guard's line")
+    gated.report(Row("SURVIVED", 9, "branch_condition", 2, "f()", "false"))
+    got = gated.run_leg("gate")
+    assert got.returncode == 1
+    assert f"{CLAIMS} claims a branch whose condition holds a call" in got.stderr
+
+
+def test_a_change_with_no_mutant_is_green_with_no_report(gated: Planted) -> None:
+    """Gomu's word for it, in a clone, where no listing ran before."""
+    changing(gated, "a/a.go")
+    said = (
+        f"No mutants selected from changed lines; skipped (compared with {gated.base})"
+    )
+    gated.said.write_text(f"{said}\n")
+    got = gated.run_leg("gate")
+    assert (got.returncode, got.stderr) == (0, "")
+    zero = summary_line((0, 0, 0, 0, 0, 0), label=GATED)
+    assert gated.since(got) == f"{said}\n{zero}"
+
+
+def test_a_gate_shard_keeps_its_report(gated: Planted) -> None:
+    """The change's mutants, this shard's part of them, and no sample."""
+    changing(gated, "a/a.go")
+    gated.report(SURVIVED)
+    gated.env |= {"MUTANTS_SHARD": "2/2", "MUTANTS_SUMMARY_DIR": str(gated.kept)}
+    got = gated.run_leg("gate")
+    assert (got.returncode, got.stderr, gated.since(got)) == (0, "", "")
+    assert gated.calls("gomu ") == [CHANGED.format(gated.base, "--shard 2/2")]
+    assert (gated.kept / "mutation-report.json").is_file()
+
+
+@pytest.mark.parametrize("parts", [1, 2], ids=["one-shard", "joined"])
+def test_the_gates_verdict_holds_the_records_of_the_change_alone(
+    gated: Planted, parts: int
+) -> None:
+    """`--gate`: a stale record on a line the change leaves is not red."""
+    gated.above(SAME)
+    changing(gated, "b/b.go")
+    gated.report(KILLED)
+    results = gated.tmp / "results"
+    for k in range(parts):
+        kept = results / f"go-mutants-{k}" / "mutation-report.json"
+        kept.parent.mkdir(parents=True)
+        kept.write_text(gated.planned.read_text())
+    got = gated.run_leg("verdict", "--gate", str(results))
+    assert (got.returncode, got.stderr) == (0, "")
+    assert gated.since(got) == summary_line((1, 1, 0, 0, 0, 1), label=GATED)
+    assert gated.run_leg("verdict", str(results)).returncode == 1
+
+
+def test_a_lone_report_that_is_not_one_is_refused(planted: Planted) -> None:
+    """Before gomu is asked to join it."""
+    results = planted.tmp / "results"
+    results.mkdir()
+    (results / "mutation-report.json").write_text("[]")
+    said = "gomu's report does not read: the report is not an object"
+    assert planted.run_leg("verdict", str(results)) == Ran(1, "", f"{LABEL}: {said}\n")
+
+
+@pytest.mark.parametrize(
+    "argv", [("gate",), ("listing", "4"), ("verdict", "--gate", "r")]
+)
+def test_an_uncommitted_edit_is_refused(gated: Planted, argv: tuple[str, ...]) -> None:
+    """Gomu reads the change from HEAD, which does not hold it."""
+    changing(gated, "a/a.go")
+    (gated.tree / "b/b.go").write_text("package b\n")
+    got = gated.run_leg(*argv)
+    assert got == Ran(
+        1,
+        "",
+        f"{GATED}: uncommitted:  M b/b.go\n"
+        "  the leg runs on a clean tree only: commit the change, or restore it\n",
+    )
+    assert gated.calls("gomu") == []
+    with pytest.RaisesGroup(findings.RefusedError, match=r"^the tree is not clean$"):
+        mutants_go.since()
+
+
+# --- the listing ---
+
+
+def counted(count: int) -> str:
+    """Spell what gomu's dry run ends in (recorded).
+
+    Returns:
+        Its total, and the line it adds of what it leaves out.
+
+    """
+    return (
+        f"\nTotal: {count} mutant(s) across 1 file(s)\n"
+        "Left out: 4 mutant(s) that no test is worth writing for\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "shards"),
+    [(0, 0), (1, 1), (39, 1), (40, 2), (79, 3), (80, 4), (2000, 4)],
+)
+def test_the_listing_starts_the_shards_gomu_would_fill(
+    gated: Planted, count: int, shards: int
+) -> None:
+    """One per 20 mutants, at least one for any, and the repository's four."""
+    changing(gated, "a/a.go")
+    gated.said.write_text(counted(count))
+    got, said = gated.listed()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert said == {
+        "count": str(count),
+        "shards": json.dumps(list(range(1, shards + 1))),
+        "of": str(shards),
+    }
+    line = f"{GATED}: {count} mutant(s) on the lines the change adds\n"
+    assert gated.since(got) == counted(count) + line
+    assert gated.calls("gomu ") == [CHANGED.format(gated.base, "--dry-run")]
+
+
+def test_a_change_gomu_selects_nothing_of_starts_no_shard(gated: Planted) -> None:
+    """It says so, and prints no total."""
+    changing(gated, "a/a.go")
+    gated.said.write_text("No mutants selected from changed lines; skipped (x)\n")
+    got, said = gated.listed()
+    assert (got.returncode, said["count"], said["of"]) == (0, "0", "0")
+
+
+def test_a_dry_run_with_no_total_is_red(gated: Planted) -> None:
+    """Never read as a change with no mutant."""
+    changing(gated, "a/a.go")
+    gated.said.write_text("Dry run: analyzing 1 file(s)\n")
+    got, said = gated.listed()
+    assert (got.returncode, said) == (1, {})
+    assert got.stderr == f"{GATED}: gomu's dry run says no total\n"
+
+
+@pytest.mark.parametrize(
+    ("count", "touched", "red"),
+    [(0, "a/a.go", True), (0, "b/b.go", False), (1, "a/a.go", False)],
+    ids=["stale", "on-a-line-it-leaves", "the-verdicts"],
+)
+def test_a_record_nothing_can_match_is_the_listings_to_name(
+    gated: Planted, count: int, touched: str, *, red: bool
+) -> None:
+    """With no mutant no verdict runs; with one, the verdict names it."""
+    recorded = f"{A_GO}\n{SAME}\nvar x = y\n"
+    if touched != "a/a.go":
+        gated.write("a/a.go", recorded)
+    gated.branch()
+    gated.write(touched, recorded if touched == "a/a.go" else f"{B_GO}// touched\n")
+    gated.commit("change")
+    gated.said.write_text(counted(count))
+    got, said = gated.listed()
+    stale = "conditional is stale: nothing survives at line 15 — delete it"
+    want = f"{GATED}: a/a.go:14: //mutants:equivalent {stale}\n" if red else ""
+    assert (got.stderr, got.returncode, bool(said)) == (want, int(red), not red)
+
+
+def test_a_malformed_record_is_red_in_the_listing(gated: Planted) -> None:
+    """Anywhere in the tree, whatever the change touches."""
+    gated.write("b/b_test.go", f"package b\n{SAME}\n")
+    changing(gated, "a/a.go")
+    gated.said.write_text(counted(3))
+    got, said = gated.listed()
+    assert (got.returncode, said) == (1, {})
+    assert got.stderr == (
+        f"{GATED}: b/b_test.go:2: //mutants:equivalent is in no mutated file\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "want"),
+    [("a/a.go", 3), ("README.md", 0), (".gomuignore", 0)],
+    ids=["go", "another-file", "adoption"],
+)
+def test_the_runners_a_change_needs(gated: Planted, path: str, want: int) -> None:
+    """The count where a Go file changed, else none (#3059)."""
+    changing(gated, path)
+    gated.monkeypatch.chdir(gated.tree)
+    assert mutants_go.runners("refs/remotes/origin/main", 3) == want
+
+
+def test_a_tree_without_go_mutation_needs_no_runner(gated: Planted) -> None:
+    """Not adopted: none, whatever the change touches."""
+    changing(gated, "a/a.go")
+    gated.git("rm", "-q", ".gomuignore")
+    gated.monkeypatch.chdir(gated.tree)
+    assert mutants_go.runners("refs/remotes/origin/main", 3) == 0
+
+
+def test_an_argument_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Not one of the leg's modes: the words it is given, not the process's."""
+    monkeypatch.setattr("sys.argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        mutants_go.main(["go"])
+    assert ended.value.code == support.USAGE
+    said = "invalid choice: 'go' (choose from 'listing', 'gate', 'verdict')"
+    assert said in capfd.readouterr().err
+
+
+# --- the records' text ---
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("", r"\0"),
+        ("-", "-"),
+        (r"\0", r"\\0"),
+        ("a b", r"a\sb"),
+        (r"a\sb", r"a\\sb"),
+        ("\t\n\r", r"\t\n\r"),
+        ("\f\u2028", r"\u000c\u2028"),
+    ],
+)
+def test_a_text_is_one_word_no_other_text_shares(text: str, want: str) -> None:
+    """Whitespace escaped, a backslash doubled, and the empty text its own."""
+    assert mutants_go.word(text) == want
 
 
 @pytest.mark.parametrize(
@@ -2773,556 +2179,3 @@ def test_a_stack_of_records_has_the_line_below_it_as_its_site() -> None:
         (4, 5, unreachable),
         (6, 7, equivalent),
     ]
-
-
-@pytest.mark.parametrize(
-    ("profile", "want"),
-    [
-        (
-            f"mode: set\n{MODULE}/a/a.go:3.14,5.2 1 1\n{MODULE}/a/a.go:7.2,12.16 3 0\n",
-            {"a/a.go": [((3, 14), (5, 2), True), ((7, 2), (12, 16), False)]},
-        ),
-        (
-            f"{MODULE}/a/a.go:7.2,12.16 3 0\n{MODULE}/a/a.go:3.14,5.2 1 2\n",
-            {"a/a.go": [((7, 2), (12, 16), False), ((3, 14), (5, 2), True)]},
-        ),
-        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [((1, 1), (2, 2), True)]}),
-        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [((4, 1), (4, 9), True)]}),
-        (
-            f"example.org/other/o.go:1.1,9.1 1 1\n{MODULE}/a/a.go:2.1,3.1 1 1\n",
-            {"a/a.go": [((2, 1), (3, 1), True)]},
-        ),
-    ],
-)
-def test_the_profile_is_read_as_blocks_run_and_not(
-    profile: str, want: dict[str, list[tuple[tuple[int, int], tuple[int, int], bool]]]
-) -> None:
-    """Each block's start, its end and whether it ran, by file.
-
-    A block of a package not in the tree is dropped, and the next is
-    read; the module's own package lives at the root.
-    """
-    packages = {MODULE: "", f"{MODULE}/a": "a"}
-    assert mutants_go.read_coverage(profile, packages) == {
-        path: [
-            mutants_go.Block(mutants_go.Place(*start), mutants_go.Place(*end), ran)
-            for start, end, ran in blocks
-        ]
-        for path, blocks in want.items()
-    }
-
-
-def test_the_listing_is_split_on_tabs_and_sorted(planted: Planted) -> None:
-    """A directory may hold a space: only go's tab separates the fields."""
-    planted.listing.write_text(
-        f"{MODULE}/b\t/r/b c\tb.go\tc.go\n{MODULE}/a\t/r/a\ta.go\n"
-    )
-    env = planted.make_env(**planted.env)
-    tools = go_toolchain.Toolchain(f"{planted.goroot}/bin/go", "", env)
-    assert mutants_go.listing(planted.root, tools) == [
-        mutants_go.Package(f"{MODULE}/a", "/r/a", ("a.go",)),
-        mutants_go.Package(f"{MODULE}/b", "/r/b c", ("b.go", "c.go")),
-    ]
-
-
-def test_an_argument_is_a_usage_error(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Not one of the leg's modes: the words it is given, not the process's."""
-    monkeypatch.setattr("sys.argv", ["belt"])
-    with pytest.raises(SystemExit) as ended:
-        mutants_go.main(["go"])
-    assert ended.value.code == support.USAGE
-    assert (
-        "invalid choice: 'go' (choose from 'listing', 'gate')" in capfd.readouterr().err
-    )
-
-
-# What a change touches, judged in the gate (#2977): the leg under its
-# gate task, on a change committed on origin/main's tip.
-GATE = "test:go-mutants"
-GATED = f"{GATE}: go"
-
-
-@pytest.fixture
-def gated(planted: Planted, as_task: Callable[[str], None]) -> Planted:
-    """Plant the adopting module as origin/main, no event named.
-
-    Package `a` holds a second file, and its tests take 0.2 s, which the
-    weekly run would give its least limit.
-
-    Returns:
-        The row's Planted.
-
-    """
-    as_task(GATE)
-    planted.monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
-    planted.adopt()
-    planted.write("a/more.go", B_GO.replace("package b", "package a"))
-    planted.listing.write_text(
-        f"{MODULE}/a\t{planted.root}/a\ta.go\tmore.go\n"
-        f"{MODULE}/b\t{planted.root}/b\tb.go\n"
-    )
-    planted.baseline.write_text(f"ok  \t{MODULE}/a\t0.2s\n")
-    planted.clean_reports()
-    planted.report("more", ("KILLED", 4, "arithmetic"))
-    planted.git("commit", "-q", "-m", "base")
-    planted.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    return planted
-
-
-def changing(gated: Planted, *files: str) -> None:
-    """Commit one change that adds a line to each file."""
-    for path in files:
-        target = gated.tree / path
-        text = target.read_text() if target.is_file() else ""
-        gated.write(path, f"{text}// touched\n")
-    gated.git("commit", "-q", "-m", "change")
-
-
-def test_the_gate_mutates_the_files_the_change_touches(gated: Planted) -> None:
-    """The one file, its package alone measured, under the gate's least limit."""
-    changing(gated, "a/a.go", "README.md")
-    got = gated.run_leg("gate")
-    assert got.returncode == 0, got.stderr
-    assert gated.calls("gomu ") == [called(gated.root / "a/a.go", 300)]
-    (measured,) = gated.calls("go test")
-    assert measured.endswith(f" {MODULE}/a")
-    first, *rest = got.stdout.splitlines()
-    assert first.startswith(f"{GATED}: judging what changed since ")
-    assert rest == [
-        f"{GATED}: measuring coverage of 1 package(s)",
-        (
-            f"{GATED}: 2 mutants, 2 killed, 0 survived, 0 not covered,"
-            " 0 not viable, 0 excluded"
-        ),
-        limits_line(label=GATED).rstrip("\n"),
-    ]
-
-
-@pytest.mark.parametrize(("shard", "file"), [("1/2", "a.go"), ("2/2", "more.go")])
-def test_a_gate_shard_takes_files_not_packages(
-    gated: Planted, shard: str, file: str
-) -> None:
-    """Two changed files of one package go to two runners."""
-    changing(gated, "a/a.go", "a/more.go")
-    gated.monkeypatch.setenv("MUTANTS_SHARD", shard)
-    got = gated.run_leg("gate")
-    assert got.returncode == 0, got.stderr
-    assert gated.calls("gomu ") == [called(gated.root / "a" / file, 300)]
-
-
-def test_the_gate_judges_a_slow_package_under_a_longer_limit(gated: Planted) -> None:
-    """200 s of tests, four suites at once: 8001 s, and none is refused (#3164)."""
-    changing(gated, "a/a.go")
-    gated.baseline.write_text(f"ok  \t{MODULE}/a\t200s\n")
-    got = gated.run_leg("gate")
-    assert got.returncode == 0, got.stderr
-    assert gated.calls("gomu ") == [called(gated.root / "a/a.go", 8001)]
-
-
-def test_a_gate_shard_is_cut_from_the_files_the_listing_handed_on(
-    gated: Planted,
-) -> None:
-    """Three files touched, the middle one not listed: one file to each runner."""
-    changing(gated, "a/a.go", "a/more.go", "b/b.go")
-    gated.monkeypatch.setenv("MUTANTS_FILES", '["a/a.go", "b/b.go"]')
-    for shard, file in (("1/2", "a/a.go"), ("2/2", "b/b.go")):
-        gated.log.write_text("")
-        gated.monkeypatch.setenv("MUTANTS_SHARD", shard)
-        got = gated.run_leg("gate")
-        assert got.returncode == 0, got.stderr
-        assert gated.calls("gomu ") == [called(gated.root / file, 300)]
-
-
-@pytest.mark.parametrize(
-    ("handed", "why"),
-    [("{}", "is not a list"), ("[1]", "is not a string")],
-    ids=["object", "number"],
-)
-def test_a_handed_list_of_another_shape_is_refused_by_name(
-    gated: Planted, handed: str, why: str
-) -> None:
-    """Never read as no list, which would be every touched file."""
-    gated.monkeypatch.setenv("MUTANTS_FILES", handed)
-    with pytest.raises(decoded.UndecodableError) as refused:
-        mutants_go.judged()
-    assert str(refused.value) == f"MUTANTS_FILES {why}"
-
-
-def test_a_change_touching_no_go_file_mutates_nothing(gated: Planted) -> None:
-    """Green, and no package's tests are run."""
-    changing(gated, "README.md")
-    got = gated.run_leg("gate")
-    assert got.returncode == 0, got.stderr
-    assert gated.calls("go test") == []
-    assert gated.calls("gomu ") == []
-
-
-def test_a_record_in_an_untouched_file_is_not_called_stale(gated: Planted) -> None:
-    """A record is held to its site only where its file was mutated."""
-    kept = f"{ABOVE.replace(IF_LINE, '')}"
-    gated.write("b/b.go", f"{B_GO}{kept}\n")
-    gated.git("commit", "-q", "-m", "a record")
-    gated.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    changing(gated, "a/a.go")
-    got = gated.run_leg("gate")
-    assert got.returncode == 0, got.stderr
-    assert got.stdout.endswith(f" 1 excluded\n{limits_line(label=GATED)}")
-
-
-@pytest.mark.parametrize(
-    ("path", "text"),
-    [
-        (".gomuignore", "# touched\n"),
-        (
-            "mise.lock",
-            '[[tools."go:github.com/sivchari/gomu/cmd/gomu"]]\nversion = "1"\n',
-        ),
-    ],
-    ids=["adoption", "tool"],
-)
-def test_a_change_to_the_leg_itself_mutates_no_other_file(
-    gated: Planted, path: str, text: str
-) -> None:
-    """The change's own files are the selection, and gomu is given none (#3059)."""
-    gated.write(path, text)
-    gated.git("commit", "-q", "-m", "change")
-    got = gated.run_leg("gate")
-    assert got.returncode == 0, got.stderr
-    assert got.stdout.startswith(f"{GATED}: judging what changed since ")
-    assert gated.calls("go test") == []
-    assert gated.calls("gomu ") == []
-
-
-def dry(gated: Planted, name: str, count: int) -> None:
-    """Plant what gomu v0.3.0's dry run says of a file (recorded, #3176)."""
-    lines = [f"\n../tree/{name}.go ({count} mutants)", "  L4:9  x  y\n"]
-    said = lines if count else [""]
-    (gated.reports / f"{name}.dry").write_text(
-        "Dry run: analyzing 1 file(s) (no mutations will be executed)\n"
-        + "\n".join(said)
-        + f"\nTotal: {count} mutant(s) across {int(count > 0)} file(s)\n"
-    )
-
-
-def listing_files(gated: Planted, runners: int = 4) -> tuple[Ran, dict[str, str]]:
-    """Run `listing` as its job does.
-
-    Returns:
-        The run, and what it wrote to the step's output.
-
-    """
-    output = gated.tmp / "output"
-    output.touch()
-    gated.env["GITHUB_OUTPUT"] = str(output)
-    got = gated.run_leg("listing", str(runners))
-    pairs = (line.split("=", 1) for line in output.read_text().splitlines())
-    return got, dict(pairs)
-
-
-def test_a_listing_of_nothing_starts_no_shard(gated: Planted) -> None:
-    """A touched Go file with no mutant and no record: 0, and no test is run."""
-    changing(gated, "a/a.go")
-    got, said = listing_files(gated)
-    assert got.returncode == 0, got.stderr
-    assert said == {"files": "[]", "count": "0", "shards": "[]", "of": "0"}
-    first, *rest = got.stdout.splitlines()
-    assert first.startswith(f"{GATED}: judging what changed since ")
-    assert rest == [f"{GATED}: 0 of 1 touched file(s) hold a mutant or a record"]
-    assert gated.calls("gomu ") == [
-        f"gomu run {gated.root}/a/a.go --dry-run --incremental=false"
-    ]
-    assert gated.calls("go test") == []
-
-
-def test_a_dry_run_starts_as_every_gomu_does(gated: Planted) -> None:
-    """The real go first, in a scope with no cap, in the leg's own scratch."""
-    changing(gated, "a/a.go")
-    got, _ = listing_files(gated)
-    assert got.returncode == 0, got.stderr
-    (asked,) = gated.calls("gomu ")
-    assert gated.calls("limited") == [f"limited --scope {gated.shims}/{asked}"]
-    assert gated.calls("sees") == [f"sees {gated.goroot}/bin/go"]
-    (where,) = gated.calls("cwd ")
-    assert not Path(where.removeprefix("cwd ")).is_relative_to(gated.root)
-
-
-def test_a_listing_reads_the_tree_it_is_handed(gated: Planted) -> None:
-    """Its packages and records are the root's, whatever the working directory."""
-    dry(gated, "a", 2)
-    output = gated.tmp / "output"
-    gated.monkeypatch.setattr(mutants_go, "touched", lambda: frozenset({"a/a.go"}))
-    for name, value in (gated.env | {"GITHUB_OUTPUT": str(output)}).items():
-        gated.monkeypatch.setenv(name, value)
-    gated.monkeypatch.chdir(gated.tmp)
-    assert mutants_go.list_files(gated.root, 4, gated.tmp) == 0
-    assert output.read_text().startswith('files=["a/a.go"]\n')
-    go = f"{gated.goroot}/bin/go"
-    assert gated.calls("list sees") == [f"list sees {go} from {gated.root}"]
-
-
-def test_a_listing_starts_no_more_shards_than_files(gated: Planted) -> None:
-    """Five files touched, two with a mutant, a count of 4: those two, two shards."""
-    more = ["c.go", "d.go"]
-    for file in more:
-        gated.write(f"b/{file}", "package b\n")
-    gated.listing.write_text(
-        f"{MODULE}/a\t{gated.root}/a\ta.go\tmore.go\n"
-        f"{MODULE}/b\t{gated.root}/b\tb.go\tc.go\td.go\n"
-    )
-    changing(gated, "a/a.go", "a/more.go", *(f"b/{f}" for f in ["b.go", *more]))
-    dry(gated, "a", 2)
-    dry(gated, "c", 1)
-    got, said = listing_files(gated)
-    assert got.returncode == 0, got.stderr
-    files = ["a/a.go", "b/c.go"]
-    assert said == {
-        "files": json.dumps(files),
-        "count": "2",
-        "shards": "[1, 2]",
-        "of": "2",
-    }
-    assert got.stdout.splitlines()[1:] == [
-        f"{GATED}: 2 of 5 touched file(s) hold a mutant or a record",
-        *(f"{GATED}: listed: {file}" for file in files),
-    ]
-
-
-def test_a_listing_starts_no_more_shards_than_the_repository_gives(
-    gated: Planted,
-) -> None:
-    """Two files and a count of 1: one shard judges both."""
-    changing(gated, "a/a.go", "a/more.go")
-    dry(gated, "a", 2)
-    dry(gated, "more", 1)
-    _, said = listing_files(gated, 1)
-    assert (said["count"], said["shards"], said["of"]) == ("2", "[1]", "1")
-
-
-def test_a_file_with_a_record_and_no_mutant_is_listed(gated: Planted) -> None:
-    """The record is stale, which only a runner says."""
-    gated.write("b/b.go", f"{B_GO}{ABOVE.replace(IF_LINE, '')}\n")
-    gated.git("commit", "-q", "-m", "a record")
-    got, said = listing_files(gated)
-    assert got.returncode == 0, got.stderr
-    assert said["files"] == '["b/b.go"]'
-    assert said["of"] == "1"
-
-
-def test_a_malformed_record_is_red_in_the_listing(gated: Planted) -> None:
-    """In a test file gomu never mutates, so no runner would be given it."""
-    gated.write("a/a_test.go", "package a\n//mutants:equivalent x 1 a b why\n")
-    gated.git("commit", "-q", "-m", "change")
-    got, said = listing_files(gated)
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{GATED}: a/a_test.go:2: //mutants:equivalent is in no mutated file\n"
-    )
-    assert said == {}
-
-
-def test_a_pattern_is_red_in_the_listing(gated: Planted) -> None:
-    """A pattern would hide the file from the dry run."""
-    changing(gated, "a/a.go")
-    gated.adopt("a/a.go\n")
-    got, said = listing_files(gated)
-    assert got.returncode == 1
-    assert got.stderr.startswith(f"{GATED}: pattern in .gomuignore:1: a/a.go\n")
-    assert said == {}
-    assert gated.calls("gomu ") == []
-
-
-# What gomu v0.3.0 prints of a file it cannot parse, of one it takes for no
-# source of its own, and of one that is not there (recorded, #3176).
-UNPARSED = (
-    "Dry run: analyzing 1 file(s) (no mutations will be executed)\n\n"
-    "../tree/a/a.go (error: failed to parse file: 3:11: expected ')')\n\n"
-    "Total: 0 mutant(s) across 0 file(s)\n"
-)
-NO_FILES = "Dry run: no files to analyze\n"
-COUNTED = "\nTotal: 2 mutant(s) across 1 file(s)\n"
-
-
-@pytest.mark.parametrize(
-    ("said", "status"),
-    [(UNPARSED, 0), (NO_FILES, 0), (COUNTED, 1)],
-    ids=["error-line", "no-count", "exit-1"],
-)
-def test_a_dry_run_that_failed_is_red_by_its_file(
-    gated: Planted, said: str, status: int
-) -> None:
-    """Never read as a file with no mutant; the rest are still asked."""
-    changing(gated, "a/a.go", "a/more.go")
-    (gated.reports / "a.dry").write_text(said)
-    (gated.reports / "more.dry").write_text(said)
-    gated.env["PLANT_DRY_STATUS"] = str(status)
-    got, out = listing_files(gated)
-    assert got.returncode == 1
-    shown = "".join(f"  {line}\n" for line in said.splitlines())
-    assert got.stderr == "".join(
-        f"{GATED}: not listed: a/{file}: gomu's dry run (exit {status}) says:\n{shown}"
-        for file in ("a.go", "more.go")
-    )
-    assert out == {}
-
-
-@pytest.mark.parametrize(
-    ("path", "want"),
-    [("a/a.go", 3), ("README.md", 0), (".gomuignore", 0)],
-    ids=["go", "another-file", "adoption"],
-)
-def test_the_runners_a_change_needs(gated: Planted, path: str, want: int) -> None:
-    """The count where a Go file changed, else none (#3059)."""
-    changing(gated, path)
-    gated.monkeypatch.chdir(gated.tree)
-    assert mutants_go.runners("refs/remotes/origin/main", 3) == want
-
-
-def test_a_tree_without_go_mutation_needs_no_runner(gated: Planted) -> None:
-    """Not adopted: none, whatever the change touches."""
-    changing(gated, "a/a.go")
-    gated.git("rm", "-q", ".gomuignore")
-    gated.monkeypatch.chdir(gated.tree)
-    assert mutants_go.runners("refs/remotes/origin/main", 3) == 0
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stand in a clock that moves 1.5 s each time the leg reads it."""
-    ticks = itertools.count(100, 1.5)
-    own = SimpleNamespace(monotonic=ticks.__next__, sleep=time.sleep)
-    monkeypatch.setattr(mutants_go, "time", own)
-
-
-@pytest.mark.usefixtures("clock")
-def test_the_log_says_where_the_shard_is(
-    planted: Planted, flushed: Callable[[], support.Flushed]
-) -> None:
-    """The baseline, each file's start and end, then the verdict (#3165).
-
-    Each line is flushed as it is written, and a file's counts are its
-    report's, by status, results alike among them.
-    """
-    planted.adopt()
-    planted.errors["a", 9] = COMPILE_ERROR
-    planted.report(
-        "a",
-        ("KILLED", 4, "arithmetic"),
-        ("KILLED", 4, "arithmetic"),
-        ("TIMED_OUT", 8, "conditional"),
-        ("SURVIVED", 8, "boundary_value"),
-        ("NOT_VIABLE", 9, "return"),
-    )
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    out = flushed()
-    got = planted.run_leg()
-    assert got.returncode == 1
-    lines = [
-        measuring(),
-        f"{LABEL}: measured 2 package(s) in 1.5 s\n",
-        f"{LABEL}: a/a.go (1 of 2): started, each mutant limited to 30 s\n",
-        (
-            f"{LABEL}: a/a.go (1 of 2): ended in 1.5 s: 2 killed, 1 not viable,"
-            " 1 survived, 1 timed out\n"
-        ),
-        f"{LABEL}: b/b.go (2 of 2): started, each mutant limited to 493 s\n",
-        f"{LABEL}: b/b.go (2 of 2): ended in 1.5 s: 1 killed\n",
-        f"{LABEL}: survived: a/a.go:8:9 boundary_value < -> <=\n",
-        (
-            f"{LABEL}: 5 mutants, 3 killed, 1 survived, 0 not covered,"
-            " 1 not viable, 0 excluded\n"
-        ),
-        f"{LABEL}: timed out: a/a.go:8:9 conditional < -> <=\n",
-        limits_line(timed_out=1),
-    ]
-    # What ended at a limit is said as the leg ends, so nothing waits on it.
-    assert out.at == list(itertools.accumulate(lines[:-2]))
-    assert out.getvalue() == "".join(lines)
-
-
-@pytest.mark.usefixtures("clock")
-@pytest.mark.parametrize(
-    ("status", "report", "why"),
-    [
-        ("2", '{"results": []}', "gomu exited 2"),
-        ("0", "", "gomu wrote no report"),
-        ("0", "[]", "the report is not an object"),
-        ("0", "{}", "no mutants"),
-    ],
-    ids=["failed", "no-report", "unreadable", "none"],
-)
-def test_a_file_with_no_counts_ends_with_a_line_that_says_why(
-    planted: Planted, status: str, report: str, why: str
-) -> None:
-    """A run that failed, one that left nothing to read, and an empty one."""
-    planted.adopt()
-    planted.env |= {"MUTANTS_SHARD": "1/2", "PLANT_GOMU_STATUS": status}
-    (planted.reports / "a.json").write_text(report)
-    assert planted.run_leg().progress == (
-        f"{LABEL}: measured 1 package(s) in 1.5 s\n"
-        f"{LABEL}: a/a.go (1 of 1): started, each mutant limited to 30 s\n"
-        f"{LABEL}: a/a.go (1 of 1): ended in 1.5 s: {why}\n"
-    )
-
-
-def shell_tools(tree: sessions.Tree, body: str) -> go_toolchain.Toolchain:
-    """Plant a shell that leaves processes behind as go and as gomu.
-
-    Returns:
-        The toolchain that names it.
-
-    """
-    tool = tree.tool(body)
-    return go_toolchain.Toolchain(tool, tool, tree.env)
-
-
-@pytest.fixture
-def left_by(
-    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
-) -> sessions.Tree:
-    """Start the tools bare, so what is left is theirs alone.
-
-    Returns:
-        The row's Tree.
-
-    """
-    # The leg takes the function by name, and asks `started` for its session.
-    sessions.bare(monkeypatch)
-    return session_tree
-
-
-def test_nothing_gomu_started_outlives_it(left_by: sessions.Tree) -> None:
-    """Gomu returned: the two sleeps it left are ended, and its status kept."""
-    tools = shell_tools(left_by, f"{sessions.TWO_SLEEPS}exit 3\n")
-    held = mutants_go.Held(1, 1, left_by.folder)
-    done = mutants_go.mutate(tools, left_by.folder, "a.go", held)
-    assert done == (3, "started\n")
-    assert left_by.left() == []
-
-
-def test_nothing_the_baseline_started_outlives_it(left_by: sessions.Tree) -> None:
-    """The baseline `go test` is started and ended the same way."""
-    # What the baseline run leaves beside its output.
-    (left_by.folder / "cover.out").write_text("mode: set\n")
-    tools = shell_tools(left_by, sessions.TWO_SLEEPS)
-    where = left_by.folder
-    mutants_go.baseline(tools, where, where, ["./..."], where)
-    assert left_by.left() == []
-
-
-@pytest.mark.usefixtures("clock", "outer_stops")
-def test_a_leg_stopped_in_a_file_has_said_which(
-    planted: Planted, flushed: Callable[[], support.Flushed]
-) -> None:
-    """The file's start line is out before its run, so a stop leaves it (#3165)."""
-    planted.adopt()
-    planted.env["PLANT_GOMU_STOPS"] = "1"
-    out = flushed()
-    with pytest.raises(SystemExit) as ended:
-        planted.run_leg()
-    assert ended.value.code == 143
-    assert out.at[-1] == (
-        measuring() + f"{LABEL}: measured 2 package(s) in 1.5 s\n"
-        f"{LABEL}: a/a.go (1 of 2): started, each mutant limited to 30 s\n"
-    )

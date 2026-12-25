@@ -29,7 +29,7 @@ from belt.tree import ROOT
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-GOMU = ["/bin/gomu", "run", "/a.go", "--timeout", "60", "--", "-failfast"]
+PROGRAM = ["/deps/unit", "--exact", "tests::a"]
 CHILD = 4321
 # What the child does first: each signal Python ignores is a default again.
 DEFAULTS = [(signal.SIGPIPE, signal.SIG_DFL), (signal.SIGXFSZ, signal.SIG_DFL)]
@@ -148,7 +148,7 @@ def learnt(folder: Path) -> int:
         Its status.
 
     """
-    return limited.main([*held(folder), "--limits", str(folder), *GOMU])
+    return limited.main([*held(folder), "--limits", str(folder), *PROGRAM])
 
 
 def files(folder: Path) -> dict[str, str]:
@@ -170,8 +170,8 @@ def test_the_cap_is_set_on_a_group_of_the_programs_own(
     uses, and tells nobody (#3211).
     """
     with pytest.raises(ExecdError):
-        limited.main([*held(folder), *GOMU])
-    assert seen == [*DEFAULTS, (GOMU[0], GOMU)]
+        limited.main([*held(folder), *PROGRAM])
+    assert seen == [*DEFAULTS, (PROGRAM[0], PROGRAM)]
     assert files(scope / f"p{os.getpid()}") == {
         "memory.max": "4096",
         "memory.swap.max": "0",
@@ -184,8 +184,8 @@ def test_no_cap_is_set_where_there_are_no_cgroups(
 ) -> None:
     """The program alone, and nothing asked of a kernel that has none."""
     with pytest.raises(ExecdError):
-        limited.main([*held(folder), *GOMU])
-    assert seen == [*DEFAULTS, (GOMU[0], GOMU)]
+        limited.main([*held(folder), *PROGRAM])
+    assert seen == [*DEFAULTS, (PROGRAM[0], PROGRAM)]
 
 
 @pytest.mark.parametrize("name", ["memory.max", "memory.swap.max", "cgroup.procs"])
@@ -209,7 +209,7 @@ def test_a_cap_the_kernel_refuses_is_refused_by_its_file(
         findings.RefusedError,
         match=r"^the memory cap cannot be set: Operation not supported$",
     ) as refused:
-        limited.main([*held(folder), *GOMU])
+        limited.main([*held(folder), *PROGRAM])
     assert refused.value.subject == str(scope / f"p{os.getpid()}" / name)
     assert seen == []
 
@@ -223,7 +223,7 @@ def test_a_group_that_cannot_be_made_is_refused_by_its_name(
     with pytest.raises(
         findings.RefusedError, match=r"^the memory cap cannot be set: File exists$"
     ) as refused:
-        limited.main([*held(folder), *GOMU])
+        limited.main([*held(folder), *PROGRAM])
     assert (refused.value.subject, seen) == (str(group), [])
 
 
@@ -238,7 +238,7 @@ def test_a_group_that_cannot_be_read_is_refused_by_the_kernels_file(
         findings.RefusedError,
         match=r"^the memory cap cannot be set: No such file or directory$",
     ) as refused:
-        limited.main([*held(folder), *GOMU])
+        limited.main([*held(folder), *PROGRAM])
     assert refused.value.subject == str(own)
 
 
@@ -272,8 +272,8 @@ def test_a_scopes_first_process_readies_it(
     monkeypatch.setattr(Path, "write_text", moving)
     capped = ["--capped", str(folder / "capped")] if options else []
     with pytest.raises(ExecdError):
-        limited.main(["--scope", *options, *capped, *GOMU])
-    assert seen == [*DEFAULTS, (GOMU[0], GOMU)]
+        limited.main(["--scope", *options, *capped, *PROGRAM])
+    assert seen == [*DEFAULTS, (PROGRAM[0], PROGRAM)]
     assert order[:2] == ["tool/cgroup.procs", "cgroup.subtree_control"]
     assert files(scope / "tool") == {"cgroup.procs": str(os.getpid())}
     assert (scope / "cgroup.subtree_control").read_text() == "+memory"
@@ -289,7 +289,7 @@ def test_a_scope_that_hands_nothing_down_is_refused(scope: Path) -> None:
     with pytest.raises(
         findings.RefusedError, match=r"^the memory cap cannot be set: Is a directory$"
     ) as refused:
-        limited.main(["--scope", *GOMU])
+        limited.main(["--scope", *PROGRAM])
     assert refused.value.subject == str(handed)
 
 
@@ -299,7 +299,7 @@ def test_a_program_with_no_record_is_under_the_cap_too(
     """The unmutated run is a program's first, and the cap holds it."""
     with pytest.raises(ExecdError):
         learnt(folder)
-    assert seen == [*DEFAULTS, (GOMU[0], GOMU)]
+    assert seen == [*DEFAULTS, (PROGRAM[0], PROGRAM)]
     assert (scope / f"p{os.getpid()}" / "memory.max").read_text() == "4096"
 
 
@@ -308,13 +308,13 @@ def test_a_program_with_a_record_is_held_to_its_cpu_time(
     seen: list[object], folder: Path
 ) -> None:
     """Ten times its 1.26 s and 30 more, by its file name, under the cap."""
-    limited.record(folder, GOMU[0], []).write_text("1.26\n")
+    limited.record(folder, PROGRAM).write_text("1.26\n")
     with pytest.raises(ExecdError):
         learnt(folder)
     assert seen == [
         *DEFAULTS,
         (resource.RLIMIT_CPU, (43, 43)),
-        (GOMU[0], GOMU),
+        (PROGRAM[0], PROGRAM),
     ]
 
 
@@ -322,12 +322,12 @@ def test_a_program_with_no_record_has_no_cpu_limit(
     seen: list[object], folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another program's record is not its own, nor its name's elsewhere."""
-    limited.record(folder, "/bin/go", []).write_text("1.26\n")
-    limited.record(folder, GOMU[0], []).write_text("1.26\n")
+    limited.record(folder, ["/deps/other", *PROGRAM[1:]]).write_text("1.26\n")
+    limited.record(folder, PROGRAM).write_text("1.26\n")
     monkeypatch.chdir(folder)
     with pytest.raises(ExecdError):
         learnt(folder)
-    assert seen == [*DEFAULTS, (GOMU[0], GOMU)]
+    assert seen == [*DEFAULTS, (PROGRAM[0], PROGRAM)]
 
 
 @pytest.fixture
@@ -356,7 +356,7 @@ def group(scope: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize(
     ("kills", "capped"),
-    [(0, "tool\n"), (1, "tool\ngomu\n"), (12, "tool\ngomu\n")],
+    [(0, "tool\n"), (1, "tool\nunit\n"), (12, "tool\nunit\n")],
     ids=["none", "one", "twelve"],
 )
 def test_a_run_the_memory_cap_ended_is_named(
@@ -370,7 +370,7 @@ def test_a_run_the_memory_cap_ended_is_named(
     (group / "memory.events").write_text(EVENTS.format(kills))
     (folder / "capped").write_text("tool\n")
     ends(3 << 8, 0.5, 0.25)
-    assert limited.main([*held(folder), *GOMU]) == 3
+    assert limited.main([*held(folder), *PROGRAM]) == 3
     assert files(folder) == {"capped": capped}
 
 
@@ -391,7 +391,7 @@ def test_a_programs_group_is_ended_until_it_is_gone(
 
     monkeypatch.setattr(limited, "time", SimpleNamespace(sleep=waited))
     ends(0, 0.5, 0.25)
-    assert limited.main([*held(folder), *GOMU]) == 0
+    assert limited.main([*held(folder), *PROGRAM]) == 0
     assert waits == [limited.TICK]
     assert not group.exists()
     assert (tmp_path / "gone" / "cgroup.kill").read_text() == "1"
@@ -412,7 +412,7 @@ def test_a_group_the_kernel_keeps_for_another_reason_is_not_waited_for(
     monkeypatch.setattr(os, "rmdir", rmdir)
     ends(0, 0.5, 0.25)
     with pytest.raises(PermissionError):
-        limited.main([*held(folder), *GOMU])
+        limited.main([*held(folder), *PROGRAM])
 
 
 @pytest.mark.usefixtures("scope")
@@ -421,60 +421,26 @@ def test_a_child_that_could_make_no_group_ends_the_command_alike(
 ) -> None:
     """It has said why; there is no group to close, and nothing to note."""
     ends(1 << 8, 0.5, 0.25)
-    assert limited.main([*held(folder), *GOMU]) == 1
+    assert limited.main([*held(folder), *PROGRAM]) == 1
     assert files(folder) == {}
 
 
-def test_a_record_is_the_programs_name_and_its_directory(
+def test_a_record_is_the_programs_name_its_directory_and_its_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Where the program's file is does not count: go builds it anew each run."""
-    monkeypatch.chdir(tmp_path)
-    here = hashlib.sha256(os.fsencode(tmp_path.resolve())).hexdigest()
-    want = tmp_path / f"cli.test.{here}.cpu"
-    assert limited.record(tmp_path, "/go-build1/b001/cli.test", []) == want
-    assert limited.record(tmp_path, "/go-build2/b131/cli.test", []) == want
+    """Each of nextest's tests is one, however its words are cut (#3217).
 
-
-def test_a_record_known_by_arguments_is_theirs_too(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Each of nextest's tests is one, however its words are cut (#3217)."""
+    Where the program's file is does not count.
+    """
     monkeypatch.chdir(tmp_path)
     known = f"{tmp_path.resolve()}\0--exact\0tests::a b"
     digest = hashlib.sha256(os.fsencode(known)).hexdigest()
     want = tmp_path / f"unit.{digest}.cpu"
-    assert limited.record(tmp_path, "/deps/unit", ["--exact", "tests::a b"]) == want
-    assert limited.record(tmp_path, "/deps/unit", ["--exact tests::a", "b"]) != want
-
-
-@pytest.mark.parametrize(
-    ("options", "known"),
-    [([], []), (["--by-arguments"], GOMU[1:])],
-    ids=["without", "with"],
-)
-def test_the_command_knows_a_program_as_it_is_told_to(
-    ends: Callable[[int, float, float], None],
-    folder: Path,
-    options: list[str],
-    known: list[str],
-) -> None:
-    """Its arguments are in its record's name only where they are asked for."""
-    ends(0, 0.5, 0.25)
-    argv = [*held(folder), "--limits", str(folder), *options, *GOMU]
-    assert limited.main(argv) == 0
-    assert files(folder) == {limited.record(folder, GOMU[0], known).name: "0.75\n"}
-
-
-def test_arguments_tell_programs_apart_for_their_limits_only(
-    folder: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """With no record to name, the option is a mistake."""
-    with pytest.raises(SystemExit) as ended:
-        limited.main([*held(folder), "--by-arguments", *GOMU])
-    assert ended.value.code == 2
-    said = "error: --by-arguments says how --limits knows a program\n"
-    assert capfd.readouterr().err.endswith(said)
+    asked = ["--exact", "tests::a b"]
+    assert limited.record(tmp_path, ["/deps/unit", *asked]) == want
+    assert limited.record(tmp_path, ["/elsewhere/unit", *asked]) == want
+    cut = ["/deps/unit", "--exact tests::a", "b"]
+    assert limited.record(tmp_path, cut) != want
 
 
 @pytest.mark.parametrize(
@@ -487,7 +453,7 @@ def test_the_command_ends_as_the_program_did(
 ) -> None:
     """Its status, and 128 with the signal's number."""
     ends(status, 0.5, 0.25)
-    assert limited.main([*held(folder), *GOMU]) == want
+    assert limited.main([*held(folder), *PROGRAM]) == want
 
 
 def test_a_first_clean_run_records_its_cpu_time(
@@ -496,7 +462,7 @@ def test_a_first_clean_run_records_its_cpu_time(
     """User and system together, and nothing else is left beside it."""
     ends(0, 0.5, 0.25)
     assert learnt(folder) == 0
-    assert files(folder) == {limited.record(folder, GOMU[0], []).name: "0.75\n"}
+    assert files(folder) == {limited.record(folder, PROGRAM).name: "0.75\n"}
 
 
 @pytest.mark.parametrize(
@@ -514,9 +480,9 @@ def test_a_first_run_that_fails_records_nothing(
 @pytest.mark.parametrize(
     ("status", "user", "ended"),
     [
-        (signal.SIGKILL, 39.7496, "tool\ngomu\n"),
-        (signal.SIGXCPU, 39.75, "tool\ngomu\n"),
-        (signal.SIGKILL, 41, "tool\ngomu\n"),
+        (signal.SIGKILL, 39.7496, "tool\nunit\n"),
+        (signal.SIGXCPU, 39.75, "tool\nunit\n"),
+        (signal.SIGKILL, 41, "tool\nunit\n"),
         (signal.SIGKILL, 39, "tool\n"),
         (1 << 8, 41, "tool\n"),
         (0, 41, "tool\n"),
@@ -531,7 +497,7 @@ def test_a_run_the_cpu_limit_ended_is_named(
     ended: str,
 ) -> None:
     """A signal, and the limit's 40 s used, user and system to the second."""
-    record = limited.record(folder, GOMU[0], [])
+    record = limited.record(folder, PROGRAM)
     record.write_text("1\n")
     (folder / "ended").write_text("tool\n")
     ends(status, user, 0.25)
@@ -544,12 +510,9 @@ def test_each_test_program_is_started_under_its_limits() -> None:
     belt = [sys.executable, "-I", str(ROOT), "limited"]
     held_ = ["--data", str(2 << 30), "--capped", "/run/capped"]
     capped = [*belt, *held_]
-    learning = [*capped, "--limits", "/run"]
     run = Path("/run")
     assert limited.each_capped(run) == capped
-    assert limited.each_program(run) == learning
-    known = "--by-arguments"
-    assert limited.each_program(run, known) == [*learning, known]
+    assert limited.each_program(run) == [*capped, "--limits", "/run"]
 
 
 @pytest.mark.parametrize(
@@ -562,7 +525,7 @@ def test_a_command_in_a_scope_is_systemds_then_the_belts(
 ) -> None:
     """A delegated scope of the user's, no argument rewritten on the way."""
     cap = None if data is None else limited.Cap(data, Path("/run/capped"))
-    assert limited.scoped(GOMU, cap) == [
+    assert limited.scoped(PROGRAM, cap) == [
         "systemd-run",
         "--user",
         "--scope",
@@ -577,7 +540,7 @@ def test_a_command_in_a_scope_is_systemds_then_the_belts(
         "limited",
         "--scope",
         *options,
-        *GOMU,
+        *PROGRAM,
     ]
 
 
@@ -641,7 +604,7 @@ def test_a_cap_is_a_figure_and_a_file(
 ) -> None:
     """No cap with nowhere to say that it ended a run, and no program with none."""
     with pytest.raises(SystemExit) as ended:
-        limited.main([*options, *GOMU])
+        limited.main([*options, *PROGRAM])
     assert ended.value.code == 2
     said = "error: a cap is --data and --capped, and is required without --scope\n"
     assert capfd.readouterr().err.endswith(said)
