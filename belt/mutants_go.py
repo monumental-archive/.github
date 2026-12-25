@@ -260,9 +260,9 @@ file the change touches. Where nothing is listed no runner starts, so
 `.gomuignore`, and every record's form. A file whose dry run fails is red
 by name, never read as one with no mutant.
 
-    belt mutants-go         judge every mutant of this shard
-    belt mutants-go listing list the files the gate's runners judge
-    belt mutants-go gate    judge this shard of the files a change touches
+    belt mutants-go             judge every mutant of this shard
+    belt mutants-go listing <n> list the files the gate's runners judge, n at most
+    belt mutants-go gate        judge this shard of the files a change touches
 """
 
 import argparse
@@ -276,15 +276,15 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     decoded,
     findings,
     gate_cache_key,
     go_toolchain,
-    inputs,
     limited,
     mutation_diff,
     shard,
@@ -298,13 +298,14 @@ from belt.skipped import Skip, skipped
 from belt.tracked import tracked
 from belt.typed_std import group, required
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "go"
 SHARD = "MUTANTS_SHARD"
 # What the listing job hands a runner: the files it listed, as JSON.
 FILES = "MUTANTS_FILES"
-# How many runners the repository gives the leg in the gate.
-RUNNERS = "MUTANTS_RUNNERS"
 ADOPTION = GOMU.file
 EXIT_RED = 1
 
@@ -1549,10 +1550,11 @@ def mutants_in(name: str, done: tuple[int, str]) -> int | None:
     return None
 
 
-def list_files(root: Path, scratch: Path) -> int:
+def list_files(root: Path, runners: int, scratch: Path) -> int:
     """List the touched files that hold a mutant or a record (#3176).
 
-    They go to the step's output, with the shards to start.
+    They go to the step's output, with the shards to start: one for each,
+    and no more than the leg's `runners`.
 
     Returns:
         0 when they are written; 1 where a record is malformed or gomu
@@ -1577,7 +1579,7 @@ def list_files(root: Path, scratch: Path) -> int:
     for name in files:
         say(f"listed: {name}")
     gate_cache_key.write_outputs({"files": json.dumps(files)})
-    mutation_diff.start(len(files), len(files), int(inputs.required(RUNNERS)))
+    mutation_diff.start(len(files), len(files), runners)
     return 0
 
 
@@ -1594,8 +1596,8 @@ def runners(base: str, count: int) -> int:
     return count if touching else 0
 
 
-def run(root: Path, named: tuple[int, int], mode: str | None) -> int:
-    """Run the leg on this shard, whole or in the gate, or list for the gate.
+def run(root: Path, named: tuple[int, int], work: Callable[[Path], int]) -> int:
+    """Do the leg's work in a scratch directory, where the tree adopts it.
 
     Returns:
         0 when nothing is unexplained or the leg skips, 1 otherwise.
@@ -1624,9 +1626,7 @@ def run(root: Path, named: tuple[int, int], mode: str | None) -> int:
         return EXIT_RED
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            if mode == "listing":
-                return list_files(root, Path(scratch))
-            return mutated(root, named, Path(scratch), gating=mode == "gate")
+            return work(Path(scratch))
     except GoRefusedError as bad:
         raise findings.RefusedError(str(bad), bad.detail, subject=LANGUAGE) from bad
 
@@ -1635,6 +1635,7 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     mode: str | None
+    runners: int
 
 
 def main(argv: list[str]) -> int:
@@ -1648,13 +1649,17 @@ def main(argv: list[str]) -> int:
         prog="belt mutants-go", description="Run this shard's Go mutants"
     )
     modes = parser.add_subparsers(dest="mode")
-    modes.add_parser(
+    lists = modes.add_parser(
         "listing", help="list the files the gate's runners judge, for GITHUB_OUTPUT"
     )
+    lists.add_argument("runners", type=int, help="the most runners to start")
     modes.add_parser("gate", help="judge the files the change touches")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    named = shard.parse(os.environ.get(SHARD, ""), SHARD)
-    return run(Path.cwd().resolve(), named or (1, 1), args.mode)
+    named = shard.parse(os.environ.get(SHARD, ""), SHARD) or (1, 1)
+    root = Path.cwd().resolve()
+    if args.mode == "listing":
+        return run(root, named, partial(list_files, root, args.runners))
+    return run(root, named, partial(mutated, root, named, gating=args.mode == "gate"))

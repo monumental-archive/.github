@@ -1366,8 +1366,8 @@ jobs:
       - name: List the touched files that hold a mutant or a record
         id: listing
         env:
-          MUTANTS_RUNNERS: ${{ needs.plan.outputs.go-mutants-of }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing'
+          RUNNERS: ${{ needs.plan.outputs.go-mutants-of }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing "${RUNNERS}"'
 
   # MUTATION OF THE GO A CHANGE TOUCHES (#2977), as the Rust job above:
   # the same switch, base and measure. gomu selects by file and not by

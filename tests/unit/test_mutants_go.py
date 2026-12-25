@@ -49,6 +49,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from functools import partial
 from itertools import starmap
 from pathlib import Path
 from types import SimpleNamespace
@@ -507,6 +508,18 @@ class Planted:
             r"-I BELT \1 --limits LIMITS", self.log.read_text()
         ).splitlines()
         return [line for line in lines if line.startswith(prefix)]
+
+
+def weekly(root: Path) -> int:
+    """Run the whole leg on a root that need not be the working directory.
+
+    Returns:
+        Its status.
+
+    """
+    whole = (1, 1)
+    work = partial(mutants_go.mutated, root, whole, gating=False)
+    return mutants_go.run(root, whole, work)
 
 
 @pytest.fixture
@@ -1348,7 +1361,7 @@ def test_a_guard_is_read_in_the_tree_the_leg_is_handed(records: Records) -> None
     for name, value in records.env.items():
         records.monkeypatch.setenv(name, value)
     records.monkeypatch.chdir(records.tmp)
-    assert mutants_go.run(records.root, (1, 1), None) == 0
+    assert weekly(records.root) == 0
 
 
 @pytest.mark.parametrize(
@@ -2418,7 +2431,7 @@ def test_the_leg_reads_the_tree_it_is_handed_from_anywhere(planted: Planted) -> 
         planted.monkeypatch.setenv(name, value)
     planted.monkeypatch.chdir(planted.tmp)
     planted.capfd.readouterr()
-    assert mutants_go.run(planted.root, (1, 1), None) == 0
+    assert weekly(planted.root) == 0
     out, err = planted.capfd.readouterr()
     rest, _ = parted(out)
     assert (rest, err) == (measuring() + summary_line((3, 3, 0, 0, 0, 0)), "")
@@ -2882,8 +2895,8 @@ def listing_files(gated: Planted, runners: int = 4) -> tuple[Ran, dict[str, str]
     """
     output = gated.tmp / "output"
     output.touch()
-    gated.env |= {"GITHUB_OUTPUT": str(output), "MUTANTS_RUNNERS": str(runners)}
-    got = gated.run_leg("listing")
+    gated.env["GITHUB_OUTPUT"] = str(output)
+    got = gated.run_leg("listing", str(runners))
     pairs = (line.split("=", 1) for line in output.read_text().splitlines())
     return got, dict(pairs)
 

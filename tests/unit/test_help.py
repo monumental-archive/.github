@@ -790,7 +790,10 @@ options:
   -h, --help      show this help message and exit
 """,
     "mutants-go listing": """\
-usage: belt mutants-go listing [-h]
+usage: belt mutants-go listing [-h] runners
+
+positional arguments:
+  runners     the most runners to start
 
 options:
   -h, --help  show this help message and exit

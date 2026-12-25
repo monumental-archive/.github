@@ -713,11 +713,9 @@ def test_gos_runners_take_their_shards_and_files_from_the_listing() -> None:
         name: f"${{{{ steps.{listing['id']}.outputs.{name} }}}}"
         for name in ("files", "mutants", "shards", "of")
     }
-    assert listing["env"] == {
-        "MUTANTS_RUNNERS": "${{ needs.plan.outputs.go-mutants-of }}"
-    }
+    assert listing["env"] == {"RUNNERS": "${{ needs.plan.outputs.go-mutants-of }}"}
     assert listing["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing'
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing "${RUNNERS}"'
     )
     listed = f"needs.{GO_LISTING}.outputs"
     assert jobs["go-mutants"]["needs"] == ["plan", GO_LISTING]
