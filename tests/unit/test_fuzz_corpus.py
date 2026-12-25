@@ -29,9 +29,10 @@ exit as libFuzzer does on a crashing input. A crashing seed's artifact
 goes to the scratch directory too (`-artifact_prefix=`, after
 cargo-fuzz's own, so it wins), never into fuzz/artifacts/. A failing
 build or target listing ends the lint with cargo's status and nothing
-after it runs. A tree that tracks no fuzz/Cargo.toml is the skip
-(#2706). Each row ends the command as the launcher does, so a refusal
-is its one finding.
+after it runs. The stub also logs the release profile each call was
+handed, which is the belt's and never the repository's (#3163). A tree
+that tracks no fuzz/Cargo.toml is the skip (#2706). Each row ends the
+command as the launcher does, so a refusal is its one finding.
 """
 
 import json
@@ -55,6 +56,11 @@ from tests.support import shared as support
 # fails loudly.
 CARGO_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${PLANT_LOG}"
+{
+  printf '%s' "$1 $2:"
+  for name in "${!CARGO_PROFILE_RELEASE_@}"; do printf ' %s' "${name}=${!name}"; done
+  printf '\\n'
+} >> "${PLANT_PROFILES}"
 case "$1 ${2:-}" in
   "metadata --no-deps")
     if [[ -f ${PLANT_UNREAD} ]]; then
@@ -247,6 +253,7 @@ class FuzzBuild:
         for name, text in (("cargo", CARGO_STUB), ("cargo-fuzz", CARGO_FUZZ_STUB)):
             self.stub(name, text)
         self.log = self.stubs / "calls.log"
+        self.profiles = self.stubs / "profiles.log"
         self.refusal = self.stubs / "refusal.txt"
         self.unread = self.stubs / "unread.txt"
         self.workspace = self.stubs / "workspace.json"
@@ -255,6 +262,7 @@ class FuzzBuild:
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("PLANT_LOG", str(self.log))
+        monkeypatch.setenv("PLANT_PROFILES", str(self.profiles))
         monkeypatch.setenv("PLANT_REFUSAL", str(self.refusal))
         monkeypatch.setenv("PLANT_UNREAD", str(self.unread))
         monkeypatch.setenv("PLANT_WORKSPACE", str(self.workspace))
@@ -396,6 +404,49 @@ def test_a_member_harness_builds(fuzz_build: FuzzBuild) -> None:
         "2 committed seed(s) replay clean\n"
     )
     assert seeded(calls) == BOTH_SEEDED
+
+
+def test_a_fuzz_build_takes_cargo_s_release_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every key at cargo's default, over the caller's; the rest is the caller's."""
+    monkeypatch.setenv("CARGO_PROFILE_RELEASE_LTO", "fat")
+    monkeypatch.setenv("PLANTED", "kept")
+    assert fuzz_corpus.environment() == os.environ | {
+        "CARGO_PROFILE_RELEASE_OPT_LEVEL": "3",
+        "CARGO_PROFILE_RELEASE_DEBUG": "false",
+        "CARGO_PROFILE_RELEASE_STRIP": "none",
+        "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS": "false",
+        "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS": "false",
+        "CARGO_PROFILE_RELEASE_LTO": "false",
+        "CARGO_PROFILE_RELEASE_PANIC": "unwind",
+        "CARGO_PROFILE_RELEASE_INCREMENTAL": "false",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
+        "CARGO_PROFILE_RELEASE_RPATH": "false",
+    }
+
+
+def test_the_build_and_each_replay_take_the_belt_s_profile(
+    fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller's fat LTO reaches neither the build nor a replay (#3163)."""
+    monkeypatch.setenv("CARGO_PROFILE_RELEASE_LTO", "fat")
+    fuzz_build.manifest(MANIFEST)
+    fuzz_build.seed("parse", "a", "x")
+    fuzz_build.seed("round_trip", "b", "y")
+    status, _, err, _ = fuzz_build.run_lint()
+    assert (status, err) == (0, "")
+    profile = " ".join(f"{k}={v}" for k, v in sorted(fuzz_corpus.RELEASE.items()))
+    built = [
+        line
+        for line in fuzz_build.profiles.read_text().splitlines()
+        if line.startswith(("fuzz build:", "fuzz run:"))
+    ]
+    assert built == [
+        f"fuzz build: {profile}",
+        f"fuzz run: {profile}",
+        f"fuzz run: {profile}",
+    ]
 
 
 def test_a_target_with_no_tracked_corpus_is_red(fuzz_build: FuzzBuild) -> None:

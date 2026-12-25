@@ -9,7 +9,8 @@ prints nothing unless it fails: then its last 40 lines go to stderr,
 before the finding that names the failure (#2120). A replay prints a
 line or two per corpus file, and a search measures once per candidate.
 
-Rust: the corpus replayed by `cargo fuzz coverage -s none` into a build
+Rust: the corpus replayed by `cargo fuzz coverage -s none`, built with
+cargo's own release profile (belt/fuzz_corpus.py, #3163) into a build
 directory of its compiler (#1877); the figure is llvm-cov's over the
 tracked sources outside fuzz/fuzz_targets/. A fuzz/coverage it made is
 removed before it returns. Go: the module and the package directories
@@ -37,7 +38,15 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from belt import cargo_workspace, decoded, findings, gate_cache_key, tracked, typed_std
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    fuzz_corpus,
+    gate_cache_key,
+    tracked,
+    typed_std,
+)
 
 # `go tool cover -func`'s closing line: `total:  (statements)  <pct>%`.
 TOTAL = re.compile(r"^total:\s+\S+\s+(\S+)", re.MULTILINE)
@@ -208,7 +217,9 @@ def replayed(
     shutil.rmtree(coverage / target / "raw", ignore_errors=True)
     replay = ["cargo", "fuzz", "coverage", "-s", "none", "--target-dir", str(build)]
     try:
-        if not logged(log, [*replay, target, str(corpus)]):
+        if not logged(
+            log, [*replay, target, str(corpus)], env=fuzz_corpus.environment()
+        ):
             raise findings.RefusedError(
                 f"{leg}: cargo fuzz coverage failed replaying the committed"
                 " corpus (above)"

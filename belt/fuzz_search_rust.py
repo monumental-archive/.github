@@ -15,9 +15,10 @@ cannot find is red, naming it. A failing target is named and the run
 goes on to the next, so one crash never hides another's finds. Each
 crash staged is a finding of its own, naming its input and quoting what
 the log says crashed (#2120); the closing finding names only the
-targets that failed with no crash staged. The merge and the measurement
-write to files beside the target's log, printing their last 40 lines
-only when they fail: they print per corpus file.
+targets that failed with no crash staged, of which nothing is kept
+(#3163). The merge and the measurement write to files beside the
+target's log, printing their last 40 lines only when they fail: they
+print per corpus file.
 
 The nightly is DECLARED by the repository (FUZZ_TOOLCHAIN), never
 discovered, and refused with its remedy when it is absent, not
@@ -177,11 +178,11 @@ def environment(nightly: str) -> dict[str, str]:
     cargo-fuzz puts its own flags before the RUSTFLAGS it finds.
 
     Returns:
-        The caller's, on the nightly; on Linux, KEEP_COVERAGE_TABLES
+        fuzz_corpus's, on the nightly; on Linux, KEEP_COVERAGE_TABLES
         after whatever RUSTFLAGS the caller set.
 
     """
-    env = os.environ | {"RUSTUP_TOOLCHAIN": nightly}
+    env = fuzz_corpus.environment() | {"RUSTUP_TOOLCHAIN": nightly}
     if platform.system() == "Linux":
         had = env.get("RUSTFLAGS")
         env["RUSTFLAGS"] = (
@@ -256,9 +257,12 @@ class Search:
             stamped=True,
         )
         crashes = self.crashes(target, artifacts, before)
-        # A failed search that staged no crash is named by the closing finding.
+        # A failed search that staged no crash keeps nothing: what stopped
+        # it, a target that does not link, stops the merge too, whose
+        # finding would hide the cause (#3163). The closing finding names it.
         if status != 0 and not crashes:
             self.failed.append(target)
+            return
         self.keep(target, crashes)
 
     def crashes(self, target: str, artifacts: Path, before: list[str]) -> int:
