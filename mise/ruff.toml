@@ -1,20 +1,17 @@
-# Max enforcement: every stable rule through `ALL`, and every preview
-# rule by name. Ruff's `ALL` selector excludes preview rules, and with
-# `preview = true` alone it took every one ruff shipped, the day a bump
-# shipped it: nine arrived in four of seven bumps from 0.15.22 to
-# 0.17.6, patch releases among them, and the belt's Python was then
-# written to whatever arrived (#2746). So `explicit-preview-rules` below
-# makes a preview rule on only when `extend-select` names it, after its
-# own page is read and its remedy probed. A bump adds no preview rule:
-# one arrives when ruff promotes it to stable, through `ALL`, or when a
-# change names it. One ruff removes is an unknown selector, and the bump
-# is red by name. One it renames is remapped without a word in the
+# Max enforcement: every rule ruff has, stable and preview. `ALL` takes
+# the stable rules, and with `preview = true` below the preview ones too.
+# A rule a bump adds arrives on (#2943), and the bump's pull request is
+# where it is read: red where the code meets it, and then the code is
+# fixed or the rule joins `ignore` below by name, on evidence. A preview
+# rule's remedy can change what a program does, so none is applied
+# unread. A name in `ignore` that ruff removes is a warning on every run
+# and changes nothing. One it renames is remapped without a word in the
 # config ruff runs under, so this file is also an input of
-# `lint:python`: `renamed-rule`, named below, is red on the old name,
-# and `fix:python` writes the new one (#2851). Ruff is pre-1.0 and its
-# minor versions may change lint results by design.
+# `lint:python`: `renamed-rule` is red on the old name, and `fix:python`
+# writes the new one (#2851). Ruff is pre-1.0 and its minor versions may
+# change lint results by design.
 #
-# Biome's nursery is named rule by rule for another reason (#3228): its
+# Biome's nursery is named rule by rule instead (#3228): its
 # `preset: "all"` excludes nursery, and the group's own switch takes no
 # exception and turns on no rule that carries a domain. So every nursery
 # rule is named, on or off, and `audit:biome-rules` is red on one that
@@ -42,163 +39,17 @@ target-version = "py314"
 
 [lint]
 select = ["ALL"]
-# The preview rules on, each by name: its name here is its record that
-# its page was read and it stays (#2746). Generated once from the
-# pinned ruff, `ruff rule --all --output-format json`, every rule with
-# `"preview": true`, sorted; a rule joins this list by a change that
-# reads its page.
-explicit-preview-rules = true
-extend-select = [
-  "airflow-task-branch-as-short-circuit",
-  "airflow-task-implicit-multiple-outputs",
-  "airflow-variable-get-outside-task",
-  "airflow-xcom-pull-in-template-string",
-  "airflow3-dag-dynamic-value",
-  "airflow31-moved",
-  "bad-dunder-method-name",
-  "blank-line-after-decorator",
-  "class-as-data-structure",
-  "compare-to-empty-string",
-  "consecutive-global-or-nonlocal-statements",
-  "context-manager-iterator",
-  "delattr-with-constant",
-  "delete-full-slice",
-  "deprecated-abc-decorator",
-  "dict-iter-missing-items",
-  "extraneous-docstring-exception",
-  "extraneous-docstring-parameter",
-  "extraneous-docstring-returns-section",
-  "extraneous-docstring-yields-section",
-  "f-string-percent-format",
-  "fallible-context-manager",
-  "falsy-dict-get-fallback",
-  "float-equality-comparison",
-  "for-loop-set-mutations",
-  "hardcoded-math-constant",
-  "hardcoded-string-charset",
-  "implicit-class-var-in-dataclass",
-  "import-private-name",
-  "incorrect-decorator-order",
-  "incorrect-docstring-section-order",
-  "incorrectly-parenthesized-tuple-in-subscript",
-  "indented-form-feed",
-  "literal-membership",
-  "logging-eager-conversion",
-  "loop-iterator-mutation",
-  "manual-path-read",
-  "manual-path-write",
-  "meta-class-abc-meta",
-  "method-receiver-default",
-  "method-without-parameters",
-  "missing-blank-line-before-method",
-  "missing-blank-line-before-nested-definition",
-  "missing-blank-lines-after-top-level-definition",
-  "missing-blank-lines-before-top-level-definition",
-  "missing-docstring-returns-section",
-  "missing-docstring-yields-section",
-  "missing-whitespace",
-  "missing-whitespace-after-keyword",
-  "missing-whitespace-around-arithmetic-operator",
-  "missing-whitespace-around-bitwise-or-shift-operator",
-  "missing-whitespace-around-modulo-operator",
-  "missing-whitespace-around-operator",
-  "missing-whitespace-around-parameter-equals",
-  "modified-iterating-set",
-  "multiple-leading-hashes-for-block-comment",
-  "multiple-spaces-after-comma",
-  "multiple-spaces-after-keyword",
-  "multiple-spaces-after-operator",
-  "multiple-spaces-before-keyword",
-  "multiple-spaces-before-operator",
-  "needless-else",
-  "no-indented-block",
-  "no-indented-block-comment",
-  "no-space-after-block-comment",
-  "no-space-after-inline-comment",
-  "non-augmented-assignment",
-  "non-decorator-classmethod",
-  "non-decorator-staticmethod",
-  "non-empty-init-module",
-  "noqa-comments",
-  "possibly-missing-f-string-prefix",
-  "property-docstring-starts-with-verb",
-  "property-without-return",
-  "pytest-fixture-autouse",
-  "pytest-raises-exception-group",
-  "pytest-warns-without-warning",
-  "quoted-type-alias",
-  "redefined-slots-in-subclass",
-  "redundant-backslash",
-  "redundant-bool-literal",
-  "reimplemented-operator",
-  "reimplemented-starmap",
-  "renamed-rule",
-  "repeated-append",
-  "return-in-generator",
-  "rule-codes-in-selectors",
-  "rule-codes-in-suppression-comments",
-  "shared-clock-mock",
-  "slice-copy",
-  "subclass-builtin",
-  "suspicious-ftplib-import",
-  "suspicious-httpoxy-import",
-  "suspicious-pickle-import",
-  "suspicious-pycrypto-import",
-  "suspicious-pyghmi-import",
-  "suspicious-telnetlib-import",
-  "suspicious-xml-etree-import",
-  "suspicious-xml-expat-import",
-  "suspicious-xml-minidom-import",
-  "suspicious-xml-pulldom-import",
-  "suspicious-xml-sax-import",
-  "suspicious-xmlrpc-import",
-  "swap-with-temporary-variable",
-  "tab-after-comma",
-  "tab-after-keyword",
-  "tab-after-operator",
-  "tab-before-keyword",
-  "tab-before-operator",
-  "tarfile-ignore-zeros-true",
-  "too-few-spaces-before-inline-comment",
-  "too-many-blank-lines",
-  "too-many-boolean-expressions",
-  "too-many-locals",
-  "too-many-nested-blocks",
-  "too-many-newlines-at-end-of-file",
-  "too-many-public-methods",
-  "too-many-statements-in-try-clause",
-  "undocumented-raised-exception",
-  "unexpected-indentation",
-  "unexpected-indentation-comment",
-  "unexpected-spaces-around-argument-or-parameter-equals",
-  "unnecessary-assign-before-yield",
-  "unnecessary-dunder-call",
-  "unnecessary-enumerate",
-  "unnecessary-if",
-  "unnecessary-regular-expression",
-  "unnecessary-regular-expression-compile",
-  "unraw-re-pattern",
-  "unused-async",
-  "unused-self",
-  "used-dummy-variable",
-  "useless-finally",
-  "while-one",
-  "whitespace-after-decorator",
-  "whitespace-after-open-bracket",
-  "whitespace-before-close-bracket",
-  "whitespace-before-open-bracket",
-  "whitespace-before-punctuation",
-  "yield-in-context-manager-in-async-generator",
-]
 ignore = [
   # Ruff's own published formatter-incompatible list: these rules demand
   # output `ruff format` will not produce, and `ruff format` emits a
   # warning on every run while they are enabled. Not a preference —
   # two halves of one tool contradicting each other. The list's three
-  # preview rules (`indentation-with-invalid-multiple`,
-  # `indentation-with-invalid-multiple-comment` and `over-indented`)
-  # are not named above, so they are off without an entry here (#2746).
+  # preview rules are `indentation-with-invalid-multiple`,
+  # `indentation-with-invalid-multiple-comment` and `over-indented`.
   "tab-indentation",
+  "indentation-with-invalid-multiple",
+  "indentation-with-invalid-multiple-comment",
+  "over-indented",
   "docstring-tab-indentation",
   "unconventional-docstring-quotes",
   "bad-quotes-inline-string",
@@ -232,22 +83,22 @@ ignore = [
   "print",
   # Three ports of bandit's audit prompts (B404, B603, B606): "a process
   # starts here, have someone look". None is a finding code can fix.
-  # `suspicious-subprocess-import` fires on `import subprocess` itself,
-  # and is a preview rule left unnamed above, so it is off with no entry
-  # here (#2746). `subprocess-without-shell-equals-true` fires on any
-  # process call whose argv is not all string literals, and ruff does
-  # not trace where an argument came from, so it cannot tell a trusted
-  # one from an untrusted one: a module constant or a path is enough to
-  # fire it. Every site answered with a comment, 460 of the tree's 534
-  # (#1838). `start-process-with-no-shell` fires on every `os.exec*`,
-  # `os.spawn*` and `os.startfile`, an absolute path included (probed
-  # 2026-12-04): a command wrapper that must become its command cannot
-  # pass it, and imitating exec with a child and signal handlers dropped
-  # signals, red in the merge queue three times and 21 of 400 local runs
-  # (#2313). The rules on `shell=True` stay on
+  # `suspicious-subprocess-import` (preview) fires on `import subprocess`
+  # itself. `subprocess-without-shell-equals-true` fires on any process
+  # call whose argv is not all string literals, and ruff does not trace
+  # where an argument came from, so it cannot tell a trusted one from an
+  # untrusted one: a module constant or a path is enough to fire it. Every
+  # site answered with a comment, 460 of the tree's 534 (#1838).
+  # `start-process-with-no-shell` fires on every `os.exec*`, `os.spawn*`
+  # and `os.startfile`, an absolute path included (probed 2026-12-04): a
+  # command wrapper that must become its command cannot pass it, and
+  # imitating exec with a child and signal handlers dropped signals, red
+  # in the merge queue three times and 21 of 400 local runs (#2313). The
+  # rules on `shell=True` stay on
   # (`subprocess-popen-with-shell-equals-true`,
-  # `call-with-shell-equals-true`, `start-process-with-a-shell`): each
-  # is a finding code can pass.
+  # `call-with-shell-equals-true`, `start-process-with-a-shell`): each is
+  # a finding code can pass.
+  "suspicious-subprocess-import",
   "subprocess-without-shell-equals-true",
   "start-process-with-no-shell",
   # `start-process-with-partial-path` asks for a full path to every
@@ -257,13 +108,13 @@ ignore = [
   # child's own PATH (#2460).
   "start-process-with-partial-path",
   # `subprocess-run-without-check` asks for `check=` on every
-  # `subprocess.run`, and `unspecified-encoding` (preview, unnamed
-  # above, so off with no entry here, #2746) for `encoding=` on every
-  # text read and write. Each asks for a default to be written out
-  # (`check=False`; UTF-8, the pinned interpreter's default under PEP
-  # 686), and the written default is a mutant no test can tell from its
-  # absence (#2460).
+  # `subprocess.run`, and `unspecified-encoding` (preview) for
+  # `encoding=` on every text read and write. Each asks for a default to
+  # be written out (`check=False`; UTF-8, the pinned interpreter's
+  # default under PEP 686), and the written default is a mutant no test
+  # can tell from its absence (#2460).
   "subprocess-run-without-check",
+  "unspecified-encoding",
   # `suspicious-non-cryptographic-random-usage` is an audit prompt on
   # any use of `random`, which is the tool for a value that is not a
   # secret: a file-name suffix, a test seed (#2460).

@@ -504,7 +504,6 @@ def stub_major(major: str, _env: object) -> dict[str, str]:
 def plant_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the org's ladder one flag and no named lint, for a row's log."""
     monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
-    monkeypatch.setattr(clippy_ladder, "NURSERY", ())
     monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ())
 
 
@@ -1272,7 +1271,7 @@ def test_no_clippy_leaves_the_format_checked(
     assert planted_state.finding(*NO_CLIPPY) in err
     assert planted_state.finding(UNFORMATTED) in err
     assert planted_state.asked("clippy") == NOT_ASKED
-    assert "clean at every stable group" not in out
+    assert "clean at every group" not in out
 
 
 def test_a_feature_finding_does_not_hide_an_unknown_lint(
@@ -1350,8 +1349,8 @@ def test_a_clean_workspace_prints_its_population(
         "lint:rust: Cargo.toml: 2 crate(s) linted: a b",
         "lint:rust: Cargo.toml: pgrx extension(s), linted by lint:pg-clippy: ext",
         (
-            "lint:rust: clean at every stable group"
-            " (restriction minus 0 named exclusions) and 0 named nursery lints"
+            "lint:rust: clean at every group, restriction and nursery included,"
+            " minus 0 named exclusions"
         ),
     ]
     assert said == out.splitlines()

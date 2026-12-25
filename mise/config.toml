@@ -1615,7 +1615,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/biome-domains"
 # lint:markdown — ruff covers exactly one language. (lint:biome is
 # tool-named because biome covers five.)
 [tasks."lint:python"]
-description = "Python and ruff config lint + format check (ruff, select ALL + named preview rules)"
+description = "Python and ruff config lint + format check (ruff, select ALL, preview rules included)"
 dir = "{{cwd}}"
 # Reads every tracked `*.py` and `*.pyi`, and every tracked `ruff.toml`,
 # `.ruff.toml` and `pyproject.toml`: ruff's configuration files are
@@ -2008,7 +2008,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/deny"
 
 [tasks."lint:rust"]
-description = "Rust lint + format check (clippy at every stable group, restriction minus named exclusions, and each named nursery lint; rustfmt at its stable maximum; every rust pin names its rustup profile)"
+description = "Rust lint + format check (clippy at every group, restriction and nursery included, minus named exclusions; rustfmt at its stable maximum; every rust pin names its rustup profile)"
 dir = "{{cwd}}"
 # The Rust half of the language layer (#445). clippy compiles PACKAGES
 # through cargo, not a file list, so `org_tracked` cannot feed it — the
@@ -2016,9 +2016,9 @@ dir = "{{cwd}}"
 # .rs file inside a tracked crate is a build input rustc would also see.
 #
 # THE LEVEL IS belt/clippy_ladder.py's, held once for every task that
-# sets it: each stable group whole, restriction minus the lints it names
-# one by one, nursery lint by lint (#2931). Its docstring says why a
-# group is stated minus exclusions and never as a list to enable. A
+# sets it: every group, restriction and nursery included (#2943), minus
+# the lints it names one by one. Its docstring says why a group is
+# stated minus exclusions and never as a list to enable. A
 # restriction lint leaves on evidence, never by category: its own page
 # is for another kind of program, or its remedy changes nothing or
 # changes behaviour, and the org's sites show it (#3215).

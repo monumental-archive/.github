@@ -21,6 +21,8 @@ HEAD = [
     "clippy::cargo",
     "-D",
     "clippy::restriction",
+    "-D",
+    "clippy::nursery",
     "-A",
     "clippy::blanket_clippy_restriction_lints",
     "-A",
@@ -49,25 +51,27 @@ def allowed() -> list[str]:
 
 
 def test_the_ladder_opens_with_every_group_denied() -> None:
-    """Warnings and the four stable groups denied, then the two other allows."""
+    """Warnings and the five groups denied, then the two other allows."""
     assert clippy_ladder.flags()[: len(HEAD)] == HEAD
 
 
-def test_nursery_is_named_lint_by_lint() -> None:
-    """No `clippy::nursery` group, and a `-D` for each named lint (#2931)."""
-    assert "clippy::nursery" not in clippy_ladder.flags()
-    named = [f"clippy::{name}" for name in clippy_ladder.NURSERY]
-    assert after("-D")[5:] == named
-    assert "clippy::suboptimal_flops" in named
+def test_nursery_is_denied_whole_and_no_lint_by_name() -> None:
+    """`clippy::nursery` is denied as a group, and only groups are (#2943)."""
+    assert after("-D") == [
+        "warnings",
+        "clippy::all",
+        "clippy::pedantic",
+        "clippy::cargo",
+        "clippy::restriction",
+        "clippy::nursery",
+    ]
 
 
 def test_the_ladder_says_what_it_holds(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The clean line's words, each count its own list's."""
+    """The clean line's words, the count the exclusion list's."""
     monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ("a", "b"))
-    monkeypatch.setattr(clippy_ladder, "NURSERY", ("c", "d", "e"))
     assert clippy_ladder.described() == (
-        "every stable group (restriction minus 2 named exclusions)"
-        " and 3 named nursery lints"
+        "every group, restriction and nursery included, minus 2 named exclusions"
     )
 
 
@@ -131,6 +135,5 @@ def test_allowed_is_every_name_the_command_allows(
     monkeypatch.setattr(
         clippy_ladder, "GROUPS", ("-D", "clippy::all", "-A", "clippy::a")
     )
-    monkeypatch.setattr(clippy_ladder, "NURSERY", ("b",))
     monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ("c", "d"))
     assert clippy_ladder.allowed() == {"clippy::a", "clippy::c", "clippy::d"}
