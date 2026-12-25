@@ -3102,8 +3102,8 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   `.go` file and line; any other is red as not judged.
 - **A memory ceiling on every process, and on that footing a worker per
   CPU** (#3164). The baseline and each `gomu run` start through `belt
-  limited` (`belt/limited.py`), which sets an `RLIMIT_DATA` of 2 GiB on
-  itself and becomes the tool, so every process below inherits it. One
+  limited` (`belt/limited.py`), which sets an `RLIMIT_DATA` of 2 GiB in
+  the child that becomes the tool, so every process below inherits it. One
   mutant of stele's `jsonx.go`, an `if err != nil` forced to `false` in a
   decoding loop, took 2 GB in 2 seconds; under a limit of 1 GiB its test
   binary ended as soon, `fatal error: runtime: cannot allocate memory`.

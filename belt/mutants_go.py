@@ -154,9 +154,9 @@ NOTHING IS WRITTEN INTO THE TREE. gomu writes `.gomu_history.json` and
 scratch directory with the file's absolute path; `--incremental=false`,
 always, because an incremental run judges only what changed.
 
-EVERY PROCESS HAS A MEMORY CEILING (#3164), CEILING: the baseline `go
-test` and each `gomu run` start through `belt limited`
-(belt/limited.py), and all they start inherits it. A mutant whose loop no
+EVERY PROCESS HAS A MEMORY CEILING (#3164), belt/limited.py's CEILING:
+the baseline `go test` and each `gomu run` start through its `belt
+limited`, and all they start inherits it. A mutant whose loop no
 longer ends on its error grows until an allocation fails, its tests fail,
 and it is killed; with no ceiling it takes the runner down. A suite that
 honestly needs more fails the baseline, before any mutant.
@@ -171,11 +171,12 @@ A MUTANT'S TESTS END THEMSELVES (#3164): each `gomu run` hands `go test`
 the mutant's limit as `-timeout`, so the test binary panics at it and
 exits, a failed test like any other. The limit is ten times the package's
 own test time, times the workers, since each of N suites at once can take
-N times as long. It is never under FLOOR in the weekly run and never under
-belt/mutation_diff.py's TIMEOUT in the gate, so a slow package is given
-longer, and none is refused. The baseline carries `-count=1`: a result
-from go's cache prints `(cached)` and no time. gomu's own `--timeout` is
-twice the limit, for a build that hangs before any test starts.
+N times as long. It is never under belt/limited.py's FLOOR in the weekly
+run and never under belt/mutation_diff.py's TIMEOUT in the gate, so a slow
+package is given longer, and none is refused. The baseline carries
+`-count=1`: a result from go's cache prints `(cached)` and no time. gomu's
+own `--timeout` is twice the limit, for a build that hangs before any test
+starts.
 
 A MUTANT'S RUN STOPS AT ITS FIRST FAILING TEST (#3136): each file's
 `gomu run` has `-failfast` after its `--`, and gomu hands what follows
@@ -186,18 +187,11 @@ test` exits non-zero on the first failure as on the last, and a survivor
 fails nothing and runs the whole suite.
 
 WHAT A TOOL STARTED ENDS WITH IT (#3143). The baseline `go test` and
-each `gomu run` lead a session of their own (`in_session`), and what the
-leg ends is the session, not the process: a terminate signal to its
-group when the tool returns, or when the leg itself is told to stop by a
-terminate signal or an interrupt, and a kill to whatever is still there
-after the grace. Nothing less holds the tree: when a mutant's timeout
-ends, gomu kills the one `go` it started (v0.3.0,
-`internal/execution/engine.go`, `exec.CommandContext`), and the test
-binary `go` started, with whatever that started, lives on. The output is
-read from a file once the session is over, never from a pipe: a process
-the tool left behind holds a pipe open, and the leg would wait for that
-process instead of ending it. A stopped leg exits 128 and the signal's
-number, as a shell gives it.
+each `gomu run` lead a session of their own (belt/session.py), ended when
+the tool returns or when the leg is told to stop. Nothing less holds the
+tree: when a mutant's timeout ends, gomu kills the one `go` it started
+(v0.3.0, `internal/execution/engine.go`, `exec.CommandContext`), and the
+test binary `go` started, with whatever that started, lives on.
 
 THE REAL TOOLCHAIN, NEVER A SHIM: `$(go env GOROOT)/bin` goes first on
 the PATH every child is given, and the leg refuses to run if `go`
@@ -250,27 +244,23 @@ import argparse
 import enum
 import os
 import re
-import signal
-import subprocess
 import sys
 import tempfile
 import time
 from collections import Counter
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
 from belt import decoded, findings, go_toolchain, limited, mutation_diff, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
+from belt.limited import CEILING, FACTOR, FLOOR
 from belt.mutation_diff import TIMEOUT, label
 from belt.mutation_tools import GOMU
+from belt.session import in_session
 from belt.skipped import Skip, skipped
 from belt.tracked import tracked
 from belt.typed_std import group, required
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
 
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "go"
@@ -352,24 +342,8 @@ LISTING = (
 # How a mutant's text is spelled as one word; any other whitespace is its
 # code point.
 ESCAPES = {"\\": r"\\", " ": r"\s", "\t": r"\t", "\n": r"\n", "\r": r"\r"}
-# The least a mutant's limit is in the weekly run, in seconds, and the
-# multiple of its package's own test time it is given beyond that.
-FLOOR = 30
-FACTOR = 10
-# The most data each process of a session can hold, in bytes: 2 GiB. The
-# largest honest one measured, go's linker, took 548 MB, and four workers
-# at it are half of a 16 GiB runner (#3164).
-CEILING = 2 << 30
 # The lines of a failed gomu run's output shown once.
 SHOWN = 40
-# What tells the leg to stop.
-STOPS = (signal.SIGTERM, signal.SIGINT)
-# How often a session is looked at, in seconds, and how many looks it is
-# given to end after a signal: two seconds, well inside the seven and a
-# half a cancelled job's runner leaves between its interrupt and its
-# terminate signal.
-TICK = 0.05
-GRACE = 40
 
 
 def word(text: str) -> str:
@@ -907,95 +881,6 @@ def limit(baseline: str, package: str, least: int, at_once: int) -> int:
                     return least
                 return max(least, int(seconds * FACTOR * at_once) + 1)
     return least
-
-
-@contextmanager
-def stops_held() -> Generator[list[int]]:
-    """Hold a stop back until the body is done, then exit for it.
-
-    A handler that only takes note cannot cut into the body, so there is
-    no moment at which a tool is started and nothing knows of it.
-
-    Yields:
-        The stops so far, each its signal's number.
-
-    Raises:
-        SystemExit: the leg was told to stop, with the status a shell
-            gives a process the first signal ended.
-
-    """
-    stops: list[int] = []
-    before = {
-        number: signal.signal(number, lambda stop, _frame: stops.append(stop))
-        for number in STOPS
-    }
-    try:
-        yield stops
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
-    if stops:
-        raise SystemExit(128 + stops[0])
-
-
-def signalled(session: int, number: int) -> bool:
-    """Send a signal to every process of a session's group; 0 only asks.
-
-    Returns:
-        Whether the group still holds a process.
-
-    """
-    try:
-        os.killpg(session, number)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # macOS's answer where all that is left has exited and is not
-        # reaped yet; Linux takes the signal.
-        return True
-    return True
-
-
-def end(tool: subprocess.Popen[bytes]) -> None:
-    """End a tool's session: a terminate signal, and a kill after the grace."""
-    for number in (signal.SIGTERM, signal.SIGKILL):
-        signalled(tool.pid, number)
-        for _ in range(GRACE):
-            # The tool is the leg's own to reap; what it left is init's.
-            tool.poll()
-            if not signalled(tool.pid, 0):
-                return
-            time.sleep(TICK)
-
-
-def in_session(
-    argv: list[str], env: dict[str, str], cwd: Path, data: int | None
-) -> tuple[int, str]:
-    """Run a tool as the leader of a new session, and end the session.
-
-    It is ended when the tool returns, or when the leg is told to stop.
-    `data` is the ceiling on what each of its processes can hold, in
-    bytes, or None for none.
-
-    Returns:
-        The tool's exit status, and all its session wrote.
-
-    """
-    with tempfile.TemporaryFile("w+") as output:
-        with stops_held() as stops:
-            tool = subprocess.Popen(
-                argv if data is None else limited.under(data, argv),
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                env=env,
-                cwd=cwd,
-                start_new_session=True,
-            )
-            while not stops and tool.poll() is None:
-                time.sleep(TICK)
-            end(tool)
-        output.seek(0)
-        return tool.returncode, output.read()
 
 
 def baseline(

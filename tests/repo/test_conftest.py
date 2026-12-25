@@ -48,6 +48,7 @@ def test_a_failing_helper_assert_shows_its_values(
             "tests/__init__.py",
             "tests/conftest.py",
             "tests/support/__init__.py",
+            "tests/support/sessions.py",
             "tests/support/shared.py",
         ],
         {"tests/support/helper.py": HELPER, "tests/test_caller.py": CALLER},

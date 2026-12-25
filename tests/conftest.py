@@ -42,6 +42,8 @@ And these are asked for by name, in both suites:
 - `mutants_leg` and `mutants_gate`: the Python mutation leg's two
   tasks, each stepping into a planted repository, the second with its
   change's base committed (#2698);
+- `session_tree` and `outer_stops`: a tool that leaves processes behind,
+  and what a stop does outside a session (#3143, #3173);
 - `alive`: a child process, sleeping, for a row that needs a live pid
   other than the runner's own (#1872).
 
@@ -53,6 +55,7 @@ reach the tree.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +69,8 @@ import pytest
 # its values only when registered here, first.
 pytest.register_assert_rewrite("tests.support")
 
+from belt import session
+from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -311,3 +316,40 @@ def alive() -> Iterator[subprocess.Popen[bytes]]:
             yield child
         finally:
             child.kill()
+
+
+@pytest.fixture
+def session_tree(tmp_path: Path, env: support.Env) -> Iterator[sessions.Tree]:
+    """Give a row a tool that leaves processes behind (#3143).
+
+    Whatever a failing row leaves is ended by its id.
+
+    Yields:
+        The row's Tree.
+
+    """
+    tree = sessions.Tree(tmp_path, env)
+    yield tree
+    for pid in tree.left():
+        os.kill(pid, signal.SIGKILL)
+
+
+@pytest.fixture
+def outer_stops() -> Iterator[Callable[[int, object], None]]:
+    """Stand in for what a stop does outside a session (#3143).
+
+    A stop the leg does not hold is this row's failure, never the end of
+    the process that runs the tests.
+
+    Yields:
+        The handler.
+
+    """
+
+    def reached(number: int, _frame: object) -> None:
+        raise AssertionError(f"signal {number} was not the leg's to hold")
+
+    before = {number: signal.signal(number, reached) for number in session.STOPS}
+    yield reached
+    for number, handler in before.items():
+        signal.signal(number, handler)

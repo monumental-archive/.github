@@ -741,17 +741,19 @@ options:
   -h, --help  show this help message and exit
 """,
     "limited": """\
-usage: belt limited [-h] --data DATA program ...
+usage: belt limited [-h] --data DATA [--limits LIMITS] program ...
 
-Run a program under a memory ceiling that all it starts inherits (#3164).
+Run a program under a memory ceiling and a CPU limit it learns (#3164, #3173).
 
 positional arguments:
-  program      the program's path
-  arguments    its arguments
+  program          the program's path
+  arguments        its arguments
 
 options:
-  -h, --help   show this help message and exit
-  --data DATA  the ceiling on its data, in bytes
+  -h, --help       show this help message and exit
+  --data DATA      the ceiling on its data, in bytes
+  --limits LIMITS  the run's directory of CPU times, to learn and hold the
+                   program's
 """,
     "measured": """\
 usage: belt measured [-h] ...
