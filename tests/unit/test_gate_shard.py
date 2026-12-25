@@ -612,6 +612,11 @@ def test_one_and_the_ceiling_are_counts() -> None:
     assert (got, red) == ([1, 8], [])
 
 
+def test_no_text_holds_no_count() -> None:
+    """Empty text is no count at all: the canon's defaults stand."""
+    assert gate_shard.read_counts("", 128) == gate_shard.Counts()
+
+
 def test_every_unknown_language_is_named(planted_state: Planted) -> None:
     """Two that are not languages: two lines, not the first alone."""
     got = planted_state.red(THREE, "[mutants]\ncobol = 2\nzig = 2\n")
@@ -1919,23 +1924,33 @@ def test_the_union_holds_the_rows_it_is_handed(
 @pytest.mark.parametrize(
     ("handed", "error"),
     [
-        (None, "Expecting value: line 1 column 1 (char 0)"),
+        ("[", "Expecting value: line 1 column 2 (char 1)"),
         ("[]", "the matrix is not an object"),
         ("{}", "include is not a list"),
         ('{"include": [1]}', "a row is not an object"),
     ],
-    ids=["none", "no matrix", "no rows", "no row"],
+    ids=["no document", "no matrix", "no rows", "no row"],
 )
 def test_rows_that_are_no_plan_are_refused(
-    handed: str | None, error: str, monkeypatch: pytest.MonkeyPatch
+    handed: str, error: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The coverage job is handed no plan's output: refused, never whole."""
-    monkeypatch.delenv(gate_shard.ROWS, raising=False)
-    if handed is not None:
-        monkeypatch.setenv(gate_shard.ROWS, handed)
+    monkeypatch.setenv(gate_shard.ROWS, handed)
     with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_shard.union("reports")
     assert (caught.value.subject, str(caught.value)) == ("ORG_GATE_ROWS", error)
+
+
+def test_a_union_handed_no_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset, and empty as a workflow hands an absent output: said, never whole."""
+    said: list[str] = []
+    monkeypatch.delenv(gate_shard.ROWS, raising=False)
+    for _ in ("unset", "empty"):
+        with pytest.raises(findings.RefusedError, match=r".") as caught:
+            gate_shard.union("reports")
+        said.append(str(caught.value))
+        monkeypatch.setenv(gate_shard.ROWS, "")
+    assert said == ["ORG_GATE_ROWS is not set: the plan job's legs output"] * 2
 
 
 def test_no_mise_on_path_is_named(

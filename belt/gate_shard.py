@@ -331,9 +331,8 @@ def read_platforms(files: list[str], root: Path, images: dict[str, str]) -> list
         for key in doc
         if key != "platforms"
     ]
-    platforms: list[str] = []
-    if "platforms" in doc:
-        platforms = platforms_of(doc["platforms"], images, red)
+    named = "platforms" in doc
+    platforms = platforms_of(doc["platforms"], images, red) if named else []
     if red:
         raise ExceptionGroup(
             f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
@@ -939,11 +938,14 @@ def planned() -> list[dict[str, object]]:
         The rows `plan` printed in its `legs` output.
 
     Raises:
-        findings.RefusedError: what was handed is no such output.
+        findings.RefusedError: nothing was handed, or no such output.
 
     """
+    legs = os.environ.get(ROWS)
+    if not legs:
+        raise findings.RefusedError(f"{ROWS} is not set: the plan job's legs output")
     try:
-        matrix = decoded.load_json(os.environ.get(ROWS, "").encode())
+        matrix = decoded.load_json(legs.encode())
         rows = decoded.as_object(matrix, "the matrix").get("include")
         return [
             decoded.as_object(row, "a row") for row in decoded.as_array(rows, "include")
