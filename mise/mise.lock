@@ -785,50 +785,50 @@ url = "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/cargo-m
 url_api = "https://api.github.com/repos/bnjbvr/cargo-machete/releases/assets/752026034"
 
 [[tools."github:microsoft/TypeScript"]]
-version = "7.0.2"
+version = "7.1.2"
 backend = "github:microsoft/TypeScript"
 
 [tools."github:microsoft/TypeScript"."platforms.linux-arm64"]
-checksum = "sha256:c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea"
+checksum = "sha256:4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea"
 checksum_source = "mise-versions"
-url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescript-linux-arm64.tgz"
-url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603171"
+url = "https://github.com/microsoft/TypeScript/releases/download/v7.1.2/typescript-linux-arm64.tgz"
+url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/897861782"
 
 [tools."github:microsoft/TypeScript"."platforms.linux-arm64-musl"]
-checksum = "sha256:c83d931ac9dd7549cde6e71246aa9d6a9812843023df3e277fe3b5dcf41dd0ea"
+checksum = "sha256:4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea"
 checksum_source = "mise-versions"
-url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescript-linux-arm64.tgz"
-url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603171"
+url = "https://github.com/microsoft/TypeScript/releases/download/v7.1.2/typescript-linux-arm64.tgz"
+url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/897861782"
 
 [tools."github:microsoft/TypeScript"."platforms.linux-x64"]
-checksum = "sha256:7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3"
+checksum = "sha256:aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866"
 checksum_source = "mise-versions"
-url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescript-linux-x64.tgz"
-url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603344"
+url = "https://github.com/microsoft/TypeScript/releases/download/v7.1.2/typescript-linux-x64.tgz"
+url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/897861570"
 
 [tools."github:microsoft/TypeScript"."platforms.linux-x64-musl"]
-checksum = "sha256:7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3"
+checksum = "sha256:aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866"
 checksum_source = "mise-versions"
-url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescript-linux-x64.tgz"
-url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603344"
+url = "https://github.com/microsoft/TypeScript/releases/download/v7.1.2/typescript-linux-x64.tgz"
+url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/897861570"
 
 [tools."github:microsoft/TypeScript"."platforms.macos-arm64"]
-checksum = "sha256:902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd"
+checksum = "sha256:2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673"
 checksum_source = "mise-versions"
-url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescript-darwin-arm64.tgz"
-url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522602966"
+url = "https://github.com/microsoft/TypeScript/releases/download/v7.1.2/typescript-darwin-arm64.tgz"
+url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/897862010"
 
 [tools."github:microsoft/TypeScript"."platforms.macos-x64"]
-checksum = "sha256:eba158cb54050f723d5ff781438f33de5640054440bb4f2bd170cfe9bc2eb551"
+checksum = "sha256:d1765962e9176fda231636bcf6e7b42ac0db538dcf52f01c93786a6cd27a1c60"
 checksum_source = "mise-versions"
-url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescript-darwin-x64.tgz"
-url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603002"
+url = "https://github.com/microsoft/TypeScript/releases/download/v7.1.2/typescript-darwin-x64.tgz"
+url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/897861892"
 
 [tools."github:microsoft/TypeScript"."platforms.windows-x64"]
-checksum = "sha256:61fc4e141d2bc687db580e71bbfa63b9c209f0310645d82ca1b457eb3a24fd19"
+checksum = "sha256:8b337c0f12bdd65c6377bee8a9457e0f9ad5684d738601af0557de550f4b6b66"
 checksum_source = "mise-versions"
-url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescript-win32-x64.tgz"
-url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603566"
+url = "https://github.com/microsoft/TypeScript/releases/download/v7.1.2/typescript-win32-x64.tgz"
+url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/897861276"
 
 [[tools."github:monumental-archive/stele"]]
 version = "0.29.0"
