@@ -45,6 +45,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -2110,6 +2111,18 @@ def test_every_tool_starts_in_a_scope_with_no_cap(planted: Planted) -> None:
         *(f"limited --scope {planted.shims}/{line}" for line in planted.calls("gomu")),
     ]
     assert len(planted.calls("limited")) == 3
+
+
+def test_a_test_binary_is_not_known_by_its_arguments() -> None:
+    """The unmutated run's differ from a mutant's, which would find no record."""
+    flag, starting = mutants_go.each_test(Path("/run"))
+    words = shlex.split(starting)
+    assert (flag, words[3]) == ("-exec", "limited")
+    assert words[4:] == [
+        *("--data", "2147483648", "--capped", "/run/capped"),
+        *("--limits", "/run"),
+    ]
+    assert "--by-arguments" not in words
 
 
 def test_each_test_binary_is_recorded_before_any_mutant(planted: Planted) -> None:

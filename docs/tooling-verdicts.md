@@ -56,7 +56,7 @@ honestly blocked on.
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
-| cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries |
+| cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, the one a mutant of a plain package is judged by (#3217), and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
 | pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own job on every mutant of the Python files a pull request touches (#2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
@@ -4638,15 +4638,63 @@ exited 0, where the run with its baseline exits 4.
 **Listed first, said as it runs, held to CPU time** (#3175), measured on
 `ubuntu-26.04`, iiif-server at `cdb0dd9`, twenty mutants, 2026-12-25:
 `--caught --unviable` print a line for each mutant as it is judged, where
-a run without them prints one between `Found` and the summary;
-`--test-tool nextest` gains nothing, a mutant being 4 to 37 s of build and
-under 1 s of test; and under `belt limited` a looping mutant is caught in
-3 s, where the tool's own timeout took 20. cargo starts each test program
-through its `target.<triple>.runner`, handed as a list in `--config`:
-cargo 1.97.1 cuts the variable of the same setting at every blank and
-reads no quoting. One job lists the change's mutants before any runner
+a run without them prints one between `Found` and the summary; and under
+`belt limited` a looping mutant is caught in 3 s, where the tool's own
+timeout took 20. cargo starts each test program through its
+`target.<triple>.runner`, handed as a list in `--config`: cargo 1.97.1 cuts
+the variable of the same setting at every blank and reads no quoting. One
+job lists the change's mutants before any runner
 starts (`belt mutants-rust listing`): every recent run of edtf had started
 four runners, each more than four minutes of installs, for none.
+
+**Judged by what the test job runs** (#3217). cargo-mutants' own default is
+`cargo test` with default features, where both adopters' `test` task runs
+`cargo nextest run --workspace --all-features` and then the doc tests. So the
+leg and the gate could disagree about one commit: two of iiif-server's tests
+that pass alone met the memory ceiling together as threads of one process
+(#3211), and code behind a non-default feature was mutated and never built (a
+scratch crate: 4 of 12 mutants missed, none under `--all-features`). The
+leg now runs the plain members under `--test-tool=nextest --all-features`,
+and what that leaves once more under `cargo test --doc`, each survivor by an
+anchored `--re`. A pgrx extension keeps `cargo test` under its one major.
+
+*Not for speed.* What nextest saves is each crate's own. iiif-server at
+`cdb0dd9`, twenty mutants on `ubuntu-26.04`: nothing, a mutant being 4 to 37 s
+of build and under 1 s of test. edtf's `edtf-core`, 89 of its 801 mutants,
+each way on a runner of its own, one run each (run 51833150065):
+
+```text
+cargo test                      620 s  1 missed, 79 caught, 7 unviable, 2 timeouts
+cargo test --all-features       390 s  the same verdict for every mutant
+nextest --all-features          268 s  the same verdict for every mutant
+cargo test --all-features --doc 233 s  48 missed, 33 caught, 7 unviable, 1 timeout
+```
+
+The one mutant nextest missed, the doc tests miss too. They are run for the
+survivors alone, since for every mutant they would nearly double the time.
+
+*Two failures that are not a test's* (measured 2026-12-25, cargo-mutants
+27.1.0, nextest 0.9.154, cargo 1.97.1). cargo-mutants reads any non-zero exit
+as a caught mutant. nextest exits 4 on a package with no test (`error: no
+tests to run`), so the run hands it `--no-tests=pass`: of a scratch
+workspace's 21 mutants, 9 in two packages with no test at all read as caught
+without it and as missed with it. `cargo test --doc` exits 101 on a package
+with no library (`error: no library targets found in package`), so the second
+run names only the packages with a target whose `doctest` cargo metadata says
+is true. A binary-only crate's survivors, as `edtf-cli`'s would be, stand.
+
+*A test's CPU time is its own.* nextest starts a test binary once to list its
+tests and once for each, so a record known by file name and directory was the
+listing's, 0.005 s, and held every test to the 30 s floor. `belt limited
+--by-arguments` puts the arguments in the record's name. Measured with a floor
+of 3 s: a test that takes 1.98 s unmutated is held to 23 s, a quick one to 3.
+Go's leg does not pass it: its test binary's arguments differ between the
+unmutated run and a mutant's. *A doc test learns none.* rustdoc starts every
+one of a package as `rust_out`, in the package's directory, with no argument
+(measured, cargo 1.97.1: one program for them all in edition 2024, one each in
+2021), so nothing tells one from another, and in a shared record the first
+clean one would set the limit of the rest. Their run is held to the memory cap
+and to cargo-mutants' own timeout.
 
 **A class every pgrx adopter meets: cargo-mutants mutates the pgrx
 tests.** A pgrx extension's `#[pg_test]` module is compiled under

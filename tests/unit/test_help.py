@@ -755,7 +755,7 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS]
+                    [--limits LIMITS] [--by-arguments]
                     program ...
 
 Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
@@ -771,6 +771,7 @@ options:
   --capped CAPPED  the file that takes each run the cap ended
   --limits LIMITS  the run's directory of CPU times, to learn and hold the
                    program's
+  --by-arguments   know the program by its arguments too, for --limits
 """,
     "measured": """\
 usage: belt measured [-h] ...
