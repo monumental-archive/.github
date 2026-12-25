@@ -710,11 +710,21 @@ class Held(NamedTuple):
     limits: Path
 
 
+def optional_text(result: dict[str, object], name: str, where: str) -> str:
+    """Read a text gomu leaves out of a result where it is empty.
+
+    Returns:
+        The text; "" where it is missing or empty.
+
+    """
+    return decoded.as_str(result.get(name) or "", f"{where}.{name}")
+
+
 def read_result(item: object, where: str) -> Result:
     """Decode one entry of a report's `results`.
 
     Returns:
-        The result; a missing or empty `error` or `output` reads as "".
+        The result.
 
     """
     result = decoded.as_object(item, where)
@@ -729,8 +739,8 @@ def read_result(item: object, where: str) -> Result:
             mutated=decoded.as_str(mutant.get("mutated"), f"{where}.mutant.mutated"),
         ),
         status=decoded.as_str(result.get("status"), f"{where}.status"),
-        error=decoded.as_str(result.get("error") or "", f"{where}.error"),
-        output=decoded.as_str(result.get("output") or "", f"{where}.output"),
+        error=optional_text(result, "error", where),
+        output=optional_text(result, "output", where),
     )
 
 
