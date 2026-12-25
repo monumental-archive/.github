@@ -54,7 +54,7 @@ in its own package's directory (measured, go1.27.5 and cargo 1.100.0). With
 `--by-arguments`, by its arguments too (#3217), for a tool that names the
 test in them: nextest starts a test binary once to list its tests and once
 for each, so a record without them is the listing's, and holds every test to
-the floor. Not for Go, whose unmutated run and mutants differ in their
+the floor. Not for a tool whose unmutated run and mutants differ in their
 arguments: no mutant would find its record.
 
 `ended`, in the same directory, takes the program's file name, a line for

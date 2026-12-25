@@ -512,7 +512,7 @@ def test_a_workstation_and_a_dirty_tree_are_both_said(planted_state: Planted) ->
         ),
         ("  so this leg runs on a runner only (repo-mutants.yml), never a workstation"),
         f"{LABEL}: uncommitted:  M src/add.ts",
-        ("  the leg mutates tracked files in place; it runs on a clean tree only"),
+        ("  the leg runs on a clean tree only: commit the change, or restore it"),
     ]
     assert done.stderr.splitlines() == want
     assert log == []
@@ -3144,7 +3144,7 @@ def test_a_dirty_tree_is_refused_before_the_run(planted_state: Planted) -> None:
     assert done.returncode == 1
     want = [
         f"{LABEL}: uncommitted:  M src/add.ts",
-        ("  the leg mutates tracked files in place; it runs on a clean tree only"),
+        ("  the leg runs on a clean tree only: commit the change, or restore it"),
     ]
     assert done.stderr.splitlines() == want
     assert log == []

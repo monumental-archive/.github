@@ -1587,7 +1587,7 @@ def test_a_runner_refuses_a_tree_with_uncommitted_changes(planted: Planted) -> N
     assert (ran.returncode, ran.log) == (1, [])
     assert ran.stderr.splitlines() == [
         f"{LABEL}: uncommitted:  M Cargo.toml",
-        "  the leg mutates tracked files in place; it runs on a clean tree only",
+        "  the leg runs on a clean tree only: commit the change, or restore it",
     ]
 
 
