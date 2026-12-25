@@ -4242,7 +4242,10 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   `statusReason`, and with none StrykerJS
   writes `Ignored using a comment`, which is red. CompileError is
   counted as not viable, never as killed. RuntimeError, Pending and
-  anything else are not judged, and red. A mutant the listing holds and
+  anything else are not judged, and red, as is one Ignored that no site
+  excludes; each is printed with the first line of its `statusReason`
+  (#3209), which for a RuntimeError is the run's error message (10.2.0,
+  `mutation-test-report-helper.ts`). A mutant the listing holds and
   no report does is `not covered` (#2996).
 - **A disable comment that hides no mutant is red** (#3154). StrykerJS
   applies one to the start line of the node it leads and by the mutator's

@@ -216,14 +216,17 @@ the first of these that holds is its class:
   a loop) or the clock, and counted apart from those a test failed on
   (#3154);
 - a status that judges nothing in any report (RuntimeError, Pending,
-  anything unknown): not judged, and red;
+  anything unknown): not judged, and red, with the first line of the
+  first reason such a report gives (of a RuntimeError, what the test
+  runner failed on) or `no reason given` (#3209);
 - Survived in any report: a survivor, with every test that ran on it;
 - Ignored in the listing: excluded when it carries its reason.
   StrykerJS's own per-site mechanism puts the reason in `statusReason`;
   with no reason StrykerJS writes the literal `Ignored using a comment`
   (measured, 10.1.1), which is red as an exclusion without its reason;
 - Ignored in a report and not in the listing: not judged, and red, since
-  something other than its site left it out;
+  something other than its site left it out; the report's reason says
+  what, and is printed the same way;
 - CompileError in any report: counted on its own as not viable, never as
   killed: a checker rejected the mutant, so no test was asked anything;
 - no test reached it (NoCoverage, or in no report): `not covered`,
@@ -344,6 +347,8 @@ FACTOR = 1.5
 HEAP = "--max-old-space-size=2048"
 # What is said of a mutant the clock ended, where StrykerJS gives no reason.
 CLOCK = "its time limit ended it"
+# What is said of a mutant that was not judged, where it gives none.
+UNSAID = "no reason given"
 MARK = "// Stryker disable next-line <Mutator>: <reason>"
 
 
@@ -1055,6 +1060,18 @@ def site(mutant: Mutant) -> str:
     )
 
 
+def said(outcomes: list[Outcome], statuses: Container[str], otherwise: str) -> str:
+    """Give StrykerJS's words for a mutant's outcomes of some statuses.
+
+    Returns:
+        The first line of the first reason one of them gives, else
+        `otherwise`.
+
+    """
+    reasons = (one.reason for one in outcomes if one.status in statuses)
+    return next(filter(None, reasons), otherwise).splitlines()[0]
+
+
 def ended(mutant: Mutant, outcomes: list[Outcome]) -> str:
     """Spell a mutant no test failed on, and what ended its tests.
 
@@ -1063,8 +1080,7 @@ def ended(mutant: Mutant, outcomes: list[Outcome]) -> str:
         one, for a loop its own count of hits ended, else CLOCK.
 
     """
-    reasons = (one.reason for one in outcomes if one.status == "Timeout")
-    why = next(filter(None, reasons), CLOCK)
+    why = said(outcomes, {"Timeout"}, CLOCK)
     return f"{mutant.path}:{mutant.line}:{mutant.column} {mutant.mutator}: {why}"
 
 
@@ -1079,13 +1095,14 @@ def class_mutant(
     """
     where = site(mutant)
     statuses = {outcome.status for outcome in outcomes}
-    unjudged = sorted(statuses - JUDGED)
+    unjudged = statuses - JUDGED
     if statuses & KILLED:
         verdict.killed += 1
         if "Killed" not in statuses:
             verdict.timed_out.append(ended(mutant, outcomes))
     elif unjudged:
-        verdict.unjudged.append(f"{', '.join(unjudged)}: {where}")
+        why = said(outcomes, unjudged, UNSAID)
+        verdict.unjudged.append(f"{', '.join(sorted(unjudged))}: {where} — {why}")
     elif "Survived" in statuses:
         ran = {test for outcome in outcomes for test in outcome.tests}
         verdict.survived.append(Survivor(where, tuple(sorted(ran))))
@@ -1095,7 +1112,8 @@ def class_mutant(
         else:
             verdict.excluded += 1
     elif "Ignored" in statuses:
-        verdict.unjudged.append(f"Ignored, and no site excludes it: {where}")
+        why = said(outcomes, {"Ignored"}, UNSAID)
+        verdict.unjudged.append(f"Ignored, and no site excludes it: {where} — {why}")
     elif "CompileError" in statuses:
         verdict.not_viable += 1
     else:
