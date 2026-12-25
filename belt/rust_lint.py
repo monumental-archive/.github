@@ -45,6 +45,7 @@ from belt import (
     selections,
     tracked,
 )
+from belt.colour import COLOUR
 from belt.release import caller_pins
 from belt.rust_task import (
     NO_CARGO,
@@ -60,7 +61,6 @@ from belt.rust_task import (
     toolchain_pin,
 )
 from belt.skipped import skipped
-from belt.standing_issue import COLOUR
 from belt.tree import MISE
 
 if TYPE_CHECKING:
