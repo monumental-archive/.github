@@ -4031,6 +4031,15 @@ and mutation, and that command's code is tested in process too
   property, a method of a nested class or a function defined under an
   `if`, and does for a static method: the tool's own limit, the same
   weekly.
+  Since #3177 mutmut runs in a session under the ceiling
+  (belt/session.py, belt/limited.py), its redrawn status is a line a
+  minute in the log, a survivor names the tests that ran, and the weekly
+  run holds a pragma that hides no mutant red. mutmut passes over a node
+  that starts on the pragma's line, and the hidden mutant can change a
+  later one, so the leg asks mutmut and reads no line: does the function
+  gain a mutant when this pragma alone is gone? Measured 2026-12-25 on
+  macOS, 3.10.0: the canon's 162 pragmas in seven generations, about a
+  minute in all, none of them stale.
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The config's ignores
   for test and property files are S101, pytest's bare `assert`,
