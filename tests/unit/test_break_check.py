@@ -9,9 +9,9 @@ directory — so the base's answer is whatever `git archive HEAD^1` really
 wrote, and the head's is the checkout's. `cargo-semver-checks` is a stub
 that logs its arguments and `CARGO_TARGET_DIR`, and exits with the
 status the row plants for the crate. Each red row asserts its message.
-The skip when no Cargo.toml is tracked, which the task file decided
-before, is the command's. The gate step that runs the task is held where
-the workflow is read, tests/repo/test_break_check.py.
+The skip when no Cargo.toml and no compatibility record is tracked is
+the command's. The gate step that runs the task is held where the
+workflow is read, tests/repo/test_break_check.py.
 
 The declaration is the belt's own stele's to read, so every row that
 reaches it runs that stele, and none skips where it is missing (#3221).
@@ -553,6 +553,162 @@ def test_a_snapshot_no_longer_tracked(planted: Planted) -> None:
     ]
 
 
+def test_a_record_of_any_name_that_loses_a_line_is_red(planted: Planted) -> None:
+    """A record of any name that loses a line is red, naming the line."""
+    planted.crates(
+        [],
+        [],
+        base_files={"core.snapshot.jsonl": '{"in":"a"}\n{"in":"b"}\n'},
+        head_files={"core.snapshot.jsonl": '{"in":"a"}\n{"in":"c"}\n'},
+    )
+    done, _ = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr.splitlines() == [
+        f'{LABEL}: core.snapshot.jsonl: lost {{"in":"b"}}',
+        REMEDY,
+    ]
+
+
+def test_a_record_that_gains_a_line_is_green(planted: Planted) -> None:
+    """An added line asks nothing, in a record named as only disk spells it."""
+    record = "données d'été/core.snapshot.jsonl"
+    planted.crates([], [], base_files={record: "a\n"}, head_files={record: "a\nb\n"})
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{LABEL}: {record}: every line of the base kept\n",
+    ), done.stderr
+
+
+def test_a_record_no_longer_tracked_is_red(planted: Planted) -> None:
+    """The change removes the tree's only record, and is no skip for it."""
+    planted.merge({"core.snapshot.jsonl": "a\n"}, {"core.snapshot.jsonl": None})
+    done, _ = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: core.snapshot.jsonl: tracked in the base and not in the head",
+        REMEDY,
+    ]
+
+
+def test_a_re_sorted_record_is_green(planted: Planted) -> None:
+    """A record is a set of promises: a new order loses none."""
+    planted.crates(
+        [],
+        [],
+        base_files={"core.snapshot.jsonl": "a\nb\n"},
+        head_files={"core.snapshot.jsonl": "b\na\n"},
+    )
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{LABEL}: core.snapshot.jsonl: every line of the base kept\n",
+    ), done.stderr
+
+
+@pytest.mark.parametrize(
+    ("base", "head"),
+    [
+        pytest.param("a\r\nb\r\n", "a\nb\n", id="CRLF to LF"),
+        pytest.param("a\nb\n", "a\r\nb\r\n", id="LF to CRLF"),
+        pytest.param("a\rb\n", "a\nb\n", id="a lone CR to LF"),
+        pytest.param("a\n\nb\n", "a\nb", id="an empty line and the last end gone"),
+    ],
+)
+def test_a_record_whose_line_ends_change_is_green(
+    base: str, head: str, planted: Planted
+) -> None:
+    """How a line ends is no promise, and neither is an empty line."""
+    record = "core.snapshot.jsonl"
+    planted.crates([], [], base_files={record: base}, head_files={record: head})
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{LABEL}: {record}: every line of the base kept\n",
+    ), done.stderr
+
+
+@pytest.mark.parametrize(
+    ("base", "lost"),
+    [
+        pytest.param("a\rb\n", "b", id="a carriage return alone ends a line"),
+        pytest.param("a\nb\fa\n", "b\fa", id="a form feed is part of its line"),
+    ],
+)
+def test_a_lost_line_is_named_whole(base: str, lost: str, planted: Planted) -> None:
+    """The line ends where the engine ends it, and nowhere else."""
+    record = "core.snapshot.jsonl"
+    planted.crates([], [], base_files={record: base}, head_files={record: "a\n"})
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stderr) == (
+        1,
+        f"{LABEL}: {record}: lost {lost}\n{REMEDY}\n",
+    ), done.stdout
+
+
+def test_a_new_record_is_named(planted: Planted) -> None:
+    """A record the base does not hold breaks nothing, and the next is read."""
+    planted.crates(
+        [],
+        [],
+        base_files={"b.snapshot.txt": "a\n"},
+        head_files={"a.snapshot.txt": "a\n", "b.snapshot.txt": "a\nb\n"},
+    )
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stdout) == (
+        0,
+        (
+            f"{LABEL}: a.snapshot.txt: new, nothing to break\n"
+            f"{LABEL}: b.snapshot.txt: every line of the base kept\n"
+        ),
+    ), done.stderr
+
+
+@pytest.mark.parametrize("name", ["core.jsonl", "snapshot.jsonl", "core.snapshot"])
+def test_a_file_whose_name_lacks_snapshot_is_not_compared(
+    name: str, planted: Planted
+) -> None:
+    """A file whose name lacks .snapshot. is not compared."""
+    planted.crates([], [], base_files={name: "a\nb\n"}, head_files={name: "a\n"})
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{LABEL}: no crate or changed record to hold\n",
+    ), done.stderr
+
+
+@pytest.mark.parametrize("cargo", [True, False], ids=["cargo", "no cargo"])
+def test_a_record_and_no_cargo_toml_is_compared(
+    planted: Planted, *, cargo: bool
+) -> None:
+    """A record and no Cargo.toml is compared, and cargo is not called.
+
+    With no cargo on PATH it is not asked for either.
+    """
+    planted.merge({"core.snapshot.jsonl": "a\nb\n"}, {"core.snapshot.jsonl": "a\n"})
+    if not cargo:
+        planted.without_cargo()
+    done, log = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: core.snapshot.jsonl: lost b",
+        REMEDY,
+    ]
+    assert log == []
+
+
+def test_an_unchanged_record_and_no_cargo_toml_is_no_skip(planted: Planted) -> None:
+    """The tree holds a record the change leaves alone: read, nothing to hold."""
+    planted.merge({"core.snapshot.jsonl": "a\n"}, {"README.md": "x\n"})
+    done, log = planted.run_check()
+    assert (done.returncode, done.stdout, done.stderr) == (
+        0,
+        f"{LABEL}: no crate or changed record to hold\n",
+        "",
+    )
+    assert log == []
+
+
 def test_one_parent_is_red_by_name(planted: Planted) -> None:
     """HEAD is not a merge commit: there is no base to measure against."""
     planted.commit({"Cargo.toml": "[workspace]\n", "metadata.json": metadata()}, "x")
@@ -567,28 +723,28 @@ def test_one_parent_is_red_by_name(planted: Planted) -> None:
     assert log == []
 
 
-def test_no_cargo_toml_is_the_task_s_skip(planted: Planted) -> None:
-    """No tracked Cargo.toml: the task's skip line, green, before the title.
+def test_no_cargo_toml_and_no_record_is_the_skip(planted: Planted) -> None:
+    """Neither, in the head or its base: the skip line, before the title.
 
     The selection is the belt's (`cargo-manifests`, #2295); a vendored
     Cargo.toml is not the repository's.
     """
-    planted.commit({"vendor/up/Cargo.toml": "[package]\n"}, "chore: vendor")
+    planted.merge({"vendor/up/Cargo.toml": "[package]\n"}, {"core.jsonl": "a\n"})
     done, log = planted.run_check(None)
     assert (done.returncode, done.stdout, done.stderr) == (
         0,
-        f"{LABEL}: no Cargo.toml tracked, skipped\n",
+        f"{LABEL}: no Cargo.toml or compatibility record tracked, skipped\n",
         "",
     )
     assert log == []
 
 
 def test_nothing_to_hold_is_said(planted: Planted) -> None:
-    """A workspace with no crate and no snapshot: one line, green."""
+    """A workspace with no crate and no record: one line, green."""
     planted.crates([], [])
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout == f"{LABEL}: no crate or schema snapshot to hold\n"
+    assert done.stdout == f"{LABEL}: no crate or changed record to hold\n"
     assert measurements(log) == []
 
 
@@ -765,14 +921,19 @@ def test_a_git_that_fails_ends_the_run(
 
 
 def test_a_base_git_cannot_read_is_named_by_what_was_asked(planted: Planted) -> None:
-    """A root commit has no HEAD^1: neither read of the base is taken as empty."""
+    """A root commit has no HEAD^1: no read of the base is taken as empty."""
     planted.commit({"a": "x\n"}, "chore: root")
     planted.enter()
     with pytest.raises(
         tracked.GitUnanswerableError,
-        match=r"^git could not list the base's files \(exit 128\): fatal: ",
+        match=r"^git could not compare the records with the base's \(exit 128\): ",
     ):
         break_check.snapshots(break_check.Verdict([]))
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the head's and the base's records \(exit 128\): ",
+    ):
+        break_check.recorded()
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=r"^git could not archive the base \(exit 128\): fatal: ",
@@ -787,21 +948,6 @@ def test_a_line_is_flushed_as_it_is_said(
     out = flushed()
     break_check.say("measuring core against HEAD^1")
     assert out.at == [f"{LABEL}: measuring core against HEAD^1\n"]
-
-
-@pytest.mark.parametrize(
-    ("text", "split"),
-    [
-        pytest.param(b"", [], id="empty"),
-        pytest.param(b"a\n", ["a"], id="one line"),
-        pytest.param(b"a\nb\n", ["a", "b"], id="two lines"),
-        pytest.param(b"a\nb", ["a", "b"], id="no final newline"),
-        pytest.param(b"a\n\n", ["a", ""], id="a blank last line"),
-    ],
-)
-def test_lines_are_awk_records(text: bytes, split: list[str]) -> None:
-    """A final newline ends the last record; it does not start one."""
-    assert break_check.lines(text) == split
 
 
 def member(name: str, features: object = None, *, member_id: str = "") -> object:

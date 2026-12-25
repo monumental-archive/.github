@@ -15,7 +15,7 @@ one line (belt/tool_run.py `run`).
 
 import argparse
 
-from belt import tool_run
+from belt import stele_derive, tool_run
 from belt.skipped import skipped
 from belt.tracked import has
 
@@ -35,4 +35,11 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not has(RELEASE):
         return skipped("no release.yml")
-    return tool_run.run(["stele", "derive", "version", "--git-dir", "."])
+    return tool_run.run([
+        "stele",
+        "derive",
+        "version",
+        "--git-dir",
+        ".",
+        *stele_derive.version_args(),
+    ])

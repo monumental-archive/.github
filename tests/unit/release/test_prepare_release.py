@@ -295,6 +295,8 @@ def test_stele_is_handed_the_repository_and_the_lockfile(
         "CHANGELOG.md",
         "--also",
         also,
+        "--compat-record",
+        ":(glob)**/*.snapshot.*",
         "--groups",
         GROUPS,
         "--group-order",
