@@ -851,6 +851,21 @@ def test_a_cancelled_leg_is_said_in_the_open_issue(
     assert out == "red-check: cancelled: said in #42; neither red nor green: shard\n"
 
 
+def test_a_job_whose_only_leg_was_cancelled_is_said(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No leg ended any other way, and the open issue still says so."""
+    per_job.jobs([job(1, "shard (1)", "cancelled")])
+    per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    text = previous(FIRST, 2) + SINCE.format(RUN)
+    edit = ["issue", "edit", "42", "--repo", REPO, "--body", text]
+    assert per_job.gh_calls() == [JOBS, LIST, edit]
+
+
 def test_a_red_run_after_a_cancelled_one_does_not_carry_its_line(
     per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
