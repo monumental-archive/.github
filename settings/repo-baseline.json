@@ -41,6 +41,11 @@
       "name": "kind: recording",
       "color": "fef2c0",
       "description": "Write settled positions down (ADR/standards/docs), no build"
+    },
+    {
+      "name": "kind: upstream",
+      "color": "bfd4f2",
+      "description": "Waits on another project's release; the body names what to remove here when it ships"
     }
   ]
 }
