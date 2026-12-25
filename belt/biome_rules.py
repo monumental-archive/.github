@@ -50,7 +50,6 @@ their owner's one reader each (#2448): belt/biome_domains.py's
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import biome_domains, decoded, findings, typed_std
@@ -133,7 +132,8 @@ def shipped(defs: dict[str, object]) -> Shipped:
     """List every rule the schema names, nursery's apart from the stable groups'.
 
     `Rules` names each group, through a wrapper that also admits a plain
-    severity; the group is the wrapped definition that has properties.
+    severity; the group is the one wrapped definition that has
+    properties.
 
     Returns:
         The rules of nursery, and of every other group.
@@ -146,14 +146,14 @@ def shipped(defs: dict[str, object]) -> Shipped:
     """
     rules = decoded.as_object(defs.get("Rules"), "Rules")
     groups = decoded.as_object(rules.get("properties"), "Rules.properties")
-    found: defaultdict[str, set[str]] = defaultdict(set)
+    found: dict[str, set[str]] = {}
     for group, spec in groups.items():
         for wrapper in referenced(spec, f"Rules.{group}"):
             for name in referenced(defs.get(wrapper), wrapper):
                 body = decoded.as_object(defs.get(name), name)
                 if "properties" in body:
                     named = decoded.as_object(body["properties"], f"{name}.properties")
-                    found[group] |= named.keys() - SWITCHES
+                    found[group] = named.keys() - SWITCHES
     if NURSERY not in found:
         raise decoded.UndecodableError("Rules.nursery is not a group of rules")
     nursery = found.pop(NURSERY)
