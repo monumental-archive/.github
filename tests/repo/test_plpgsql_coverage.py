@@ -246,7 +246,7 @@ def server(env: support.Env) -> Iterator[Server]:
     """
     up = Server(f"plpgsql-coverage-{os.getpid()}-{os.urandom(4).hex()}", env)
     image = pinned_image()
-    fetch_images.fetch(image, up.environment())
+    fetch_images.fetch([image], up.environment())
     started = subprocess.run(
         [
             "docker",

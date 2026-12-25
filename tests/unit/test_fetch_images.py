@@ -1,9 +1,10 @@
 """`belt fetch-images` against a stub docker, in process (#3227).
 
 The stub holds the images a row names, fails as many of an image's
-`docker pull`s as the row says, and records every call it is given. The
-waits asked for are recorded and never slept. The one row that fetches
-from a registry is the fixture's of tests/repo/test_plpgsql_coverage.py.
+`docker pull`s as the row says, answers for no daemon where the row
+stops it, and records every call it is given. The waits asked for are
+recorded and never slept. The one fetch from a registry is the
+fixture's, in tests/repo/test_plpgsql_coverage.py.
 """
 
 from __future__ import annotations
@@ -29,12 +30,23 @@ DATABASE = "database@sha256:01"
 CACHE = "cache@sha256:02"
 BROKER = "broker@sha256:03"
 
-# Beside it: `held`, the images it has; `fails-<image>`, how many of an
-# image's pulls fail; `calls`, what it was asked, a line a call.
+# The question asked before any image, as the stub records it.
+ASKED = "version --format {{.Server.Version}}"
+
+# Beside it: `stopped`, there when its daemon does not answer; `held`,
+# the images it has; `fails-<image>`, how many of an image's pulls fail;
+# `calls`, what it was asked, a line a call.
 STUB = """#!/bin/sh
 here=${0%/*}
 echo "$*" >> "${here}/calls"
 case $1 in
+  version)
+    if [ -e "${here}/stopped" ]; then
+      echo "failed to connect to the docker API" >&2
+      exit 1
+    fi
+    echo 29.7.2
+    ;;
   image) grep -qxF "$3" "${here}/held" ;;
   pull)
     tries=$(grep -cxF -e "$*" "${here}/calls")
@@ -74,6 +86,10 @@ class Docker:
     def fails(self, image: str, times: int) -> None:
         """Say how many of an image's pulls fail; the next one fetches it."""
         (self.bin_dir / f"fails-{image}").write_text(str(times))
+
+    def stops(self) -> None:
+        """Have the daemon answer nothing."""
+        (self.bin_dir / "stopped").touch()
 
     def path(self) -> str:
         """Name the PATH the stub is found on, before the system's tools.
@@ -149,7 +165,7 @@ def test_an_image_the_daemon_holds_is_not_pulled(
     docker.holds(CACHE, DATABASE)
     assert run([DATABASE]) == 0
     assert capfd.readouterr() == (f"{DATABASE}: present\n", "")
-    assert docker.calls() == [f"image inspect {DATABASE}"]
+    assert docker.calls() == [ASKED, f"image inspect {DATABASE}"]
 
 
 def test_an_absent_image_is_pulled_once(
@@ -163,7 +179,11 @@ def test_an_absent_image_is_pulled_once(
     docker.fails(DATABASE, 0)
     assert run([DATABASE]) == 0
     assert capfd.readouterr() == (f"{DATABASE}: fetched, attempt 1\n", "")
-    assert docker.calls() == [f"image inspect {DATABASE}", f"pull --quiet {DATABASE}"]
+    assert docker.calls() == [
+        ASKED,
+        f"image inspect {DATABASE}",
+        f"pull --quiet {DATABASE}",
+    ]
     assert waits == []
 
 
@@ -178,6 +198,7 @@ def test_a_pull_that_fails_twice_is_fetched_on_the_third_attempt(
     assert run([DATABASE]) == 0
     assert capfd.readouterr() == (f"{DATABASE}: fetched, attempt 3\n", "")
     assert docker.calls() == [
+        ASKED,
         f"image inspect {DATABASE}",
         *[f"pull --quiet {DATABASE}"] * 3,
     ]
@@ -195,6 +216,7 @@ def test_a_pull_that_fails_five_times_is_refused_by_name(
     assert run([DATABASE]) == 1
     assert capfd.readouterr() == ("", refusal(DATABASE))
     assert docker.calls() == [
+        ASKED,
         f"image inspect {DATABASE}",
         *[f"pull --quiet {DATABASE}"] * 5,
     ]
@@ -213,6 +235,7 @@ def test_the_second_of_two_images_fails_and_the_refusal_names_it(
         refusal(CACHE),
     )
     assert docker.calls() == [
+        ASKED,
         f"image inspect {DATABASE}",
         f"pull --quiet {DATABASE}",
         f"image inspect {CACHE}",
@@ -240,12 +263,13 @@ def test_a_fixture_s_docker_runs_in_the_environment_it_gives(
     waits: list[float],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The stub is found on the PATH handed in, where the row's has none."""
+    """Each call finds the stub on the PATH handed in; the row's has none."""
     monkeypatch.setenv("PATH", str(tmp_path))
     docker.fails(DATABASE, 1)
-    environ = {"PATH": docker.path()}
-    assert fetch_images.fetch(DATABASE, environ) == "fetched, attempt 2"
+    fetch_images.fetch([DATABASE], {"PATH": docker.path()})
+    assert capfd.readouterr() == (f"{DATABASE}: fetched, attempt 2\n", "")
     assert waits == [10]
 
 
@@ -263,6 +287,26 @@ def test_no_docker_is_refused_by_name(
         "",
         f"{TASK}: docker: No such file or directory\n",
     )
+    assert waits == []
+
+
+def test_a_daemon_that_does_not_answer_is_refused_at_once(
+    run: Callable[[list[str]], int],
+    docker: Docker,
+    waits: list[float],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No registry was asked, so no image is looked at and nothing waits."""
+    docker.stops()
+    assert run([DATABASE, CACHE]) == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: docker's daemon does not answer:"
+            " failed to connect to the docker API\n"
+        ),
+    )
+    assert docker.calls() == [ASKED]
     assert waits == []
 
 

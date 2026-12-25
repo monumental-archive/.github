@@ -10,6 +10,11 @@ an image the daemon holds is left alone, and any other is asked for with
 `docker pull --quiet` until it comes or ATTEMPTS have failed, which is
 the refusal, with docker's last words. The images after it are not tried.
 
+The daemon is asked for its version first, once, before any image is
+looked at. One that does not answer is refused at once, with docker's
+words: no registry was asked, so there is nothing to retry, and
+`docker image inspect` fails alike for it and for an image it lacks.
+
 It is called from the place a test framework runs once for the tests
 that need the image, and the container is then started with
 `docker run --pull never`. A fixture calls `fetch` in process, with the
@@ -30,7 +35,7 @@ from typing import TYPE_CHECKING
 from belt import findings, tool_run
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 # The count and the waits of the canon's other fetch of a pinned thing,
 # the cosign install in .github/actions/source-attest/action.yml: after
@@ -56,8 +61,25 @@ def docker(*args: str, env: Mapping[str, str]) -> subprocess.CompletedProcess[st
         tool_run.unstarted(err, "docker")
 
 
-def fetch(image: str, env: Mapping[str, str]) -> str:
-    """Have the daemon hold an image, fetching it where it does not.
+def fetch(images: Iterable[str], env: Mapping[str, str]) -> None:
+    """Have the daemon hold each image, in order, saying how each is held.
+
+    Raises:
+        findings.RefusedError: the daemon does not answer, with docker's
+            words. An image that cannot be fetched is `held`'s.
+
+    """
+    asked = docker("version", "--format", "{{.Server.Version}}", env=env)
+    if asked.returncode != 0:
+        raise findings.RefusedError(
+            f"docker's daemon does not answer: {asked.stderr.strip()}"
+        )
+    for image in images:
+        print(f"{image}: {held(image, env)}", flush=True)
+
+
+def held(image: str, env: Mapping[str, str]) -> str:
+    """Have a daemon that answers hold an image, fetching it where it does not.
 
     Returns:
         How it is held: `present`, or `fetched, attempt <n>`.
@@ -88,7 +110,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Fetch each image in order, saying how each is held.
+    """Fetch the images the arguments name.
 
     Returns:
         0 when the daemon holds them all; argparse's 2 on a usage error.
@@ -105,6 +127,5 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    for image in args.images:
-        print(f"{image}: {fetch(image, os.environ)}", flush=True)
+    fetch(args.images, os.environ)
     return 0
