@@ -1,0 +1,43 @@
+[1m[33mwarning[0m[1m: lint `clippy::pub_enum_variant_names` has been removed: `clippy::enum_variant_names` now covers this case via the `avoid-breaking-exported-api` config[0m
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: requested on the command line with `-D clippy::pub_enum_variant_names`
+  [1m[94m= [0m[1mnote[0m: `#[warn(renamed_and_removed_lints)]` on by default
+  [1m[94m= [0m[1mnote[0m: the `renamed_and_removed_lints` lint ignores `-D warnings`
+
+[1m[33mwarning[E0602][0m[1m: unknown lint: `clippy::no_such_lint`[0m
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: requested on the command line with `-D clippy::no_such_lint`
+  [1m[94m= [0m[1mnote[0m: `#[warn(unknown_lints)]` on by default
+  [1m[94m= [0m[1mnote[0m: the `unknown_lints` lint ignores `-D warnings`
+
+[1m[33mwarning[0m[1m: lint `clippy::blacklisted_name` has been renamed to `clippy::disallowed_names`[0m
+  [1m[94m|[0m
+  [1m[94m= [0m[1mhelp[0m: use the new name `clippy::disallowed_names`
+  [1m[94m= [0m[1mnote[0m: requested on the command line with `-W clippy::blacklisted_name`
+
+[1m[91merror[0m[1m: lint `clippy::integer_arithmetic` has been renamed to `clippy::arithmetic_side_effects`[0m
+  [1m[94m|[0m
+  [1m[94m= [0m[1mhelp[0m: use the new name `clippy::arithmetic_side_effects`
+  [1m[94m= [0m[1mnote[0m: requested on the command line with `-A clippy::integer_arithmetic`
+  [1m[94m= [0m[1mnote[0m: `-D renamed-and-removed-lints` implied by `-D warnings`
+  [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(renamed_and_removed_lints)]`
+
+[1m[91merror[0m[1m: lint `clippy::unsafe_vector_initialization` has been removed: the suggested alternative could be substantially slower[0m
+  [1m[94m|[0m
+  [1m[94m= [0m[1mnote[0m: requested on the command line with `-A clippy::unsafe_vector_initialization`
+
+[1m[91merror[0m[1m: lint `clippy::cyclomatic_complexity` has been renamed to `clippy::cognitive_complexity`[0m
+ [1m[94m--> [0msrc/lib.rs:2:9
+  [1m[94m|[0m
+[1m[94m2[0m [1m[94m|[0m #![warn(clippy::cyclomatic_complexity)]
+  [1m[94m|[0m         [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mhelp: use the new name: `clippy::cognitive_complexity`[0m
+
+[1m[91merror[0m[1m: lint `clippy::should_assert_eq` has been removed: `assert!(a == b)` can now print the values the same way `assert_eq!(a, b) can[0m
+ [1m[94m--> [0msrc/lib.rs:3:9
+  [1m[94m|[0m
+[1m[94m3[0m [1m[94m|[0m #![deny(clippy::should_assert_eq)]
+  [1m[94m|[0m         [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1mFor more information about this error, try `rustc --explain E0602`.[0m
+[1m[91merror[0m: could not compile `a` (lib) due to 4 previous errors; 3 warnings emitted
+[1m[91merror[0m: could not compile `a` (lib test) due to 4 previous errors; 3 warnings emitted

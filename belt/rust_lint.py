@@ -45,6 +45,7 @@ from belt import (
     selections,
     tracked,
 )
+from belt.colour import COLOUR
 from belt.release import caller_pins
 from belt.rust_task import (
     NO_CARGO,
@@ -70,7 +71,21 @@ if TYPE_CHECKING:
 WHOLE_FILE = re.compile(rb"^[ \t\v\f\r]*#!\[rustfmt::skip", re.MULTILINE)
 NARROW = re.compile(rb"^[ \t\v\f\r]*#\[rustfmt::skip", re.MULTILINE)
 WARNING = re.compile(r"^Warning", re.MULTILINE)
-UNKNOWN_LINT = re.compile(r"E0602|has been renamed to")
+# rustc's report of a lint name it does not hold, to its blank line:
+# unknown (E0602, a name on the command line), renamed or removed.
+UNHELD_NAME = re.compile(
+    r"""
+    ^(?:warning|error)
+    (?:
+        \[E0602\]:[ ]
+      | :[ ](?=lint[ ]`[^`]+`[ ]has[ ]been[ ](?:renamed|removed))
+    )
+    (?P<said>.+)\n
+    (?P<rest>(?:.+\n)*)
+    """,
+    re.MULTILINE | re.VERBOSE,
+)
+REQUESTED = "requested on the command line with `-"
 CONF = (
     "clippy.toml",
     ".clippy.toml",
@@ -429,6 +444,45 @@ def joined(names: list[str]) -> str:
     return "".join(f" {name}" for name in names)
 
 
+def written_in(report: str) -> str:
+    """Say where the lint name of one of rustc's reports is written.
+
+    A manifest's `allow` is refused by belt/rust_suppressions.py, so the
+    ladder is the one place that asks for a lint with `-A`. cargo passes
+    a manifest's other levels on the command line too.
+
+    Returns:
+        The place, and the source position where it is an attribute.
+
+    """
+    if f"{REQUESTED}A " in report:
+        return "the org's ladder, belt/clippy_ladder.py"
+    if REQUESTED in report:
+        return "a [lints] or [workspace.lints] table of this repository's"
+    at = report.partition("\n")[0].strip().removeprefix("--> ")
+    return f"the attribute at {at}"
+
+
+def unheld_names(output: list[str]) -> list[tuple[str, str]]:
+    """Find each lint name rustc says the toolchain does not hold (#3236).
+
+    Every target and every crate repeats what it is passed, so a name is
+    given once for each place it is written.
+
+    Returns:
+        (rustc's words, where the name is written), in the order said.
+
+    """
+    found: list[tuple[str, str]] = []
+    for each in UNHELD_NAME.finditer(COLOUR.sub("", "".join(output))):
+        said: str = each["said"]
+        report: str = each["rest"]
+        name = (said, written_in(report))
+        if name not in found:
+            found.append(name)
+    return found
+
+
 def verdict(seen: Population, root: str) -> int:
     """Say what one workspace's clippy passes found, the population first (#726).
 
@@ -455,25 +509,15 @@ def verdict(seen: Population, root: str) -> int:
                 "each member accepts — --all-features, or --no-default-features",
             ],
         )
-    # A lint name the ladder states and rustc does not recognise is E0602,
-    # and one clippy renamed is `has been renamed to`; under `-D
-    # warnings` both are errors (measured at 1.97.1 and 1.100.1, #2931).
-    # The run must say WHY rather than leave a maintainer looking for the
-    # fault in the crate.
-    unknown = any(UNKNOWN_LINT.search(line) for line in seen.output)
-    if unknown:
+    # A name that is no lint sets no level. rustc only warns of one in a
+    # manifest's table, which cargo passes ahead of `-D warnings`, and
+    # clippy exits 0, so this finding is what makes it red (#3236).
+    unheld = unheld_names(seen.output)
+    for said, where in unheld:
         findings.finding(
             root,
-            (
-                "a lint name above is unknown to this toolchain"
-                " (see E0602/renamed above)"
-            ),
-            [
-                (
-                    "clippy renamed or removed it — update its name"
-                    " in belt/clippy_ladder.py"
-                ),
-            ],
+            f"a lint name this toolchain does not hold — {said}",
+            [f"correct it or delete it in {where}"],
         )
     # The population, printed before the verdict and in BOTH directions,
     # so that no run of this task can read as a whole workspace when it
@@ -483,7 +527,7 @@ def verdict(seen: Population, root: str) -> int:
     if seen.extensions:
         named = joined(seen.extensions)
         print(f"{said} pgrx extension(s), linted by lint:pg-clippy:{named}")
-    return 1 if lacked or unknown else seen.status
+    return 1 if lacked or unheld else seen.status
 
 
 def lint(manifests: list[str]) -> int:

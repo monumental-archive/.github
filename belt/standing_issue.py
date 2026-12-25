@@ -151,6 +151,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from belt import decoded, finding_records, findings, inputs, typed_std
+from belt.colour import COLOUR
 
 EXIT_ERROR = 2
 LABEL = "red-check"
@@ -181,7 +182,6 @@ CANCELLED_SINCE = re.compile(
     r"^(- Red runs: \d+)(?:\n- Cancelled since: .+)?$", re.MULTILINE
 )
 TIMESTAMP = re.compile(r"^﻿?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
-COLOUR = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 EXITED = re.compile(rf"^{re.escape(ERROR_MARK)}Process completed with exit code \d+\.$")
 BACKTICKS = re.compile(r"`+")
 # One final ` (…)` of a listed job name: a matrix leg's values (#1966).
