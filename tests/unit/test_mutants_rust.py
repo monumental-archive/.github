@@ -1802,7 +1802,7 @@ def test_a_change_with_no_mutant_starts_no_shard(gated: Gated) -> None:
         f"{GATED}: judging what changed since {base}",
         f"{GATED}: 0 mutants listed",
     ]
-    assert gated.files["output"].read_text() == "mutants=0\nshards=[]\nof=0\n"
+    assert gated.files["output"].read_text() == "count=0\nshards=[]\nof=0\n"
     assert calls(ran.log) == [
         METADATA,
         "cargo mutants --list --no-config --package alpha",
@@ -1820,7 +1820,7 @@ def test_the_shards_stop_at_the_largest_runs_mutants(gated: Gated) -> None:
     ran = gated.run_leg("listing", "4")
     assert (ran.returncode, ran.stderr) == (0, "")
     assert ran.stdout.splitlines()[-1] == f"{GATED}: 3 mutants listed"
-    assert gated.files["output"].read_text() == "mutants=3\nshards=[1, 2]\nof=2\n"
+    assert gated.files["output"].read_text() == "count=3\nshards=[1, 2]\nof=2\n"
     assert mutating(ran.log) == [
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --in-diff DIFF --package alpha",
@@ -1838,7 +1838,7 @@ def test_an_extension_alone_is_listed(gated: Gated) -> None:
     gated.files["extension"].write_text(f"{NAMES[2]}\n")
     ran = gated.run_leg("listing", "4")
     assert (ran.returncode, ran.stderr) == (0, "")
-    assert gated.files["output"].read_text() == "mutants=1\nshards=[1]\nof=1\n"
+    assert gated.files["output"].read_text() == "count=1\nshards=[1]\nof=1\n"
     assert len(mutating(ran.log)) == 2
 
 

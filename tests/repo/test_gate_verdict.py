@@ -412,9 +412,11 @@ def due(
         listed = ("success", "36") if ran else ("skipped", "")
     name = f"needs.plan.outputs.{language}-mutants"
     listing = f"needs.{language}-mutants-listing"
+    # The shared helper's name for it (#3175), and StrykerJS's own.
+    counted = "mutants" if language == "typescript" else "count"
     named = (
         *("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS"),
-        *(f"{listing}.result", f"{listing}.outputs.mutants"),
+        *(f"{listing}.result", f"{listing}.outputs.{counted}"),
     )
     return holds(expression, dict(zip(named, planned + listed, strict=True)))
 
@@ -724,7 +726,7 @@ def test_the_rust_runners_are_what_the_listing_names() -> None:
     assert last["env"] == {"RUNNERS": "${{ needs.plan.outputs.rust-mutants-of }}"}
     assert listing["outputs"] == {
         name: f"${{{{ steps.{last['id']}.outputs.{name} }}}}"
-        for name in ("mutants", "shards", "of")
+        for name in ("count", "shards", "of")
     }
     said = "needs.rust-mutants-listing.outputs"
     strategy = decoded.as_object(runners["strategy"], "strategy")

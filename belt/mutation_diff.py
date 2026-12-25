@@ -39,7 +39,8 @@ the checkout in place holds it to, StrykerJS's always and cargo-mutants'
 on a runner (#3158): no tracked change before (`uncommitted`), and none
 left after (`unrestored`). And so is what a leg whose job lists before its
 runners start tells that job: which of them to start (`start`, #3175). The
-line on what ended at a limit is every leg's too (`at_limits`, #3173).
+line on what ended at a limit is Rust's and Go's, the two legs that start
+their test programs through `belt limited` (`at_limits`, #3173).
 
 Imported, never run; stdlib only.
 """
@@ -279,17 +280,18 @@ def measured(language: str) -> str:
     return base
 
 
-def start(mutants: int, largest: int, runners: int) -> None:
+def start(count: int, largest: int, runners: int) -> None:
     """Write the step's outputs that say which shards to start (#3175).
 
     A leg can make several runs of its tool, each dealt from shard 1, so a
     shard past the largest run's count is dealt nothing by any of them.
-    `mutants` counts every run's, `largest` that one run's, and `runners`
-    is how many the plan gives the language.
+    `count` is every run's, of mutants or of files as the tool selects,
+    `largest` that one run's, and `runners` is how many the plan gives the
+    language.
     """
     of = min(largest, runners)
     gate_cache_key.write_outputs({
-        "mutants": str(mutants),
+        "count": str(count),
         "shards": shard.numbers(of),
         "of": str(of),
     })

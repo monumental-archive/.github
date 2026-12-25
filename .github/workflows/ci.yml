@@ -1200,7 +1200,7 @@ jobs:
     # missed, the installs build cargo-mutants too.
     timeout-minutes: 15
     outputs:
-      mutants: ${{ steps.listing.outputs.mutants }}
+      count: ${{ steps.listing.outputs.count }}
       shards: ${{ steps.listing.outputs.shards }}
       of: ${{ steps.listing.outputs.of }}
     env:
@@ -1265,7 +1265,7 @@ jobs:
     needs: rust-mutants-listing
     if: >-
       ${{ needs.rust-mutants-listing.result == 'success'
-      && needs.rust-mutants-listing.outputs.mutants != '0' }}
+      && needs.rust-mutants-listing.outputs.count != '0' }}
     runs-on: ubuntu-26.04
     # The weekly job's: a change can touch no more than the population
     # that run judges, on the same number of runners.
@@ -1778,7 +1778,7 @@ jobs:
               && needs.plan.outputs.rust-mutants != 'false' && needs.plan.outputs.rust-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
             rust mutants=${{ needs.rust-mutants.result }}=${{ needs.rust-mutants-listing.result == 'success'
-              && needs.rust-mutants-listing.outputs.mutants != '0' }}
+              && needs.rust-mutants-listing.outputs.count != '0' }}
             go mutants=${{ needs.go-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
