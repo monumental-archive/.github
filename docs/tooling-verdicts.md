@@ -4324,7 +4324,8 @@ config file was needed (#1355's named fallback). It is built only where
 `.cargo/mutants.toml` is tracked, since a repository with no Rust has no
 cargo to build it with: since #3158 by the row of ci.yml's `gate` that
 saves the tool cache, where repo-mutants.yml's `mutants-rust` jobs and,
-since #2977, ci.yml's `rust-mutants` find it, and by those on a miss.
+since #2977, ci.yml's `rust-mutants` find it, and since #3175 the
+`rust-mutants-listing` job before them, and by those on a miss.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
@@ -4388,6 +4389,19 @@ the weekly run keeps the tool's five times the baseline. The unmutated
 first run stays: `--baseline=skip` on a crate whose test needs `.git`,
 which the tool's copy leaves out, reported 6 of 7 mutants caught and
 exited 0, where the run with its baseline exits 4.
+
+**Listed first, said as it runs, held to CPU time** (#3175), measured on
+`ubuntu-26.04`, iiif-server at `cdb0dd9`, twenty mutants, 2026-12-25:
+`--caught --unviable` print a line for each mutant as it is judged, where
+a run without them prints one between `Found` and the summary;
+`--test-tool nextest` gains nothing, a mutant being 4 to 37 s of build and
+under 1 s of test; and under `belt limited` a looping mutant is caught in
+3 s, where the tool's own timeout took 20. cargo starts each test program
+through its `target.<triple>.runner`, handed as a list in `--config`:
+cargo 1.97.1 cuts the variable of the same setting at every blank and
+reads no quoting. One job lists the change's mutants before any runner
+starts (`belt mutants-rust listing`): every recent run of edtf had started
+four runners, each more than four minutes of installs, for none.
 
 **A class every pgrx adopter meets: cargo-mutants mutates the pgrx
 tests.** A pgrx extension's `#[pg_test]` module is compiled under

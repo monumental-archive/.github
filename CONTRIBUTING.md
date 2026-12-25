@@ -505,7 +505,15 @@ and longer for a package whose own tests are slow ([#3164]); for Python
 it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took, because under a fixed one a mutant whose tests take longer
-reads as killed.
+reads as killed. Rust's test programs are held to CPU time too (#3175):
+each to ten times what it took unmutated and 30 seconds, so a mutant that
+loops ends in seconds and the fixed timeout is left to one that waits.
+
+Rust's mutants are listed before any runner starts (#3175). One job,
+`gate (rust mutants listing)`, counts those on the change's lines and
+starts no more runners than there are mutants, up to the `[mutants]`
+count, and none for none. It holds the site records itself, so a change
+with no mutant cannot leave one stale.
 
 A gain in one mutation leg is decided for all four (the
 [code standard](#code-standard), "One of several").

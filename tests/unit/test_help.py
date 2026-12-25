@@ -813,19 +813,29 @@ options:
   -h, --help  show this help message and exit
 """,
     "mutants-rust": """\
-usage: belt mutants-rust [-h] {gate} ...
+usage: belt mutants-rust [-h] {gate,listing} ...
 
 Run this shard's Rust mutants
 
 positional arguments:
-  {gate}
-    gate      judge the lines the change touches
+  {gate,listing}
+    gate          judge the lines the change touches
+    listing       count the mutants the gate judges, for GITHUB_OUTPUT
+
+options:
+  -h, --help      show this help message and exit
+""",
+    "mutants-rust gate": """\
+usage: belt mutants-rust gate [-h]
 
 options:
   -h, --help  show this help message and exit
 """,
-    "mutants-rust gate": """\
-usage: belt mutants-rust gate [-h]
+    "mutants-rust listing": """\
+usage: belt mutants-rust listing [-h] runners
+
+positional arguments:
+  runners     the most runners it may start
 
 options:
   -h, --help  show this help message and exit

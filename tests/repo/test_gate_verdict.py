@@ -40,7 +40,9 @@ STEP = "- name: Every part of the gate passed"
 LANGUAGES = ("rust", "go", "python", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
 # TypeScript's one verdict over its runners (#2996) and the one listing
-# before them (#3115): each its job, and its line in the results.
+# before them (#3115): each its job, and its line in the results. Rust's
+# runners wait for a listing too, whatever their number (#3175).
+LISTED = ("rust", "typescript")
 VERDICT = "typescript-mutants-verdict"
 VERDICT_LINE = "typescript mutants verdict"
 LISTING = "typescript-mutants-listing"
@@ -95,7 +97,7 @@ class Verdict(TypedDict, total=False):
     triage: str
     due: str
     mutants: dict[str, tuple[str, str]]
-    listed: tuple[str, str]
+    listed: dict[str, tuple[str, str]]
     judged: tuple[str, str]
 
 
@@ -123,8 +125,9 @@ def verdict(
     mutants = dict.fromkeys(LANGUAGES, ("skipped", "false")) | options.get(
         "mutants", {}
     )
-    # TypeScript's listing (#3115) and verdict (#2996) jobs, the same way.
-    listed, listed_due = options.get("listed", ("skipped", "false"))
+    # The listings (#3115, #3175) and TypeScript's verdict (#2996), the
+    # same way.
+    listed = dict.fromkeys(LISTED, ("skipped", "false")) | options.get("listed", {})
     judged, judged_due = options.get("judged", ("skipped", "false"))
     results = "\n".join([
         f"plan={plan}",
@@ -133,7 +136,10 @@ def verdict(
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
         *(f"{name} mutants={got}={due_}" for name, (got, due_) in mutants.items()),
-        f"{LISTING_LINE}={listed}={listed_due}",
+        *(
+            f"{name} mutants listing={got}={due_}"
+            for name, (got, due_) in listed.items()
+        ),
         f"{VERDICT_LINE}={judged}={judged_due}",
     ])
     return subprocess.run(
@@ -385,22 +391,32 @@ def due(
     expression: str,
     language: str,
     planned: tuple[str, str, str, str],
-    listed: tuple[str, str] = ("success", "36"),
+    listed: tuple[str, str] | None = None,
 ) -> bool:
     """Answer a mutation job's condition, or part of it, for one run.
 
     `planned` is the run's event, the plan's two answers (whether the
     tree adopts the language, and its runners) and GATE_MUTANTS; `listed`
-    is the listing job's result and count, which TypeScript's ask (#3115).
+    is the listing job's result and count, which Rust's and TypeScript's
+    ask: where none is given, what the listing's own condition makes of
+    the run, with mutants to judge.
 
     Returns:
         Whether it holds.
 
     """
+    if listed is None:
+        ran = language in LISTED and due(
+            asked_by(f"{language}-mutants-listing"), language, planned, ("", "")
+        )
+        listed = ("success", "36") if ran else ("skipped", "")
     name = f"needs.plan.outputs.{language}-mutants"
+    listing = f"needs.{language}-mutants-listing"
+    # The shared helper's name for it (#3175), and StrykerJS's own.
+    counted = "mutants" if language == "typescript" else "count"
     named = (
         *("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS"),
-        *(f"needs.{LISTING}.result", f"needs.{LISTING}.outputs.mutants"),
+        *(f"{listing}.result", f"{listing}.outputs.{counted}"),
     )
     return holds(expression, dict(zip(named, planned + listed, strict=True)))
 
@@ -462,11 +478,13 @@ def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
 
     So a skip passes exactly where the job was not due. The switch's
     step asks what the plan alone can say, without the switch: where it
-    is off nothing was listed (#3115).
+    is off nothing was listed (#3115). For Rust that is what its listing
+    asks, since its runners ask the listing alone (#3175).
     """
     asked = condition(language)
     assert required(f"{language} mutants", f"{language}-mutants", asked)
-    planned, _, _ = asked.partition(" && (")
+    first = asked_by("rust-mutants-listing") if language == "rust" else asked
+    planned, _, _ = first.partition(" && (")
     assert f"{unswitched(language)} && vars.GATE_MUTANTS != 'off'" == planned
 
 
@@ -552,7 +570,7 @@ def listed_run(
         "success",
         "success",
         "success",
-        listed=(listed[0], row("listing")[1]),
+        listed={"typescript": (listed[0], row("listing")[1])},
         mutants={"typescript": row("runners")},
         judged=row("verdict"),
         env=env,
@@ -639,6 +657,83 @@ def test_the_listing_job_installs_as_a_runner_does() -> None:
     listing = workflow_yaml.steps(jobs[LISTING])[:-1]
     assert listing == workflow_yaml.steps(jobs["typescript-mutants"])[: len(listing)]
     assert jobs[LISTING]["env"] == jobs["typescript-mutants"]["env"]
+
+
+# Rust's listing (#3175), one job before any runner.
+def rust_run(
+    listed: tuple[str, str], *, env: support.Env
+) -> tuple[bool, subprocess.CompletedProcess[str]]:
+    """Judge a pull request that touches Rust, by what the listing job made.
+
+    The listing is due, and the runners ci.yml's own condition starts pass.
+
+    Returns:
+        Whether the runners are due, and what `ci` said.
+
+    """
+    planned = ("pull_request", "true", "4", "")
+    assert due(asked_by("rust-mutants-listing"), "rust", planned)
+    runners = due(condition("rust"), "rust", planned, listed)
+    done = verdict(
+        "success",
+        "success",
+        "success",
+        listed={"rust": (listed[0], "true")},
+        mutants={"rust": ("success", "true") if runners else ("skipped", "false")},
+        env=env,
+    )
+    return runners, done
+
+
+@pytest.mark.parametrize(
+    ("mutants", "started"), [("0", False), ("1", True), ("36", True)]
+)
+def test_rusts_runners_start_where_a_mutant_was_listed(
+    mutants: str, *, started: bool, env: support.Env
+) -> None:
+    """A listing of 0 starts none, and `ci` is green either way."""
+    runners, done = rust_run(("success", mutants), env=env)
+    assert (runners, done.returncode) == (started, 0), done.stdout
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_a_rust_listing_that_did_not_pass_is_red_by_name(
+    result: str, env: support.Env
+) -> None:
+    """No runner starts, and `ci` names the listing alone."""
+    runners, done = rust_run((result, ""), env=env)
+    assert (runners, done.returncode) == (False, 1), done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job rust\\ mutants\\ listing: {result}\n"
+    )
+
+
+def test_the_rust_runners_are_what_the_listing_names() -> None:
+    """Its shards are the matrix, and its count is every runner's `n`."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    listing, runners = jobs["rust-mutants-listing"], jobs["rust-mutants"]
+    assert required(
+        "rust mutants listing",
+        "rust-mutants-listing",
+        asked_by("rust-mutants-listing"),
+    )
+    assert runners["needs"] == "rust-mutants-listing"
+    last = workflow_yaml.steps(listing)[-1]
+    assert last["run"] == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-rust listing "${RUNNERS}"'
+    )
+    assert last["env"] == {"RUNNERS": "${{ needs.plan.outputs.rust-mutants-of }}"}
+    assert listing["outputs"] == {
+        name: f"${{{{ steps.{last['id']}.outputs.{name} }}}}"
+        for name in ("count", "shards", "of")
+    }
+    said = "needs.rust-mutants-listing.outputs"
+    strategy = decoded.as_object(runners["strategy"], "strategy")
+    assert strategy["matrix"] == {"shard": f"${{{{ fromJSON({said}.shards) }}}}"}
+    assert workflow_yaml.steps(runners)[-1]["env"] == {
+        "MUTANTS_SHARD": f"${{{{ matrix.shard }}}}/${{{{ {said}.of }}}}"
+    }
 
 
 def test_the_verdict_job_reads_what_every_runner_kept() -> None:

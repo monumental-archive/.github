@@ -96,7 +96,6 @@ jobs:
       shard-times: ${{ steps.shard-times.outputs.cache-matched-key }}
       release: ${{ steps.release.outputs.release }}
       rust-mutants: ${{ steps.mutants.outputs.rust }}
-      rust-mutants-shards: ${{ steps.mutants-shards.outputs.rust-shards }}
       rust-mutants-of: ${{ steps.mutants-shards.outputs.rust-of }}
       go-mutants: ${{ steps.mutants.outputs.go }}
       go-mutants-shards: ${{ steps.mutants-shards.outputs.go-shards }}
@@ -1178,17 +1177,95 @@ jobs:
   #
   # THE SWITCH IS THE CALLER'S VARIABLE, GATE_MUTANTS, one for every
   # language: `off` skips these jobs from the next run that starts, and
-  # any other value, or none, runs them. A repository's value overrides the organisation's, and a called
-  # workflow reads its caller's. It needs no commit, because it is there
-  # to be flipped while gate time hurts. GitHub compares strings without
-  # case, so `OFF` is off. A pull request from a fork that is handed no
-  # variables reads none, and runs. The `ci` job says when it is off.
-  rust-mutants:
-    name: gate (rust mutants ${{ matrix.shard }}/${{ needs.plan.outputs.rust-mutants-of }})
+  # any other value, or none, runs them. A repository's value overrides
+  # the organisation's, and a called workflow reads its caller's. It needs
+  # no commit, because it is there to be flipped while gate time hurts.
+  # GitHub compares strings without case, so `OFF` is off. A pull request
+  # from a fork that is handed no variables reads none, and runs. The `ci`
+  # job says when it is off.
+  #
+  # ONE JOB LISTS BEFORE ANY RUNNER STARTS (#3175). The plan knows the
+  # change touches Rust, and not whether a mutant is on its lines, since
+  # it installs nothing. This job counts them, compiling nothing, and says
+  # which shards to start. It holds the site records too, so a change with
+  # no mutant still has them held.
+  rust-mutants-listing:
+    name: gate (rust mutants listing)
     needs: plan
     if: >-
       ${{ github.event_name == 'pull_request' && needs.plan.outputs.rust-mutants != 'false'
       && needs.plan.outputs.rust-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
+    runs-on: ubuntu-26.04
+    # Installs and a listing that compiles nothing; where the tool cache
+    # missed, the installs build cargo-mutants too.
+    timeout-minutes: 15
+    outputs:
+      count: ${{ steps.listing.outputs.count }}
+      shards: ${{ steps.listing.outputs.shards }}
+      of: ${{ steps.listing.outputs.of }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch: the change's base is a commit of
+          # the branch it lands on (belt/queue_head.py's `base`).
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+
+      # Pinned `lazy`, so the bare install above skips it. The tool cache
+      # holds it (#3158); where that missed, it is built here, from source.
+      - name: Install cargo-mutants, by name
+        run: mise install cargo:cargo-mutants
+
+      - name: Hold the records, count the mutants and name the shards to start
+        id: listing
+        env:
+          RUNNERS: ${{ needs.plan.outputs.rust-mutants-of }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-rust listing "${RUNNERS}"'
+
+  # The runners the listing names, and none where it counted no mutant.
+  # It is due where the plan has work, so its own success says that too; a
+  # listing that failed or was cancelled starts no runner, and is red in
+  # `ci` by its own name.
+  rust-mutants:
+    name: gate (rust mutants ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }})
+    needs: rust-mutants-listing
+    if: >-
+      ${{ needs.rust-mutants-listing.result == 'success'
+      && needs.rust-mutants-listing.outputs.count != '0' }}
     runs-on: ubuntu-26.04
     # The weekly job's: a change can touch no more than the population
     # that run judges, on the same number of runners.
@@ -1196,7 +1273,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.rust-mutants-shards) }}
+        shard: ${{ fromJSON(needs.rust-mutants-listing.outputs.shards) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -1273,7 +1350,7 @@ jobs:
 
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
-          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.rust-mutants-of }}
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }}
         run: mise run test:rust-mutants
 
   # MUTATION OF THE GO A CHANGE TOUCHES (#2977), as the Rust job above:
@@ -1644,6 +1721,7 @@ jobs:
       - pgrx
       - coverage
       - release-triage
+      - rust-mutants-listing
       - rust-mutants
       - go-mutants
       - python-mutants
@@ -1696,9 +1774,11 @@ jobs:
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
               && needs.plan.outputs.release == 'true' }}
-            rust mutants=${{ needs.rust-mutants.result }}=${{ github.event_name == 'pull_request'
+            rust mutants listing=${{ needs.rust-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.rust-mutants != 'false' && needs.plan.outputs.rust-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
+            rust mutants=${{ needs.rust-mutants.result }}=${{ needs.rust-mutants-listing.result == 'success'
+              && needs.rust-mutants-listing.outputs.count != '0' }}
             go mutants=${{ needs.go-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
