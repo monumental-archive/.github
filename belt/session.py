@@ -4,11 +4,14 @@ A mutation tool starts compilers and test programs, and a test program
 starts what it likes. When the tool returns, or gives one of them up, what
 it started can live on, hold a core and hold memory (#3143). So a leg of
 the mutation run starts its tool here, and what it ends is the session,
-not the process: a terminate signal to its group, and a kill to whatever
-is still there after the grace. It is ended when the tool returns, when
-the caller's block ends for any reason, and when the leg itself is told
-to stop by a terminate signal or an interrupt. A stopped leg exits 128
-and the signal's number, as a shell gives it.
+found by its members, on Linux and macOS alike: a terminate signal to each,
+and a kill to whatever is still a member after the grace. Not the tool's
+process group, which is one of many a session can hold: cargo-mutants gives
+every cargo it starts a group of its own (#3194). No call signals a
+session, so its members are listed (`members`). It is ended when the tool
+returns, when the caller's block ends for any reason, and when the leg
+itself is told to stop by a terminate signal or an interrupt. A stopped leg
+exits 128 and the signal's number, as a shell gives it.
 
     status, said = in_session(argv, env, cwd, data)
 
@@ -37,7 +40,7 @@ import signal
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -49,8 +52,9 @@ if TYPE_CHECKING:
 # What tells the leg to stop.
 STOPS = (signal.SIGTERM, signal.SIGINT)
 # How often a session is looked at, in seconds, and how many looks it is
-# given to end after a signal: two seconds, well inside the seven and a
-# half a cancelled job's runner leaves between its interrupt and its
+# given to end after the terminate signal: two seconds and the listings' own
+# time (0.02 s each among 770 processes, measured), well inside the seven
+# and a half a cancelled job's runner leaves between its interrupt and its
 # terminate signal.
 TICK = 0.05
 GRACE = 40
@@ -101,34 +105,52 @@ def stops_held() -> Generator[list[int]]:
         raise SystemExit(128 + stops[0])
 
 
-def signalled(session: int, number: int) -> bool:
-    """Send a signal to every process of a session's group; 0 only asks.
+def members(leader: int) -> list[int]:
+    """List the processes of a session, by its leader's id.
+
+    One that has exited and is not reaped is none, nor is one that is
+    gone by the time it is asked, or that may not be asked.
 
     Returns:
-        Whether the group still holds a process.
+        Their ids.
 
     """
-    try:
-        os.killpg(session, number)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # macOS's answer where all that is left has exited and is not
-        # reaped yet; Linux takes the signal.
-        return True
-    return True
+    # In a session of its own, so a stop sent to the leg's group while the
+    # session is being ended does not end the listing.
+    listed = subprocess.check_output(
+        ["ps", "-A", "-o", "pid=,stat="], text=True, start_new_session=True
+    )
+    found = []
+    for line in listed.splitlines():
+        pid, state = line.split()
+        with suppress(ProcessLookupError, PermissionError):
+            if not state.startswith("Z") and os.getsid(int(pid)) == leader:
+                found.append(int(pid))
+    return found
+
+
+def signalled(pids: list[int], number: int) -> None:
+    """Send each process a signal; one that has gone needs none."""
+    for pid in pids:
+        with suppress(ProcessLookupError):
+            os.kill(pid, number)
 
 
 def end(tool: subprocess.Popen[bytes]) -> None:
     """End a tool's session: a terminate signal, and a kill after the grace."""
-    for number in (signal.SIGTERM, signal.SIGKILL):
-        signalled(tool.pid, number)
-        for _ in range(GRACE):
-            # The tool is the leg's own to reap; what it left is init's.
-            tool.poll()
-            if not signalled(tool.pid, 0):
-                return
-            time.sleep(TICK)
+    left = members(tool.pid)
+    signalled(left, signal.SIGTERM)
+    for _ in range(GRACE):
+        if not left:
+            break
+        time.sleep(TICK)
+        left = members(tool.pid)
+    # A member can start another between the listing and its signal.
+    while left:
+        signalled(left, signal.SIGKILL)
+        left = members(tool.pid)
+    # The tool is the leg's own to reap; what it left is init's.
+    tool.wait()
 
 
 @contextmanager

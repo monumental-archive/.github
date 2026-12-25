@@ -8,6 +8,7 @@ outside a session.
 
 import os
 import signal
+import subprocess
 import sys
 import time
 from typing import TYPE_CHECKING
@@ -34,6 +35,12 @@ echo started
 IGNORES_TERM = """
 (trap '' TERM; trap 'echo hung up' HUP
   sleep 600 & note "$!"; echo > "${TREE_READY}"; wait; wait) & note "$!"
+read -r < "${TREE_READY}"
+echo started
+"""
+MOVES_TO_ITS_OWN_GROUP = """
+set -m
+(trap '' TERM; echo > "${TREE_READY}"; exec sleep 600) & note "$!"
 read -r < "${TREE_READY}"
 echo started
 """
@@ -187,13 +194,85 @@ def test_a_stopped_leg_ends_the_session_before_it_exits(
     ]
 
 
-def test_a_group_of_exited_processes_is_still_there(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_member_in_a_group_of_its_own_is_ended(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MacOS refuses a signal to a group none of which is reaped yet."""
+    """The session is what is ended, and it can hold many groups (#3194)."""
+    monkeypatch.setattr(session, "GRACE", 10)
+    assert ran(session_tree, MOVES_TO_ITS_OWN_GROUP) == (0, "started\n")
+    assert session_tree.left() == []
 
-    def refused(_group: int, _number: int) -> None:
-        raise PermissionError
 
-    monkeypatch.setattr(os, "killpg", refused)
-    assert session.signalled(1, 0)
+def test_a_session_with_no_member_left_is_done_at_once(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tool has exited and is not reaped: no member, no wait, its status."""
+    monkeypatch.setattr(session, "time", None)
+    with subprocess.Popen(
+        [session_tree.tool("exit 3\n")], env=session_tree.env, start_new_session=True
+    ) as tool:
+        os.waitid(os.P_PID, tool.pid, os.WEXITED | os.WNOWAIT)
+        assert session.members(tool.pid) == []
+        session.end(tool)
+        assert tool.returncode == 3
+
+
+@pytest.mark.parametrize("why", [ProcessLookupError, PermissionError])
+def test_a_process_that_cannot_be_asked_is_no_member(
+    monkeypatch: pytest.MonkeyPatch, why: type[OSError]
+) -> None:
+    """One gone since the listing, and one whose session is not the leg's to ask."""
+    ours = os.getsid(0)
+    asked = os.getsid
+
+    def refused(pid: int) -> int:
+        if pid == os.getpid():
+            raise why
+        return asked(pid)
+
+    assert os.getpid() in session.members(ours)
+    monkeypatch.setattr(os, "getsid", refused)
+    assert os.getpid() not in session.members(ours)
+
+
+def test_a_member_started_as_another_is_killed_is_killed_too(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Listed again until none is left; one gone before its signal is passed over."""
+    listings = iter([[5, 6], [5, 6], [5, 6], [7], []])
+    sent: list[tuple[int, int]] = []
+
+    def kill(pid: int, number: int) -> None:
+        sent.append((pid, number))
+        if pid == 5:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(session, "GRACE", 2)
+    monkeypatch.setattr(session, "members", lambda _leader: next(listings))
+    with subprocess.Popen(
+        [session_tree.tool("exit 0\n")], env=session_tree.env
+    ) as tool:
+        monkeypatch.setattr(os, "kill", kill)
+        session.end(tool)
+    assert sent == [
+        (5, signal.SIGTERM),
+        (6, signal.SIGTERM),
+        (5, signal.SIGKILL),
+        (6, signal.SIGKILL),
+        (7, signal.SIGKILL),
+    ]
+
+
+def test_a_stop_sent_to_the_legs_group_leaves_the_listing(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupt typed twice reaches the leg's group, and `ps` is not in it."""
+    stub = session_tree.folder / "ps"
+    stub.write_text('#!/bin/sh\necho "$(/bin/ps -o pgid= -p $$) S"\n')
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
+    groups: list[int] = []
+    monkeypatch.setattr(os, "getsid", groups.append)
+    assert session.members(1) == []
+    (group,) = groups
+    assert group != os.getpgrp()
