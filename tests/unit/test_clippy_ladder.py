@@ -113,6 +113,15 @@ def test_a_borrowing_match_has_an_accepted_form() -> None:
     assert "clippy::ref_patterns" not in allowed()
 
 
+# clippy's lint refuses `pub(crate)` in a private module and rustc's
+# refuses `pub` there, so with both on an item a sibling module uses has
+# no accepted form (#3253).
+def test_an_item_of_a_private_module_has_an_accepted_form() -> None:
+    """`redundant_pub_crate` is off and `unreachable_pub` is left alone."""
+    assert "clippy::redundant_pub_crate" in allowed()
+    assert "unreachable_pub" not in allowed()
+
+
 # Each is for a kind of program the org does not write, or asks for a
 # spelling that changes nothing or changes the result (#3215).
 @pytest.mark.parametrize(
@@ -136,9 +145,9 @@ def test_a_lint_for_other_code_is_allowed_by_name(lint: str) -> None:
     assert f"clippy::{lint}" in allowed()
 
 
-def test_the_count_is_twenty_five() -> None:
-    """Twenty-five named exclusions, the count every task prints."""
-    assert len(clippy_ladder.EXCLUSIONS) == 25
+def test_the_count_is_twenty_six() -> None:
+    """Twenty-six named exclusions, the count every task prints."""
+    assert len(clippy_ladder.EXCLUSIONS) == 26
 
 
 def test_allowed_is_every_name_the_command_allows(

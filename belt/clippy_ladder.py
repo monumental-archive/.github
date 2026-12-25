@@ -15,14 +15,14 @@ enforcement quietly behind; the exclusion form is fail-CLOSED, so a new
 lint arrives already enforced and a renamed exclusion stops applying
 and goes red where someone reads it.
 
-A RESTRICTION LINT LEAVES BY NAME, ON EVIDENCE (#3215): its own page
-gives a purpose the org's code does not have, or its remedy changes
-nothing or changes behaviour, and the org's sites show it. A pair of
-lints that refuse each other's remedy is one kind of evidence. A
-category ("style", "opinionated") never is. `docs/tooling-verdicts.md`
-carries the evidence for each name.
+A LINT LEAVES BY NAME, ON EVIDENCE (#3215): its own page gives a
+purpose the org's code does not have, or its remedy changes nothing or
+changes behaviour, and the org's sites show it. A pair of lints that
+refuse each other's remedy is one kind of evidence. A category
+("style", "opinionated") never is. `docs/tooling-verdicts.md` carries
+the evidence for each name.
 
-NURSERY IS ON WHOLE, AS A STABLE GROUP IS (#2943). It is clippy's
+NURSERY IS ON AS A GROUP, AS A STABLE ONE IS (#2943). It is clippy's
 unstable group, and a lint a Rust bump adds to it arrives on, so the
 bump's pull request is where it is read: red where the code meets it,
 and then the code is fixed or the lint joins `EXCLUSIONS`, on evidence.
@@ -73,6 +73,7 @@ EXCLUSIONS = (
     "min_ident_chars",
     "cognitive_complexity",
     "pub_use",
+    "redundant_pub_crate",
 )
 
 # `-D warnings` also denies rustc's own warn-by-default lints, which is

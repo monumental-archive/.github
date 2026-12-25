@@ -65,7 +65,7 @@ honestly blocked on.
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
 | shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`, and a task file that does not open with that shebang and strict mode (#3114). `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
-| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every group at deny, restriction and nursery (#2943) included, minus twenty-five named exclusions (#3215), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
+| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every group at deny, restriction and nursery (#2943) included, minus twenty-six named exclusions (#3215), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate that publishes is built at a pin of exactly the `rust-version` it declares, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
@@ -89,7 +89,7 @@ fires and the gate reddens where someone reads it. The same reasoning
 governs every belt list of rules, an unstable group's included, where
 the tool has a group switch that takes exceptions.
 
-*Nursery is on whole, as a stable group is (#2943).* It is clippy's
+*Nursery is on as a group, as a stable one is (#2943).* It is clippy's
 unstable group. From 2026-12-22 (#2931) to 2026-12-25 the ladder named
 each of its lints, so one a Rust bump added was off, nothing said it
 existed, and it stayed unread. The ladder denies `clippy::nursery` as a
@@ -101,7 +101,8 @@ issue, and one the Code standard refuses turns the lint off, by name in
 `EXCLUSIONS`, with its reason here.
 
 The change moved no finding: the group's 52 lints at Rust 1.100.1 are
-the 52 the ladder named.
+the 52 the ladder named. One has left since, `redundant_pub_crate`
+(#3253), below.
 
 *An exclusion is named the day it is decided (#3236).* The ladder is one
 list, and each repository runs it on its own Rust. Under `-D warnings` a
@@ -139,14 +140,14 @@ arm64 host, so the ratio is indicative); on arm64 there was no
 difference. The lint stands: the cost is a question about that build
 target, and is iiif-server's.
 
-*A restriction lint is excluded by name, on evidence (#3215).* The group
-stays on whole, so one a Rust bump adds arrives enforced: the bump's
+*A lint is excluded by name, on evidence (#3215).* Its group stays on,
+so one a Rust bump adds arrives enforced: the bump's
 pull request goes red where the code meets it, and it is judged there.
 A lint leaves when its own page gives a purpose the org's code does not
 have, or its remedy changes nothing or changes behaviour, and the org's
 sites show it: every one expected, or conformed to by a spelling that
 changes nothing. A category is never the reason. `EXCLUSIONS` in
-`belt/clippy_ladder.py` is the one list, twenty-five names, and the
+`belt/clippy_ladder.py` is the one list, twenty-six names, and the
 evidence for each is below.
 
 Until 2026-12-25 the bar was a contradiction, and that is still the
@@ -294,6 +295,31 @@ or pull request in the org records a bug any of them caught.
 | `min_ident_chars` | "can be very noisy when enabled; it may be desirable to only enable it temporarily" | 527 sites in edtf. It reports the `e` of an error passed on and `c` for a character as it reports `y` and `m` in date arithmetic |
 | `cognitive_complexity` | "We used to think it measured how hard a method is to understand", left in restriction "so as to not mislead users" | 1 expectation. Its page names `too_many_lines` instead, which the ladder holds |
 | `pub_use` | "A project may wish to limit `pub use` instances" | 5 `pub use` in the org, all of them edtf's public surface, all under one expectation |
+
+*The twenty-sixth, `redundant_pub_crate`, is a pair with rustc's
+`unreachable_pub` (#3253).* It is the one nursery lint that is off. Each
+one's remedy is the other's finding, so an item of a private module that
+a sibling module uses had no accepted form. `unreachable_pub` is allowed
+by default; edtf and iiif-server set it to `warn` in their own
+`[workspace.lints]`, and the ladder's `-D warnings` makes it an error.
+Measured 2026-12-25 on a scratch crate that sets it, Rust 1.100, one
+function in a private module, called from the crate root:
+
+| Written | Finding |
+| --- | --- |
+| `pub(crate) fn` | `redundant_pub_crate` |
+| `pub(super) fn` | `redundant_pub_crate` |
+| `pub(in crate) fn` | `redundant_pub_crate` |
+| `pub(crate) fn` in a `pub(crate) mod` | `redundant_pub_crate` |
+| `pub fn` | `unreachable_pub` |
+
+With `redundant_pub_crate` excluded, `pub(crate)` and `pub(super)` are
+clean, and `pub` is still a finding. Which of the two goes was decided
+on what each guards. The excluded lint's page gives a preference in
+style: "Writing `pub(crate)` is misleading when it's redundant due to
+the parent module's visibility." `unreachable_pub` keeps `pub` meaning
+exported, so it guards the crate's public surface. The pair was found at
+13 items of edtf, 6 in `edtf-normalize` and 7 in `edtf-core`.
 
 *What stays on, recorded so it is not proposed again (#3215).*
 `indexing_slicing`, `string_slice`, `arithmetic_side_effects`,
