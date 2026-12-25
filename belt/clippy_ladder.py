@@ -86,7 +86,8 @@ EXCLUSIONS = (
 # different ages, and under `-D warnings` a name one of them does not
 # know is an error (E0602), so an exclusion could not be named until
 # every repository's pin had the lint (#3236). rustc reads the words in
-# order, so the allow stands before the first exclusion. A name clippy
+# order, so the allow stands before the first exclusion, and after the
+# groups: a group clippy does not have is still an error. A name clippy
 # renamed or removed is another lint's, and is still red.
 #
 # blanket_clippy_restriction_lints fires because we enable the group on
@@ -97,8 +98,6 @@ EXCLUSIONS = (
 GROUPS = (
     "-D",
     "warnings",
-    "-A",
-    "unknown_lints",
     "-D",
     "clippy::all",
     "-D",
@@ -109,6 +108,8 @@ GROUPS = (
     "clippy::restriction",
     "-D",
     "clippy::nursery",
+    "-A",
+    "unknown_lints",
     "-A",
     "clippy::blanket_clippy_restriction_lints",
     "-A",

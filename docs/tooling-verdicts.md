@@ -107,14 +107,27 @@ the 52 the ladder named.
 list, and each repository runs it on its own Rust. Under `-D warnings` a
 name a toolchain does not know is an error (E0602), so a lint Rust N
 added could not be excluded while any repository was on N-1. The ladder
-passes `-A unknown_lints`, rustc's own lint for that, after
-`-D warnings` and before the first exclusion: rustc reads the words in
-order, and after the unknown name the allow changes nothing. Measured at
-1.97.1, 1.99.1 and 1.100.1: an exclusion the toolchain does not know is
-clean, and one clippy renamed or removed is still red. The cost: a
-misspelt lint name in a repository's own `#[expect]` is no longer
-reported. Such an expectation excuses nothing, so the finding it was
-written for is still red.
+passes `-A unknown_lints`, rustc's own lint for that, after the groups
+and before the first exclusion: rustc reads the words in order, so a
+group clippy does not have is still an error, and an allow after the
+unknown name would change nothing. Measured at 1.97.1, 1.99.1 and
+1.100.1: an exclusion the toolchain does not know is clean, and one
+clippy renamed or removed is still red. The cost: a misspelt lint name
+in a repository's own `#[expect]` is no longer reported. Such an
+expectation excuses nothing, so the finding it was written for is still
+red.
+
+*A lint name the toolchain does not hold is red wherever it is written
+(#3236).* cargo passes a manifest's `[lints]` entries ahead of the
+ladder's words, so neither `-D warnings` nor the allow reaches them:
+rustc warns that the name is unknown, renamed or removed, and exits 0.
+Such an entry turns nothing on, and the repository believes it does. So
+`lint:rust` reads the three out of clippy's output and sends each name
+to where it is written: one requested with `-A` to the ladder, one at
+any other level to the repository's `[lints]` or `[workspace.lints]`
+table, and one with a source span to that attribute. `lint:pg-clippy`
+reads clippy's status alone: no extension crate has a table of its own,
+and `lint:rust` judges the workspace's table on its other members.
 
 `suboptimal_flops` is on by the owner's ruling (2026-12-22). Its remedy,
 `mul_add`, was probed on iiif-server's rotation sampler at 1.100.1. It

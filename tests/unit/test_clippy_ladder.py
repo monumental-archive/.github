@@ -13,8 +13,6 @@ from belt import clippy_ladder
 HEAD = [
     "-D",
     "warnings",
-    "-A",
-    "unknown_lints",
     "-D",
     "clippy::all",
     "-D",
@@ -25,6 +23,8 @@ HEAD = [
     "clippy::restriction",
     "-D",
     "clippy::nursery",
+    "-A",
+    "unknown_lints",
     "-A",
     "clippy::blanket_clippy_restriction_lints",
     "-A",
@@ -53,7 +53,7 @@ def allowed() -> list[str]:
 
 
 def test_the_ladder_opens_with_every_group_denied() -> None:
-    """Warnings and the five groups denied, and the three other allows."""
+    """Warnings and the five groups denied, then the three other allows."""
     assert clippy_ladder.flags()[: len(HEAD)] == HEAD
 
 
@@ -70,13 +70,14 @@ def test_nursery_is_denied_whole_and_no_lint_by_name() -> None:
 
 
 # rustc reads the words in order: an allow of `unknown_lints` after a
-# name the toolchain does not know leaves that name an error (#3236).
-def test_an_unknown_name_is_allowed_before_the_first_exclusion() -> None:
-    """`-A unknown_lints` after `-D warnings`, before any exclusion."""
+# name the toolchain does not know leaves that name an error (#3236). So
+# it follows every group, and precedes every exclusion.
+def test_an_unknown_name_is_allowed_for_the_exclusions_alone() -> None:
+    """`-A unknown_lints` after the last `-D`, before any other `-A`."""
     words = clippy_ladder.flags()
-    first = words.index(f"clippy::{clippy_ladder.EXCLUSIONS[0]}")
-    assert words.index("warnings") < words.index("unknown_lints") < first
-    assert "unknown_lints" in allowed()
+    after_the_groups = words.index(after("-D")[-1]) + 1
+    assert words[after_the_groups:][:2] == ["-A", "unknown_lints"]
+    assert allowed()[0] == "unknown_lints"
 
 
 def test_the_ladder_says_what_it_holds(monkeypatch: pytest.MonkeyPatch) -> None:
