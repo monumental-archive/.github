@@ -1,17 +1,19 @@
 """Rows for `belt limited`, a program under its limits (#3164, #3173).
 
 Each row calls `main` in this process, which is never forked: `os.fork` is
-replaced by one side of it. On the child's side `os.execv` and
-`resource.setrlimit` are recorders, so a row reads what was set and what was
-handed on, in order; on the parent's, `os.wait4` answers how the program
-ended. What the kernel does at each limit is read from the real command, in
-tests/repo/test_limited.py.
+replaced by one side of it. On the child's side `os.execv`,
+`resource.setrlimit` and `signal.signal` are recorders, so a row reads what
+was set and what was handed on, in order; on the parent's, `os.wait4` answers
+how the program ended. What the kernel does at each limit is read from the
+real command, in tests/repo/test_limited.py.
 """
 
+import hashlib
 import os
 import resource
 import signal
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -22,10 +24,11 @@ from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 GOMU = ["/bin/gomu", "run", "/a.go", "--timeout", "60", "--", "-failfast"]
 CHILD = 4321
+# What the child does first: SIGPIPE, which Python ignores, is a default again.
+PIPE = (signal.SIGPIPE, signal.SIG_DFL)
 
 
 class ExecdError(Exception):
@@ -52,6 +55,7 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     monkeypatch.setattr(os, "fork", lambda: 0)
     monkeypatch.setattr(os, "execv", execd)
     monkeypatch.setattr(resource, "setrlimit", held)
+    monkeypatch.setattr(signal, "signal", lambda *given: calls.append(given))
     return calls
 
 
@@ -78,15 +82,26 @@ def ends(monkeypatch: pytest.MonkeyPatch) -> Callable[[int, float, float], None]
 
 
 @pytest.fixture
-def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Name a mutation run's directory of limits.
+def folder(tmp_path: Path) -> Path:
+    """Make a mutation run's directory of limits.
 
     Returns:
         The directory.
 
     """
-    monkeypatch.setenv("ORG_LIMITS_DIR", str(tmp_path))
-    return tmp_path
+    made = tmp_path / "limits"
+    made.mkdir()
+    return made
+
+
+def learnt(folder: Path) -> int:
+    """Run the command with the directory of limits named.
+
+    Returns:
+        Its status.
+
+    """
+    return limited.main(["--data", "4096", "--limits", str(folder), *GOMU])
 
 
 def files(folder: Path) -> dict[str, str]:
@@ -116,18 +131,19 @@ def test_the_ceiling_is_set_and_then_the_program_runs(
     monkeypatch.setattr(sys, "platform", platform)
     with pytest.raises(ExecdError):
         limited.main(["--data", "4096", *GOMU])
-    assert seen == [*held, (GOMU[0], GOMU)]
+    assert seen == [PIPE, *held, (GOMU[0], GOMU)]
 
 
 def test_a_program_with_a_record_is_held_to_its_cpu_time(
     seen: list[object], folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ten times its 1.26 s and 30 more, by its file name, under the ceiling."""
-    (folder / "gomu.cpu").write_text("1.26\n")
+    limited.record(folder, GOMU[0]).write_text("1.26\n")
     monkeypatch.setattr(sys, "platform", "linux")
     with pytest.raises(ExecdError):
-        limited.main(["--data", "4096", *GOMU])
+        learnt(folder)
     assert seen == [
+        PIPE,
         (resource.RLIMIT_DATA, (4096, 4096)),
         (resource.RLIMIT_CPU, (43, 43)),
         (GOMU[0], GOMU),
@@ -137,12 +153,25 @@ def test_a_program_with_a_record_is_held_to_its_cpu_time(
 def test_a_program_with_no_record_has_no_cpu_limit(
     seen: list[object], folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another program's record is not its own."""
-    (folder / "go.cpu").write_text("1.26\n")
+    """Another program's record is not its own, nor its name's elsewhere."""
+    limited.record(folder, "/bin/go").write_text("1.26\n")
+    limited.record(folder, GOMU[0]).write_text("1.26\n")
+    monkeypatch.chdir(folder)
     monkeypatch.setattr(sys, "platform", "linux")
     with pytest.raises(ExecdError):
-        limited.main(["--data", "4096", *GOMU])
-    assert seen == [(resource.RLIMIT_DATA, (4096, 4096)), (GOMU[0], GOMU)]
+        learnt(folder)
+    assert seen == [PIPE, (resource.RLIMIT_DATA, (4096, 4096)), (GOMU[0], GOMU)]
+
+
+def test_a_record_is_the_programs_name_and_its_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where the program's file is does not count: go builds it anew each run."""
+    monkeypatch.chdir(tmp_path)
+    here = hashlib.sha256(os.fsencode(tmp_path.resolve())).hexdigest()
+    want = tmp_path / f"cli.test.{here}.cpu"
+    assert limited.record(tmp_path, "/go-build1/b001/cli.test") == want
+    assert limited.record(tmp_path, "/go-build2/b131/cli.test") == want
 
 
 @pytest.mark.parametrize(
@@ -163,8 +192,8 @@ def test_a_first_clean_run_records_its_cpu_time(
 ) -> None:
     """User and system together, and nothing else is left beside it."""
     ends(0, 0.5, 0.25)
-    assert limited.main(["--data", "4096", *GOMU]) == 0
-    assert files(folder) == {"gomu.cpu": "0.75\n"}
+    assert learnt(folder) == 0
+    assert files(folder) == {limited.record(folder, GOMU[0]).name: "0.75\n"}
 
 
 @pytest.mark.parametrize(
@@ -175,7 +204,7 @@ def test_a_first_run_that_fails_records_nothing(
 ) -> None:
     """Only a clean run says what the program takes; no limit was there to end it."""
     ends(status, 60, 0)
-    assert limited.main(["--data", "4096", *GOMU]) == want
+    assert learnt(folder) == want
     assert files(folder) == {}
 
 
@@ -199,25 +228,19 @@ def test_a_run_the_cpu_limit_ended_is_named(
     ended: str,
 ) -> None:
     """A signal, and the limit's 40 s used, user and system to the second."""
-    record = {"gomu.cpu": "1\n"}
-    (folder / "gomu.cpu").write_text(record["gomu.cpu"])
+    record = limited.record(folder, GOMU[0])
+    record.write_text("1\n")
     (folder / "ended").write_text("tool\n")
     ends(status, user, 0.25)
-    limited.main(["--data", "4096", *GOMU])
-    assert files(folder) == {**record, "ended": ended}
+    learnt(folder)
+    assert files(folder) == {record.name: "1\n", "ended": ended}
 
 
 def test_a_command_under_a_ceiling_is_the_belts_own() -> None:
     """The belt started as every command is, the figure, then the command."""
-    assert limited.under(4096, GOMU) == [
-        sys.executable,
-        "-I",
-        str(ROOT),
-        "limited",
-        "--data",
-        "4096",
-        *GOMU,
-    ]
+    belt = [sys.executable, "-I", str(ROOT), "limited", "--data", "4096"]
+    assert limited.under(4096, GOMU) == [*belt, *GOMU]
+    assert limited.under(4096, [], Path("/run")) == [*belt, "--limits", "/run"]
 
 
 def test_a_program_that_is_not_there_is_refused(
@@ -226,6 +249,7 @@ def test_a_program_that_is_not_there_is_refused(
     """The system's reason, the program named, a shell's status for it."""
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(os, "fork", lambda: 0)
+    monkeypatch.setattr(signal, "signal", lambda *_given: None)
     absent = str(tmp_path / "absent")
     with pytest.raises(
         findings.RefusedError, match=r"^No such file or directory$"

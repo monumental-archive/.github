@@ -4,6 +4,7 @@ The rows in process are tests/unit/test_limited.py's.
 """
 
 import os
+import re
 import sys
 from typing import TYPE_CHECKING
 
@@ -48,46 +49,83 @@ def folder(tmp_path: Path) -> Path:
     return made
 
 
-def run(command: list[str], folder: Path) -> tuple[int, str]:
-    """Start a command in a session, the directory of limits named.
+def run(command: list[str], cwd: Path) -> tuple[int, str]:
+    """Start a command in a session with no ceiling of its own.
 
     Returns:
         Its status, and what its session wrote.
 
     """
-    env = repo_support.environment() | {"ORG_LIMITS_DIR": str(folder)}
-    return session.in_session(command, env, folder.parent, None)
+    return session.in_session(command, repo_support.environment(), cwd, None)
+
+
+def shell(body: str, limits: Path | None) -> list[str]:
+    """Spell a shell started under the ceiling, as a tool starts its tests.
+
+    Returns:
+        The command.
+
+    """
+    return limited.under(CEILING, ["/bin/sh", "-c", body], limits)
 
 
 def test_the_program_is_in_the_session_the_leg_ends(tmp_path: Path) -> None:
     """A child of the leader, in its group, its arguments as typed."""
-    shell = ["/bin/sh", "-c", 'echo $PPID; ps -o pgid= -p $$; echo "$1"', "sh", "--"]
+    body = 'echo $PPID; ps -o pgid= -p $$; echo "$1"'
+    argv = ["/bin/sh", "-c", body, "sh", "--"]
     env = repo_support.environment()
-    status, said = session.in_session(shell, env, tmp_path, CEILING)
+    status, said = session.in_session(argv, env, tmp_path, CEILING)
     leader, group, argument = said.split()
     assert (status, group, argument) == (0, leader, "--")
 
 
 def test_a_clean_run_leaves_a_record_of_its_cpu_time(folder: Path) -> None:
     """The first run that exits 0, in seconds."""
-    assert run(limited.under(CEILING, ["/bin/sh", "-c", "exit 0"]), folder) == (0, "")
+    assert run(shell("exit 0", folder), folder) == (0, "")
     (record,) = folder.iterdir()
-    assert record.name == "sh.cpu"
+    assert re.fullmatch(r"sh\.[0-9a-f]{64}\.cpu", record.name)
     assert 0 < float(record.read_text()) < 5
+
+
+def test_one_name_in_two_directories_is_two_programs(
+    folder: Path, tmp_path: Path
+) -> None:
+    """Two packages' test binaries of one name each keep their own record."""
+    assert run(shell("exit 0", folder), tmp_path) == (0, "")
+    assert run(shell("exit 0", folder), folder) == (0, "")
+    assert len(list(folder.iterdir())) == 2
+
+
+def test_without_limits_nothing_is_recorded_or_limited(
+    folder: Path, tmp_path: Path
+) -> None:
+    """The tool that starts the tests runs so, twice, with no CPU limit."""
+    for _ in range(2):
+        assert run(shell("ulimit -t", None), tmp_path) == (0, "unlimited\n")
+    assert list(folder.iterdir()) == []
+    assert list(tmp_path.iterdir()) == [folder]
+
+
+def test_a_program_gets_the_default_sigpipe(folder: Path) -> None:
+    """A writer whose reader has gone is ended, and does not complain."""
+    assert run(shell("yes | head -n 1", None), folder) == (0, "y\n")
 
 
 def test_a_red_run_exits_as_the_program_and_leaves_none(folder: Path) -> None:
     """Its own status through the command, and nothing recorded."""
-    assert run(limited.under(CEILING, ["/bin/sh", "-c", "exit 3"]), folder) == (3, "")
+    assert run(shell("exit 3", folder), folder) == (3, "")
     assert list(folder.iterdir()) == []
 
 
-def test_a_program_that_loops_is_ended_and_named(folder: Path) -> None:
+def test_a_program_that_loops_is_ended_and_named(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Held to a second of CPU time, whatever the clock says."""
-    (folder / "sh.cpu").write_text("0\n")
+    monkeypatch.chdir(folder)
+    limited.record(folder, "/bin/sh").write_text("0\n")
+    options = ["--data", str(CEILING), "--limits", str(folder)]
     loop = ["/bin/sh", "-c", "while :; do :; done"]
-    quick = [sys.executable, "-I", "-c", QUICK, "--data", str(CEILING)]
-    status, said = run([*quick, *loop], folder)
+    status, said = run([sys.executable, "-I", "-c", QUICK, *options, *loop], folder)
     # Linux kills at the limit; macOS sends the CPU limit's own signal.
     assert (status, said) == (137 if sys.platform == "linux" else 152, "")
     assert (folder / "ended").read_text() == "sh\n"
@@ -100,7 +138,7 @@ def test_a_program_that_loops_is_ended_and_named(folder: Path) -> None:
 def test_a_program_that_allocates_without_end_is_ended(folder: Path) -> None:
     """Past the ceiling its allocation fails; nothing is left, and none is named."""
     program = [sys.executable, "-I", "-c", RUNAWAY]
-    status, said = run(limited.under(CEILING, program), folder)
+    status, said = run(limited.under(CEILING, program, folder), folder)
     first, *_, last = said.splitlines()
     assert (status, last) == (1, "MemoryError")
     with pytest.raises(ProcessLookupError):
