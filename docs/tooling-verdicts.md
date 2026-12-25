@@ -3098,12 +3098,13 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   suite ran the runner out of memory, and the job's post steps then
   waited up to 45 minutes on the copies. So the leg starts the baseline
   `go test` and each `gomu run` as the leader of a new session, and
-  ends the session's process group, not the process: a terminate signal
-  when the tool returns or when the leg is told to stop, and a kill two
-  seconds later to whatever is left. The output goes to a file: a
-  process left behind holds a pipe open, and a leg reading one waits
-  for that process (probed on a shell with two background sleeps of
-  8 s: the shell returned in 0.01 s, its pipe closed after 8.01 s).
+  ends every member of the session (`belt/session.py`, #3194), not the
+  process: a terminate signal when the tool returns or when the leg is
+  told to stop, and a kill some two seconds later to whatever is left.
+  The output goes to a file: a process left behind holds a pipe open,
+  and a leg reading one waits for that process (probed on a shell with
+  two background sleeps of 8 s: the shell returned in 0.01 s, its pipe
+  closed after 8.01 s).
 - **The real toolchain first on PATH**, and the leg refuses to run if
   `go` resolves elsewhere: a `go test` that fails for an environment
   reason is killed to gomu as well (probed on a module of one function).

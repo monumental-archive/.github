@@ -8,6 +8,7 @@ outside a session.
 
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -16,9 +17,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import session
+from belt import findings, session
 from belt.tree import ROOT
 from tests.support import sessions
+from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,6 +38,12 @@ echo started
 IGNORES_TERM = """
 (trap '' TERM; trap 'echo hung up' HUP
   sleep 600 & note "$!"; echo > "${TREE_READY}"; wait; wait) & note "$!"
+read -r < "${TREE_READY}"
+echo started
+"""
+MOVES_TO_ITS_OWN_GROUP = """
+set -m
+(trap '' TERM; echo > "${TREE_READY}"; exec sleep 600) & note "$!"
 read -r < "${TREE_READY}"
 echo started
 """
@@ -231,13 +239,180 @@ def test_a_stopped_leg_ends_the_session_before_it_exits(
     ]
 
 
-def test_a_group_of_exited_processes_is_still_there(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_member_in_a_group_of_its_own_is_ended(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MacOS refuses a signal to a group none of which is reaped yet."""
+    """The session is what is ended, and it can hold many groups (#3194)."""
+    monkeypatch.setattr(session, "GRACE", 10)
+    assert ran(session_tree, MOVES_TO_ITS_OWN_GROUP) == (0, "started\n")
+    assert session_tree.left() == []
 
-    def refused(_group: int, _number: int) -> None:
-        raise PermissionError
 
-    monkeypatch.setattr(os, "killpg", refused)
-    assert session.signalled(1, 0)
+def test_a_session_with_no_member_left_is_done_at_once(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tool has exited and is not reaped: no member, no wait, its status."""
+    monkeypatch.setattr(session, "time", None)
+    with subprocess.Popen(
+        [session_tree.tool("exit 3\n")], env=session_tree.env, start_new_session=True
+    ) as tool:
+        os.waitid(os.P_PID, tool.pid, os.WEXITED | os.WNOWAIT)
+        assert session.members(tool.pid) == []
+        session.end(tool, "tool")
+        assert tool.returncode == 3
+
+
+@pytest.mark.parametrize("why", [ProcessLookupError, PermissionError])
+def test_a_process_that_cannot_be_asked_is_no_member(
+    monkeypatch: pytest.MonkeyPatch, why: type[OSError]
+) -> None:
+    """One gone since the listing, and one whose session is not the leg's to ask."""
+    ours = os.getsid(0)
+    asked = os.getsid
+
+    def refused(pid: int) -> int:
+        if pid == os.getpid():
+            raise why
+        return asked(pid)
+
+    assert os.getpid() in session.members(ours)
+    monkeypatch.setattr(os, "getsid", refused)
+    assert os.getpid() not in session.members(ours)
+
+
+@pytest.mark.parametrize("why", [ProcessLookupError, PermissionError])
+def test_a_member_whose_signal_is_refused_is_passed_over(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    why: type[OSError],
+) -> None:
+    """The next is signalled, and one started as another was killed is killed too."""
+    listings = iter([[5, 6], [5, 6], [5, 6], [7], []])
+    sent: list[tuple[int, int]] = []
+
+    def kill(pid: int, number: int) -> None:
+        sent.append((pid, number))
+        if pid == 5:
+            raise why
+
+    monkeypatch.setattr(session, "GRACE", 2)
+    monkeypatch.setattr(session, "members", lambda _leader: next(listings))
+    with subprocess.Popen(
+        [session_tree.tool("exit 0\n")], env=session_tree.env
+    ) as tool:
+        monkeypatch.setattr(os, "kill", kill)
+        session.end(tool, "tool")
+    assert sent == [
+        (5, signal.SIGTERM),
+        (6, signal.SIGTERM),
+        (5, signal.SIGKILL),
+        (6, signal.SIGKILL),
+        (7, signal.SIGKILL),
+    ]
+    assert capfd.readouterr().err == ""
+
+
+@pytest.fixture
+def unended(
+    alive: subprocess.Popen[bytes],
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> str:
+    """Stand in a session two of whose members no signal ends; a third has gone.
+
+    Returns:
+        How a finding names the two: one `sleep` twice over.
+
+    """
+    as_task("audit:mutants")
+    monkeypatch.setattr(session, "GRACE", 1)
+    listed = [alive.pid, dead_pid(), alive.pid]
+    monkeypatch.setattr(session, "members", lambda _leader: listed)
+    monkeypatch.setattr(session, "signalled", lambda _pids, _number: None)
+    return f"{alive.pid} sleep 600, {alive.pid} sleep 600"
+
+
+def test_what_cannot_be_ended_is_a_finding_and_the_status_stands(
+    session_tree: sessions.Tree, unended: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One finding for the session; nothing is raised, and the run's status kept."""
+    before = findings.written()
+    assert ran(session_tree, "echo judged\nexit 3\n") == (3, "judged\n")
+    assert findings.written() == before + 1
+    said = f"audit:mutants: left running after tool: {unended}\n"
+    assert capfd.readouterr().err == said
+
+
+@pytest.mark.usefixtures("outer_stops", "unended")
+def test_a_stopped_leg_that_leaves_something_still_exits_for_its_stop(
+    session_tree: sessions.Tree,
+) -> None:
+    """The finding takes the place of no status: 128 and the signal's number."""
+    before = findings.written()
+    session_tree.env["TREE_STOP"] = "TERM"
+    with pytest.raises(SystemExit) as ended:
+        ran(session_tree, 'kill "-${TREE_STOP}" "${PPID}"\n')
+    assert ended.value.code == 143
+    assert findings.written() == before + 1
+
+
+def test_a_tool_that_cannot_be_ended_is_not_waited_for(
+    alive: subprocess.Popen[bytes],
+    unended: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The tool itself is what is left: it is named after the second grace."""
+    sent: list[int] = []
+    monkeypatch.setattr(session, "GRACE", 2)
+    monkeypatch.setattr(session, "signalled", lambda _pids, number: sent.append(number))
+    session.end(alive, "cargo")
+    assert alive.poll() is None
+    assert sent == [signal.SIGTERM, signal.SIGKILL, signal.SIGKILL]
+    said = f"audit:mutants: left running after cargo: {unended}\n"
+    assert capfd.readouterr().err == said
+
+
+def test_another_users_process_is_listed() -> None:
+    """The system's first process, root's and on no terminal of the leg's."""
+    assert 1 in session.members(os.getsid(1))
+
+
+def test_a_left_process_is_asked_for_by_its_id(
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The option POSIX gives `ps` for it, and its command with no heading."""
+    as_task("audit:mutants")
+    monkeypatch.setattr(session, "ps", lambda *options: " ".join(options))
+    session.left_running("tool", [41])
+    said = "audit:mutants: left running after tool: 41 -o command= -p 41\n"
+    assert capfd.readouterr().err == said
+
+
+def test_a_command_that_is_no_text_is_still_named(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MacOS prints an argument's bytes as they are."""
+    stub = session_tree.folder / "ps"
+    stub.write_text("#!/bin/sh\nprintf 'sh a\\377b'\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
+    assert session.ps("-A") == "sh a\ufffdb"
+
+
+def test_a_stop_sent_to_the_legs_group_leaves_the_listing(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupt typed twice reaches the leg's group, and `ps` is not in it."""
+    stub = session_tree.folder / "ps"
+    stub.write_text('#!/bin/sh\necho "$(/bin/ps -o pgid= -p $$) S"\n')
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
+    groups: list[int] = []
+    monkeypatch.setattr(os, "getsid", groups.append)
+    assert session.members(1) == []
+    (group,) = groups
+    assert group != os.getpgrp()
