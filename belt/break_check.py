@@ -271,7 +271,7 @@ def recorded() -> bool:
         True when either does: a record the change removed is held too.
 
     """
-    command = ["ls-files", "--with-tree=HEAD^1", "--", stele_derive.RECORDS]
+    command = ["ls-files", "--with-tree=HEAD^1", stele_derive.RECORDS]
     return bool(tracked.answer("list the head's and the base's records", command))
 
 
