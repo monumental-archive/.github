@@ -33,6 +33,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,10 +41,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, limited, pgrx_env
+from belt import decoded, findings, launcher, pgrx_env
 from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
+from belt.tree import ROOT
 from tests.support import sessions
 from tests.support import shared as support
 
@@ -662,6 +664,17 @@ def runner_words(log: list[str]) -> list[str]:
     return [decoded.as_str(word, "word") for word in words]
 
 
+def under_the_cap(limits: Path) -> list[str]:
+    """Write out what starts a program under the memory cap alone.
+
+    Returns:
+        The words, the cap's file in the run's directory.
+
+    """
+    belt = [sys.executable, "-I", str(ROOT), "limited"]
+    return [*belt, "--data", "2147483648", "--capped", str(limits / "capped")]
+
+
 def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None:
     """Cargo's runner for the host is `belt limited`, its directory named there.
 
@@ -674,11 +687,11 @@ def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None
     ran = planted.run_leg()
     assert ran.returncode == 0, ran.stderr
     words = runner_words(ran.log)
-    folder = Path(words[-2])
+    folder = Path(words[words.index("--limits") + 1])
     assert folder.is_relative_to(spaced)
     assert folder.parts[-2:] == ("workspace", "limits")
-    assert words == limited.each_program(folder, "--by-arguments")
-    assert words[-5:-3] == ["--capped", str(folder / "capped")]
+    learning = ["--limits", str(folder), "--by-arguments"]
+    assert words == [*under_the_cap(folder), *learning]
     assert str(folder) not in planted.files["environment"].read_text()
 
 
@@ -852,12 +865,12 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
     ]
     first, second = (c for c in ran.log if c.startswith("cargo mutants --output "))
     out = Path(first.split(" ")[3])
+    kept = out / "limits"
     assert second.split(" ")[3] == str(out / "doc-tests")
     # One directory, and a doc test learns no CPU time in it.
-    learning = limited.each_program(out / "limits", "--by-arguments")
-    assert runner_words([first]) == learning
-    assert runner_words([second]) == limited.each_capped(out / "limits")
-    assert "--limits" not in runner_words([second])
+    learning = ["--limits", str(kept), "--by-arguments"]
+    assert runner_words([first]) == [*under_the_cap(kept), *learning]
+    assert runner_words([second]) == under_the_cap(kept)
     assert planted.caps.asked == [None, None, None]
 
 
