@@ -116,8 +116,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, inputs, tracked
-from belt.release.notes import GROUPS, ORDER
+from belt import decoded, findings, inputs, stele_derive, tracked
 from belt.release.pgrx import previous_release
 
 CHANGELOG = "CHANGELOG.md"
@@ -161,7 +160,6 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
             not read.
 
     """
-    url = f"https://github.com/{repo}"
     sys.stdout.flush()
     done = subprocess.run(
         [
@@ -170,18 +168,8 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
             "release-plan",
             "--git-dir",
             ".",
-            "--groups",
-            GROUPS,
-            "--group-order",
-            ORDER,
-            "--breaking-group",
-            "Breaking",
-            "--compare-url",
-            f"{url}/compare/",
-            "--release-url",
-            f"{url}/releases/tag/",
-            "--pull-url",
-            f"{url}/pull/",
+            *stele_derive.version_args(),
+            *stele_derive.notes_args(repo),
             "--out",
             str(plan),
         ],

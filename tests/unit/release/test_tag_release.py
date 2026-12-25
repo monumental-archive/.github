@@ -544,6 +544,8 @@ def test_stele_and_gh_are_handed_the_repository_and_the_plan(
         "release-plan",
         "--git-dir",
         ".",
+        "--compat-record",
+        ":(glob)**/*.snapshot.*",
         "--groups",
         GROUPS,
         "--group-order",

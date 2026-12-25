@@ -120,6 +120,14 @@ executable form:
    coverage figure and no mutation tool in the belt, so logic written
    in it can be tested but never measured.
 
+8. **A file named `*.snapshot.*` is a promise.** A tracked file whose
+   name contains `.snapshot.` is a compatibility record, one promise a
+   line. A pull request that changes or removes a line of one declares a
+   break in its title or body (`break:check`), and a release that lost a
+   line since the last one is a major, whatever its commits were typed
+   (`stele derive`, `--compat-record`). Adding a line asks nothing. A
+   file that is not such a record is not given the name.
+
 ## Code standard
 
 The gate holds what a machine can check. This section is what review

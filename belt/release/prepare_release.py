@@ -33,11 +33,12 @@ one Cargo.lock, its fuzz harness in it (#2930).
 
 THE RELEASE BRANCH is the caller's fact, not the plan's: the engine is
 told it and echoes it back only when there is something to release (a
-nothing plan is `{"schema":11,"release":false}`, measured on stele
-v0.30.0). The step that closes a Release PR left with nothing to
-release needs it on exactly that path (#1260), so it is spelled here,
-once, and emitted on both paths. One branch, never one per version:
-see belt/release/release_pr.py.
+nothing plan is `{"schema":11,"release":false,"records":[]}`, measured
+on stele v0.30.0 in a tree with no compatibility record). The step that
+closes a Release PR left with nothing to release needs it on exactly
+that path (#1260), so it is spelled here, once, and emitted on both
+paths. One branch, never one per version: see
+belt/release/release_pr.py.
 
 PGRX UPGRADE SCRIPTS are derived, never authored: the release workflow
 runs `belt generate-pgrx-upgrade` after this step. The old hand-authored
@@ -60,8 +61,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, inputs, tracked
-from belt.release.notes import GROUPS, ORDER
+from belt import decoded, findings, inputs, stele_derive, tracked
 
 RELEASE_BRANCH = "release/next"
 LOCKFILE = "Cargo.lock"
@@ -84,7 +84,6 @@ def derive(repo: str, plan: Path, also: str) -> int:
         stele's exit status.
 
     """
-    url = f"https://github.com/{repo}"
     return run(
         "stele",
         "derive",
@@ -95,18 +94,8 @@ def derive(repo: str, plan: Path, also: str) -> int:
         "CHANGELOG.md",
         "--also",
         also,
-        "--groups",
-        GROUPS,
-        "--group-order",
-        ORDER,
-        "--breaking-group",
-        "Breaking",
-        "--compare-url",
-        f"{url}/compare/",
-        "--release-url",
-        f"{url}/releases/tag/",
-        "--pull-url",
-        f"{url}/pull/",
+        *stele_derive.version_args(),
+        *stele_derive.notes_args(repo),
         "--branch",
         RELEASE_BRANCH,
         "--prepare",

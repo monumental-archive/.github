@@ -4,9 +4,9 @@ Usage:
   belt break-check
 
 The whole body of `break:check`, which the gate's test leg runs on a
-pull request ("The title declares what the change breaks", ci.yml). No
-tracked Cargo.toml is its skip, said before anything else is read
-(#2706).
+pull request ("The title declares what the change breaks", ci.yml). A
+tree that tracks no Cargo.toml, with no compatibility record in it or
+in its base, is its skip, said before the title is read (#2706).
 
 WHY. A release's number comes from its commit types, and a commit's
 type is its pull request's title. edtf#289 removed the `pg14` feature
@@ -41,8 +41,13 @@ THE POPULATION is belt/rust_api.py's, shared with audit:semver, read
 for the base and for the head: a crate is judged when it may be
 published (`publish` is not false) and has a library target.
 
+A COMPATIBILITY RECORD is a tracked file whose name contains
+`.snapshot.`: one promise a line, whatever wrote it
+(belt/stele_derive.py). A repository with a record and no Cargo.toml is
+held to its records, and cargo is not asked for.
+
 EVERY MEASUREMENT IS MADE BEFORE THE VERDICT — the belt's two
-measurements of a public surface:
+measurements of a crate's public surface, then the records:
 
   - a judged crate in the base and not in the head: a break;
   - a judged crate in the head and not in the base: new, nothing to
@@ -57,10 +62,14 @@ measurements of a public surface:
   - a pgrx crate in both: each `[features]` key of the base that the
     head lacks — its Rust API is not built (2.5 minutes per major); an
     extension's contract is the features it is built with and its SQL;
-  - each `schema.snapshot.sql` tracked in the base: each line the head's
-    lacks, and a file the head no longer tracks. An added line is not.
+  - each record the change touches: each line of the base's that the
+    head's lacks, and a record the head no longer tracks. An added line,
+    a new record and a new order are not. The question is whether this
+    change lost a line; whether the release did is the engine's
+    (`stele derive`, `--compat-record`).
 
-Run in the repository's root, with git and cargo on PATH; stdlib only.
+Run in the repository's root, with git on PATH, and cargo where a
+Cargo.toml is tracked; stdlib only.
 """
 
 from __future__ import annotations
@@ -83,6 +92,7 @@ from belt import (
     rust_api,
     selections,
     squash_message,
+    stele_derive,
     tracked,
 )
 from belt.rust_task import NO_CARGO
@@ -101,7 +111,6 @@ REMEDY = (
 UNMEASURED = (
     "red — a crate above could not be measured, and an unmeasured crate is never a pass"
 )
-SNAPSHOT = "schema.snapshot.sql"
 # cargo-semver-checks' statuses: no break, and a break.
 CLEAN = 0
 BROKEN = 100
@@ -249,13 +258,40 @@ def shown(name: str) -> bytes:
     return tracked.answer(f"read {name}", ["show", name])
 
 
+def recorded() -> bool:
+    """Say whether the head or its base holds a compatibility record.
+
+    Returns:
+        True when either does: a record the change removed is held too.
+
+    """
+    command = ["ls-files", "--with-tree=HEAD^1", "--", stele_derive.RECORDS]
+    return bool(tracked.answer("list the head's and the base's records", command))
+
+
 def snapshots(verdict: Verdict) -> None:
-    """Hold each schema snapshot the base tracks to the head's."""
-    base = ["ls-tree", "-r", "--name-only", "HEAD^1"]
-    for snapshot in lines(tracked.answer("list the base's files", base)):
-        if snapshot != SNAPSHOT and not snapshot.endswith(f"/{SNAPSHOT}"):
+    """Hold each compatibility record the change touches to the base's."""
+    command = [
+        "diff-tree",
+        "-r",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        "HEAD^1",
+        "HEAD",
+        "--",
+        stele_derive.RECORDS,
+    ]
+    # git's listing is each record's status, then its name.
+    touched = iter(
+        tracked.split(tracked.answer("compare the records with the base's", command))
+    )
+    for status in touched:
+        snapshot = next(touched)
+        if status == "A":
+            verdict.said.append(f"{snapshot}: new, nothing to break")
             continue
-        if not tracked.has(snapshot):
+        if status == "D":
             verdict.breaks.append((snapshot, "tracked in the base and not in the head"))
             continue
         kept = set(lines(shown(f"HEAD:{snapshot}")))
@@ -311,14 +347,18 @@ def say_verdict(verdict: Verdict) -> None:
     if refused:
         raise ExceptionGroup("the change breaks or was not measured", refused)
     if not verdict.said:
-        say("no crate or schema snapshot to hold")
+        say("no crate or changed record to hold")
 
 
-def judge(scratch: Path) -> None:
-    """Measure the head against HEAD^1, and say the verdict.
+def crates(scratch: Path) -> Verdict:
+    """Measure the head's crates against HEAD^1's.
 
     A workspace cargo cannot read ends the command at the launcher,
-    with cargo's own status (#2444); so does `say_verdict`'s refusal.
+    with cargo's own status (#2444).
+
+    Returns:
+        What the measurements found.
+
     """
     base_document, head = workspaces(scratch)
     base_members = [] if base_document is None else rust_api.population(base_document)
@@ -338,32 +378,33 @@ def judge(scratch: Path) -> None:
             verdict,
             scratch / "target",  # pragma: no mutate -- a scratch name only cargo reads
         )
-    snapshots(verdict)
-    say_verdict(verdict)
+    return verdict
 
 
 def main(argv: list[str]) -> int:
     """Hold the pull request in the environment to what it breaks.
 
-    No tracked Cargo.toml is the skip. Then the title is read: a
-    declared break ends the run before git or cargo is needed. A HEAD
-    that is not a merge commit and a missing cargo are each named, both
-    in one run. PR_TITLE unset ends the command in the reader's refusal.
+    No tracked Cargo.toml and no compatibility record is the skip. Then
+    the title is read: a declared break ends the run before anything is
+    measured. A HEAD that is not a merge commit and a missing cargo,
+    which only a tracked Cargo.toml asks for, are each named, both in
+    one run. PR_TITLE unset ends the command in the reader's refusal.
 
     Returns:
         0 when skipped, declared, or nothing broke undeclared.
 
     Raises:
         ExceptionGroup: HEAD is not a merge commit or cargo is missing,
-            each said; or `judge`'s verdict is red.
+            each said; or `say_verdict`'s refusals.
 
     """
     argparse.ArgumentParser(
         prog="belt break-check",
         description="Hold a pull request's title to what the change breaks",
     ).parse_args(argv)
-    if not selections.selected("cargo-manifests"):
-        return skipped("no Cargo.toml tracked")
+    rust = selections.selected("cargo-manifests")
+    if not rust and not recorded():
+        return skipped("no Cargo.toml or compatibility record tracked")
     title = inputs.stated(
         "PR_TITLE",
         "the gate step sets it from the pull request, and without it there is"
@@ -382,10 +423,12 @@ def main(argv: list[str]) -> int:
                 " measured against"
             )
         )
-    if shutil.which("cargo") is None:
+    if rust and shutil.which("cargo") is None:
         refused.append(findings.RefusedError(NO_CARGO))
     if refused:
         raise ExceptionGroup("HEAD or cargo cannot be measured", refused)
     with tempfile.TemporaryDirectory() as scratch:
-        judge(Path(scratch))
+        verdict = crates(Path(scratch)) if rust else Verdict([])
+    snapshots(verdict)
+    say_verdict(verdict)
     return 0

@@ -1601,10 +1601,17 @@ in that repository's history for that day.
   automation** — it is set by hand, once, as a deliberate commitment.
 - An MSRV bump is a minor version, never a patch.
 - chore/ci/docs/style/test commits alone never produce a release.
-- Published crates gate on `break:check` in CI (#1906): each pull
-  request is measured against its own base (`cargo-semver-checks`, and
-  a pgrx crate's features and tracked `schema.snapshot.sql`), and a
+- Published crates and compatibility records gate on `break:check` in
+  CI (#1906): each pull request is measured against its own base
+  (`cargo-semver-checks`, a pgrx crate's features, each record), and a
   break its title and body do not declare is red on the pull request.
+- **A tracked file whose name contains `.snapshot.` is a compatibility
+  record, one promise a line** (#3218). A pull request that changes or
+  removes a line of one declares a break, and a release that lost a line
+  since the last one is a major, whatever its commits were typed
+  (`stele derive`, `--compat-record`, which every deriving command is
+  handed by [`belt/stele_derive.py`](../belt/stele_derive.py)). Adding a
+  line asks nothing.
 
 ## When something goes wrong
 

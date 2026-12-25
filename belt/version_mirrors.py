@@ -16,7 +16,7 @@ status, its report its own words.
 import argparse
 import shutil
 
-from belt import findings, stele_findings, tool_run
+from belt import findings, stele_derive, stele_findings, tool_run
 from belt.skipped import skipped
 from belt.tracked import has
 
@@ -41,4 +41,12 @@ def main(argv: list[str]) -> int:
         return skipped("no release.yml, not a versioned repo")
     if shutil.which("stele") is None:
         raise findings.RefusedError(stele_findings.NO_STELE)
-    return tool_run.run(["stele", "derive", "bump", "--git-dir", ".", "--check"])
+    return tool_run.run([
+        "stele",
+        "derive",
+        "bump",
+        "--git-dir",
+        ".",
+        "--check",
+        *stele_derive.version_args(),
+    ])

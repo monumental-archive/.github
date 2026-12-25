@@ -532,7 +532,8 @@ jobs:
       # change is measured against its own base, the merge commit's first
       # parent, with every measurement the belt has of a public surface
       # (cargo-semver-checks for a Rust library's API, a pgrx crate's
-      # features and tracked SQL snapshot), and a break the title and body
+      # features) and against every compatibility record, a tracked
+      # `*.snapshot.*` (#3218), and a break the title and body
       # do not declare is red here, where editing the title is the remedy.
       # belt/break_check.py says what each measurement is. Every author,
       # bots included: a dependency bump that breaks the public API is

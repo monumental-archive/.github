@@ -41,5 +41,8 @@ def test_stele_checks_the_bump_of_this_repository(
     stele.chmod(0o755)
     assert (version_mirrors.main([]), capfd.readouterr()) == (
         3,
-        ("derive bump --git-dir . --check\n", ""),
+        (
+            "derive bump --git-dir . --check --compat-record :(glob)**/*.snapshot.*\n",
+            "",
+        ),
     )
