@@ -70,7 +70,7 @@ def test_propose_lock_runs_only_the_canon_and_no_repository_code() -> None:
         "$/.github/actions/canon",
         "actions/download-artifact@",
         "actions/create-github-app-token@",
-        "actions/upload-artifact@",
+        "$/.github/actions/findings",
     )
     for s in steps:
         uses = str(s.get("uses", ""))

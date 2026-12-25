@@ -12,19 +12,21 @@ from belt import decoded, workflow_yaml
 
 WORKFLOWS = Path(".github") / "workflows"
 HELPER = ".github/actions/standing-issue"
-UPLOAD = "actions/upload-artifact@"
+HANDOFF = "$/.github/actions/findings"
+ACTION = Path(".github") / "actions" / "findings" / "action.yml"
+# Its publish refuses a job that uses an action outside its own list, and
+# the job that runs it runs no belt command and records nothing.
+SCORECARD = "ossf/scorecard-action@"
 DOWNLOAD = "actions/download-artifact@"
 ALWAYS = "${{ always() }}"
-NAME = "findings-${{ github.job }}-${{ strategy.job-index }}"
-UPLOAD_PATH = "${{ runner.temp }}/findings/"
 PATTERN = "findings-*"
 DOWNLOAD_PATH = "${{ runner.temp }}/findings"
-NOT_LAST = "the findings upload is not the job's last step"
+NOT_LAST = "the findings hand-off is not the job's last step"
 Step = dict[str, object]
 
 
 def uses(step: Step, action: str) -> bool:
-    """Say whether a step uses an action, at any pin.
+    """Say whether a step uses an action, named as `uses:` begins.
 
     Returns:
         True when its `uses:` names the action.
@@ -75,36 +77,37 @@ def population(root: Path) -> list[Path]:
     return found
 
 
-def upload_problems(where: str, steps: list[Step]) -> list[str]:
-    """Check a job ends by handing on its findings.
-
-    The upload is the step that uploads under the findings name or
-    from the findings path, so one whose name or path differs is still
-    found, and said.
+def handoff_problems(where: str, steps: list[Step]) -> list[str]:
+    """Check a job ends by handing on its findings, or may not.
 
     Returns:
         One message per way the job is not as built; empty when it is.
 
     """
-    uploads = [
-        i
-        for i, s in enumerate(steps)
-        if uses(s, UPLOAD)
-        and (given(s).get("name") == NAME or given(s).get("path") == UPLOAD_PATH)
-    ]
-    if not uploads:
-        return [f"{where}: uploads no {NAME}"]
-    if uploads[-1] != len(steps) - 1:
+    handoffs = [i for i, s in enumerate(steps) if uses(s, HANDOFF)]
+    if any(uses(s, SCORECARD) for s in steps):
+        return [f"{where}: {SCORECARD} refuses {HANDOFF}"] if handoffs else []
+    if not handoffs:
+        return [f"{where}: does not use {HANDOFF}"]
+    if handoffs != [len(steps) - 1]:
         return [f"{where}: {NOT_LAST}"]
-    step = steps[uploads[-1]]
-    problems = []
-    if given(step).get("name") != NAME:
-        problems.append(f"{where}: the findings upload's name is not {NAME}")
-    if given(step).get("path") != UPLOAD_PATH:
-        problems.append(f"{where}: the findings upload's path is not {UPLOAD_PATH}")
-    if step.get("if") != ALWAYS:
-        problems.append(f"{where}: the findings upload is not if: {ALWAYS}")
-    return problems
+    if steps[-1].get("if") != ALWAYS:
+        return [f"{where}: the findings hand-off is not if: {ALWAYS}"]
+    return []
+
+
+def action_problems(action: dict[str, object]) -> list[str]:
+    """Check each step of the hand-off runs whatever the job's status.
+
+    Returns:
+        One message per step a failed or cut-off job would skip.
+
+    """
+    return [
+        f"{ACTION}: {step.get('name')} is not if: {ALWAYS}"
+        for step in workflow_yaml.steps(decoded.as_object(action.get("runs"), "runs"))
+        if step.get("if") != ALWAYS
+    ]
 
 
 def download_problems(where: str, steps: list[Step]) -> list[str]:
@@ -151,5 +154,5 @@ def problems(root: Path) -> list[str]:
             if name == "report":
                 found += download_problems(where, steps)
             elif steps and not any(helper(s) for s in steps):
-                found += upload_problems(where, steps)
+                found += handoff_problems(where, steps)
     return found

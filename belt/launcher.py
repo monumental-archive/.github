@@ -21,8 +21,7 @@ two endings are `ended`, the one copy: a test that calls a command's
 function in process ends it with it, and its status is the one
 production gives.
 `launched` reads the launch line back: the one pattern every reader of
-a task file, a workflow step or a log names its belt commands by
-(#2706).
+a task file or a workflow step names its belt commands by (#2706).
 `sys.argv[0]` becomes the command, so a helper that names itself (the
 finding writer's fallback task name) names what was typed. An unknown
 command, or none, exits 2 with the usage line, by argparse.

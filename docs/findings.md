@@ -24,23 +24,20 @@ Nothing reads a finding back out of a log.
    the canon action `.github/actions/standing-issue` given
    `findings: <dir>` (#2224), runs
    `belt standing-issue --findings <dir>`, which reads every `*.jsonl`
-   in the directory. A red job's issue lists the findings whose task
-   one of its failing steps ran: named after `mise run` in the step's
-   name, in a `[<task>]` prefix of its output, the file name of a
-   `.py` or `.sh` script the step's name runs, or the belt command the
-   step's name runs, whose record carries the command's name
-   (`mutation-totals`). A finding whose task no red job's failing step
-   ran is listed in every red job's issue, under
-   `## Not tied to a failing step`: a leg that ran out of time may have
-   recorded it, and its log is not read. Each task's findings are listed
-   new apart from those still red since the issue's last body.
-3. **A red leg always shows its failing step.** A leg whose step ran a
-   task with a record points at its findings above the output; any
-   other says no finding was recorded. A leg that ran out of time says
-   that alone (#3167). For the others the output is shown either way:
+   in the directory of each job. The directory's name is the job's id
+   in the run's job list (#3178), so a finding belongs to the job that
+   wrote it, and nothing about it is read from a log. A red job's issue
+   lists the findings its red legs wrote, each task's new apart from
+   those still red since the issue's last body. A finding whose leg is
+   not red, or is not in the run's latest attempt, is in no issue.
+3. **A red leg always shows its failing step.** A leg that recorded a
+   finding points at its findings above the output, by their tasks; any
+   other says no finding was recorded. The output is shown either way:
    a tool's own report beside its finding, or a stranger's own audit
    task that reported nothing through a writer, is otherwise in no
-   issue. Legs with the same output share one excerpt.
+   issue. A leg that ran out of time says so in its output's place,
+   since its log is not read (#3167). Legs with the same output, and
+   findings of the same tasks, share one excerpt.
 4. **A fact is reported once** (#1967). Either its job is red and the
    red-check issue carries it as findings, or a filer carries it in
    its own issue and its job is green. Never both. The signer-identity
@@ -132,14 +129,20 @@ appends one line per finding.
 
 Every job of a reporting workflow (one whose `report` job runs the
 standing-issue action, `belt/standing_issue.py`) that has steps ends
-by uploading `${RUNNER_TEMP}/findings/` as `findings-<job>-<index>`,
-however the job ended, so one that was cut off hands on what it had
-recorded (#3161). The report job downloads every job's into one
-directory (#1933), which it gives the action as `findings:`. Every
-job, not only those that run a belt task, so no way of writing a
-record falls outside the set;
-`tests/repo/test_findings_handoff.py` holds each job to it. A job that calls
-a reusable workflow has no steps of its own and uploads nothing.
+with the canon action `.github/actions/findings`, however the job
+ended, so one that was cut off hands on what it had recorded (#3161).
+It uploads the records as `findings-<id>`, in a directory named `<id>`,
+the job's id (`job.check_run_id`, the number the run's job list gives
+the job). The directory is in the artifact, since a download gives a
+lone artifact none of its own (#2178). The report job downloads every
+job's into one directory (#1933), which then holds one directory for
+each job that recorded a finding, and gives it to the action as
+`findings:`. Every job, not only those that run a belt task, so no way
+of writing a record falls outside the set. The one exception is a job
+that uses `ossf/scorecard-action`, whose publish refuses any action
+outside its own list: it runs no belt command and records nothing.
+`tests/repo/test_findings_handoff.py` holds each job to it. A job that
+calls a reusable workflow has no steps of its own and hands nothing on.
 
 A record that cannot be appended is said in one more line on stderr
 and does not change the check's status: the finding was printed, and

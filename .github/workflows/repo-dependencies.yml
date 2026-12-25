@@ -75,12 +75,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   deny:
     name: no undecided advisory in the Rust lock
@@ -112,12 +107,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   go-vulns:
     name: no reachable Go vulnerability
@@ -152,12 +142,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   actions:
     name: workflows pass the online action audits
@@ -201,12 +186,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   action-pins:
     name: action pin comments match their tags and age
@@ -250,12 +230,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   lock-arch:
     name: locked assets match the platform they name
@@ -297,12 +272,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   lock-idempotent:
     name: each lock is what mise lock writes today
@@ -361,12 +331,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   # The lock the audit wrote becomes a reviewed pull request (#2728),
   # opened by a job that runs NO repository code: no checkout, no mise,
@@ -441,12 +406,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   # Every scheduled workflow ends here (#1887), with one issue per red
   # job (#1966): for each red job of a run on the default branch, one
@@ -483,8 +443,8 @@ jobs:
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 
-      # Every job's findings records, in one directory (#1933): each job
-      # that ran a belt task handed its own on.
+      # Every job's findings records (#1933), each job's in a directory
+      # named for its id (#3178).
       - name: Collect the findings every job recorded
         if: ${{ !cancelled() }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
