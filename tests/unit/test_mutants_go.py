@@ -195,9 +195,12 @@ UNBUILT = (
     "# example.com/p/a [example.com/p/a.test]\n{}"
     "FAIL\texample.com/p/a [build failed]\nFAIL\n"
 )
-# The compiler's, of two of its mutants: `+` to `-`, and `+` to `*`.
-FIRST_OUT = "./a_test.go:5:21: index 0 is out of bounds (>= 0)"
-SECOND_OUT = "./a_test.go:5:24: index 1 is out of bounds (>= 1)"
+# The compiler's, of two of its mutants: `+` to `*`, and `+` to `-`.
+ONE_OUT = "./a_test.go:5:24: index 1 is out of bounds (>= 1)"
+BOTH_OUT = (
+    "./a_test.go:5:21: index 0 is out of bounds (>= 0)\n"
+    "./a_test.go:5:24: index 1 is out of bounds (>= 0)"
+)
 # gomu v0.3.0's own report of one `select` in a file that groups its
 # imports (tests/testdata/SOURCE.md): 4 mutants, two of them ERROR.
 RECORDED = Path(__file__).parents[1] / "testdata" / "gomu-0.3.0-report.json"
@@ -765,14 +768,14 @@ def test_a_survivor_in_a_run_and_an_unrun_block_is_covered(
         (
             "ERROR",
             "exit status 1",
-            UNBUILT.format(f"{SECOND_OUT}\n"),
-            f"gomu did not judge it: exit status 1: {SECOND_OUT}",
+            UNBUILT.format(f"{ONE_OUT}\n"),
+            f"gomu did not judge it: exit status 1: {ONE_OUT}",
         ),
         (
             "ERROR",
             "exit status 1",
-            UNBUILT.format(f"{FIRST_OUT}\n{SECOND_OUT}\n"),
-            f"gomu did not judge it: exit status 1: {FIRST_OUT}",
+            UNBUILT.format(f"{BOTH_OUT}\n"),
+            f"gomu did not judge it: exit status 1: {BOTH_OUT.splitlines()[0]}",
         ),
         (
             "ERROR",
