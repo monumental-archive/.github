@@ -264,7 +264,7 @@ def test_three_findings_are_three_records_in_order(
 def test_another_schema_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Schema 10: refused, both numbers named, exit 1, only that recorded."""
+    """The next schema: refused, both numbers named, exit 1, only that recorded."""
     adapter.answer(monkeypatch, report("PASS", schema=SCHEMA + 1), 0)
     status = launcher.ended(
         lambda: stele_findings.main(["assert", "inventory", "a.spdx.json"])

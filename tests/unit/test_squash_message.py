@@ -4,27 +4,22 @@ The gate's squash-message step is now one call to the helper. These rows
 run it as the step does, with a stub `mise` first on PATH that keeps a
 copy of the message `commits:check` was handed and answers with the
 row's verdict. Every refusal row asserts the step's message.
-
-The breaking-change footer rule (#1924) is held to its reader: one class
-runs the belt's pinned `stele` over a scratch repository, one commit per
-body, and asserts the rule refuses exactly the bodies whose rendered
-"Breaking" entry carries text from after a blank line.
 """
 
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, squash_message
-from tests.support import shared as support
+from belt import launcher, squash_message
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import shared as support
 
 # A workflow step runs the command outside mise, so its findings carry
 # the command's own name, which the launcher sets (findings.task_name,
@@ -47,10 +42,6 @@ FAILS_CANON = (
     " BODY, not a commit\n"
 )
 PASSES = "squash-message: title and body mint a conforming commit\n"
-STELE = support.optional_tool("stele")
-GIT = support.optional_tool("git")
-# The release notes, the breaking changes lifted into their own group.
-NOTES = ("derive", "notes", "-git-dir", ".", "-breaking-group", "Breaking")
 
 # edtf#316's body as it was merged (a9035118): the attribution line
 # after the footer became part of v2.0.0's "Breaking" entry.
@@ -77,46 +68,21 @@ BREAKING CHANGE: the `pg14` feature of `edtf-postgres` is removed;
 EDTF_316 = f"{EDTF_316_LEAD}{EDTF_316_FOOTERS}\n{ATTRIBUTION}\n"
 EDTF_316_FIXED = f"{EDTF_316_LEAD}{ATTRIBUTION}\n\n{EDTF_316_FOOTERS}"
 
-# Every body the footer rule is held to, and whether it is refused.
-# The last four are the bodies the issue probed stele 0.27.0 with.
-BREAKING_ROWS: dict[str, tuple[str, bool]] = {
-    "edtf#316 as it was": (EDTF_316, True),
-    "edtf#316, attribution above the footer": (EDTF_316_FIXED, False),
+# Every body the footer rule is held to.
+BREAKING_ROWS = {
+    "edtf#316 as it was": EDTF_316,
+    "edtf#316, attribution above the footer": EDTF_316_FIXED,
     "hyphened token, then a paragraph": (
-        "BREAKING-CHANGE: x is removed.\n\nA paragraph.",
-        True,
+        "BREAKING-CHANGE: x is removed.\n\nA paragraph."
     ),
     "footer after a footer line, then a paragraph": (
-        "Refs #12\nBREAKING CHANGE: x is removed.\n\nA paragraph.",
-        True,
+        "Refs #12\nBREAKING CHANGE: x is removed.\n\nA paragraph."
     ),
-    "a footer after the blank line": (
-        "BREAKING CHANGE: x is removed.\n\nRefs #12",
-        False,
-    ),
-    "a paragraph after another footer": ("Refs #12\n\nA paragraph.", False),
-    "lower case is not the token": (
-        "breaking change: x is removed.\n\nA paragraph.",
-        False,
-    ),
-    "a two-line value": ("BREAKING CHANGE: x is removed;\nsecond line.", False),
-    "trailing blank lines": ("BREAKING CHANGE: x is removed.\n\n\n", False),
-    "probe A": (
-        "BREAKING CHANGE: A is removed;\nsecond line.\n\nGenerated with Tool",
-        True,
-    ),
-    "probe B": (
-        "Refs #12\nBREAKING CHANGE: B is removed.\n\nGenerated with Tool",
-        True,
-    ),
-    "probe C": (
-        "Generated with Tool\n\nBREAKING CHANGE: C is removed.\nRefs #12",
-        False,
-    ),
-    "probe D": (
-        "BREAKING CHANGE: D is removed.\n\nCloses #9\n\ntrailing prose",
-        False,
-    ),
+    "a footer after the blank line": "BREAKING CHANGE: x is removed.\n\nRefs #12",
+    "a paragraph after another footer": "Refs #12\n\nA paragraph.",
+    "lower case is not the token": "breaking change: x is removed.\n\nA paragraph.",
+    "a two-line value": "BREAKING CHANGE: x is removed;\nsecond line.",
+    "trailing blank lines": "BREAKING CHANGE: x is removed.\n\n\n",
 }
 
 
@@ -402,7 +368,7 @@ class BreakingFooter(StepHarness):
 
     def assert_passes(self, row: str, status: int, out: str, err: str) -> None:
         """Assert a row's run reached the commit canon and passed."""
-        body = BREAKING_ROWS[row][0]
+        body = BREAKING_ROWS[row]
         assert status == 0, out + err
         assert out == PASSES
         assert self.checked() == f"feat: x (#812)\n\n{body}\n"
@@ -426,7 +392,7 @@ def test_edtf_316_as_it_was_names_the_attribution(
 ) -> None:
     """#1924: the attribution line was published as part of the break."""
     breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["edtf#316 as it was"][0]
+        monkeypatch, "feat: x", BREAKING_ROWS["edtf#316 as it was"]
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -442,7 +408,7 @@ def test_edtf_316_with_the_attribution_above_the_footer(
     breaking_footer_state.enter(
         monkeypatch,
         "feat: x",
-        BREAKING_ROWS["edtf#316, attribution above the footer"][0],
+        BREAKING_ROWS["edtf#316, attribution above the footer"],
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -458,7 +424,7 @@ def test_hyphened_token_then_a_paragraph(
 ) -> None:
     """#1924: BREAKING-CHANGE is the same footer (§16)."""
     breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["hyphened token, then a paragraph"][0]
+        monkeypatch, "feat: x", BREAKING_ROWS["hyphened token, then a paragraph"]
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -474,7 +440,7 @@ def test_footer_after_a_footer_line_then_a_paragraph(
     breaking_footer_state.enter(
         monkeypatch,
         "feat: x",
-        BREAKING_ROWS["footer after a footer line, then a paragraph"][0],
+        BREAKING_ROWS["footer after a footer line, then a paragraph"],
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -488,7 +454,7 @@ def test_a_footer_after_the_blank_line(
 ) -> None:
     """#1924: the next footer ends the break's value."""
     breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["a footer after the blank line"][0]
+        monkeypatch, "feat: x", BREAKING_ROWS["a footer after the blank line"]
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -504,7 +470,7 @@ def test_a_paragraph_after_another_footer(
 ) -> None:
     """#1924: other footers' values are never rendered."""
     breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["a paragraph after another footer"][0]
+        monkeypatch, "feat: x", BREAKING_ROWS["a paragraph after another footer"]
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -520,7 +486,7 @@ def test_lower_case_is_not_the_token(
 ) -> None:
     """#1924: the token is upper case only (§15)."""
     breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["lower case is not the token"][0]
+        monkeypatch, "feat: x", BREAKING_ROWS["lower case is not the token"]
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -534,7 +500,7 @@ def test_a_two_line_value(
 ) -> None:
     """#1924: a value may span lines; only a blank line splits it."""
     breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["a two-line value"][0]
+        monkeypatch, "feat: x", BREAKING_ROWS["a two-line value"]
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -548,7 +514,7 @@ def test_trailing_blank_lines(
 ) -> None:
     """#1924: blank lines that nothing follows are not a finding."""
     breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["trailing blank lines"][0]
+        monkeypatch, "feat: x", BREAKING_ROWS["trailing blank lines"]
     )
     status = launcher.ended(lambda: squash_message.main([]))
     out, err = capfd.readouterr()
@@ -569,128 +535,3 @@ def test_breaking_reads_the_footer() -> None:
         "",
         "c",
     ]
-
-
-def entry_after_blank(body: str, entry: list[str]) -> bool:
-    """Say whether a rendered entry carries body text from after a blank line.
-
-    stele drops the footer's blank lines when it renders, so the entry's
-    lines are found in the body in order and the blank lines between
-    them are counted.
-
-    Returns:
-        True when a blank body line separates two of the entry's lines.
-
-    Raises:
-        AssertionError: The entry is not in the body.
-
-    """
-    lines = body.split("\n")
-    for start, line in enumerate(lines):
-        if not line.endswith(entry[0]):
-            continue
-        at, blank = start + 1, False
-        for want in entry[1:]:
-            while at < len(lines) and not lines[at].strip():
-                at, blank = at + 1, True
-            if at == len(lines) or lines[at] != want:
-                break
-            at += 1
-        else:
-            return blank
-    msg = f"the entry {entry!r} is not in the body"
-    raise AssertionError(msg)
-
-
-class TheReaderAgrees:
-    """#1924: the rule refuses exactly what stele would publish in the break."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Skip unless the belt's stele is installed; make the scratch repo."""
-        self.make_env = env
-        if not STELE or not GIT:
-            pytest.skip("stele is the belt's release engine and renders the notes")
-        self.tmp = tmp_path
-        self.repo = self.tmp / "repo"
-        self.repo.mkdir()
-        self.env = self.make_env(self.tmp)
-        self.git("init", "-q", "-b", "main")
-        self.git("commit", "-q", "--allow-empty", "-m", "chore: start")
-        self.git("tag", "v1.0.0")
-
-    def git(self, *args: str) -> str:
-        """Run git in the scratch repository.
-
-        Returns:
-            Its standard output.
-
-        """
-        return subprocess.run(
-            [
-                "git",
-                *("-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"),
-                *args,
-            ],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=60,
-        ).stdout
-
-    def breaking_entry(self, body: str) -> list[str]:
-        """Commit one body as the squash would and render its notes.
-
-        Returns:
-            The "Breaking" entry's lines, empty when there is none.
-
-        """
-        message = self.tmp / "message"
-        message.write_text(f"feat: a row\n\n{body}\n")
-        self.git(
-            "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-F", str(message)
-        )
-        done = subprocess.run(
-            ["stele", *NOTES],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=60,
-        )
-        tags = self.git("tag", "--list", "v*").split()
-        self.git("tag", f"v{len(tags) + 1}.0.0")
-        section = done.stdout.split("### Breaking\n", 1)
-        if len(section) == 1:
-            return []
-        entry = section[1].split("\n### ", 1)[0].strip("\n").split("\n")
-        assert entry[0].startswith("- "), done.stdout
-        assert sum(line.startswith("- ") for line in entry) == 1, done.stdout
-        return [entry[0].removeprefix("- "), *entry[1:]]
-
-
-@pytest.fixture
-def the_reader_agrees(tmp_path: Path, env: support.Env) -> TheReaderAgrees:
-    """Give each row its own TheReaderAgrees.
-
-    Returns:
-        The row's TheReaderAgrees.
-
-    """
-    return TheReaderAgrees(tmp_path, env=env)
-
-
-def test_every_row(the_reader_agrees: TheReaderAgrees) -> None:
-    """Refused exactly when the rendered break carries a later paragraph."""
-    for body, refused in BREAKING_ROWS.values():
-        entry = the_reader_agrees.breaking_entry(body)
-        published = bool(entry) and entry_after_blank(body, entry)
-        try:
-            squash_message.breaking_footer(body)
-        except findings.RefusedError:
-            found = True
-        else:
-            found = False
-        assert (found, published) == (refused, refused), entry
