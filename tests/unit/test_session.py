@@ -15,9 +15,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import session
+from belt import findings, session
 from belt.tree import ROOT
 from tests.support import sessions
+from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -213,7 +214,7 @@ def test_a_session_with_no_member_left_is_done_at_once(
     ) as tool:
         os.waitid(os.P_PID, tool.pid, os.WEXITED | os.WNOWAIT)
         assert session.members(tool.pid) == []
-        session.end(tool)
+        session.end(tool, "tool")
         assert tool.returncode == 3
 
 
@@ -235,17 +236,21 @@ def test_a_process_that_cannot_be_asked_is_no_member(
     assert os.getpid() not in session.members(ours)
 
 
-def test_a_member_started_as_another_is_killed_is_killed_too(
-    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("why", [ProcessLookupError, PermissionError])
+def test_a_member_whose_signal_is_refused_is_passed_over(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    why: type[OSError],
 ) -> None:
-    """Listed again until none is left; one gone before its signal is passed over."""
+    """The next is signalled, and one started as another was killed is killed too."""
     listings = iter([[5, 6], [5, 6], [5, 6], [7], []])
     sent: list[tuple[int, int]] = []
 
     def kill(pid: int, number: int) -> None:
         sent.append((pid, number))
         if pid == 5:
-            raise ProcessLookupError
+            raise why
 
     monkeypatch.setattr(session, "GRACE", 2)
     monkeypatch.setattr(session, "members", lambda _leader: next(listings))
@@ -253,7 +258,7 @@ def test_a_member_started_as_another_is_killed_is_killed_too(
         [session_tree.tool("exit 0\n")], env=session_tree.env
     ) as tool:
         monkeypatch.setattr(os, "kill", kill)
-        session.end(tool)
+        session.end(tool, "tool")
     assert sent == [
         (5, signal.SIGTERM),
         (6, signal.SIGTERM),
@@ -261,6 +266,72 @@ def test_a_member_started_as_another_is_killed_is_killed_too(
         (6, signal.SIGKILL),
         (7, signal.SIGKILL),
     ]
+    assert capfd.readouterr().err == ""
+
+
+@pytest.fixture
+def unended(
+    alive: subprocess.Popen[bytes],
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> str:
+    """Stand in a session two of whose members no signal ends; a third has gone.
+
+    Returns:
+        How a finding names the two: one `sleep` twice over.
+
+    """
+    as_task("audit:mutants")
+    monkeypatch.setattr(session, "GRACE", 1)
+    listed = [alive.pid, dead_pid(), alive.pid]
+    monkeypatch.setattr(session, "members", lambda _leader: listed)
+    monkeypatch.setattr(session, "signalled", lambda _pids, _number: None)
+    return f"{alive.pid} sleep 600, {alive.pid} sleep 600"
+
+
+def test_what_cannot_be_ended_is_a_finding_and_the_status_stands(
+    session_tree: sessions.Tree, unended: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One finding for the session; nothing is raised, and the run's status kept."""
+    before = findings.written()
+    assert ran(session_tree, "echo judged\nexit 3\n") == (3, "judged\n")
+    assert findings.written() == before + 1
+    said = f"audit:mutants: left running after tool: {unended}\n"
+    assert capfd.readouterr().err == said
+
+
+@pytest.mark.usefixtures("outer_stops", "unended")
+def test_a_stopped_leg_that_leaves_something_still_exits_for_its_stop(
+    session_tree: sessions.Tree,
+) -> None:
+    """The finding takes the place of no status: 128 and the signal's number."""
+    before = findings.written()
+    session_tree.env["TREE_STOP"] = "TERM"
+    with pytest.raises(SystemExit) as ended:
+        ran(session_tree, 'kill "-${TREE_STOP}" "${PPID}"\n')
+    assert ended.value.code == 143
+    assert findings.written() == before + 1
+
+
+def test_a_tool_that_cannot_be_ended_is_not_waited_for(
+    alive: subprocess.Popen[bytes], unended: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The tool itself is what is left: it is named, and the leg goes on."""
+    session.end(alive, "cargo")
+    assert alive.poll() is None
+    said = f"audit:mutants: left running after cargo: {unended}\n"
+    assert capfd.readouterr().err == said
+
+
+def test_a_command_that_is_no_text_is_still_named(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MacOS prints an argument's bytes as they are."""
+    stub = session_tree.folder / "ps"
+    stub.write_text("#!/bin/sh\nprintf 'sh a\\377b'\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
+    assert session.ps("-A") == "sh a\ufffdb"
 
 
 def test_a_stop_sent_to_the_legs_group_leaves_the_listing(
