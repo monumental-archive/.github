@@ -1605,6 +1605,8 @@ in that repository's history for that day.
   CI (#1906): each pull request is measured against its own base
   (`cargo-semver-checks`, a pgrx crate's features, each record), and a
   break its title and body do not declare is red on the pull request.
+  Whether they declare one is the release engine's answer: the task
+  hands the title and body to `stele derive commit`.
 - **A tracked file whose name contains `.snapshot.` is a compatibility
   record, one promise a line** (#3218). A pull request that changes or
   removes a line of one declares a break, and a release that lost a line

@@ -503,7 +503,7 @@ def test_the_job_carries_planned_shards_and_one_seed() -> None:
 
     One job since #1858: the canon runs the consumers' workflow
     through self-deep-tests.yml rather than a copy of the job. The
-    count is the plan's since #2160: the repository's shards.toml,
+    count is the plan's since #2160: the repository's GATE_SHARDS,
     else the canon's default.
     """
     path = CANON / ".github" / "workflows" / "repo-deep-tests.yml"

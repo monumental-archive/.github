@@ -377,10 +377,10 @@ red on any identifier a `REUSE.toml` names without its
 [#3134]: https://github.com/monumental-archive/.github/issues/3134
 [#3154]: https://github.com/monumental-archive/.github/issues/3154
 [#3155]: https://github.com/monumental-archive/.github/issues/3155
-[#3164]: https://github.com/monumental-archive/.github/issues/3164
 [#3176]: https://github.com/monumental-archive/.github/issues/3176
 [#3177]: https://github.com/monumental-archive/.github/issues/3177
 [#3217]: https://github.com/monumental-archive/.github/issues/3217
+[#3237]: https://github.com/monumental-archive/.github/issues/3237
 
 ### No number can be bought
 
@@ -412,16 +412,18 @@ red on any identifier a `REUSE.toml` names without its
      names the one mutant it explains, as the leg prints it with the
      arrow left out, and leaves every other on its line a survivor, a
      guard's record below aside; records for several mutants of one
-     line stack above it.
+     line stack above it, one for each, two of one name included.
      A line no test can run is an error return after a call that cannot
      fail for the inputs it is given. In Go its mutants are recorded as
      unreachable, in the same form ([#3134]):
      `//mutants:unreachable <type> <column> <original> <written> <reason>`,
      the reason saying which call cannot fail and why. An error guard
      after a call that cannot fail is recorded once, on the guard
-     ([#3155]): an `unreachable` record of its `branch_condition`
-     written `false`, above the `if`, explains the emptied body and the
-     body's own mutants too. A guard that a seam, a failing writer or a
+     ([#3155]): an `unreachable` record above the `if` names the
+     `empty_block` of its emptied body, and explains every other mutant
+     in the body that no test runs. Where the emptied body does not
+     compile, the record names the `branch_condition` written `false`
+     instead ([#3237]). A guard that a seam, a failing writer or a
      bad input can provoke takes a test. A record is the last resort,
      for a site already in its best form, and an equivalent one's reason
      says why no input can tell the two apart. A mutant that only makes
@@ -502,13 +504,35 @@ coverage ratchet (`ci:test`) and the property tests
 (`ci:properties`), so a pull request waits on its slowest leg, not on
 the sum, and a task added to one leg does not slow the others. Each
 leg runs on as many runners as the repository splits it into: a
-runner per task of its `test`, and the shard counts in its own
-tracked `shards.toml` (#2160). The test leg runs whole on each
-platform that file names (#2932), side by side; the lints and the
-properties read the source, the same on every platform, and keep one.
+runner per task of its `test`, and the shard counts in its Actions
+variable `GATE_SHARDS` (#2160, #3245). The test leg runs whole on each
+platform its tracked `shards.toml` names (#2932), side by side; the
+lints and the properties read the source, the same on every platform,
+and keep one.
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.
+
+`GATE_SHARDS` is TOML, set on a repository or on the organisation, a
+repository's own value replacing the organisation's whole, and a change
+to it holds from the next run that starts, with no commit:
+
+```toml
+lint = 4
+[test]
+"test:unit" = 4
+[properties]
+"test:python-properties" = 2
+[mutants]
+python = 2
+[deep-tests]
+python = 8
+```
+
+A task or a language it does not name gets the canon's default, one
+runner for a task. A name that is no task of the repository's is red on
+every run, so a task's count is added after the task has merged, and
+taken out before the task is removed or renamed.
 
 Mutation testing repeats the suite once per mutant, so the whole
 population runs weekly, on its own mutation workflow, apart from the
@@ -517,17 +541,17 @@ touch it, you kill it. In a repository that adopts a language's
 mutation, a job of the gate's own mutates what the change touches, on
 the runners its `[mutants]` count names, and a survivor there is red
 whether the change made it or it was already there. Each tool selects
-in its own way: cargo-mutants and StrykerJS by line, mutmut by function
-([#3089]) and gomu by file, so every mutant of a Python function or a Go
-file the change touches is judged ([#2698]). A Python function is
+in its own way: cargo-mutants, StrykerJS and gomu ([#3237]) by line, and
+mutmut by function ([#3089]), so every mutant of a Python function the
+change touches is judged ([#2698]). A Python function is
 touched when its text, from its first decorator to its last line,
 differs from the base's; a change to a module's constants, imports or
 docstring touches none. The verdict and the explanations at the site are the
 weekly run's. Each mutant's timeout is fixed for Rust, so the verdict
-does not depend on how fast the runner is; for Go it is the same figure,
-and longer for a package whose own tests are slow ([#3164]), beside a
-limit in CPU time learnt from the unmutated tests ([#3176]); for Python
-it is mutmut's own, in CPU time, which a loaded runner does not move; for
+does not depend on how fast the runner is; for Go it is gomu's own, ten
+times what the tests that reach the mutant took unmutated, and a mutant
+that loops is ended by a count ([#3237]); for Python it is mutmut's own,
+in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took and by how many mutants run at once ([#3154]), because under a
 fixed one a mutant whose tests take longer reads as killed. Each test
@@ -547,10 +571,16 @@ starts no more runners than there are mutants, up to the `[mutants]`
 count, and none for none. It holds the site records itself, so a change
 with no mutant cannot leave one stale.
 
-Go's runners share out the files. A job before them, `gate (go mutants
-listing)`, names the touched files that hold a mutant or a record of
-one, and no more runners start than there are of them, none where there
-are none (#3176).
+Go's runners share out the mutants, and none of them judges: gomu can deal
+a recorded mutant to one and what its record explains to another
+([#3237]). A job before them, `gate (go mutants listing)`, counts the
+mutants on the change's lines and starts one runner for every 20, up to the
+`[mutants]` count, and none for none, when it names a stale record on those
+lines itself ([#3176]). One job after them, `gate (go mutants)`, has gomu
+join their reports and gives the one verdict. In the gate a Go record is
+held stale only on a line the change adds; the weekly run holds them all,
+and there gomu gives some of its verdicts twice, by both of its engines, and
+a disagreement is red.
 
 A gain in one mutation leg is decided for all four (the
 [code standard](#code-standard), "One of several").

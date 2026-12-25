@@ -526,7 +526,7 @@ python = "3.15.3"
 # gremlins cannot produce, and a compile check that keeps a mutant that
 # does not build out of the killed count.
 #
-# BUILT FROM SOURCE BY THE REPOSITORY'S OWN GO, never the prebuilt
+# BUILT FROM SOURCE BY THE REPOSITORY'S OWN GO, never a prebuilt
 # release: gomu type-checks each file through export data that the
 # repository's `go` writes, and its importer is the one it was built
 # with. The v0.3.0 release binary is built with Go 1.24 and panicked on
@@ -538,11 +538,20 @@ python = "3.15.3"
 # LAZY, as cargo-mutants above: in a repository that adopts
 # (.gomuignore), the row of ci.yml's `gate` that saves the tool cache
 # installs it first (#3158), after the repository's own go pin.
-# repo-mutants.yml's `mutants-go` and ci.yml's `go-mutants` (#2977) and
-# `go-mutants-listing` (#3176) name it too: they find it there on an
+# repo-mutants.yml's `mutants-go` and `mutants-go-totals`, and ci.yml's
+# `go-mutants` (#2977), `go-mutants-listing` (#3176) and
+# `go-mutants-verdict` (#3237), name it too: they find it there on an
 # exact hit, and rebuild it off one, where the entry may hold a gomu
 # another Go built.
-"go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.0", lazy = true, lazy_bins = [
+#
+# A COMMIT, NOT A RELEASE (#3237): the version is the Go pseudo-version of
+# gomu's main at 2b8cab1f8f6ecea9cc5a4238be091383560dfd47, of 2026-12-25.
+# v0.3.0 builds a program for every mutant, runs every test of the package
+# against it and takes whole files. The one build per package, the tests
+# chosen for each mutant, `--changed-lines` and `--shard` the leg runs on
+# are in no release yet. The pin goes back to a release when one holds the
+# commit (#3210).
+"go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.1-0.20261225130408-2b8cab1f8f6e", lazy = true, lazy_bins = [
   "gomu",
 ] }
 # Go condition coverage (#1546): belt/coverage_go_branches.py, the
@@ -634,7 +643,8 @@ python = "3.15.3"
 #     global task below assembles it as the sum of three legs, `ci:lint`,
 #     `ci:test` and `ci:properties`, which the gate runs side by side
 #     (#1740), each across as many runners as the repository's tasks
-#     and its shards.toml split it into (#2160, belt/gate_shard.py).
+#     and its GATE_SHARDS variable split it into (#2160, #3245,
+#     belt/gate_shard.py).
 #     Repos do not define those either.
 #   - `lint:*` is claimed by the belt and wildcard-collected into
 #     `ci:lint`, so a linter added here is enforced in every repo with no
@@ -2315,14 +2325,14 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/rust-mutants"
 
 [tasks."test:go-mutants"]
-description = "Mutate the Go files a change touches: no unexplained surviving mutant in one"
+description = "Mutate the Go a change touches: no unexplained surviving mutant on a line it holds"
 dir = "{{cwd}}"
 # `test:rust-mutants`' pair for Go (#2977): `audit:mutants`' Go leg on
-# the files the change touches, since gomu selects by file and not by
-# line (belt/mutants_go.py). Run by ci.yml's `gate (go mutants)`, on the
-# files its listing job names (#3176), under the one switch, and not in
-# the `ci` sum. Guarded and skip-clean: no root `.gomuignore`, nothing
-# runs.
+# the lines the change adds, by gomu's own selection (#3237,
+# belt/mutants_go.py). Run by ci.yml's `gate (go mutants k/n)` jobs, as
+# many as the listing job says (#3176), whose reports one job judges, under
+# the one switch, and not in the `ci` sum. In a clone it judges its own
+# run. Guarded and skip-clean: no root `.gomuignore`, nothing runs.
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/go-mutants"
 
 [tasks."test:python-mutants"]
@@ -2365,7 +2375,7 @@ dir = "{{cwd}}"
 # reports what each property ran, and a run count, a seed or an
 # interruption that is not what the belt set is red (#3057); the belt
 # prints it with a digest of the examples, so two runs of one commit
-# print the same lines. A shard of this task (`shards.toml`) runs every
+# print the same lines. A shard of this task (GATE_SHARDS) runs every
 # file at a share of the runs. How the seed gets in is
 # typescript_properties.py's header: vitest refuses a setup file on its
 # command line, so a wrapper config imports the repository's own and

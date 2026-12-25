@@ -1,0 +1,566 @@
+{
+  "totalFiles": 1,
+  "processedFiles": 1,
+  "totalMutants": 21,
+  "killedMutants": 11,
+  "results": [
+    {
+      "mutant": {
+        "id": "08cec65fb36f",
+        "filePath": "a/a.go",
+        "line": 12,
+        "column": 5,
+        "startOffset": 267,
+        "endOffset": 272,
+        "nodeType": "BinaryExpr",
+        "type": "conditional_binary",
+        "mutator": "conditional",
+        "original": "\u003c",
+        "mutated": "\u003c=",
+        "description": "Replace \u003c with \u003c=",
+        "function": "Greater"
+      },
+      "status": "SURVIVED",
+      "output": "PASS\n",
+      "executionTime": 6,
+      "engine": "schemata",
+      "coveredBy": ["TestGreater"]
+    },
+    {
+      "mutant": {
+        "id": "5303fa974ae2",
+        "filePath": "a/a.go",
+        "line": 12,
+        "column": 11,
+        "startOffset": 273,
+        "endOffset": 288,
+        "nodeType": "BlockStmt",
+        "type": "empty_block",
+        "mutator": "empty_block",
+        "original": "{...}",
+        "mutated": "{}",
+        "description": "Remove all statements in block",
+        "function": "Greater"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestGreater (0.00s)\n    a_test.go:10: greater\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestGreater",
+      "coveredBy": ["TestGreater"]
+    },
+    {
+      "mutant": {
+        "id": "8bafeea2318b",
+        "filePath": "a/a.go",
+        "line": 22,
+        "column": 3,
+        "startOffset": 395,
+        "endOffset": 405,
+        "nodeType": "AssignStmt",
+        "type": "arithmetic_assign",
+        "mutator": "arithmetic",
+        "original": "+=",
+        "mutated": "/=",
+        "description": "Replace += with /=",
+        "function": "Count"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestCount (0.00s)\npanic: runtime error: integer divide by zero [recovered, repanicked]\n\ngoroutine 7 [running]:\ntesting.tRunner.func1.2({0x10481b118, 0x104855020})\n\t/goroot/src/testing/testing.go:2125 +0x1a0\ntesting.tRunner.func1()\n\t/goroot/src/testing/testing.go:2128 +0x2c8\npanic({0x10481b118?, 0x104855020?})\n\t/goroot/src/runtime/panic.go:859 +0x120\nexample.com/p/a.Count(0x4)\n\t/probe/a/a.go:22 +0x21c\nexample.com/p/a.TestCount(0x5813c74fa248)\n\t/probe/a/a_test.go:15 +0x3c\ntesting.tRunner(0x5813c74fa248, 0x1048388b0)\n\t/goroot/src/testing/testing.go:2195 +0xc4\ncreated by testing.(*T).Run in goroutine 1\n\t/goroot/src/testing/testing.go:2260 +0x3b8\n",
+      "executionTime": 7,
+      "engine": "schemata",
+      "exitCode": 2,
+      "killedBy": "TestCount",
+      "coveredBy": ["TestCount"]
+    },
+    {
+      "mutant": {
+        "id": "67d83d657767",
+        "filePath": "a/a.go",
+        "line": 24,
+        "column": 2,
+        "startOffset": 410,
+        "endOffset": 441,
+        "nodeType": "ForStmt",
+        "type": "loop_condition",
+        "mutator": "loop_condition",
+        "original": "total \u003e 9",
+        "mutated": "true",
+        "description": "Replace loop condition \"total \u003e 9\" with true",
+        "function": "Count"
+      },
+      "status": "TIMED_OUT",
+      "error": "The mutated code ran in a loop",
+      "executionTime": 17,
+      "engine": "schemata",
+      "exitCode": 87,
+      "coveredBy": ["TestCount"]
+    },
+    {
+      "mutant": {
+        "id": "6f76caf9eb79",
+        "filePath": "a/a.go",
+        "line": 24,
+        "column": 6,
+        "startOffset": 414,
+        "endOffset": 423,
+        "nodeType": "BinaryExpr",
+        "type": "conditional_binary",
+        "mutator": "conditional",
+        "original": "\u003e",
+        "mutated": "\u003e=",
+        "description": "Replace \u003e with \u003e=",
+        "function": "Count"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestCount (0.00s)\n    a_test.go:16: count\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestCount",
+      "coveredBy": ["TestCount"]
+    },
+    {
+      "mutant": {
+        "id": "84b6adb20779",
+        "filePath": "a/a.go",
+        "line": 25,
+        "column": 3,
+        "startOffset": 428,
+        "endOffset": 438,
+        "nodeType": "AssignStmt",
+        "type": "arithmetic_assign",
+        "mutator": "arithmetic",
+        "original": "-=",
+        "mutated": "+=",
+        "description": "Replace -= with +=",
+        "function": "Count"
+      },
+      "status": "TIMED_OUT",
+      "error": "The mutated code ran in a loop",
+      "executionTime": 14,
+      "engine": "schemata",
+      "exitCode": 87,
+      "coveredBy": ["TestCount"]
+    },
+    {
+      "mutant": {
+        "id": "4271f76ba1fa",
+        "filePath": "a/a.go",
+        "line": 25,
+        "column": 3,
+        "startOffset": 428,
+        "endOffset": 438,
+        "nodeType": "AssignStmt",
+        "type": "arithmetic_assign",
+        "mutator": "arithmetic",
+        "original": "-=",
+        "mutated": "*=",
+        "description": "Replace -= with *=",
+        "function": "Count"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestCount (0.00s)\n    a_test.go:16: count\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestCount",
+      "coveredBy": ["TestCount"]
+    },
+    {
+      "mutant": {
+        "id": "6cc5de6308bd",
+        "filePath": "a/a.go",
+        "line": 25,
+        "column": 12,
+        "startOffset": 437,
+        "endOffset": 438,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "9",
+        "mutated": "8",
+        "description": "Replace integer literal 9 with 8",
+        "function": "Count"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestCount (0.00s)\n    a_test.go:16: count\nFAIL\n",
+      "executionTime": 6,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestCount",
+      "coveredBy": ["TestCount"]
+    },
+    {
+      "mutant": {
+        "id": "6fdef7d63fd6",
+        "filePath": "a/a.go",
+        "line": 37,
+        "column": 9,
+        "startOffset": 911,
+        "endOffset": 927,
+        "nodeType": "BinaryExpr",
+        "type": "logical_binary",
+        "mutator": "logical",
+        "original": "\u0026\u0026",
+        "mutated": "left operand",
+        "description": "Replace \u0026\u0026 with left operand",
+        "function": "Often"
+      },
+      "status": "SURVIVED",
+      "output": "PASS\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "coveredBy": ["TestOften"]
+    },
+    {
+      "mutant": {
+        "id": "d3a5ee0b9000",
+        "filePath": "a/a.go",
+        "line": 37,
+        "column": 9,
+        "startOffset": 911,
+        "endOffset": 927,
+        "nodeType": "BinaryExpr",
+        "type": "logical_binary",
+        "mutator": "logical",
+        "original": "\u0026\u0026",
+        "mutated": "false",
+        "description": "Replace \u0026\u0026 with false",
+        "function": "Often"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestOften (0.00s)\n    a_test.go:22: often\nFAIL\n",
+      "executionTime": 6,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestOften",
+      "coveredBy": ["TestOften"]
+    },
+    {
+      "mutant": {
+        "id": "b4864c63c58b",
+        "filePath": "a/a.go",
+        "line": 37,
+        "column": 9,
+        "startOffset": 911,
+        "endOffset": 917,
+        "nodeType": "BinaryExpr",
+        "type": "logical_binary",
+        "mutator": "logical",
+        "original": "\u0026\u0026",
+        "mutated": "==",
+        "description": "Replace \u0026\u0026 with ==",
+        "function": "Often"
+      },
+      "status": "SURVIVED",
+      "output": "PASS\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "coveredBy": ["TestOften"]
+    },
+    {
+      "mutant": {
+        "id": "124390bca021",
+        "filePath": "a/a.go",
+        "line": 44,
+        "column": 23,
+        "startOffset": 1184,
+        "endOffset": 1185,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "1",
+        "mutated": "2",
+        "description": "Replace integer literal 1 with 2",
+        "function": "Write"
+      },
+      "status": "NOT_COVERED",
+      "engine": "schemata"
+    },
+    {
+      "mutant": {
+        "id": "5ea6ef2c4840",
+        "filePath": "a/a.go",
+        "line": 45,
+        "column": 10,
+        "startOffset": 1195,
+        "endOffset": 1203,
+        "nodeType": "BinaryExpr",
+        "type": "arithmetic_binary",
+        "mutator": "arithmetic",
+        "original": "*",
+        "mutated": "+",
+        "description": "Replace * with +",
+        "function": "Write"
+      },
+      "status": "NOT_COVERED",
+      "engine": "schemata"
+    },
+    {
+      "mutant": {
+        "id": "dec6ae783b6f",
+        "filePath": "a/a.go",
+        "line": 45,
+        "column": 10,
+        "startOffset": 1195,
+        "endOffset": 1203,
+        "nodeType": "BinaryExpr",
+        "type": "arithmetic_binary",
+        "mutator": "arithmetic",
+        "original": "*",
+        "mutated": "%",
+        "description": "Replace * with %",
+        "function": "Write"
+      },
+      "status": "NOT_COVERED",
+      "engine": "schemata"
+    },
+    {
+      "mutant": {
+        "id": "5e10ab83205f",
+        "filePath": "a/a.go",
+        "line": 52,
+        "column": 2,
+        "startOffset": 1283,
+        "endOffset": 1286,
+        "nodeType": "ExprStmt",
+        "type": "expression_removal",
+        "mutator": "expression_removal",
+        "original": "f()",
+        "mutated": "\u003cremoved\u003e",
+        "description": "Remove expression statement",
+        "function": "Each"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestCalls (0.00s)\n    a_test.go:35: calls\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestCalls",
+      "coveredBy": ["TestCalls"]
+    },
+    {
+      "mutant": {
+        "id": "6f88dfde7b9c",
+        "filePath": "a/a.go",
+        "line": 60,
+        "column": 2,
+        "startOffset": 1455,
+        "endOffset": 1540,
+        "nodeType": "IfStmt",
+        "type": "branch_condition",
+        "mutator": "branch",
+        "mutators": ["branch", "conditional"],
+        "original": "err != nil",
+        "mutated": "false",
+        "description": "Replace branch condition \"err != nil\" with false",
+        "function": "Calls"
+      },
+      "status": "SURVIVED",
+      "output": "PASS\n",
+      "executionTime": 4,
+      "engine": "schemata",
+      "coveredBy": ["TestCalls"]
+    },
+    {
+      "mutant": {
+        "id": "72325e052eda",
+        "filePath": "a/a.go",
+        "line": 60,
+        "column": 24,
+        "startOffset": 1477,
+        "endOffset": 1484,
+        "nodeType": "BlockStmt",
+        "type": "empty_block",
+        "mutator": "empty_block",
+        "mutators": ["empty_block", "statement_removal"],
+        "original": "{...}",
+        "mutated": "{}",
+        "description": "Remove all statements in block",
+        "function": "Calls"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestCalls (0.00s)\n    a_test.go:35: calls\nFAIL\n",
+      "executionTime": 4,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestCalls",
+      "coveredBy": ["TestCalls"]
+    },
+    {
+      "mutant": {
+        "id": "3e20f4eb350c",
+        "filePath": "a/a.go",
+        "line": 61,
+        "column": 14,
+        "startOffset": 1513,
+        "endOffset": 1514,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "1",
+        "mutated": "2",
+        "description": "Replace integer literal 1 with 2",
+        "function": "Calls"
+      },
+      "status": "NOT_COVERED",
+      "engine": "schemata"
+    },
+    {
+      "mutant": {
+        "id": "44f382818b98",
+        "filePath": "a/a.go",
+        "line": 69,
+        "column": 2,
+        "startOffset": 1670,
+        "endOffset": 1694,
+        "nodeType": "IfStmt",
+        "type": "branch_condition",
+        "mutator": "branch",
+        "original": "x \u003e 3",
+        "mutated": "true",
+        "description": "Replace branch condition \"x \u003e 3\" with true",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "ec43c12a3770",
+        "filePath": "a/a.go",
+        "line": 69,
+        "column": 5,
+        "startOffset": 1673,
+        "endOffset": 1678,
+        "nodeType": "BinaryExpr",
+        "type": "conditional_binary",
+        "mutator": "conditional",
+        "original": "\u003e",
+        "mutated": "!=",
+        "description": "Replace \u003e with !=",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "89d91d37ad2d",
+        "filePath": "a/a.go",
+        "line": 70,
+        "column": 10,
+        "startOffset": 1690,
+        "endOffset": 1691,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "3",
+        "mutated": "2",
+        "description": "Replace integer literal 3 with 2",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    }
+  ],
+  "files": {
+    "a/a.go": {
+      "filePath": "a/a.go",
+      "totalMutants": 21,
+      "killedMutants": 11,
+      "survived": 4,
+      "timedOut": 2,
+      "errors": 0,
+      "notViable": 0,
+      "notCovered": 4,
+      "mutationScore": 61.904761904761905
+    }
+  },
+  "duration": 11716645792,
+  "statistics": {
+    "killed": 11,
+    "survived": 4,
+    "notCovered": 4,
+    "timedOut": 2,
+    "errors": 0,
+    "notViable": 0,
+    "mutationTypes": {
+      "arithmetic": {
+        "total": 5,
+        "killed": 2,
+        "survived": 0,
+        "notCovered": 2
+      },
+      "boundary_value": {
+        "total": 4,
+        "killed": 2,
+        "survived": 0,
+        "notCovered": 2
+      },
+      "branch": {
+        "total": 2,
+        "killed": 1,
+        "survived": 1
+      },
+      "conditional": {
+        "total": 3,
+        "killed": 2,
+        "survived": 1
+      },
+      "empty_block": {
+        "total": 2,
+        "killed": 2,
+        "survived": 0
+      },
+      "expression_removal": {
+        "total": 1,
+        "killed": 1,
+        "survived": 0
+      },
+      "logical": {
+        "total": 3,
+        "killed": 1,
+        "survived": 2
+      },
+      "loop_condition": {
+        "total": 1,
+        "killed": 0,
+        "survived": 0
+      }
+    },
+    "mutationScore": 61.904761904761905
+  },
+  "timestamp": "2026-12-25T21:49:34.921463Z",
+  "version": "0.1.0",
+  "part": {
+    "index": 2,
+    "count": 3,
+    "gomu": "github.com/sivchari/gomu@v0.0.0-20261225130408-2b8cab1f8f6e 2b8cab1f8f6ecea9cc5a4238be091383560dfd47",
+    "commit": "e67f4085015d5094860f2c5c15160566f74c21b4",
+    "options": "engine=schemata select-tests=true all-mutants=false timeout=600",
+    "mutants": 63,
+    "mutantsHash": "348d6388c80c7f4e46eeafabc973d0c3a4cd94759b88eb2bdfcabcb73f8c9c1e",
+    "codeHash": "88d2074e6bf8b91750ff7fcb22624c75b084a922773d92cec076cde2e1df1697",
+    "leftOut": 7
+  },
+  "mutationScore": 61.904761904761905,
+  "survivedMutants": 4
+}

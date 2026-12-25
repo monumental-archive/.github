@@ -45,8 +45,9 @@ SWITCHED = "- name: Name the mutation jobs the switch skipped"
 # #3176).
 WAITING = ("rust", "go")
 LISTED = (*WAITING, "typescript")
+# The languages whose runners judge nothing, and one job does after them.
+JUDGED = ("go", "typescript")
 VERDICT = "typescript-mutants-verdict"
-VERDICT_LINE = "typescript mutants verdict"
 LISTING = "typescript-mutants-listing"
 LISTING_LINE = "typescript mutants listing"
 # One language of that step's list, and its expression.
@@ -100,7 +101,7 @@ class Verdict(TypedDict, total=False):
     due: str
     mutants: dict[str, tuple[str, str]]
     listed: dict[str, tuple[str, str]]
-    judged: tuple[str, str]
+    judged: dict[str, tuple[str, str]]
 
 
 def verdict(
@@ -127,10 +128,10 @@ def verdict(
     mutants = dict.fromkeys(LANGUAGES, ("skipped", "false")) | options.get(
         "mutants", {}
     )
-    # The listings (#3115, #3175) and TypeScript's verdict (#2996), the
-    # same way.
+    # The listings (#3115, #3175) and the verdicts over the runners of Go
+    # (#3237) and TypeScript (#2996), the same way.
     listed = dict.fromkeys(LISTED, ("skipped", "false")) | options.get("listed", {})
-    judged, judged_due = options.get("judged", ("skipped", "false"))
+    judged = dict.fromkeys(JUDGED, ("skipped", "false")) | options.get("judged", {})
     results = "\n".join([
         f"plan={plan}",
         f"gate={gate}",
@@ -142,7 +143,10 @@ def verdict(
             f"{name} mutants listing={got}={due_}"
             for name, (got, due_) in listed.items()
         ),
-        f"{VERDICT_LINE}={judged}={judged_due}",
+        *(
+            f"{name} mutants verdict={got}={due_}"
+            for name, (got, due_) in judged.items()
+        ),
     ])
     return subprocess.run(
         ["bash", "-c", step_script()],
@@ -490,43 +494,51 @@ def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
     assert f"{unswitched(language)} && vars.GATE_MUTANTS != 'off'" == planned
 
 
-# TypeScript's one verdict (#2996), a job of its own over every runner's
-# result: a runner's red must not skip it, and it is due where they are.
+# Go's and TypeScript's one verdict (#3237, #2996), a job of its own over
+# every runner's result: a runner's red must not skip it, and it is due where
+# they are.
+@pytest.mark.parametrize("language", JUDGED)
 @pytest.mark.parametrize("ran", ["success", "failure", "cancelled"])
 def test_a_verdict_job_that_passed_after_its_runners(
-    ran: str, env: support.Env
+    language: str, ran: str, env: support.Env
 ) -> None:
     """Green only where the runners are too: a clean verdict hides no red one."""
     done = verdict(
         "success",
         "success",
         "success",
-        mutants={"typescript": (ran, "true")},
-        judged=("success", "true"),
+        mutants={language: (ran, "true")},
+        judged={language: ("success", "true")},
         env=env,
     )
     assert done.returncode == (0 if ran == "success" else 1), done.stderr
 
 
+@pytest.mark.parametrize("language", JUDGED)
 @pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
-def test_a_verdict_job_that_did_not_pass_is_red(result: str, env: support.Env) -> None:
+def test_a_verdict_job_that_did_not_pass_is_red(
+    language: str, result: str, env: support.Env
+) -> None:
     """Due and not green, whatever its runners were: red, by name."""
     done = verdict(
         "success",
         "success",
         "success",
-        mutants={"typescript": ("success", "true")},
-        judged=(result, "true"),
+        mutants={language: ("success", "true")},
+        judged={language: (result, "true")},
         env=env,
     )
     assert done.returncode == 1, done.stderr
     assert done.stdout == (
         "::error::a job the gate needs did not succeed\n"
-        f"  job typescript\\ mutants\\ verdict: {result}\n"
+        f"  job {language}\\ mutants\\ verdict: {result}\n"
     )
 
 
-def test_the_verdict_job_is_required_and_due_as_its_runners_are() -> None:
+@pytest.mark.parametrize("language", JUDGED)
+def test_the_verdict_job_is_required_and_due_as_its_runners_are(
+    language: str,
+) -> None:
     """`always()` and the runners' own condition, asked alike by `ci`.
 
     So it runs after a red or cancelled runner, and is skipped, with them
@@ -534,10 +546,12 @@ def test_the_verdict_job_is_required_and_due_as_its_runners_are() -> None:
     condition for each event and for the switch).
     """
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    runners = condition("typescript")
-    assert asked_by(VERDICT) == f"always() && {runners}"
-    assert jobs[VERDICT]["needs"] == ["plan", LISTING, "typescript-mutants"]
-    assert required(VERDICT_LINE, VERDICT, runners)
+    runners = condition(language)
+    job = f"{language}-mutants-verdict"
+    assert asked_by(job) == f"always() && {runners}"
+    waits = ["plan", f"{language}-mutants-listing", f"{language}-mutants"]
+    assert jobs[job]["needs"] == waits
+    assert required(f"{language} mutants verdict", job, runners)
 
 
 # TypeScript's listing (#3115), one job before more than one runner.
@@ -574,7 +588,7 @@ def listed_run(
         "success",
         listed={"typescript": (listed[0], row("listing")[1])},
         mutants={"typescript": row("runners")},
-        judged=row("verdict"),
+        judged={"typescript": row("verdict")},
         env=env,
     )
     return dues, done
@@ -713,18 +727,14 @@ def test_a_listing_that_did_not_pass_is_red_by_name(
     )
 
 
-# Go's runners share out files, so the listing hands those on too, and
-# they read the plan's `test-slot` themselves.
+# Go's runners read the plan's `test-slot` themselves.
 @pytest.mark.parametrize(
-    ("language", "needs", "outputs"),
-    [
-        ("rust", "rust-mutants-listing", ("count", "shards", "of")),
-        ("go", ["plan", "go-mutants-listing"], ("files", "count", "shards", "of")),
-    ],
+    ("language", "needs"),
+    [("rust", "rust-mutants-listing"), ("go", ["plan", "go-mutants-listing"])],
     ids=WAITING,
 )
 def test_the_runners_are_what_the_listing_names(
-    language: str, needs: str | list[str], outputs: tuple[str, ...]
+    language: str, needs: str | list[str]
 ) -> None:
     """Its shards are the matrix, and its count is every runner's `n`."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
@@ -740,45 +750,59 @@ def test_the_runners_are_what_the_listing_names(
     plan = f"needs.plan.outputs.{language}-mutants-of"
     assert last["env"] == {"RUNNERS": f"${{{{ {plan} }}}}"}
     assert listing["outputs"] == {
-        name: f"${{{{ steps.{last['id']}.outputs.{name} }}}}" for name in outputs
+        name: f"${{{{ steps.{last['id']}.outputs.{name} }}}}"
+        for name in ("count", "shards", "of")
     }
     said = f"needs.{job}.outputs"
     strategy = decoded.as_object(runners["strategy"], "strategy")
     assert strategy["matrix"] == {"shard": f"${{{{ fromJSON({said}.shards) }}}}"}
-    files = {"MUTANTS_FILES": f"${{{{ {said}.files }}}}"} if "files" in outputs else {}
-    assert workflow_yaml.steps(runners)[-1]["env"] == {
-        "MUTANTS_SHARD": f"${{{{ matrix.shard }}}}/${{{{ {said}.of }}}}",
-        **files,
-    }
+    (leg,) = [
+        env
+        for step in workflow_yaml.steps(runners)
+        if "MUTANTS_SHARD" in (env := decoded.as_object(step.get("env", {}), "env"))
+    ]
+    assert leg["MUTANTS_SHARD"] == f"${{{{ matrix.shard }}}}/${{{{ {said}.of }}}}"
 
 
-def test_gos_listing_job_installs_as_a_runner_does() -> None:
-    """The same steps and the same environment, up to the leg's own step."""
+def test_gos_listing_and_verdict_install_as_a_runner_does() -> None:
+    """The same steps and the same environment, up to each job's own."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    listing, runners = jobs["go-mutants-listing"], jobs["go-mutants"]
-    assert workflow_yaml.steps(listing)[:-1] == workflow_yaml.steps(runners)[:-1]
-    assert listing["env"] == runners["env"]
+    runners = jobs["go-mutants"]
+    installs = workflow_yaml.steps(jobs["go-mutants-listing"])[:-1]
+    for job in ("go-mutants-listing", "go-mutants", "go-mutants-verdict"):
+        assert workflow_yaml.steps(jobs[job])[: len(installs)] == installs
+        assert jobs[job]["env"] == runners["env"]
 
 
-def test_the_verdict_job_reads_what_every_runner_kept() -> None:
-    """The runners' artifacts, red or not, are what the verdict judges."""
+@pytest.mark.parametrize(
+    ("language", "flat", "asked"),
+    [("go", None, "verdict --gate"), ("typescript", True, "verdict")],
+    ids=JUDGED,
+)
+def test_the_verdict_job_reads_what_every_runner_kept(
+    language: str, *, flat: bool | None, asked: str
+) -> None:
+    """The runners' artifacts, red or not, are what the verdict judges.
+
+    Go's reports share one name, so each keeps its artifact's directory.
+    """
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    kept = workflow_yaml.steps(jobs["typescript-mutants"])[-2:]
+    kept = workflow_yaml.steps(jobs[f"{language}-mutants"])[-2:]
     ran = decoded.as_object(kept[0]["env"], "env")
     upload = decoded.as_object(kept[1]["with"], "with")
     assert ran["MUTANTS_SUMMARY_DIR"] == upload["path"]
     assert kept[1]["if"] == "${{ !cancelled() }}"
-    assert upload["name"] == "typescript-mutants-${{ matrix.shard }}"
-    _, gathered, judged = workflow_yaml.steps(jobs[VERDICT])
+    assert upload["name"] == f"{language}-mutants-${{{{ matrix.shard }}}}"
+    *_, gathered, judged = workflow_yaml.steps(jobs[f"{language}-mutants-verdict"])
     download = decoded.as_object(gathered["with"], "with")
-    assert (download["pattern"], download["merge-multiple"]) == (
-        "typescript-mutants-*",
-        True,
+    assert (download["pattern"], download.get("merge-multiple")) == (
+        f"{language}-mutants-*",
+        flat,
     )
     results = decoded.as_object(judged["env"], "env")["RESULTS"]
     assert results == download["path"]
     assert judged["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript verdict'
+        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" mutants-{language} {asked}'
         ' "${RESULTS}"'
     )
 

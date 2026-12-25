@@ -1,0 +1,530 @@
+{
+  "totalFiles": 1,
+  "processedFiles": 1,
+  "totalMutants": 20,
+  "killedMutants": 7,
+  "results": [
+    {
+      "mutant": {
+        "id": "590d2c206efd",
+        "filePath": "/probe/a/a.go",
+        "line": 67,
+        "column": 25,
+        "startOffset": 1635,
+        "endOffset": 1640,
+        "nodeType": "BinaryExpr",
+        "type": "arithmetic_binary",
+        "mutator": "arithmetic",
+        "original": "+",
+        "mutated": "-",
+        "description": "Replace + with -",
+        "function": "Pick"
+      },
+      "status": "NOT_VIABLE",
+      "output": "/probe/a/a.go:74:7: invalid argument: index 0 out of bounds [0:0]",
+      "error": "Compilation failed: /probe/a/a.go:74:7: invalid argument: index 0 out of bounds [0:0]"
+    },
+    {
+      "mutant": {
+        "id": "df6f985f6430",
+        "filePath": "/probe/a/a.go",
+        "line": 67,
+        "column": 25,
+        "startOffset": 1635,
+        "endOffset": 1640,
+        "nodeType": "BinaryExpr",
+        "type": "arithmetic_binary",
+        "mutator": "arithmetic",
+        "original": "+",
+        "mutated": "*",
+        "description": "Replace + with *",
+        "function": "Pick"
+      },
+      "status": "ERROR",
+      "output": "# example.com/p/a [example.com/p/a.test]\n./a_test.go:40:51: invalid argument: index 1 out of bounds [0:1]\n[build failed]\n",
+      "error": "failed to build the tests: exit status 1",
+      "executionTime": 144,
+      "engine": "overlay"
+    },
+    {
+      "mutant": {
+        "id": "1b84348205b7",
+        "filePath": "/probe/a/a.go",
+        "line": 67,
+        "column": 25,
+        "startOffset": 1635,
+        "endOffset": 1636,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "1",
+        "mutated": "2",
+        "description": "Replace integer literal 1 with 2",
+        "function": "Pick"
+      },
+      "status": "SURVIVED",
+      "change": "the constant `1` became `2`.",
+      "output": "PASS\n",
+      "executionTime": 524,
+      "engine": "overlay"
+    },
+    {
+      "mutant": {
+        "id": "ed82760a86bd",
+        "filePath": "/probe/a/a.go",
+        "line": 67,
+        "column": 25,
+        "startOffset": 1635,
+        "endOffset": 1636,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "1",
+        "mutated": "0",
+        "description": "Replace integer literal 1 with 0",
+        "function": "Pick"
+      },
+      "status": "ERROR",
+      "output": "# example.com/p/a [example.com/p/a.test]\n./a_test.go:40:51: invalid argument: index 1 out of bounds [0:1]\n[build failed]\n",
+      "error": "failed to build the tests: exit status 1",
+      "executionTime": 149,
+      "engine": "overlay"
+    },
+    {
+      "mutant": {
+        "id": "aecb34fecc93",
+        "filePath": "/probe/a/a.go",
+        "line": 67,
+        "column": 29,
+        "startOffset": 1639,
+        "endOffset": 1640,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "1",
+        "mutated": "2",
+        "description": "Replace integer literal 1 with 2",
+        "function": "Pick"
+      },
+      "status": "SURVIVED",
+      "change": "the constant `1` became `2`.",
+      "output": "PASS\n",
+      "executionTime": 323,
+      "engine": "overlay"
+    },
+    {
+      "mutant": {
+        "id": "68898a89a533",
+        "filePath": "/probe/a/a.go",
+        "line": 67,
+        "column": 29,
+        "startOffset": 1639,
+        "endOffset": 1640,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "1",
+        "mutated": "0",
+        "description": "Replace integer literal 1 with 0",
+        "function": "Pick"
+      },
+      "status": "ERROR",
+      "output": "# example.com/p/a [example.com/p/a.test]\n./a_test.go:40:51: invalid argument: index 1 out of bounds [0:1]\n[build failed]\n",
+      "error": "failed to build the tests: exit status 1",
+      "executionTime": 99,
+      "engine": "overlay"
+    },
+    {
+      "mutant": {
+        "id": "3cdeefc08c76",
+        "filePath": "/probe/a/a.go",
+        "line": 68,
+        "column": 2,
+        "startOffset": 1649,
+        "endOffset": 1669,
+        "nodeType": "ForStmt",
+        "type": "loop_condition",
+        "mutator": "loop_condition",
+        "mutators": ["loop_condition", "conditional"],
+        "original": "x \u003e 3",
+        "mutated": "false",
+        "description": "Replace loop condition \"x \u003e 3\" with false",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "5c2cfb3e7ba6",
+        "filePath": "/probe/a/a.go",
+        "line": 68,
+        "column": 2,
+        "startOffset": 1649,
+        "endOffset": 1669,
+        "nodeType": "ForStmt",
+        "type": "loop_condition",
+        "mutator": "loop_condition",
+        "original": "x \u003e 3",
+        "mutated": "true",
+        "description": "Replace loop condition \"x \u003e 3\" with true",
+        "function": "Pick"
+      },
+      "status": "TIMED_OUT",
+      "error": "The mutated code ran in a loop",
+      "executionTime": 17,
+      "engine": "schemata",
+      "exitCode": 87,
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "2d338ef3ba46",
+        "filePath": "/probe/a/a.go",
+        "line": 68,
+        "column": 6,
+        "startOffset": 1653,
+        "endOffset": 1658,
+        "nodeType": "BinaryExpr",
+        "type": "conditional_binary",
+        "mutator": "conditional",
+        "original": "\u003e",
+        "mutated": "\u003e=",
+        "description": "Replace \u003e with \u003e=",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "ec43c12a3770",
+        "filePath": "/probe/a/a.go",
+        "line": 68,
+        "column": 6,
+        "startOffset": 1653,
+        "endOffset": 1658,
+        "nodeType": "BinaryExpr",
+        "type": "conditional_binary",
+        "mutator": "conditional",
+        "original": "\u003e",
+        "mutated": "!=",
+        "description": "Replace \u003e with !=",
+        "function": "Pick"
+      },
+      "status": "TIMED_OUT",
+      "error": "The mutated code ran in a loop",
+      "executionTime": 16,
+      "engine": "schemata",
+      "exitCode": 87,
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "c52cc512c2cb",
+        "filePath": "/probe/a/a.go",
+        "line": 68,
+        "column": 10,
+        "startOffset": 1657,
+        "endOffset": 1658,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "3",
+        "mutated": "4",
+        "description": "Replace integer literal 3 with 4",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "c41519bf230b",
+        "filePath": "/probe/a/a.go",
+        "line": 68,
+        "column": 12,
+        "startOffset": 1659,
+        "endOffset": 1669,
+        "nodeType": "BlockStmt",
+        "type": "empty_block",
+        "mutator": "empty_block",
+        "mutators": ["empty_block", "statement_removal"],
+        "original": "{...}",
+        "mutated": "{}",
+        "description": "Remove all statements in block",
+        "function": "Pick"
+      },
+      "status": "TIMED_OUT",
+      "error": "The mutated code ran in a loop",
+      "executionTime": 16,
+      "engine": "schemata",
+      "exitCode": 87,
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "ed7cd8b83c61",
+        "filePath": "/probe/a/a.go",
+        "line": 69,
+        "column": 3,
+        "startOffset": 1663,
+        "endOffset": 1666,
+        "nodeType": "IncDecStmt",
+        "type": "arithmetic_incdec",
+        "mutator": "arithmetic",
+        "original": "--",
+        "mutated": "++",
+        "description": "Replace -- with ++",
+        "function": "Pick"
+      },
+      "status": "TIMED_OUT",
+      "error": "The mutated code ran in a loop",
+      "executionTime": 14,
+      "engine": "schemata",
+      "exitCode": 87,
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "c1d109cc8265",
+        "filePath": "/probe/a/a.go",
+        "line": 71,
+        "column": 2,
+        "startOffset": 1671,
+        "endOffset": 1692,
+        "nodeType": "IfStmt",
+        "type": "branch_condition",
+        "mutator": "branch",
+        "original": "x \u003c 0",
+        "mutated": "true",
+        "description": "Replace branch condition \"x \u003c 0\" with true",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 4,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "13984518ae57",
+        "filePath": "/probe/a/a.go",
+        "line": 71,
+        "column": 5,
+        "startOffset": 1674,
+        "endOffset": 1679,
+        "nodeType": "BinaryExpr",
+        "type": "conditional_binary",
+        "mutator": "conditional",
+        "original": "\u003c",
+        "mutated": "\u003c=",
+        "description": "Replace \u003c with \u003c=",
+        "function": "Pick"
+      },
+      "status": "SURVIVED",
+      "change": "`x \u003c 0` became `x \u003c= 0`.",
+      "output": "PASS\n",
+      "executionTime": 6,
+      "engine": "schemata",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "a4e7eabd38bb",
+        "filePath": "/probe/a/a.go",
+        "line": 71,
+        "column": 5,
+        "startOffset": 1674,
+        "endOffset": 1679,
+        "nodeType": "BinaryExpr",
+        "type": "conditional_binary",
+        "mutator": "conditional",
+        "original": "\u003c",
+        "mutated": "!=",
+        "description": "Replace \u003c with !=",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 6,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "5b11124170c8",
+        "filePath": "/probe/a/a.go",
+        "line": 71,
+        "column": 11,
+        "startOffset": 1680,
+        "endOffset": 1692,
+        "nodeType": "BlockStmt",
+        "type": "empty_block",
+        "mutator": "empty_block",
+        "mutators": ["empty_block", "assignment_removal"],
+        "original": "{...}",
+        "mutated": "{}",
+        "description": "Remove all statements in block",
+        "function": "Pick"
+      },
+      "status": "NOT_COVERED",
+      "change": "the block is emptied.",
+      "engine": "schemata"
+    },
+    {
+      "mutant": {
+        "id": "63c4877ebffd",
+        "filePath": "/probe/a/a.go",
+        "line": 72,
+        "column": 7,
+        "startOffset": 1688,
+        "endOffset": 1689,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "0",
+        "mutated": "1",
+        "description": "Replace integer literal 0 with 1",
+        "function": "Pick"
+      },
+      "status": "NOT_COVERED",
+      "change": "the constant `0` became `1`.",
+      "engine": "schemata"
+    },
+    {
+      "mutant": {
+        "id": "aac9d540a9fe",
+        "filePath": "/probe/a/a.go",
+        "line": 74,
+        "column": 2,
+        "startOffset": 1694,
+        "endOffset": 1705,
+        "nodeType": "AssignStmt",
+        "type": "assignment_removal",
+        "mutator": "assignment_removal",
+        "original": "held[0]",
+        "mutated": "\u003cremoved\u003e",
+        "description": "Remove assignment statement",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 5,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    },
+    {
+      "mutant": {
+        "id": "ce98f7a8d86c",
+        "filePath": "/probe/a/a.go",
+        "line": 74,
+        "column": 7,
+        "startOffset": 1699,
+        "endOffset": 1700,
+        "nodeType": "BasicLit",
+        "type": "boundary_value",
+        "mutator": "boundary_value",
+        "original": "0",
+        "mutated": "1",
+        "description": "Replace integer literal 0 with 1",
+        "function": "Pick"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestPick (0.00s)\n    a_test.go:41: pick\nFAIL\n",
+      "executionTime": 4,
+      "engine": "schemata",
+      "exitCode": 1,
+      "killedBy": "TestPick",
+      "coveredBy": ["TestPick"]
+    }
+  ],
+  "files": {
+    "/probe/a/a.go": {
+      "filePath": "/probe/a/a.go",
+      "totalMutants": 20,
+      "killedMutants": 7,
+      "survived": 3,
+      "timedOut": 4,
+      "errors": 3,
+      "notViable": 1,
+      "notCovered": 2,
+      "mutationScore": 68.75
+    }
+  },
+  "duration": 2286936750,
+  "statistics": {
+    "killed": 7,
+    "survived": 3,
+    "notCovered": 2,
+    "timedOut": 4,
+    "errors": 3,
+    "notViable": 1,
+    "mutationTypes": {
+      "arithmetic": {
+        "total": 3,
+        "killed": 0,
+        "survived": 0
+      },
+      "assignment_removal": {
+        "total": 1,
+        "killed": 1,
+        "survived": 0
+      },
+      "boundary_value": {
+        "total": 7,
+        "killed": 2,
+        "survived": 2,
+        "notCovered": 1
+      },
+      "branch": {
+        "total": 1,
+        "killed": 1,
+        "survived": 0
+      },
+      "conditional": {
+        "total": 4,
+        "killed": 2,
+        "survived": 1
+      },
+      "empty_block": {
+        "total": 2,
+        "killed": 0,
+        "survived": 0,
+        "notCovered": 1
+      },
+      "loop_condition": {
+        "total": 2,
+        "killed": 1,
+        "survived": 0
+      }
+    },
+    "mutationScore": 68.75
+  },
+  "timestamp": "2026-12-25T21:49:46.218888Z",
+  "version": "0.1.0",
+  "mutationScore": 68.75,
+  "survivedMutants": 3
+}

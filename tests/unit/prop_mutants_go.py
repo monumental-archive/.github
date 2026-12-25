@@ -1,7 +1,7 @@
 """mutants_go.py's readers and survivor classes, on inputs nobody wrote.
 
 The properties of `test_mutants_go.py`'s fixed rows (#1555), over
-generated Go files, coverage profiles and gomu results:
+generated Go files and gomu results:
 
 - Round trip (T): a comment that records a mutant, of either mark, in a
   file's text reads back as its path, line, mark, mutator, column,
@@ -11,20 +11,13 @@ generated Go files, coverage profiles and gomu results:
 - Round trip (T): the word that spells a mutant's text holds no
   whitespace and decodes back to the text, for any text, so no two
   texts share one.
-- Round trip (T): a `set`-mode profile's blocks read back as their
-  first and last places, each with whether it ran, under the file's path
-  from the root; a block in a package outside the shard is dropped.
 - Invariance (V): a path relative to the root and back is the path.
-- Invariance (V): the profile says a line did not run where blocks hold
-  it and none of them ran, and not where any of them ran or where none
-  holds it, whatever other blocks the file has and in whatever order.
-- Invariance (V): a surviving mutant with a sound record that names it
-  at its site is explained, under `unreachable` where its line's block
-  did not run and under `equivalent` where it ran or the profile is
-  silent; without one it is not covered on the first line and survives
-  on the others, however near another record comes (its line, mark,
-  mutator, column, original or written text alone may differ), whatever
-  order the records come in.
+- Invariance (V): a mutant no test noticed is explained by a sound record
+  that names it at its site, under `unreachable` where gomu reports it
+  NOT_COVERED and under `equivalent` where it reports it SURVIVED; without
+  one it is red as what gomu reported, however near another record comes
+  (its line, mark, mutator, column, original or written text alone may
+  differ), whatever order the records come in.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -55,7 +48,6 @@ MARK = st.sampled_from(mg.Mark)
 PLACED = st.tuples(st.integers(1, 200), MARK, NAME)
 Placed = tuple[int, mg.Mark, mg.Name]
 Line = tuple[str, mg.Mark, mg.Name, str] | None
-Profile = tuple[str, dict[str, str], dict[str, list[mg.Block]]]
 
 
 WORDED = re.compile(r"\\(?:u(?P<code>[0-9a-f]{4})|(?P<sign>.))")
@@ -119,68 +111,6 @@ def test_records_read_back(path: str, lines: list[Line]) -> None:
     ]
 
 
-def lines_of(lines: range, *, ran: bool) -> mg.Block:
-    """Make a block that holds some whole lines.
-
-    Returns:
-        The block, from its first line's first column.
-
-    """
-    return mg.Block(mg.Place(lines.start, 1), mg.Place(lines.stop - 1, 99), ran)
-
-
-def draw_profile(draw: st.DrawFn) -> Profile:
-    """Write a coverage profile over some packages.
-
-    Returns:
-        The profile, the import path to directory map, and the blocks
-        it should read back as.
-
-    """
-    packages = draw(
-        st.dictionaries(
-            st.from_regex(r"example\.com/m(/[a-z]{1,4}){0,2}", fullmatch=True),
-            st.one_of(
-                st.just(""), st.from_regex(r"[a-z]{1,4}(/[a-z]{1,4})?", fullmatch=True)
-            ),
-            min_size=1,
-            max_size=3,
-        )
-    )
-    known = sorted(packages)
-    lines = ["mode: set"]
-    expected: dict[str, list[mg.Block]] = {}
-    for _ in range(draw(st.integers(0, 8))):
-        package = draw(st.sampled_from([*known, "example.com/other"]))
-        base = draw(SEGMENT) + ".go"
-        start = draw(st.integers(1, 500))
-        end = start + draw(st.integers(0, 40))
-        first, last = draw(COLUMN), draw(COLUMN)
-        count = draw(st.integers(0, 3))
-        lines.append(
-            f"{package}/{base}:{start}.{first},{end}.{last}"
-            f" {draw(st.integers(1, 9))} {count}"
-        )
-        directory = packages.get(package)
-        if directory is not None:
-            path = f"{directory}/{base}" if directory else base
-            expected.setdefault(path, []).append(
-                mg.Block(mg.Place(start, first), mg.Place(end, last), count > 0)
-            )
-    return "\n".join(lines) + "\n", packages, expected
-
-
-profile = st.composite(draw_profile)
-
-
-# Every block, under the path from the root.
-@given(profile())
-def test_profile_reads_back(drawn: Profile) -> None:
-    """Foreign blocks dropped; the rest with their places, run or not."""
-    text, packages, expected = drawn
-    assert mg.read_coverage(text, packages) == expected
-
-
 # A path from the root, as the leg spells the root: a resolved Path's.
 @given(PATH, st.lists(SEGMENT, min_size=1, max_size=3))
 def test_relative_strips_the_root(path: str, root: list[str]) -> None:
@@ -216,21 +146,7 @@ def draw_near(draw: st.DrawFn) -> tuple[Placed, list[Placed]]:
 near_records = st.composite(draw_near)
 
 
-# What the blocks that hold a line say, among others that do not.
-@given(st.data(), st.integers(1, 200), st.lists(st.booleans(), max_size=4))
-def test_a_line_is_read_from_the_blocks_that_hold_it(
-    data: st.DataObject, line: int, holding: list[bool]
-) -> None:
-    """Not run: held, and by no block that ran. Silence does not say so."""
-    below = st.builds(lines_of, st.just(range(line)), ran=st.booleans())
-    above = st.builds(lines_of, st.just(range(line + 1, line + 9)), ran=st.booleans())
-    others = data.draw(st.lists(st.one_of(below, above), max_size=4))
-    held = [lines_of(range(line, line + 1), ran=ran) for ran in holding]
-    blocks = data.draw(st.permutations([*held, *others]))
-    assert mg.not_run(blocks, line) is (bool(holding) and True not in holding)
-
-
-# Explained, or a survivor or not covered by what the profile says of the line.
+# Explained, or a survivor or not covered as gomu reports it.
 @given(st.data(), PATH, near_records(), st.sampled_from(["explained", "red"]))
 def test_three_classes(
     data: st.DataObject,
@@ -238,7 +154,7 @@ def test_three_classes(
     drawn: tuple[Placed, list[Placed]],
     how: str,
 ) -> None:
-    """The class follows coverage and a sound record under the mark it takes."""
+    """The class follows gomu's status and a sound record under its mark."""
     placed, others = drawn
     records = data.draw(
         st.permutations([
@@ -250,23 +166,20 @@ def test_three_classes(
     )
     line, mark, name = placed
     unrun = mark is mg.Mark.UNREACHABLE
-    # The line below is in a block that ran, whatever this one is in.
-    blocks = [lines_of(range(line + 1, line + 2), ran=True)]
-    if unrun or data.draw(st.booleans()):
-        blocks.append(lines_of(range(line, line + 1), ran=not unrun))
-    shard = mg.Shard("/r", {path}, {path}, {path: blocks}, records)
-    verdict = mg.Verdict()
     mutant = mg.Mutant(
-        f"/r/{path}",
+        path,
         line,
         name.column,
         name.kind,
         text_of(name.original),
         text_of(name.written),
+        1,
+        2,
     )
-    verdict.survivors.append(mg.survivor(shard, path, mutant))
-    mg.explain(shard, verdict)
-    red = [f"{path}:{mutant.spelled}"] if how == "red" else []
+    status = "NOT_COVERED" if unrun else "SURVIVED"
+    verdict = mg.classify([mg.Result(mutant, status, "", "")])
+    mg.explain(mg.sound(records, {path}), verdict, None)
+    red = [mutant.spelled] if how == "red" else []
     assert (verdict.survived, verdict.not_covered) == (
         ([], red) if unrun else (red, [])
     )

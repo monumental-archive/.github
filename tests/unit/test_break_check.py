@@ -13,10 +13,9 @@ The skip when no Cargo.toml and no compatibility record is tracked is
 the command's. The gate step that runs the task is held where the
 workflow is read, tests/repo/test_break_check.py.
 
-The declaration's reading (`break_check.declared`) is held to the
-reader: a class runs the belt's pinned stele over scratch commits and
-asserts it files a commit under "Breaking" exactly when the reading says
-the pull request declares a break.
+The declaration is the belt's own stele's to read, so every row that
+reaches it runs that stele, and none skips where it is missing (#3221).
+A stub stands in for it only where the row is about a stele that fails.
 """
 
 from __future__ import annotations
@@ -29,13 +28,19 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import break_check, decoded, findings, launcher, tracked
+from belt import (
+    break_check,
+    decoded,
+    findings,
+    launcher,
+    stele_findings,
+    tracked,
+)
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-STELE = support.optional_tool("stele")
 LABEL = "break:check"
 DECLARED = f"{LABEL}: declared breaking, nothing to hold\n"
 REMEDY = (
@@ -65,6 +70,12 @@ printf '%s\\n' "${CARGO_TARGET_DIR:-unset}" >> "${PLANT_LOG}.target"
 status=0
 [[ ! -f ${PLANT_EXITS}/$3 ]] || status=$(cat "${PLANT_EXITS}/$3")
 exit "${status}"
+"""
+# A stele that prints an answer, then fails in two lines of its own.
+STELE_STUB = """#!/bin/sh
+echo breaking=true
+printf 'no such mode\\nsee help\\n' >&2
+exit 2
 """
 
 
@@ -221,6 +232,15 @@ class Planted:
     def red(self, crate: str, status: int) -> None:
         """Plant the stub's exit status for one crate."""
         (self.exits / crate).write_text(str(status))
+
+    def without_cargo(self) -> None:
+        """Take cargo off PATH, git and stele still on it."""
+        bins = self.tmp / "bin"
+        (bins / "cargo").unlink()
+        self.env["PATH"] = os.pathsep.join([
+            str(bins),
+            *(str(Path(support.tool(name)).parent) for name in ("git", "stele")),
+        ])
 
     def enter(self, title: str | None = "feat: x", body: str | None = "") -> None:
         """Stand in the planted tree, the pull request in the environment.
@@ -667,14 +687,7 @@ def test_a_record_and_no_cargo_toml_is_compared(
     """
     planted.merge({"core.snapshot.jsonl": "a\nb\n"}, {"core.snapshot.jsonl": "a\n"})
     if not cargo:
-        (planted.tmp / "bin" / "cargo").unlink()
-        planted.env["PATH"] = os.pathsep.join(
-            str(directory)
-            for directory in (
-                planted.tmp / "bin",
-                *(Path(support.tool(name)).parent for name in ("git", "stele")),
-            )
-        )
+        planted.without_cargo()
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr.splitlines() == [
@@ -738,10 +751,7 @@ def test_nothing_to_hold_is_said(planted: Planted) -> None:
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     """A tracked Cargo.toml and no cargo on PATH: the pin to add."""
     planted.crates([package("core")], [package("core")])
-    (planted.tmp / "bin" / "cargo").unlink()
-    planted.env["PATH"] = (
-        f"{planted.tmp / 'bin'}{os.pathsep}{Path(support.tool('git')).parent}"
-    )
+    planted.without_cargo()
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
@@ -754,10 +764,7 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
     """A non-merge HEAD does not hide a missing cargo: both, one red."""
     planted.commit({"Cargo.toml": "[workspace]\n", "metadata.json": metadata()}, "x")
     planted.commit({"README.md": "y\n"}, "y")
-    (planted.tmp / "bin" / "cargo").unlink()
-    planted.env["PATH"] = (
-        f"{planted.tmp / 'bin'}{os.pathsep}{Path(support.tool('git')).parent}"
-    )
+    planted.without_cargo()
     planted.enter()
     with pytest.RaisesGroup(
         pytest.RaisesExc(
@@ -818,6 +825,17 @@ def test_an_unset_body_declares_nothing(planted: Planted) -> None:
     assert done.stdout == (
         f"{LABEL}: measuring core against HEAD^1\n{LABEL}: core: no break\n"
     )
+
+
+def test_an_unset_body_is_handed_to_stele_empty(planted: Planted) -> None:
+    """The message ends at its blank line: no word stands in for the body."""
+    planted.crates([package("core")], [package("core")])
+    stub = planted.tmp / "bin" / "stele"
+    stub.write_text('#!/bin/sh\ncat "$4" > "${PLANT_LOG}.message"\n')
+    stub.chmod(0o755)
+    done, _ = planted.run_check("feat: x", None)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (planted.tmp / "log.message").read_bytes() == b"feat: x\n\n"
 
 
 def test_a_removed_unpublished_crate_is_no_break(planted: Planted) -> None:
@@ -1013,8 +1031,8 @@ def test_a_malformed_document_is_named(document: object, message: str) -> None:
     assert str(refused.value) == message
 
 
-# The declarations held to the reader: a title and body, and whether
-# the pull request declares a break.
+# The declarations the engine is asked about: a title and body, and
+# whether the pull request declares a break.
 DECLARATIONS: dict[str, tuple[str, str, bool]] = {
     "bang": ("feat!: x", "", True),
     "bang after a scope": ("feat(scope)!: x", "", True),
@@ -1031,6 +1049,17 @@ DECLARATIONS: dict[str, tuple[str, str, bool]] = {
         "Why.\r\n\rBREAKING CHANGE: y",
         False,
     ),
+    "a break whose text starts under its token is declared": (
+        "feat: x",
+        "Why.\n\nBREAKING CHANGE:\nx is gone.",
+        True,
+    ),
+    "a title that is not conventional declares nothing": (
+        "Remove x",
+        "BREAKING CHANGE: x is gone.",
+        False,
+    ),
+    "a body that is not UTF-8": ("feat: x", "\udcff\n\nBREAKING CHANGE: y", True),
 }
 
 
@@ -1039,79 +1068,32 @@ DECLARATIONS: dict[str, tuple[str, str, bool]] = {
     [pytest.param(*row, id=name) for name, row in DECLARATIONS.items()],
 )
 def test_the_reading(title: str, body: str, *, breaking: bool) -> None:
-    """Each declaration read without stele, as the gate reads it."""
+    """Each declaration, as the belt's stele reads it."""
     assert break_check.declared(title, body) is breaking
 
 
-class TheReaderAgrees:
-    """#1906: "declared breaking" is what stele files under "Breaking"."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Skip unless the belt's stele is installed; plant a repository."""
-        self.make_env = env
-        if not STELE:
-            pytest.skip("stele is the belt's release engine and renders the notes")
-        self.stele = STELE
-        self.tmp = tmp_path
-        self.repo = self.tmp / "repo"
-        self.repo.mkdir()
-        self.env = self.make_env(self.tmp)
-        self.git("init", "-q", "-b", "main")
-        self.git("commit", "-q", "--allow-empty", "-m", "chore: start")
-        self.git("tag", "v1.0.0")
-
-    def git(self, *args: str) -> None:
-        """Run git in the scratch repository."""
-        subprocess.run(
-            ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            check=True,
-            timeout=60,
-        )
-
-    def filed_breaking(self, title: str, body: str) -> bool:
-        """Commit the squash message and render its notes.
-
-        Returns:
-            True when stele files the commit under "Breaking".
-
-        """
-        message = self.tmp / "message"
-        text = f"{title}\n\n{body}\n" if body else f"{title}\n"
-        message.write_text(text)
-        self.git(
-            "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-F", str(message)
-        )
-        done = subprocess.run(
-            [self.stele, "derive", "notes", "-git-dir", "."],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=60,
-        )
-        tags = len(list((self.repo / ".git" / "refs" / "tags").iterdir()))
-        self.git("tag", f"v{tags + 1}.0.0")
-        return "### Breaking\n" in done.stdout
+def test_no_stele_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A belt with no stele cannot read a declaration, so none is judged."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError) as refused:
+        break_check.declared("feat!: x", "")
+    assert str(refused.value) == stele_findings.NO_STELE
 
 
-@pytest.fixture
-def the_reader_agrees(tmp_path: Path, env: support.Env) -> TheReaderAgrees:
-    """Give each row its own TheReaderAgrees.
-
-    Returns:
-        The row's TheReaderAgrees.
-
-    """
-    return TheReaderAgrees(tmp_path, env=env)
-
-
-def test_every_declaration(the_reader_agrees: TheReaderAgrees) -> None:
-    """The reading and the reader agree, row by row."""
-    for title, body, breaking in DECLARATIONS.values():
-        reading = break_check.declared(title, body)
-        filed = the_reader_agrees.filed_breaking(title, body)
-        assert (reading, filed) == (breaking, breaking)
+def test_a_stele_that_fails_is_red_in_its_own_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed stele is never a "not declared", whatever it printed first."""
+    stub = tmp_path / "stele"
+    stub.write_text(STELE_STUB)
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError) as refused:
+        break_check.declared("feat!: x", "")
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        "stele derive commit exited 2",
+        ("no such mode", "see help"),
+        2,
+    )

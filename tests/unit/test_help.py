@@ -572,13 +572,14 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-shard run": """\
-usage: belt gate-shard run [-h] {lint,test,properties} task SHARD OF
+usage: belt gate-shard run [-h] {lint,test,properties} task SHARD OF FIRST
 
 positional arguments:
   {lint,test,properties}
   task
   SHARD
   OF
+  FIRST
 
 options:
   -h, --help            show this help message and exit
@@ -755,7 +756,7 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS] [--by-arguments]
+                    [--limits LIMITS]
                     program ...
 
 Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
@@ -771,7 +772,6 @@ options:
   --capped CAPPED  the file that takes each run the cap ended
   --limits LIMITS  the run's directory of CPU times, to learn and hold the
                    program's
-  --by-arguments   know the program by its arguments too, for --limits
 """,
     "measured": """\
 usage: belt measured [-h] ...
@@ -795,17 +795,19 @@ options:
                        and proven
 """,
     "mutants-go": """\
-usage: belt mutants-go [-h] {listing,gate} ...
+usage: belt mutants-go [-h] {listing,gate,verdict} ...
 
 Run this shard's Go mutants
 
 positional arguments:
-  {listing,gate}
-    listing       list the files the gate's runners judge, for GITHUB_OUTPUT
-    gate          judge the files the change touches
+  {listing,gate,verdict}
+    listing             say which of the gate's runners to start, for
+                        GITHUB_OUTPUT
+    gate                run this shard of the mutants a change touches
+    verdict             judge every shard's report
 
 options:
-  -h, --help      show this help message and exit
+  -h, --help            show this help message and exit
 """,
     "mutants-go listing": """\
 usage: belt mutants-go listing [-h] runners
@@ -821,6 +823,16 @@ usage: belt mutants-go gate [-h]
 
 options:
   -h, --help  show this help message and exit
+""",
+    "mutants-go verdict": """\
+usage: belt mutants-go verdict [-h] [--gate] directory
+
+positional arguments:
+  directory   where the shards' reports are
+
+options:
+  -h, --help  show this help message and exit
+  --gate      the gate's shards
 """,
     "mutants-python": """\
 usage: belt mutants-python [-h] {gate} ...

@@ -718,7 +718,13 @@ def test_the_saver_installs_the_mutation_tools_the_key_names() -> None:
 
 
 # The entries more jobs restore than save (#3158).
-GO_JOBS = [(CI, "go-mutants"), (CI, "go-mutants-listing"), (WEEKLY, "mutants-go")]
+GO_JOBS = [
+    (CI, "go-mutants"),
+    (CI, "go-mutants-listing"),
+    (CI, "go-mutants-verdict"),
+    (WEEKLY, "mutants-go"),
+    (WEEKLY, "mutants-go-totals"),
+]
 
 
 @pytest.mark.parametrize(("workflow", "job_id"), GO_JOBS)

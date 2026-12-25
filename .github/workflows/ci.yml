@@ -147,18 +147,28 @@ jobs:
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
       # shard of one, as the repository splits its own work (its tasks)
-      # and shards it (its tracked shards.toml), the test leg's rows once
-      # per platform that file names (#2932). belt/gate_shard.py says how;
-      # a defect in the file, or a platform the belt's lock does not cover,
+      # and shards it (GATE_SHARDS), the test leg's rows once per platform
+      # its tracked shards.toml names (#2932). belt/gate_shard.py says how;
+      # a defect in either, or a platform the belt's lock does not cover,
       # is red here, by name.
+      #
+      # THE COUNTS ARE THE CALLER'S VARIABLE, GATE_SHARDS (#3245), read as
+      # GATE_MUTANTS is, for the same reason: a count changes how many
+      # runners do the work and nothing the gate proves, so changing one
+      # needs no commit and holds from the next run that starts. A run
+      # handed none plans on the canon's defaults (mise/gate-shards.toml).
+      # Only the two plan steps read it: every later job takes what they
+      # planned, so a change between a run's jobs moves none of them.
       - name: Plan the gate's shards
         id: shards
+        env:
+          ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"'
 
       # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
       # (#2977): the two answers repo-mutants.yml's adoption job reads,
       # from the same two commands. `false` is a language whose leg would
-      # skip; the counts are the repository's `[mutants]`, and on a pull
+      # skip; the counts are GATE_SHARDS' `[mutants]`, and on a pull
       # request 0 for a language the change touches nothing of, so no
       # runner starts to judge nothing (#3059). A language added to the
       # gate is three output lines above.
@@ -168,6 +178,8 @@ jobs:
 
       - name: Plan each language's mutation shards
         id: mutants-shards
+        env:
+          ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
 
       # unattested-path: the times every shard deals by (#2664), looked
@@ -613,6 +625,9 @@ jobs:
           TASK: ${{ matrix.task }}
           SHARD: ${{ matrix.shard }}
           OF: ${{ matrix.of }}
+          # The plan's mark on each leg's first row, which this job would
+          # have to plan again to know (#3245).
+          FIRST: ${{ matrix.first }}
           # The planned legs. With this set, test:pgrx runs no suite here
           # — the legs do — and instead holds the plan to the list it
           # derives from the pinned toolchain.
@@ -631,7 +646,7 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
@@ -1019,6 +1034,8 @@ jobs:
       - name: Every shard's share is its task's whole population
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
+          # The rows the plan job laid out, never planned again (#3245).
+          ORG_GATE_ROWS: ${{ needs.plan.outputs.legs }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard union "${REPORTS}"'
 
       # unattested-path: the times, kept (#2664): on a push to the
@@ -1180,6 +1197,8 @@ jobs:
   # any other value, or none, runs them. A repository's value overrides
   # the organisation's, and a called workflow reads its caller's. It needs
   # no commit, because it is there to be flipped while gate time hurts.
+  # The shard counts are a variable of the caller's too, GATE_SHARDS, read
+  # by the plan (#3245).
   # GitHub compares strings without case, so `OFF` is off. A pull request
   # from a fork that is handed no variables reads none, and runs. The `ci`
   # job says when it is off.
@@ -1353,15 +1372,15 @@ jobs:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }}
         run: mise run test:rust-mutants
 
-  # WHICH OF THE GO FILES A CHANGE TOUCHES HOLD A MUTANT, ASKED ONCE
-  # (#3176). The plan cannot list the mutants, since it installs no tool,
-  # so every runner below started for a file of types or a comment. This
-  # job names the files with something to judge, a mutant or a record of
-  # one, and starts no more runners than there are of them, none where
-  # there are none. It holds what each runner holds of the whole tree
-  # too, since none may start (belt/mutants_go.py). Its steps are the
-  # runners' own: gomu's dry run reads the types of what a file imports,
-  # which go builds.
+  # HOW MANY GO MUTANTS A CHANGE HOLDS, ASKED ONCE (#3176). The plan
+  # cannot list the mutants, since it installs no tool, so every runner
+  # below started for a change of types or a comment. This job counts
+  # those on the lines the change adds by gomu's dry run, which runs none,
+  # and starts no more runners than gomu would give mutants to (#3237). It
+  # holds the form of every record in the tree, and with no mutant the
+  # records on the change's lines too, since nothing below then runs
+  # (belt/mutants_go.py). Its steps are the runners' own: gomu's dry run
+  # reads the types of what a file imports, which go builds.
   go-mutants-listing:
     name: gate (go mutants listing)
     needs: plan
@@ -1371,7 +1390,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
-      files: ${{ steps.listing.outputs.files }}
       count: ${{ steps.listing.outputs.count }}
       shards: ${{ steps.listing.outputs.shards }}
       of: ${{ steps.listing.outputs.of }}
@@ -1441,18 +1459,19 @@ jobs:
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', needs.plan.outputs.test-slot, runner.os) || '' }}
 
-      - name: List the touched files that hold a mutant or a record
+      - name: Count the mutants the change's lines hold
         id: listing
         env:
           RUNNERS: ${{ needs.plan.outputs.go-mutants-of }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing "${RUNNERS}"'
 
   # MUTATION OF THE GO A CHANGE TOUCHES (#2977), as the Rust job above:
-  # the same switch, base and measure. gomu selects by file and not by
-  # line, so every mutant of a touched file is judged
-  # (belt/mutants_go.py). Each runner takes every n-th of the files the
-  # job above listed. Due as Rust's runners are: where the listing passed
-  # and listed any.
+  # the same switch, base and measure. gomu selects the lines the change
+  # adds and deals their mutants over the runners (belt/mutants_go.py).
+  # Each runner keeps its report for the verdict job below and judges
+  # nothing: a record and the mutant it names can be on two runners
+  # (#3237). Due as Rust's runners are: where the listing passed and
+  # counted any.
   go-mutants:
     name: gate (go mutants ${{ matrix.shard }}/${{ needs.go-mutants-listing.outputs.of }})
     needs:
@@ -1533,11 +1552,119 @@ jobs:
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', needs.plan.outputs.test-slot, runner.os) || '' }}
 
-      - name: Mutate this shard of what the change touched, and name every unexplained survivor
+      # The leg writes gomu's report for the verdict job into the summary
+      # directory (it creates it).
+      - name: Mutate this shard of what the change touched
         env:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.go-mutants-listing.outputs.of }}
-          MUTANTS_FILES: ${{ needs.go-mutants-listing.outputs.files }}
+          MUTANTS_SUMMARY_DIR: ${{ runner.temp }}/mutants-result
         run: mise run test:go-mutants
+
+      # Red or not: a run whose engines disagreed still has a report. A
+      # runner that kept none uploads none, and the verdict is red.
+      - name: Keep this shard's report for the verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-mutants-${{ matrix.shard }}
+          path: ${{ runner.temp }}/mutants-result
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # ONE VERDICT OVER EVERY RUNNER ABOVE (#3237), as TypeScript's below.
+  # gomu joins the runners' reports, which is where one that is missing is
+  # refused, and the records in the checkout are applied once to the whole.
+  # `always()` is load-bearing: a red or cancelled runner must not skip it.
+  # It is due exactly where the runners are. Its steps are the listing's
+  # own, for the gomu that joins and the go that names the packages.
+  go-mutants-verdict:
+    name: gate (go mutants)
+    needs:
+      - plan
+      - go-mutants-listing
+      - go-mutants
+    if: >-
+      ${{ always() && needs.go-mutants-listing.result == 'success'
+      && needs.go-mutants-listing.outputs.count != '0' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+
+      # Pinned `lazy`, so the bare install above skips it. The tool cache
+      # holds it (#3158) on an exact hit. Off one, the entry may hold a
+      # gomu another Go built, which belt/go_toolchain.py refuses, so
+      # `--force` builds it here, from source, by the repository's own go.
+      - name: Install gomu, by name
+        env:
+          FORCE: ${{ steps.tool-cache.outputs.cache-hit != 'true' && 'true' || '' }}
+        run: mise install ${FORCE:+--force} go:github.com/sivchari/gomu/cmd/gomu
+
+      # unattested-path: same standing as the `gate` job's Go caches: this
+      # job signs and publishes nothing, and go re-verifies every module
+      # against go.sum. It is the entry the test leg's first row saves
+      # (#3158), under the slot the plan names; this job saves nothing.
+      - name: Restore the test leg's Go caches (unsigned gate only)
+        if: ${{ hashFiles('go.sum') != '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('gate-go-v2-{0}-{1}-', needs.plan.outputs.test-slot, runner.os) || '' }}
+
+      # One directory per runner: each report has the one name gomu gives it.
+      - name: Gather every runner's report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: go-mutants-*
+          path: ${{ runner.temp }}/mutants-results
+
+      - name: Judge what the change touched, and name every unexplained survivor
+        env:
+          RESULTS: ${{ runner.temp }}/mutants-results
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go verdict --gate "${RESULTS}"'
 
   # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
   # above: the same switch, base, measure and shard counts. mutmut
@@ -1825,6 +1952,7 @@ jobs:
       - rust-mutants
       - go-mutants-listing
       - go-mutants
+      - go-mutants-verdict
       - python-mutants
       - typescript-mutants-listing
       - typescript-mutants
@@ -1884,6 +2012,8 @@ jobs:
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
             go mutants=${{ needs.go-mutants.result }}=${{ needs.go-mutants-listing.result == 'success'
+              && needs.go-mutants-listing.outputs.count != '0' }}
+            go mutants verdict=${{ needs.go-mutants-verdict.result }}=${{ needs.go-mutants-listing.result == 'success'
               && needs.go-mutants-listing.outputs.count != '0' }}
             python mutants=${{ needs.python-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0'
