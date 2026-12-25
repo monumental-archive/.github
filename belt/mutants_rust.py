@@ -199,7 +199,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from belt import (
     arguments,
@@ -1054,18 +1054,17 @@ def host() -> str:
     return done.stdout.strip()
 
 
-def runner(limits: Path, known_by: Literal["arguments"] | None) -> str:
+def runner(starting: list[str]) -> str:
     """Spell the flag that starts each test program under its limits (#3173).
 
-    `known_by` is belt/limited.py's: None for a run that learns no CPU time.
+    `starting` is belt/limited.py's command, which the program follows.
     A list of strings is written alike in JSON and in TOML, which cargo reads.
 
     Returns:
         cargo-mutants' flag for an argument of every cargo it starts.
 
     """
-    words = json.dumps(limited.each_program(limits, known_by))
-    return f"--cargo-arg=--config=target.{host()}.runner={words}"
+    return f"--cargo-arg=--config=target.{host()}.runner={json.dumps(starting)}"
 
 
 @dataclass
@@ -1144,10 +1143,11 @@ class Leg:
         limits.mkdir(parents=True)
         under = [*(["--in-place"] if self.in_place else []), *self.judging.limits]
         how = [] if target.pgrx else NEXTEST
+        learning = runner(limited.each_program(limits, by_arguments=True))
         tests = self.started(
             target.env,
             out,
-            [runner(limits, "arguments"), *under, *how, *self.sharding, *cut],
+            [learning, *under, *how, *self.sharding, *cut],
         )
         missed = tests.named("missed") if tests.judged else []
         if not missed or not target.documented:
@@ -1160,7 +1160,13 @@ class Leg:
         doc_tests = self.started(
             target.env,
             out / "doc-tests",
-            [runner(limits, None), *under, *DOC_TESTS, *only, *target.documented],
+            [
+                runner(limited.each_capped(limits)),
+                *under,
+                *DOC_TESTS,
+                *only,
+                *target.documented,
+            ],
         )
         return Run(target, plan, names, limits, tests, doc_tests)
 

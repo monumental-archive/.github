@@ -19,7 +19,7 @@ import signal
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -539,22 +539,19 @@ def test_a_run_the_cpu_limit_ended_is_named(
     assert files(folder) == {record.name: "1\n", "ended": ended}
 
 
-@pytest.mark.parametrize(
-    ("known_by", "learning"),
-    [
-        ("name", ["--limits", "/run"]),
-        ("arguments", ["--limits", "/run", "--by-arguments"]),
-        (None, []),
-    ],
-)
-def test_each_test_program_is_started_under_its_limits(
-    known_by: Literal["name", "arguments"] | None, learning: list[str]
-) -> None:
+def test_each_test_program_is_started_under_its_limits() -> None:
     """The belt as every command is started; the run's directory holds both."""
     belt = [sys.executable, "-I", str(ROOT), "limited"]
     held_ = ["--data", str(2 << 30), "--capped", "/run/capped"]
-    words = limited.each_program(Path("/run"), known_by)
-    assert words == [*belt, *held_, *learning]
+    capped = [*belt, *held_]
+    learning = [*capped, "--limits", "/run"]
+    run = Path("/run")
+    assert limited.each_capped(run) == capped
+    assert limited.each_program(run, by_arguments=False) == learning
+    assert limited.each_program(run, by_arguments=True) == [
+        *learning,
+        "--by-arguments",
+    ]
 
 
 @pytest.mark.parametrize(

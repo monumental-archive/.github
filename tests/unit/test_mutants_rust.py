@@ -677,7 +677,7 @@ def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None
     folder = Path(words[-2])
     assert folder.is_relative_to(spaced)
     assert folder.parts[-2:] == ("workspace", "limits")
-    assert words == limited.each_program(folder, "arguments")
+    assert words == limited.each_program(folder, by_arguments=True)
     assert words[-5:-3] == ["--capped", str(folder / "capped")]
     assert str(folder) not in planted.files["environment"].read_text()
 
@@ -854,8 +854,9 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
     out = Path(first.split(" ")[3])
     assert second.split(" ")[3] == str(out / "doc-tests")
     # One directory, and a doc test learns no CPU time in it.
-    assert runner_words([first]) == limited.each_program(out / "limits", "arguments")
-    assert runner_words([second]) == limited.each_program(out / "limits", None)
+    learning = limited.each_program(out / "limits", by_arguments=True)
+    assert runner_words([first]) == learning
+    assert runner_words([second]) == limited.each_capped(out / "limits")
     assert "--limits" not in runner_words([second])
     assert planted.caps.asked == [None, None, None]
 
@@ -881,8 +882,8 @@ def test_the_doc_tests_can_leave_no_survivor(planted: Planted) -> None:
 
 @pytest.mark.parametrize(
     ("doc_tests", "missed", "status"),
-    [(True, [], "0"), (False, [SURVIVOR], "2"), (True, [], "4")],
-    ids=["no survivor", "no package with doc tests", "nothing judged"],
+    [(True, [], "0"), (False, [SURVIVOR], "2")],
+    ids=["no survivor", "no package with doc tests"],
 )
 def test_no_doc_test_runs_for_nothing(
     planted: Planted, *, doc_tests: bool, missed: list[str], status: str
@@ -927,6 +928,23 @@ def test_a_doc_test_run_that_selects_nothing_takes_no_survivor(
     assert doc_run.startswith(f"{RUN} {DOC_TESTS} ")
     assert doc_run.endswith(" --package beta --all-features")
     assert ran.stderr.splitlines()[1:] == RED
+
+
+def test_a_run_that_stopped_part_way_meets_no_doc_test(planted: Planted) -> None:
+    """It had listed a survivor by then, and judged nothing all the same."""
+    planted.plant(
+        package("alpha", str(planted.tree), doc_tests=True), missed=[SURVIVOR]
+    )
+    ran = planted.run_leg(PLANT_STATUS="70")
+    assert ran.returncode == 1
+    assert not [c for c in ran.log if DOC_TESTS in c]
+    assert ran.stderr.splitlines() == [
+        (
+            f"{LABEL}: workspace: cargo mutants exited 70"
+            " — nothing judged (a red baseline is exit 4)"
+        ),
+        *RED,
+    ]
 
 
 def test_an_extensions_survivor_meets_no_doc_test(planted: Planted) -> None:

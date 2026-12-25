@@ -64,8 +64,9 @@ seconds: Linux counts it in ticks and then reports the exact time, up to a
 millisecond short of the limit it was ended at (0.9996 s of 1, measured).
 
 `each_program` spells the command that starts every test program of a
-mutation run, `scoped` the one that starts a session's tool, and `noted`
-counts the lines either file took.
+mutation run, `each_capped` that of a run which learns no CPU time, `scoped`
+the one that starts a session's tool, and `noted` counts the lines either
+file took.
 """
 
 import argparse
@@ -78,7 +79,7 @@ import time
 from contextlib import contextmanager
 from errno import EBUSY
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from belt import findings, tool_run
 from belt.tree import ROOT
@@ -175,24 +176,30 @@ def held(cap: Cap) -> list[str]:
     return ["--data", str(cap.data), "--capped", str(cap.capped)]
 
 
-def each_program(
-    limits: Path, known_by: Literal["name", "arguments"] | None
-) -> list[str]:
-    """Spell what a tool puts before each test program it starts.
+def each_capped(limits: Path) -> list[str]:
+    """Spell what starts each test program of a run that learns no CPU time.
 
-    `limits` is the mutation run's directory. `known_by` is how the programs
-    are told apart there, to learn each one's CPU time and hold it to that:
-    by name and directory, or by arguments too. None learns and holds none.
+    `limits` is the mutation run's directory, which takes what the cap ends.
 
     Returns:
         The belt's command, the program and its arguments left to follow.
 
     """
-    cap = Cap(CEILING, limits / CAPPED)
-    learning = [] if known_by is None else ["--limits", str(limits)]
-    if known_by == "arguments":
-        learning.append("--by-arguments")
-    return belt(*held(cap), *learning)
+    return belt(*held(Cap(CEILING, limits / CAPPED)))
+
+
+def each_program(limits: Path, *, by_arguments: bool) -> list[str]:
+    """Spell what a tool puts before each test program it starts.
+
+    `limits` holds each program's CPU time too, and holds it to that;
+    `by_arguments` is whether one is known by its arguments as well.
+
+    Returns:
+        The belt's command, the program and its arguments left to follow.
+
+    """
+    known = ["--by-arguments"] if by_arguments else []
+    return [*each_capped(limits), "--limits", str(limits), *known]
 
 
 def scoped(command: list[str], cap: Cap | None) -> list[str]:
