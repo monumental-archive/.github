@@ -1,13 +1,13 @@
 """A fuzz target's figure (#1896, #1897): the one measurement.
 
 The scheduled search (belt/fuzz_search.py) hands `rust` or `go` the
-corpus, then the corpus plus a candidate, so both figures are taken one
-way. The figure is the line coverage of replaying the corpus once,
+corpus, then the corpus plus a group of candidates, so every figure is
+taken one way. The figure is the line coverage of replaying the corpus once,
 returned as a bare percent; no coverage floor holds it (#2090). Each
 replay writes all of its output to the log file it is handed, and
 prints nothing unless it fails: then its last 40 lines go to stderr,
 before the finding that names the failure (#2120). A replay prints a
-line or two per corpus file, and a search measures once per candidate.
+line or two per corpus file, and a search measures many times.
 
 Rust: the corpus replayed by `cargo fuzz coverage -s none`, built with
 cargo's own release profile (belt/fuzz_corpus.py, #3163) into a build

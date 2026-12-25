@@ -2606,10 +2606,12 @@ class Judged:
     measured: int
 
 
-def judged(tmp_path: Path, finds: list[str]) -> Judged:
+def judged(
+    tmp_path: Path, finds: list[str], figure: Callable[[int], str] = str
+) -> Judged:
     """Select over `finds`, each the lines it covers, on a counting measure.
 
-    The corpus as found is one seed covering line 0, and the figure is
+    The corpus as found is one seed covering line 0, and `figure` states
     the count of lines its files cover between them.
 
     Returns:
@@ -2628,7 +2630,7 @@ def judged(tmp_path: Path, finds: list[str]) -> Judged:
 
     def measure() -> str:
         files = [f.read_text().split() for f in corpus.iterdir()]
-        figures.append(str(len({line for lines in files for line in lines})))
+        figures.append(figure(len({line for lines in files for line in lines})))
         return figures[-1]
 
     result = fuzz_search.select(
@@ -2664,6 +2666,50 @@ def test_the_one_find_that_adds_a_line_is_kept(tmp_path: Path, position: int) ->
     assert (got.result, got.kept) == (("1", "2", 1), [name])
     assert got.corpus == [name, "seed"]
     assert got.measured <= 20
+
+
+def test_the_groups_start_again_after_a_kept_find(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Of eight finds the third adds a line: halved to, measured alone, kept."""
+    got = judged(tmp_path, ["0", "0", "0 1", "0", "0", "0", "0", "0"])
+    assert got == Judged(("1", "2", 1), ["02"], ["02", "seed"], 1 + 7)
+    assert capfd.readouterr().err.splitlines() == [
+        "fuzz-x: 8 candidate(s)",
+        "fuzz-x: corpus reaches 1% of the lines it links",
+        "fuzz-x: 1 candidate(s) added: 1%",
+        "fuzz-x: 2 candidate(s) added: 2%",
+        "fuzz-x: 1 candidate(s) added: 1%",
+        "fuzz-x: 1 candidate(s) added: 2%",
+        "fuzz-x: 1 candidate(s) added: 2%",
+        "fuzz-x: 2 candidate(s) added: 2%",
+        "fuzz-x: 2 candidate(s) added: 2%",
+    ]
+
+
+def test_finds_that_raise_a_rounded_figure_only_together_are_dropped(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Three finds of a line each cross a tenth of a percent together (#3168).
+
+    Go's figure is rounded so. None raises it alone, so none is kept, as
+    one at a time keeps none. The three before them fill the groups of
+    one and two, so that these are measured in one group.
+    """
+    got = judged(
+        tmp_path,
+        ["0", "0", "0", "1", "2", "3"],
+        lambda covered: f"{covered * 100 / 7000:.1f}",
+    )
+    assert (got.result, got.kept, got.corpus) == (("0.0", "0.0", 0), [], ["seed"])
+    assert capfd.readouterr().err.splitlines()[2:] == [
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+        "fuzz-x: 2 candidate(s) added: 0.0%",
+        "fuzz-x: 3 candidate(s) added: 0.1%",
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+    ]
 
 
 class Proposal(SearchCase):

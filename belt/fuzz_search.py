@@ -296,11 +296,6 @@ def timing(last: int | None, budget: int) -> str:
     return f"last new coverage at {last}s of {budget}s"
 
 
-def say(line: str) -> None:
-    """Print one line of a leg's progress on stderr, as it happens."""
-    print(line, file=sys.stderr, flush=True)
-
-
 def summary(line: str) -> None:
     """Print one line of the run's summary, and append it to ORG_FUZZ_SUMMARY."""
     print(line, flush=True)
@@ -379,6 +374,16 @@ def add(files: list[Path], corpus: Path) -> None:
             raise findings.RefusedError(f"could not add {file} to {corpus}") from err
 
 
+def higher(figure: str, than: str) -> bool:
+    """Say whether one percent is strictly above another.
+
+    Returns:
+        True when it is.
+
+    """
+    return float(figure) > float(than)
+
+
 def select(
     leg: str,
     corpus: Path,
@@ -395,13 +400,19 @@ def select(
 
     A candidate is kept when it raises the figure of the corpus with
     those kept before it. They are judged in groups (#3168): the next
-    1, 2, 4, 8, … are added together and measured. The covered lines are
-    a union, so a group that adds no line holds no candidate that adds
-    one, and the whole group is dropped. A group that raises the figure
-    is halved to the first candidate at which it rises: those before it
-    add no line, so it adds its own over the kept ones alone. It is
-    handed to `keep` (which stages it) and stays in `corpus`, and the
-    groups start again at the candidate after it.
+    1, 2, 4, 8, … are added together and measured, over the kept ones.
+    The covered lines are a union, so adding inputs never lowers the
+    figure: a group that does not raise it holds no candidate that
+    would, and is dropped whole. One that raises it is halved to the
+    first candidate at which it rises, and those before it are dropped.
+
+    That candidate raises an exact figure, as Rust's is, by itself. Go's
+    is rounded to a tenth of a percent, and several candidates can move
+    it together where none does alone. So one that was never measured by
+    itself is measured alone, and kept only if the figure rises then
+    too. Kept, it is handed to `keep` (which stages it) and stays in
+    `corpus`. Either way the groups start again at the candidate after
+    it.
 
     On stderr, each line as it happens: `<leg>: <n> candidate(s)`; the
     first figure, once per target, as `<leg>: corpus reaches <percent>%
@@ -426,38 +437,50 @@ def select(
         """
         add(group, corpus)
         figure = measure()
-        say(f"{leg}: {len(group)} candidate(s) added: {figure}%")
+        print(f"{leg}: {len(group)} candidate(s) added: {figure}%", file=sys.stderr)
         for file in group:
             (corpus / file.name).unlink()
         return figure
 
+    def first(group: list[Path], figure: str, current: str) -> tuple[Path, str]:
+        """Halve a group whose `figure` is above `current` to one candidate.
+
+        Returns:
+            The first candidate at which the figure rises, and the
+            figure it reaches by itself.
+
+        """
+        alone: str | None = figure
+        while len(group) > 1:
+            half = group[: len(group) // 2]
+            found = reached(half)
+            if higher(found, current):
+                group, alone = half, found
+            else:
+                group, alone = group[len(half) :], None
+        return group[0], reached(group) if alone is None else alone
+
     corpus.mkdir(parents=True, exist_ok=True)
     left = sorted(f for f in candidates if not (corpus / f.name).exists())
-    say(f"{leg}: {len(left)} candidate(s)")
+    print(f"{leg}: {len(left)} candidate(s)", file=sys.stderr)
     before = measure()
-    say(f"{leg}: corpus reaches {before}% of the lines it links")
+    print(f"{leg}: corpus reaches {before}% of the lines it links", file=sys.stderr)
     current = before
     kept = 0
     size = 1
     while left:
         group = left[:size]
         figure = reached(group)
-        if float(figure) <= float(current):
+        if not higher(figure, current):
             left = left[size:]
             size *= 2
             continue
-        while len(group) > 1:
-            half = group[: len(group) // 2]
-            found = reached(half)
-            if float(found) > float(current):
-                group, figure = half, found
-            else:
-                group = group[len(half) :]
-        file = group[0]
-        keep(file)
-        add([file], corpus)
-        current = figure
-        kept += 1
+        file, figure = first(group, figure, current)
         left = left[left.index(file) + 1 :]
         size = 1
+        if higher(figure, current):
+            keep(file)
+            add([file], corpus)
+            current = figure
+            kept += 1
     return before, current, kept
