@@ -10,6 +10,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.0.0](https://github.com/monumental-archive/.github/compare/v4.1.0...v5.0.0) - 2026-12-25
+
+### Breaking
+
+- **clippy:** an expectation that names one of the eleven lints, and one of `missing_panics_doc`, `missing_errors_doc` or `missing_safety_doc` over private items only, is red at the pin that carries this. Delete it in the pull request that takes the pin. ([#3233](https://github.com/monumental-archive/.github/pull/3233))
+- **gate:** a shard count in a tracked `shards.toml` is red by name at the pin that carries this. Set the repository's Actions variable `GATE_SHARDS` to the same TOML, less `platforms`, and remove the counts from the file in the pull request that takes the pin. A file that holds `platforms` alone, or no file, needs nothing. ([#3247](https://github.com/monumental-archive/.github/pull/3247))
+- **lint:** an `expect` on a module or a crate, inner or outer, plain or under `cfg_attr`, is red at the pin that carries this. Move it to each item it is for, with a reason true of that item, in the pull request that takes the pin. ([#3241](https://github.com/monumental-archive/.github/pull/3241))
+- **mutants:** a Go repository that adopts the mutation leg has its records held against the mutants this gomu makes. A record of one it no longer makes is stale and is deleted, and a guard's record names the body's `empty_block`. `//gomu:ignore` is red. ([#3244](https://github.com/monumental-archive/.github/pull/3244))
+
+### Added
+
+- **gate:** read shard counts from an actions variable (#3245) ([#3247](https://github.com/monumental-archive/.github/pull/3247))
+- **mutants:** judge rust with nextest and every feature ([#3232](https://github.com/monumental-archive/.github/pull/3232))
+- **mutants:** judge go by line with gomu's own engine (#3237) ([#3244](https://github.com/monumental-archive/.github/pull/3244))
+
+### Fixed
+
+- read schema 11 documents through stele v0.30.0 (#3218) ([#3246](https://github.com/monumental-archive/.github/pull/3246))
+- ask stele whether a pull request declares a break (#3221) ([#3251](https://github.com/monumental-archive/.github/pull/3251))
+- hold every compatibility record to its lines (#3218) ([#3252](https://github.com/monumental-archive/.github/pull/3252))
+- **biome:** name and audit every nursery rule (#3228) ([#3234](https://github.com/monumental-archive/.github/pull/3234))
+- **clippy:** exclude eleven more lints on evidence (#3215) ([#3233](https://github.com/monumental-archive/.github/pull/3233))
+- **clippy:** name an exclusion the day it is decided (#3236) ([#3240](https://github.com/monumental-archive/.github/pull/3240))
+- **deps:** update create-github-app-token to v3.5.0 ([#3220](https://github.com/monumental-archive/.github/pull/3220))
+- **deps:** update aqua:hadolint/hadolint to 2.17.0 ([#3219](https://github.com/monumental-archive/.github/pull/3219))
+- **lint:** leave a go fuzz corpus out of typos (#3224) ([#3225](https://github.com/monumental-archive/.github/pull/3225))
+- **lint:** turn the unstable rule groups on whole (#2943) ([#3235](https://github.com/monumental-archive/.github/pull/3235))
+- **lint:** refuse an expectation wider than one item (#3230) ([#3241](https://github.com/monumental-archive/.github/pull/3241))
+- **mutants:** cap memory in use and name each run it ends ([#3226](https://github.com/monumental-archive/.github/pull/3226))
+- **test:** fetch a test image through the belt (#3227) ([#3231](https://github.com/monumental-archive/.github/pull/3231))
+
+### Documentation
+
+- name each language's unit in the module rule ([#3239](https://github.com/monumental-archive/.github/pull/3239))
+
 ## [4.1.0](https://github.com/monumental-archive/.github/compare/v4.0.0...v4.1.0) - 2026-12-25
 
 ### Added
