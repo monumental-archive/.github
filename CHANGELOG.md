@@ -10,6 +10,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [4.1.0](https://github.com/monumental-archive/.github/compare/v4.0.0...v4.1.0) - 2026-12-25
+
+### Added
+
+- carry a label for issues that wait on upstream ([#3208](https://github.com/monumental-archive/.github/pull/3208))
+
+### Fixed
+
+- update monumental-archive/signer to 7162e25 ([#3205](https://github.com/monumental-archive/.github/pull/3205))
+- update editorconfig-checker to 4.1.0 ([#3207](https://github.com/monumental-archive/.github/pull/3207))
+- say why a mutant was not judged (#3209) ([#3212](https://github.com/monumental-archive/.github/pull/3212))
+
+### Dependencies
+
+- update monumental-archive-db to 885032a ([#3204](https://github.com/monumental-archive/.github/pull/3204))
+
 ## [4.0.0](https://github.com/monumental-archive/.github/compare/v3.1.0...v4.0.0) - 2026-12-25
 
 ### Breaking
