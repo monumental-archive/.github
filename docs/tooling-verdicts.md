@@ -3042,7 +3042,15 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   reason is. The class is the line's, so every survivor on it takes the
   same mark, a guard's record aside. A baseline that passes and leaves
   no profile ends the run.
-- **NOT_VIABLE is its own count**, never killed; TIMED_OUT is killed.
+- **Not viable is its own count**, never killed; TIMED_OUT is killed. It
+  holds the mutants Go refused, whichever step asked it (#3209). gomu
+  prints a mutant through `go/format` before it compiles it, and in a
+  file whose imports are in parentheses `format.Node` parses what it
+  printed, to sort them. So a receive or a send removed from a `select`
+  case, which leaves `case :`, is NOT_VIABLE where the import stands
+  alone and ERROR, `format.Node internal error (…)`, where the imports
+  are grouped (both measured on v0.3.0 and go1.27.5). That ERROR counts
+  as not viable; it is sivchari/gomu#142 upstream.
 - **A mutant's tests end themselves** (#3164). The leg hands `go test`
   `-timeout` with the mutant's limit: ten times the package's own
   measured test time, times the workers, never under 30 s in the weekly
@@ -3073,8 +3081,13 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
 - **gomu exits 0 whatever happened**, outside `--ci-mode`, and skips a
   file silently when generating or executing its mutants fails ("(error:
   …)", "(execution error: …)"). The verdict is read from the JSON, and
-  either message, a count that disagrees with the results, or an ERROR
-  result is red as not judged.
+  either message, a count that disagrees with the results, or any ERROR
+  result but the formatter's is red as not judged. A result that was not
+  judged is printed with the first line of its `error`, and after it the
+  first line of its `output` that names a `.go` file, line and column,
+  where one does (#3209): of a test package that does not build, gomu's
+  `error` is `exit status 1` and the compiler's words are in `output`
+  (measured on v0.3.0, a constant a test uses as an array's size).
 - **Nothing lands in the tree.** gomu writes `.gomu_history.json` and
   `mutation-report.json` to its working directory, so it runs from a
   scratch directory with the file's absolute path, `--incremental=false`
@@ -4229,7 +4242,10 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   `statusReason`, and with none StrykerJS
   writes `Ignored using a comment`, which is red. CompileError is
   counted as not viable, never as killed. RuntimeError, Pending and
-  anything else are not judged, and red. A mutant the listing holds and
+  anything else are not judged, and red, as is one Ignored that no site
+  excludes; each is printed with the first line of its `statusReason`
+  (#3209), which for a RuntimeError is the run's error message (10.2.0,
+  `mutation-test-report-helper.ts`). A mutant the listing holds and
   no report does is `not covered` (#2996).
 - **A disable comment that hides no mutant is red** (#3154). StrykerJS
   applies one to the start line of the node it leads and by the mutator's

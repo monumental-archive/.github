@@ -704,7 +704,7 @@ def test_one_of_its_own_left_out_is_red_by_name(planted_state: Planted) -> None:
     assert done.stderr.splitlines() == [
         (
             f"{LABEL}: not judged: Ignored, and no site excludes it:"
-            " src/add.ts:2:54: BlockStatement: a - b"
+            " src/add.ts:2:54: BlockStatement: a - b — dealt to another shard"
         ),
         RED_TAIL,
     ]
@@ -1631,6 +1631,12 @@ def test_the_verdict_names_a_survivor_with_every_shards_tests(
 
 PLACE = Mutant("a.ts", 1, 2, 3, 4, "BlockStatement", "{}")
 WHERE = "a.ts:1:2: BlockStatement: {}"
+# What StrykerJS 10.2.0 says of a run that failed outside a test, more than
+# a line long (vitest-test-runner.ts), and of a mutator its config leaves out
+# (babel-transformer.ts), each read from its source.
+CRASH = "An error occurred outside of a test run: /w/a.test.ts: no such module"
+CRASHED = f"{CRASH}\nCannot find package 'b'"
+EXCLUDED = 'Ignored because of excluded mutation "BlockStatement"'
 
 
 @pytest.mark.parametrize(
@@ -1650,9 +1656,13 @@ WHERE = "a.ts:1:2: BlockStatement: {}"
         (
             None,
             ["Survived", "RuntimeError"],
-            {"unjudged": [f"RuntimeError: {WHERE}"]},
+            {"unjudged": [f"RuntimeError: {WHERE} — no reason given"]},
         ),
-        ("why", ["Pending", "New"], {"unjudged": [f"New, Pending: {WHERE}"]}),
+        (
+            "why",
+            ["Pending", "New"],
+            {"unjudged": [f"New, Pending: {WHERE} — no reason given"]},
+        ),
         (
             None,
             ["NoCoverage", "Survived", "Survived"],
@@ -1670,7 +1680,11 @@ WHERE = "a.ts:1:2: BlockStatement: {}"
         (
             None,
             ["Ignored", "NoCoverage"],
-            {"unjudged": [f"Ignored, and no site excludes it: {WHERE}"]},
+            {
+                "unjudged": [
+                    f"Ignored, and no site excludes it: {WHERE} — no reason given"
+                ]
+            },
         ),
         (None, ["NoCoverage", "CompileError"], {"not_viable": 1}),
         (None, ["NoCoverage", "NoCoverage"], {"not_covered": [WHERE]}),
@@ -1700,6 +1714,34 @@ def test_the_first_class_that_holds_is_the_mutants(
     assert vars(verdict) == unclassed | want
 
 
+@pytest.mark.parametrize(
+    ("outcomes", "want"),
+    [
+        ([("RuntimeError", CRASHED)], f"RuntimeError: {WHERE} — {CRASH}"),
+        (
+            [("Pending", None), ("RuntimeError", CRASHED)],
+            f"Pending, RuntimeError: {WHERE} — {CRASH}",
+        ),
+        (
+            [("Survived", "not its reason"), ("RuntimeError", CRASHED)],
+            f"RuntimeError: {WHERE} — {CRASH}",
+        ),
+        (
+            [("NoCoverage", "not its reason"), ("Ignored", EXCLUDED)],
+            f"Ignored, and no site excludes it: {WHERE} — {EXCLUDED}",
+        ),
+    ],
+    ids=["runtime-error", "the-one-that-gives-one", "never-a-judged-ones", "ignored"],
+)
+def test_a_mutant_that_was_not_judged_says_why(
+    outcomes: list[tuple[str, str | None]], want: str
+) -> None:
+    """The first line of the first reason an outcome of its status gives (#3209)."""
+    reports = [[(PLACE, Outcome(status, (), why))] for status, why in outcomes]
+    verdict = mutants_typescript.classify({PLACE: None}, reports)
+    assert verdict.unjudged == [want]
+
+
 def test_a_replacement_of_several_lines_is_named_by_its_first() -> None:
     """What StrykerJS 10.2.0 leaves of `rows.map(...).sort()`: one line of it."""
     replacement = "rows.map(r => {\n  a(r);\n  return r;\n})"
@@ -1713,12 +1755,17 @@ def test_a_runner_that_could_not_judge_a_mutant_no_other_killed_is_red(
 ) -> None:
     """A RuntimeError planted over a recorded survivor: not judged, by name."""
     found = probed(tmp_path)
-    edited(found / "typescript-1-of-4.json", '"Survived"', '"RuntimeError"')
+    failed = f'"RuntimeError", "statusReason": {json.dumps(CRASHED)}'
+    edited(found / "typescript-1-of-4.json", '"Survived"', failed)
     done = judged(found, capfd)
     assert done.returncode == 1
-    first, *rest = done.stderr.splitlines()
-    assert first.startswith(f"{LABEL}: not judged: RuntimeError: src/size.ts:2:7: ")
-    assert rest == [RED_TAIL]
+    assert done.stderr.splitlines() == [
+        (
+            f"{LABEL}: not judged: RuntimeError: src/size.ts:2:7:"
+            f" ConditionalExpression: false — {CRASH}"
+        ),
+        RED_TAIL,
+    ]
 
 
 def test_a_timed_out_mutant_is_named_with_what_ended_it(
@@ -2731,13 +2778,13 @@ def test_a_runtime_error_is_not_judged_and_writes_no_counts(
     planted_state: Planted,
 ) -> None:
     """RuntimeError was not judged: red, and the totals get nothing."""
-    planted_state.plant(*KILLED, mutant("RuntimeError", 6))
+    planted_state.plant(*KILLED, mutant("RuntimeError", 6, reason=CRASHED))
     done, _ = planted_state.run_leg()
     assert done.returncode == 1
     want = [
         (
             f"{LABEL}: not judged: RuntimeError: src/add.ts:6:54:"
-            " ArithmeticOperator: a - b"
+            f" ArithmeticOperator: a - b — {CRASH}"
         ),
         RED_TAIL,
     ]

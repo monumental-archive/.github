@@ -1,0 +1,93 @@
+{
+  "totalFiles": 1,
+  "processedFiles": 1,
+  "totalMutants": 4,
+  "killedMutants": 0,
+  "results": [
+    {
+      "mutant": {
+        "id": "/probe/a/a.go_0",
+        "filePath": "/probe/a/a.go",
+        "line": 7,
+        "column": 54,
+        "type": "empty_block",
+        "original": "{...}",
+        "mutated": "{}",
+        "description": "Remove all statements in block"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestSend (0.00s)\n    a_test.go:23: nothing sent\nFAIL\nFAIL\texample.com/p/a\t0.663s\nFAIL\n"
+    },
+    {
+      "mutant": {
+        "id": "/probe/a/a.go_1",
+        "filePath": "/probe/a/a.go",
+        "line": 8,
+        "column": 9,
+        "type": "empty_block",
+        "original": "{...}",
+        "mutated": "{}",
+        "description": "Remove all statements in block"
+      },
+      "status": "KILLED",
+      "output": "--- FAIL: TestSend (2.00s)\n    a_test.go:18: never returned\nFAIL\nFAIL\texample.com/p/a\t2.342s\nFAIL\n"
+    },
+    {
+      "mutant": {
+        "id": "/probe/a/a.go_2",
+        "filePath": "/probe/a/a.go",
+        "line": 9,
+        "column": 7,
+        "type": "expression_removal",
+        "original": "\u003c-ctx.Done()",
+        "mutated": "\u003cremoved\u003e",
+        "description": "Remove expression statement"
+      },
+      "status": "ERROR",
+      "error": "Failed to prepare mutation: failed to create mutated file: failed to apply mutant: failed to write mutated file: format.Node internal error (9:7: expected operand, found ':' (and 1 more errors))"
+    },
+    {
+      "mutant": {
+        "id": "/probe/a/a.go_3",
+        "filePath": "/probe/a/a.go",
+        "line": 10,
+        "column": 7,
+        "type": "statement_removal",
+        "original": "ch \u003c- v",
+        "mutated": "\u003cremoved\u003e",
+        "description": "Remove statement"
+      },
+      "status": "ERROR",
+      "error": "Failed to prepare mutation: failed to create mutated file: failed to apply mutant: failed to write mutated file: format.Node internal error (10:7: expected operand, found ':' (and 1 more errors))"
+    }
+  ],
+  "files": null,
+  "duration": 5579028666,
+  "statistics": {
+    "killed": 2,
+    "survived": 0,
+    "timedOut": 0,
+    "errors": 2,
+    "notViable": 0,
+    "mutationScore": 50,
+    "mutationTypes": {
+      "empty_block": {
+        "total": 2,
+        "killed": 2,
+        "survived": 0
+      },
+      "expression_removal": {
+        "total": 1,
+        "killed": 0,
+        "survived": 0
+      },
+      "statement_removal": {
+        "total": 1,
+        "killed": 0,
+        "survived": 0
+      }
+    }
+  },
+  "timestamp": "2026-12-25T14:04:40.84471Z",
+  "version": "0.1.0"
+}

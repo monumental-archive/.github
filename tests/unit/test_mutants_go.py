@@ -177,6 +177,33 @@ COMPILE_ERROR = (
 SHIM_ERROR = (
     "Compilation failed: compilation error: mise ERROR No version is set for shim: go\n"
 )
+# What gomu v0.3.0 says where it does not find what to change, and where
+# Go's formatter refuses the mutant (RECORDED holds two of the second).
+TARGET_ERROR = (
+    "Failed to prepare mutation: failed to create mutated file: failed to"
+    " apply mutant: failed to find mutation target at f.go:3:4"
+)
+FORMAT_ERROR = (
+    "Failed to prepare mutation: failed to create mutated file: failed to"
+    " apply mutant: failed to write mutated file: format.Node internal error"
+    " (9:7: expected operand, found ':' (and 1 more errors))"
+)
+# The `output` gomu v0.3.0 gives a mutant whose test package go1.27.5 does
+# not build, around the compiler's lines (recorded, #3209: a constant the
+# test uses as an array's size); its `error` is `exit status 1`.
+UNBUILT = (
+    "# example.com/p/a [example.com/p/a.test]\n{}"
+    "FAIL\texample.com/p/a [build failed]\nFAIL\n"
+)
+# The compiler's, of two of its mutants: `+` to `*`, and `+` to `-`.
+ONE_OUT = "./a_test.go:5:24: index 1 is out of bounds (>= 1)"
+BOTH_OUT = (
+    "./a_test.go:5:21: index 0 is out of bounds (>= 0)\n"
+    "./a_test.go:5:24: index 1 is out of bounds (>= 0)"
+)
+# gomu v0.3.0's own report of one `select` in a file that groups its
+# imports (tests/testdata/SOURCE.md): 4 mutants, two of them ERROR.
+RECORDED = Path(__file__).parents[1] / "testdata" / "gomu-0.3.0-report.json"
 MISE_STUB = """#!/usr/bin/env bash
 case "$*" in
   "which gomu") printf '%s\\n' "${PLANT_REAL_GOMU}" ;;
@@ -387,6 +414,8 @@ class Planted:
         self.reports.mkdir()
         # (package, line) to the `error` gomu writes for that mutant.
         self.errors: dict[tuple[str, int], str] = {}
+        # The same, for its `output`.
+        self.outputs: dict[tuple[str, int], str] = {}
         self.summary = self.tmp / "summary"
         self.summary.mkdir()
         self.log = self.tmp / "log"
@@ -470,7 +499,15 @@ class Planted:
                         "mutated": row.mutated,
                     },
                     "status": row.status,
-                    "error": self.errors.get((pkg, row.line), ""),
+                    # gomu leaves out each of the two that is empty.
+                    **{
+                        name: text
+                        for name, said in (
+                            ("error", self.errors),
+                            ("output", self.outputs),
+                        )
+                        if (text := said.get((pkg, row.line)))
+                    },
                 }
                 for i, row in enumerate(starmap(Row, results))
             ],
@@ -717,17 +754,81 @@ def test_a_survivor_in_a_run_and_an_unrun_block_is_covered(
     )
 
 
-def test_an_error_result_is_not_judged(planted: Planted) -> None:
-    """Gomu's ERROR is a mutant nobody asked a test about."""
+@pytest.mark.parametrize(
+    ("status", "error", "output", "why"),
+    [
+        ("ERROR", TARGET_ERROR, "", f"gomu did not judge it: {TARGET_ERROR}"),
+        (
+            "ERROR",
+            COMPILE_ERROR,
+            "",
+            f"gomu did not judge it: {COMPILE_ERROR.splitlines()[0]}",
+        ),
+        ("ERROR", "", "", "gomu did not judge it: no error given"),
+        (
+            "ERROR",
+            "exit status 1",
+            UNBUILT.format(f"{ONE_OUT}\n"),
+            f"gomu did not judge it: exit status 1: {ONE_OUT}",
+        ),
+        (
+            "ERROR",
+            "exit status 1",
+            UNBUILT.format(f"{BOTH_OUT}\n"),
+            f"gomu did not judge it: exit status 1: {BOTH_OUT.splitlines()[0]}",
+        ),
+        (
+            "ERROR",
+            "exit status 1",
+            UNBUILT.format(""),
+            "gomu did not judge it: exit status 1",
+        ),
+        ("NOT_VIABLE", SHIM_ERROR, "", f"not the compiler: {SHIM_ERROR.rstrip()}"),
+        ("NOT_VIABLE", FORMAT_ERROR, "", f"not the compiler: {FORMAT_ERROR}"),
+        ("NOT_VIABLE", "", "", "not the compiler: no error given"),
+        ("SKIPPED", "no tests\nin a", "", "gomu did not judge it: no tests"),
+    ],
+    ids=[
+        "error-no-target",
+        "error-with-the-compilers-words",
+        "error-with-none",
+        "error-in-the-output",
+        "error-in-the-output-twice",
+        "error-whose-output-names-no-place",
+        "not-viable-by-a-shim",
+        "not-viable-with-the-formatters-words",
+        "not-viable-with-none",
+        "a-status-the-leg-does-not-name",
+    ],
+)
+def test_a_result_that_judged_nothing_is_red_and_says_why(
+    planted: Planted, status: str, error: str, output: str, why: str
+) -> None:
+    """Not viable is the status and Go's own words for it together (#3209)."""
     planted.adopt()
-    planted.report("a", ("KILLED", 4, "arithmetic"), ("ERROR", 8, "branch"))
+    planted.errors["a", 9] = error
+    planted.outputs["a", 9] = output
+    planted.report("a", ("KILLED", 4, "arithmetic"), (status, 9, "return"))
     planted.report("b", ("KILLED", 4, "arithmetic"))
     got = planted.run_leg()
     assert got.returncode == 1
+    assert got.stdout == measuring() + summary_line((3, 2, 0, 0, 0, 0))
     assert got.stderr == (
-        f"{LABEL}: not judged: ERROR: a/a.go:8:9 branch < -> <="
-        " — gomu did not judge it\n" + RED_TAIL
+        f"{LABEL}: not judged: {status}: a/a.go:9:9 return < -> <= — {why}\n" + RED_TAIL
     )
+
+
+def test_a_mutant_gos_formatter_refused_is_not_viable(planted: Planted) -> None:
+    """Both cases of the recorded `select`, which gomu gives ERROR (#3209)."""
+    planted.adopt()
+    recorded_report = RECORDED.read_text().replace("/probe", str(planted.root))
+    (planted.reports / "a.json").write_text(recorded_report)
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
+    got = planted.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((5, 3, 0, 0, 2, 0))
+    assert (planted.summary / "go.tsv").read_text() == "1/1\t5\t3\t0\t0\twhole\n"
 
 
 def test_a_count_gomu_did_not_report_is_not_judged(planted: Planted) -> None:
@@ -793,22 +894,6 @@ def test_the_verdict_counts_results_never_the_reports_totals(planted: Planted) -
     assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0))
 
 
-def test_not_viable_counts_only_a_compiler_error(planted: Planted) -> None:
-    """A compile check that failed for a reason of its own judged nothing."""
-    planted.adopt()
-    planted.errors["a", 9] = SHIM_ERROR
-    planted.report("a", ("KILLED", 4, "arithmetic"), ("NOT_VIABLE", 9, "return"))
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert summary_line((3, 2, 0, 0, 0, 0)) in got.stdout
-    assert got.stderr == (
-        f"{LABEL}: not judged: NOT_VIABLE: a/a.go:9:9 return < -> <= — not the"
-        " compiler: Compilation failed: compilation error: mise ERROR No"
-        " version is set for shim: go\n" + RED_TAIL
-    )
-
-
 def test_a_report_of_the_wrong_shape_is_not_judged(planted: Planted) -> None:
     """Each field the verdict reads is refused by name, never a crash."""
     typed = '"filePath": "/x", "line": 4, "column": 9, "type": "t"'
@@ -850,6 +935,10 @@ def test_a_report_of_the_wrong_shape_is_not_judged(planted: Planted) -> None:
         (
             f'{{"results": [{{"mutant": {{{mutant}}},"status": "","error": 1}}]}}',
             "results[0].error is not a string",
+        ),
+        (
+            f'{{"results": [{{"mutant": {{{mutant}}},"status": "","output": 1}}]}}',
+            "results[0].output is not a string",
         ),
         ('{"results": [], "results": []}', 'duplicate key "results"'),
     )
@@ -1828,10 +1917,10 @@ def test_alike_results_are_killed_only_if_all_were(
     """A survivor if any survived; one of another mutant is kept beside it."""
     mutant = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "&&", "||")
     other = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "||", "&&")
-    alike = tuple(mutants_go.Result(mutant, status, "") for status in statuses)
-    beside = mutants_go.Result(other, "KILLED", "")
+    alike = tuple(mutants_go.Result(mutant, status, "", "") for status in statuses)
+    beside = mutants_go.Result(other, "KILLED", "", "")
     assert mutants_go.distinct((*alike, beside)) == [
-        mutants_go.Result(mutant, want, ""),
+        mutants_go.Result(mutant, want, "", ""),
         beside,
     ]
 
@@ -2459,29 +2548,6 @@ def test_a_report_with_no_results_counts_none(planted: Planted) -> None:
     got = planted.run_leg()
     assert (got.returncode, got.stderr) == (0, "")
     assert got.stdout == measuring() + summary_line((1, 1, 0, 0, 0, 0))
-
-
-def test_a_not_viable_mutant_with_no_error_says_so(planted: Planted) -> None:
-    """Gomu leaves `error` out when it has none: nothing named the compiler."""
-    planted.adopt()
-    planted.report("b", ("KILLED", 4, "arithmetic"))
-    mutant: dict[str, object] = {
-        "filePath": f"{planted.root}/a/a.go",
-        "line": 9,
-        "column": 9,
-        "type": "return",
-        "original": "<",
-        "mutated": "<=",
-    }
-    result: dict[str, object] = {"mutant": mutant, "status": "NOT_VIABLE"}
-    report: dict[str, object] = {"totalMutants": 1, "results": [result]}
-    (planted.reports / "a.json").write_text(json.dumps(report))
-    got = planted.run_leg()
-    assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: not judged: NOT_VIABLE: a/a.go:9:9 return < -> <= — not the"
-        " compiler: no error given\n" + RED_TAIL
-    )
 
 
 def test_a_survivor_in_a_file_no_test_runs_is_not_covered(
