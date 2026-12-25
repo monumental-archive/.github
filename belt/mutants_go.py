@@ -127,8 +127,9 @@ WEEKLY, SOME VERDICTS ARE GIVEN TWICE (VERIFIED): `--verify` runs that many
 mutants of each shard through gomu's other engine, one program each. Where
 the two disagree the shard is red, with gomu's words.
 
-IT RUNS AT THE MODULE ROOT, where gomu writes its report and `.gomu/`. The
-leg reads the report and removes both; a `.gomu/` that was there before is
+IT RUNS IN THE WORKING DIRECTORY, the module's root and the repository's top,
+as the gate's own questions to git do. gomu writes its report and `.gomu/`
+there. The leg reads the report and removes both; a `.gomu/` that was there before is
 the clone's own, and stays. `--fresh`, always, so no stored result is
 reused.
 
@@ -485,17 +486,16 @@ def body_of(guard: Mutant, blocks: list[Mutant], source: bytes) -> Mutant | None
 
     """
     condition = "".join(guard.original.split()).encode()
-    found = None
+    follows = {}
     for block in blocks:
         before = b"".join(source[guard.start : block.start].split())
         if (
             block.within(guard)
             and before.count(b"{") == before.count(b"}")
             and before.endswith((b"if" + condition, b";" + condition))
-            and (found is None or block.start < found.start)
         ):
-            found = block
-    return found
+            follows[block.start] = block
+    return follows[min(follows)] if follows else None
 
 
 @dataclass(frozen=True)
@@ -676,7 +676,7 @@ def records_in(path: str, text: str) -> list[Record]:
     return found[::-1]
 
 
-def read_records(root: Path) -> list[Record]:
+def read_records() -> list[Record]:
     """Parse every record in a tracked Go file outside `vendor/`.
 
     Returns:
@@ -685,12 +685,12 @@ def read_records(root: Path) -> list[Record]:
     """
     return [
         record
-        for path in tracked("*.go", ":!vendor/**", root=root)
-        for record in records_in(path, decoded.text_file(root / path))
+        for path in tracked("*.go", ":!vendor/**")
+        for record in records_in(path, decoded.text_file(Path(path)))
     ]
 
 
-def patterns(root: Path) -> list[str]:
+def patterns() -> list[str]:
     """Read every pattern in a tracked `.gomuignore`, at any depth.
 
     Returns:
@@ -699,8 +699,8 @@ def patterns(root: Path) -> list[str]:
 
     """
     found = []
-    for path in tracked(ADOPTION, f"*/{ADOPTION}", root=root):
-        text = decoded.text_file(root / path)
+    for path in tracked(ADOPTION, f"*/{ADOPTION}"):
+        text = decoded.text_file(Path(path))
         for number, line in enumerate(text.splitlines(), 1):
             bare = line.strip()
             if bare and not bare.startswith("#"):
@@ -708,7 +708,7 @@ def patterns(root: Path) -> list[str]:
     return found
 
 
-def ignores(root: Path) -> list[str]:
+def ignores() -> list[str]:
     """Find every `//gomu:ignore` in a tracked Go file outside `vendor/`.
 
     Returns:
@@ -717,8 +717,8 @@ def ignores(root: Path) -> list[str]:
     """
     return [
         f"{path}:{number}"
-        for path in tracked("*.go", ":!vendor/**", root=root)
-        for number, line in enumerate(decoded.text_file(root / path).splitlines(), 1)
+        for path in tracked("*.go", ":!vendor/**")
+        for number, line in enumerate(decoded.text_file(Path(path)).splitlines(), 1)
         if IGNORE.search(line)
     ]
 
@@ -734,7 +734,7 @@ def toolchain() -> Toolchain:
     return go_toolchain.toolchain("gomu", GOMU.name, f"{ADOPTION} is tracked")
 
 
-def listing(root: Path, tools: Toolchain) -> list[Package]:
+def listing(tools: Toolchain) -> list[Package]:
     """List every package, sorted so every shard cuts the same list.
 
     Returns:
@@ -744,7 +744,7 @@ def listing(root: Path, tools: Toolchain) -> list[Package]:
         GoRefusedError: `go list` failed.
 
     """
-    done = run_tool([tools.go, "list", "-f", LISTING, "./..."], tools.env, root)
+    done = run_tool([tools.go, "list", "-f", LISTING, "./..."], tools.env)
     if done.returncode != 0:
         raise GoRefusedError(f"go list exited {done.returncode}")
     packages = []
@@ -809,7 +809,7 @@ def command(base: str | None, *how: str) -> list[str]:
 
 
 @contextmanager
-def written(root: Path) -> Generator[Path]:
+def written() -> Generator[Path]:
     """Take away what gomu writes at the module root, when it has been read.
 
     Stored results that were there before are the clone's own, and stay.
@@ -818,7 +818,7 @@ def written(root: Path) -> Generator[Path]:
         Where gomu's report is, if it writes one.
 
     """
-    report, store = root / REPORT, root / STORE
+    report, store = Path(REPORT), Path(STORE)
     held = store.exists()
     report.unlink(missing_ok=True)
     try:
@@ -829,7 +829,7 @@ def written(root: Path) -> Generator[Path]:
             shutil.rmtree(store, ignore_errors=True)
 
 
-def gomu(tools: Toolchain, root: Path, arguments: Sequence[str]) -> str:
+def gomu(tools: Toolchain, arguments: Sequence[str]) -> str:
     """Run gomu at the module root, its output copied to the log as it runs.
 
     Returns:
@@ -843,13 +843,15 @@ def gomu(tools: Toolchain, root: Path, arguments: Sequence[str]) -> str:
         output = Path(scratch.name)
         argv = [tools.binary, *arguments]
         with (
-            started(argv, tools.env, root, None, output) as tool,
+            started(argv, tools.env, None, None, output) as tool,
             output.open(errors="replace") as said,
         ):
-            while tool.running():
-                print(said.read(), end="", flush=True)
+            running = True
+            while running:
                 time.sleep(TICK)
-            print(said.read(), end="", flush=True)
+                running = tool.running()
+                sys.stdout.writelines(said)
+                sys.stdout.flush()
         text = output.read_text(errors="replace")
     status: int = tool.process.returncode
     if status != 0:
@@ -895,7 +897,7 @@ def named_by(record: Record, name: Name, verdict: Verdict) -> Survivor:
 
 
 def never_entered(
-    condition: Mutant, verdict: Verdict, root: Path, *, weekly: bool
+    condition: Mutant, verdict: Verdict, *, weekly: bool
 ) -> Mutant | None:
     """Find the body behind a condition a record claims is never true.
 
@@ -911,7 +913,7 @@ def never_entered(
     """
     if "(" in condition.original or "<-" in condition.original:
         raise RecordError(HOLDS_A_CALL)
-    source = (root / condition.path).read_bytes()
+    source = Path(condition.path).read_bytes()
     body = body_of(condition, verdict.blocks, source)
     if body is None and weekly:
         raise RecordError(UNPLACED)
@@ -921,7 +923,7 @@ def never_entered(
 
 
 def explained_by(
-    record: Record, name: Name, verdict: Verdict, root: Path, *, weekly: bool
+    record: Record, name: Name, verdict: Verdict, *, weekly: bool
 ) -> list[Survivor]:
     """Find what a sound record explains.
 
@@ -939,7 +941,7 @@ def explained_by(
         claim = (record.mark, survivor.mutant.kind, survivor.mutant.mutated)
         if claim != (Mark.UNREACHABLE, *NEVER_TAKEN):
             raise RecordError(REFUSED[record.mark])
-        body = never_entered(survivor.mutant, verdict, root, weekly=weekly)
+        body = never_entered(survivor.mutant, verdict, weekly=weekly)
     elif record.mark is Mark.EQUIVALENT or survivor.mutant.kind != BODY:
         body = None
     if body is None:
@@ -952,7 +954,6 @@ def explained_by(
 def explain(
     records: list[tuple[Record, Name]],
     verdict: Verdict,
-    root: Path,
     added: dict[str, list[range]] | None,
 ) -> None:
     """Let each sound record explain its survivors, or say why it does not.
@@ -964,7 +965,7 @@ def explain(
     """
     for r, name in records:
         try:
-            found = explained_by(r, name, verdict, root, weekly=added is None)
+            found = explained_by(r, name, verdict, weekly=added is None)
         except RecordError as why:
             if added is None or any(r.site in run for run in added.get(r.path, [])):
                 verdict.red.append(f"{r.spelled} {r.kind} {why}")
@@ -1035,57 +1036,91 @@ def malformed(records: list[Record], population: set[str]) -> list[str]:
     return found
 
 
-def sources(root: Path, tools: Toolchain) -> set[str]:
+def sources(tools: Toolchain) -> set[str]:
     """Name every file gomu could mutate, from the root.
 
     Returns:
         Each file of a package that no generator wrote.
 
     """
+    root = str(Path.cwd())
     return {
-        relative(f"{package.directory}/{file}", str(root))
-        for package in listing(root, tools)
+        relative(f"{package.directory}/{file}", root)
+        for package in listing(tools)
         for file in package.files
         if not generated(Path(package.directory, file))
     }
 
 
-def read(report: Path, said: str, root: Path) -> list[Result]:
+@contextmanager
+def reading() -> Generator[None]:
+    """Refuse a report that is not gomu's.
+
+    Raises:
+        GoRefusedError: with what does not read.
+
+    """
+    try:
+        yield
+    except decoded.UndecodableError as err:
+        raise GoRefusedError(f"gomu's report does not read: {err}") from err
+
+
+def whole(report: Path) -> bool:
+    """Whether a report is a whole run's, which gomu has nothing to merge with.
+
+    Returns:
+        False for a part's.
+
+    """
+    with reading():
+        data = decoded.as_object(decoded.json_file(report), "the report")
+    return "part" not in data
+
+
+def results_in(report: Path) -> list[Result]:
+    """Read a report.
+
+    Returns:
+        Each result.
+
+    """
+    with reading():
+        return read_report(report.read_bytes(), str(Path.cwd()))
+
+
+def left_by(report: Path, said: str) -> list[Result]:
     """Read the report a run of gomu left, by what it said.
 
     Returns:
         Each result; none where gomu said there was nothing to mutate.
 
     Raises:
-        GoRefusedError: there is no report and no word why, or it is not
-            one.
+        GoRefusedError: there is no report and no word why.
 
     """
-    if not report.is_file():
-        if NOTHING.search(said):
-            return []
-        raise GoRefusedError("gomu exited 0 and wrote no report")
-    try:
-        return read_report(report.read_bytes(), str(root))
-    except decoded.UndecodableError as err:
-        raise GoRefusedError(f"gomu's report does not read: {err}") from err
+    if report.is_file():
+        return results_in(report)
+    if NOTHING.search(said):
+        return []
+    raise GoRefusedError("gomu exited 0 and wrote no report")
 
 
-def judge(tools: Toolchain, root: Path, results: list[Result], base: str | None) -> int:
+def judge(tools: Toolchain, results: list[Result], base: str | None) -> int:
     """Class every result and record, and say what was found.
 
     Returns:
         0 when nothing is unexplained, 1 otherwise.
 
     """
-    population = sources(root, tools)
-    records = read_records(root)
+    population = sources(tools)
+    records = read_records()
     verdict = classify(results)
     if base is None and not results:
         verdict.unjudged.append("gomu made no mutant of the whole tree")
     verdict.red.extend(malformed(records, population))
     recorded = sound(records, population)
-    explain(recorded, verdict, root, mutation_diff.added(base) if base else None)
+    explain(recorded, verdict, mutation_diff.added(base) if base else None)
     for mutant in verdict.timed_out:
         say(f"timed out: {mutant.spelled}")
     for site in verdict.survived:
@@ -1132,7 +1167,7 @@ def since() -> str:
     return mutation_diff.measured(LANGUAGE)
 
 
-def mutate(root: Path, named: tuple[int, int], *, gating: bool) -> int:
+def mutate(named: tuple[int, int], *, gating: bool) -> int:
     """Run gomu on this shard, and keep its report or judge it.
 
     A shard keeps it where RESULTS says and judges nothing: gomu deals a
@@ -1156,30 +1191,20 @@ def mutate(root: Path, named: tuple[int, int], *, gating: bool) -> int:
     base = since() if gating else None
     tools = toolchain()
     sampled = [] if gating else ["--verify", VERIFIED]
-    with written(root) as report:
-        said = gomu(tools, root, command(base, "--shard", f"{k}/{n}", *sampled))
-        results = read(report, said, root)
+    with written() as report:
+        said = gomu(tools, command(base, "--shard", f"{k}/{n}", *sampled))
+        results = left_by(report, said)
         if kept and report.is_file():
             Path(kept).mkdir(parents=True, exist_ok=True)
             shutil.copy(report, kept)
     disagreed = [required(found, 1) for found in DISAGREED.finditer(said)]
     for words in disagreed:
         findings.finding(LANGUAGE, f"gomu's {words}")
-    status = 0 if kept else judge(tools, root, results, base)
+    status = 0 if kept else judge(tools, results, base)
     return EXIT_RED if disagreed else status
 
 
-def whole(report: Path) -> bool:
-    """Whether a report is a whole run's, which gomu has nothing to merge with.
-
-    Returns:
-        False for a part's.
-
-    """
-    return "part" not in decoded.as_object(decoded.json_file(report), str(report))
-
-
-def conclude(root: Path, directory: Path, *, gating: bool) -> int:
+def conclude(directory: Path, *, gating: bool) -> int:
     """Give the one verdict over every shard's report.
 
     gomu joins the parts of a run, and refuses parts that are not all of one.
@@ -1192,14 +1217,14 @@ def conclude(root: Path, directory: Path, *, gating: bool) -> int:
     tools = toolchain()
     reports = list(directory.rglob(REPORT))
     if len(reports) == 1 and whole(reports[0]):
-        return judge(tools, root, read(reports[0], "", root), base)
-    with written(root) as report:
+        return judge(tools, results_in(reports[0]), base)
+    with written() as report:
         joining = ["merge", "--output", "json", "--fail-on-gate=false", str(directory)]
-        results = read(report, gomu(tools, root, joining), root)
-    return judge(tools, root, results, base)
+        results = left_by(report, gomu(tools, joining))
+    return judge(tools, results, base)
 
 
-def list_mutants(root: Path, runners: int) -> int:
+def list_mutants(runners: int) -> int:
     """Count the mutants on the change's lines, and say which shards to start.
 
     They go to the step's output: no more than the leg's `runners`, and no
@@ -1216,16 +1241,16 @@ def list_mutants(root: Path, runners: int) -> int:
     """
     base = since()
     tools = toolchain()
-    said = gomu(tools, root, command(base, "--dry-run"))
+    said = gomu(tools, command(base, "--dry-run"))
     found = FOUND.search(said)
     if found is None and not NOTHING.search(said):
         raise GoRefusedError("gomu's dry run says no total")
     count = int(required(found, "count")) if found else 0
-    population = sources(root, tools)
-    records = read_records(root)
+    population = sources(tools)
+    records = read_records()
     verdict = Verdict(red=malformed(records, population))
     if not count:
-        explain(sound(records, population), verdict, root, mutation_diff.added(base))
+        explain(sound(records, population), verdict, mutation_diff.added(base))
     for line in verdict.red:
         findings.finding(LANGUAGE, line)
     if verdict.red:
@@ -1248,7 +1273,7 @@ def runners(base: str, count: int) -> int:
     return count if touching else 0
 
 
-def run(root: Path, work: Callable[[Path], int]) -> int:
+def run(work: Callable[[], int]) -> int:
     """Do the leg's work where the tree adopts it.
 
     Returns:
@@ -1259,12 +1284,12 @@ def run(root: Path, work: Callable[[Path], int]) -> int:
             suite fails, under the language's name.
 
     """
-    adopted = GOMU.adoption(root)
+    adopted = GOMU.adoption()
     if isinstance(adopted, Skip):
         return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
     left_out = [
-        *(f"pattern in {hit}" for hit in patterns(root)),
-        *(f"//gomu:ignore at {hit}" for hit in ignores(root)),
+        *(f"pattern in {hit}" for hit in patterns()),
+        *(f"//gomu:ignore at {hit}" for hit in ignores()),
     ]
     for hit in left_out:
         findings.finding(
@@ -1278,7 +1303,7 @@ def run(root: Path, work: Callable[[Path], int]) -> int:
     if left_out:
         return EXIT_RED
     try:
-        return work(root)
+        return work()
     except GoRefusedError as bad:
         raise findings.RefusedError(str(bad), bad.detail, subject=LANGUAGE) from bad
 
@@ -1315,11 +1340,10 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    root = Path.cwd().resolve()
     if args.mode == "listing":
-        return run(root, partial(list_mutants, runners=args.runners))
+        return run(partial(list_mutants, runners=args.runners))
     if args.mode == "verdict":
         judging = partial(conclude, directory=args.directory, gating=args.gate)
-        return run(root, judging)
+        return run(judging)
     named = shard.parse(os.environ.get(SHARD, ""), SHARD) or (1, 1)
-    return run(root, partial(mutate, named=named, gating=args.mode == "gate"))
+    return run(partial(mutate, named=named, gating=args.mode == "gate"))

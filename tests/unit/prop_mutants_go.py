@@ -24,7 +24,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import re
-from pathlib import Path
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -179,7 +178,7 @@ def test_three_classes(
     )
     status = "NOT_COVERED" if unrun else "SURVIVED"
     verdict = mg.classify([mg.Result(mutant, status, "", "")])
-    mg.explain(mg.sound(records, {path}), verdict, Path(), None)
+    mg.explain(mg.sound(records, {path}), verdict, None)
     red = [mutant.spelled] if how == "red" else []
     assert (verdict.survived, verdict.not_covered) == (
         ([], red) if unrun else (red, [])

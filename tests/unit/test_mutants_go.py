@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, go_toolchain, launcher, limited, mutants_go
+from belt import decoded, findings, go_toolchain, launcher, limited, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
 from tests.support import sessions
@@ -603,6 +603,7 @@ def test_every_line_that_leaves_mutants_out_is_named(planted: Planted) -> None:
 def test_a_word_that_starts_as_gomus_comment_is_not_one(planted: Planted) -> None:
     """As gomu reads it; vendored code is not the tree's to answer for."""
     planted.write("a/a.go", f"{A_GO}//gomu:ignored is another word\n")
+    planted.write("NOTES.md", "//gomu:ignore quoted in prose\n")
     (planted.tree / "vendor" / "v").mkdir(parents=True)
     planted.write("vendor/v/v.go", "package v //gomu:ignore\n")
     planted.report(KILLED)
@@ -673,11 +674,11 @@ def test_what_gomu_says_is_in_the_log_as_it_is_said(
     planted: Planted, flushed: Callable[[], support.Flushed]
 ) -> None:
     """Flushed, so a shard that is cut off shows how far it came (#3165)."""
-    planted.said.write_text("gomu: testing 1 mutants\nhalf a line")
+    planted.said.write_bytes(b"gomu: testing 1 mutants\nhalf a line \xe9")
     planted.report(KILLED)
     out = flushed()
     assert planted.run_leg().returncode == 0
-    said = "gomu: testing 1 mutants\nhalf a line"
+    said = "gomu: testing 1 mutants\nhalf a line \ufffd"
     assert out.getvalue() == said + summary_line((1, 1, 0, 0, 0, 0))
     assert said in out.at
 
@@ -704,7 +705,7 @@ def test_nothing_gomu_started_outlives_it(
     tool = session_tree.tool(f"{sessions.TWO_SLEEPS}exit 3\n")
     tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
     with pytest.raises(go_toolchain.GoRefusedError) as refused:
-        mutants_go.gomu(tools, session_tree.folder, ["run"])
+        mutants_go.gomu(tools, ["run"])
     assert str(refused.value) == "gomu exited 3; the end of its output:"
     assert refused.value.detail == ("started",)
     assert capfd.readouterr().out == "started\n"
@@ -713,8 +714,10 @@ def test_nothing_gomu_started_outlives_it(
 
 def test_a_gomu_that_could_not_tell_is_red_with_its_output(planted: Planted) -> None:
     """Its exit 2: the last 40 lines, whatever report it left."""
-    lines = [f"line {n}" for n in range(50)]
-    planted.said.write_text("\n".join(lines))
+    lines = [f"line {n} \ufffd" for n in range(50)]
+    planted.said.write_bytes(
+        "\n".join(lines).encode().replace(b"\xef\xbf\xbd", b"\xe9")
+    )
     planted.env["PLANT_GOMU_STATUS"] = "2"
     planted.report(KILLED)
     got = planted.run_leg()
@@ -750,6 +753,8 @@ def test_a_verdict_gomus_engines_differ_on_is_red(
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == f"{LABEL}: gomu's {DISAGREE}\n" * 2
+    # The leg's own status, as `belt mutants` reads it.
+    assert mutants_go.main([]) == 1
     assert (planted.kept / "mutation-report.json").exists() is keeps
 
 
@@ -892,7 +897,7 @@ def test_the_packages_are_split_on_tabs_and_sorted(planted: Planted) -> None:
     )
     env = planted.make_env(**planted.env)
     tools = go_toolchain.Toolchain(f"{planted.goroot}/bin/go", "", env)
-    assert mutants_go.listing(planted.root, tools) == [
+    assert mutants_go.listing(tools) == [
         mutants_go.Package(f"{MODULE}/a", "/r/a", ("a.go",)),
         mutants_go.Package(f"{MODULE}/b", "/r/b c", ("b.go", "c.go")),
     ]
@@ -1004,6 +1009,28 @@ def test_a_result_that_judged_nothing_is_red_and_says_why(
     )
 
 
+PLACED = {
+    "filePath": "a/a.go",
+    "line": 1,
+    "column": 1,
+    "type": "t",
+    "original": "o",
+    "mutated": "m",
+    "startOffset": 1,
+    "endOffset": 2,
+}
+
+
+def one(mutant: object, **result: object) -> str:
+    """Spell a report of one result.
+
+    Returns:
+        Its JSON.
+
+    """
+    return json.dumps({"totalMutants": 1, "results": [{"mutant": mutant, **result}]})
+
+
 @pytest.mark.parametrize(
     ("report", "why"),
     [
@@ -1013,10 +1040,12 @@ def test_a_result_that_judged_nothing_is_red_and_says_why(
         ('{"results": []}', "totalMutants is not an integer"),
         ('{"totalMutants": 2}', "gomu counted 2 mutants and reported 0"),
         ('{"totalMutants": 1, "results": [1]}', "results[0] is not an object"),
-        (
-            '{"totalMutants": 1, "results": [{"mutant": {"filePath": "a"}}]}',
-            "results[0].mutant.line is not an integer",
-        ),
+        (one(None), "results[0].mutant is not an object"),
+        (one({}), "results[0].mutant.filePath is not a string"),
+        (one({"filePath": "a"}), "results[0].mutant.line is not an integer"),
+        (one(PLACED), "results[0].status is not a string"),
+        (one(PLACED, status="KILLED", error=1), "results[0].error is not a string"),
+        (one(PLACED, status="KILLED", output=1), "results[0].output is not a string"),
     ],
 )
 def test_a_report_of_another_shape_is_refused(
@@ -1465,6 +1494,26 @@ def test_a_literal_in_a_guards_init_is_not_its_body() -> None:
     assert mutants_go.body_of(guard, verdict.blocks, source) == body
 
 
+@pytest.mark.parametrize(
+    ("start", "path", "want"),
+    [
+        (4, "a.go", False),
+        (5, "a.go", True),
+        (8, "a.go", True),
+        (9, "a.go", False),
+        (6, "b.go", False),
+    ],
+    ids=["before", "its-first-byte", "its-last", "past-it", "another-file"],
+)
+def test_a_mutant_is_in_a_block_by_where_it_starts(
+    start: int, path: str, *, want: bool
+) -> None:
+    """The block's first byte is in it, and the one past its last is not."""
+    fields = (1, 1, "k", "o", "m")
+    block = mutants_go.Mutant("a.go", *fields, 5, 9)
+    assert mutants_go.Mutant(path, *fields, start, 20).within(block) is want
+
+
 CLAIMS = "//mutants:unreachable branch_condition"
 
 
@@ -1550,13 +1599,20 @@ NESTED = "if e := g(); e != nil { x() }"
     ids=["bare", "init", "two-lines", "in-the-init", "in-the-body", "in-the-else"],
 )
 def test_a_guards_body_is_the_block_after_its_condition(
-    planted: Planted, text: str, condition: str, body: str
+    text: str, condition: str, body: str
 ) -> None:
-    """Not one of the same condition inside it, before it or after it."""
-    blocks = [block(text, body)]
-    if "g()" in text:
-        blocks.append(block(text, "{ x() }"))
-    assert not guard(planted, text, condition, *reversed(blocks))
+    """Not one of the same condition inside it, before it or after it.
+
+    Whatever order the report names them in.
+    """
+    guard = mutants_go.Mutant("a.go", 1, 1, "k", condition, "false", 0, len(text))
+    blocks = [
+        mutants_go.Mutant("a.go", 1, 1, "k", "", "", start, start + len(inside))
+        for inside in (body, "{ x() }")
+        if (start := text.find(inside)) >= 0
+    ]
+    for named in (blocks, blocks[::-1]):
+        assert mutants_go.body_of(guard, named, text.encode()) == blocks[0]
 
 
 @pytest.mark.parametrize(
@@ -1643,7 +1699,8 @@ def test_a_shard_keeps_its_report_and_judges_nothing(planted: Planted) -> None:
 def test_one_shard_that_keeps_its_report_judges_nothing_either(
     planted: Planted,
 ) -> None:
-    """The verdict job judges it, once."""
+    """The verdict job judges it, once; the directory may be there."""
+    planted.kept.mkdir(parents=True)
     planted.report(SURVIVED)
     planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.kept)
     assert planted.run_leg() == Ran(0, "", "")
@@ -1652,11 +1709,11 @@ def test_one_shard_that_keeps_its_report_judges_nothing_either(
 
 def test_a_shard_with_nowhere_to_keep_its_report_is_red(planted: Planted) -> None:
     """Before gomu runs: its verdict would be lost."""
-    planted.env["MUTANTS_SHARD"] = "2/3"
+    planted.env["MUTANTS_SHARD"] = "2/2"
     assert planted.run_leg() == Ran(
         1,
         "",
-        f"{LABEL}: shard 2/3 judges nothing, and MUTANTS_SUMMARY_DIR does not say"
+        f"{LABEL}: shard 2/2 judges nothing, and MUTANTS_SUMMARY_DIR does not say"
         " where to keep its report\n",
     )
     assert planted.calls("gomu") == []
@@ -1850,22 +1907,32 @@ def test_a_gate_shard_keeps_its_report(gated: Planted) -> None:
     assert (gated.kept / "mutation-report.json").is_file()
 
 
+@pytest.mark.parametrize("parts", [1, 2], ids=["one-shard", "joined"])
 def test_the_gates_verdict_holds_the_records_of_the_change_alone(
-    gated: Planted,
+    gated: Planted, parts: int
 ) -> None:
     """`--gate`: a stale record on a line the change leaves is not red."""
     gated.above(SAME)
     changing(gated, "b/b.go")
     gated.report(KILLED)
     results = gated.tmp / "results"
-    (results / "go-mutants-1").mkdir(parents=True)
-    (results / "go-mutants-1" / "mutation-report.json").write_text(
-        gated.planned.read_text()
-    )
+    for k in range(parts):
+        kept = results / f"go-mutants-{k}" / "mutation-report.json"
+        kept.parent.mkdir(parents=True)
+        kept.write_text(gated.planned.read_text())
     got = gated.run_leg("verdict", "--gate", str(results))
     assert (got.returncode, got.stderr) == (0, "")
     assert gated.since(got) == summary_line((1, 1, 0, 0, 0, 1), label=GATED)
     assert gated.run_leg("verdict", str(results)).returncode == 1
+
+
+def test_a_lone_report_that_is_not_one_is_refused(planted: Planted) -> None:
+    """Before gomu is asked to join it."""
+    results = planted.tmp / "results"
+    results.mkdir()
+    (results / "mutation-report.json").write_text("[]")
+    said = "gomu's report does not read: the report is not an object"
+    assert planted.run_leg("verdict", str(results)) == Ran(1, "", f"{LABEL}: {said}\n")
 
 
 @pytest.mark.parametrize(
@@ -1883,6 +1950,8 @@ def test_an_uncommitted_edit_is_refused(gated: Planted, argv: tuple[str, ...]) -
         "  the leg runs on a clean tree only: commit the change, or restore it\n",
     )
     assert gated.calls("gomu") == []
+    with pytest.RaisesGroup(findings.RefusedError, match=r"^the tree is not clean$"):
+        mutants_go.since()
 
 
 # --- the listing ---
@@ -1940,25 +2009,26 @@ def test_a_dry_run_with_no_total_is_red(gated: Planted) -> None:
     assert got.stderr == f"{GATED}: gomu's dry run says no total\n"
 
 
-@pytest.mark.parametrize("count", [0, 1])
+@pytest.mark.parametrize(
+    ("count", "touched", "red"),
+    [(0, "a/a.go", True), (0, "b/b.go", False), (1, "a/a.go", False)],
+    ids=["stale", "on-a-line-it-leaves", "the-verdicts"],
+)
 def test_a_record_nothing_can_match_is_the_listings_to_name(
-    gated: Planted, count: int
+    gated: Planted, count: int, touched: str, *, red: bool
 ) -> None:
     """With no mutant no verdict runs; with one, the verdict names it."""
+    recorded = f"{A_GO}\n{SAME}\nvar x = y\n"
+    if touched != "a/a.go":
+        gated.write("a/a.go", recorded)
     gated.branch()
-    planted = f"{A_GO}\n{SAME}\nvar x = y\n"
-    gated.write("a/a.go", planted)
+    gated.write(touched, recorded if touched == "a/a.go" else f"{B_GO}// touched\n")
     gated.commit("change")
     gated.said.write_text(counted(count))
     got, said = gated.listed()
-    stale = "is stale: nothing survives at line 15 — delete it"
-    want = (
-        ""
-        if count
-        else f"{GATED}: a/a.go:14: //mutants:equivalent conditional {stale}\n"
-    )
-    assert (got.stderr, got.returncode) == (want, 0 if count else 1)
-    assert bool(said) is bool(count)
+    stale = "conditional is stale: nothing survives at line 15 — delete it"
+    want = f"{GATED}: a/a.go:14: //mutants:equivalent {stale}\n" if red else ""
+    assert (got.stderr, got.returncode, bool(said)) == (want, int(red), not red)
 
 
 def test_a_malformed_record_is_red_in_the_listing(gated: Planted) -> None:
